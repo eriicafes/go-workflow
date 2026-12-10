@@ -934,7 +934,19 @@ func (a *appender) createHook(ctx context.Context, event worlds.Event, slot int6
 	}
 	// The token had no holder when admission checked it, so a concurrent
 	// claimant may have claimed it since. Losing that race is a conflict.
-	resume := encodeResumeContext(a.run.HookResumeContext())
+	// The hook's resume context copies the run's execution context, which
+	// lockRun does not read.
+	run := a.run
+	var executionContext []byte
+	if err := a.tx.QueryRow(ctx, a.w.q(`SELECT execution_context_cbor FROM workflow.workflow_runs WHERE id = $1`), event.RunID).Scan(&executionContext); err != nil {
+		return err
+	}
+	if len(executionContext) > 0 {
+		if err := cborDecoding.Unmarshal(executionContext, &run.ExecutionContext); err != nil {
+			return err
+		}
+	}
+	resume := encodeResumeContext(run.HookResumeContext())
 	tag, err := a.tx.Exec(ctx, a.w.q(`INSERT INTO workflow.workflow_hooks (hook_id, run_id, resume_context, token, claims_token, metadata_slot, is_webhook, is_system, created_at, token_retention_until, claimed_from, spec_version)
 		VALUES ($1, $2, $3, $4, $12, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (token) WHERE claims_token DO NOTHING`),

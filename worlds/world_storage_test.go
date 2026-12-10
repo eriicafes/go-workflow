@@ -1,6 +1,7 @@
 package worlds_test
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -54,19 +55,27 @@ func TestAttrSetDataUsesWorkflowSDKShape(t *testing.T) {
 }
 
 // A hook's resume context carries the versions of the runtime that started
-// its run, from the run's execution context.
-func TestHookResumeContextCopiesTheRunsRuntimeVersions(t *testing.T) {
-	execution := map[string]any{worlds.ExecutionContextWorkflowCoreVersion: "5.7.1", worlds.ExecutionContextNodeVersion: "24.12.0"}
+// its run and the trace it was started in, from the run's execution context.
+func TestHookResumeContextCopiesTheRunsExecutionContext(t *testing.T) {
+	execution := map[string]any{
+		worlds.ExecutionContextWorkflowCoreVersion: "5.7.1",
+		worlds.ExecutionContextNodeVersion:         "24.12.0",
+		worlds.ExecutionContextTraceCarrier:        map[string]any{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"},
+	}
 	run := worlds.Run{DeploymentID: "dpl_1", WorkflowName: "flow", EncryptionPublicKey: "key", SpecVersion: 9, ExecutionContext: execution}
-	want := worlds.HookResumeContext{DeploymentID: "dpl_1", WorkflowName: "flow", EncryptionPublicKey: "key", RunSpecVersion: 9, WorkflowCoreVersion: "5.7.1", NodeVersion: "24.12.0"}
-	if got := run.HookResumeContext(); got != want {
+	want := worlds.HookResumeContext{DeploymentID: "dpl_1", WorkflowName: "flow", EncryptionPublicKey: "key", RunSpecVersion: 9, WorkflowCoreVersion: "5.7.1", NodeVersion: "24.12.0", TraceCarrier: map[string]string{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}}
+	if got := run.HookResumeContext(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("run's resume context = %+v, want %+v", got, want)
 	}
 	input := worlds.EventsCreateRunInput{DeploymentID: "dpl_1", WorkflowName: "flow", EncryptionPublicKey: "key", ExecutionContext: execution}
-	if got := input.HookResumeContext(); got != want {
+	if got := input.HookResumeContext(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("start hook's resume context = %+v, want %+v", got, want)
 	}
-	if got := (worlds.Run{}).HookResumeContext(); got.WorkflowCoreVersion != "" || got.NodeVersion != "" {
-		t.Fatalf("resume context of a run without versions = %+v", got)
+	if got := (worlds.Run{}).HookResumeContext(); got.WorkflowCoreVersion != "" || got.NodeVersion != "" || got.TraceCarrier != nil {
+		t.Fatalf("resume context of a run without versions or trace = %+v", got)
+	}
+	empty := worlds.Run{ExecutionContext: map[string]any{worlds.ExecutionContextTraceCarrier: map[string]any{}}}
+	if got := empty.HookResumeContext(); got.TraceCarrier != nil {
+		t.Fatalf("resume context of a run started outside a trace = %+v", got)
 	}
 }

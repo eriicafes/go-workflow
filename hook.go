@@ -9,6 +9,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/core"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // HookOption holds the options to DefineHook and CreateHook.
@@ -308,8 +309,10 @@ func ResumeHook[T any](ctx context.Context, token string, value T) error {
 	return resumeHook(ctx, token, value, worlds.NewResumeID())
 }
 
-// resumeHook resumes the hook with token as one logical resume, resumeID.
-func resumeHook[T any](ctx context.Context, token string, value T, resumeID string) error {
+// resumeHook resumes the hook with token as one logical resume, resumeID,
+// in a hook.resume span that links to the trace the hook's run was started
+// in.
+func resumeHook[T any](ctx context.Context, token string, value T, resumeID string) (err error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		return ErrNotInStep
 	}
@@ -317,10 +320,14 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 	if err != nil {
 		return err
 	}
+	ctx, span := worlds.StartHookResumeSpan(ctx, token)
+	defer func() { worlds.EndHookResumeSpan(span, err) }()
+	span.SetAttributes(attribute.String("workflow.hook.resume_id", resumeID))
 	hook, err := client.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
 	if err != nil {
 		return err
 	}
+	worlds.TraceHookResume(span, hook)
 	options, err := worlds.HookPayloadOptions(ctx, client, hook)
 	if err != nil {
 		return err

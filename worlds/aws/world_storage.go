@@ -303,6 +303,13 @@ func hookItem(hook worlds.Hook) (map[string]ddb.AttributeValue, error) {
 	setString(item, "encryptionPublicKey", hook.ResumeContext.EncryptionPublicKey)
 	setString(item, "workflowCoreVersion", hook.ResumeContext.WorkflowCoreVersion)
 	setString(item, "nodeVersion", hook.ResumeContext.NodeVersion)
+	if len(hook.ResumeContext.TraceCarrier) > 0 {
+		carrier, err := json.Marshal(hook.ResumeContext.TraceCarrier)
+		if err != nil {
+			return nil, err
+		}
+		item["traceCarrier"] = avs(string(carrier))
+	}
 	if hook.IsWebhook {
 		item["isWebhook"] = &ddb.AttributeValueMemberBOOL{Value: true}
 	}
@@ -354,6 +361,11 @@ func hookFromItem(item map[string]ddb.AttributeValue) (worlds.Hook, error) {
 		Token:               read(item, "token"),
 		CreatedAt:           readTime(item, "createdAt"),
 		TokenRetentionUntil: readTimePtr(item, "tokenRetentionUntil"),
+	}
+	if data := read(item, "traceCarrier"); data != "" {
+		if err := json.Unmarshal([]byte(data), &hook.ResumeContext.TraceCarrier); err != nil {
+			return worlds.Hook{}, err
+		}
 	}
 	if data := read(item, "claimedFrom"); data != "" {
 		if err := json.Unmarshal([]byte(data), &hook.ClaimedFrom); err != nil {

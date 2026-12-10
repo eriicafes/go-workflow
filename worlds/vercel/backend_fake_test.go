@@ -876,6 +876,9 @@ func (f *fakeBackend) writeHook(ctx context.Context, writer http.ResponseWriter,
 
 func (f *fakeBackend) wireHook(ctx context.Context, hook worlds.Hook) map[string]any {
 	wire := map[string]any{"runId": string(hook.RunID), "hookId": string(hook.HookID), "token": hook.Token, "ownerId": "team", "projectId": "project", "environment": "production", "createdAt": hook.CreatedAt, "specVersion": hook.SpecVersion, "resumeCapabilities": map[string]any{"hookResumeDedupVersion": hookResumeDedupVersion}, "resumeContext": map[string]any{"deploymentId": hook.ResumeContext.DeploymentID, "workflowName": hook.ResumeContext.WorkflowName, "encryptionPublicKey": hook.ResumeContext.EncryptionPublicKey, "runSpecVersion": hook.ResumeContext.RunSpecVersion}}
+	if hook.ResumeContext.TraceCarrier != nil {
+		wire["resumeContext"].(map[string]any)["traceCarrier"] = hook.ResumeContext.TraceCarrier
+	}
 	if hook.TokenRetentionUntil != nil {
 		wire["tokenRetentionUntil"] = *hook.TokenRetentionUntil
 	}

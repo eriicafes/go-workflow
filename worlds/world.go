@@ -22,6 +22,11 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/oklog/ulid/v2"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // World is the backend a run is recorded in. It provides event storage, a
@@ -526,6 +531,48 @@ retry:
 		return result, fmt.Errorf("%w: %w", ErrResumeNotQueued, queueErr)
 	}
 	return result, queueErr
+}
+
+// StartHookResumeSpan starts the hook.resume span of a resume of the hook
+// with token, with the global OpenTelemetry tracer, as a child of the span
+// in ctx. TraceHookResume adds the hook to it once the resume finds it, and
+// EndHookResumeSpan ends it.
+func StartHookResumeSpan(ctx context.Context, token string) (context.Context, trace.Span) {
+	return otel.Tracer("github.com/eriicafes/go-workflow").Start(ctx, "hook.resume", trace.WithAttributes(
+		attribute.String("workflow.hook.token", token),
+	))
+}
+
+// TraceHookResume records hook on span, the hook.resume span of its resume,
+// and links span to the trace hook's run was started in.
+func TraceHookResume(span trace.Span, hook Hook) {
+	span.SetAttributes(
+		attribute.String("workflow.hook.id", string(hook.HookID)),
+		attribute.String("workflow.run.id", string(hook.RunID)),
+		attribute.String("workflow.name", hook.ResumeContext.WorkflowName),
+	)
+	if origin := trace.SpanContextFromContext(ExtractTraceCarrier(context.Background(), hook.ResumeContext.TraceCarrier)); origin.IsValid() {
+		span.AddLink(trace.Link{SpanContext: origin})
+	}
+}
+
+// EndHookResumeSpan ends span, the hook.resume span of a resume that
+// returned err.
+func EndHookResumeSpan(span trace.Span, err error) {
+	if is[*HookNotFoundError](err) {
+		span.SetAttributes(attribute.Bool("workflow.hook.found", false))
+	}
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
+	span.End()
+}
+
+// ExtractTraceCarrier returns ctx with the trace context in carrier, read
+// with the global OpenTelemetry propagator.
+func ExtractTraceCarrier(ctx context.Context, carrier map[string]string) context.Context {
+	return otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(carrier))
 }
 
 // RunDeploymentID returns the deployment run runID is pinned to, so a delivery

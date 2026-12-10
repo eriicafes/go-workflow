@@ -245,9 +245,12 @@ func WebhookHandler(world World) http.Handler {
 			http.Error(w, (&HookNotFoundError{}).Error(), http.StatusNotFound)
 			return
 		}
-		ctx := r.Context()
+		ctx, span := StartHookResumeSpan(r.Context(), token)
+		var err error
+		defer func() { EndHookResumeSpan(span, err) }()
 		hook, err := world.HooksGetByToken(ctx, HooksGetByTokenInput{Token: token})
 		if is[*HookNotFoundError](err) || err == nil && !hook.IsWebhook {
+			err = &HookNotFoundError{Token: token}
 			http.Error(w, (&HookNotFoundError{}).Error(), http.StatusNotFound)
 			return
 		}
@@ -255,6 +258,7 @@ func WebhookHandler(world World) http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		TraceHookResume(span, hook)
 		keys, err := RunKeysFor(ctx, world, hook.RunID, hook.ResumeContext.DeploymentID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -299,7 +303,7 @@ func WebhookHandler(world World) http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if _, err := ResumeHook(ctx, world, hook, payload, ""); err != nil {
+		if _, err = ResumeHook(ctx, world, hook, payload, ""); err != nil {
 			status := http.StatusInternalServerError
 			switch {
 			case is[*HookForceClaimedError](err):
