@@ -13,7 +13,6 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -416,15 +415,7 @@ func startStepSpan(ctx context.Context, execution *Execution, stepID worlds.Step
 	short := name[strings.LastIndex(name, "//")+2:]
 	run := execution.Run()
 	if !trace.SpanContextFromContext(ctx).IsValid() {
-		if recorded, ok := run.ExecutionContext[worlds.ExecutionContextTraceCarrier].(map[string]any); ok {
-			carrier := propagation.MapCarrier{}
-			for key, value := range recorded {
-				if text, ok := value.(string); ok {
-					carrier[key] = text
-				}
-			}
-			ctx = otel.GetTextMapPropagator().Extract(ctx, carrier)
-		}
+		ctx = worlds.ExtractTraceCarrier(ctx, worlds.ExecutionTraceCarrier(run.ExecutionContext))
 	}
 	return otel.Tracer("github.com/eriicafes/go-workflow").Start(ctx, "step "+short, trace.WithAttributes(
 		attribute.String("workflow.name", run.WorkflowName),

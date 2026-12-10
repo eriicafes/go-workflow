@@ -138,7 +138,7 @@ export namespace RPC {
 	};
 	export type Hook = {
 		runId: string;
-		resumeContext: { deploymentId: string; workflowName: string; encryptionPublicKey?: string; runSpecVersion: number; workflowCoreVersion?: string; nodeVersion?: string };
+		resumeContext: { deploymentId: string; workflowName: string; encryptionPublicKey?: string; runSpecVersion: number; workflowCoreVersion?: string; nodeVersion?: string; traceCarrier?: Record<string, string> };
 		specVersion: number;
 		hookId: string;
 		token: string;
@@ -408,7 +408,7 @@ export class RPCClient {
 	}
 }
 
-const opaqueMapKeys = new Set(["attributes", "header", "executionContext"]);
+const opaqueMapKeys = new Set(["attributes", "header", "executionContext", "traceCarrier"]);
 
 function toWire(value: unknown, preserveKeys = false): unknown {
 	// cbor-x writes an integer of 2^32 or more as a float, which Go does not

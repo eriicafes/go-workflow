@@ -286,6 +286,9 @@ describe("against a Go RPC server", () => {
 	const createEvent = (runId: string, event: unknown, params?: unknown) =>
 		(world.events.create as (runId: string, event: unknown, params?: unknown) => Promise<EventResult>)(runId, event, params);
 
+	// traceCarrier is the trace context runs are started in.
+	const traceCarrier = { traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" };
+
 	// start creates a run and queues its first message at the same time, as
 	// the SDK's start() does. A start hook's message is queued first.
 	async function start(workflowName: string, input: string, options: { startHook?: { token: string }; create?: boolean } = {}) {
@@ -295,7 +298,7 @@ describe("against a Go RPC server", () => {
 			deploymentId,
 			workflowName,
 			input: text(input),
-			executionContext: { workflowCoreVersion: "5.7.1", features: { encryption: false } },
+			executionContext: { workflowCoreVersion: "5.7.1", features: { encryption: false }, traceCarrier },
 			...(options.startHook ? { startHook: options.startHook } : {}),
 		};
 		const enqueue = () =>
@@ -338,7 +341,7 @@ describe("against a Go RPC server", () => {
 		// The workflow opens its hook once its first delivery reaches it.
 		const hook = await eventually(() => world.hooks.getByToken(token));
 		expect(HookSchema.safeParse(hook).error).toBeUndefined();
-		expect(hook).toMatchObject({ runId, token, ownerId: "", projectId: "", environment: "", resumeContext: { workflowName: names.review, runSpecVersion: 9 } });
+		expect(hook).toMatchObject({ runId, token, ownerId: "", projectId: "", environment: "", resumeContext: { workflowName: names.review, runSpecVersion: 9, traceCarrier } });
 		expect((await world.hooks.get(hook.hookId)).hookId).toBe(hook.hookId);
 		const hooks = await world.hooks.list({ runId });
 		expect(hooks.data.map((item) => HookSchema.safeParse(item).error)).toEqual([undefined]);

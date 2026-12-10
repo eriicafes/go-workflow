@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/oklog/ulid/v2"
+	"maps"
 	"testing"
 	"time"
 
@@ -15,7 +16,12 @@ import (
 
 func conformHookTokens(t *testing.T, world worlds.World) {
 	ctx := context.Background()
-	runID := conformCreateRun(t, world, "hooks")
+	// The run's trace carrier is copied into its hooks' resume context.
+	carrier := map[string]string{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}
+	runID := conformRunID("hooks")
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "conformance", Input: []byte(`"input"`), ExecutionContext: map[string]any{worlds.ExecutionContextTraceCarrier: map[string]any{"traceparent": carrier["traceparent"]}}}); err != nil {
+		t.Fatalf("EventsCreateRun: %v", err)
+	}
 	other := conformCreateRun(t, world, "hooks_other")
 	token := fmt.Sprintf("token-%d", time.Now().UnixNano())
 
@@ -33,7 +39,7 @@ func conformHookTokens(t *testing.T, world worlds.World) {
 		t.Fatalf("claim = %#v", claimed)
 	}
 	hook, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_a"})
-	if err != nil || hook.RunID != runID || hook.ResumeContext.WorkflowName != "conformance" || hook.Token != token || string(hook.Metadata) != "meta" || hook.CreatedAt.IsZero() {
+	if err != nil || hook.RunID != runID || hook.ResumeContext.WorkflowName != "conformance" || !maps.Equal(hook.ResumeContext.TraceCarrier, carrier) || hook.Token != token || string(hook.Metadata) != "meta" || hook.CreatedAt.IsZero() {
 		t.Fatalf("hook = %#v err=%v", hook, err)
 	}
 	stripped, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_a", ResolveData: worlds.ResolveDataNone})
@@ -41,7 +47,7 @@ func conformHookTokens(t *testing.T, world worlds.World) {
 		t.Fatalf("ResolveDataNone hook = %#v err=%v", stripped, err)
 	}
 	byToken, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
-	if err != nil || byToken.HookID != "hook_a" || byToken.ResumeContext.WorkflowName != "conformance" {
+	if err != nil || byToken.HookID != "hook_a" || byToken.ResumeContext.WorkflowName != "conformance" || !maps.Equal(byToken.ResumeContext.TraceCarrier, carrier) {
 		t.Fatalf("hook by token = %#v err=%v", byToken, err)
 	}
 	_, err = world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_missing"})

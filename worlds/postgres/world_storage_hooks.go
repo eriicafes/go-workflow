@@ -315,19 +315,20 @@ func (w *World) lockToken(ctx context.Context, tx pgx.Tx, token string, at time.
 // resumeContext is a hook's resume_context: the part of its run that
 // addresses the deliveries its payloads queue, as CBOR.
 type resumeContext struct {
-	DeploymentID        string `cbor:"deploymentId"`
-	WorkflowName        string `cbor:"workflowName"`
-	EncryptionPublicKey string `cbor:"encryptionPublicKey,omitempty"`
-	RunSpecVersion      int    `cbor:"runSpecVersion,omitempty"`
-	WorkflowCoreVersion string `cbor:"workflowCoreVersion,omitempty"`
-	NodeVersion         string `cbor:"nodeVersion,omitempty"`
+	DeploymentID        string            `cbor:"deploymentId"`
+	WorkflowName        string            `cbor:"workflowName"`
+	EncryptionPublicKey string            `cbor:"encryptionPublicKey,omitempty"`
+	RunSpecVersion      int               `cbor:"runSpecVersion,omitempty"`
+	WorkflowCoreVersion string            `cbor:"workflowCoreVersion,omitempty"`
+	NodeVersion         string            `cbor:"nodeVersion,omitempty"`
+	TraceCarrier        map[string]string `cbor:"traceCarrier,omitempty"`
 }
 
 // encodeResumeContext returns a hook's resume_context.
 func encodeResumeContext(resume worlds.HookResumeContext) []byte {
 	encoded, err := cbor.Marshal(resumeContext(resume))
 	if err != nil {
-		panic(err) // A struct of strings and an int always encodes.
+		panic(err) // A struct of strings, an int and a string map always encodes.
 	}
 	return encoded
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,13 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/core"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type hookConflictInput struct{ Token string }
@@ -662,6 +670,75 @@ func TestGetHookAndResumeHookDeliverTheTypedValue(t *testing.T) {
 	output, err := run.Value(ctx)
 	if err != nil || output.Value != "resumed" {
 		t.Fatalf("output = %#v, %v", output, err)
+	}
+}
+
+func TestResumeHookSpanLinksToTheTraceTheRunWasStartedIn(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	previousProvider, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	defer otel.SetTracerProvider(previousProvider)
+	defer otel.SetTextMapPropagator(previousPropagator)
+	starter := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, TraceFlags: trace.FlagsSampled, Remote: true})
+	resumer := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{3}, SpanID: trace.SpanID{4}, TraceFlags: trace.FlagsSampled, Remote: true})
+
+	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
+		value, err := hook.Next(ctx)
+		return hookResumeOutput{Value: value}, err
+	})))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), hookResumeInput{Token: "traced-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored worlds.Hook
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline) && stored.Token == ""; time.Sleep(time.Millisecond) {
+		if stored, err = world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "traced-token"}); err != nil && !errors.As(err, new(*worlds.HookNotFoundError)) {
+			t.Fatal(err)
+		}
+	}
+	if stored.Token == "" {
+		t.Fatal("hook was not registered")
+	}
+	if err := workflow.ResumeHook(trace.ContextWithRemoteSpanContext(ctx, resumer), "traced-token", "resumed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Value(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := workflow.ResumeHook(trace.ContextWithRemoteSpanContext(ctx, resumer), "missing-token", "resumed"); !errors.As(err, new(*worlds.HookNotFoundError)) {
+		t.Fatalf("missing ResumeHook err = %v", err)
+	}
+
+	var resumes []tracetest.SpanStub
+	for _, span := range exporter.GetSpans() {
+		if span.Name == "hook.resume" {
+			resumes = append(resumes, span)
+		}
+	}
+	if len(resumes) != 2 {
+		t.Fatalf("hook.resume spans = %+v", resumes)
+	}
+	resumed, missing := resumes[0], resumes[1]
+	if resumed.Parent.SpanID() != resumer.SpanID() || resumed.SpanContext.TraceID() != resumer.TraceID() {
+		t.Fatalf("hook.resume parent = %v, want the resumer's span", resumed.Parent)
+	}
+	if len(resumed.Links) != 1 || resumed.Links[0].SpanContext.TraceID() != starter.TraceID() || resumed.Links[0].SpanContext.SpanID() != starter.SpanID() {
+		t.Fatalf("hook.resume links = %+v, want the span the run was started in", resumed.Links)
+	}
+	attributes := map[attribute.Key]attribute.Value{}
+	for _, kv := range resumed.Attributes {
+		attributes[kv.Key] = kv.Value
+	}
+	if attributes["workflow.hook.token"].AsString() != "traced-token" || attributes["workflow.hook.id"].AsString() != string(stored.HookID) || attributes["workflow.run.id"].AsString() != run.ID() || resumed.Status.Code != codes.Unset {
+		t.Fatalf("hook.resume = %+v", resumed)
+	}
+	if len(missing.Links) != 0 || missing.Status.Code != codes.Error || !slices.Contains(missing.Attributes, attribute.Bool("workflow.hook.found", false)) {
+		t.Fatalf("missing hook.resume = %+v", missing)
 	}
 }
 

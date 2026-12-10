@@ -373,6 +373,10 @@ type HookResumeContext struct {
 	// formats the run reads. Empty when the run did not record them.
 	WorkflowCoreVersion string
 	NodeVersion         string
+	// TraceCarrier is the trace context the run was started in, from the
+	// traceCarrier of its ExecutionContext, which a resume's span links to.
+	// It is nil when the run was not started in a trace.
+	TraceCarrier map[string]string
 }
 
 // HookResumeContext returns the resume context a hook of the run copies
@@ -385,6 +389,7 @@ func (run Run) HookResumeContext() HookResumeContext {
 		RunSpecVersion:      run.SpecVersion,
 		WorkflowCoreVersion: executionString(run.ExecutionContext, ExecutionContextWorkflowCoreVersion),
 		NodeVersion:         executionString(run.ExecutionContext, ExecutionContextNodeVersion),
+		TraceCarrier:        ExecutionTraceCarrier(run.ExecutionContext),
 	}
 }
 
@@ -398,6 +403,7 @@ func (input EventsCreateRunInput) HookResumeContext() HookResumeContext {
 		RunSpecVersion:      SpecVersion,
 		WorkflowCoreVersion: executionString(input.ExecutionContext, ExecutionContextWorkflowCoreVersion),
 		NodeVersion:         executionString(input.ExecutionContext, ExecutionContextNodeVersion),
+		TraceCarrier:        ExecutionTraceCarrier(input.ExecutionContext),
 	}
 }
 
@@ -406,6 +412,30 @@ func (input EventsCreateRunInput) HookResumeContext() HookResumeContext {
 func executionString(executionContext map[string]any, key string) string {
 	value, _ := executionContext[key].(string)
 	return value
+}
+
+// ExecutionTraceCarrier returns the trace carrier recorded in an
+// ExecutionContext, or nil when it records none or an empty one.
+func ExecutionTraceCarrier(executionContext map[string]any) map[string]string {
+	var carrier map[string]string
+	switch recorded := executionContext[ExecutionContextTraceCarrier].(type) {
+	case map[string]string:
+		carrier = make(map[string]string, len(recorded))
+		for key, value := range recorded {
+			carrier[key] = value
+		}
+	case map[string]any:
+		carrier = make(map[string]string, len(recorded))
+		for key, value := range recorded {
+			if text, ok := value.(string); ok {
+				carrier[key] = text
+			}
+		}
+	}
+	if len(carrier) == 0 {
+		return nil
+	}
+	return carrier
 }
 
 // Hook is the view of one hook derived from its run's event log. A hook

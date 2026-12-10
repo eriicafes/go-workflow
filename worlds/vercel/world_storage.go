@@ -248,6 +248,9 @@ func toHook(values map[string]any) (worlds.Hook, error) {
 	if resume, ok := values["resumeContext"].(map[string]any); ok {
 		hook.ResumeContext = worlds.HookResumeContext{DeploymentID: str(resume, "deploymentId"), WorkflowName: str(resume, "workflowName"), EncryptionPublicKey: str(resume, "encryptionPublicKey"), WorkflowCoreVersion: str(resume, "workflowCoreVersion"), NodeVersion: str(resume, "nodeVersion")}
 		hook.ResumeContext.RunSpecVersion, _ = asInt(resume["runSpecVersion"])
+		// The resume context holds traceCarrier under the key an
+		// ExecutionContext does.
+		hook.ResumeContext.TraceCarrier = worlds.ExecutionTraceCarrier(resume)
 	}
 	hook.SpecVersion, _ = asInt(values["specVersion"])
 	if capabilities, ok := values["resumeCapabilities"].(map[string]any); ok {

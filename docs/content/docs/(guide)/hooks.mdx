@@ -153,6 +153,12 @@ if err != nil {
 This makes up to five attempts, starting immediately and waiting one second
 between attempts. Context cancellation interrupts the wait.
 
+Each resume runs in an OpenTelemetry span named `hook.resume`, a child of the
+span in the caller's context, with the hook's token, ID and run ID as
+attributes. The span links to the trace the hook's run was started in, so a
+trace viewer can follow the resume to the run it wakes. Webhook requests get
+the same span.
+
 Use `GetHook` to look up the hook that holds a token, including a retained
 one. The returned handle exposes identity and prior ownership but cannot
 receive workflow payloads. Lookup and resume operations return `ErrNotInStep`
