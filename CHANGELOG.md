@@ -1,5 +1,11 @@
 # go-workflow
 
+## 0.12.0
+
+### Minor Changes
+
+- 722a759: `ResumeHook` and webhook requests run in a `hook.resume` span linked to the trace the hook's run was started in, and `HookResumeContext` carries the run's `TraceCarrier`.
+
 ## 0.11.1
 
 ### Patch Changes
