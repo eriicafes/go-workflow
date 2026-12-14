@@ -184,6 +184,11 @@ How a delivery's span relates to the trace the run was started in follows
 - `continuous`: the run's `workflow.start` span is the parent of every
   delivery's span, so the whole run is one trace.
 
+Each step attempt also records how long its code ran in the
+`workflow.step.execute.duration` histogram, in milliseconds, with
+`workflow.step.status` set to `ok` or `error`. It uses the global meter
+provider, so set one with `otel.SetMeterProvider` to export it.
+
 A step runs with the context the runner passed to it. So a span context the
 runner puts in that context becomes the parent of the step's span, and the
 step's own instrumented I/O nests under it. Rebuild the span context the same

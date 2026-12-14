@@ -11,6 +11,8 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -75,6 +77,65 @@ func TestContinuousTraceModeParentsDeliverySpansUnderTheRunsStart(t *testing.T) 
 	step := spanNamed(t, spans, "step.execute startTracedStep")
 	if step.SpanContext.TraceID() != starter.TraceID() || !hasSpanID(executes, step.Parent.SpanID()) {
 		t.Fatalf("step.execute = %+v, want it in the run's trace under a workflow.execute span", step)
+	}
+}
+
+func TestStepExecutionDurationIsRecordedPerAttemptWithItsStatus(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	previous := otel.GetMeterProvider()
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	defer otel.SetMeterProvider(previous)
+
+	world := testworld.New(worlds.Runners(
+		workflow.Use(func(ctx context.Context, _ startTracedInput) (tracedStepOutput, error) {
+			_, err := workflow.Step(ctx, startTracedStep, 1)
+			return tracedStepOutput{}, err
+		}),
+		workflow.Use(func(ctx context.Context, _ tracedStepInput) (tracedStepOutput, error) {
+			_, err := workflow.Step(ctx, tracedStep, 1, workflow.StepOptions{MaxRetries: 1})
+			return tracedStepOutput{}, err
+		}),
+	))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	ok, err := workflow.Start(ctx, startTracedInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ok.Value(ctx); err != nil {
+		t.Fatal(err)
+	}
+	failing, err := workflow.Start(ctx, tracedStepInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := failing.Value(ctx); err == nil {
+		t.Fatal("expected the step to fail")
+	}
+
+	var collected metricdata.ResourceMetrics
+	if err := reader.Collect(ctx, &collected); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]uint64{}
+	for _, scope := range collected.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != "workflow.step.execute.duration" {
+				continue
+			}
+			if m.Unit != "ms" {
+				t.Fatalf("unit = %q", m.Unit)
+			}
+			for _, point := range m.Data.(metricdata.Histogram[float64]).DataPoints {
+				status, _ := point.Attributes.Value("workflow.step.status")
+				counts[status.AsString()] += point.Count
+			}
+		}
+	}
+	// One attempt succeeded, and the failing step's two attempts failed.
+	if counts["ok"] != 1 || counts["error"] != 2 || len(counts) != 2 {
+		t.Fatalf("step durations by status = %v", counts)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -118,4 +119,23 @@ func traceRun(ctx context.Context, run worlds.Run) {
 		delivery.span.AddLink(link)
 		delivery.linked = true
 	}
+}
+
+// recordStepExecutionDuration records elapsed, how long a step attempt's code
+// ran, in the Workflow SDK's workflow.step.execute.duration histogram, in
+// milliseconds, with the attempt's workflow.step.status: "error" when its code
+// returned err, "ok" otherwise.
+func recordStepExecutionDuration(ctx context.Context, elapsed time.Duration, err error) {
+	histogram, histogramErr := worlds.Meter().Float64Histogram("workflow.step.execute.duration",
+		metric.WithDescription("Duration of user step execution"),
+		metric.WithUnit("ms"),
+	)
+	if histogramErr != nil {
+		return
+	}
+	status := "ok"
+	if err != nil {
+		status = "error"
+	}
+	histogram.Record(ctx, float64(elapsed)/float64(time.Millisecond), metric.WithAttributes(attribute.String("workflow.step.status", status)))
 }

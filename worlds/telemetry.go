@@ -8,6 +8,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -40,6 +41,12 @@ func TraceModeFromEnv() TraceMode {
 // spans with.
 func Tracer() trace.Tracer {
 	return otel.Tracer("github.com/eriicafes/go-workflow")
+}
+
+// Meter returns the global OpenTelemetry meter go-workflow records its
+// metrics with.
+func Meter() metric.Meter {
+	return otel.Meter("github.com/eriicafes/go-workflow")
 }
 
 // DisplayName returns the short name of a workflow or step name, as spans

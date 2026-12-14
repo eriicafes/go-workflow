@@ -414,11 +414,20 @@ func startStepSpan(ctx context.Context, execution *Execution, stepID worlds.Step
 }
 
 // invokeTraced calls invoke in a step.execute span around the step's code,
-// and records the attempt's result on span, the attempt's span.
+// records the attempt's result on span, the attempt's span, and records how
+// long the code ran in the workflow.step.execute.duration histogram. A
+// deliveryError ends the replay rather than the attempt, so it records
+// neither.
 func invokeTraced[In, Out any](ctx context.Context, span trace.Span, execution *Execution, target bool, fn func(context.Context, In) (Out, error), input In) (Out, error) {
 	ctx, code := worlds.Tracer().Start(ctx, "step.execute")
+	started := time.Now()
 	value, err := invoke(ctx, execution, target, fn, input)
+	elapsed := time.Since(started)
 	worlds.EndSpan(code, err)
+	if errors.As(err, new(deliveryError)) {
+		return value, err
+	}
+	recordStepExecutionDuration(ctx, elapsed, err)
 	if err != nil {
 		span.SetAttributes(attribute.String("step.status", "failed"))
 		span.RecordError(err)
