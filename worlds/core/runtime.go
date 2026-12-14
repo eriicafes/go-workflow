@@ -827,7 +827,7 @@ func stepRetryDue(events []worlds.Event, stepID worlds.StepID) (time.Time, bool)
 // wake queues a flow of run, without an idempotency key, so the flow
 // consumes what the delivery recorded.
 func (r *Runtime) wake(ctx context.Context, run worlds.Run) error {
-	_, err := worlds.Publish(ctx, r.world, worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: worlds.SpecVersion})
+	_, err := worlds.QueueMessage(ctx, r.world, worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: worlds.SpecVersion})
 	return err
 }
 
@@ -1007,7 +1007,7 @@ func (r *Runtime) recoverDivergence(ctx context.Context, input worlds.QueueInput
 	// delivered, still live, would absorb.
 	input.NotBefore, input.IdempotencyKey = nil, ""
 	input.ReplayDivergenceCount++
-	_, err := worlds.Publish(ctx, r.world, input)
+	_, err := worlds.QueueMessage(ctx, r.world, input)
 	return err
 }
 
@@ -1032,7 +1032,7 @@ func (r *Runtime) reroute(ctx context.Context, run worlds.Run, input worlds.Queu
 		// The re-route is a new message, which the key of the one being
 		// delivered, still live, would absorb.
 		input.IdempotencyKey = ""
-		_, err := worlds.Publish(ctx, r.world, input)
+		_, err := worlds.QueueMessage(ctx, r.world, input)
 		if !errors.Is(err, worlds.ErrDeploymentUnavailable) {
 			return err
 		}

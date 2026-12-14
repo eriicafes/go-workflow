@@ -85,9 +85,9 @@ func TraceCarrierLink(carrier map[string]string) (trace.Link, bool) {
 	return trace.Link{SpanContext: origin}, origin.IsValid()
 }
 
-// Publish queues input with queue in a queue.publish producer span, as the
-// Workflow SDK's runtime records each message it sends.
-func Publish(ctx context.Context, queue Queue, input QueueInput) (result QueueResult, err error) {
+// QueueMessage queues input with queue in a queue.publish producer span, as
+// the Workflow SDK's runtime records each message it sends.
+func QueueMessage(ctx context.Context, queue Queue, input QueueInput) (result QueueResult, err error) {
 	input = withTraceCarriers(ctx, []QueueInput{input})[0]
 	ctx, span := startPublishSpan(ctx, input.QueueName)
 	defer func() {

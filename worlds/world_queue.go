@@ -131,7 +131,7 @@ type (
 		// ignores. Zero means the queue does not report it.
 		CreatedAt time.Time
 		// TraceCarrier is the trace context the delivery was sent in, set
-		// by Publish and QueueAll in continuous trace mode. The delivery's
+		// by QueueMessage and QueueAll in continuous trace mode. The delivery's
 		// span is a child of it, so each delivery continues the trace of
 		// the one that sent it.
 		TraceCarrier map[string]string `json:",omitempty"`
