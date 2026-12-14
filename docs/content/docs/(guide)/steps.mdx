@@ -176,7 +176,9 @@ the global tracer provider, so they are recorded once you set one with
 - Each step attempt runs in a `step.execute <step>` span, such as
   `step.execute sendEmail`, with the run ID, step ID and attempt as
   attributes, and the step's code runs in a `step.execute` span under it. A
-  failed attempt records its error.
+  failed attempt records its error, its `error.category` (`fatal`,
+  `retryable` or `transient`), and whether the step will retry, failed as
+  fatal, or ran out of retries.
 
 Each delivery also carries `workflow.run_id` and `workflow.name` as
 OpenTelemetry baggage, so instrumented calls your steps make send them when

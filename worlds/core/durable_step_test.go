@@ -302,9 +302,68 @@ func TestDurableStepSpansEachAttemptUnderTheRunnersSpan(t *testing.T) {
 		for _, kv := range span.Attributes {
 			attributes[kv.Key] = kv.Value
 		}
-		if attributes["workflow.run.id"].AsString() != run.ID() || attributes["step.attempt"].AsInt64() != int64(i+1) || attributes["step.status"].AsString() != "failed" {
+		if attributes["workflow.run.id"].AsString() != run.ID() || attributes["step.attempt"].AsInt64() != int64(i+1) || attributes["step.max_retries"].AsInt64() != 1 {
 			t.Fatalf("attributes = %v", span.Attributes)
 		}
+		if attributes["error.category"].AsString() != "retryable" || !attributes["error.retryable"].AsBool() || attributes["step.error.message"].AsString() != "try again" {
+			t.Fatalf("error attributes = %v", span.Attributes)
+		}
+		// The first attempt is retried, and the second exhausts the retries.
+		retried := attributes["step.retry.will_retry"].AsBool() && attributes["step.retry.timeout_seconds"].AsInt64() >= 1 && attributes["step.status"].AsString() == "running"
+		exhausted := attributes["step.retry.exhausted"].AsBool() && attributes["step.status"].AsString() == "failed"
+		if (i == 0 && !retried) || (i == 1 && !exhausted) {
+			t.Fatalf("attempt %d attributes = %v", i+1, span.Attributes)
+		}
+	}
+}
+
+type fatalTracedStepInput struct{}
+
+func (fatalTracedStepInput) Workflow(tracedStepOutput) {}
+
+func completingTracedStep(context.Context, int) (int, error) { return 1, nil }
+
+func failingTracedStep(context.Context, int) (int, error) {
+	return 0, workflow.FatalError(errors.New("stop"))
+}
+
+func TestDurableStepSpanRecordsAFatalErrorAndACompletedStep(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	defer otel.SetTracerProvider(previous)
+	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ fatalTracedStepInput) (tracedStepOutput, error) {
+		if _, err := workflow.Step(ctx, completingTracedStep, 1); err != nil {
+			return tracedStepOutput{}, err
+		}
+		_, err := workflow.Step(ctx, failingTracedStep, 1)
+		return tracedStepOutput{}, err
+	})))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, fatalTracedStepInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Value(ctx); err == nil {
+		t.Fatal("expected the step to fail")
+	}
+	attributes := map[string]map[attribute.Key]attribute.Value{}
+	for _, span := range exporter.GetSpans() {
+		if span.Name == "step.execute completingTracedStep" || span.Name == "step.execute failingTracedStep" {
+			attributes[span.Name] = map[attribute.Key]attribute.Value{}
+			for _, kv := range span.Attributes {
+				attributes[span.Name][kv.Key] = kv.Value
+			}
+		}
+	}
+	if completed := attributes["step.execute completingTracedStep"]; completed["step.status"].AsString() != "completed" {
+		t.Fatalf("completed step attributes = %v", completed)
+	}
+	failed := attributes["step.execute failingTracedStep"]
+	if failed["step.status"].AsString() != "failed" || !failed["step.fatal_error"].AsBool() || failed["error.category"].AsString() != "fatal" || failed["error.retryable"].AsBool() || failed["step.retry.will_retry"].AsBool() {
+		t.Fatalf("failed step attributes = %v", failed)
 	}
 }
 

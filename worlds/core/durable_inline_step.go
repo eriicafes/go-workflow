@@ -147,13 +147,13 @@ func pendingRun[In, Out any](ctx context.Context, execution *Execution, stepID w
 			return worlds.DataStepResult{}, err
 		}
 		defer stop()
-		stepCtx, span := startStepSpan(stepCtx, execution, stepID, name, attempt)
+		stepCtx, span := startStepSpan(stepCtx, execution, stepID, name, attempt, maxRetries)
 		defer span.End()
 		if attempt == 1 {
 			codeStarted := time.Now()
 			defer func() { latency.record(&result, codeStarted) }()
 		}
-		value, callErr := invokeTraced(stepCtx, span, execution, false, fn, input)
+		value, callErr := invokeTraced(stepCtx, execution, false, fn, input)
 		var delivery deliveryError
 		if errors.As(callErr, &delivery) {
 			return worlds.DataStepResult{}, delivery.cause
@@ -161,12 +161,16 @@ func pendingRun[In, Out any](ctx context.Context, execution *Execution, stepID w
 		if callErr != nil {
 			// An inline step's retry is handed to a message sent now.
 			failure, retryAfter := stepRetry(callErr, name, maxRetries, attempt, time.Now())
+			traceStepResult(span, callErr, retryAfter)
 			return worlds.DataStepResult{Error: execution.encodeError(failure), RetryAfter: retryAfter}, nil
 		}
 		output, err := execution.EncodePayload(value)
 		if err != nil {
-			return worlds.DataStepResult{Error: execution.encodeError(stepReturnSerializationError(err))}, nil
+			failure := stepReturnSerializationError(err)
+			traceStepResult(span, failure, nil)
+			return worlds.DataStepResult{Error: execution.encodeError(failure)}, nil
 		}
+		traceStepResult(span, nil, nil)
 		return worlds.DataStepResult{Result: output}, nil
 	}
 }
