@@ -1,5 +1,12 @@
 # go-workflow
 
+## 0.13.0
+
+### Minor Changes
+
+- c82f86b: Record the Workflow SDK's OpenTelemetry spans, metrics and baggage, with `WORKFLOW_TRACE_MODE` choosing linked or continuous traces.
+- b9eec45: Step spans are renamed from `step <fn>` to `step.execute <fn>`.
+
 ## 0.12.0
 
 ### Minor Changes
