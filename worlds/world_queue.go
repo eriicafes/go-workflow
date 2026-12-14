@@ -130,6 +130,11 @@ type (
 		// before Runtime.Execute when its queue reports it, and Queue
 		// ignores. Zero means the queue does not report it.
 		CreatedAt time.Time
+		// TraceCarrier is the trace context the delivery was sent in, set
+		// by Publish and QueueAll in continuous trace mode. The delivery's
+		// span is a child of it, so each delivery continues the trace of
+		// the one that sent it.
+		TraceCarrier map[string]string `json:",omitempty"`
 		// SDKMessage is set on a delivery a Workflow SDK runtime queued
 		// through world-http: the SDK's queue name and message, encoded as
 		// the JSON object {queueName, message}, with Uint8Array values as
@@ -197,6 +202,7 @@ func QueueAll(ctx context.Context, queue Queue, items []QueueInput) (_ []QueueRe
 	if len(items) == 0 {
 		return nil, nil
 	}
+	items = withTraceCarriers(ctx, items)
 	ctx, span := startPublishSpan(ctx, items[0].QueueName, attribute.Int("messaging.batch.message_count", len(items)))
 	defer func() { EndSpan(span, err) }()
 	results, err := queue.QueueBatch(ctx, QueueBatchInput{Items: items})

@@ -3,6 +3,7 @@ package worlds
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 
 	"go.opentelemetry.io/otel"
@@ -87,6 +88,7 @@ func TraceCarrierLink(carrier map[string]string) (trace.Link, bool) {
 // Publish queues input with queue in a queue.publish producer span, as the
 // Workflow SDK's runtime records each message it sends.
 func Publish(ctx context.Context, queue Queue, input QueueInput) (result QueueResult, err error) {
+	input = withTraceCarriers(ctx, []QueueInput{input})[0]
 	ctx, span := startPublishSpan(ctx, input.QueueName)
 	defer func() {
 		if result.MessageID != "" {
@@ -95,6 +97,29 @@ func Publish(ctx context.Context, queue Queue, input QueueInput) (result QueueRe
 		EndSpan(span, err)
 	}()
 	return queue.Queue(ctx, input)
+}
+
+// withTraceCarriers returns items with the trace context of ctx as the
+// TraceCarrier of each that has none, in continuous trace mode, as the
+// Workflow SDK sends each message with the context it was sent in. It
+// returns items unchanged in linked mode, where a delivery links to the
+// trace its run was started in instead.
+func withTraceCarriers(ctx context.Context, items []QueueInput) []QueueInput {
+	if TraceModeFromEnv() != TraceContinuous || !trace.SpanContextFromContext(ctx).IsValid() {
+		return items
+	}
+	carrier := propagation.MapCarrier{}
+	otel.GetTextMapPropagator().Inject(ctx, carrier)
+	if len(carrier) == 0 {
+		return items
+	}
+	items = slices.Clone(items)
+	for index := range items {
+		if items[index].TraceCarrier == nil {
+			items[index].TraceCarrier = carrier
+		}
+	}
+	return items
 }
 
 // startPublishSpan starts the queue.publish producer span of a send to the

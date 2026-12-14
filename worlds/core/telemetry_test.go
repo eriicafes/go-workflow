@@ -2,7 +2,9 @@ package core_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,6 +108,74 @@ func TestContinuousTraceModeParentsDeliverySpansUnderTheRunsStart(t *testing.T) 
 	if step.SpanContext.TraceID() != starter.TraceID() || !ok || !hasSpanID(executes, replay.Parent.SpanID()) {
 		t.Fatalf("step.execute = %+v, want it in the run's trace under a delivery's workflow.run span", step)
 	}
+}
+
+type chainedTracedInput struct{}
+
+func (chainedTracedInput) Workflow(tracedStepOutput) {}
+
+var chainedTracedAttempts atomic.Int32
+
+// chainedTracedStep fails its first attempt, so its retry is sent as a
+// delivery of its own.
+func chainedTracedStep(context.Context, int) (int, error) {
+	if chainedTracedAttempts.Add(1) == 1 {
+		return 0, workflow.RetryableError(errors.New("try again"), time.Millisecond)
+	}
+	return 0, nil
+}
+
+func TestContinuousTraceModeChainsEachDeliveryUnderTheOneThatSentIt(t *testing.T) {
+	t.Setenv("WORKFLOW_TRACE_MODE", "continuous")
+	exporter := tracetest.NewInMemoryExporter()
+	previousProvider, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	defer func() {
+		otel.SetTracerProvider(previousProvider)
+		otel.SetTextMapPropagator(previousPropagator)
+	}()
+	chainedTracedAttempts.Store(0)
+	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ chainedTracedInput) (tracedStepOutput, error) {
+		_, err := workflow.Step(ctx, chainedTracedStep, 1)
+		return tracedStepOutput{}, err
+	})))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	starter := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{9}, SpanID: trace.SpanID{10}, TraceFlags: trace.FlagsSampled, Remote: true})
+	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), chainedTracedInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Value(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		spans := exporter.GetSpans()
+		start := spanNamed(t, spans, "workflow.start chainedTracedInput")
+		executes := spansNamed(spans, "workflow.execute chainedTracedInput")
+		if len(executes) < 2 || len(spansNamed(spans, "step.execute chainedTracedStep")) < 2 {
+			continue
+		}
+		// Each delivery is in the run's trace. The first is a child of the
+		// run's start, and a later one descends from the delivery that sent
+		// it.
+		var first, chained bool
+		for _, execute := range executes {
+			if execute.SpanContext.TraceID() != starter.TraceID() {
+				t.Fatalf("workflow.execute = %+v, want it in the run's trace", execute)
+			}
+			sender, ok := enclosingSpan(spans, execute, "workflow.execute chainedTracedInput")
+			first = first || execute.Parent.SpanID() == start.SpanContext.SpanID()
+			chained = chained || (ok && sender.SpanContext.SpanID() != execute.SpanContext.SpanID())
+		}
+		if !first || !chained {
+			t.Fatalf("workflow.execute spans = %+v, want the first under workflow.start and a later one under an earlier delivery", executes)
+		}
+		return
+	}
+	t.Fatalf("the run's deliveries did not end their spans: %v", exporter.GetSpans())
 }
 
 type suspendedTracedInput struct{}
@@ -259,6 +329,20 @@ func spanNamed(t *testing.T, spans []tracetest.SpanStub, name string) tracetest.
 func hasSpanID(spans []tracetest.SpanStub, id trace.SpanID) bool {
 	_, ok := spanWithID(spans, id)
 	return ok
+}
+
+// enclosingSpan returns the nearest ancestor of span named name.
+func enclosingSpan(spans []tracetest.SpanStub, span tracetest.SpanStub, name string) (tracetest.SpanStub, bool) {
+	for {
+		parent, ok := spanWithID(spans, span.Parent.SpanID())
+		if !ok {
+			return tracetest.SpanStub{}, false
+		}
+		if parent.Name == name {
+			return parent, true
+		}
+		span = parent
+	}
 }
 
 func spanWithID(spans []tracetest.SpanStub, id trace.SpanID) (tracetest.SpanStub, bool) {

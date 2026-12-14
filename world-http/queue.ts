@@ -1,3 +1,4 @@
+import type { Counter } from "@opentelemetry/api";
 import type { MessageId, World } from "@workflow/world";
 import { runCreation, type RunCreation } from "./events.js";
 import { GO_SPEC_VERSION, durationNanoseconds } from "./utils.js";
@@ -10,7 +11,10 @@ export function queueHandler(prefix: string, handler: Parameters<World["createQu
 		if (request.method !== "POST") {
 			return Response.json({ error: "world-http: deliveries are POST requests" }, { status: 405 });
 		}
-		if (expected !== undefined && !sameSecret(request.headers.get("Authorization") ?? "", expected)) {
+		const presented = request.headers.get("Authorization");
+		if (expected !== undefined && !sameSecret(presented ?? "", expected)) {
+			// Counted, not awaited: the 401 does not wait on a meter.
+			void recordDeliveryRefused(presented ? "wrong-key" : "no-key");
 			return Response.json({ error: "world-http: the delivery's token is not the World's" }, { status: 401 });
 		}
 		const queueName = request.headers.get("x-vqs-queue-name");
@@ -137,4 +141,30 @@ function sameSecret(actual: string, expected: string): boolean {
 		difference |= actual.charCodeAt(index) ^ expected.charCodeAt(index);
 	}
 	return difference === 0;
+}
+
+// flowRoute is the route of the Workflow SDK's flow deliveries.
+const flowRoute = "/.well-known/workflow/v1/flow";
+
+let refusedCounter: Promise<Counter | undefined> | undefined;
+
+// recordDeliveryRefused counts a delivery refused for not carrying the World's
+// token in the Workflow SDK's workflow.queue.delivery.refused counter, with
+// the same attributes as the SDK's queue key refusals. It does nothing when
+// @opentelemetry/api, an optional peer dependency, is not installed.
+async function recordDeliveryRefused(reason: "no-key" | "wrong-key"): Promise<void> {
+	refusedCounter ??= import("@opentelemetry/api").then(
+		(api) =>
+			api.metrics.getMeter("workflow").createCounter("workflow.queue.delivery.refused", {
+				description: "Queue deliveries a route refused because they did not carry the process queue key",
+				unit: "{delivery}",
+			}),
+		() => undefined,
+	);
+	const counter = await refusedCounter;
+	counter?.add(1, {
+		"workflow.world": process.env.WORKFLOW_TARGET_WORLD || (process.env.VERCEL_DEPLOYMENT_ID ? "vercel" : "local"),
+		"http.route": flowRoute,
+		"workflow.queue.refusal_reason": reason,
+	});
 }

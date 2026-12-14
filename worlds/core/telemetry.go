@@ -29,9 +29,11 @@ type deliverySpanKey struct{}
 // a consumer span, as the Workflow SDK records each queue delivery. How it
 // relates to the trace the run was started in follows the trace mode of
 // WORKFLOW_TRACE_MODE: in linked mode the span is a child of the span in ctx
-// and links to that trace once the run is read; in continuous mode that trace
-// is the span's parent, read from the delivery's run creation or the run, and
-// the span links to the span in ctx.
+// and links to that trace once the run is read. In continuous mode its parent
+// is the trace context the delivery was sent in, so deliveries chain into one
+// trace, and the span links to the span in ctx. A delivery sent without one,
+// such as a World's recovery, falls back to the trace the run was started in,
+// read from the delivery's run creation or the run.
 func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput) (context.Context, *deliverySpan) {
 	delivery := &deliverySpan{mode: worlds.TraceModeFromEnv()}
 	name := input.WorkflowName
@@ -41,14 +43,9 @@ func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput
 	options := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindConsumer)}
 	parent := ctx
 	if delivery.mode == worlds.TraceContinuous {
-		var carrier map[string]string
-		if input.RunInput != nil {
-			carrier = worlds.ExecutionTraceCarrier(input.RunInput.ExecutionContext)
-		} else if run, err := r.world.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: worlds.ResolveDataNone}); err == nil {
-			carrier = worlds.ExecutionTraceCarrier(run.ExecutionContext)
-			if name == "" {
-				name = run.WorkflowName
-			}
+		carrier := input.TraceCarrier
+		if _, ok := worlds.TraceCarrierLink(carrier); !ok {
+			carrier = r.runTraceCarrier(ctx, input, &name)
 		}
 		if local := trace.SpanContextFromContext(ctx); local.IsValid() {
 			options = append(options, trace.WithLinks(trace.Link{SpanContext: local}))
@@ -105,6 +102,23 @@ func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput
 	}
 	ctx, delivery.span = worlds.Tracer().Start(parent, spanName, append(options, trace.WithAttributes(attributes...))...)
 	return context.WithValue(ctx, deliverySpanKey{}, delivery), delivery
+}
+
+// runTraceCarrier returns the trace context the run of the delivery input was
+// started in, from its run creation or the run, and sets *name to the run's
+// workflow when it is empty.
+func (r *Runtime) runTraceCarrier(ctx context.Context, input worlds.QueueInput, name *string) map[string]string {
+	if input.RunInput != nil {
+		return worlds.ExecutionTraceCarrier(input.RunInput.ExecutionContext)
+	}
+	run, err := r.world.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: worlds.ResolveDataNone})
+	if err != nil {
+		return nil
+	}
+	if *name == "" {
+		*name = run.WorkflowName
+	}
+	return worlds.ExecutionTraceCarrier(run.ExecutionContext)
 }
 
 // end ends the delivery's span. A Redelivery is not recorded as an error.

@@ -168,3 +168,20 @@ func TestFlowDeliveryNamesTheInlineStepTheRuntimeRan(t *testing.T) {
 		t.Fatalf("flow delivery names %q, want %s", named, want)
 	}
 }
+
+func TestQueueMessageCarriesTheDeliverysTraceCarrier(t *testing.T) {
+	carrier := map[string]string{"traceparent": "00-0102030405060708090a0b0c0d0e0f10-0102030405060708-01"}
+	data, err := json.Marshal(newQueueMessage("message", worlds.QueueInput{RunID: "wrun_1", TraceCarrier: carrier}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var message queueMessage
+	if err := json.Unmarshal(data, &message); err != nil {
+		t.Fatal(err)
+	}
+	var wire map[string]any
+	_ = json.Unmarshal(data, &wire)
+	if got := message.input().TraceCarrier["traceparent"]; got != carrier["traceparent"] || wire["traceCarrier"] == nil {
+		t.Fatalf("message = %s", data)
+	}
+}
