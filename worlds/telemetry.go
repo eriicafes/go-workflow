@@ -84,6 +84,29 @@ func TraceCarrierLink(carrier map[string]string) (trace.Link, bool) {
 	return trace.Link{SpanContext: origin}, origin.IsValid()
 }
 
+// Publish queues input with queue in a queue.publish producer span, as the
+// Workflow SDK's runtime records each message it sends.
+func Publish(ctx context.Context, queue Queue, input QueueInput) (result QueueResult, err error) {
+	ctx, span := startPublishSpan(ctx, input.QueueName)
+	defer func() {
+		if result.MessageID != "" {
+			span.SetAttributes(attribute.String("messaging.message.id", result.MessageID))
+		}
+		EndSpan(span, err)
+	}()
+	return queue.Queue(ctx, input)
+}
+
+// startPublishSpan starts the queue.publish producer span of a send to the
+// queue name, which is empty for the World's default queue.
+func startPublishSpan(ctx context.Context, name string, attributes ...attribute.KeyValue) (context.Context, trace.Span) {
+	attributes = append(attributes, attribute.String("messaging.operation.type", "publish"))
+	if name != "" {
+		attributes = append(attributes, attribute.String("messaging.destination.name", name))
+	}
+	return Tracer().Start(ctx, "queue.publish", trace.WithSpanKind(trace.SpanKindProducer), trace.WithAttributes(attributes...))
+}
+
 // StartHookResumeSpan starts the hook.resume span of a resume of the hook
 // with token, with the global OpenTelemetry tracer, as a child of the span
 // in ctx. TraceHookResume adds the hook to it once the resume finds it, and

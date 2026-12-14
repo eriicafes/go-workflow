@@ -155,7 +155,7 @@ func CancelContext(ctx context.Context, ref cancellationReference, cause error) 
 	if err != nil {
 		return cancellationData{}, err
 	}
-	_, err = world.Queue(ctx, queue)
+	_, err = worlds.Publish(ctx, world, queue)
 	return data, err
 }
 

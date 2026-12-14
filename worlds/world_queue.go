@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Queue stores deliveries for the runtime. Each delivery makes the runtime
@@ -186,14 +188,17 @@ func (e *QueueBatchError) Error() string {
 
 func (e *QueueBatchError) Unwrap() error { return e.Err }
 
-// QueueAll stores items with one QueueBatch and returns its results, with an
-// error unless every item was stored: QueueBatch's own, or a
-// *QueueBatchError. The items already stored stay stored, so a caller that
-// sends the items again after an error gives each an IdempotencyKey.
-func QueueAll(ctx context.Context, queue Queue, items []QueueInput) ([]QueueResult, error) {
+// QueueAll stores items with one QueueBatch, in a queue.publish producer
+// span, and returns its results, with an error unless every item was stored:
+// QueueBatch's own, or a *QueueBatchError. The items already stored stay
+// stored, so a caller that sends the items again after an error gives each an
+// IdempotencyKey.
+func QueueAll(ctx context.Context, queue Queue, items []QueueInput) (_ []QueueResult, err error) {
 	if len(items) == 0 {
 		return nil, nil
 	}
+	ctx, span := startPublishSpan(ctx, items[0].QueueName, attribute.Int("messaging.batch.message_count", len(items)))
+	defer func() { EndSpan(span, err) }()
 	results, err := queue.QueueBatch(ctx, QueueBatchInput{Items: items})
 	if err != nil {
 		return results, err

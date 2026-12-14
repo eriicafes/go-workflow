@@ -827,7 +827,7 @@ func stepRetryDue(events []worlds.Event, stepID worlds.StepID) (time.Time, bool)
 // wake queues a flow of run, without an idempotency key, so the flow
 // consumes what the delivery recorded.
 func (r *Runtime) wake(ctx context.Context, run worlds.Run) error {
-	_, err := r.world.Queue(ctx, worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: worlds.SpecVersion})
+	_, err := worlds.Publish(ctx, r.world, worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: worlds.SpecVersion})
 	return err
 }
 
@@ -953,9 +953,12 @@ func (r *Runtime) failStep(ctx context.Context, input worlds.QueueInput, executi
 	return r.completeStep(ctx, execution, stepID, worlds.DataStepResult{Error: execution.encodeError(failure)})
 }
 
-// run preserves error panics, including replay control, and converts other
-// application panic values into workflow errors.
+// run runs the workflow function in its workflow.run span. It preserves
+// error panics, including replay control, and converts other application
+// panic values into workflow errors.
 func (r *Runtime) run(runner worlds.Runner, ctx context.Context, input []byte) (output []byte, err error) {
+	ctx, span := startWorkflowRunSpan(ctx)
+	defer func() { endWorkflowRunSpan(ctx, span, err) }()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if recoveredError, ok := recovered.(error); ok {
@@ -1004,7 +1007,7 @@ func (r *Runtime) recoverDivergence(ctx context.Context, input worlds.QueueInput
 	// delivered, still live, would absorb.
 	input.NotBefore, input.IdempotencyKey = nil, ""
 	input.ReplayDivergenceCount++
-	_, err := r.world.Queue(ctx, input)
+	_, err := worlds.Publish(ctx, r.world, input)
 	return err
 }
 
@@ -1029,7 +1032,7 @@ func (r *Runtime) reroute(ctx context.Context, run worlds.Run, input worlds.Queu
 		// The re-route is a new message, which the key of the one being
 		// delivered, still live, would absorb.
 		input.IdempotencyKey = ""
-		_, err := r.world.Queue(ctx, input)
+		_, err := worlds.Publish(ctx, r.world, input)
 		if !errors.Is(err, worlds.ErrDeploymentUnavailable) {
 			return err
 		}

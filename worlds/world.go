@@ -315,7 +315,7 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 		}
 	}
 	queue.CompleteWaits = selected
-	_, err = world.Queue(ctx, queue)
+	_, err = Publish(ctx, world, queue)
 	if err != nil {
 		return 0, err
 	}
@@ -353,7 +353,7 @@ func StartRun(ctx context.Context, world World, input EventsCreateRunInput) erro
 		_, err := world.EventsCreateRun(ctx, input)
 		created <- err
 	}()
-	_, queueErr := world.Queue(ctx, StartQueueInput(input))
+	_, queueErr := Publish(ctx, world, StartQueueInput(input))
 	createErr := <-created
 	if queueErr != nil {
 		return queueErr
@@ -506,7 +506,7 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 	if world.Capabilities().DeploymentAffinity {
 		queue.DeploymentID = hook.ResumeContext.DeploymentID
 	}
-	_, queueErr := world.Queue(ctx, queue)
+	_, queueErr := Publish(ctx, world, queue)
 retry:
 	for attempt := 1; queueErr != nil && attempt < resumeQueueAttempts; attempt++ {
 		timer := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
@@ -517,7 +517,7 @@ retry:
 			break retry
 		case <-timer.C:
 		}
-		_, queueErr = world.Queue(ctx, queue)
+		_, queueErr = Publish(ctx, world, queue)
 	}
 	if queueErr == nil {
 		return result, err

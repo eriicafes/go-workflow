@@ -149,9 +149,11 @@ func TestStreamReportedTelemetry(t *testing.T) {
 		tree := newSpanTree(t, exporter.GetSpans())
 		root, step1, step2, tool := tree.one(t, "invoke_agent fake-model"), tree.one(t, "step 1"), tree.one(t, "step 2"), tree.one(t, "execute_tool wait")
 		// The run's start and each of its deliveries are traces of their
-		// own, and the call's spans are in its delivery's trace.
+		// own, and the call's spans are in its delivery's trace. The
+		// runtime's own spans, its replays and queue sends, are not the
+		// call's.
 		for _, span := range exporter.GetSpans() {
-			if strings.HasPrefix(span.Name, "workflow.") {
+			if strings.HasPrefix(span.Name, "workflow.") || span.Name == "queue.publish" {
 				continue
 			}
 			if span.SpanContext.TraceID() != root.SpanContext.TraceID() {

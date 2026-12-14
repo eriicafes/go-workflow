@@ -2,10 +2,12 @@ package core
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -81,6 +83,22 @@ func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput
 	if delivery.mode == worlds.TraceContinuous {
 		attributes = append(attributes, attribute.Bool("workflow.trace.propagated", delivery.linked))
 	}
+	// The delivery's run and workflow travel as baggage, as the Workflow SDK
+	// sets them, after any trace context read into parent.
+	bag := baggage.FromContext(parent)
+	members := []baggage.Member{}
+	if member, err := baggage.NewMemberRaw("workflow.run_id", string(input.RunID)); err == nil {
+		members = append(members, member)
+	}
+	if member, err := baggage.NewMemberRaw("workflow.name", name); err == nil && name != "" {
+		members = append(members, member)
+	}
+	for _, member := range members {
+		if next, err := bag.SetMember(member); err == nil {
+			bag = next
+		}
+	}
+	parent = baggage.ContextWithBaggage(parent, bag)
 	spanName := "workflow.execute"
 	if name != "" {
 		spanName += " " + worlds.DisplayName(name)
@@ -138,4 +156,39 @@ func recordStepExecutionDuration(ctx context.Context, elapsed time.Duration, err
 		status = "error"
 	}
 	histogram.Record(ctx, float64(elapsed)/float64(time.Millisecond), metric.WithAttributes(attribute.String("workflow.step.status", status)))
+}
+
+// startWorkflowRunSpan starts the workflow.run span of a replay of the
+// workflow function of the execution in ctx.
+func startWorkflowRunSpan(ctx context.Context) (context.Context, trace.Span) {
+	execution, ok := ExecutionFromContext(ctx)
+	if !ok {
+		return ctx, trace.SpanFromContext(ctx)
+	}
+	run := execution.Run()
+	return worlds.Tracer().Start(ctx, "workflow.run "+worlds.DisplayName(run.WorkflowName), trace.WithAttributes(
+		attribute.String("workflow.name", run.WorkflowName),
+		attribute.String("workflow.run.id", string(run.RunID)),
+		attribute.String("workflow.run.status", string(run.Status)),
+		attribute.Int("workflow.events.count", len(execution.events)),
+		attribute.String("workflow.execution.mode", "replay"),
+	))
+}
+
+// endWorkflowRunSpan ends span, the workflow.run span of the execution in
+// ctx, whose workflow function returned err. A replay that suspended records
+// the steps and waits it left to run.
+func endWorkflowRunSpan(ctx context.Context, span trace.Span, err error) {
+	execution, ok := ExecutionFromContext(ctx)
+	if !ok {
+		return
+	}
+	if errors.Is(err, errReplaySuspended) {
+		span.SetAttributes(
+			attribute.String("workflow.suspension.state", "suspended"),
+			attribute.Int("workflow.suspension.step_count", len(execution.pending)),
+			attribute.Int("workflow.suspension.wait_count", len(execution.pendingWaits)),
+		)
+	}
+	span.End()
 }

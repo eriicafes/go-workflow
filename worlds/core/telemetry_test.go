@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -22,7 +24,15 @@ type startTracedInput struct{}
 
 func (startTracedInput) Workflow(tracedStepOutput) {}
 
-func startTracedStep(context.Context, int) (int, error) { return 0, nil }
+// startTracedStep fails unless its context carries its run and workflow as
+// baggage.
+func startTracedStep(ctx context.Context, _ int) (int, error) {
+	bag, metadata := baggage.FromContext(ctx), workflow.GetWorkflowMetadata(ctx)
+	if bag.Member("workflow.run_id").Value() != metadata.RunID || bag.Member("workflow.name").Value() != metadata.Name {
+		return 0, workflow.FatalError(fmt.Errorf("baggage = %v, want run %s of %s", bag, metadata.RunID, metadata.Name))
+	}
+	return 0, nil
+}
 
 func TestDeliverySpansLinkToTheTraceTheRunWasStartedIn(t *testing.T) {
 	spans, starter, runID := runTracedWorkflow(t)
@@ -47,9 +57,26 @@ func TestDeliverySpansLinkToTheTraceTheRunWasStartedIn(t *testing.T) {
 			t.Fatalf("workflow.execute attributes = %v", execute.Attributes)
 		}
 	}
+	// The workflow function replays in a workflow.run span, and its step
+	// runs under it.
 	step := spanNamed(t, spans, "step.execute startTracedStep")
-	if !hasSpanID(executes, step.Parent.SpanID()) {
-		t.Fatalf("step.execute parent = %v, want a workflow.execute span", step.Parent)
+	replay, ok := spanWithID(spans, step.Parent.SpanID())
+	if !ok || replay.Name != "workflow.run startTracedInput" || !hasSpanID(executes, replay.Parent.SpanID()) {
+		t.Fatalf("step.execute parent = %+v, want a workflow.run span under a workflow.execute span", replay)
+	}
+	if attributes := spanAttributes(replay); attributes["workflow.run.id"].AsString() != runID || attributes["workflow.execution.mode"].AsString() != "replay" {
+		t.Fatalf("workflow.run attributes = %v", replay.Attributes)
+	}
+	// Start queues the run's first delivery in a queue.publish span.
+	var published bool
+	for _, publish := range spansNamed(spans, "queue.publish") {
+		if publish.SpanKind != trace.SpanKindProducer || spanAttributes(publish)["messaging.operation.type"].AsString() != "publish" {
+			t.Fatalf("queue.publish = %+v", publish)
+		}
+		published = published || publish.Parent.SpanID() == start.SpanContext.SpanID()
+	}
+	if !published {
+		t.Fatal("no queue.publish span under workflow.start")
 	}
 	code := spanNamed(t, spans, "step.execute")
 	if code.Parent.SpanID() != step.SpanContext.SpanID() {
@@ -75,9 +102,39 @@ func TestContinuousTraceModeParentsDeliverySpansUnderTheRunsStart(t *testing.T) 
 		}
 	}
 	step := spanNamed(t, spans, "step.execute startTracedStep")
-	if step.SpanContext.TraceID() != starter.TraceID() || !hasSpanID(executes, step.Parent.SpanID()) {
-		t.Fatalf("step.execute = %+v, want it in the run's trace under a workflow.execute span", step)
+	replay, ok := spanWithID(spans, step.Parent.SpanID())
+	if step.SpanContext.TraceID() != starter.TraceID() || !ok || !hasSpanID(executes, replay.Parent.SpanID()) {
+		t.Fatalf("step.execute = %+v, want it in the run's trace under a delivery's workflow.run span", step)
 	}
+}
+
+type suspendedTracedInput struct{}
+
+func (suspendedTracedInput) Workflow(tracedStepOutput) {}
+
+func TestWorkflowRunSpanRecordsASuspendedReplay(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	defer otel.SetTracerProvider(previous)
+	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ suspendedTracedInput) (tracedStepOutput, error) {
+		_, err := workflow.CreateHook[string](ctx).Next(ctx)
+		return tracedStepOutput{}, err
+	})))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	if _, err := workflow.Start(ctx, suspendedTracedInput{}); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		for _, replay := range spansNamed(exporter.GetSpans(), "workflow.run suspendedTracedInput") {
+			if spanAttributes(replay)["workflow.suspension.state"].AsString() == "suspended" {
+				return
+			}
+		}
+	}
+	t.Fatalf("no suspended workflow.run span in %v", exporter.GetSpans())
 }
 
 func TestStepExecutionDurationIsRecordedPerAttemptWithItsStatus(t *testing.T) {
@@ -171,7 +228,7 @@ func runTracedWorkflow(t *testing.T) ([]tracetest.SpanStub, trace.SpanContext, s
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		spans := exporter.GetSpans()
 		for _, step := range spansNamed(spans, "step.execute startTracedStep") {
-			if hasSpanID(spansNamed(spans, "workflow.execute startTracedInput"), step.Parent.SpanID()) {
+			if replay, ok := spanWithID(spans, step.Parent.SpanID()); ok && hasSpanID(spansNamed(spans, "workflow.execute startTracedInput"), replay.Parent.SpanID()) {
 				return spans, starter, run.ID()
 			}
 		}
@@ -200,12 +257,17 @@ func spanNamed(t *testing.T, spans []tracetest.SpanStub, name string) tracetest.
 }
 
 func hasSpanID(spans []tracetest.SpanStub, id trace.SpanID) bool {
+	_, ok := spanWithID(spans, id)
+	return ok
+}
+
+func spanWithID(spans []tracetest.SpanStub, id trace.SpanID) (tracetest.SpanStub, bool) {
 	for _, span := range spans {
 		if span.SpanContext.SpanID() == id {
-			return true
+			return span, true
 		}
 	}
-	return false
+	return tracetest.SpanStub{}, false
 }
 
 func spanAttributes(span tracetest.SpanStub) map[attribute.Key]attribute.Value {

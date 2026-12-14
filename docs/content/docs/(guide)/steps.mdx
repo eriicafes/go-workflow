@@ -168,10 +168,19 @@ the global tracer provider, so they are recorded once you set one with
 - Each queue delivery of a run runs in a `workflow.execute <workflow>`
   consumer span, with the run ID, the delivery's attempt and the trace mode
   as attributes.
+- Each replay of the workflow function runs in a `workflow.run <workflow>`
+  span under its delivery's span. A replay that waits records
+  `workflow.suspension.state` and the steps and waits it left to run.
+- Each message the runtime queues, such as a run's first delivery or a step's
+  delivery, is sent in a `queue.publish` producer span.
 - Each step attempt runs in a `step.execute <step>` span, such as
   `step.execute sendEmail`, with the run ID, step ID and attempt as
   attributes, and the step's code runs in a `step.execute` span under it. A
   failed attempt records its error.
+
+Each delivery also carries `workflow.run_id` and `workflow.name` as
+OpenTelemetry baggage, so instrumented calls your steps make send them when
+your propagator includes baggage.
 
 How a delivery's span relates to the trace the run was started in follows
 `WORKFLOW_TRACE_MODE`, as in the Workflow SDK:
