@@ -119,7 +119,10 @@ and the `RemoteExecutor` posts each delivery to the flow route, which the
 adapter's `createQueueHandler` serves. Step deliveries go to the same route.
 
 The handler refuses a delivery without the token with 401, and declares
-`queueAuthMode: "skip"`, so the SDK runtime does not check deliveries again. A
+`queueAuthMode: "skip"`, so the SDK runtime does not check deliveries again.
+When `@opentelemetry/api` is installed, each refusal is counted in the SDK's
+`workflow.queue.delivery.refused` counter, with `workflow.queue.refusal_reason`
+set to `no-key` or `wrong-key`. A
 result of `{ timeoutSeconds: n }` asks the Go World for the message again after
 `n` seconds, where `0` is a handoff, and a handler that throws fails the
 delivery, which the World retries.

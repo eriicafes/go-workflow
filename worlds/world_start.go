@@ -25,7 +25,7 @@ func startCandidate(ctx context.Context, world World, input EventsCreateRunInput
 			return true
 		}
 	}
-	_, queueErr := world.Queue(ctx, StartQueueInput(input))
+	_, queueErr := QueueMessage(ctx, world, StartQueueInput(input))
 	if queueErr != nil && !IsRetryableWorldError(queueErr) {
 		// Nothing was queued.
 		return queueErr
@@ -51,7 +51,7 @@ func startCandidate(ctx context.Context, world World, input EventsCreateRunInput
 	// The candidate is admitted. A delivery that may not have been queued is
 	// queued again, so the run starts.
 	for attempt := 0; queueErr != nil; attempt++ {
-		if _, queueErr = world.Queue(ctx, StartQueueInput(input)); queueErr == nil {
+		if _, queueErr = QueueMessage(ctx, world, StartQueueInput(input)); queueErr == nil {
 			break
 		}
 		if !IsRetryableWorldError(queueErr) || !wait(attempt) {

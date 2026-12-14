@@ -104,6 +104,9 @@ type queueMessage struct {
 	// StepCreatedAt is the delivery's StepCreatedAt in milliseconds since
 	// the epoch.
 	StepCreatedAt int64 `json:"stepCreatedAt,omitempty"`
+	// TraceCarrier is the delivery's TraceCarrier, under the Workflow SDK
+	// message's key.
+	TraceCarrier map[string]string `json:"traceCarrier,omitempty"`
 	// SDKMessage is the delivery's SDKMessage.
 	SDKMessage []byte `json:"sdkMessage,omitempty"`
 }
@@ -152,6 +155,7 @@ func newQueueMessage(id string, input worlds.QueueInput) queueMessage {
 		Recovery:                     input.Recovery,
 		RunInput:                     toQueueRunInput(input.RunInput),
 		RetentionMs:                  input.Retention.Milliseconds(),
+		TraceCarrier:                 input.TraceCarrier,
 		SDKMessage:                   input.SDKMessage,
 	}
 	if wait := input.WaitContinuation; wait != nil {
@@ -182,6 +186,7 @@ func (message queueMessage) input() worlds.QueueInput {
 		Recovery:                     message.Recovery,
 		RunInput:                     message.RunInput.input(message.RunID),
 		Retention:                    time.Duration(message.RetentionMs) * time.Millisecond,
+		TraceCarrier:                 message.TraceCarrier,
 		SDKMessage:                   message.SDKMessage,
 	}
 	if wait := message.WaitContinuation; wait != nil {
@@ -555,7 +560,7 @@ func (c *consumer) rotate(ctx context.Context, delivery vqsDelivery, message que
 	continuation := worlds.QueueInput{
 		QueueName: input.QueueName, RunID: input.RunID, WorkflowName: input.WorkflowName, DeploymentID: input.DeploymentID,
 		RunSpecVersion: input.RunSpecVersion, CompleteWaits: input.CompleteWaits, WaitContinuation: input.WaitContinuation,
-		NotBefore: &due,
+		TraceCarrier: input.TraceCarrier, NotBefore: &due,
 	}
 	if _, err := c.world.Queue(context.WithoutCancel(ctx), continuation); err != nil {
 		return false, err

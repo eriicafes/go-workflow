@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"math"
 	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -183,31 +182,31 @@ func durableStep[In, Out any](ctx context.Context, options DurableStepOptions, e
 	ctx = context.WithValue(ctx, stepContextKey{}, StepMetadata{ID: stepID, Name: options.Name, StartedAt: stepStartedAt(execution.events, stepID, time.Now()), Attempt: attempt, MaxAttempts: options.MaxRetries + 1})
 	stepCtx, stop := StepCancelContext(ctx, execution, CancellationReferences(ctx))
 	defer stop()
-	stepCtx, span := startStepSpan(stepCtx, execution, stepID, options.Name, attempt)
+	stepCtx, span := startStepSpan(stepCtx, execution, stepID, options.Name, attempt, options.MaxRetries)
 	defer span.End()
 	execution.targetRan = true
-	value, callErr := invoke(stepCtx, execution, true, fn, input)
+	value, callErr := invokeTraced(stepCtx, execution, true, fn, input)
 	var delivery deliveryError
 	if errors.As(callErr, &delivery) {
 		panic(execution.exit(delivery))
-	}
-	if callErr != nil {
-		span.RecordError(callErr)
-		span.SetStatus(codes.Error, callErr.Error())
 	}
 
 	// Report the target result to the engine, which appends the lifecycle
 	// event.
 	if callErr != nil {
 		failure, retryAfter := stepRetry(callErr, options.Name, options.MaxRetries, attempt, stepMessageSent(execution.events, stepID))
+		traceStepResult(span, callErr, retryAfter)
 		execution.SetTargetResult(worlds.DataStepResult{Error: execution.encodeError(failure), RetryAfter: retryAfter})
 		panic(execution.exit(errReplayComplete))
 	}
 
 	output, err := execution.EncodePayload(value)
 	if err != nil {
-		execution.SetTargetResult(worlds.DataStepResult{Error: execution.encodeError(stepReturnSerializationError(err))})
+		failure := stepReturnSerializationError(err)
+		traceStepResult(span, failure, nil)
+		execution.SetTargetResult(worlds.DataStepResult{Error: execution.encodeError(failure)})
 	} else {
+		traceStepResult(span, nil, nil)
 		execution.SetTargetResult(worlds.DataStepResult{Result: output})
 	}
 	panic(execution.exit(errReplayComplete))
@@ -405,25 +404,88 @@ func stepMessageSent(events []worlds.Event, stepID worlds.StepID) time.Time {
 	return time.Time{}
 }
 
-// startStepSpan starts the span of a step attempt with the global
-// OpenTelemetry tracer, as a child of the span in ctx. A runner that puts a
-// span context in the ctx it passes to a step parents the step's span under
-// it, since the step runs in the replay that delivers it. With no span in
-// ctx, the step's span continues the trace the run was started in, which the
-// run's execution context carries.
-func startStepSpan(ctx context.Context, execution *Execution, stepID worlds.StepID, name string, attempt int) (context.Context, trace.Span) {
-	short := name[strings.LastIndex(name, "//")+2:]
+// startStepSpan starts the step.execute span of a step attempt, as a child
+// of the span in ctx: the delivery's workflow.execute span, or a span the
+// runner put in the context it passes to the step.
+func startStepSpan(ctx context.Context, execution *Execution, stepID worlds.StepID, name string, attempt, maxRetries int) (context.Context, trace.Span) {
 	run := execution.Run()
-	if !trace.SpanContextFromContext(ctx).IsValid() {
-		ctx = worlds.ExtractTraceCarrier(ctx, worlds.ExecutionTraceCarrier(run.ExecutionContext))
-	}
-	return otel.Tracer("github.com/eriicafes/go-workflow").Start(ctx, "step "+short, trace.WithAttributes(
+	return worlds.Tracer().Start(ctx, "step.execute "+worlds.DisplayName(name), trace.WithAttributes(
+		attribute.String("step.name", name),
 		attribute.String("workflow.name", run.WorkflowName),
 		attribute.String("workflow.run.id", string(run.RunID)),
-		attribute.String("workflow.step.id", string(stepID)),
-		attribute.String("workflow.step.name", name),
-		attribute.Int("workflow.step.attempt", attempt),
+		attribute.String("step.id", string(stepID)),
+		attribute.Int("step.attempt", attempt),
+		attribute.Int("step.max_retries", maxRetries),
+		attribute.String("step.status", "running"),
 	))
+}
+
+// invokeTraced calls invoke in a step.execute span around the step's code,
+// and records how long the code ran in the workflow.step.execute.duration
+// histogram. A deliveryError ends the replay rather than the attempt, so it
+// is not recorded.
+func invokeTraced[In, Out any](ctx context.Context, execution *Execution, target bool, fn func(context.Context, In) (Out, error), input In) (Out, error) {
+	ctx, code := worlds.Tracer().Start(ctx, "step.execute")
+	started := time.Now()
+	value, err := invoke(ctx, execution, target, fn, input)
+	elapsed := time.Since(started)
+	if errors.As(err, new(deliveryError)) {
+		code.End()
+		return value, err
+	}
+	worlds.EndSpan(code, err)
+	recordStepExecutionDuration(ctx, elapsed, err)
+	return value, err
+}
+
+// traceStepResult records the result of a step attempt on span, its
+// step.execute span, as the Workflow SDK does: completed when cause is nil;
+// otherwise the error cause, and either the retry due at retryAfter or the
+// step's failure, as fatal or with its retries exhausted.
+func traceStepResult(span trace.Span, cause error, retryAfter *time.Time) {
+	if cause == nil {
+		span.SetAttributes(attribute.String("step.status", "completed"))
+		return
+	}
+	fatal := worlds.IsFatal(cause)
+	category := "transient"
+	if fatal {
+		category = "fatal"
+	} else if errors.As(cause, new(worlds.RetryableError)) {
+		category = "retryable"
+	}
+	name := errorName(cause)
+	span.SetAttributes(
+		attribute.String("step.error.name", name),
+		attribute.String("step.error.message", cause.Error()),
+		attribute.String("error.type", name),
+		attribute.String("error.category", category),
+		attribute.Bool("error.retryable", !fatal),
+	)
+	span.RecordError(cause)
+	span.SetStatus(codes.Error, cause.Error())
+	switch {
+	case retryAfter != nil:
+		seconds := max(1, int64(math.Ceil(time.Until(*retryAfter).Seconds())))
+		span.SetAttributes(attribute.Int64("step.retry.timeout_seconds", seconds), attribute.Bool("step.retry.will_retry", true))
+	case fatal:
+		span.SetAttributes(attribute.String("step.status", "failed"), attribute.Bool("step.fatal_error", true))
+	default:
+		span.SetAttributes(attribute.String("step.status", "failed"), attribute.Bool("step.retry.exhausted", true))
+	}
+}
+
+// errorName returns the name err is recorded with: its name property, or its
+// JavaScript type, or Error.
+func errorName(err error) string {
+	recorded := worlds.NewError(err)
+	switch {
+	case recorded.Name != "":
+		return recorded.Name
+	case recorded.Type != "":
+		return recorded.Type
+	}
+	return "Error"
 }
 
 // stepReturnSerializationError returns the error of a step whose return

@@ -3,13 +3,18 @@ package workflow_test
 import (
 	"context"
 	"errors"
-	"github.com/eriicafes/go-workflow/worlds"
 	"io"
 	"testing"
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type streamInput struct{ Value int }
@@ -293,5 +298,72 @@ func TestWriterOfAMissingRunIsAFatalKeyLookupError(t *testing.T) {
 	var lookup *workflow.EncryptionKeyLookupError
 	if !errors.As(err, &lookup) || lookup.RunID != worlds.RunID(run.ID()) || !errors.Is(err, worlds.ErrRunNotFound) || !workflow.IsFatal(err) {
 		t.Fatalf("writer error = %v, want a fatal EncryptionKeyLookupError wrapping ErrRunNotFound", err)
+	}
+}
+
+func TestStreamWritesAndReadsRecordClientSpans(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	defer otel.SetTracerProvider(previous)
+	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input streamInput) (streamOutput, error) {
+		return streamOutput{Value: input.Value}, nil
+	})))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, streamInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := run.Writer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, chunk := range []string{"ab", "cd"} {
+		if _, err := writer.Write([]byte(chunk)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.CloseStream(); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := run.Reader(ctx, workflow.ReaderOption{StartIndex: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := io.ReadAll(reader); err != nil || string(data) != "cd" {
+		t.Fatalf("read %q, %v", data, err)
+	}
+
+	spans := map[string]map[attribute.Key]attribute.Value{}
+	chunks := int64(0)
+	for _, span := range exporter.GetSpans() {
+		if span.SpanKind != trace.SpanKindClient {
+			continue
+		}
+		attributes := map[attribute.Key]attribute.Value{}
+		for _, kv := range span.Attributes {
+			attributes[kv.Key] = kv.Value
+		}
+		if attributes["workflow.run.id"].AsString() != run.ID() || attributes["workflow.stream.name"].AsString() == "" {
+			t.Fatalf("%s attributes = %v", span.Name, span.Attributes)
+		}
+		if span.Name == "workflow.stream.flush" {
+			chunks += attributes["workflow.stream.flush.chunks"].AsInt64()
+		}
+		spans[span.Name] = attributes
+	}
+	if chunks != 2 {
+		t.Fatalf("flushed %d chunks, want 2", chunks)
+	}
+	if spans["workflow.stream.close"]["workflow.stream.operation"].AsString() != "close" {
+		t.Fatalf("workflow.stream.close = %v", spans["workflow.stream.close"])
+	}
+	if read := spans["workflow.stream.read"]; read["workflow.stream.operation"].AsString() != "read" || read["workflow.stream.start_index"].AsInt64() != 1 {
+		t.Fatalf("workflow.stream.read = %v", read)
+	}
+	if complete := spans["workflow.stream.read.complete"]; complete["workflow.stream.read.chunks"].AsInt64() != 1 {
+		t.Fatalf("workflow.stream.read.complete = %v", complete)
 	}
 }

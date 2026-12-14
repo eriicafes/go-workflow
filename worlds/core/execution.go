@@ -205,6 +205,7 @@ type Execution struct {
 }
 
 func newExecution(ctx context.Context, world worlds.World, run worlds.Run, events []worlds.Event, target *worlds.StepID) (*Execution, error) {
+	traceRun(ctx, run)
 	seed, err := newRunSeed(run)
 	if err != nil {
 		return nil, err
@@ -512,7 +513,7 @@ func (e *Execution) AddRollback(fn func(context.Context, *Execution) error) {
 // queue queues input for this run, addressed to its deployment. A storage
 // error ends the replay so the queue retries the delivery.
 func (e *Execution) queue(input worlds.QueueInput) worlds.QueueResult {
-	result, err := e.world.Queue(e.ctx, e.addressed(input))
+	result, err := worlds.QueueMessage(e.ctx, e.world, e.addressed(input))
 	if err != nil {
 		panic(e.exit(deliveryError{cause: err}))
 	}
@@ -1072,7 +1073,7 @@ func (e *Execution) completeInlineStep(step pendingStep, result worlds.DataStepR
 		delete(e.selfSteps, step.stepID)
 		message := stepMessage(step.stepID, step.name, step.attempt+1, false, time.Time{})
 		message.NotBefore = result.RetryAfter
-		if _, err := e.world.Queue(e.ctx, e.addressed(message)); err != nil {
+		if _, err := worlds.QueueMessage(e.ctx, e.world, e.addressed(message)); err != nil {
 			return err
 		}
 	}

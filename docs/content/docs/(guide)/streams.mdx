@@ -144,3 +144,10 @@ holding the chunk as a `Uint8Array` payload, encrypted with the run's key when
 its payloads are, or sealed to the run's public key when written from outside
 it with `Run.Writer`. SDK tools such as the Workflow web UI read Go streams as
 they read JS ones. See [Data Format and Encryption](/docs/data).
+
+Writers and readers record the Workflow SDK's client spans when you configure
+OpenTelemetry: `workflow.stream.flush` for each batch of chunks a writer
+stores, `workflow.stream.close` when `CloseStream` closes the stream, and
+`workflow.stream.read`, `workflow.stream.read.resolve_key` and
+`workflow.stream.read.complete` for a reader's time to its first chunk, its
+key lookup, and the whole read.

@@ -91,8 +91,9 @@ func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input w
 	return with.execute(ctx, input)
 }
 
-// execute handles one delivery with r's runners.
-func (r *Runtime) execute(ctx context.Context, input worlds.QueueInput) error {
+// execute handles one delivery with r's runners, in the delivery's
+// workflow.execute span.
+func (r *Runtime) execute(ctx context.Context, input worlds.QueueInput) (err error) {
 	if input.RunID == "" {
 		// A delivery that names no run holds nothing for Go workflows,
 		// except a Workflow SDK health check, which is answered.
@@ -101,6 +102,8 @@ func (r *Runtime) execute(ctx context.Context, input worlds.QueueInput) error {
 		}
 		return nil
 	}
+	ctx, span := r.startDeliverySpan(ctx, input)
+	defer func() { span.end(err) }()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	ctx = worlds.NewClientContext(ctx, nil)
@@ -126,7 +129,7 @@ func (r *Runtime) execute(ctx context.Context, input worlds.QueueInput) error {
 	restarts, lingered := 0, false
 	var pass *Execution
 	budget := newReplayBudget()
-	err := r.executeFlow(ctx, input, flowPass{runAhead: true, first: true, budget: budget}, &pass)
+	err = r.executeFlow(ctx, input, flowPass{runAhead: true, first: true, budget: budget}, &pass)
 	for {
 		var stop errRunAheadStop
 		if errors.As(err, &stop) {
@@ -824,7 +827,7 @@ func stepRetryDue(events []worlds.Event, stepID worlds.StepID) (time.Time, bool)
 // wake queues a flow of run, without an idempotency key, so the flow
 // consumes what the delivery recorded.
 func (r *Runtime) wake(ctx context.Context, run worlds.Run) error {
-	_, err := r.world.Queue(ctx, worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: worlds.SpecVersion})
+	_, err := worlds.QueueMessage(ctx, r.world, worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: worlds.SpecVersion})
 	return err
 }
 
@@ -950,9 +953,12 @@ func (r *Runtime) failStep(ctx context.Context, input worlds.QueueInput, executi
 	return r.completeStep(ctx, execution, stepID, worlds.DataStepResult{Error: execution.encodeError(failure)})
 }
 
-// run preserves error panics, including replay control, and converts other
-// application panic values into workflow errors.
+// run runs the workflow function in its workflow.run span. It preserves
+// error panics, including replay control, and converts other application
+// panic values into workflow errors.
 func (r *Runtime) run(runner worlds.Runner, ctx context.Context, input []byte) (output []byte, err error) {
+	ctx, span := startWorkflowRunSpan(ctx)
+	defer func() { endWorkflowRunSpan(ctx, span, err) }()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			if recoveredError, ok := recovered.(error); ok {
@@ -1001,7 +1007,7 @@ func (r *Runtime) recoverDivergence(ctx context.Context, input worlds.QueueInput
 	// delivered, still live, would absorb.
 	input.NotBefore, input.IdempotencyKey = nil, ""
 	input.ReplayDivergenceCount++
-	_, err := r.world.Queue(ctx, input)
+	_, err := worlds.QueueMessage(ctx, r.world, input)
 	return err
 }
 
@@ -1026,7 +1032,7 @@ func (r *Runtime) reroute(ctx context.Context, run worlds.Run, input worlds.Queu
 		// The re-route is a new message, which the key of the one being
 		// delivered, still live, would absorb.
 		input.IdempotencyKey = ""
-		_, err := r.world.Queue(ctx, input)
+		_, err := worlds.QueueMessage(ctx, r.world, input)
 		if !errors.Is(err, worlds.ErrDeploymentUnavailable) {
 			return err
 		}

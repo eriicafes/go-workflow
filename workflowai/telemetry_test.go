@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -147,7 +148,14 @@ func TestStreamReportedTelemetry(t *testing.T) {
 
 		tree := newSpanTree(t, exporter.GetSpans())
 		root, step1, step2, tool := tree.one(t, "invoke_agent fake-model"), tree.one(t, "step 1"), tree.one(t, "step 2"), tree.one(t, "execute_tool wait")
+		// The run's start and each of its deliveries are traces of their
+		// own, and the call's spans are in its delivery's trace. The
+		// runtime's own spans, its replays and queue sends, are not the
+		// call's.
 		for _, span := range exporter.GetSpans() {
+			if strings.HasPrefix(span.Name, "workflow.") || span.Name == "queue.publish" {
+				continue
+			}
 			if span.SpanContext.TraceID() != root.SpanContext.TraceID() {
 				t.Fatalf("span %q is in another trace", span.Name)
 			}
@@ -159,9 +167,12 @@ func TestStreamReportedTelemetry(t *testing.T) {
 			t.Fatalf("chat spans = %v", chats)
 		}
 		// The runtime's step spans are children of the root span too.
-		for _, span := range tree.byName["step doStreamStep"] {
+		if len(tree.byName["step.execute doStreamStep"]) == 0 {
+			t.Fatal("no step.execute doStreamStep spans")
+		}
+		for _, span := range tree.byName["step.execute doStreamStep"] {
 			if span.Parent.SpanID() != root.SpanContext.SpanID() {
-				t.Fatalf("step doStreamStep has parent %q", tree.parent(span))
+				t.Fatalf("step.execute doStreamStep has parent %q", tree.parent(span))
 			}
 		}
 		// The reported spans take the times of their recorded events: the

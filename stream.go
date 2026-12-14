@@ -11,6 +11,8 @@ import (
 	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/core"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // WriterOption holds the options to Writer and Run.Writer.
@@ -90,13 +92,16 @@ var errStreamWriterClosed = errors.New("workflow: stream writer is closed")
 type streamWriter struct {
 	ctx    context.Context
 	writer worlds.StreamWriter
+	runID  worlds.RunID
+	name   string
 	// frame encodes a chunk's value as a stream frame.
 	frame func(any) ([]byte, error)
 	mu    sync.Mutex
 	cond  *sync.Cond
-	// pending holds the buffered chunks, pendingBytes their size, and
-	// storing reports a store in flight.
+	// pending holds the buffered chunks, pendingAt when each was buffered,
+	// pendingBytes their size, and storing reports a store in flight.
 	pending      [][]byte
+	pendingAt    []time.Time
 	pendingBytes int
 	storing      bool
 	err          error
@@ -104,13 +109,14 @@ type streamWriter struct {
 }
 
 func newStreamWriter(ctx context.Context, client Client, runID worlds.RunID, name string, frame func(any) ([]byte, error)) (*streamWriter, error) {
-	writer, err := client.StreamsOpenWriter(ctx, worlds.StreamsOpenWriterInput{RunID: runID, Name: worlds.UserStreamName(runID, name), WriterID: worlds.NewWriterID()})
+	name = worlds.UserStreamName(runID, name)
+	writer, err := client.StreamsOpenWriter(ctx, worlds.StreamsOpenWriterInput{RunID: runID, Name: name, WriterID: worlds.NewWriterID()})
 	if err != nil {
 		return nil, err
 	}
 	// Stores outlive the step's context, so a step that returns, or is
 	// cancelled, still stores what it wrote.
-	w := &streamWriter{ctx: context.WithoutCancel(ctx), writer: writer, frame: frame}
+	w := &streamWriter{ctx: context.WithoutCancel(ctx), writer: writer, runID: runID, name: name, frame: frame}
 	w.cond = sync.NewCond(&w.mu)
 	return w, nil
 }
@@ -139,6 +145,7 @@ func (w *streamWriter) WriteValue(v any) error {
 		return err
 	}
 	w.pending = append(w.pending, frame)
+	w.pendingAt = append(w.pendingAt, time.Now())
 	w.pendingBytes += len(frame)
 	if !w.storing {
 		w.storing = true
@@ -156,19 +163,31 @@ func (w *streamWriter) store() {
 	defer w.mu.Unlock()
 	for len(w.pending) > 0 && w.err == nil {
 		count := min(len(w.pending), streamChunksPerStore)
-		chunks := w.pending[:count]
-		w.pending = w.pending[count:]
+		chunks, buffered := w.pending[:count], w.pendingAt[0]
+		w.pending, w.pendingAt = w.pending[count:], w.pendingAt[count:]
 		w.mu.Unlock()
 		ctx, cancel := context.WithTimeout(w.ctx, streamStoreTimeout)
+		dispatched := time.Now()
 		err := w.writer.Write(ctx, chunks)
 		cancel()
-		w.mu.Lock()
+		bytes := 0
 		for _, chunk := range chunks {
-			w.pendingBytes -= len(chunk)
+			bytes += len(chunk)
 		}
+		if err == nil {
+			recordStreamSpan(w.ctx, "workflow.stream.flush", buffered, w.runID, w.name,
+				attribute.String("workflow.stream.operation", "flush"),
+				attribute.Int64("workflow.stream.flush.buffer_dwell_ms", dispatched.Sub(buffered).Milliseconds()),
+				attribute.Int("workflow.stream.flush.chunks", len(chunks)),
+				attribute.Int("workflow.stream.flush.bytes", bytes),
+				attribute.Int64("workflow.stream.write.chunk_rtt", time.Since(dispatched).Milliseconds()),
+			)
+		}
+		w.mu.Lock()
+		w.pendingBytes -= bytes
 		if err != nil {
 			w.err = err
-			w.pending, w.pendingBytes = nil, 0
+			w.pending, w.pendingAt, w.pendingBytes = nil, nil, 0
 		}
 		w.cond.Broadcast()
 	}
@@ -195,7 +214,17 @@ func (w *streamWriter) Close() error {
 }
 
 func (w *streamWriter) CloseStream() error {
-	return w.finish(func(ctx context.Context) error { return w.writer.CloseStream(ctx) })
+	return w.finish(func(ctx context.Context) error {
+		started := time.Now()
+		if err := w.writer.CloseStream(ctx); err != nil {
+			return err
+		}
+		recordStreamSpan(w.ctx, "workflow.stream.close", started, w.runID, w.name,
+			attribute.String("workflow.stream.operation", "close"),
+			attribute.Int64("workflow.stream.close.rpc_ms", time.Since(started).Milliseconds()),
+		)
+		return nil
+	})
 }
 
 // finish stores what is buffered, then gives up the writer with end. Later
@@ -282,6 +311,14 @@ type streamReader struct {
 	cursor     string
 	chunks     []StreamChunk
 	closed     bool
+	// readStart is when the first read asked the World for chunks, and
+	// firstChunk reports that a chunk with data arrived since. delivered and
+	// deliveredBytes count the chunks read from the World and their size.
+	readStart      time.Time
+	firstChunk     bool
+	completed      bool
+	delivered      int
+	deliveredBytes int
 }
 
 func newStreamReader(ctx context.Context, client Client, runID worlds.RunID, options ReaderOption) *streamReader {
@@ -326,7 +363,11 @@ func (r *streamReader) fill() error {
 	}
 	for len(r.chunks) == 0 {
 		if r.closed {
+			r.recordComplete()
 			return io.EOF
+		}
+		if r.readStart.IsZero() {
+			r.readStart = time.Now()
 		}
 		result, err := r.client.StreamsGetChunks(r.ctx, worlds.StreamsGetChunksInput{RunID: r.runID, Name: r.name, Cursor: r.cursor, StartIndex: r.startIndex, Wait: clientWait})
 		if err != nil {
@@ -337,6 +378,12 @@ func (r *streamReader) fill() error {
 			if len(chunk.Data) == 0 {
 				continue
 			}
+			if !r.firstChunk {
+				r.firstChunk = true
+				r.recordFirstChunk()
+			}
+			r.delivered++
+			r.deliveredBytes += len(chunk.Data)
 			if err := r.resolveKeys(); err != nil {
 				return err
 			}
@@ -353,20 +400,61 @@ func (r *streamReader) fill() error {
 	return nil
 }
 
+// recordComplete records the workflow.stream.read.complete span once, when
+// the reader reaches the end of the stream: the whole read, from the first
+// read until now.
+func (r *streamReader) recordComplete() {
+	if r.completed || r.readStart.IsZero() {
+		return
+	}
+	r.completed = true
+	recordStreamSpan(r.ctx, "workflow.stream.read.complete", r.readStart, r.runID, r.name,
+		attribute.String("workflow.stream.operation", "read_complete"),
+		attribute.Int64("workflow.stream.read.total_ms", time.Since(r.readStart).Milliseconds()),
+		attribute.Int("workflow.stream.read.chunks", r.delivered),
+		attribute.Int("workflow.stream.read.bytes", r.deliveredBytes),
+	)
+}
+
+// recordFirstChunk records the workflow.stream.read span: the time from the
+// first read to the first chunk with data.
+func (r *streamReader) recordFirstChunk() {
+	attributes := []attribute.KeyValue{
+		attribute.String("workflow.stream.operation", "read"),
+		attribute.Int64("workflow.stream.read.ttfc_ms", time.Since(r.readStart).Milliseconds()),
+	}
+	if r.startIndex != 0 {
+		attributes = append(attributes, attribute.Int("workflow.stream.start_index", r.startIndex))
+	}
+	recordStreamSpan(r.ctx, "workflow.stream.read", r.readStart, r.runID, r.name, attributes...)
+}
+
 // resolveKeys resolves the keys of the run's stream frames.
 func (r *streamReader) resolveKeys() error {
 	if r.resolved {
 		return nil
 	}
-	run, err := r.client.RunsGet(r.ctx, worlds.RunsGetInput{RunID: r.runID, ResolveData: worlds.ResolveDataNone})
+	started := time.Now()
+	keys, err := r.lookupKeys()
+	if err != nil || keys != nil {
+		recordStreamSpan(r.ctx, "workflow.stream.read.resolve_key", started, r.runID, r.name,
+			attribute.Bool("workflow.stream.read.key_succeeded", err == nil))
+	}
 	if err != nil {
 		return err
 	}
-	if r.keys, err = r.client.RunKeys(r.ctx, worlds.RunKeysInput{RunID: r.runID, DeploymentID: run.DeploymentID}); err != nil {
-		return err
-	}
-	r.resolved = true
+	r.keys, r.resolved = keys, true
 	return nil
+}
+
+// lookupKeys returns the keys of the run's stream frames, or nil for a run
+// without them.
+func (r *streamReader) lookupKeys() (*worlds.RunKeys, error) {
+	run, err := r.client.RunsGet(r.ctx, worlds.RunsGetInput{RunID: r.runID, ResolveData: worlds.ResolveDataNone})
+	if err != nil {
+		return nil, err
+	}
+	return r.client.RunKeys(r.ctx, worlds.RunKeysInput{RunID: r.runID, DeploymentID: run.DeploymentID})
 }
 
 // outsideStreamFrame returns how a writer outside the run writes its stream
@@ -402,4 +490,12 @@ func keyLookupError(runID worlds.RunID, err error) error {
 		return err
 	}
 	return &EncryptionKeyLookupError{RunID: runID, Cause: err}
+}
+
+// recordStreamSpan records a client span named name for stream name of run
+// runID, from start until now.
+func recordStreamSpan(ctx context.Context, name string, start time.Time, runID worlds.RunID, stream string, attributes ...attribute.KeyValue) {
+	attributes = append(attributes, attribute.String("workflow.run.id", string(runID)), attribute.String("workflow.stream.name", stream))
+	_, span := worlds.Tracer().Start(ctx, name, trace.WithTimestamp(start), trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attributes...))
+	span.End()
 }

@@ -22,11 +22,6 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/oklog/ulid/v2"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // World is the backend a run is recorded in. It provides event storage, a
@@ -320,7 +315,7 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 		}
 	}
 	queue.CompleteWaits = selected
-	_, err = world.Queue(ctx, queue)
+	_, err = QueueMessage(ctx, world, queue)
 	if err != nil {
 		return 0, err
 	}
@@ -358,7 +353,7 @@ func StartRun(ctx context.Context, world World, input EventsCreateRunInput) erro
 		_, err := world.EventsCreateRun(ctx, input)
 		created <- err
 	}()
-	_, queueErr := world.Queue(ctx, StartQueueInput(input))
+	_, queueErr := QueueMessage(ctx, world, StartQueueInput(input))
 	createErr := <-created
 	if queueErr != nil {
 		return queueErr
@@ -507,11 +502,13 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 	// The hook carries the context of its run, so resuming it reads no run.
 	// A wake carries no key, so it is never absorbed by a flow that is
 	// already ending.
-	queue := QueueInput{RunID: hook.RunID, WorkflowName: hook.ResumeContext.WorkflowName, RunSpecVersion: SpecVersion}
+	// The wake continues the run's trace rather than the resumer's, as the
+	// Workflow SDK sends the run's trace with a resume.
+	queue := QueueInput{RunID: hook.RunID, WorkflowName: hook.ResumeContext.WorkflowName, RunSpecVersion: SpecVersion, TraceCarrier: continuousTraceCarrier(hook.ResumeContext.TraceCarrier)}
 	if world.Capabilities().DeploymentAffinity {
 		queue.DeploymentID = hook.ResumeContext.DeploymentID
 	}
-	_, queueErr := world.Queue(ctx, queue)
+	_, queueErr := QueueMessage(ctx, world, queue)
 retry:
 	for attempt := 1; queueErr != nil && attempt < resumeQueueAttempts; attempt++ {
 		timer := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
@@ -522,7 +519,7 @@ retry:
 			break retry
 		case <-timer.C:
 		}
-		_, queueErr = world.Queue(ctx, queue)
+		_, queueErr = QueueMessage(ctx, world, queue)
 	}
 	if queueErr == nil {
 		return result, err
@@ -531,48 +528,6 @@ retry:
 		return result, fmt.Errorf("%w: %w", ErrResumeNotQueued, queueErr)
 	}
 	return result, queueErr
-}
-
-// StartHookResumeSpan starts the hook.resume span of a resume of the hook
-// with token, with the global OpenTelemetry tracer, as a child of the span
-// in ctx. TraceHookResume adds the hook to it once the resume finds it, and
-// EndHookResumeSpan ends it.
-func StartHookResumeSpan(ctx context.Context, token string) (context.Context, trace.Span) {
-	return otel.Tracer("github.com/eriicafes/go-workflow").Start(ctx, "hook.resume", trace.WithAttributes(
-		attribute.String("workflow.hook.token", token),
-	))
-}
-
-// TraceHookResume records hook on span, the hook.resume span of its resume,
-// and links span to the trace hook's run was started in.
-func TraceHookResume(span trace.Span, hook Hook) {
-	span.SetAttributes(
-		attribute.String("workflow.hook.id", string(hook.HookID)),
-		attribute.String("workflow.run.id", string(hook.RunID)),
-		attribute.String("workflow.name", hook.ResumeContext.WorkflowName),
-	)
-	if origin := trace.SpanContextFromContext(ExtractTraceCarrier(context.Background(), hook.ResumeContext.TraceCarrier)); origin.IsValid() {
-		span.AddLink(trace.Link{SpanContext: origin})
-	}
-}
-
-// EndHookResumeSpan ends span, the hook.resume span of a resume that
-// returned err.
-func EndHookResumeSpan(span trace.Span, err error) {
-	if is[*HookNotFoundError](err) {
-		span.SetAttributes(attribute.Bool("workflow.hook.found", false))
-	}
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-	}
-	span.End()
-}
-
-// ExtractTraceCarrier returns ctx with the trace context in carrier, read
-// with the global OpenTelemetry propagator.
-func ExtractTraceCarrier(ctx context.Context, carrier map[string]string) context.Context {
-	return otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(carrier))
 }
 
 // RunDeploymentID returns the deployment run runID is pinned to, so a delivery
@@ -629,7 +584,9 @@ func StartDeploymentID(ctx context.Context, world World, deployment Deployment) 
 
 // RunDelivery returns a delivery for runID addressed as the Runtime addresses
 // its own: with the run's workflow name, and to the run's deployment when the
-// World reports DeploymentAffinity. It reads the run.
+// World reports DeploymentAffinity. In continuous trace mode it carries the
+// trace the run was started in, so the run's deliveries stay in its trace
+// when the sender is outside it. It reads the run.
 func RunDelivery(ctx context.Context, world World, runID RunID) (QueueInput, error) {
 	input := QueueInput{RunID: runID}
 	run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
@@ -640,6 +597,7 @@ func RunDelivery(ctx context.Context, world World, runID RunID) (QueueInput, err
 		input.DeploymentID = run.DeploymentID
 	}
 	input.WorkflowName = run.WorkflowName
+	input.TraceCarrier = continuousTraceCarrier(ExecutionTraceCarrier(run.ExecutionContext))
 	return input, nil
 }
 

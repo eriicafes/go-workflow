@@ -98,7 +98,7 @@ func (e *Execution) armWait(waitID string, resumeAt time.Time, attempt int, near
 	if !sentNearDue.remember(timer.IdempotencyKey) {
 		return
 	}
-	if _, err := e.world.Queue(e.ctx, e.addressed(timer)); err != nil {
+	if _, err := worlds.QueueMessage(e.ctx, e.world, e.addressed(timer)); err != nil {
 		sentNearDue.forget(timer.IdempotencyKey)
 		panic(e.exit(deliveryError{cause: err}))
 	}
@@ -148,7 +148,7 @@ func (r *Runtime) continueWaitHop(ctx context.Context, input worlds.QueueInput) 
 	execution := &Execution{world: r.world}
 	next := execution.waitTimer(continuation.CorrelationID, *continuation.ResumeAt, continuation.Attempt, continuation.HopAt)
 	next.RunID, next.WorkflowName, next.DeploymentID, next.QueueName, next.RunSpecVersion = input.RunID, input.WorkflowName, input.DeploymentID, input.QueueName, worlds.SpecVersion
-	_, err := r.world.Queue(ctx, next)
+	_, err := worlds.QueueMessage(ctx, r.world, next)
 	return err
 }
 

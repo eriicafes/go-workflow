@@ -159,13 +159,55 @@ from cancelling a run.
 
 ## Tracing
 
-Each step attempt runs in an OpenTelemetry span named after the step's
-function, such as `step flows.sendEmail`, with the run ID, step ID, and
-attempt as attributes. The span uses the global tracer provider, so it is
-recorded once you set one with `otel.SetTracerProvider`, and a failed attempt
-records its error.
+go-workflow records the same OpenTelemetry spans as the Workflow SDK, with
+the global tracer provider, so they are recorded once you set one with
+`otel.SetTracerProvider`:
 
-A step runs with the context the runner passed to it. So a span context the runner puts in that context becomes the parent of
-the step's span, and the step's own instrumented I/O nests under it. Rebuild
-the span context the same way on every replay, for example from a trace
-context recorded in an [inline step](#inline-steps).
+- `Start` runs in a `workflow.start <workflow>` span, a child of the span in
+  its context. The run records this span as the trace it was started in.
+- Each queue delivery of a run runs in a `workflow.execute <workflow>`
+  consumer span, with the run ID, the delivery's attempt and the trace mode
+  as attributes.
+- Each replay of the workflow function runs in a `workflow.run <workflow>`
+  span under its delivery's span. A replay that waits records
+  `workflow.suspension.state` and the steps and waits it left to run.
+- Each message the runtime queues, such as a run's first delivery or a step's
+  delivery, is sent in a `queue.publish` producer span.
+- Each step attempt runs in a `step.execute <step>` span, such as
+  `step.execute sendEmail`, with the run ID, step ID and attempt as
+  attributes, and the step's code runs in a `step.execute` span under it. A
+  failed attempt records its error, its `error.category` (`fatal`,
+  `retryable` or `transient`), and whether the step will retry, failed as
+  fatal, or ran out of retries.
+
+Each delivery also carries `workflow.run_id` and `workflow.name` as
+OpenTelemetry baggage, so instrumented calls your steps make send them when
+your propagator includes baggage.
+
+How a delivery's span relates to the trace the run was started in follows
+`WORKFLOW_TRACE_MODE`, as in the Workflow SDK:
+
+- `linked` (the default): each delivery's span is a child of the span in the
+  context the World delivers it with, such as your queue handler's span, and
+  links to the run's `workflow.start` span. Each delivery is its own trace.
+  Follow the links, or filter on the `workflow.run.id` attribute, to find a
+  run's spans.
+- `continuous`: each delivery's span is a child of the span that queued it,
+  so the whole run is one trace: the first delivery is under the run's
+  `workflow.start` span, and a step's retry is under the delivery that sent
+  it. Each message carries the trace context it was sent in, which the World
+  stores with it. A wake sent from outside the run, such as by `ResumeHook`,
+  carries the run's `workflow.start` instead, so the run stays out of the
+  caller's trace, and so does a delivery a World sends after recovering lost
+  messages.
+
+Each step attempt also records how long its code ran in the
+`workflow.step.execute.duration` histogram, in milliseconds, with
+`workflow.step.status` set to `ok` or `error`. It uses the global meter
+provider, so set one with `otel.SetMeterProvider` to export it.
+
+A step runs with the context the runner passed to it. So a span context the
+runner puts in that context becomes the parent of the step's span, and the
+step's own instrumented I/O nests under it. Rebuild the span context the same
+way on every replay, for example from a trace context recorded in an
+[inline step](#inline-steps).

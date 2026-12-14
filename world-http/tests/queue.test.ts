@@ -1,7 +1,8 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { type Attributes, metrics } from "@opentelemetry/api";
 import { decode } from "cbor-x";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
 import { createWorld, type HTTPWorld } from "../index.js";
 import { eventually, rpcResponse, startServer, ulid } from "./helpers.js";
 
@@ -271,6 +272,11 @@ describe("against a Go World that delivers with worlds.RemoteExecutor", () => {
 	});
 
 	test("refuses a delivery without the World's token or for another prefix", async () => {
+		const refused: Attributes[] = [];
+		metrics.setGlobalMeterProvider({
+			getMeter: () => ({ createCounter: (name: string) => ({ add: (_: number, attributes: Attributes) => name === "workflow.queue.delivery.refused" && refused.push(attributes) }) }) as never,
+		});
+		onTestFinished(() => metrics.disable());
 		const delivery = (headers: Record<string, string>) =>
 			new Request("http://app/.well-known/workflow/v1/flow", {
 				method: "POST",
@@ -279,6 +285,13 @@ describe("against a Go World that delivers with worlds.RemoteExecutor", () => {
 			});
 		expect((await route(delivery({}))).status).toBe(401);
 		expect((await route(delivery({ Authorization: "Bearer wrong-token-xx" }))).status).toBe(401);
+		await eventually(async () => {
+			if (refused.length < 2) throw new Error("waiting for the refusals to be counted");
+		});
+		expect(refused).toEqual([
+			expect.objectContaining({ "http.route": "/.well-known/workflow/v1/flow", "workflow.queue.refusal_reason": "no-key" }),
+			expect.objectContaining({ "http.route": "/.well-known/workflow/v1/flow", "workflow.queue.refusal_reason": "wrong-key" }),
+		]);
 		const other = await world.createQueueHandler("__other_", async () => undefined)(delivery({ Authorization: `Bearer ${token}` }));
 		expect(other.status).toBe(400);
 	});
