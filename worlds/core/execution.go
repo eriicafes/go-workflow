@@ -205,6 +205,7 @@ type Execution struct {
 }
 
 func newExecution(ctx context.Context, world worlds.World, run worlds.Run, events []worlds.Event, target *worlds.StepID) (*Execution, error) {
+	traceRun(ctx, run)
 	seed, err := newRunSeed(run)
 	if err != nil {
 		return nil, err

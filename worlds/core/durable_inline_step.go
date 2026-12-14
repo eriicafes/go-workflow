@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
-	"go.opentelemetry.io/otel/codes"
 )
 
 const (
@@ -154,14 +153,12 @@ func pendingRun[In, Out any](ctx context.Context, execution *Execution, stepID w
 			codeStarted := time.Now()
 			defer func() { latency.record(&result, codeStarted) }()
 		}
-		value, callErr := invoke(stepCtx, execution, false, fn, input)
+		value, callErr := invokeTraced(stepCtx, span, execution, false, fn, input)
 		var delivery deliveryError
 		if errors.As(callErr, &delivery) {
 			return worlds.DataStepResult{}, delivery.cause
 		}
 		if callErr != nil {
-			span.RecordError(callErr)
-			span.SetStatus(codes.Error, callErr.Error())
 			// An inline step's retry is handed to a message sent now.
 			failure, retryAfter := stepRetry(callErr, name, maxRetries, attempt, time.Now())
 			return worlds.DataStepResult{Error: execution.encodeError(failure), RetryAfter: retryAfter}, nil

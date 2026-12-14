@@ -91,8 +91,9 @@ func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input w
 	return with.execute(ctx, input)
 }
 
-// execute handles one delivery with r's runners.
-func (r *Runtime) execute(ctx context.Context, input worlds.QueueInput) error {
+// execute handles one delivery with r's runners, in the delivery's
+// workflow.execute span.
+func (r *Runtime) execute(ctx context.Context, input worlds.QueueInput) (err error) {
 	if input.RunID == "" {
 		// A delivery that names no run holds nothing for Go workflows,
 		// except a Workflow SDK health check, which is answered.
@@ -101,6 +102,8 @@ func (r *Runtime) execute(ctx context.Context, input worlds.QueueInput) error {
 		}
 		return nil
 	}
+	ctx, span := r.startDeliverySpan(ctx, input)
+	defer func() { span.end(err) }()
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	ctx = worlds.NewClientContext(ctx, nil)
@@ -126,7 +129,7 @@ func (r *Runtime) execute(ctx context.Context, input worlds.QueueInput) error {
 	restarts, lingered := 0, false
 	var pass *Execution
 	budget := newReplayBudget()
-	err := r.executeFlow(ctx, input, flowPass{runAhead: true, first: true, budget: budget}, &pass)
+	err = r.executeFlow(ctx, input, flowPass{runAhead: true, first: true, budget: budget}, &pass)
 	for {
 		var stop errRunAheadStop
 		if errors.As(err, &stop) {

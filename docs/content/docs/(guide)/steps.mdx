@@ -159,13 +159,33 @@ from cancelling a run.
 
 ## Tracing
 
-Each step attempt runs in an OpenTelemetry span named after the step's
-function, such as `step flows.sendEmail`, with the run ID, step ID, and
-attempt as attributes. The span uses the global tracer provider, so it is
-recorded once you set one with `otel.SetTracerProvider`, and a failed attempt
-records its error.
+go-workflow records the same OpenTelemetry spans as the Workflow SDK, with
+the global tracer provider, so they are recorded once you set one with
+`otel.SetTracerProvider`:
 
-A step runs with the context the runner passed to it. So a span context the runner puts in that context becomes the parent of
-the step's span, and the step's own instrumented I/O nests under it. Rebuild
-the span context the same way on every replay, for example from a trace
-context recorded in an [inline step](#inline-steps).
+- `Start` runs in a `workflow.start <workflow>` span, a child of the span in
+  its context. The run records this span as the trace it was started in.
+- Each queue delivery of a run runs in a `workflow.execute <workflow>`
+  consumer span, with the run ID, the delivery's attempt and the trace mode
+  as attributes.
+- Each step attempt runs in a `step.execute <step>` span, such as
+  `step.execute sendEmail`, with the run ID, step ID and attempt as
+  attributes, and the step's code runs in a `step.execute` span under it. A
+  failed attempt records its error.
+
+How a delivery's span relates to the trace the run was started in follows
+`WORKFLOW_TRACE_MODE`, as in the Workflow SDK:
+
+- `linked` (the default): each delivery's span is a child of the span in the
+  context the World delivers it with, such as your queue handler's span, and
+  links to the run's `workflow.start` span. Each delivery is its own trace.
+  Follow the links, or filter on the `workflow.run.id` attribute, to find a
+  run's spans.
+- `continuous`: the run's `workflow.start` span is the parent of every
+  delivery's span, so the whole run is one trace.
+
+A step runs with the context the runner passed to it. So a span context the
+runner puts in that context becomes the parent of the step's span, and the
+step's own instrumented I/O nests under it. Rebuild the span context the same
+way on every replay, for example from a trace context recorded in an
+[inline step](#inline-steps).

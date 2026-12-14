@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -186,14 +184,10 @@ func durableStep[In, Out any](ctx context.Context, options DurableStepOptions, e
 	stepCtx, span := startStepSpan(stepCtx, execution, stepID, options.Name, attempt)
 	defer span.End()
 	execution.targetRan = true
-	value, callErr := invoke(stepCtx, execution, true, fn, input)
+	value, callErr := invokeTraced(stepCtx, span, execution, true, fn, input)
 	var delivery deliveryError
 	if errors.As(callErr, &delivery) {
 		panic(execution.exit(delivery))
-	}
-	if callErr != nil {
-		span.RecordError(callErr)
-		span.SetStatus(codes.Error, callErr.Error())
 	}
 
 	// Report the target result to the engine, which appends the lifecycle
@@ -405,25 +399,34 @@ func stepMessageSent(events []worlds.Event, stepID worlds.StepID) time.Time {
 	return time.Time{}
 }
 
-// startStepSpan starts the span of a step attempt with the global
-// OpenTelemetry tracer, as a child of the span in ctx. A runner that puts a
-// span context in the ctx it passes to a step parents the step's span under
-// it, since the step runs in the replay that delivers it. With no span in
-// ctx, the step's span continues the trace the run was started in, which the
-// run's execution context carries.
+// startStepSpan starts the step.execute span of a step attempt, as a child
+// of the span in ctx: the delivery's workflow.execute span, or a span the
+// runner put in the context it passes to the step.
 func startStepSpan(ctx context.Context, execution *Execution, stepID worlds.StepID, name string, attempt int) (context.Context, trace.Span) {
-	short := name[strings.LastIndex(name, "//")+2:]
 	run := execution.Run()
-	if !trace.SpanContextFromContext(ctx).IsValid() {
-		ctx = worlds.ExtractTraceCarrier(ctx, worlds.ExecutionTraceCarrier(run.ExecutionContext))
-	}
-	return otel.Tracer("github.com/eriicafes/go-workflow").Start(ctx, "step "+short, trace.WithAttributes(
+	return worlds.Tracer().Start(ctx, "step.execute "+worlds.DisplayName(name), trace.WithAttributes(
+		attribute.String("step.name", name),
 		attribute.String("workflow.name", run.WorkflowName),
 		attribute.String("workflow.run.id", string(run.RunID)),
-		attribute.String("workflow.step.id", string(stepID)),
-		attribute.String("workflow.step.name", name),
-		attribute.Int("workflow.step.attempt", attempt),
+		attribute.String("step.id", string(stepID)),
+		attribute.Int("step.attempt", attempt),
 	))
+}
+
+// invokeTraced calls invoke in a step.execute span around the step's code,
+// and records the attempt's result on span, the attempt's span.
+func invokeTraced[In, Out any](ctx context.Context, span trace.Span, execution *Execution, target bool, fn func(context.Context, In) (Out, error), input In) (Out, error) {
+	ctx, code := worlds.Tracer().Start(ctx, "step.execute")
+	value, err := invoke(ctx, execution, target, fn, input)
+	worlds.EndSpan(code, err)
+	if err != nil {
+		span.SetAttributes(attribute.String("step.status", "failed"))
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	} else {
+		span.SetAttributes(attribute.String("step.status", "completed"))
+	}
+	return value, err
 }
 
 // stepReturnSerializationError returns the error of a step whose return

@@ -727,8 +727,17 @@ func TestResumeHookSpanLinksToTheTraceTheRunWasStartedIn(t *testing.T) {
 	if resumed.Parent.SpanID() != resumer.SpanID() || resumed.SpanContext.TraceID() != resumer.TraceID() {
 		t.Fatalf("hook.resume parent = %v, want the resumer's span", resumed.Parent)
 	}
-	if len(resumed.Links) != 1 || resumed.Links[0].SpanContext.TraceID() != starter.TraceID() || resumed.Links[0].SpanContext.SpanID() != starter.SpanID() {
-		t.Fatalf("hook.resume links = %+v, want the span the run was started in", resumed.Links)
+	var start tracetest.SpanStub
+	for _, span := range exporter.GetSpans() {
+		if span.Name == "workflow.start hookResumeInput" {
+			start = span
+		}
+	}
+	if start.Parent.SpanID() != starter.SpanID() {
+		t.Fatalf("workflow.start parent = %v, want the starter's span", start.Parent)
+	}
+	if len(resumed.Links) != 1 || resumed.Links[0].SpanContext.TraceID() != starter.TraceID() || resumed.Links[0].SpanContext.SpanID() != start.SpanContext.SpanID() {
+		t.Fatalf("hook.resume links = %+v, want the workflow.start span", resumed.Links)
 	}
 	attributes := map[attribute.Key]attribute.Value{}
 	for _, kv := range resumed.Attributes {

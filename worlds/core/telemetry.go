@@ -1,0 +1,121 @@
+package core
+
+import (
+	"context"
+	"time"
+
+	"github.com/eriicafes/go-workflow/worlds"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+)
+
+// deliverySpan is the workflow.execute span of a delivery.
+type deliverySpan struct {
+	span trace.Span
+	mode worlds.TraceMode
+	// linked reports that the span is linked to, or in continuous mode a
+	// child of, the trace the run was started in.
+	linked bool
+	// traced reports that the delivery's run is recorded on the span.
+	traced bool
+}
+
+type deliverySpanKey struct{}
+
+// startDeliverySpan starts the workflow.execute span of the delivery input,
+// a consumer span, as the Workflow SDK records each queue delivery. How it
+// relates to the trace the run was started in follows the trace mode of
+// WORKFLOW_TRACE_MODE: in linked mode the span is a child of the span in ctx
+// and links to that trace once the run is read; in continuous mode that trace
+// is the span's parent, read from the delivery's run creation or the run, and
+// the span links to the span in ctx.
+func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput) (context.Context, *deliverySpan) {
+	delivery := &deliverySpan{mode: worlds.TraceModeFromEnv()}
+	name := input.WorkflowName
+	if name == "" && input.RunInput != nil {
+		name = input.RunInput.WorkflowName
+	}
+	options := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindConsumer)}
+	parent := ctx
+	if delivery.mode == worlds.TraceContinuous {
+		var carrier map[string]string
+		if input.RunInput != nil {
+			carrier = worlds.ExecutionTraceCarrier(input.RunInput.ExecutionContext)
+		} else if run, err := r.world.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: worlds.ResolveDataNone}); err == nil {
+			carrier = worlds.ExecutionTraceCarrier(run.ExecutionContext)
+			if name == "" {
+				name = run.WorkflowName
+			}
+		}
+		if local := trace.SpanContextFromContext(ctx); local.IsValid() {
+			options = append(options, trace.WithLinks(trace.Link{SpanContext: local}))
+		}
+		if _, ok := worlds.TraceCarrierLink(carrier); ok {
+			parent = worlds.ExtractTraceCarrier(ctx, carrier)
+			delivery.linked = true
+		}
+	}
+	attributes := []attribute.KeyValue{
+		attribute.String("workflow.operation", "execute_v2"),
+		attribute.String("messaging.operation.type", "process"),
+		attribute.String("workflow.run.id", string(input.RunID)),
+		attribute.String("workflow.trace.mode", string(delivery.mode)),
+		attribute.Int("workflow.delivery.attempt", input.Attempt),
+	}
+	if name != "" {
+		attributes = append(attributes, attribute.String("workflow.name", name))
+	}
+	if input.QueueName != "" {
+		attributes = append(attributes, attribute.String("messaging.destination.name", input.QueueName))
+	}
+	if input.MessageID != "" {
+		attributes = append(attributes, attribute.String("messaging.message.id", input.MessageID))
+	}
+	if input.DeliveryCount > 0 {
+		attributes = append(attributes, attribute.Int("workflow.delivery.count", input.DeliveryCount))
+	}
+	if !input.CreatedAt.IsZero() {
+		attributes = append(attributes, attribute.Int64("workflow.queue.overhead_ms", time.Since(input.CreatedAt).Milliseconds()))
+	}
+	if delivery.mode == worlds.TraceContinuous {
+		attributes = append(attributes, attribute.Bool("workflow.trace.propagated", delivery.linked))
+	}
+	spanName := "workflow.execute"
+	if name != "" {
+		spanName += " " + worlds.DisplayName(name)
+	}
+	ctx, delivery.span = worlds.Tracer().Start(parent, spanName, append(options, trace.WithAttributes(attributes...))...)
+	return context.WithValue(ctx, deliverySpanKey{}, delivery), delivery
+}
+
+// end ends the delivery's span. A Redelivery is not recorded as an error.
+func (delivery *deliverySpan) end(err error) {
+	if _, ok := worlds.RedeliveryOf(err); ok {
+		err = nil
+	}
+	worlds.EndSpan(delivery.span, err)
+}
+
+// traceRun records run, the run of the delivery ctx belongs to, on the
+// delivery's span once, and in linked mode links the span to the trace the
+// run was started in.
+func traceRun(ctx context.Context, run worlds.Run) {
+	delivery, ok := ctx.Value(deliverySpanKey{}).(*deliverySpan)
+	if !ok || delivery.traced {
+		return
+	}
+	delivery.traced = true
+	delivery.span.SetAttributes(
+		attribute.String("workflow.name", run.WorkflowName),
+		attribute.Int("workflow.run.spec_version", run.SpecVersion),
+	)
+	if delivery.mode != worlds.TraceLinked {
+		return
+	}
+	link, ok := worlds.TraceCarrierLink(worlds.ExecutionTraceCarrier(run.ExecutionContext))
+	delivery.span.SetAttributes(attribute.Bool("workflow.trace.propagated", ok))
+	if ok {
+		delivery.span.AddLink(link)
+		delivery.linked = true
+	}
+}

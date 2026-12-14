@@ -58,6 +58,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/oklog/ulid/v2"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -786,7 +787,7 @@ func (settings startSettings) attributes(lineage map[string]string) map[string]s
 // worlds.ParentRunIDAttribute and worlds.RootRunIDAttribute. Cancellation of ctx
 // does not cancel the child; use Run.Cancel explicitly. Called elsewhere,
 // it uses the Client in ctx and returns ErrNoClient when ctx carries none.
-func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, options ...StartOptions) (*Run[Out], error) {
+func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, options ...StartOptions) (_ *Run[Out], err error) {
 	name := worlds.WorkflowName[In]()
 	client, err := clientFromContext(ctx)
 	if err != nil {
@@ -806,6 +807,8 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		}
 		return &Run[Out]{id: id, client: client, parent: execution.Run().RunID}, nil
 	}
+	ctx, span := worlds.StartRunSpan(ctx, name)
+	defer func() { worlds.EndSpan(span, err) }()
 	// The client caches the World's capabilities, so this costs a request
 	// once per client.
 	spec, err := client.Spec(ctx)
@@ -847,6 +850,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	if err != nil {
 		return nil, err
 	}
+	span.SetAttributes(attribute.String("workflow.run.id", string(id)))
 	return &Run[Out]{id: id, client: client}, nil
 }
 
@@ -878,11 +882,13 @@ type childStartInput[In any] struct {
 // attempt finds the run an earlier attempt created and queues its first
 // delivery again, to the deployment it was pinned to, while it has not
 // started.
-func startChild[In any](ctx context.Context, input childStartInput[In]) (worlds.RunID, error) {
+func startChild[In any](ctx context.Context, input childStartInput[In]) (_ worlds.RunID, err error) {
 	execution, ok := core.ExecutionFromContext(ctx)
 	if !ok {
 		return "", ErrNoWorkflow
 	}
+	ctx, span := worlds.StartRunSpan(ctx, input.WorkflowName)
+	defer func() { worlds.EndSpan(span, err) }()
 	parent := execution.Run()
 	root := parent.Attributes[worlds.RootRunIDAttribute]
 	if root == "" {
@@ -920,6 +926,7 @@ func startChild[In any](ctx context.Context, input childStartInput[In]) (worlds.
 		}
 		return "", err
 	}
+	span.SetAttributes(attribute.String("workflow.run.id", string(id)))
 	return id, nil
 }
 

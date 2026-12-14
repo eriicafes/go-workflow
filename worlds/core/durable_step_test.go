@@ -19,7 +19,6 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -252,47 +251,6 @@ func tracedStep(context.Context, int) (int, error) {
 	return 0, workflow.RetryableError(errors.New("try again"), time.Millisecond)
 }
 
-type startTracedInput struct{}
-
-func (startTracedInput) Workflow(tracedStepOutput) {}
-
-func startTracedStep(context.Context, int) (int, error) { return 0, nil }
-
-func TestDurableStepContinuesTheTraceTheRunWasStartedIn(t *testing.T) {
-	exporter := tracetest.NewInMemoryExporter()
-	previousProvider, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
-	otel.SetTextMapPropagator(propagation.TraceContext{})
-	defer otel.SetTracerProvider(previousProvider)
-	defer otel.SetTextMapPropagator(previousPropagator)
-
-	starter := trace.NewSpanContext(trace.SpanContextConfig{
-		TraceID:    trace.TraceID{7},
-		SpanID:     trace.SpanID{8},
-		TraceFlags: trace.FlagsSampled,
-		Remote:     true,
-	})
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ startTracedInput) (tracedStepOutput, error) {
-		_, err := workflow.Step(ctx, startTracedStep, 1)
-		return tracedStepOutput{}, err
-	})))
-	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-	defer cancel()
-	// The run records the trace context it is started in.
-	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), startTracedInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run.Value(ctx); err != nil {
-		t.Fatal(err)
-	}
-	spans := exporter.GetSpans()
-	if len(spans) != 1 || spans[0].SpanContext.TraceID() != starter.TraceID() || spans[0].Parent.SpanID() != starter.SpanID() {
-		t.Fatalf("spans = %+v", spans)
-	}
-}
-
 func TestDurableStepSpansEachAttemptUnderTheRunnersSpan(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	previous := otel.GetTracerProvider()
@@ -324,12 +282,17 @@ func TestDurableStepSpansEachAttemptUnderTheRunnersSpan(t *testing.T) {
 	}
 
 	// One span per attempt, not per replay.
-	spans := exporter.GetSpans()
+	var spans []tracetest.SpanStub
+	for _, span := range exporter.GetSpans() {
+		if span.Name == "step.execute tracedStep" {
+			spans = append(spans, span)
+		}
+	}
 	if len(spans) != 2 {
-		t.Fatalf("got %d spans", len(spans))
+		t.Fatalf("got %d step spans", len(spans))
 	}
 	for i, span := range spans {
-		if span.Name != "step tracedStep" || span.Parent.SpanID() != parent.SpanID() || span.SpanContext.TraceID() != parent.TraceID() {
+		if span.Parent.SpanID() != parent.SpanID() || span.SpanContext.TraceID() != parent.TraceID() {
 			t.Fatalf("span = %q with parent %v", span.Name, span.Parent)
 		}
 		if span.Status.Code != codes.Error {
@@ -339,7 +302,7 @@ func TestDurableStepSpansEachAttemptUnderTheRunnersSpan(t *testing.T) {
 		for _, kv := range span.Attributes {
 			attributes[kv.Key] = kv.Value
 		}
-		if attributes["workflow.run.id"].AsString() != run.ID() || attributes["workflow.step.attempt"].AsInt64() != int64(i+1) {
+		if attributes["workflow.run.id"].AsString() != run.ID() || attributes["step.attempt"].AsInt64() != int64(i+1) || attributes["step.status"].AsString() != "failed" {
 			t.Fatalf("attributes = %v", span.Attributes)
 		}
 	}
