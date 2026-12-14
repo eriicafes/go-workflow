@@ -194,10 +194,12 @@ How a delivery's span relates to the trace the run was started in follows
   run's spans.
 - `continuous`: each delivery's span is a child of the span that queued it,
   so the whole run is one trace: the first delivery is under the run's
-  `workflow.start` span, and a step's retry or a wake is under the delivery
-  that sent it. Each message carries the trace context it was sent in, which
-  the World stores with it. A delivery a World sends without one, such as
-  after recovering lost messages, is a child of `workflow.start`.
+  `workflow.start` span, and a step's retry is under the delivery that sent
+  it. Each message carries the trace context it was sent in, which the World
+  stores with it. A wake sent from outside the run, such as by `ResumeHook`,
+  carries the run's `workflow.start` instead, so the run stays out of the
+  caller's trace, and so does a delivery a World sends after recovering lost
+  messages.
 
 Each step attempt also records how long its code ran in the
 `workflow.step.execute.duration` histogram, in milliseconds, with

@@ -1,7 +1,7 @@
 import type { Counter } from "@opentelemetry/api";
 import type { MessageId, World } from "@workflow/world";
 import { runCreation, type RunCreation } from "./events.js";
-import { GO_SPEC_VERSION, durationNanoseconds } from "./utils.js";
+import { GO_SPEC_VERSION, durationNanoseconds, environment } from "./utils.js";
 
 // queueHandler returns the route handler createQueueHandler returns, which
 // accepts only deliveries that carry token, when it is set.
@@ -13,8 +13,9 @@ export function queueHandler(prefix: string, handler: Parameters<World["createQu
 		}
 		const presented = request.headers.get("Authorization");
 		if (expected !== undefined && !sameSecret(presented ?? "", expected)) {
-			// Counted, not awaited: the 401 does not wait on a meter.
-			void recordDeliveryRefused(presented ? "wrong-key" : "no-key");
+			// Counted, not awaited: the 401 does not wait on a meter, and a failure
+			// to count is dropped.
+			recordDeliveryRefused(presented ? "wrong-key" : "no-key").catch(() => {});
 			return Response.json({ error: "world-http: the delivery's token is not the World's" }, { status: 401 });
 		}
 		const queueName = request.headers.get("x-vqs-queue-name");
@@ -163,7 +164,7 @@ async function recordDeliveryRefused(reason: "no-key" | "wrong-key"): Promise<vo
 	);
 	const counter = await refusedCounter;
 	counter?.add(1, {
-		"workflow.world": process.env.WORKFLOW_TARGET_WORLD || (process.env.VERCEL_DEPLOYMENT_ID ? "vercel" : "local"),
+		"workflow.world": environment("WORKFLOW_TARGET_WORLD") || (environment("VERCEL_DEPLOYMENT_ID") ? "vercel" : "local"),
 		"http.route": flowRoute,
 		"workflow.queue.refusal_reason": reason,
 	});

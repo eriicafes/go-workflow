@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -200,11 +201,46 @@ func TestWorkflowRunSpanRecordsASuspendedReplay(t *testing.T) {
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		for _, replay := range spansNamed(exporter.GetSpans(), "workflow.run suspendedTracedInput") {
 			if spanAttributes(replay)["workflow.suspension.state"].AsString() == "suspended" {
+				if replay.Status.Code == codes.Error {
+					t.Fatalf("suspended workflow.run status = %v", replay.Status)
+				}
 				return
 			}
 		}
 	}
 	t.Fatalf("no suspended workflow.run span in %v", exporter.GetSpans())
+}
+
+type failingTracedInput struct{}
+
+func (failingTracedInput) Workflow(tracedStepOutput) {}
+
+func TestWorkflowRunSpanRecordsAFailedWorkflow(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	defer otel.SetTracerProvider(previous)
+	world := testworld.New(worlds.Runners(workflow.Use(func(context.Context, failingTracedInput) (tracedStepOutput, error) {
+		return tracedStepOutput{}, workflow.FatalError(errors.New("boom"))
+	})))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, failingTracedInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Value(ctx); err == nil {
+		t.Fatal("expected the run to fail")
+	}
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		for _, replay := range spansNamed(exporter.GetSpans(), "workflow.run failingTracedInput") {
+			if replay.Status.Code == codes.Error && replay.Status.Description == "boom" {
+				return
+			}
+		}
+	}
+	t.Fatalf("no failed workflow.run span in %v", exporter.GetSpans())
 }
 
 func TestStepExecutionDurationIsRecordedPerAttemptWithItsStatus(t *testing.T) {

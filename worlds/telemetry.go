@@ -122,6 +122,16 @@ func withTraceCarriers(ctx context.Context, items []QueueInput) []QueueInput {
 	return items
 }
 
+// continuousTraceCarrier returns carrier, the trace a run was started in, as
+// the TraceCarrier of a delivery to the run, in continuous trace mode. It
+// returns nil in linked mode, where deliveries carry none.
+func continuousTraceCarrier(carrier map[string]string) map[string]string {
+	if TraceModeFromEnv() != TraceContinuous || len(carrier) == 0 {
+		return nil
+	}
+	return carrier
+}
+
 // startPublishSpan starts the queue.publish producer span of a send to the
 // queue name, which is empty for the World's default queue.
 func startPublishSpan(ctx context.Context, name string, attributes ...attribute.KeyValue) (context.Context, trace.Span) {

@@ -673,6 +673,63 @@ func TestGetHookAndResumeHookDeliverTheTypedValue(t *testing.T) {
 	}
 }
 
+func TestContinuousTraceModeKeepsAResumedRunInItsOwnTrace(t *testing.T) {
+	t.Setenv("WORKFLOW_TRACE_MODE", "continuous")
+	exporter := tracetest.NewInMemoryExporter()
+	previousProvider, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	defer otel.SetTracerProvider(previousProvider)
+	defer otel.SetTextMapPropagator(previousPropagator)
+	starter := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{5}, SpanID: trace.SpanID{6}, TraceFlags: trace.FlagsSampled, Remote: true})
+	resumer := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{7}, SpanID: trace.SpanID{8}, TraceFlags: trace.FlagsSampled, Remote: true})
+
+	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
+		value, err := hook.Next(ctx)
+		return hookResumeOutput{Value: value}, err
+	})))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), hookResumeInput{Token: "continuous-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
+		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "continuous-token"}); err == nil {
+			break
+		} else if !errors.As(err, new(*worlds.HookNotFoundError)) || time.Now().After(deadline) {
+			t.Fatalf("hook was not registered: %v", err)
+		}
+	}
+	if err := workflow.ResumeHook(trace.ContextWithRemoteSpanContext(ctx, resumer), "continuous-token", "resumed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Value(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The delivery the resume woke is in the run's trace, not the resumer's.
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		var executes []tracetest.SpanStub
+		for _, span := range exporter.GetSpans() {
+			if span.Name == "workflow.execute hookResumeInput" {
+				executes = append(executes, span)
+			}
+		}
+		if len(executes) < 2 {
+			continue
+		}
+		for _, execute := range executes {
+			if execute.SpanContext.TraceID() != starter.TraceID() {
+				t.Fatalf("workflow.execute = %+v, want it in the run's trace", execute)
+			}
+		}
+		return
+	}
+	t.Fatal("the resumed delivery did not end its span")
+}
+
 func TestResumeHookSpanLinksToTheTraceTheRunWasStartedIn(t *testing.T) {
 	exporter := tracetest.NewInMemoryExporter()
 	previousProvider, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()

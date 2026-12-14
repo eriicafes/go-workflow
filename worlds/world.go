@@ -502,7 +502,9 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 	// The hook carries the context of its run, so resuming it reads no run.
 	// A wake carries no key, so it is never absorbed by a flow that is
 	// already ending.
-	queue := QueueInput{RunID: hook.RunID, WorkflowName: hook.ResumeContext.WorkflowName, RunSpecVersion: SpecVersion}
+	// The wake continues the run's trace rather than the resumer's, as the
+	// Workflow SDK sends the run's trace with a resume.
+	queue := QueueInput{RunID: hook.RunID, WorkflowName: hook.ResumeContext.WorkflowName, RunSpecVersion: SpecVersion, TraceCarrier: continuousTraceCarrier(hook.ResumeContext.TraceCarrier)}
 	if world.Capabilities().DeploymentAffinity {
 		queue.DeploymentID = hook.ResumeContext.DeploymentID
 	}
@@ -582,7 +584,9 @@ func StartDeploymentID(ctx context.Context, world World, deployment Deployment) 
 
 // RunDelivery returns a delivery for runID addressed as the Runtime addresses
 // its own: with the run's workflow name, and to the run's deployment when the
-// World reports DeploymentAffinity. It reads the run.
+// World reports DeploymentAffinity. In continuous trace mode it carries the
+// trace the run was started in, so the run's deliveries stay in its trace
+// when the sender is outside it. It reads the run.
 func RunDelivery(ctx context.Context, world World, runID RunID) (QueueInput, error) {
 	input := QueueInput{RunID: runID}
 	run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
@@ -593,6 +597,7 @@ func RunDelivery(ctx context.Context, world World, runID RunID) (QueueInput, err
 		input.DeploymentID = run.DeploymentID
 	}
 	input.WorkflowName = run.WorkflowName
+	input.TraceCarrier = continuousTraceCarrier(ExecutionTraceCarrier(run.ExecutionContext))
 	return input, nil
 }
 

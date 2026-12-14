@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Attributes, metrics } from "@opentelemetry/api";
 import { decode } from "cbor-x";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
 import { createWorld, type HTTPWorld } from "../index.js";
 import { eventually, rpcResponse, startServer, ulid } from "./helpers.js";
 
@@ -276,6 +276,7 @@ describe("against a Go World that delivers with worlds.RemoteExecutor", () => {
 		metrics.setGlobalMeterProvider({
 			getMeter: () => ({ createCounter: (name: string) => ({ add: (_: number, attributes: Attributes) => name === "workflow.queue.delivery.refused" && refused.push(attributes) }) }) as never,
 		});
+		onTestFinished(() => metrics.disable());
 		const delivery = (headers: Record<string, string>) =>
 			new Request("http://app/.well-known/workflow/v1/flow", {
 				method: "POST",
@@ -291,7 +292,6 @@ describe("against a Go World that delivers with worlds.RemoteExecutor", () => {
 			expect.objectContaining({ "http.route": "/.well-known/workflow/v1/flow", "workflow.queue.refusal_reason": "no-key" }),
 			expect.objectContaining({ "http.route": "/.well-known/workflow/v1/flow", "workflow.queue.refusal_reason": "wrong-key" }),
 		]);
-		metrics.disable();
 		const other = await world.createQueueHandler("__other_", async () => undefined)(delivery({ Authorization: `Bearer ${token}` }));
 		expect(other.status).toBe(400);
 	});

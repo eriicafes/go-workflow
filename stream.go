@@ -316,6 +316,7 @@ type streamReader struct {
 	// deliveredBytes count the chunks read from the World and their size.
 	readStart      time.Time
 	firstChunk     bool
+	completed      bool
 	delivered      int
 	deliveredBytes int
 }
@@ -362,6 +363,7 @@ func (r *streamReader) fill() error {
 	}
 	for len(r.chunks) == 0 {
 		if r.closed {
+			r.recordComplete()
 			return io.EOF
 		}
 		if r.readStart.IsZero() {
@@ -394,16 +396,24 @@ func (r *streamReader) fill() error {
 				r.chunks = append(r.chunks, chunk)
 			}
 		}
-		if r.closed {
-			recordStreamSpan(r.ctx, "workflow.stream.read.complete", r.readStart, r.runID, r.name,
-				attribute.String("workflow.stream.operation", "read_complete"),
-				attribute.Int64("workflow.stream.read.total_ms", time.Since(r.readStart).Milliseconds()),
-				attribute.Int("workflow.stream.read.chunks", r.delivered),
-				attribute.Int("workflow.stream.read.bytes", r.deliveredBytes),
-			)
-		}
 	}
 	return nil
+}
+
+// recordComplete records the workflow.stream.read.complete span once, when
+// the reader reaches the end of the stream: the whole read, from the first
+// read until now.
+func (r *streamReader) recordComplete() {
+	if r.completed || r.readStart.IsZero() {
+		return
+	}
+	r.completed = true
+	recordStreamSpan(r.ctx, "workflow.stream.read.complete", r.readStart, r.runID, r.name,
+		attribute.String("workflow.stream.operation", "read_complete"),
+		attribute.Int64("workflow.stream.read.total_ms", time.Since(r.readStart).Milliseconds()),
+		attribute.Int("workflow.stream.read.chunks", r.delivered),
+		attribute.Int("workflow.stream.read.bytes", r.deliveredBytes),
+	)
 }
 
 // recordFirstChunk records the workflow.stream.read span: the time from the

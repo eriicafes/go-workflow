@@ -8,6 +8,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -191,7 +192,9 @@ func startWorkflowRunSpan(ctx context.Context) (context.Context, trace.Span) {
 
 // endWorkflowRunSpan ends span, the workflow.run span of the execution in
 // ctx, whose workflow function returned err. A replay that suspended records
-// the steps and waits it left to run.
+// the steps and waits it left to run, and a workflow function that failed
+// records its error. The runtime's own stops, which end the replay through
+// Execution.exit, are not errors.
 func endWorkflowRunSpan(ctx context.Context, span trace.Span, err error) {
 	execution, ok := ExecutionFromContext(ctx)
 	if !ok {
@@ -203,6 +206,10 @@ func endWorkflowRunSpan(ctx context.Context, span trace.Span, err error) {
 			attribute.Int("workflow.suspension.step_count", len(execution.pending)),
 			attribute.Int("workflow.suspension.wait_count", len(execution.pendingWaits)),
 		)
+	}
+	if err != nil && execution.exitCause == nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 	}
 	span.End()
 }

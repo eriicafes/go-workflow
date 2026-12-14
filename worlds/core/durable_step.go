@@ -429,10 +429,12 @@ func invokeTraced[In, Out any](ctx context.Context, execution *Execution, target
 	started := time.Now()
 	value, err := invoke(ctx, execution, target, fn, input)
 	elapsed := time.Since(started)
-	worlds.EndSpan(code, err)
-	if !errors.As(err, new(deliveryError)) {
-		recordStepExecutionDuration(ctx, elapsed, err)
+	if errors.As(err, new(deliveryError)) {
+		code.End()
+		return value, err
 	}
+	worlds.EndSpan(code, err)
+	recordStepExecutionDuration(ctx, elapsed, err)
 	return value, err
 }
 
