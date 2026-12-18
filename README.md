@@ -434,6 +434,15 @@ go install github.com/eriicafes/go-workflow/cmd/workflowcheck@latest
 go vet -vettool=$(which workflowcheck) ./...
 ```
 
+The `workflowgen` command writes the registration of functions marked
+`//workflow:workflow` or `//workflow:step [maxRetries=N]`, the same
+`worlds.Runners(workflow.Use(...), workflow.UseStep(...))` you would write by
+hand. Run it with `go generate` from the package that registers them.
+
+```go
+//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen ./flows
+```
+
 The [`workflowdev`](workflowdev) package integrates with
 [go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Check` runs the
 analyzer before every start or reload, and `workflowdev.Web` runs the Workflow
