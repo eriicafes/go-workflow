@@ -8,9 +8,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/examples/basic/workflows/flows"
-	"github.com/eriicafes/go-workflow/worlds"
 	postgresworld "github.com/eriicafes/go-workflow/worlds/postgres"
 )
 
@@ -28,10 +26,7 @@ func main() {
 	}
 	defer world.Close()
 
-	runners := worlds.Runners(
-		workflow.Use(flows.GenerateReport),
-		workflow.Use(flows.PublishReport),
-	)
+	runners := flows.Runners()
 	go func() {
 		if err := postgresworld.Worker(ctx, world, runners); err != nil {
 			log.Printf("workflow worker stopped: %v", err)
