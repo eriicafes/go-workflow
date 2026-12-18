@@ -136,8 +136,15 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, input w
 	if err != nil {
 		return protocol.NextDone{}, err
 	}
-	defer nativeSession.Free(ctx)
 	s := &session{native: nativeSession}
+	defer s.free(ctx)
+	// Steps the core starts run until they return, unless the delivery
+	// fails first.
+	stepsCtx, stopSteps := context.WithCancel(ctx)
+	defer stopSteps()
+	d := &delivery{runtime: r, runners: runners, session: s, runID: input.RunID, flow: input.StepID == nil, known: map[worlds.EventID]struct{}{}}
+	d.steps.signal = make(chan struct{}, 1)
+	defer d.close()
 	for {
 		var next protocol.Next
 		if err := protocol.Unmarshal(output, &next); err != nil {
@@ -149,15 +156,19 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, input w
 			return *next.Done, nil
 		case next.Effects != nil:
 			answers = r.effects(ctx, next.Effects.Effects)
+			d.observe(answers)
 		case next.Activate != nil:
 			result, err := r.activate(ctx, runners, s, *next.Activate)
 			if err != nil {
 				return protocol.NextDone{}, err
 			}
 			answers = append(answers, protocol.HostInput{Yield: &protocol.HostInputYield{Result: result}})
-		case next.RunStep != nil:
-			outcome := r.runStep(ctx, runners, s, *next.RunStep)
-			answers = append(answers, protocol.HostInput{StepCompleted: &protocol.HostInputStepCompleted{Outcome: outcome}})
+		case next.AwaitSteps != nil:
+			answer, err := d.awaitSteps(ctx, stepsCtx, *next.AwaitSteps)
+			if err != nil {
+				return protocol.NextDone{}, err
+			}
+			answers = append(answers, answer)
 		case next.Wait != nil:
 			wait := timeOf(next.Wait.Until).Sub(r.Now())
 			select {
@@ -174,7 +185,7 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, input w
 			if err != nil {
 				return protocol.NextDone{}, err
 			}
-			if output, err = nativeSession.Send(ctx, message); err != nil {
+			if output, err = s.send(ctx, message); err != nil {
 				return protocol.NextDone{}, err
 			}
 		}
@@ -268,6 +279,7 @@ func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *sess
 		return failedOutcome(err)
 	}
 	execution := newExecution(ctx, r.world, invocation.Run, s, nil)
+	execution.step = invocation.StepID
 	metadata := StepMetadata{
 		ID:          worlds.StepID(invocation.StepID),
 		Name:        invocation.StepName,
@@ -366,20 +378,60 @@ func nativeCore(ctx context.Context) (*native.Core, error) {
 	return theCore, coreErr
 }
 
-// session is a delivery's session with the native core, which workflow and
-// step code send commands to.
+// session is a delivery's session with the native core, which the delivery
+// loop, workflow code and running steps call. Its lock serializes the calls,
+// since steps run alongside the loop.
 type session struct {
 	mu     sync.Mutex
 	native *native.Session
+	freed  bool
 }
 
-func (s *session) command(ctx context.Context, command protocol.Command) (protocol.CommandReply, error) {
-	encoded, err := protocol.Marshal(command)
+var errSessionFreed = errors.New("workflow: the delivery has ended")
+
+// send answers the core with an encoded HostMessage.
+func (s *session) send(ctx context.Context, message []byte) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.freed {
+		return nil, errSessionFreed
+	}
+	return s.native.Send(ctx, message)
+}
+
+// free frees the session; a step still running after it gets errors.
+func (s *session) free(ctx context.Context) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.freed {
+		s.freed = true
+		s.native.Free(ctx)
+	}
+}
+
+// command sends a command of workflow code, or, given a step, of that
+// running step's code.
+func (s *session) command(ctx context.Context, step protocol.StepID, command protocol.Command) (protocol.CommandReply, error) {
+	var encoded []byte
+	var err error
+	if step != "" {
+		encoded, err = protocol.Marshal(protocol.StepCommand{StepID: step, Command: command})
+	} else {
+		encoded, err = protocol.Marshal(command)
+	}
 	if err != nil {
 		return protocol.CommandReply{}, err
 	}
 	s.mu.Lock()
-	output, err := s.native.Command(ctx, encoded)
+	var output []byte
+	switch {
+	case s.freed:
+		err = errSessionFreed
+	case step != "":
+		output, err = s.native.StepCommand(ctx, encoded)
+	default:
+		output, err = s.native.Command(ctx, encoded)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return protocol.CommandReply{}, err

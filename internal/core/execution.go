@@ -49,6 +49,9 @@ type Execution struct {
 	world   worlds.World
 	run     protocol.RunInfo
 	session *session
+	// step is the running step whose code this execution serves, if any:
+	// its commands go to the core as that step's.
+	step protocol.StepID
 	// jobs are the activation's jobs; horizon counts those applied.
 	jobs    []protocol.Job
 	horizon int
@@ -304,7 +307,7 @@ func (e *Execution) command(command protocol.Command) protocol.CommandReply {
 	if e.session == nil {
 		panic(e.exit(deliveryError{cause: errors.New("workflow: no delivery runs this execution")}))
 	}
-	reply, err := e.session.command(e.ctx, command)
+	reply, err := e.session.command(e.ctx, e.step, command)
 	if err != nil {
 		panic(e.exit(deliveryError{cause: err}))
 	}

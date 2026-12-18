@@ -83,8 +83,8 @@ func TestErrGroupWaitsForAllAndReturnsFirstRecordedFailure(t *testing.T) {
 			time.Sleep(time.Hour)
 			return "", workflow.FatalError(firstFailure)
 		}
-		// The steps run as step deliveries, at once.
-		world := testworld.New(noInlineSteps(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		// The steps run inline, at once.
+		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			var group workflow.ErrGroup
 			start := workflow.Now(ctx)
 			// Declaration order differs from failure order.
@@ -99,7 +99,7 @@ func TestErrGroupWaitsForAllAndReturnsFirstRecordedFailure(t *testing.T) {
 				return groupOutput{}, errors.New("group returned before every member settled")
 			}
 			return groupOutput{Value: 1}, nil
-		}), workflow.UseStep(failsLater), workflow.UseStep(failsFirst))))
+		}), workflow.UseStep(failsLater), workflow.UseStep(failsFirst)))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -132,8 +132,8 @@ func TestErrGroupCancelsAfterObservationAndStillWaitsForAll(t *testing.T) {
 			time.Sleep(10 * time.Minute)
 			return "", workflow.FatalError(failure)
 		}
-		// The steps run as step deliveries, at once.
-		world := testworld.New(noInlineSteps(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		// The steps run inline, at once.
+		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			group, groupCtx, err := workflow.ErrGroupWithContext(ctx)
 			if err != nil {
 				return groupOutput{}, err
@@ -167,7 +167,7 @@ func TestErrGroupCancelsAfterObservationAndStillWaitsForAll(t *testing.T) {
 				return groupOutput{}, err
 			}
 			return groupOutput{Value: 1}, nil
-		}), workflow.UseStep(block), workflow.UseStep(fail))))
+		}), workflow.UseStep(block), workflow.UseStep(fail)))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
