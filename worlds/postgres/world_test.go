@@ -117,24 +117,32 @@ func (countInput) Workflow(countOutput) {}
 
 // TestStartWorkersExecuteOnce runs two workers in separate Worlds over
 // separate pools and checks every step executes exactly once.
+// executeOnce counts the executions of executeOnceStep by input.
+var executeOnce struct {
+	sync.Mutex
+	counts map[int]int
+}
+
+func executeOnceStep(_ context.Context, n int) (int, error) {
+	executeOnce.Lock()
+	executeOnce.counts[n]++
+	executeOnce.Unlock()
+	return n * 2, nil
+}
+
 func TestStartWorkersExecuteOnce(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
 	a := testWorld(t, testPool(t, url, schema), Config{Concurrency: 3})
 	b := testWorld(t, testPool(t, url, schema), Config{Concurrency: 3})
 
-	var mu sync.Mutex
-	executions := map[int]int{}
-	step := func(_ context.Context, n int) (int, error) {
-		mu.Lock()
-		executions[n]++
-		mu.Unlock()
-		return n * 2, nil
-	}
+	executeOnce.Lock()
+	executeOnce.counts = map[int]int{}
+	executeOnce.Unlock()
 	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input countInput) (countOutput, error) {
-		value, err := workflow.Step(ctx, step, input.N)
+		value, err := workflow.Step(ctx, executeOnceStep, input.N)
 		return countOutput{N: value}, err
-	}))
+	}), workflow.UseStep(executeOnceStep))
 	workerCtx, stop := context.WithCancel(context.Background())
 	stopped := make(chan error, 2)
 	for _, world := range []*World{a, b} {
@@ -180,11 +188,11 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 			t.Fatalf("Start returned %v", err)
 		}
 	}
-	mu.Lock()
-	defer mu.Unlock()
+	executeOnce.Lock()
+	defer executeOnce.Unlock()
 	for i := range runs {
-		if executions[i] != 1 {
-			t.Fatalf("step %d executed %d times", i, executions[i])
+		if executeOnce.counts[i] != 1 {
+			t.Fatalf("step %d executed %d times", i, executeOnce.counts[i])
 		}
 	}
 }

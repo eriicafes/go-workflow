@@ -378,7 +378,7 @@ func (doubleInput) Workflow(doubleOutput) {}
 
 func TestRunsWorkflows(t *testing.T) {
 	t.Parallel()
-	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, worlds.Runners(workflow.Use(double)))
+	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, worlds.Runners(workflow.Use(double), workflow.UseStep(doubleStep)))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, doubleInput{Value: 21})
@@ -398,7 +398,7 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	runners := worlds.Runners(workflow.Use(double))
+	runners := worlds.Runners(workflow.Use(double), workflow.UseStep(doubleStep))
 	world := startWorld(t, localworld.Config{Dir: dir, Tag: "mine"}, runners)
 	input, err := worlds.EncodePayload([1]doubleInput{{Value: 4}}, worlds.PayloadOptions{})
 	if err != nil {
@@ -552,9 +552,11 @@ func queryInt(t *testing.T, dir, query string) int {
 }
 
 func double(ctx context.Context, input doubleInput) (doubleOutput, error) {
-	value, err := workflow.Step(ctx, func(_ context.Context, value int) (int, error) { return value * 2, nil }, input.Value)
+	value, err := workflow.Step(ctx, doubleStep, input.Value)
 	return doubleOutput{Value: value}, err
 }
+
+func doubleStep(_ context.Context, value int) (int, error) { return value * 2, nil }
 
 // runClear is a run ID minted when the tests start, as a World requires
 // of a new run.
