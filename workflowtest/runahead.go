@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
 // The run-ahead cases run a flow against the World with their own Runtime,

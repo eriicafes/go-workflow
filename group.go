@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/eriicafes/go-workflow/worlds/core"
+	"github.com/eriicafes/go-workflow/internal/core"
 )
 
 // Go starts a background step and adds its result to group.

@@ -1,6 +1,6 @@
 package workflow
 
-import "github.com/eriicafes/go-workflow/worlds/core"
+import "github.com/eriicafes/go-workflow/internal/core"
 
 // The steps go-workflow's own APIs call, which every Runtime runs.
 func init() {

@@ -7,7 +7,6 @@
 // workflow's durable operations into the native core's commands and hands
 // the runner the jobs of each activation in log order.
 //
-// World packages build one Runtime and hand each delivery their queue
-// receives to their worlds.Executor with it. A worlds.RunnerSet executor
-// calls Runtime.Execute with its runners.
+// World packages build the Runtime through worlds/core, which exposes it
+// alone.
 package core

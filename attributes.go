@@ -5,8 +5,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
 // SetAttributesOptions holds the options for SetAttributes.

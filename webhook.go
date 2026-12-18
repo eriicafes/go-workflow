@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
 const webhookResponseMaxBytes = 128 << 10

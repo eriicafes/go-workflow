@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
 // NewContext returns a copy of ctx that carries client. Start, Get, GetHook,

@@ -61,8 +61,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 
+	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
 type (
@@ -136,7 +136,7 @@ func (r *Run[Out]) Status(ctx context.Context) (Status, error) {
 	var status Status
 	var err error
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		status, err = InlineStep(execution.Context(), runStatus, r.id)
+		status, err = inlineStep(execution.Context(), runStatus, r.id)
 	} else {
 		status, err = runStatus(NewContext(ctx, r.client), r.id)
 	}
@@ -161,7 +161,7 @@ func runStatus(ctx context.Context, runID worlds.RunID) (Status, error) {
 // Exists reports whether the run is recorded in its World.
 func (r *Run[Out]) Exists(ctx context.Context) (bool, error) {
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		return InlineStep(execution.Context(), runExists, r.id)
+		return inlineStep(execution.Context(), runExists, r.id)
 	}
 	return runExists(NewContext(ctx, r.client), r.id)
 }
@@ -184,7 +184,7 @@ func (r *Run[Out]) WorkflowName(ctx context.Context) (string, error) {
 	var name string
 	var err error
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		name, err = InlineStep(execution.Context(), runWorkflowName, r.id)
+		name, err = inlineStep(execution.Context(), runWorkflowName, r.id)
 	} else {
 		name, err = runWorkflowName(NewContext(ctx, r.client), r.id)
 	}
@@ -225,11 +225,11 @@ func (r *Run[Out]) WakeUp(ctx context.Context, options ...WakeOptions) (int, err
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
 		// Record which waits to wake before waking them, so a retried wake
 		// does not reach waits the run created since.
-		waitIDs, err := InlineStep(execution.Context(), runPendingWaits, worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
+		waitIDs, err := inlineStep(execution.Context(), runPendingWaits, worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
 		if err != nil || len(waitIDs) == 0 {
 			return 0, err
 		}
-		return InlineStep(execution.Context(), runWakeUp, worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: waitIDs})
+		return inlineStep(execution.Context(), runWakeUp, worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: waitIDs})
 	}
 	return runWakeUp(NewContext(ctx, r.client), worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
 }
@@ -316,7 +316,7 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 					return false
 				}
 			}
-			read = InlineBackground(execution.Context(), waitForRun, r.id)
+			read = inlineBackground(execution.Context(), waitForRun, r.id)
 			result.id = read.id
 		}
 		settled, _, _ := read.done(ctx)
@@ -452,7 +452,7 @@ func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelOptions) error {
 	}
 	input := runCancelInput{RunID: r.id, Reason: reason}
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		_, err := InlineStep(execution.Context(), runCancel, input)
+		_, err := inlineStep(execution.Context(), runCancel, input)
 		return err
 	}
 	_, err := runCancel(NewContext(ctx, r.client), input)
@@ -805,7 +805,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		if err != nil {
 			return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
 		}
-		id, err := InlineStep(execution.Context(), startChild, childStartInput{WorkflowName: name, Input: text, Settings: settings})
+		id, err := inlineStep(execution.Context(), startChild, childStartInput{WorkflowName: name, Input: text, Settings: settings})
 		if err != nil {
 			return nil, err
 		}

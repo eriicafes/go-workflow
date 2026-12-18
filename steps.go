@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
 // StepOptions holds the options a step is registered with.
@@ -103,27 +103,15 @@ func stepResult[Out any](execution *core.Execution, durable core.DurableStepResu
 	}
 }
 
-// InlineStep calls the step fn with input as an inline step and waits for it.
-// It is InlineBackground followed by Value. It behaves like Step, except that
-// the flow always runs its first attempt itself, whatever SetMaxInlineSteps
-// allows. A retry runs as a step delivery.
-// It returns the step's final error as an *Error, and ErrNoWorkflow when ctx
-// does not belong to a run.
-//
-// Use InlineStep for short work that rarely fails, such as generating an ID or
-// reading another run, and Step for anything else. fn is executed at least
-// once, so it should be idempotent or free of side effects.
-func InlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error) {
-	return InlineBackground(ctx, fn, input).Value(ctx)
+// inlineStep calls the step fn with input as an inline step and waits for
+// it. go-workflow's own steps, such as the reads of another run, use it: the
+// flow runs their first attempt itself, whatever its inline limit.
+func inlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error) {
+	return inlineBackground(ctx, fn, input).Value(ctx)
 }
 
-// InlineBackground starts the step fn with input as an inline step and returns
-// a promise for its result without waiting for it, like Background. When the
-// runner waits, the flow runs it, at the same time as the other steps it runs
-// inline, and the runner continues as each one finishes. It always runs inline,
-// whatever SetMaxInlineSteps allows, and a retry runs as a step delivery once
-// it is due. Outside workflow context, the promise fails with ErrNoWorkflow.
-func InlineBackground[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out] {
+// inlineBackground is inlineStep without waiting for the step.
+func inlineBackground[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
 		return &Result[Out]{err: ErrNoWorkflow}
@@ -140,9 +128,8 @@ func InlineBackground[In, Out any](ctx context.Context, fn func(context.Context,
 // default is 3. Zero runs none inline, and other values are clamped to 1
 // through 16. Steps beyond the limit are queued as usual.
 //
-// Set it on the ctx a World's handler executes deliveries with to set the
-// limit for that worker, or in a runner for the steps it declares with the
-// returned ctx.
+// Set it on the ctx a World's handler executes deliveries with: it is the
+// limit of every flow delivery of that worker, as the Workflow SDK's is.
 func SetMaxInlineSteps(ctx context.Context, n int) context.Context {
 	return core.WithMaxInlineSteps(ctx, n)
 }
@@ -155,9 +142,8 @@ func SetMaxInlineSteps(ctx context.Context, n int) context.Context {
 // A flow also stops starting steps inline halfway to the deadline of the ctx
 // it executes with, so the steps it started can finish before it.
 //
-// Set it like SetMaxInlineSteps: on the ctx a World's handler executes
-// deliveries with, or in a runner for the steps it declares with the returned
-// ctx.
+// Set it like SetMaxInlineSteps, on the ctx a World's handler executes
+// deliveries with.
 func SetMaxInlineStepsDuration(ctx context.Context, d time.Duration) context.Context {
 	return core.WithMaxInlineStepsDuration(ctx, d)
 }
