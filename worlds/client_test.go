@@ -94,11 +94,13 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 	}
 }
 
+func increment(_ context.Context, value int) (int, error) { return value + 1, nil }
+
 func TestNewClientExecutesWorkflowAndDurableStep(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input clientInput) (clientOutput, error) {
-		value, err := workflow.Step(ctx, func(_ context.Context, value int) (int, error) { return value + 1, nil }, input.Value)
+		value, err := workflow.Step(ctx, increment, input.Value)
 		return clientOutput{Value: value}, err
-	})))
+	}), workflow.UseStep(increment)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()

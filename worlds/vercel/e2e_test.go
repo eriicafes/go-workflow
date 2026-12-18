@@ -30,6 +30,19 @@ func (e2eInput) Workflow(e2eOutput) {}
 
 func double(_ context.Context, n int) (int, error) { return 2 * n, nil }
 
+// writeText writes text to the run's stream.
+func writeText(ctx context.Context, text string) (string, error) {
+	writer, err := workflow.Writer(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer writer.Close()
+	if _, err := writer.Write([]byte(text)); err != nil {
+		return "", err
+	}
+	return text, writer.CloseStream()
+}
+
 // deliverAll plays Vercel Queues' push: it pushes each message of queue to
 // the consumer once it is visible, until ctx is done.
 func deliverAll(ctx context.Context, t *testing.T, queue *fakeVQS, consumer http.Handler) {
@@ -166,17 +179,7 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 		if err != nil {
 			return e2eOutput{}, err
 		}
-		written, err := workflow.Step(ctx, func(ctx context.Context, text string) (string, error) {
-			writer, err := workflow.Writer(ctx)
-			if err != nil {
-				return "", err
-			}
-			defer writer.Close()
-			if _, err := writer.Write([]byte(text)); err != nil {
-				return "", err
-			}
-			return text, writer.CloseStream()
-		}, payload)
+		written, err := workflow.Step(ctx, writeText, payload)
 		if err != nil {
 			return e2eOutput{}, err
 		}
@@ -185,7 +188,7 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 			sum += value
 		}
 		return e2eOutput{Sum: sum, Payload: payload, Written: written}, nil
-	}))
+	}), workflow.UseStep(double), workflow.UseStep(writeText))
 	consumer := Queue(world, runners)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), timeout)
 	defer cancel()

@@ -134,13 +134,15 @@ type namedStepOutput struct{}
 
 func (namedStepInput) Workflow(namedStepOutput) {}
 
+func namedStep(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }
+
 func TestFlowDeliveryNamesTheInlineStepTheRuntimeRan(t *testing.T) {
 	all, queue, _ := newWorlds(t, 1)
 	world := all[0]
 	consumer := Queue(world, worlds.Runners(workflow.Use(func(ctx context.Context, _ namedStepInput) (namedStepOutput, error) {
-		_, err := workflow.InlineStep(ctx, func(context.Context, struct{}) (struct{}, error) { return struct{}{}, nil }, struct{}{})
+		_, err := workflow.Step(ctx, namedStep, struct{}{})
 		return namedStepOutput{}, err
-	})))
+	}), workflow.UseStep(namedStep)))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, namedStepInput{})
