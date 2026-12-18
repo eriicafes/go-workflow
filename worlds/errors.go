@@ -77,9 +77,9 @@ var (
 	// while the run was in flight. The run fails without running its
 	// compensations, since they would replay against the same log.
 	ErrCorruptedEventLog = errors.New("workflow: corrupted event log")
-	// ErrStartHookOptions is the error of a hook that opens its run's start
-	// hook (see Execution.OpenStartHook) with MinRetention or Force, which
-	// only the start can set.
+	// ErrStartHookOptions matches the error of a hook that opens its run's
+	// start hook with Metadata, MinRetention or Force, which only the start
+	// can set. The error carries the Workflow SDK's message.
 	ErrStartHookOptions = errors.New("workflow: a hook opening the run's start hook takes no MinRetention or Force; set the retention on StartOptions.Hook")
 	// ErrAttributeInvalid is returned for run attributes outside the limits
 	// CheckAttributes enforces.

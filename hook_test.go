@@ -871,12 +871,23 @@ func TestHookValuesBreakAndNextShareTheReplayCursor(t *testing.T) {
 	}
 }
 
-type startHookBindingInput struct{ Token string }
+type startHookBindingInput struct {
+	Token     string
+	Retention bool
+}
 
 func (startHookBindingInput) Workflow(string) {}
 
 func TestOnlyTheFirstHookOpensTheStartHook(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input startHookBindingInput) (string, error) {
+		if input.Retention {
+			// Only the start sets the start hook's retention.
+			_, err := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token, MinRetention: time.Hour}).Next(ctx)
+			if errors.Is(err, workflow.ErrStartHookOptions) {
+				return "rejected", nil
+			}
+			return "", err
+		}
 		first := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
 		// A second hook with the token is created as any hook is, and
 		// conflicts with the start hook the first one opened.
@@ -900,6 +911,14 @@ func TestOnlyTheFirstHookOpensTheStartHook(t *testing.T) {
 	}
 	if value, err := run.Value(ctx); err != nil || value != "value:"+run.ID() {
 		t.Fatalf("run value = %q, %v", value, err)
+	}
+
+	retained, err := workflow.Start(ctx, startHookBindingInput{Token: "bind-retained", Retention: true}, workflow.StartOptions{Hook: &workflow.StartHook{Token: "bind-retained"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, err := retained.Value(ctx); err != nil || value != "rejected" {
+		t.Fatalf("hook with MinRetention opening the start hook = %q, %v, want ErrStartHookOptions", value, err)
 	}
 }
 
