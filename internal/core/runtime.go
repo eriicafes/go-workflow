@@ -60,12 +60,6 @@ func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input w
 		return nil
 	}
 	ctx = worlds.NewClientContext(ctx, nil)
-	if input.StepID == nil && input.RunInput != nil {
-		refused, err := r.createRunForStart(ctx, input)
-		if err != nil || refused {
-			return err
-		}
-	}
 	done, err := r.deliver(ctx, runners, input)
 	if err != nil {
 		return err
@@ -84,23 +78,6 @@ func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input w
 	return errors.New("workflow: the core ended the delivery without an outcome")
 }
 
-// createRunForStart creates the run of a first delivery whose start's
-// run_created never landed, from the run's creation its message carries. It
-// reports a start the World refused, for a run that holds the start hook's
-// token or for good, which never becomes a run, so its message is
-// acknowledged.
-func (r *Runtime) createRunForStart(ctx context.Context, input worlds.QueueInput) (refused bool, err error) {
-	data, err := worlds.RunCreatedData(*input.RunInput)
-	if err != nil {
-		return false, err
-	}
-	err = worlds.CreateRunForStart(ctx, r.world, input.RunID, data)
-	if _, conflict := errors.AsType[*worlds.HookConflictError](err); conflict || errors.Is(err, worlds.ErrStartHookRejected) {
-		return true, nil
-	}
-	return false, err
-}
-
 // deliver runs one delivery through the native core and returns how it ended.
 func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, input worlds.QueueInput) (_ protocol.NextDone, err error) {
 	instance, err := r.instance(ctx)
@@ -116,7 +93,10 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, input w
 		}
 	}()
 
-	message := fromQueueInput(input)
+	message, err := fromQueueInput(input)
+	if err != nil {
+		return protocol.NextDone{}, err
+	}
 	start := protocol.DeliveryStart{
 		ProtocolVersion: protocol.Version,
 		Message:         &message,

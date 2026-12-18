@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -182,6 +183,7 @@ func worldError(err error) *protocol.WorldError {
 	var early *worlds.TooEarlyError
 	var expired *worlds.RunExpiredError
 	var superseded *worlds.InBandSupersededError
+	var hookConflict *worlds.HookConflictError
 	switch {
 	case errors.As(err, &throttle):
 		failure.Code, failure.Sentinel, failure.RetryAfter = "resource_exhausted", "throttled", millis(throttle.After)
@@ -191,6 +193,11 @@ func worldError(err error) *protocol.WorldError {
 		failure.Code, failure.Sentinel = "conflict", "in_band_superseded"
 	case errors.As(err, &expired):
 		failure.Code, failure.Sentinel = "conflict", "run_expired"
+	case errors.As(err, &hookConflict):
+		runID := protocol.RunID(hookConflict.RunID)
+		failure.Code, failure.Sentinel, failure.ConflictingRunID = "conflict", "hook_conflict", &runID
+	case errors.Is(err, worlds.ErrStartHookRejected):
+		failure.Code, failure.Sentinel = "invalid_argument", "START_HOOK_ADMISSION_REJECTED"
 	case errors.Is(err, worlds.ErrRunNotFound):
 		failure.Code, failure.Sentinel = "not_found", "run_not_found"
 	case errors.Is(err, worlds.ErrStepNotFound):
@@ -285,7 +292,7 @@ func toQueueInput(message protocol.QueueMessage) worlds.QueueInput {
 }
 
 // fromQueueInput returns the protocol's form of a delivered message.
-func fromQueueInput(input worlds.QueueInput) protocol.QueueMessage {
+func fromQueueInput(input worlds.QueueInput) (protocol.QueueMessage, error) {
 	message := protocol.QueueMessage{
 		RunID: protocol.RunID(input.RunID), WorkflowName: input.WorkflowName, QueueName: input.QueueName,
 		StepName: input.StepName, StepResent: input.StepResent,
@@ -316,7 +323,37 @@ func fromQueueInput(input worlds.QueueInput) protocol.QueueMessage {
 	if wait := input.WaitContinuation; wait != nil {
 		message.WaitContinuation = &protocol.WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: uint32(wait.Attempt), ResumeAt: optionalTimestamp(wait.ResumeAt), HopAt: optionalTimestamp(wait.HopAt)}
 	}
-	return message
+	if input.RunInput != nil {
+		runInput, err := fromRunInput(*input.RunInput, input.RunSpecVersion)
+		if err != nil {
+			return protocol.QueueMessage{}, err
+		}
+		message.RunInput = runInput
+	}
+	return message, nil
+}
+
+// fromRunInput returns the creation data a run's first message carries, as
+// its run_created would record it, in the protocol's form.
+func fromRunInput(input worlds.EventsCreateRunInput, specVersion int) (*protocol.RunInput, error) {
+	data, err := worlds.RunCreatedData(input)
+	if err != nil {
+		return nil, err
+	}
+	converted, err := fromEventData("Event", string(worlds.EventTypeRunCreated), data)
+	if err != nil {
+		return nil, fmt.Errorf("workflow: run input: %w", err)
+	}
+	encoded, err := protocol.Marshal(converted)
+	if err != nil {
+		return nil, err
+	}
+	var runInput protocol.RunInput
+	if err := protocol.Unmarshal(encoded, &runInput); err != nil {
+		return nil, fmt.Errorf("workflow: run input: %w", err)
+	}
+	runInput.SpecVersion = uint32(cmp.Or(specVersion, worlds.SpecVersion))
+	return &runInput, nil
 }
 
 // Event data crosses as the World stores it in JSON, with payloads in
