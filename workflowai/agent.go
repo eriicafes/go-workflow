@@ -956,7 +956,7 @@ func (r *run) loop(ctx context.Context) (Result, error) {
 			callStart.Messages = input.Messages
 		}
 		r.record(ctx, callStart)
-		response, err := workflow.Step(callCtx, call, input, workflow.StepOptions{MaxRetries: 0})
+		response, err := workflow.Step(callCtx, call, input)
 		if err != nil {
 			if cause := r.abortCause(ctx); cause != nil {
 				r.aborted = true

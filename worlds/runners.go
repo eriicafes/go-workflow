@@ -4,26 +4,40 @@ import (
 	"context"
 )
 
-// Runner is the function that executes a workflow, paired with the workflow
-// name so core.Runtime can replay it. The workflow name is derived from the
-// workflow type, its package path and type name, and runs record it to select
-// their Runner. The function receives and returns payloads, and core.Runtime
-// passes it the run's core.Execution through its context, whose EncodePayload and
-// DecodePayload read and write them.
+// Runner is a registered workflow or step: the function that executes it,
+// paired with its name so core.Runtime can call it. A workflow's name is
+// derived from the workflow type, its package path and type name, and runs
+// record it to select their Runner; a step's is its function's name
+// (StepName). The function receives and returns devalue text: a workflow's
+// argument list and output, or a step's recorded input and output.
 type Runner struct {
-	name string
-	run  func(context.Context, []byte) ([]byte, error)
+	name       string
+	step       bool
+	maxRetries int
+	run        func(context.Context, []byte) ([]byte, error)
 }
 
 // NewRunner returns a Runner that executes the workflow named name with run.
-// run receives the run's input payload, the workflow's argument list, and
-// returns its output payload.
+// run receives the workflow's argument list and returns its output.
 func NewRunner(name string, run func(context.Context, []byte) ([]byte, error)) Runner {
 	return Runner{name: name, run: run}
 }
 
-// Name returns the workflow name.
+// NewStepRunner returns a Runner that executes the step named name with run,
+// retrying a failed attempt up to maxRetries times. run receives the step's
+// recorded input and returns its output.
+func NewStepRunner(name string, maxRetries int, run func(context.Context, []byte) ([]byte, error)) Runner {
+	return Runner{name: name, step: true, maxRetries: max(maxRetries, 0), run: run}
+}
+
+// Name returns the workflow's or step's name.
 func (r Runner) Name() string { return r.name }
+
+// IsStep reports whether the Runner executes a step.
+func (r Runner) IsStep() bool { return r.step }
+
+// MaxRetries returns how many times a step's failed attempt is retried.
+func (r Runner) MaxRetries() int { return r.maxRetries }
 
 // Run calls the runner's function with input.
 func (r Runner) Run(ctx context.Context, input []byte) ([]byte, error) {

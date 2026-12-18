@@ -2,10 +2,12 @@ package core
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -19,8 +21,8 @@ type cancellationContext struct {
 
 // cancellationReference is the durable identity of a cancellation context:
 // its system hook, and the hook's token, abrt_ and an ID, which names the
-// stream that notifies running steps. It is runtime metadata rather than
-// part of a user's step input.
+// stream that notifies running steps. Steps receive it in their input's
+// closureVars, not as an argument.
 type cancellationReference struct {
 	HookID    worlds.HookID `json:"hookId"`
 	Token     string        `json:"token"`
@@ -44,12 +46,29 @@ type cancelContextInput struct {
 	Cause     error                 `json:"cause"`
 }
 
-// NewCancelContext creates a durable workflow cancellation context with hook and stream backing.
-// It draws an ID from the run's seed for the hook's token, abrt_ and the ID,
-// and then the hook's ID.
+// cancelStepName is the name the built-in step that cancels a context runs
+// under. Every Runtime registers it.
+var cancelStepName = worlds.StepName(CancelContext)
+
+// cancelStepRunner is the built-in step that cancels a context.
+var cancelStepRunner = worlds.NewStepRunner(cancelStepName, 3, func(ctx context.Context, input []byte) ([]byte, error) {
+	var args StepArgs[cancelContextInput]
+	if err := devalue.Unmarshal(input, &args); err != nil {
+		return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
+	}
+	data, err := CancelContext(ctx, args.Args[0].Reference, args.Args[0].Cause)
+	if err != nil {
+		return nil, err
+	}
+	return devalue.Marshal(data)
+})
+
+// NewCancelContext creates a durable workflow cancellation context with hook
+// and stream backing. It draws an ID from the run's seed for the hook's token,
+// abrt_ and the ID, and then the hook's ID, as the SDK's AbortController does.
 func NewCancelContext(ctx context.Context, execution *Execution) (context.Context, func(error) error, error) {
-	token := "abrt_" + execution.seed.ulid()
-	hook := DurableHook[cancellationData](DurableHookOptions{Execution: execution, Token: token, System: true})
+	token := "abrt_" + execution.ULID()
+	hook := DurableHook(DurableHookOptions{Execution: execution, Token: token, System: true})
 	if hook.Err != nil {
 		return nil, nil, hook.Err
 	}
@@ -61,13 +80,9 @@ func NewCancelContext(ctx context.Context, execution *Execution) (context.Contex
 	ref := cancellationReference{HookID: hook.HookID, Token: token, CanCancel: true}
 	refs = append(refs, ref)
 	execution.OnAdvance(func() {
-		for _, event := range execution.events[:execution.horizon] {
-			if event.EventType != worlds.EventTypeHookReceived || event.CorrelationID != string(ref.HookID) {
-				continue
-			}
+		for _, payload := range execution.Hook(ref.HookID).Payloads {
 			var data cancellationData
-			if execution.DecodePayload(worlds.DecodeHookReceived(event.Data), &data) == nil && data.Cause != nil {
-				execution.AdvanceClock(event.CreatedAt)
+			if execution.DecodePayload(payload, &data) == nil && data.Cause != nil {
 				cancel(data.Cause)
 				return
 			}
@@ -81,11 +96,11 @@ func NewCancelContext(ctx context.Context, execution *Execution) (context.Contex
 			cause = context.Canceled
 		}
 		input := cancelContextInput{Reference: ref, Cause: worlds.NewError(cause)}
-		outcome := DurableInlineStep(execution.Context(), DurableInlineStepOptions{
+		// The step is declared outside the context it cancels.
+		stepCtx := context.WithValue(execution.Context(), cancelContextKey{}, (*cancellationContext)(nil))
+		outcome := DurableInlineStep[cancelContextInput, cancellationData](stepCtx, DurableInlineStepOptions{
 			Execution: execution,
-			Name:      worlds.StepName(CancelContext),
-		}, func(ctx context.Context, input cancelContextInput) (cancellationData, error) {
-			return CancelContext(ctx, input.Reference, input.Cause)
+			Name:      cancelStepName,
 		}, input)
 		if outcome.Err != nil {
 			return outcome.Err
@@ -98,39 +113,46 @@ func NewCancelContext(ctx context.Context, execution *Execution) (context.Contex
 			return err
 		}
 		cancel(data.Cause)
-		for _, fn := range execution.continuations {
-			fn()
-		}
+		execution.advanced()
 		return nil
 	}, nil
 }
 
-// CancelContext persists an idempotent cancellation and notifies running steps.
+// CancelContext persists an idempotent cancellation and notifies running
+// steps. It runs in a step.
 func CancelContext(ctx context.Context, ref cancellationReference, cause error) (cancellationData, error) {
-	execution, _ := ExecutionFromContext(ctx)
+	execution, ok := ExecutionFromContext(ctx)
+	if !ok {
+		return cancellationData{}, fmt.Errorf("workflow: CancelContext runs in a step")
+	}
 	world := execution.World()
-	runID := execution.Run().RunID
+	run := execution.Run()
 	stream := ref.stream()
+	keys, err := execution.Keys()
+	if err != nil {
+		return cancellationData{}, err
+	}
 
-	data, err := readCancellation(ctx, execution, ref)
+	data, err := readCancellation(ctx, execution, keys, ref)
 	if err != nil {
 		return cancellationData{}, err
 	}
 	if data.Cause == nil {
-		payload, err := execution.EncodePayload(cancellationData{Cause: worlds.NewError(cause)})
+		payload, err := worlds.EncodePayload(cancellationData{Cause: worlds.NewError(cause)}, worlds.PayloadOptions{Keys: keys})
 		if err != nil {
 			return cancellationData{}, err
 		}
-		encoded, err := worlds.EncodeHookReceived(payload, execution.Run().WorkflowName)
+		encoded, err := worlds.EncodeHookReceived(payload, run.WorkflowName)
 		if err != nil {
 			return cancellationData{}, err
 		}
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookReceived, CorrelationID: string(ref.HookID), Data: encoded}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookReceived, CorrelationID: string(ref.HookID), Data: encoded}}); err != nil {
 			return cancellationData{}, err
 		}
-		// Concurrent requests may both append, but the earliest committed cause
-		// wins. Read after the append before publishing anything to the stream.
-		data, err = readCancellation(ctx, execution, ref)
+		// Concurrent requests may both append, but the earliest committed
+		// cause wins. Read after the append before publishing anything to
+		// the stream.
+		data, err = readCancellation(ctx, execution, keys, ref)
 		if err != nil {
 			return cancellationData{}, err
 		}
@@ -138,20 +160,20 @@ func CancelContext(ctx context.Context, ref cancellationReference, cause error) 
 	if state, ok := ctx.Value(cancelContextKey{}).(*cancellationContext); ok && state != nil && state.cancel != nil {
 		state.cancel(data.Cause)
 	}
-	frame, err := worlds.EncodeStreamFrame(data, execution.keys, nil)
+	frame, err := worlds.EncodeStreamFrame(data, keys, nil)
 	if err != nil {
 		return cancellationData{}, err
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: stream, Chunk: frame}); err != nil {
-		info, infoErr := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: stream})
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: run.RunID, Name: stream, Chunk: frame}); err != nil {
+		info, infoErr := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: run.RunID, Name: stream})
 		if infoErr != nil || !info.Done {
 			return cancellationData{}, err
 		}
 	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: stream}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: run.RunID, Name: stream}); err != nil {
 		return cancellationData{}, err
 	}
-	queue, err := worlds.RunDelivery(ctx, world, runID)
+	queue, err := worlds.RunDelivery(ctx, world, run.RunID)
 	if err != nil {
 		return cancellationData{}, err
 	}
@@ -161,14 +183,14 @@ func CancelContext(ctx context.Context, ref cancellationReference, cause error) 
 
 // streamCancellation returns the cause a cancellation stream chunk holds, or
 // nil.
-func streamCancellation(execution *Execution, chunk []byte) error {
+func streamCancellation(keys *worlds.RunKeys, chunk []byte) error {
 	payloads, err := worlds.SplitStreamFrames(chunk)
 	if err != nil {
 		return nil
 	}
 	for _, payload := range payloads {
 		var data cancellationData
-		if execution.DecodePayload(payload, &data) == nil && data.Cause != nil {
+		if worlds.DecodePayload(payload, keys, &data) == nil && data.Cause != nil {
 			return data.Cause
 		}
 	}
@@ -185,7 +207,7 @@ func CancellationReferences(ctx context.Context) []cancellationReference {
 }
 
 // CombineCancelContexts keeps ctx's values and combines its cancellation with
-// sources. Workflow cancellation is delivered through the replay event walk.
+// sources. Workflow cancellation is delivered as the replay applies jobs.
 func CombineCancelContexts(ctx context.Context, execution *Execution, sources ...context.Context) context.Context {
 	if len(sources) == 0 {
 		return ctx
@@ -212,7 +234,7 @@ func CombineCancelContexts(ctx context.Context, execution *Execution, sources ..
 }
 
 // readCancellation returns the first committed cancellation cause.
-func readCancellation(ctx context.Context, execution *Execution, ref cancellationReference) (cancellationData, error) {
+func readCancellation(ctx context.Context, execution *Execution, keys *worlds.RunKeys, ref cancellationReference) (cancellationData, error) {
 	cursor := ""
 	for {
 		page, err := execution.World().EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: execution.Run().RunID, CorrelationID: string(ref.HookID), Pagination: worlds.Pagination{Cursor: cursor}})
@@ -224,7 +246,7 @@ func readCancellation(ctx context.Context, execution *Execution, ref cancellatio
 				continue
 			}
 			var data cancellationData
-			if execution.DecodePayload(worlds.DecodeHookReceived(event.Data), &data) == nil && data.Cause != nil {
+			if worlds.DecodePayload(worlds.DecodeHookReceived(event.Data), keys, &data) == nil && data.Cause != nil {
 				return data, nil
 			}
 		}
@@ -235,21 +257,28 @@ func readCancellation(ctx context.Context, execution *Execution, ref cancellatio
 	}
 }
 
-// StepCancelContext subscribes a running attempt to its cancellation streams.
-// stop releases the readers without cancelling the workflow's cancellation contexts.
-func StepCancelContext(ctx context.Context, execution *Execution, refs []cancellationReference) (context.Context, func()) {
-	cancelCtx, stop, err := stepCancelContext(ctx, execution, refs)
-	if err != nil {
-		panic(execution.exit(deliveryError{cause: err}))
+// stepCancellations returns the cancellation contexts a step's input names
+// in its closureVars.
+func stepCancellations(input []byte) []cancellationReference {
+	var args struct {
+		ClosureVars *stepClosure `json:"closureVars"`
 	}
-	return cancelCtx, stop
+	if devalue.Unmarshal(input, &args) != nil || args.ClosureVars == nil {
+		return nil
+	}
+	return args.ClosureVars.Cancellations
 }
 
-// stepCancelContext is StepCancelContext returning the World error that
-// stops it subscribing, for an attempt that runs outside the replay.
+// stepCancelContext subscribes a running attempt to its cancellation
+// streams. stop releases the readers without cancelling the workflow's
+// cancellation contexts.
 func stepCancelContext(ctx context.Context, execution *Execution, refs []cancellationReference) (context.Context, func(), error) {
 	if len(refs) == 0 {
 		return ctx, func() {}, nil
+	}
+	keys, err := execution.Keys()
+	if err != nil {
+		return nil, nil, err
 	}
 	local, cancel := context.WithCancelCause(ctx)
 	state := &cancellationContext{Context: local, refs: refs, cancel: cancel}
@@ -267,7 +296,7 @@ func stepCancelContext(ctx context.Context, execution *Execution, refs []cancell
 			return nil, nil, err
 		}
 		for _, chunk := range page.Data {
-			if cause := streamCancellation(execution, chunk.Data); cause != nil {
+			if cause := streamCancellation(keys, chunk.Data); cause != nil {
 				cancel(cause)
 			}
 		}
@@ -292,7 +321,7 @@ func stepCancelContext(ctx context.Context, execution *Execution, refs []cancell
 					continue
 				}
 				for _, chunk := range page.Data {
-					if cause := streamCancellation(execution, chunk.Data); cause != nil {
+					if cause := streamCancellation(keys, chunk.Data); cause != nil {
 						cancel(cause)
 						return
 					}

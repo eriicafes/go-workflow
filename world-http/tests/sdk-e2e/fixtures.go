@@ -285,7 +285,7 @@ type disabledRetry struct {
 type errorRetryDisabled struct{ workflow.Struct[disabledRetry] }
 
 func errorRetryDisabledRun(ctx context.Context, _ errorRetryDisabled) (disabledRetry, error) {
-	_, err := workflow.Step(ctx, throwWithNoRetries, struct{}{}, workflow.StepOptions{MaxRetries: 0})
+	_, err := workflow.Step(ctx, throwWithNoRetries, struct{}{})
 	if err == nil {
 		return disabledRetry{}, nil
 	}

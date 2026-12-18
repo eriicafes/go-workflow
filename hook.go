@@ -48,91 +48,56 @@ func DefineHook[T any](options ...HookOption) HookDefinition[T] {
 	return HookDefinition[T]{token: option.Token, minRetention: option.MinRetention, force: option.Force, metadata: option.Metadata}
 }
 
-// Create creates a hook handle in workflow context without claiming its token.
-// Receiving or selecting this hook registers it. Use GetConflict to claim
-// ownership before starting work that depends on the token. Outside workflow
-// context, the handle reports ErrNoWorkflow when used.
+// Create creates a hook in workflow context, as the Workflow SDK's
+// createHook does: the run records it when the workflow next waits, and its
+// payloads arrive in log order. Use GetConflict to wait for its token before
+// starting work that depends on it. Outside workflow context, the handle
+// reports ErrNoWorkflow when used.
 func (d HookDefinition[T]) Create(ctx context.Context) *Hook[T] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
 		return &Hook[T]{err: ErrNoWorkflow}
 	}
-	hook := &Hook[T]{
-		token:          d.token,
-		minRetention:   d.minRetention,
-		force:          d.force,
-		executionState: execution,
-		declared:       execution.NextHookID(),
-	}
-	if hook.token == "" {
-		hook.token = execution.NextHookToken()
-	}
+	hook := &Hook[T]{token: d.token, executionState: execution}
+	var metadata []byte
 	if d.metadata != nil {
 		encoded, err := execution.EncodePayload(d.metadata)
 		if err != nil {
 			hook.err = fmt.Errorf("workflow: encode hook metadata: %w", err)
+			return hook
 		}
-		hook.metadata = encoded
+		metadata = encoded
 	}
-	if id, ok := execution.OpenStartHook(hook.token); ok {
-		// The run's start hook was created with the run, so nothing is
-		// registered for it, and options only a write could apply are
-		// refused.
-		hook.id, hook.registered = id, true
-		if hook.minRetention > 0 || hook.force {
-			hook.err = ErrStartHookOptions
-		}
-	}
+	hook.create(core.DurableHookOptions{Execution: execution, Token: d.token, Metadata: metadata, MinRetention: d.minRetention, Force: d.force})
 	return hook
 }
 
-// CreateHook creates an unregistered hook handle for payloads of type T. It is
-// DefineHook followed by Create.
+// CreateHook creates a hook for payloads of type T. It is DefineHook
+// followed by Create.
 func CreateHook[T any](ctx context.Context, options ...HookOption) *Hook[T] {
 	return DefineHook[T](options...).Create(ctx)
 }
 
 // Hook receives repeated typed payloads addressed by its token.
 type Hook[T any] struct {
-	token      string
-	id         worlds.HookID
-	registered bool
-	// declared is the ID drawn for the hook when it was created, which
-	// registration records.
-	declared worlds.HookID
-	disposed bool
-	// isWebhook and metadata make the hook a webhook with its settings.
-	isWebhook      bool
-	metadata       []byte
-	minRetention   time.Duration
-	force          bool
-	received       worlds.EventID
+	token string
+	id    worlds.HookID
+	// consumed counts the payloads Next has taken.
+	consumed       int
+	disposed       bool
 	executionState *core.Execution
 	err            error
-	conflict       worlds.RunID
-	// ClaimedFrom identifies the previous owner of a force-claimed token.
+	// ClaimedFrom identifies the previous owner of a force-claimed token,
+	// when the World reported it.
 	ClaimedFrom *worlds.HookForceClaim
 }
 
-func (h *Hook[T]) create(execution *core.Execution, token string) {
-	h.registered, h.executionState = true, execution
-	if h.err != nil {
-		// Metadata that failed to encode is reported without a write.
-		return
-	}
-	result := core.DurableHook[T](core.DurableHookOptions{
-		Execution:    execution,
-		ID:           h.declared,
-		Token:        token,
-		IsWebhook:    h.isWebhook,
-		Metadata:     h.metadata,
-		MinRetention: h.minRetention,
-		Force:        h.force,
-	})
-	h.id, h.token, h.err, h.conflict, h.ClaimedFrom = result.HookID, result.Token, result.Err, result.ConflictRunID, result.ClaimedFrom
+func (h *Hook[T]) create(options core.DurableHookOptions) {
+	result := core.DurableHook(options)
+	h.id, h.token, h.err = result.HookID, result.Token, result.Err
 }
 
-// ID returns the hook ID after registration.
+// ID returns the hook ID.
 func (h *Hook[T]) ID() string {
 	return string(h.id)
 }
@@ -142,15 +107,37 @@ func (h *Hook[T]) Token() string {
 	return h.token
 }
 
+// settlementID returns the ID of the job that settles the hook's next
+// outcome: its conflict, its next payload, or the loss of its token.
 func (h *Hook[T]) settlementID() (string, bool) {
-	if h.executionState == nil {
+	if h.executionState == nil || h.err != nil || h.id == "" {
 		return "", false
 	}
-	if h.conflict != "" {
-		return string(h.id), true
+	state := h.executionState.Hook(h.id)
+	switch {
+	case state.Conflict != "":
+		return core.HookCreationID(h.id), true
+	case len(state.Payloads) > h.consumed:
+		return core.HookPayloadID(h.id, h.consumed+1), true
+	case state.ClaimedBy != nil:
+		return core.HookClaimedID(h.id), true
 	}
-	event, ok := core.HookEvent(h.executionState, h.id, h.received)
-	return string(event.EventID), ok
+	return "", false
+}
+
+// outcome returns whether the hook's next outcome has arrived, and its
+// error when it is not a payload.
+func (h *Hook[T]) outcome() (bool, error) {
+	state := h.executionState.Hook(h.id)
+	switch {
+	case state.Conflict != "":
+		return true, &worlds.HookConflictError{Token: h.token, RunID: state.Conflict}
+	case len(state.Payloads) > h.consumed:
+		return true, nil
+	case state.ClaimedBy != nil:
+		return true, &worlds.HookForceClaimedError{Token: h.token, RunID: state.ClaimedBy.RunID, HookID: state.ClaimedBy.HookID}
+	}
+	return false, nil
 }
 
 func (h *Hook[T]) done(ctx context.Context) (bool, error, error) {
@@ -167,48 +154,31 @@ func (h *Hook[T]) done(ctx context.Context) (bool, error, error) {
 	if h.disposed {
 		return true, ErrHookNotActive, nil
 	}
-	if !h.registered {
-		h.create(execution, h.token)
-	}
 	if h.err != nil {
-		// Wait until replay reaches the conflict event so Select cannot choose
-		// it ahead of an earlier step result.
-		if h.conflict != "" && !execution.Settled(string(h.id)) {
-			return false, nil, nil
-		}
 		return true, h.err, nil
 	}
-	outcome := core.HookOutcome[T](execution, h.id, h.received)
-	if outcome.EventID == "" {
-		return false, nil, nil
-	}
-	return true, outcome.Err, nil
+	settled, err := h.outcome()
+	return settled, err, nil
 }
 
 // Next waits for and consumes one payload. A disposed or displaced hook
 // returns an error; payloads received before takeover are delivered first.
-// It registers this hook on first use; a conflicting token returns a *HookConflictError.
+// A conflicting token returns a *HookConflictError.
 func (h *Hook[T]) Next(ctx context.Context) (T, error) {
 	var zero T
 	if _, err := Select(ctx, h); err != nil {
-		// A payload that fails to decode is still consumed, so the next call
-		// moves on to the payload after it.
-		if execution, ok := workflowExecutionFromContext(ctx); ok && h.executionState == execution && h.err == nil && !h.disposed {
-			if outcome := core.HookOutcome[T](h.executionState, h.id, h.received); outcome.Received {
-				h.received = outcome.EventID
-				if event, ok := h.executionState.SettledEvent(string(outcome.EventID)); ok {
-					h.executionState.AdvanceClock(event.CreatedAt)
-				}
-			}
-		}
 		return zero, err
 	}
-	outcome := core.HookOutcome[T](h.executionState, h.id, h.received)
-	h.received = outcome.EventID
-	if event, ok := h.executionState.SettledEvent(string(outcome.EventID)); ok && outcome.Received {
-		h.executionState.AdvanceClock(event.CreatedAt)
+	payloads := h.executionState.Hook(h.id).Payloads
+	payload := payloads[h.consumed]
+	// A payload that fails to decode is still consumed, so the next call
+	// moves on to the payload after it.
+	h.consumed++
+	var value T
+	if err := h.executionState.DecodePayload(payload, &value); err != nil {
+		return zero, fmt.Errorf("workflow: decode hook value: %w", err)
 	}
-	return outcome.Data, outcome.Err
+	return value, nil
 }
 
 // Values yields successive payloads, stopping after an error or a range break.
@@ -224,9 +194,9 @@ func (h *Hook[T]) Values(ctx context.Context) iter.Seq2[T, error] {
 	}
 }
 
-// GetConflict registers the hook and attempts to claim its token, without
-// waiting for a payload. It returns the conflicting owner, or nil on success.
-// Repeated calls return the recorded result without attempting another claim.
+// GetConflict waits until the run records the hook's claim of its token,
+// without waiting for a payload. It returns the conflicting owner, or nil on
+// success.
 func (h *Hook[T]) GetConflict(ctx context.Context) (*Run[any], error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
@@ -241,13 +211,20 @@ func (h *Hook[T]) GetConflict(ctx context.Context) (*Run[any], error) {
 	if h.disposed {
 		return nil, ErrHookNotActive
 	}
-	if !h.registered {
-		h.create(execution, h.token)
-	}
-	if h.conflict == "" {
+	if h.err != nil {
 		return nil, h.err
 	}
-	return Get[any](ctx, string(h.conflict))
+	if !execution.Hook(h.id).Created {
+		core.AwaitHookCreation(execution, h.id)
+		for !execution.Hook(h.id).Created {
+			execution.Wait()
+		}
+	}
+	conflict := execution.Hook(h.id).Conflict
+	if conflict == "" {
+		return nil, nil
+	}
+	return Get[any](ctx, string(conflict))
 }
 
 // Dispose durably deactivates the hook and releases its token.
@@ -263,14 +240,7 @@ func (h *Hook[T]) Dispose(ctx context.Context) {
 		}
 		panic(ErrHookNotRegistered)
 	}
-	if execution.IsSuspended() || h.disposed {
-		return
-	}
-	if !h.registered {
-		h.disposed = true
-		return
-	}
-	if h.err != nil {
+	if execution.IsSuspended() || h.disposed || h.err != nil {
 		return
 	}
 	core.DurableDisposeHook(execution, h.id)

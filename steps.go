@@ -3,20 +3,52 @@ package workflow
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
-// StepOptions holds the options for a step.
+// StepOptions holds the options a step is registered with.
 type StepOptions struct {
 	// MaxRetries is the number of times a failed step is retried before it
 	// fails. Omitting StepOptions allows 3 retries, while the zero value
 	// allows none. A FatalError is never retried.
 	MaxRetries int
+}
+
+// UseStep registers fn as a step, so a World can run it: every step a
+// workflow calls is registered with the runners of the Worlds that execute
+// it, as workflows are with Use. The step is named by fn's function name, and
+// options set its retries, where the last option applies and the default
+// allows 3 retries.
+func UseStep[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.Runner {
+	option := stepOptions(options)
+	return worlds.NewStepRunner(worlds.StepName(fn), option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
+		var args core.StepArgs[In]
+		if err := devalue.Unmarshal(input, &args); err != nil {
+			return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
+		}
+		output, err := fn(ctx, args.Args[0])
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := devalue.Marshal(output)
+		if err != nil {
+			return nil, worlds.FatalError{Cause: &worlds.SerializationError{Message: "Failed to serialize step return value", Cause: err}}
+		}
+		return encoded, nil
+	})
+}
+
+// UseRollback registers fn as a compensation step, which Rollback calls.
+func UseRollback[In any](fn func(context.Context, In) error, options ...StepOptions) worlds.Runner {
+	runner := UseStep(func(ctx context.Context, input In) (struct{}, error) { return struct{}{}, fn(ctx, input) }, options...)
+	return worlds.NewStepRunner(worlds.StepName(fn), runner.MaxRetries(), runner.Run)
 }
 
 func stepOptions(values []StepOptions) StepOptions {
@@ -32,8 +64,8 @@ func stepOptions(values []StepOptions) StepOptions {
 //
 // When the step fails, Step returns the step's error as an *Error, which
 // errors.Is and errors.As match against the error the step returned.
-func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) (Out, error) {
-	return Background(ctx, fn, input, options...).Value(ctx)
+func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error) {
+	return Background(ctx, fn, input).Value(ctx)
 }
 
 // Background starts the step fn with input from a workflow and returns a
@@ -46,17 +78,15 @@ func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, e
 // It is retried on error according to options, where the last option applies
 // and the default allows 3 retries. fn is executed at least once and should be
 // idempotent.
-func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out] {
+func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
 		return &Result[Out]{err: ErrNoWorkflow}
 	}
-	option := stepOptions(options)
-	durable := core.DurableStep(ctx, core.DurableStepOptions{
-		Execution:  execution,
-		Name:       worlds.StepName(fn),
-		MaxRetries: option.MaxRetries,
-	}, fn, input)
+	durable := core.DurableStep[In, Out](ctx, core.DurableStepOptions{
+		Execution: execution,
+		Name:      worlds.StepName(fn),
+	}, input)
 	return stepResult(execution, durable)
 }
 
@@ -83,8 +113,8 @@ func stepResult[Out any](execution *core.Execution, durable core.DurableStepResu
 // Use InlineStep for short work that rarely fails, such as generating an ID or
 // reading another run, and Step for anything else. fn is executed at least
 // once, so it should be idempotent or free of side effects.
-func InlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) (Out, error) {
-	return InlineBackground(ctx, fn, input, options...).Value(ctx)
+func InlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error) {
+	return InlineBackground(ctx, fn, input).Value(ctx)
 }
 
 // InlineBackground starts the step fn with input as an inline step and returns
@@ -93,17 +123,15 @@ func InlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (
 // inline, and the runner continues as each one finishes. It always runs inline,
 // whatever SetMaxInlineSteps allows, and a retry runs as a step delivery once
 // it is due. Outside workflow context, the promise fails with ErrNoWorkflow.
-func InlineBackground[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out] {
+func InlineBackground[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
 		return &Result[Out]{err: ErrNoWorkflow}
 	}
-	option := stepOptions(options)
-	durable := core.DurableInlineStep(ctx, core.DurableInlineStepOptions{
-		Execution:  execution,
-		Name:       worlds.StepName(fn),
-		MaxRetries: option.MaxRetries,
-	}, fn, input)
+	durable := core.DurableInlineStep[In, Out](ctx, core.DurableInlineStepOptions{
+		Execution: execution,
+		Name:      worlds.StepName(fn),
+	}, input)
 	return stepResult(execution, durable)
 }
 
@@ -148,7 +176,7 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 	if !ok {
 		return &Result[struct{}]{err: ErrNoWorkflow}
 	}
-	wait := core.DurableWait(ctx, core.DurableWaitOptions{
+	wait := core.DurableWait(core.DurableWaitOptions{
 		Execution: execution,
 		DueAt:     execution.Now().Add(duration),
 	})
@@ -167,20 +195,16 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 
 // Rollback registers fn with input as a durable compensation for workflow failure.
 // Defer it after the work it reverses. Compensations run in registration order
-// and retry according to options. It panics with ErrNoWorkflow outside workflow context.
-func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, input In, options ...StepOptions) {
+// and retry as fn's registration (UseRollback) allows. It panics with ErrNoWorkflow outside workflow context.
+func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, input In) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
 		panic(ErrNoWorkflow)
 	}
-	option := stepOptions(options)
 	execution.AddRollback(func(ctx context.Context, execution *core.Execution) error {
-		result := core.DurableStep(ctx, core.DurableStepOptions{
-			Execution:  execution,
-			Name:       worlds.StepName(fn),
-			MaxRetries: option.MaxRetries,
-		}, func(ctx context.Context, value In) (struct{}, error) {
-			return struct{}{}, fn(ctx, value)
+		result := core.DurableStep[In, struct{}](ctx, core.DurableStepOptions{
+			Execution: execution,
+			Name:      worlds.StepName(fn),
 		}, input)
 		if result.Err != nil {
 			return result.Err
@@ -314,7 +338,7 @@ func selectPromise(ctx context.Context, successful bool, results ...promise) (pr
 	for {
 		var winner promise
 		var winnerErr, firstErr error
-		var earliest uint64
+		var earliest int
 		pending := false
 		for _, result := range results {
 			if result == nil {
@@ -334,11 +358,9 @@ func selectPromise(ctx context.Context, successful bool, results ...promise) (pr
 				}
 				continue
 			}
-			var slot uint64
+			var slot int
 			if id, ok := result.settlementID(); ok {
-				if event, found := execution.SettledEvent(id); found {
-					slot, _ = worlds.EventSlot(event.EventID)
-				}
+				slot, _ = execution.SettledOrder(id)
 			}
 			if winner == nil || slot < earliest {
 				winner, winnerErr, earliest = result, settledErr, slot
