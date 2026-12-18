@@ -308,6 +308,9 @@ func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *sess
 		return failedOutcome(err)
 	}
 	defer stop()
+	if executions, ok := r.world.(worlds.StepExecutions); ok {
+		executions.RecordStepExecution(ctx, worlds.StepID(invocation.StepID))
+	}
 	output, err := runTraced(stepCtx, func(ctx context.Context) ([]byte, error) { return runner.Run(ctx, invocation.Input) })
 	if returnErr := returned.run(); returnErr != nil && err == nil {
 		err = returnErr
@@ -488,12 +491,19 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 // forced claims; none serves events.createBatch, so the core writes one event
 // at a time.
 func capabilities(world worlds.World) *protocol.Capabilities {
-	return &protocol.Capabilities{
+	capabilities := world.Capabilities()
+	declared := &protocol.Capabilities{
+		Batch:              true,
 		InBandFence:        true,
-		DeploymentAffinity: world.Capabilities().DeploymentAffinity,
+		DeploymentAffinity: capabilities.DeploymentAffinity,
 		HookRetention:      true,
 		HookForceClaim:     true,
 	}
+	if capabilities.MaxQueueDelay > 0 {
+		delay := protocol.Millis(capabilities.MaxQueueDelay.Milliseconds())
+		declared.MaxQueueDelay = &delay
+	}
+	return declared
 }
 
 // registry lists runners' workflows and steps.
