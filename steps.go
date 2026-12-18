@@ -39,7 +39,9 @@ func UseStep[In, Out any](fn func(context.Context, In) (Out, error), options ...
 		}
 		encoded, err := devalue.Marshal(output)
 		if err != nil {
-			return nil, worlds.FatalError{Cause: &worlds.SerializationError{Message: "Failed to serialize step return value", Cause: err}}
+			// A *SerializationError is fatal itself, and is recorded under
+			// its own name, as the SDK records it.
+			return nil, &worlds.SerializationError{Message: "Failed to serialize step return value", Cause: err}
 		}
 		return encoded, nil
 	})
@@ -74,10 +76,9 @@ func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, e
 //
 // The step is identified by fn's function name and the ID it draws from the
 // run's seed, so the runner must declare its steps in the same order on every
-// replay.
-// It is retried on error according to options, where the last option applies
-// and the default allows 3 retries. fn is executed at least once and should be
-// idempotent.
+// replay. fn must be registered with UseStep in the runners of the Worlds that
+// execute the run, which also sets how often it is retried on error. fn is
+// executed at least once and should be idempotent.
 func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {

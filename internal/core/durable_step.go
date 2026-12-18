@@ -70,11 +70,17 @@ func scheduleStep[Out, In any](ctx context.Context, options DurableStepOptions, 
 	if refs := CancellationReferences(ctx); len(refs) > 0 {
 		args.ClosureVars = &stepClosure{Cancellations: refs}
 	}
+	schedule := &protocol.CommandScheduleStep{Name: options.Name, Inline: inline}
 	encoded, err := execution.EncodePayload(args)
 	if err != nil {
-		return DurableStepResult[Out]{Err: &worlds.SerializationError{Message: "Failed to serialize step arguments", Cause: err}}
+		// The core records the step as failed with the error, as the SDK
+		// does, and the workflow takes it as the step's result.
+		schedule.Input = protocol.EncodedValue{}
+		schedule.InputError = EncodeError(&worlds.SerializationError{Message: "Failed to serialize step arguments", Cause: err})
+	} else {
+		schedule.Input = encoded
 	}
-	reply := execution.command(protocol.Command{ScheduleStep: &protocol.CommandScheduleStep{Name: options.Name, Input: encoded, Inline: inline}})
+	reply := execution.command(protocol.Command{ScheduleStep: schedule})
 	if reply.Rejected != nil {
 		return DurableStepResult[Out]{Err: worlds.FatalError{Cause: fmt.Errorf("%s", reply.Rejected.Message)}}
 	}
