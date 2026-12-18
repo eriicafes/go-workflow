@@ -158,6 +158,16 @@ none. `workflow.Start` resolves its `StartOptions.Deployment` through
 Client's `RunsStartDeployment`, resolved on the World's side of a local or
 HTTP Client.
 
+A World whose writes are attributed to one of several environments, as
+Vercel's are to production, preview or a custom environment, implements
+`Environments`, whose `Environment()` returns it, or `""` when it does not
+know. A run's first delivery carries its creator's environment in
+`QueueInput.RunEnvironment`, beside `RunInput`, and the Runtime acknowledges
+without running, and logs, a first delivery its World places in another
+environment: the run exists only where its creator wrote it, and running it
+here would create a second copy. The check is skipped when either side has no
+environment.
+
 A World can choose a delivery's queue from `QueueInput.WorkflowName`, which the
 Runtime and Client set on every delivery. `ResumeHook` takes it from the hook's
 `ResumeContext`, and other code that queues for a run it hasn't loaded, such as

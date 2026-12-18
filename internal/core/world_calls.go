@@ -328,6 +328,7 @@ func fromQueueInput(input worlds.QueueInput) (protocol.QueueMessage, error) {
 		if err != nil {
 			return protocol.QueueMessage{}, err
 		}
+		runInput.Environment = input.RunEnvironment
 		message.RunInput = runInput
 	}
 	return message, nil

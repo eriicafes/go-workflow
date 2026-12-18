@@ -1807,3 +1807,58 @@ func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
 		t.Fatalf("run value = %v, %v", value, err)
 	}
 }
+
+// environmentWorld is a lostCreationWorld whose writes are attributed to an
+// environment.
+type environmentWorld struct {
+	lostCreationWorld
+	environment string
+}
+
+func (w environmentWorld) Environment() string { return w.environment }
+
+func TestFirstDeliveryInAnotherEnvironmentIsRefused(t *testing.T) {
+	for _, test := range []struct {
+		name, creator, consumer string
+		runs                    bool
+	}{
+		{"same environment", "production", "production", true},
+		{"another environment", "production", "preview", false},
+		{"consumer without environments", "production", "", true},
+		{"creator without environments", "", "preview", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			inner := testworld.NewManual(nil)
+			defer inner.Close()
+			runners := worlds.Runners(workflow.Use(func(_ context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
+				return pointerWorkflowOutput{Value: input.Value + 1}, nil
+			}))
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			creator := environmentWorld{lostCreationWorld{inner}, test.creator}
+			ctx = workflow.NewContext(ctx, workflow.NewClient(creator))
+			run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 41})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(environmentWorld{lostCreationWorld{inner}, test.consumer})}
+			for len(inner.QueuedMessages()) != 0 {
+				message := inner.QueuedMessages()[0]
+				if err := runtime.Execute(ctx, message.Input); err != nil {
+					t.Fatal(err)
+				}
+				_ = inner.Acknowledge(ctx, message.ID)
+			}
+			_, err = inner.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())})
+			if !test.runs {
+				if !errors.Is(err, worlds.ErrRunNotFound) {
+					t.Fatalf("run after a refused delivery: %v, want not found", err)
+				}
+				return
+			}
+			if value, err := run.Value(ctx); err != nil || value.Value != 42 {
+				t.Fatalf("run value = %v, %v", value, err)
+			}
+		})
+	}
+}
