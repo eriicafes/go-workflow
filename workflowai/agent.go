@@ -948,9 +948,6 @@ func (r *run) loop(ctx context.Context) (Result, error) {
 			base = ctx
 		}
 		callCtx := withModelCall(base, modelCall{model: model, telemetry: r.telemetry, repair: r.repair, download: r.download, transforms: r.options.Transform, providerTools: r.providerTools(activeTools)})
-		// The model call retries opening the model itself, so the step is not
-		// retried: a retry would repeat a model call whose stream failed
-		// partway.
 		callStart := telemetryEvent{Type: eventModelCallStart, StepNumber: stepNumber, ModelProvider: model.Provider(), ModelID: model.ModelID(), Tools: input.Tools, Settings: &input.Settings}
 		if r.recordsInputs() {
 			callStart.Messages = input.Messages

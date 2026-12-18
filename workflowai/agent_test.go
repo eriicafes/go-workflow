@@ -235,10 +235,6 @@ func tools() workflowai.ToolSet {
 			Description: "Wait for some seconds",
 			Execute:     workflowai.ExecuteStep(wait),
 		},
-		"waitInline": {
-			Description: "Wait for some seconds",
-			Execute:     workflowai.ExecuteInlineStep(wait),
-		},
 		// getLocation runs on the client, which sends its output back.
 		"getLocation": {Description: "Get the user's location"},
 	}
@@ -259,7 +255,7 @@ func chat(t *testing.T, messages []workflowai.ModelMessage) (workflowai.Result, 
 // stream, and the names of the steps it ran.
 func chatWithSteps(t *testing.T, messages []workflowai.ModelMessage) (workflowai.Result, []ai.UIMessageChunk, []string, error) {
 	t.Helper()
-	world := testworld.New(worlds.Runners(workflow.Use(ChatRunner)))
+	world := testworld.New(testRunners(workflow.Use(ChatRunner)))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, Chat{Messages: messages})
@@ -312,7 +308,7 @@ func stepNames(t *testing.T, world worlds.World, runID string) []string {
 // and the names of the steps it ran.
 func chatSteps(t *testing.T, messages []workflowai.ModelMessage) (workflowai.Result, []string, error) {
 	t.Helper()
-	world := testworld.New(worlds.Runners(workflow.Use(ChatRunner)))
+	world := testworld.New(testRunners(workflow.Use(ChatRunner)))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, Chat{Messages: messages})
@@ -649,7 +645,7 @@ func TestStreamRejectsInvalidSystemMessages(t *testing.T) {
 func TestGenerate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setup(toolCalls(call("c1", "getWeather", `{"city":"Lagos"}`)), text("21 degrees."))
-		world := testworld.New(worlds.Runners(workflow.Use(GenerateRunner)))
+		world := testworld.New(testRunners(workflow.Use(GenerateRunner)))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, Generate{Prompt: "weather in Lagos?"})
@@ -689,7 +685,7 @@ func TestGenerateDefaultStepLimit(t *testing.T) {
 			responses[i] = toolCalls(call(fmt.Sprintf("c%d", i), "getWeather", `{"city":"Lagos"}`))
 		}
 		setup(responses...)
-		world := testworld.New(worlds.Runners(workflow.Use(GenerateRunner)))
+		world := testworld.New(testRunners(workflow.Use(GenerateRunner)))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, Generate{Prompt: "weather in Lagos?"})

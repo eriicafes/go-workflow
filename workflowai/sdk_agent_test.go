@@ -23,7 +23,6 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/telemetry"
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/workflowai"
-	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -1759,7 +1758,7 @@ func sdkAgentSetup(responses ...func() ([]provider.StreamChunk, error)) {
 // stream, and the names of its steps.
 func sdkAgentStream(t *testing.T, messages []workflowai.ModelMessage) (workflowai.Result, []workflowai.ModelCallStreamPart, []string, error) {
 	t.Helper()
-	world := testworld.New(worlds.Runners(workflow.Use(SDKAgentChatRunner)))
+	world := testworld.New(testRunners(workflow.Use(SDKAgentChatRunner)))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, SDKAgentChat{Messages: messages})
@@ -1794,7 +1793,7 @@ func sdkAgentStream(t *testing.T, messages []workflowai.ModelMessage) (workflowa
 // steps.
 func sdkAgentSteps(t *testing.T, messages []workflowai.ModelMessage) (workflowai.Result, []string, error) {
 	t.Helper()
-	world := testworld.New(worlds.Runners(workflow.Use(SDKAgentChatRunner)))
+	world := testworld.New(testRunners(workflow.Use(SDKAgentChatRunner)))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, SDKAgentChat{Messages: messages})

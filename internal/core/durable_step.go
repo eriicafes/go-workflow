@@ -42,7 +42,20 @@ type stepClosure struct {
 // DurableStep declares the next step, which the native core runs inline
 // within its limits or as a step delivery.
 func DurableStep[In, Out any](ctx context.Context, options DurableStepOptions, input In) DurableStepResult[Out] {
-	return scheduleStep[Out](ctx, options, input, protocol.InlinePolicyAuto)
+	inline := protocol.InlinePolicyAuto
+	if ctx.Value(inlineStepsKey{}) != nil {
+		inline = protocol.InlinePolicyAlways
+	}
+	return scheduleStep[Out](ctx, options, input, inline)
+}
+
+type inlineStepsKey struct{}
+
+// WithInlineSteps returns a copy of ctx whose steps DurableStep runs inline
+// whatever its limits, for go-workflow's own steps whose code needs values
+// of the context they are called with, which a step delivery lacks.
+func WithInlineSteps(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inlineStepsKey{}, true)
 }
 
 // DurableInlineStep declares the next step, which the native core runs
@@ -68,6 +81,7 @@ func scheduleStep[Out, In any](ctx context.Context, options DurableStepOptions, 
 	if reply.StepScheduled == nil {
 		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not schedule step %q", options.Name)}))
 	}
+	execution.session.scheduled(reply.StepScheduled.StepID, ctx)
 	return DurableStepResult[Out]{StepID: worlds.StepID(reply.StepScheduled.StepID)}
 }
 

@@ -23,7 +23,6 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/workflowai"
-	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
@@ -1380,7 +1379,7 @@ func TestSDKRunToolCallConcurrencyOrder(t *testing.T) {
 							input.Messages = sdkRunApprovalMessages()
 						}
 
-						world := testworld.New(worlds.Runners(workflow.Use(sdkRunRunner)))
+						world := testworld.New(testRunners(workflow.Use(sdkRunRunner)))
 						defer world.Close()
 						ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 						run, err := workflow.Start(ctx, input)
@@ -2245,7 +2244,7 @@ func TestSDKRunBoundaryHookPastDeadline(t *testing.T) {
 		sdkRunSetup(sdkRunNewModel(sdkRunAttemptResponse(sdkRunE2EResponse(sdkRunCall("wait-call", "wait", `{}`))), sdkRunAttemptResponse(sdkRunE2EResponse(types.TextContent{Text: "unused"}))))
 		testOptions.Tools = sdkRunHookTools()
 		testCallOptions.Timeout = 5 * time.Second
-		world := testworld.New(worlds.Runners(workflow.Use(sdkRunRunner)))
+		world := testworld.New(testRunners(workflow.Use(sdkRunRunner)))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Wait for the user."})
@@ -2283,7 +2282,7 @@ func TestSDKRunBoundaryCancelWhileHookWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sdkRunSetup(sdkRunNewModel(sdkRunE2EResponse(sdkRunCall("wait-call", "wait", `{}`)), sdkRunE2EResponse(types.TextContent{Text: "unused"})))
 		testOptions.Tools = sdkRunHookTools()
-		world := testworld.New(worlds.Runners(workflow.Use(sdkRunRunner)))
+		world := testworld.New(testRunners(workflow.Use(sdkRunRunner)))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Wait for the user."})
@@ -2331,7 +2330,7 @@ func TestSDKRunBoundaryRichResult(t *testing.T) {
 					_, err := hook.Next(ctx)
 					return err
 				}
-				world := testworld.New(worlds.Runners(workflow.Use(sdkRunRunner)))
+				world := testworld.New(testRunners(workflow.Use(sdkRunRunner)))
 				defer world.Close()
 				ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 				run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Return rich content."})
@@ -2511,7 +2510,7 @@ func (o sdkRunOutcome) partTypes() []string {
 // produced. It reads the stream of a Stream after the run ends.
 func sdkRunDo(t *testing.T, input sdkRunInput) sdkRunOutcome {
 	t.Helper()
-	world := testworld.New(worlds.Runners(workflow.Use(sdkRunRunner)))
+	world := testworld.New(testRunners(workflow.Use(sdkRunRunner)))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, input)

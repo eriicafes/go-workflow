@@ -23,7 +23,6 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/telemetry"
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/workflowai"
-	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
@@ -1688,7 +1687,7 @@ type sdkModelCallResult struct {
 // raw stream parts are read until the stream closes.
 func sdkModelCallRunAgent(t *testing.T, generate bool, messages []workflowai.ModelMessage) sdkModelCallResult {
 	t.Helper()
-	world := testworld.New(worlds.Runners(workflow.Use(sdkModelCallRunner)))
+	world := testworld.New(testRunners(workflow.Use(sdkModelCallRunner)))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, sdkModelCallChat{Messages: messages, Generate: generate})
@@ -1738,10 +1737,10 @@ var sdkModelCallRecords struct {
 	values []string
 }
 
-// sdkModelCallRecordOnce records value in an inline step, so a replay of the
+// sdkModelCallRecordOnce records value in a step, so a replay of the
 // callback that calls it does not record it again.
 func sdkModelCallRecordOnce(ctx context.Context, value string) {
-	_, _ = workflow.InlineStep(ctx, sdkModelCallRecord, value)
+	_, _ = workflow.Step(ctx, sdkModelCallRecord, value)
 }
 
 func sdkModelCallRecord(_ context.Context, value string) (struct{}, error) {
