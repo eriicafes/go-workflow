@@ -1766,3 +1766,44 @@ func childErrorText(err error) string {
 	}
 	return fmt.Sprint(err)
 }
+
+// lostCreationWorld refuses every run creation but a run_started's, as a
+// World whose run_created write never landed.
+type lostCreationWorld struct{ *testworld.World }
+
+func (w lostCreationWorld) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
+	if !input.FromRunStarted {
+		return worlds.EventResult{}, &worlds.ThrottleError{Cause: errors.New("creation lost")}
+	}
+	return w.World.EventsCreateRun(ctx, input)
+}
+
+func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
+	inner := testworld.NewManual(nil)
+	defer inner.Close()
+	world := lostCreationWorld{inner}
+	runners := worlds.Runners(workflow.Use(func(_ context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
+		return pointerWorkflowOutput{Value: input.Value + 1}, nil
+	}))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx = workflow.NewContext(ctx, workflow.NewClient(world))
+	run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 41})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inner.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())}); !errors.Is(err, worlds.ErrRunNotFound) {
+		t.Fatalf("run before its first delivery: %v, want not found", err)
+	}
+	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
+	for len(inner.QueuedMessages()) != 0 {
+		message := inner.QueuedMessages()[0]
+		if err := runtime.Execute(ctx, message.Input); err != nil {
+			t.Fatal(err)
+		}
+		_ = inner.Acknowledge(ctx, message.ID)
+	}
+	if value, err := run.Value(ctx); err != nil || value.Value != 42 {
+		t.Fatalf("run value = %v, %v", value, err)
+	}
+}
