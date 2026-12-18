@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
 const webhookResponseMaxBytes = 128 << 10
@@ -39,8 +40,7 @@ func CreateWebhook[T any](ctx context.Context, options ...WebhookOption) (*Webho
 	if len(options) != 0 {
 		option = options[len(options)-1]
 	}
-	hook := &Hook[worlds.WebhookRequest]{declared: execution.NextHookID(), isWebhook: true}
-	hook.token = execution.NextHookToken()
+	var encoded []byte
 	if option.Manual || option.Response != nil {
 		metadata := worlds.WebhookMetadata{Manual: option.Manual}
 		if !option.Manual {
@@ -50,13 +50,13 @@ func CreateWebhook[T any](ctx context.Context, options ...WebhookOption) (*Webho
 			}
 			metadata.Response = &response
 		}
-		encoded, err := execution.EncodePayload(metadata)
-		if err != nil {
+		var err error
+		if encoded, err = execution.EncodePayload(metadata); err != nil {
 			return nil, fmt.Errorf("workflow: encode webhook metadata: %w", err)
 		}
-		hook.metadata = encoded
 	}
-	hook.create(execution, hook.token)
+	hook := &Hook[worlds.WebhookRequest]{executionState: execution}
+	hook.create(core.DurableHookOptions{Execution: execution, IsWebhook: true, Metadata: encoded})
 	return &Webhook[T]{hook: hook, baseURL: execution.World().BaseURL()}, nil
 }
 

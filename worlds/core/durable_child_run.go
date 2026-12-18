@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -16,7 +15,7 @@ type ReadFinishedRuns func(ctx context.Context, runIDs []worlds.RunID) ([]worlds
 // run's child-run completion hook, and returns a function that reports
 // whether the wait is over: the child finished, or waiting through the hook
 // failed and the caller reads the child itself. readFinished is the step that
-// reads which children finished.
+// reads which children finished, registered with RegisterStep.
 //
 // A run has one completion hook, worlds.ChildRunCompletionToken of its ID,
 // which the first wait registers and which stays open for the rest of the
@@ -82,10 +81,8 @@ type childRunCompletion struct {
 	hookID     worlds.HookID
 	registered bool
 	conflicted bool
-	// cursor is the last hook event consumed, and armed is set while the
-	// loop looks for the next payload.
-	cursor worlds.EventID
-	armed  bool
+	// consumed is the number of the hook's payloads consumed.
+	consumed int
 	// check is the read in flight.
 	check worlds.StepID
 	// safety is the open timer and safetyIndex the number of timers that
@@ -107,9 +104,9 @@ func safetyCheckDelay(n int) time.Duration {
 func (d *childRunCompletion) start() {
 	e := d.execution
 	if d.hookID == "" {
-		hook := DurableHook[worlds.ChildRunCompletion](DurableHookOptions{Execution: e, Token: worlds.ChildRunCompletionToken(e.run.RunID), System: true})
+		hook := DurableHook(DurableHookOptions{Execution: e, Token: worlds.ChildRunCompletionToken(worlds.RunID(e.run.RunID)), System: true})
 		d.hookID = hook.HookID
-		if hook.Err != nil && hook.ConflictRunID == "" {
+		if hook.Err != nil {
 			d.fail()
 			return
 		}
@@ -152,20 +149,19 @@ func (d *childRunCompletion) progress() {
 	}
 	if d.parked {
 		// A payload wakes the parked loop.
-		if _, ok := hookEvent(e, d.hookID, d.cursor); ok {
+		if len(e.Hook(d.hookID).Payloads) > d.consumed {
 			d.parked = false
 		}
 	}
 	for d.running && !d.parked {
 		if !d.registered {
-			// The hook's registration is delivered as the walk passes its
-			// hook_created or hook_conflict.
-			_, key, _ := strings.Cut(string(d.hookID), "_")
-			index, ok := e.index[key]
-			if !ok || index >= e.horizon {
+			// The hook's registration is delivered as its creation or
+			// conflict job is applied.
+			hook := e.Hook(d.hookID)
+			if !hook.Created {
 				return
 			}
-			if e.events[index].EventType == worlds.EventTypeHookConflict {
+			if hook.Conflict != "" {
 				d.fail()
 				return
 			}
@@ -201,7 +197,7 @@ func (d *childRunCompletion) progress() {
 		if len(d.toCheck) > 0 {
 			runIDs := d.toCheck
 			d.toCheck = nil
-			step := DurableInlineStep(e.Context(), DurableInlineStepOptions{Execution: e, Name: worlds.StepName(d.readFinished), MaxRetries: 3}, d.readFinished, runIDs)
+			step := DurableInlineStep[[]worlds.RunID, []worlds.RunID](e.Context(), DurableInlineStepOptions{Execution: e, Name: worlds.StepName(d.readFinished)}, runIDs)
 			if step.Err != nil {
 				d.releaseAll()
 				d.stop()
@@ -210,16 +206,11 @@ func (d *childRunCompletion) progress() {
 			d.check = step.StepID
 			continue
 		}
-		d.armed = true
-		if event, ok := HookEvent(e, d.hookID, d.cursor); ok {
-			d.cursor = event.EventID
-			if event.EventType == worlds.EventTypeHookDisposed {
-				d.fail()
-				return
-			}
-			e.AdvanceClock(event.CreatedAt)
+		if payloads := e.Hook(d.hookID).Payloads; len(payloads) > d.consumed {
+			data := payloads[d.consumed]
+			d.consumed++
 			var payload worlds.ChildRunCompletion
-			if err := e.DecodePayload(worlds.DecodeHookReceived(event.Data), &payload); err != nil {
+			if err := e.DecodePayload(data, &payload); err != nil {
 				d.fail()
 				return
 			}
@@ -227,7 +218,7 @@ func (d *childRunCompletion) progress() {
 			continue
 		}
 		if d.safety == "" {
-			wait := DurableWait(e.Context(), DurableWaitOptions{Execution: e, DueAt: e.Now().Add(safetyCheckDelay(d.safetyIndex))})
+			wait := DurableWait(DurableWaitOptions{Execution: e, DueAt: e.Now().Add(safetyCheckDelay(d.safetyIndex))})
 			d.safety = wait.WaitID
 		}
 		d.parked = true
@@ -257,13 +248,9 @@ func (d *childRunCompletion) anyWaiting() bool {
 }
 
 // stop ends the loop. The hook stays open, but nothing looks for its
-// payloads until the next loop, so it does not hold run-ahead back.
+// payloads until the next loop.
 func (d *childRunCompletion) stop() {
 	d.running, d.parked, d.nudged = false, false, false
-	if d.armed {
-		d.armed = false
-		delete(d.execution.observedHooks, d.hookID)
-	}
 }
 
 // fail stops using the hook: every wait, current and later, is over at once,

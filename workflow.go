@@ -801,7 +801,11 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		if settings.HookToken != "" && !execution.World().Capabilities().StartHook {
 			return nil, errNoStartHooks
 		}
-		id, err := InlineStep(execution.Context(), startChild[In], childStartInput[In]{WorkflowName: name, Input: input, Settings: settings})
+		text, err := devalue.Marshal(arguments(input))
+		if err != nil {
+			return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
+		}
+		id, err := InlineStep(execution.Context(), startChild, childStartInput{WorkflowName: name, Input: text, Settings: settings})
 		if err != nil {
 			return nil, err
 		}
@@ -857,7 +861,17 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 // runCreateInput returns the run_created input of a run of input, its
 // argument list encrypted with keys when they are set.
 func runCreateInput[In any](runID worlds.RunID, deploymentID, name string, input In, keys *worlds.RunKeys, settings startSettings) (worlds.EventsCreateRunInput, error) {
-	encoded, err := worlds.EncodePayload(arguments(input), worlds.PayloadOptions{Keys: keys, NoCompression: settings.NoCompression})
+	text, err := devalue.Marshal(arguments(input))
+	if err != nil {
+		return worlds.EventsCreateRunInput{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
+	}
+	return runCreateInputText(runID, deploymentID, name, text, keys, settings)
+}
+
+// runCreateInputText is runCreateInput with the run's arguments already
+// encoded as devalue text.
+func runCreateInputText(runID worlds.RunID, deploymentID, name string, text []byte, keys *worlds.RunKeys, settings startSettings) (worlds.EventsCreateRunInput, error) {
+	encoded, err := worlds.EncodeDevaluePayload(text, worlds.PayloadOptions{Keys: keys, NoCompression: settings.NoCompression})
 	if err != nil {
 		return worlds.EventsCreateRunInput{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
 	}
@@ -868,9 +882,10 @@ func runCreateInput[In any](runID worlds.RunID, deploymentID, name string, input
 	return create, nil
 }
 
-type childStartInput[In any] struct {
+type childStartInput struct {
 	WorkflowName string `json:"workflowName"`
-	Input        In     `json:"input"`
+	// Input is the child's arguments as devalue text.
+	Input []byte `json:"input"`
 	// Settings are the child's StartOptions.
 	Settings startSettings `json:"settings,omitzero"`
 }
@@ -882,7 +897,7 @@ type childStartInput[In any] struct {
 // attempt finds the run an earlier attempt created and queues its first
 // delivery again, to the deployment it was pinned to, while it has not
 // started.
-func startChild[In any](ctx context.Context, input childStartInput[In]) (_ worlds.RunID, err error) {
+func startChild(ctx context.Context, input childStartInput) (_ worlds.RunID, err error) {
 	execution, ok := core.ExecutionFromContext(ctx)
 	if !ok {
 		return "", ErrNoWorkflow
@@ -904,7 +919,7 @@ func startChild[In any](ctx context.Context, input childStartInput[In]) (_ world
 	if err != nil {
 		return "", err
 	}
-	create, err := runCreateInput(id, deploymentID, input.WorkflowName, input.Input, keys, input.Settings)
+	create, err := runCreateInputText(id, deploymentID, input.WorkflowName, input.Input, keys, input.Settings)
 	if err != nil {
 		return "", err
 	}

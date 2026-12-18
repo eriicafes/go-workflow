@@ -169,9 +169,8 @@ func (f ExecuteFunc) Execute(ctx context.Context, input json.RawMessage, options
 }
 
 type stepExecutor[In, Out any] struct {
-	fn      func(context.Context, In) (Out, error)
-	options []workflow.StepOptions
-	schema  func() map[string]any
+	fn     func(context.Context, In) (Out, error)
+	schema func() map[string]any
 	// inline runs fn as an inline step.
 	inline bool
 }
@@ -182,8 +181,9 @@ type stepExecutor[In, Out any] struct {
 // runs inline in the flow up to workflow.SetMaxInlineSteps, and otherwise as
 // a step delivery from the World's queue. The tool's input schema is derived
 // from In's JSON fields when the agent first sends the tool to the model.
-func ExecuteStep[In, Out any](fn func(context.Context, In) (Out, error), options ...workflow.StepOptions) Executor {
-	return newStepExecutor(fn, options, false)
+// fn is registered, with its retries, with workflow.UseStep.
+func ExecuteStep[In, Out any](fn func(context.Context, In) (Out, error)) Executor {
+	return newStepExecutor(fn, false)
 }
 
 // ExecuteInlineStep returns an Executor like ExecuteStep that starts fn as an
@@ -191,12 +191,12 @@ func ExecuteStep[In, Out any](fn func(context.Context, In) (Out, error), options
 // never through the World's queue, and its retries run in a later flow. Use it
 // for short work, and ExecuteStep for slow work, which a step delivery can run
 // on another worker.
-func ExecuteInlineStep[In, Out any](fn func(context.Context, In) (Out, error), options ...workflow.StepOptions) Executor {
-	return newStepExecutor(fn, options, true)
+func ExecuteInlineStep[In, Out any](fn func(context.Context, In) (Out, error)) Executor {
+	return newStepExecutor(fn, true)
 }
 
-func newStepExecutor[In, Out any](fn func(context.Context, In) (Out, error), options []workflow.StepOptions, inline bool) Executor {
-	return stepExecutor[In, Out]{fn: fn, options: options, inline: inline, schema: sync.OnceValue(func() map[string]any {
+func newStepExecutor[In, Out any](fn func(context.Context, In) (Out, error), inline bool) Executor {
+	return stepExecutor[In, Out]{fn: fn, inline: inline, schema: sync.OnceValue(func() map[string]any {
 		return ai.SchemaFor[In]().Validator().JSONSchema()
 	})}
 }
@@ -210,7 +210,7 @@ func (e stepExecutor[In, Out]) Execute(ctx context.Context, raw json.RawMessage,
 	if e.inline {
 		start = workflow.InlineBackground[In, Out]
 	}
-	result := start(ctx, e.fn, input, e.options...)
+	result := start(ctx, e.fn, input)
 	return workflow.Then(ctx, result, func(output Out, err error) *workflow.Result[any] {
 		return workflow.NewResult[any](output, err)
 	})

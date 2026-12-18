@@ -2,8 +2,6 @@ package workflow
 
 import (
 	"context"
-
-	"github.com/eriicafes/go-workflow/worlds"
 )
 
 // promise is the private, value-independent settlement contract.
@@ -95,7 +93,7 @@ func Then[T, U any](ctx context.Context, source *Result[T], fn func(T, error) *R
 		running = true
 		input, inputErr := source.Value(ctx)
 		next = fn(input, inputErr)
-		result.id = string(execution.DeliveredEventID())
+		result.id = execution.DeliveredID()
 		started, running = true, false
 	}
 	result.settled = func() bool {
@@ -120,11 +118,9 @@ func Then[T, U any](ctx context.Context, source *Result[T], fn func(T, error) *R
 		// An already-settled result cannot make the chain settle before its
 		// callback ran. A later result determines the chain's settlement instead.
 		if id, ok := next.settlementID(); ok {
-			if event, found := execution.SettledEvent(id); found {
-				after, _ := worlds.EventSlot(worlds.EventID(result.id))
-				following, _ := worlds.EventSlot(event.EventID)
-				if following > after {
-					result.id = string(event.EventID)
+			if following, found := execution.SettledOrder(id); found {
+				if after, _ := execution.SettledOrder(result.id); following > after {
+					result.id = id
 				}
 			}
 		}
