@@ -1,7 +1,9 @@
 package core
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -59,7 +61,7 @@ func DurableHook(options DurableHookOptions) DurableHookResult {
 	}
 	reply := execution.command(protocol.Command{CreateHook: command})
 	if reply.Rejected != nil {
-		return DurableHookResult{Token: options.Token, Err: worlds.FatalError{Cause: fmt.Errorf("%s", reply.Rejected.Message)}}
+		return DurableHookResult{Token: options.Token, Err: worlds.FatalError{Cause: rejectedHook(reply.Rejected.Message)}}
 	}
 	if reply.HookCreated == nil {
 		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not create a hook")}))
@@ -96,3 +98,25 @@ func HookPayloadID(hookID worlds.HookID, n int) string { return hookPayloadID(st
 
 // HookClaimedID is the settlement ID of a hook's loss of its token.
 func HookClaimedID(hookID worlds.HookID) string { return hookClaimedID(string(hookID)) }
+
+// startHookOptionsPrefix starts the message the native core rejects a hook
+// with when it opens the run's start hook with options only the start sets,
+// the Workflow SDK's startHookOptionsError.
+const startHookOptionsPrefix = "`createHook()` was called with this run's start token"
+
+// rejectedHook returns the error of a hook the native core rejected with
+// message, matching worlds.ErrStartHookOptions for start hook options.
+func rejectedHook(message string) error {
+	if strings.HasPrefix(message, startHookOptionsPrefix) {
+		return startHookOptionsError(message)
+	}
+	return errors.New(message)
+}
+
+// startHookOptionsError is the SDK's message for start hook options, which
+// matches worlds.ErrStartHookOptions.
+type startHookOptionsError string
+
+func (e startHookOptionsError) Error() string { return string(e) }
+
+func (e startHookOptionsError) Is(target error) bool { return target == worlds.ErrStartHookOptions }
