@@ -30,6 +30,25 @@ return Result{Sources: sources}, nil
 A step function takes a context and one input, and returns an output and an
 error. Its input and output must be JSON-encodable. Use `struct{}` when either is empty.
 
+## Registering steps
+
+Register every step a workflow calls with `workflow.UseStep`, beside the
+workflow's `workflow.Use`, in the runners of each World that executes the
+run:
+
+```go
+runners := worlds.Runners(
+	workflow.Use(Research),
+	workflow.UseStep(findSources),
+	workflow.UseStep(chargeCard, workflow.StepOptions{MaxRetries: 0}),
+)
+```
+
+A step is named by its function's name, and its registration sets how often it
+retries. A step the runners don't register fails as fatal when it runs.
+[Code generation](/docs/tooling/codegen) can write these registrations from
+directives.
+
 The first call suspends the runner. The flow delivery then runs the step
 itself, or queues a step delivery for it, and replay continues with its
 recorded output once it finishes. To start work without waiting, use
@@ -47,13 +66,10 @@ queue round trip, and a `Select`, `All`, or group reacts to the first result
 as it would to a step delivery's.
 
 `workflow.SetMaxInlineSteps` sets how many steps run inline at once, from 1 to
-16, and zero turns it off:
+16, and zero turns it off. Set it on the ctx a World's handler executes
+deliveries with, where it applies to every delivery of that worker:
 
 ```go
-// For every delivery the worker executes.
-ctx = workflow.SetMaxInlineSteps(ctx, 0)
-
-// In a runner, for the steps declared with the returned ctx.
 ctx = workflow.SetMaxInlineSteps(ctx, 8)
 ```
 
@@ -99,35 +115,16 @@ when the service supports one.
 
 ## Retries
 
-A failed step gets three retries by default. Override that limit when needed:
+A failed step gets three retries by default. Override that limit where the
+step is registered:
 
 ```go
-receipt, err := workflow.Step(ctx, chargeCard, order, workflow.StepOptions{
-	MaxRetries: 0, // Do not retry a failed charge.
-})
-if err != nil {
-	return Result{}, err
-}
+// Do not retry a failed charge.
+workflow.UseStep(chargeCard, workflow.StepOptions{MaxRetries: 0})
 ```
 
 [Errors and Retries](/docs/errors) covers retry delays, fatal errors, and
 handling errors after replay.
-
-## Inline steps
-
-Use `workflow.InlineStep` for short work that should always finish in the
-current flow delivery:
-
-```go
-orderID, err := workflow.InlineStep(ctx, newOrderID, struct{}{})
-if err != nil {
-	return Result{}, err
-}
-```
-
-The result is recorded without a separate step delivery. See
-[Inline Steps](/docs/inline-steps) for choosing suitable work and how retries
-behave.
 
 ## Step metadata
 
@@ -209,5 +206,7 @@ provider, so set one with `otel.SetMeterProvider` to export it.
 A step runs with the context the runner passed to it. So a span context the
 runner puts in that context becomes the parent of the step's span, and the
 step's own instrumented I/O nests under it. Rebuild the span context the same
-way on every replay, for example from a trace context recorded in an
-[inline step](#inline-steps).
+way on every replay, for example from a trace context recorded in a step.
+Only a step's first attempt, when the flow delivery runs it inline, runs under
+the runner's span: an attempt a step delivery runs is under that delivery's
+span.

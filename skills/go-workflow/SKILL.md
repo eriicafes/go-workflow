@@ -19,7 +19,11 @@ package symbol to confirm signatures against that version.
   not need to import runner implementations.
 - Implement a runner in a `flows` package inside it, `workflows/flows`, as a
   named `func(context.Context, Input) (Output, error)`, and register it with
-  `workflow.Use(runner)` in `worlds.Runners(...)`.
+  `workflow.Use(runner)` in `worlds.Runners(...)`. Register every step it
+  calls beside it with `workflow.UseStep(fn)`, passing
+  `workflow.StepOptions{MaxRetries: n}` to change its retries, and every
+  compensation with `workflow.UseRollback(fn)`. A step the runners don't
+  register fails as fatal.
 - Keep step inputs and outputs serializable. Pass business data explicitly
   instead of capturing it in closures. Prefer named step functions beside the
   runner that uses them.
@@ -37,17 +41,14 @@ schedule durable operations.
 `Step` waits for its result. `Background` returns `*workflow.Result[T]` without
 waiting; read it with `Value(ctx)` or `Unwrap(ctx)`. A flow delivery runs up
 to three new steps inline at once when the runner waits and queues the rest;
-`SetMaxInlineSteps(ctx, n)` changes the limit and 0 turns it off. Use
-`InlineStep` for short recorded operations whose first attempt always runs in
-the flow delivery, and `InlineBackground` to start one without waiting. A
-step's mode is fixed when it is recorded, and a failed inline attempt that may
-retry runs its retry as a step delivery. Inline steps follow the same retry
-and idempotency requirements as other steps.
+`SetMaxInlineSteps(ctx, n)` on the ctx a World's handler executes deliveries
+with changes the limit and 0 turns it off. A step's mode is fixed when it is recorded, and a failed inline attempt that may
+retry runs its retry as a step delivery.
 
 Step attempts are delivered at least once. Use `workflow.StepID(ctx)` as a
 stable external idempotency key where supported. Omitted `StepOptions` allows
 three retries; an explicit zero-valued option disables retries. In step
-functions, inline steps, and rollback compensations, return
+functions and rollback compensations, return
 `FatalError(err)` to stop retries and `RetryableError(err, delay)` to choose a
 retry delay. They have no effect on a runner's error: runs are never retried,
 and a runner that returns an error fails its run, so return it unwrapped. Step

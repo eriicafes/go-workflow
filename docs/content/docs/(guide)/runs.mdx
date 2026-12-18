@@ -146,7 +146,9 @@ a fatal failure.
 ### In workflow context
 
 Inside a runner, methods that read or change the run use
-[inline steps](/docs/inline-steps), and replay returns the recorded result.
+go-workflow's own steps, which the flow delivery always
+[runs inline](/docs/steps#running-steps-inline), and replay returns the
+recorded result.
 `Value` and `ReturnValue` wait for the run to finish: a child run through the
 parent's completion hook (see
 [Waiting for a child](/docs/composition#waiting-for-a-child)), and any other

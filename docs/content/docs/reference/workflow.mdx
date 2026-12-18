@@ -29,16 +29,16 @@ func Use[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, er
 ## Steps
 
 ```go
-func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) (Out, error)
-func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out]
+func UseStep[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.Runner
+func UseRollback[In any](fn func(context.Context, In) error, options ...StepOptions) worlds.Runner
+func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error)
+func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out]
 func Map[In, Out any](ctx context.Context, step func(context.Context, In) (Out, error), inputs []In) []*Result[Out]
 func MapResults[T any](results []*Result[T]) []promise
 func All[In, Out any](ctx context.Context, step func(context.Context, In) (Out, error), inputs []In) ([]Out, error)
-func InlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) (Out, error)
-func InlineBackground[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out]
 func SetMaxInlineSteps(ctx context.Context, n int) context.Context
 func SetMaxInlineStepsDuration(ctx context.Context, d time.Duration) context.Context
-func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, input In, options ...StepOptions)
+func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, input In)
 func FatalError(cause error) error
 func RetryableError(cause error, after time.Duration) error
 func IsFatal(err error) bool
@@ -49,14 +49,14 @@ func GetWorkflowMetadata(ctx context.Context) WorkflowMetadata
 
 | Function | Context | Description |
 | --- | --- | --- |
+| `UseStep` | — | Registers `fn` as a step, with its retries. Pass the result to `worlds.Runners` beside the workflows that call it. See [Registering steps](/docs/steps#registering-steps). |
+| `UseRollback` | — | Registers `fn` as a compensation step for `Rollback`, with its retries. |
 | `Step` | W | Calls a step and waits for it. `Background` + `Value`. |
 | `Background` | W | Starts a step without waiting. |
 | `Map` | W | Starts one step per input. |
 | `MapResults` | W, S, O | Converts result handles for combinators or group Add, preserving order. |
 | `All` | W | Collects values in input order. Cancels remaining steps on any failure. |
-| `InlineStep` | W | Calls an inline step, which the flow delivery runs, and waits for it. `InlineBackground` + `Value`. See [Inline Steps](/docs/inline-steps). |
-| `InlineBackground` | W | Starts an inline step without waiting. The flow runs it when the runner waits. |
-| `SetMaxInlineSteps` | — | Sets how many new steps a flow runs inline at once: 3 by default, 0 for none, at most 16. See [Running steps inline](/docs/steps#running-steps-inline). |
+| `SetMaxInlineSteps` | — | Set on the ctx a World's handler executes deliveries with: how many new steps a flow runs inline at once: 3 by default, 0 for none, at most 16. See [Running steps inline](/docs/steps#running-steps-inline). |
 | `SetMaxInlineStepsDuration` | — | Sets how long after a flow delivery starts it runs new steps inline: 2 minutes by default, 0 for none. A delivery also stops halfway to its ctx deadline. See [Running steps inline](/docs/steps#running-steps-inline). |
 | `Rollback` | W | Defer after successful work to register compensation on exit. Runs only if the workflow fails; invalid context panics. |
 | `FatalError` | S | Wraps an error a step returns so the step fails without retrying. Has no effect on a runner's error. |
@@ -134,7 +134,7 @@ Completed groups ignore new work: Add does nothing and Go returns nil without
 starting a step.
 
 ```go
-func Go[In, Out any](ctx context.Context, g group, step func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out]
+func Go[In, Out any](ctx context.Context, g group, step func(context.Context, In) (Out, error), input In) *Result[Out]
 func (g *WaitGroup) Add(members ...promise)
 func (g *WaitGroup) Wait(ctx context.Context) error
 func (g *ErrGroup) Add(members ...promise)

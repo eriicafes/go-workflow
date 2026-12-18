@@ -81,18 +81,20 @@ Runs can also be pinned to the deployment that started them using DeploymentID,
 so in-flight runs keep replaying the code that recorded them, while runs
 started with `workflow.LatestDeployment` start on the latest deployment.
 
-Steps run at least once and retry on error, three times by default. Set
-`workflow.StepOptions{MaxRetries: n}` to change that, return
+Register every step a workflow calls with `workflow.UseStep(fn)` beside the
+workflow's `workflow.Use`. Steps run at least once and retry on error, three
+times by default. Register a step with `workflow.StepOptions{MaxRetries: n}`
+to change that, return
 `workflow.FatalError(err)` to fail without retrying, or return
 `workflow.RetryableError(err, after)` to retry after a delay. These wrappers
-only apply to errors returned by steps, inline steps, and rollbacks: a runner
+only apply to errors returned by steps and rollbacks: a runner
 that returns an error fails its run without retrying, wrapped or not. Step
 functions should be idempotent, and `workflow.StepID(ctx)` is a stable
 idempotency key.
 
-`workflow.InlineStep(ctx, fn, input)` takes the same arguments as `Step` but
-runs a short step, such as generating an ID, in the flow itself, without a
-separate step delivery. Failed attempts are retried like a step's.
+A flow delivery runs the first few steps it declares itself, without a
+separate step delivery, and queues the rest. Failed attempts are retried
+like any step's.
 
 ## Running workflows
 

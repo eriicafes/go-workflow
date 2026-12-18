@@ -33,7 +33,7 @@ Use a direct call when the work should share the current run and event log.
 ## Starting a child run
 
 `workflow.Start` in workflow context starts a **child run**. The child is
-started in an [inline step](/docs/inline-steps), so replay returns the
+started in a [step the flow runs inline](/docs/steps#running-steps-inline), so replay returns the
 same run. Its ID is derived from that recorded step, so a retried attempt does
 not start a second child. It is pinned to the deployment executing the parent, and
 it carries two attributes:

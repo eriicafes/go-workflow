@@ -209,19 +209,14 @@ Choose an executor by where the work should run:
 
 - `ExecuteStep(fn)` runs `fn` as a [step](/docs/steps). The flow runs the
   first few calls inline, up to `workflow.SetMaxInlineSteps`, and queues the
-  rest as step deliveries that other workers can run. Use it for slow work and
-  for work that should spread across workers.
-- `ExecuteInlineStep(fn)` runs `fn` as an
-  [inline step](/docs/inline-steps#running-inline-steps-concurrently), which
-  always runs in the flow delivery and never goes through the queue. Use it
-  for short work. It derives the input schema and decodes the input like
-  `ExecuteStep`.
+  rest as step deliveries that other workers can run. Register `fn` with
+  `workflow.UseStep` like any step; its registration sets its retries.
 - `ExecuteFunc` adapts a plain function that takes the call's raw JSON input.
   Use it for tools that combine several operations or wait durably, such as
   with `workflow.Sleep` or a hook.
 
-The calls of a step run concurrently, like the AI SDK's. `ExecuteStep` and
-`ExecuteInlineStep` start their steps in the background, so a step's calls run
+The calls of a step run concurrently, like the AI SDK's. `ExecuteStep`
+starts its steps in the background, so a step's calls run
 at the same time and their results reach the model in the order the model made
 the calls. An `ExecuteFunc` blocks the runner until it returns, so its calls
 run one at a time. `ToolCallConcurrency` in `WorkflowAgentOptions` or `CallOptions` limits
@@ -625,7 +620,7 @@ with.
 `PrepareCall`, `PrepareStep`, `NeedsApproval`, `ToolApproval`, `Execute`, and
 callbacks run in workflow context, so they run again on every replay and must
 be deterministic. They get the workflow `ctx`, so they can call `workflow.Step`
-or `workflow.InlineStep` themselves to record side effects and external
+themselves to record side effects and external
 reads, and replays reuse the recorded results. Plain logging in a callback
 may repeat on replay, which is usually fine.
 </Callout>

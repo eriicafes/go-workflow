@@ -89,21 +89,31 @@ registered so far run first.
 ## Registering runners
 
 `workflow.Use` registers a runner for its workflow and returns a
-`worlds.Runner`. `worlds.Runners` collects runners into a `worlds.RunnerSet`,
-which you pass to the World or worker that executes deliveries.
+`worlds.Runner`, and `workflow.UseStep` registers each step the runners call.
+`worlds.Runners` collects them into a `worlds.RunnerSet`, which you pass to
+the World or worker that executes deliveries. Build the set in the `flows`
+package, where the steps are:
 
 ```go
-runners := worlds.Runners(
-	workflow.Use(flows.GenerateReport),
-	workflow.Use(flows.PublishReport),
-)
+func Runners() worlds.RunnerSet {
+	return worlds.Runners(
+		workflow.Use(GenerateReport),
+		workflow.Use(PublishReport),
+		workflow.UseStep(findSources),
+		workflow.UseStep(publish),
+	)
+}
 ```
+
+[Code generation](/docs/tooling/codegen) can write this function from
+directives on the runners and steps.
 
 Only processes that execute deliveries need runners. An application that only
 starts and reads runs needs the workflow types and a [Client](/docs/runs#clients).
 
 A run that names a workflow with no registered runner fails with
-`worlds.ErrWorkflowNotRegistered`.
+`worlds.ErrWorkflowNotRegistered`, and a step with no registered runner fails
+as fatal.
 
 ## Suggested layout
 

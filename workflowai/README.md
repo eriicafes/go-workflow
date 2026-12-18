@@ -145,10 +145,10 @@ func bookFlight(ctx context.Context, input booking) (Confirmation, error) {
 
 A tool's input schema comes from its step function's input type, derived when
 the agent first sends the tool to the model. `ExecuteStep` suits slow work,
-since steps past the inline limit run on other workers. `ExecuteInlineStep`
-runs short work as an inline step that never goes through the queue, and
-`ExecuteFunc` runs tools that combine several operations or wait durably. Register the runner like any
-other with `workflow.Use(flows.Chat)`.
+since steps past the inline limit run on other workers, and `ExecuteFunc`
+runs tools that combine several operations or wait durably. Register the
+runner like any other with `workflow.Use(flows.Chat)`, and each tool's step
+with `workflow.UseStep`; workflowai registers its own steps.
 
 Every replay and step delivery runs the runner again and builds a new model, so
 the model is never serialized or stored. Building clients and models in the

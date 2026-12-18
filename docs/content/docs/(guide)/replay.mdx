@@ -103,49 +103,11 @@ final one, so the first writer of a step's result wins.
 
 ### A run's first delivery
 
-The first delivery of a run's first message knows the whole log already: the
-run's creation, which the message carries. So it replays without reading the
-log, writes `run_started` without waiting for it, and starts its inline steps
-before their writes commit (`core.TurboFirstDeliveries`). When the run had
-already started, as on a platform's replay of a first delivery, it starts again
-from a read of the log. A first delivery of a message queued more than 15
-seconds ago is taken as such a replay and reads the log from the start, on a
-World whose queue reports when a message was queued.
-
-### Running ahead
-
-A flow hands an inline step's result to the runner as soon as the step
-returns, and writes it while the runner goes on, so consecutive inline steps
-overlap their writes instead of each waiting for its own. Up to 10 results
-(`core.WithRunAheadDepth` on `core.NewRuntime`, 0 turns it off) may be
-unconfirmed at once.
-
-A flow that runs ahead decides from the log plus its own writes in flight, and
-another writer's event can land between them, where a later replay reads it.
-So a flow runs ahead only where no such event can change a decision: while the
-runner waits on no hook, has no cancellation context, no step runs in another
-delivery, and no timer can fall due within the delivery's inline window.
-Every other write of the flow, and its suspension, first waits for the writes
-ahead of it to commit. An event another writer appends below one of its
-writes, reported by the write's answer or read by the live feed, is handled
-by what it is:
-
-- A hook event for a hook nobody waits on, or an attribute write, is folded in
-  after the flow's own writes, since a replay that reads it earlier decides
-  the same.
-- A hook event for a hook the runner waits on or for a cancellation context, a
-  step event of a step this delivery does not run, or a `wait_completed` stops
-  the delivery's decisions. It still writes the results of the steps whose
-  start committed, starts again from a fresh read of the log with run-ahead
-  off, and hands its message on if that stops too.
-- Any other event, an incomplete report, or a write that committed below the
-  position the flow placed it at, makes the delivery replay again from the
-  log once its writes ahead settle.
-
-A World that stores a write at a time other than the one the flow sent, which
-the runner's clock already read, stops the delivery the same way and is not
-run ahead of again in that process. A run whose writes keep being refused by
-the fence is logged as a warning.
+A run's first flow message carries the run's creation, as the Workflow SDK's
+does. Its delivery writes `run_started` with that data, and when the run's
+`run_created` never landed, as when `Start` failed after queueing, the World
+creates the run from it. A flow writes each step's result before it replays
+again, so the runner never runs ahead of the log.
 
 ## Identifying operations
 

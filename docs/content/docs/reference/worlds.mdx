@@ -12,7 +12,7 @@ import "github.com/eriicafes/go-workflow/worlds"
 Package `worlds` defines the World contract that runs are recorded in, the
 runners a World executes, the Client, and the HTTP server that exposes a World
 to clients. Package `worlds/core` holds the runtime that executes deliveries
-against a World and the durable primitives workflow code is built on. Full
+against a World through the Workflow SDK's native core. Full
 godoc is on
 [pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds).
 
@@ -27,22 +27,25 @@ tool builders, and people [implementing a World](/docs/worlds/custom).
 ```go
 func Runners(values ...Runner) RunnerSet
 func NewRunner(name string, run func(context.Context, []byte) ([]byte, error)) Runner
+func NewStepRunner(name string, maxRetries int, run func(context.Context, []byte) ([]byte, error)) Runner
 
 // package core
-func NewRuntime(world worlds.World, runners worlds.RunnerSet, options ...RuntimeOption) *Runtime
-func WithRunAheadDepth(depth int) RuntimeOption
-func (*Runtime) Execute(ctx context.Context, input worlds.QueueInput) error
+func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime
+func WithConcurrency(n int) RuntimeOption
+func (*Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input worlds.QueueInput) error
 ```
 
-`workflow.Use` builds a `Runner` from a typed runner function. `NewRunner`
-builds one from a function of payloads, for runners written without the
-`workflow` package: it receives the run's input payload and returns its output
-payload, read and written with the `DecodePayload` and `EncodePayload` methods
-of the run's `core.Execution`, which encrypt as the run does.
+`workflow.Use` builds a workflow's `Runner` from a typed runner function, and
+`workflow.UseStep` and `workflow.UseRollback` build a step's. `NewRunner` and
+`NewStepRunner` build them from functions of devalue text, for runners
+written without the `workflow` package: a workflow's runner receives the
+run's argument list and returns its output, and a step's receives its
+recorded input and returns its output.
 
-`WithRunAheadDepth` sets how many inline steps' results a flow hands to the
-runner before their writes commit: 10 by default, 0 for none, at most 16. See
-[Running ahead](/docs/replay#running-ahead).
+A Runtime runs each delivery through the native core, which reads the run,
+decides, and records events, while the Runtime makes the World calls it asks
+for, replays the registered workflow, and runs registered steps.
+`WithConcurrency` sets how many instances of the core it keeps for reuse.
 
 `Runtime.Execute` handles one delivery. With a nil `StepID` it executes a
 flow. With `StepID` set it executes that step. A delivery for a terminal run
@@ -64,42 +67,36 @@ calling `Execute`, and keep it the same when the message is redelivered. A
 flow records it as the owner of each step it starts inline, so the
 redelivery of a flow that stopped runs those steps again at once.
 
-A replay that diverges from the event log ends the delivery with an error
-that runner code never sees. `Execute` queues an immediate recovery delivery
-of the same flow or step with `ReplayDivergenceCount` incremented, and once
-three recovery deliveries have diverged, fails the run with an error matching
-`ErrCorruptedEventLog`, without running compensations.
+A replay that diverges from the event log stops the runner, and the delivery
+replays again from a fresh read of the run and its log, as the Workflow SDK
+does. When the replay after three such recoveries diverges too, it fails the
+run with an error matching `ErrCorruptedEventLog`, without running
+compensations.
 
 When the World reports `DeploymentAffinity`, a delivery for a run pinned to
 another deployment is re-routed to the run's deployment instead of replayed.
-After three re-routes, or when the World returns `ErrDeploymentUnavailable`,
+It is re-queued after 1, 2, 4, then 8 seconds. After three re-routes, or when the World returns `ErrDeploymentUnavailable`,
 the run fails with an error matching `ErrDeploymentMismatch`. See
 [Pinning runs to a deployment](/docs/replay#pinning-runs-to-a-deployment).
 
-A flow whose write another flow superseded (`*InBandSupersededError`) queues one
-follow-up flow delivery right away and acknowledges its own. On a World that
-deduplicates, flows refused by the same write share that follow-up. See
+A flow whose write another flow superseded (`*InBandSupersededError`) asks the
+queue for its message again a second later, without retrying the write. See
 [Concurrent flows](/docs/replay#concurrent-flows).
 
 A storage error while declaring a step, timer, or hook, or while cancelling a
 context or disposing a hook, ends the delivery so the queue retries it, instead of reaching
 runner code.
 
-When a flow replays past a step's declaration, it queues the step's delivery
-again if the step hasn't started since it was declared or last scheduled for a
-retry, in case a crash or queue error lost the first one. This covers steps
-started with `Background` that nothing awaits. The re-queue uses the step ID as
-its idempotency key, or the retry's key for a step scheduled for a retry. A step
-waiting for a retry that isn't due yet is left alone until its queued retry is
-due. Once that time has passed without a start, it is re-queued like any
-unstarted step. Steps declared in the same replay are skipped, and inline steps
-never need it. If the re-queue fails, the flow delivery fails so the queue
-retries it. Local and Postgres drop the duplicate while the original delivery is
-still queued. AWS and Vercel don't deduplicate, so a step waiting to start may
-be delivered twice, which its at-least-once contract already allows.
+A redelivered flow message queues the messages of the steps that may have
+lost theirs: steps queued in the last 23 hours that haven't started, and
+steps the flow ran inline whose retry was queued in the last 23 hours, as the
+Workflow SDK does. Local and Postgres drop the duplicate while the original
+delivery is still queued. AWS and Vercel don't deduplicate, so a step waiting
+to start may be delivered twice, which its at-least-once contract already
+allows.
 
-Timers settle the same way: a flow that replays past a timer's declaration
-once it is due completes it. `WithTimeout` and `WithDeadline` use normal timers
+A flow completes the timers that are due before it replays, as the SDK does:
+`WithTimeout` and `WithDeadline` use normal timers
 and continuations to cancel contexts. Cancelling those contexts affects the
 steps and timers that use them, not the run.
 
@@ -592,38 +589,6 @@ keys. `EncodeStreamFrame` and `SplitStreamFrames` write and read stream frames,
 and `PayloadMarshaler` and `PayloadUnmarshaler` let a type choose its encoding,
 as `WebhookRequest`, `WebhookResponse`, and `WebhookMetadata` do to be the SDK's
 `Request`, `Response`, and `{respondWith}`.
-
-## Durable primitives
-
-These live in package `core`.
-
-The `workflow` package is built on these functions, which read and append to
-the `Execution` of the current delivery. They are exported for advanced
-integrations. Operations draw their IDs from the run's seed with
-`Execution.NextStepID`, `NextWaitID`, and `NextHookID`, and a hook created
-without a token draws one with `NextHookToken`. Lazy hooks draw their ID at
-creation and pass it to `DurableHook` when receiving, selecting, or explicitly
-checking ownership.
-
-| Function | Description |
-| --- | --- |
-| `DurableStep` | Declares the next step, created inline or as a step delivery when the runner waits, or starts and executes its attempt in its step delivery. |
-| `DurableInlineStep` | Declares the next step, created inline whatever the flow's limit. |
-| `DurableWait` | Declares a durable timer. Context cancellation can end its wait early. |
-| `DurableDisposeHook` | Records a hook's disposal as a write of the flow. |
-| `DurableHook` | Creates a hook and claims its token, or matches its recorded declaration. Takes options only and uses the execution’s delivery context. |
-| `Execution.Settled`, `Execution.SettledEvent` | Whether an operation's result has been delivered, and the event that delivered it. |
-| `Execution.Advance` | Deliver the next recorded event and run continuations. Returns false at the end of the loaded log. |
-| `Execution.IsSuspended` | Whether the runtime stopped replay before the workflow body finished. Deferred cleanup skips work in this case. |
-| `Execution.CreateEvent` | Append one of this replay's writes, in-band and fenced for flows, and add it with the events before it. A superseded write ends the replay, and the delivery asks for its message again a second later. Other World errors retry the delivery. A non-nil `mapError` sees the error first and can accept it. |
-| `StepOutcome`, `HookOutcome` | Decode a delivered step or hook result. |
-| `Execution.InBandCount` | The in-band count a flow's writes are fenced with. |
-| `WakeRun` | Queues a flow that completes the selected pending waits first. |
-| `PendingWaits` | The IDs of a run's pending waits, in creation order. |
-| `ResumeHook` | Appends a hook's payload and queues its run, addressed to the run's deployment. |
-| `EncodeEventData`, `DecodeEventData` | An event's JSON Data as the CBOR the local World stores, with payloads as raw bytes, and back. Data that fits its event type's `Data*` struct is stored as that struct; other Data is kept as its JSON value. |
-| `RunDeploymentID` | The deployment a run is pinned to, for addressing deliveries queued from outside it. |
-| `ExecutionFromContext` | The replay state of the current delivery. |
 
 ## Errors
 
