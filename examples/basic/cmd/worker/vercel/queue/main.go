@@ -7,9 +7,7 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/examples/basic/workflows/flows"
-	"github.com/eriicafes/go-workflow/worlds"
 	vercelworld "github.com/eriicafes/go-workflow/worlds/vercel"
 )
 
@@ -22,10 +20,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	runners := worlds.Runners(
-		workflow.Use(flows.GenerateReport),
-		workflow.Use(flows.PublishReport),
-	)
+	runners := flows.Runners()
 
 	address := cmp.Or(os.Getenv("PORT"), ":8081")
 	log.Printf("workflow queue worker listening on %s", address)

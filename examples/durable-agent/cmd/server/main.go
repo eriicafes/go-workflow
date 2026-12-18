@@ -21,7 +21,6 @@ import (
 	"github.com/eriicafes/go-workflow/examples/durable-agent/workflows"
 	"github.com/eriicafes/go-workflow/examples/durable-agent/workflows/flows"
 	"github.com/eriicafes/go-workflow/workflowai"
-	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
 
@@ -42,7 +41,7 @@ func main() {
 	world, err := localworld.Open(localworld.Config{
 		Dir:     ".workflows",
 		BaseURL: cmp.Or(os.Getenv("WORKFLOW_BASE_URL"), "http://localhost:"+port+"/v1/workflow"),
-	}, worlds.Runners(workflow.Use(flows.Chat)))
+	}, flows.Runners())
 	if err != nil {
 		log.Fatal(err)
 	}
