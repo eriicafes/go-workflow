@@ -8,7 +8,29 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/ai"
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/core"
 )
+
+// The agent's own steps, which every Runtime runs, so workflows calling an
+// Agent register only their tools' steps. A model call runs inline, since its
+// step reads the model from the context it is called with, and is never
+// retried: a retry would repeat a model call whose stream failed partway, and
+// it retries opening the model itself.
+func init() {
+	core.RegisterStep(workflow.UseStep(doGenerateStep, workflow.StepOptions{MaxRetries: 0}))
+	core.RegisterStep(workflow.UseStep(doStreamStep, workflow.StepOptions{MaxRetries: 0}))
+	core.RegisterStep(workflow.UseStep(prepareWorkflowAgentTelemetry))
+	core.RegisterStep(workflow.UseStep(reportWorkflowAgentTelemetry))
+	core.RegisterStep(workflow.UseStep(logDefaultStepLimitWarning))
+	core.RegisterStep(workflow.UseStep(writeToolResults))
+	core.RegisterStep(workflow.UseStep(writeApprovalToolResults))
+	core.RegisterStep(workflow.UseStep(writeApprovalRequests))
+	core.RegisterStep(workflow.UseStep(writeToolOutputDenied))
+	core.RegisterStep(workflow.UseStep(writeDeferredToolCalls))
+	core.RegisterStep(workflow.UseStep(closeStream))
+	core.RegisterStep(workflow.UseStep(signWorkflowToolApproval))
+	core.RegisterStep(workflow.UseStep(verifyWorkflowToolApprovalSignature))
+}
 
 // The steps below write the agent's own parts to a call's stream. Streams can
 // only be written in step context, so each runs as a step, named and ordered

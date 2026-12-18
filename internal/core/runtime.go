@@ -262,7 +262,14 @@ func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *sess
 		err := worlds.FatalError{Cause: fmt.Errorf("workflow: step %q is not registered", invocation.StepName)}
 		return failedOutcome(err)
 	}
-	execution := newExecution(ctx, r.world, invocation.Run, s, nil)
+	// A step scheduled in this delivery sees the values of the context it
+	// was scheduled with, as a direct call would, while the delivery's
+	// context still bounds it.
+	runCtx := ctx
+	if caller, ok := s.caller(invocation.StepID); ok {
+		runCtx = valuesFrom{Context: ctx, values: caller}
+	}
+	execution := newExecution(runCtx, r.world, invocation.Run, s, nil)
 	execution.step = invocation.StepID
 	metadata := StepMetadata{
 		ID:          worlds.StepID(invocation.StepID),
@@ -298,6 +305,15 @@ func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *sess
 	}
 	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: output}}
 }
+
+// valuesFrom is a context cancelled with its Context whose values come
+// from values.
+type valuesFrom struct {
+	context.Context
+	values context.Context
+}
+
+func (c valuesFrom) Value(key any) any { return c.values.Value(key) }
 
 // aborted reports whether err, a step's error, is the abort itself: an
 // error matching context.Canceled, as the Workflow SDK promotes an
@@ -369,6 +385,28 @@ type session struct {
 	mu     sync.Mutex
 	native *native.Session
 	freed  bool
+	// callers holds the context each step was scheduled with in this
+	// delivery, by step ID, whose values the step sees when it runs inline.
+	callersMu sync.Mutex
+	callers   map[protocol.StepID]context.Context
+}
+
+// scheduled records ctx as the context step was scheduled with.
+func (s *session) scheduled(step protocol.StepID, ctx context.Context) {
+	s.callersMu.Lock()
+	defer s.callersMu.Unlock()
+	if s.callers == nil {
+		s.callers = make(map[protocol.StepID]context.Context)
+	}
+	s.callers[step] = ctx
+}
+
+// caller returns the context step was scheduled with in this delivery.
+func (s *session) caller(step protocol.StepID) (context.Context, bool) {
+	s.callersMu.Lock()
+	defer s.callersMu.Unlock()
+	ctx, ok := s.callers[step]
+	return ctx, ok
 }
 
 var errSessionFreed = errors.New("workflow: the delivery has ended")
