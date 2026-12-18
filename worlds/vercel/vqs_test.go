@@ -553,12 +553,13 @@ func TestQueueConsumerPaths(t *testing.T) {
 		t.Fatalf("failed delivery: status %d request %+v", response.Code, retry)
 	}
 
-	// A delivery for a run that does not exist is dropped.
+	// A delivery for a run that does not exist is retried, as the Workflow
+	// SDK's orchestrator retries it: the run may not be readable yet.
 	world.api.baseURL = newFakeBackend(t).server.URL
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, deliveryRequest("msg_4", message(queueMessage{ID: "missing", RunID: "wrun_missing"})))
-	if ack := server.all()[3]; response.Code != http.StatusOK || ack.Method != http.MethodDelete {
-		t.Fatalf("missing run: status %d request %+v", response.Code, ack)
+	if retry := server.all()[3]; response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch {
+		t.Fatalf("missing run: status %d request %+v", response.Code, retry)
 	}
 
 	response = httptest.NewRecorder()
@@ -647,7 +648,7 @@ func TestQueueConsumerExecutes(t *testing.T) {
 	world, queue, _ := newWorlds(t, 1)
 	ctx := context.Background()
 	consumerID := worlds.NewRunID()
-	if _, err := world[0].EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: consumerID, WorkflowName: "missing"}); err != nil {
+	if _, err := world[0].EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: consumerID, WorkflowName: "missing", Input: []byte(`devl[[1],null]`)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := world[0].Queue(ctx, worlds.QueueInput{RunID: consumerID}); err != nil {
@@ -914,7 +915,10 @@ func TestVQSRoutesByRegion(t *testing.T) {
 	}
 }
 
-func TestQueueConsumerWaitsForAThrottle(t *testing.T) {
+// TestQueueConsumerRetriesAThrottle retries a delivery whose run read the
+// backend throttles with the queue's backoff, as the Workflow SDK's
+// orchestrator throws the throttle to its queue.
+func TestQueueConsumerRetriesAThrottle(t *testing.T) {
 	server := newRecorder(t, func(recorded) (int, string) { return http.StatusOK, `{"success":true}` })
 	world := newQueueWorld(t, server)
 	backend := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
@@ -927,7 +931,7 @@ func TestQueueConsumerWaitsForAThrottle(t *testing.T) {
 	response := httptest.NewRecorder()
 	Queue(world, nil).ServeHTTP(response, deliveryRequest("msg_1", string(data)))
 	retry := server.all()[0]
-	if response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch || retry.Body != `{"visibilityTimeoutSeconds":120}` {
+	if response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch || retry.Body != `{"visibilityTimeoutSeconds":5}` {
 		t.Fatalf("throttled delivery: status %d request %+v", response.Code, retry)
 	}
 }

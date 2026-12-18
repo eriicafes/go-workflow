@@ -41,7 +41,7 @@ func TestQueueConsumerNamesTheStepsAFlowRan(t *testing.T) {
 	world := all[0]
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "flow"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "flow", Input: []byte(`devl[[1],null]`)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}}); err != nil {
