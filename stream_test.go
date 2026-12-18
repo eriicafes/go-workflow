@@ -166,26 +166,27 @@ func TestNamedStreamReadsLastChunksAndClosedWritersRejectWrites(t *testing.T) {
 }
 
 func TestStepStreamReaderAndWriterUseTheActiveStep(t *testing.T) {
+	readOwnStream := func(ctx context.Context, _ struct{}) (streamStepOutput, error) {
+		writer, err := workflow.Writer(ctx)
+		if err != nil {
+			return streamStepOutput{}, err
+		}
+		if _, err := writer.Write([]byte("step stream")); err != nil {
+			return streamStepOutput{}, err
+		}
+		if err := writer.CloseStream(); err != nil {
+			return streamStepOutput{}, err
+		}
+		reader, err := workflow.Reader(ctx)
+		if err != nil {
+			return streamStepOutput{}, err
+		}
+		data, err := io.ReadAll(reader)
+		return streamStepOutput{Data: string(data)}, err
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ streamStepInput) (streamStepOutput, error) {
-		return workflow.Step(ctx, func(ctx context.Context, _ struct{}) (streamStepOutput, error) {
-			writer, err := workflow.Writer(ctx)
-			if err != nil {
-				return streamStepOutput{}, err
-			}
-			if _, err := writer.Write([]byte("step stream")); err != nil {
-				return streamStepOutput{}, err
-			}
-			if err := writer.CloseStream(); err != nil {
-				return streamStepOutput{}, err
-			}
-			reader, err := workflow.Reader(ctx)
-			if err != nil {
-				return streamStepOutput{}, err
-			}
-			data, err := io.ReadAll(reader)
-			return streamStepOutput{Data: string(data)}, err
-		}, struct{}{})
-	})))
+		return workflow.Step(ctx, readOwnStream, struct{}{})
+	}), workflow.UseStep(readOwnStream)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -208,33 +209,34 @@ func (interleaveInput) Workflow(interleaveOutput) {}
 // once, that Close leaves the stream open for the others, and that a step
 // stores what it wrote when it returns without closing its writer.
 func TestWritersDoNotWaitForEachOther(t *testing.T) {
+	interleave := func(ctx context.Context, _ struct{}) (struct{}, error) {
+		first, err := workflow.Writer(ctx)
+		if err != nil {
+			return struct{}{}, err
+		}
+		second, err := workflow.Writer(ctx)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if _, err := first.Write([]byte("a")); err != nil {
+			return struct{}{}, err
+		}
+		if err := first.Flush(); err != nil {
+			return struct{}{}, err
+		}
+		if _, err := second.Write([]byte("b")); err != nil {
+			return struct{}{}, err
+		}
+		if err := first.Close(); err != nil {
+			return struct{}{}, err
+		}
+		// second is still open: the step stores its chunk on return.
+		return struct{}{}, nil
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ interleaveInput) (interleaveOutput, error) {
-		_, err := workflow.Step(ctx, func(ctx context.Context, _ struct{}) (struct{}, error) {
-			first, err := workflow.Writer(ctx)
-			if err != nil {
-				return struct{}{}, err
-			}
-			second, err := workflow.Writer(ctx)
-			if err != nil {
-				return struct{}{}, err
-			}
-			if _, err := first.Write([]byte("a")); err != nil {
-				return struct{}{}, err
-			}
-			if err := first.Flush(); err != nil {
-				return struct{}{}, err
-			}
-			if _, err := second.Write([]byte("b")); err != nil {
-				return struct{}{}, err
-			}
-			if err := first.Close(); err != nil {
-				return struct{}{}, err
-			}
-			// second is still open: the step stores its chunk on return.
-			return struct{}{}, nil
-		}, struct{}{})
+		_, err := workflow.Step(ctx, interleave, struct{}{})
 		return interleaveOutput{}, err
-	})))
+	}), workflow.UseStep(interleave)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()

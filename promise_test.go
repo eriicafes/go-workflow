@@ -23,11 +23,16 @@ func (composedInput) Workflow(composedOutput) {}
 
 func TestThenRecoversAndRunsDependentStepsAcrossReplay(t *testing.T) {
 	var sourceCalls, dependentCalls atomic.Int32
+	missing := func(context.Context, struct{}) (string, error) {
+		sourceCalls.Add(1)
+		return "", workflow.FatalError(errors.New("missing"))
+	}
+	length := func(_ context.Context, name string) (int, error) {
+		dependentCalls.Add(1)
+		return len(name), nil
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
-		source := workflow.Background(ctx, func(context.Context, struct{}) (string, error) {
-			sourceCalls.Add(1)
-			return "", workflow.FatalError(errors.New("missing"))
-		}, struct{}{})
+		source := workflow.Background(ctx, missing, struct{}{})
 		recovered := workflow.Then(ctx, source, func(value string, err error) *workflow.Result[string] {
 			if err != nil {
 				return workflow.NewResult("Guest", nil)
@@ -35,31 +40,28 @@ func TestThenRecoversAndRunsDependentStepsAcrossReplay(t *testing.T) {
 			return workflow.NewResult(value, nil)
 		})
 		calls := 0
-		length := workflow.Then(ctx, recovered, func(value string, err error) *workflow.Result[int] {
+		lengthOf := workflow.Then(ctx, recovered, func(value string, err error) *workflow.Result[int] {
 			calls++
 			if err != nil {
 				return workflow.NewResult(0, err)
 			}
-			return workflow.Background(ctx, func(_ context.Context, name string) (int, error) {
-				dependentCalls.Add(1)
-				return len(name), nil
-			}, value)
+			return workflow.Background(ctx, length, value)
 		})
-		if err := workflow.JoinOk(ctx, recovered, length); err != nil {
+		if err := workflow.JoinOk(ctx, recovered, lengthOf); err != nil {
 			return composedOutput{}, err
 		}
-		value, err := length.Value(ctx)
+		value, err := lengthOf.Value(ctx)
 		if err != nil {
 			return composedOutput{}, err
 		}
-		if _, err := length.Value(ctx); err != nil {
+		if _, err := lengthOf.Value(ctx); err != nil {
 			return composedOutput{}, err
 		}
 		if calls != 1 {
 			return composedOutput{}, errors.New("completed callback ran again")
 		}
 		return composedOutput{Value: value, Name: recovered.Unwrap(ctx)}, nil
-	})))
+	}), workflow.UseStep(missing), workflow.UseStep(length)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -75,26 +77,29 @@ func TestThenRecoversAndRunsDependentStepsAcrossReplay(t *testing.T) {
 
 func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 	started := make(chan struct{})
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
+	blocks := func(ctx context.Context, value int) (int, error) {
+		close(started)
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	waits := func(ctx context.Context, _ struct{}) (string, error) {
+		select {
+		case <-started:
+			return "other", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	// The two steps wait on each other, so they run as step deliveries.
+	world := testworld.New(noInlineSteps(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
 		source := workflow.Background(ctx, increment, 1)
 		chained := workflow.Then(ctx, source, func(value int, err error) *workflow.Result[int] {
 			if err != nil {
 				return workflow.NewResult(0, err)
 			}
-			return workflow.Background(ctx, func(ctx context.Context, value int) (int, error) {
-				close(started)
-				<-ctx.Done()
-				return 0, ctx.Err()
-			}, value)
+			return workflow.Background(ctx, blocks, value)
 		})
-		other := workflow.Background(ctx, func(ctx context.Context, _ struct{}) (string, error) {
-			select {
-			case <-started:
-				return "other", nil
-			case <-ctx.Done():
-				return "", ctx.Err()
-			}
-		}, struct{}{})
+		other := workflow.Background(ctx, waits, struct{}{})
 		winner, err := workflow.Select(ctx, chained, other)
 		if err != nil {
 			return composedOutput{}, err
@@ -103,7 +108,7 @@ func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 			return composedOutput{}, errors.New("chain settled before its returned step")
 		}
 		return composedOutput{Name: other.Unwrap(ctx)}, nil
-	})))
+	}), workflow.UseStep(increment), workflow.UseStep(blocks), workflow.UseStep(waits))))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -134,7 +139,7 @@ func TestThenFollowsNestedChainWithoutAnotherEvent(t *testing.T) {
 		})
 		value, err := dependent.Value(ctx)
 		return composedOutput{Value: value}, err
-	})))
+	}), workflow.UseStep(increment)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -152,12 +157,13 @@ func TestThenAdoptsReturnedResultFailure(t *testing.T) {
 	for _, background := range []bool{false, true} {
 		t.Run(map[bool]string{false: "immediate", true: "background"}[background], func(t *testing.T) {
 			failure := errors.New("returned result failed")
+			fails := func(context.Context, int) (int, error) {
+				return 0, workflow.FatalError(failure)
+			}
 			world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
 				chained := workflow.Then(ctx, workflow.NewResult(1, nil), func(value int, err error) *workflow.Result[int] {
 					if background {
-						return workflow.Background(ctx, func(context.Context, int) (int, error) {
-							return 0, workflow.FatalError(failure)
-						}, value)
+						return workflow.Background(ctx, fails, value)
 					}
 					return workflow.NewResult(0, failure)
 				})
@@ -169,7 +175,7 @@ func TestThenAdoptsReturnedResultFailure(t *testing.T) {
 					return composedOutput{}, errors.New("chain lost its returned result's failure")
 				}
 				return composedOutput{Name: "failed"}, nil
-			})))
+			}), workflow.UseStep(fails)))
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 			defer cancel()
@@ -232,7 +238,7 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}
+			runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner, workflow.UseStep(increment)), Runtime: core.NewRuntime(world)}
 			// The manual queue executes first, middle, then last before replaying
 			// the flow, so every result is visible when Select compares them.
 			for len(world.QueuedMessages()) != 0 {

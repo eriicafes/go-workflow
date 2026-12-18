@@ -60,6 +60,12 @@ func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input w
 		return nil
 	}
 	ctx = worlds.NewClientContext(ctx, nil)
+	if input.StepID == nil && input.RunInput != nil {
+		refused, err := r.createRunForStart(ctx, input)
+		if err != nil || refused {
+			return err
+		}
+	}
 	done, err := r.deliver(ctx, runners, input)
 	if err != nil {
 		return err
@@ -76,6 +82,23 @@ func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input w
 		return errors.New(outcome.Retry.Message)
 	}
 	return errors.New("workflow: the core ended the delivery without an outcome")
+}
+
+// createRunForStart creates the run of a first delivery whose start's
+// run_created never landed, from the run's creation its message carries. It
+// reports a start the World refused, for a run that holds the start hook's
+// token or for good, which never becomes a run, so its message is
+// acknowledged.
+func (r *Runtime) createRunForStart(ctx context.Context, input worlds.QueueInput) (refused bool, err error) {
+	data, err := worlds.RunCreatedData(*input.RunInput)
+	if err != nil {
+		return false, err
+	}
+	err = worlds.CreateRunForStart(ctx, r.world, input.RunID, data)
+	if _, conflict := errors.AsType[*worlds.HookConflictError](err); conflict || errors.Is(err, worlds.ErrStartHookRejected) {
+		return true, nil
+	}
+	return false, err
 }
 
 // deliver runs one delivery through the native core and returns how it ended.
@@ -200,17 +223,13 @@ func (r *Runtime) activate(ctx context.Context, runners worlds.RunnerSet, s *ses
 func (e *Execution) runWorkflow(runner worlds.Runner, input []byte) (output []byte, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			if recoveredError, ok := recovered.(error); ok {
-				err = recoveredError
-			} else {
-				err = fmt.Errorf("workflow: panic: %v", recovered)
-			}
+			err = panicError(recovered)
 		}
 		if e.exitCause != nil {
 			output, err = nil, e.exitCause
 		}
 	}()
-	output, err = runner.Run(e.ctx, input)
+	output, err = e.runRunner(runner, input)
 	if err != nil && e.exitCause == nil {
 		for _, rollback := range e.rollbacks {
 			if rollbackErr := rollback(e.ctx, e); rollbackErr != nil {
@@ -219,6 +238,26 @@ func (e *Execution) runWorkflow(runner worlds.Runner, input []byte) (output []by
 		}
 	}
 	return output, err
+}
+
+// runRunner calls the workflow's runner on input, and returns a panic of
+// the workflow as its error, so a panicking workflow runs its compensations
+// as a failing one does.
+func (e *Execution) runRunner(runner worlds.Runner, input []byte) (output []byte, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = panicError(recovered)
+		}
+	}()
+	return runner.Run(e.ctx, input)
+}
+
+// panicError returns a recovered panic value as an error.
+func panicError(recovered any) error {
+	if err, ok := recovered.(error); ok {
+		return err
+	}
+	return fmt.Errorf("workflow: panic: %v", recovered)
 }
 
 // runStep runs one attempt of a registered step.
@@ -241,11 +280,7 @@ func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *sess
 	stepCtx = context.WithValue(stepCtx, stepReturnKey{}, returned)
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err, ok := recovered.(error)
-			if !ok {
-				err = fmt.Errorf("workflow: panic: %v", recovered)
-			}
-			outcome = failedOutcome(err)
+			outcome = failedOutcome(panicError(recovered))
 		}
 	}()
 	stepCtx, stop, err := stepCancelContext(stepCtx, execution, stepCancellations(invocation.Input))
@@ -257,10 +292,23 @@ func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *sess
 	if returnErr := returned.run(); returnErr != nil && err == nil {
 		err = returnErr
 	}
+	// A step that returns its cancelled context's error is aborted, unless
+	// the delivery itself stopped.
+	if aborted(err) && ctx.Err() == nil {
+		err = worlds.FatalError{Cause: fmt.Errorf("Aborted: %w", err)}
+	}
 	if err != nil {
 		return failedOutcome(err)
 	}
 	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: output}}
+}
+
+// aborted reports whether err, a step's error, is the abort itself: an
+// error matching context.Canceled, as the Workflow SDK promotes an
+// AbortError. Any other error, such as a cancellation's cause or
+// context.DeadlineExceeded (the SDK's TimeoutError), is retried as usual.
+func aborted(err error) bool {
+	return errors.Is(err, context.Canceled) && !errors.As(err, new(worlds.FatalError))
 }
 
 // failedOutcome returns the outcome of a step attempt that failed with err.

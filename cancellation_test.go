@@ -33,19 +33,20 @@ func TestCancellationConstructorsReturnErrorsOutsideWorkflowContext(t *testing.T
 }
 
 func TestCancellationConstructorsReturnErrorsInStepContext(t *testing.T) {
+	step := func(ctx context.Context, _ struct{}) (cancellationOutput, error) {
+		cancelCtx, cancel, err := workflow.WithCancel(ctx)
+		if cancelCtx != nil || cancel != nil || !errors.Is(err, workflow.ErrNoWorkflow) {
+			return cancellationOutput{}, errors.New("WithCancel did not return ErrNoWorkflow in step context")
+		}
+		cancelCtx, cancelCause, err := workflow.WithCancelCause(ctx)
+		if cancelCtx != nil || cancelCause != nil || !errors.Is(err, workflow.ErrNoWorkflow) {
+			return cancellationOutput{}, errors.New("WithCancelCause did not return ErrNoWorkflow in step context")
+		}
+		return cancellationOutput{}, nil
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
-		return workflow.Step(ctx, func(ctx context.Context, _ struct{}) (cancellationOutput, error) {
-			cancelCtx, cancel, err := workflow.WithCancel(ctx)
-			if cancelCtx != nil || cancel != nil || !errors.Is(err, workflow.ErrNoWorkflow) {
-				return cancellationOutput{}, errors.New("WithCancel did not return ErrNoWorkflow in step context")
-			}
-			cancelCtx, cancelCause, err := workflow.WithCancelCause(ctx)
-			if cancelCtx != nil || cancelCause != nil || !errors.Is(err, workflow.ErrNoWorkflow) {
-				return cancellationOutput{}, errors.New("WithCancelCause did not return ErrNoWorkflow in step context")
-			}
-			return cancellationOutput{}, nil
-		}, struct{}{})
-	})))
+		return workflow.Step(ctx, step, struct{}{})
+	}), workflow.UseStep(step)))
 	defer world.Close()
 	ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer stop()
@@ -59,26 +60,29 @@ func TestCancellationConstructorsReturnErrorsInStepContext(t *testing.T) {
 }
 
 func TestCancelledStepRecordsItsOwnResultAndAbortsWithoutRetry(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
+	// One step returns a value once it sees the cancellation, the other gives
+	// up with the context's error.
+	sawStep := func(ctx context.Context, _ struct{}) (string, error) {
+		<-ctx.Done()
+		return context.Cause(ctx).Error(), nil
+	}
+	gaveUpStep := func(ctx context.Context, _ struct{}) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	// A step that returns the cause is retried as any other error.
+	threwStep := func(ctx context.Context, _ struct{}) (string, error) {
+		<-ctx.Done()
+		return "", context.Cause(ctx)
+	}
+	runners := worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
 		cancelCtx, cancel, err := workflow.WithCancelCause(ctx)
 		if err != nil {
 			return cancellationOutput{}, err
 		}
-		// One step returns a value once it sees the cancellation, the other
-		// gives up with the context's error.
-		saw := workflow.Background(cancelCtx, func(ctx context.Context, _ struct{}) (string, error) {
-			<-ctx.Done()
-			return context.Cause(ctx).Error(), nil
-		}, struct{}{})
-		gaveUp := workflow.Background(cancelCtx, func(ctx context.Context, _ struct{}) (string, error) {
-			<-ctx.Done()
-			return "", ctx.Err()
-		}, struct{}{})
-		// A step that returns the cause is retried as any other error.
-		threw := workflow.Background(cancelCtx, func(ctx context.Context, _ struct{}) (string, error) {
-			<-ctx.Done()
-			return "", context.Cause(ctx)
-		}, struct{}{}, workflow.StepOptions{MaxRetries: 1})
+		saw := workflow.Background(cancelCtx, sawStep, struct{}{})
+		gaveUp := workflow.Background(cancelCtx, gaveUpStep, struct{}{})
+		threw := workflow.Background(cancelCtx, threwStep, struct{}{})
 		if err := cancel(errors.New("stop work")); err != nil {
 			return cancellationOutput{}, err
 		}
@@ -93,7 +97,9 @@ func TestCancelledStepRecordsItsOwnResultAndAbortsWithoutRetry(t *testing.T) {
 		_, threwErr := threw.Value(ctx)
 		retried := threwErr != nil && strings.HasSuffix(threwErr.Error(), "failed after 1 retry: stop work")
 		return cancellationOutput{Cause: cause, Cancelled: aborted(err) && retried}, nil
-	})))
+	}), workflow.UseStep(sawStep), workflow.UseStep(gaveUpStep), workflow.UseStep(threwStep, workflow.StepOptions{MaxRetries: 1}))
+	// The steps run as step deliveries, at once, while the flow cancels them.
+	world := testworld.New(noInlineSteps(runners))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
@@ -122,24 +128,25 @@ func TestCancelledStepRecordsItsOwnResultAndAbortsWithoutRetry(t *testing.T) {
 }
 
 func TestStepCanCancelItsDurableContext(t *testing.T) {
+	step := func(ctx context.Context, _ struct{}) (struct{}, error) {
+		cancel, ok := workflow.CancelFunc(ctx)
+		if !ok {
+			return struct{}{}, errors.New("missing controller")
+		}
+		if err := cancel(); err != nil {
+			return struct{}{}, err
+		}
+		<-ctx.Done()
+		return struct{}{}, ctx.Err()
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
 		cancelCtx, _, err := workflow.WithCancel(ctx)
 		if err != nil {
 			return cancellationOutput{}, err
 		}
-		_, err = workflow.Step(cancelCtx, func(ctx context.Context, _ struct{}) (struct{}, error) {
-			cancel, ok := workflow.CancelFunc(ctx)
-			if !ok {
-				return struct{}{}, errors.New("missing controller")
-			}
-			if err := cancel(); err != nil {
-				return struct{}{}, err
-			}
-			<-ctx.Done()
-			return struct{}{}, ctx.Err()
-		}, struct{}{})
+		_, err = workflow.Step(cancelCtx, step, struct{}{})
 		return cancellationOutput{Cancelled: aborted(err)}, nil
-	})))
+	}), workflow.UseStep(step)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -158,6 +165,14 @@ func TestCancelAnyPreservesBaseValuesAndObservesEverySource(t *testing.T) {
 		t.Run([]string{"base", "left", "right"}[sourceIndex], func(t *testing.T) {
 			type valueKey struct{}
 			observed := make(chan bool, 1)
+			// Values the workflow sets on ctx don't reach a step, which runs
+			// without replaying the workflow, so the step checks metadata and
+			// the cause.
+			step := func(ctx context.Context, _ struct{}) (struct{}, error) {
+				_, controller := workflow.CancelFunc(ctx)
+				observed <- !controller && workflow.GetWorkflowMetadata(ctx).RunID != "" && context.Cause(ctx).Error() == "chosen source"
+				return struct{}{}, nil
+			}
 			world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
 				base, cancelBase, err := workflow.WithCancelCause(context.WithValue(ctx, valueKey{}, "base value"))
 				if err != nil {
@@ -186,13 +201,12 @@ func TestCancelAnyPreservesBaseValuesAndObservesEverySource(t *testing.T) {
 						return cancellationOutput{}, errors.New("combination cancelled another source")
 					}
 				}
-				_, err = workflow.Step(combined, func(ctx context.Context, _ struct{}) (struct{}, error) {
-					_, controller := workflow.CancelFunc(ctx)
-					observed <- !controller && workflow.GetWorkflowMetadata(ctx).RunID != "" && ctx.Value(valueKey{}) == "base value" && context.Cause(ctx).Error() == "chosen source"
-					return struct{}{}, nil
-				}, struct{}{})
+				if combined.Value(valueKey{}) != "base value" {
+					return cancellationOutput{}, errors.New("combination lost base value")
+				}
+				_, err = workflow.Step(combined, step, struct{}{})
 				return cancellationOutput{Cause: context.Cause(combined).Error(), Cancelled: err == nil}, nil
-			})))
+			}), workflow.UseStep(step)))
 			defer world.Close()
 			ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 3*time.Second)
 			defer stop()
@@ -271,7 +285,14 @@ func TestDeadlineCancellationStopsWorkWithoutCancellingRun(t *testing.T) {
 				wantCause = context.Canceled
 			}
 			synctest.Test(t, func(t *testing.T) {
-				world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
+				step := func(ctx context.Context, _ struct{}) (struct{}, error) {
+					<-ctx.Done()
+					if !errors.Is(context.Cause(ctx), wantCause) {
+						t.Errorf("step cancellation cause=%v", context.Cause(ctx))
+					}
+					return struct{}{}, ctx.Err()
+				}
+				runners := worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
 					var cancelCtx context.Context
 					var cancel func() error
 					var err error
@@ -298,13 +319,7 @@ func TestDeadlineCancellationStopsWorkWithoutCancellingRun(t *testing.T) {
 					if test.sleep {
 						err = workflow.Sleep(cancelCtx, 2*time.Hour)
 					} else {
-						_, err = workflow.Step(cancelCtx, func(ctx context.Context, _ struct{}) (struct{}, error) {
-							<-ctx.Done()
-							if !errors.Is(context.Cause(ctx), wantCause) {
-								t.Errorf("step cancellation cause=%v", context.Cause(ctx))
-							}
-							return struct{}{}, ctx.Err()
-						}, struct{}{})
+						_, err = workflow.Step(cancelCtx, step, struct{}{})
 					}
 					if err := cancel(); err != nil {
 						return cancellationOutput{}, err
@@ -314,7 +329,10 @@ func TestDeadlineCancellationStopsWorkWithoutCancellingRun(t *testing.T) {
 						Cancelled: (test.sleep && errors.Is(err, workflow.FatalError(context.Canceled)) || aborted(err)) &&
 							errors.Is(context.Cause(cancelCtx), wantCause),
 					}, nil
-				})))
+				}), workflow.UseStep(step))
+				// The step runs as a step delivery, so the flow sees the
+				// deadline pass while it runs.
+				world := testworld.New(noInlineSteps(runners))
 				defer world.Close()
 				ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
 				run, err := workflow.Start(ctx, cancellationInput{})

@@ -197,6 +197,11 @@ func worldError(err error) *protocol.WorldError {
 		failure.Code, failure.Sentinel = "not_found", "step_not_found"
 	case errors.Is(err, worlds.ErrEventInvalid):
 		failure.Code, failure.Sentinel = "invalid_argument", "event_invalid"
+	case errors.Is(err, worlds.ErrAttributeInvalid):
+		// A write past the run's attribute limits, which only the World can
+		// check and no replay can fix.
+		name := "AttributeValidationError"
+		failure.Code, failure.Name = "invalid_argument", &name
 	case errors.Is(err, worlds.ErrEntityConflict):
 		failure.Code, failure.Sentinel = "conflict", "entity_conflict"
 	case errors.Is(err, worlds.ErrStepNotStartable):
