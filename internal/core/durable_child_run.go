@@ -110,6 +110,11 @@ func (d *childRunCompletion) start() {
 			d.fail()
 			return
 		}
+		// The children are read once the hook is recorded, so the workflow
+		// waits on its creation.
+		if !e.Hook(d.hookID).Created {
+			AwaitHookCreation(e, d.hookID)
+		}
 	}
 	if d.registered && d.safety == "" {
 		d.safetyIndex = 0

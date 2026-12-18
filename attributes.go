@@ -51,6 +51,11 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 	for index, key := range keys {
 		changes[index] = worlds.RunsAttributeChange{Key: key, Value: attributes[key]}
 	}
+	// The run's attributes are not known here, so only the attributes set
+	// count towards the limit: a removal adds none.
+	if err := worlds.CheckAttributeChanges(nil, changes, option.AllowReservedAttributes); err != nil {
+		return FatalError(err)
+	}
 	if inStep {
 		return core.DurableSetAttributes(stepExecution, true, changes, option.AllowReservedAttributes)
 	}

@@ -40,16 +40,17 @@ func TestMiddlewareAddsClientToRequestContext(t *testing.T) {
 }
 
 func TestWorkflowAndStepMetadataAreAvailableDuringExecution(t *testing.T) {
+	metadata := func(ctx context.Context, _ struct{}) (metadataOutput, error) {
+		return metadataOutput{Step: workflow.GetStepMetadata(ctx), StepID: workflow.StepID(ctx)}, nil
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ metadataInput) (metadataOutput, error) {
-		value, err := workflow.Step(ctx, func(ctx context.Context, _ struct{}) (metadataOutput, error) {
-			return metadataOutput{Step: workflow.GetStepMetadata(ctx), StepID: workflow.StepID(ctx)}, nil
-		}, struct{}{})
+		value, err := workflow.Step(ctx, metadata, struct{}{})
 		if err != nil {
 			return metadataOutput{}, err
 		}
 		value.Workflow = workflow.GetWorkflowMetadata(ctx)
 		return value, nil
-	})))
+	}), workflow.UseStep(metadata)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()

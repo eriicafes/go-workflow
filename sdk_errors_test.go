@@ -66,15 +66,16 @@ func TestSDKStepErrorsThatAreNotFatalAreRetried(t *testing.T) {
 		"not found":    worlds.ErrRunNotFound,
 	}
 	var attempts sdkAttempts
+	step := func(_ context.Context, name string) (struct{}, error) {
+		if attempts.add(name) == 1 {
+			return struct{}{}, failures[name]
+		}
+		return struct{}{}, nil
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ sdkRetriedInput) (sdkRetriedOutput, error) {
 		var results []*workflow.Result[struct{}]
 		for _, name := range names {
-			results = append(results, workflow.Background(ctx, func(_ context.Context, name string) (struct{}, error) {
-				if attempts.add(name) == 1 {
-					return struct{}{}, failures[name]
-				}
-				return struct{}{}, nil
-			}, name, workflow.StepOptions{MaxRetries: 1}))
+			results = append(results, workflow.Background(ctx, step, name))
 		}
 		for _, result := range results {
 			if _, err := result.Value(ctx); err != nil {
@@ -82,7 +83,7 @@ func TestSDKStepErrorsThatAreNotFatalAreRetried(t *testing.T) {
 			}
 		}
 		return sdkRetriedOutput{}, nil
-	})))
+	}), workflow.UseStep(step, workflow.StepOptions{MaxRetries: 1})))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
@@ -103,13 +104,14 @@ func TestSDKStepErrorsThatAreNotFatalAreRetried(t *testing.T) {
 // SDK: packages/errors/src/fatal-error.test.ts > FatalError.is > returns true for any error with fatal: true
 func TestSDKAnErrorWrappingAFatalErrorIsNotRetried(t *testing.T) {
 	var attempts sdkAttempts
+	step := func(context.Context, struct{}) (struct{}, error) {
+		attempts.add("fatal")
+		return struct{}{}, fmt.Errorf("context violation: %w", workflow.FatalError(errors.New("never succeeds")))
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ sdkWrappedFatalInput) (sdkWrappedFatalOutput, error) {
-		_, err := workflow.Step(ctx, func(context.Context, struct{}) (struct{}, error) {
-			attempts.add("fatal")
-			return struct{}{}, fmt.Errorf("context violation: %w", workflow.FatalError(errors.New("never succeeds")))
-		}, struct{}{}, workflow.StepOptions{MaxRetries: 3})
+		_, err := workflow.Step(ctx, step, struct{}{})
 		return sdkWrappedFatalOutput{}, err
-	})))
+	}), workflow.UseStep(step, workflow.StepOptions{MaxRetries: 3})))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
@@ -160,6 +162,17 @@ func awaitChildInStep(t *testing.T, fail bool) awaitedChild {
 	t.Helper()
 	var mutex sync.Mutex
 	var awaited awaitedChild
+	step := func(ctx context.Context, runID string) (struct{}, error) {
+		child, err := workflow.Get[sdkChildOutput](ctx, runID)
+		if err != nil {
+			return struct{}{}, err
+		}
+		_, err = child.Value(ctx)
+		mutex.Lock()
+		awaited.err, awaited.attempts = err, awaited.attempts+1
+		mutex.Unlock()
+		return struct{}{}, err
+	}
 	world := testworld.New(worlds.Runners(
 		workflow.Use(func(ctx context.Context, input sdkChildInput) (sdkChildOutput, error) {
 			if input.Fail {
@@ -169,19 +182,10 @@ func awaitChildInStep(t *testing.T, fail bool) awaitedChild {
 			return sdkChildOutput{}, err
 		}),
 		workflow.Use(func(ctx context.Context, input sdkAwaitChildInput) (sdkAwaitChildOutput, error) {
-			_, err := workflow.Step(ctx, func(ctx context.Context, runID string) (struct{}, error) {
-				child, err := workflow.Get[sdkChildOutput](ctx, runID)
-				if err != nil {
-					return struct{}{}, err
-				}
-				_, err = child.Value(ctx)
-				mutex.Lock()
-				awaited.err, awaited.attempts = err, awaited.attempts+1
-				mutex.Unlock()
-				return struct{}{}, err
-			}, input.RunID, workflow.StepOptions{MaxRetries: 3})
+			_, err := workflow.Step(ctx, step, input.RunID)
 			return sdkAwaitChildOutput{}, err
 		}),
+		workflow.UseStep(step, workflow.StepOptions{MaxRetries: 3}),
 	))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)

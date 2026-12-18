@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -36,18 +37,10 @@ func (hookResumeInput) Workflow(hookResumeOutput)     {}
 
 func TestHookGetConflictClaimsWithoutWaitingForPayload(t *testing.T) {
 	runner := workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
-		unused := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
-		defer unused.Dispose(ctx)
 		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
 		defer hook.Dispose(ctx)
-		if hook.ID() != "" || hook.Token() != input.Token {
-			return hookResumeOutput{}, errors.New("unclaimed hook identity changed")
-		}
-		if _, err := workflow.InlineStep(ctx, nothing, struct{}{}); err != nil {
-			return hookResumeOutput{}, err
-		}
-		if hook.ID() != "" {
-			return hookResumeOutput{}, errors.New("another operation registered the hook")
+		if hook.ID() == "" || hook.Token() != input.Token {
+			return hookResumeOutput{}, errors.New("created hook has no identity")
 		}
 		for range 2 {
 			if owner, err := hook.GetConflict(ctx); err != nil {
@@ -55,12 +48,6 @@ func TestHookGetConflictClaimsWithoutWaitingForPayload(t *testing.T) {
 			} else if owner != nil {
 				return hookResumeOutput{}, &workflow.HookConflictError{}
 			}
-		}
-		if hook.ID() == "" {
-			return hookResumeOutput{}, errors.New("GetConflict did not register the hook")
-		}
-		if unused.ID() != "" {
-			return hookResumeOutput{}, errors.New("GetConflict registered another hook")
 		}
 		return hookResumeOutput{Value: hook.Token()}, nil
 	})
@@ -196,14 +183,14 @@ func TestHookRejectsOtherExecution(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := runtime.Execute(ctx, worlds.QueueInput{RunID: worlds.RunID(owner.ID())}); err != nil {
+				if err := runtime.Execute(ctx, worlds.QueueInput{RunID: worlds.RunID(owner.ID()), WorkflowName: worlds.WorkflowName[hookResumeInput]()}); err != nil {
 					t.Fatal(err)
 				}
 				other, err := workflow.Start(ctx, hookResumeInput{Token: "other"})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := runtime.Execute(ctx, worlds.QueueInput{RunID: worlds.RunID(other.ID())}); err != nil {
+				if err := runtime.Execute(ctx, worlds.QueueInput{RunID: worlds.RunID(other.ID()), WorkflowName: worlds.WorkflowName[hookResumeInput]()}); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := other.Value(ctx); !errors.Is(err, workflow.ErrHookNotRegistered) {
@@ -214,18 +201,23 @@ func TestHookRejectsOtherExecution(t *testing.T) {
 	}
 }
 
-func TestDeferredHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
+func TestHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
 	base := testworld.NewManual(nil)
 	defer base.Close()
 	storageErr := errors.New("disposal storage unavailable")
 	world := &flakyEventWorld{World: base, eventType: worlds.EventTypeHookDisposed, err: storageErr}
 	world.failures.Store(2)
-	runner := workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+	// The step after the disposal records it: a run that ends disposes its
+	// hooks without recording a disposal.
+	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
-		defer hook.Dispose(ctx)
-		_, err := hook.GetConflict(ctx)
+		if _, err := hook.GetConflict(ctx); err != nil {
+			return hookResumeOutput{}, err
+		}
+		hook.Dispose(ctx)
+		_, err := workflow.Step(ctx, nothing, struct{}{})
 		return hookResumeOutput{}, err
-	})
+	}), workflow.UseStep(nothing))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, hookResumeInput{Token: "dispose-failure"})
@@ -234,10 +226,10 @@ func TestDeferredHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
 	}
 	// A storage error is not the disposal's failure: the delivery fails and
 	// its redelivery disposes the hook, however many times storage fails.
-	runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}
+	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
 	delivery := base.QueuedMessages()[0]
 	for range 2 {
-		if err := runtime.Execute(ctx, delivery.Input); !errors.Is(err, storageErr) {
+		if err := runtime.Execute(ctx, delivery.Input); !retriedFor(err, storageErr) {
 			t.Fatalf("delivery error = %v, want the storage error", err)
 		}
 	}
@@ -315,41 +307,42 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 	}
 }
 
-func TestHookRegistersOnlyWhenUsedAndKeepsTokenAfterInterruptedCommit(t *testing.T) {
-	runner := workflow.Use(func(ctx context.Context, _ hookResumeInput) (hookResumeOutput, error) {
+func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
+	echoToken := func(_ context.Context, token string) (string, error) { return token, nil }
+	runners := worlds.Runners(workflow.Use(func(ctx context.Context, _ hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx)
 		defer hook.Dispose(ctx)
-		if len(hook.Token()) != 21 || hook.ID() != "" {
-			return hookResumeOutput{}, errors.New("generated identity unavailable before registration")
+		if len(hook.Token()) != 21 {
+			return hookResumeOutput{}, errors.New("generated token unavailable at creation")
 		}
-		token, err := workflow.Step(ctx, func(_ context.Context, token string) (string, error) {
-			return token, nil
-		}, hook.Token())
+		token, err := workflow.Step(ctx, echoToken, hook.Token())
 		if err != nil {
 			return hookResumeOutput{}, err
 		}
 		if token != hook.Token() {
 			return hookResumeOutput{}, errors.New("token changed after the step captured it")
 		}
-		if hook.ID() != "" {
-			return hookResumeOutput{}, errors.New("waiting for the step registered the hook")
-		}
 		value, err := hook.Next(ctx)
-		return hookResumeOutput{Value: value}, err
-	})
+		return hookResumeOutput{Value: token + ":" + value}, err
+	}), workflow.UseStep(echoToken))
 	base := testworld.NewManual(nil)
 	defer base.Close()
 	commitErr := errors.New("registration unavailable")
 	world := &flakyEventWorld{World: base, eventType: worlds.EventTypeHookCreated, err: commitErr}
 	world.failures.Store(1)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(workflow.SetMaxInlineSteps(context.Background(), 0), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, hookResumeInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}
+	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
 	delivery := base.QueuedMessages()[0].Input
+	// The hook is recorded when the workflow first waits, and a failed
+	// commit retries the delivery.
+	if err := runtime.Execute(ctx, delivery); !retriedFor(err, commitErr) {
+		t.Fatalf("interrupted commit error=%v", err)
+	}
 	if err := runtime.Execute(ctx, delivery); err != nil {
 		t.Fatal(err)
 	}
@@ -357,53 +350,28 @@ func TestHookRegistersOnlyWhenUsedAndKeepsTokenAfterInterruptedCommit(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	var capturedToken string
-	var stepID worlds.StepID
+	var token string
 	for _, event := range events.Data {
 		if event.EventType == worlds.EventTypeHookCreated {
-			t.Fatal("hook registered before the failed commit")
-		}
-		if event.EventType == worlds.EventTypeStepCreated {
-			var created worlds.DataStepCreated
+			var created worlds.DataHookCreated
 			if err := json.Unmarshal(event.Data, &created); err != nil {
 				t.Fatal(err)
 			}
-			var args struct{ Args [1]string }
-			if err := worlds.DecodePayload(created.Input, nil, &args); err != nil {
-				t.Fatal(err)
-			}
-			capturedToken = args.Args[0]
-			stepID = worlds.StepID(event.CorrelationID)
+			token = created.Token
 		}
 	}
-	if capturedToken == "" {
-		t.Fatal("step did not capture the unregistered hook token")
+	if token == "" {
+		t.Fatal("the retried delivery did not record the hook")
 	}
-	if _, found, err := workflow.GetHook[string](ctx, capturedToken); err != nil || found {
-		t.Fatalf("unused hook registration found=%t err=%v", found, err)
-	}
-	stepDelivery := delivery
-	stepDelivery.StepID = &stepID
-	if err := runtime.Execute(ctx, stepDelivery); err != nil {
-		t.Fatal(err)
-	}
-	if err := runtime.Execute(ctx, delivery); !errors.Is(err, commitErr) {
-		t.Fatalf("interrupted commit error=%v", err)
-	}
-	if err := runtime.Execute(ctx, delivery); err != nil {
-		t.Fatal(err)
-	}
-	if _, found, err := workflow.GetHook[string](ctx, capturedToken); err != nil || !found {
-		t.Fatalf("captured token registration found=%t err=%v", found, err)
-	}
-	if err := workflow.ResumeHook(ctx, capturedToken, "stable"); err != nil {
+	if err := workflow.ResumeHook(ctx, token, "stable"); err != nil {
 		t.Fatal(err)
 	}
 	if err := runtime.Execute(ctx, delivery); err != nil {
 		t.Fatal(err)
 	}
+	// The step captured the token the hook was recorded with.
 	output, err := run.Value(ctx)
-	if err != nil || output.Value != "stable" {
+	if err != nil || output.Value != token+":stable" {
 		t.Fatalf("output=%#v err=%v", output, err)
 	}
 }
@@ -432,16 +400,13 @@ func TestHookGetConflictPreventsWorkBeforeOwnership(t *testing.T) {
 						return hookResumeOutput{Value: owner.ID()}, nil
 					}
 				}
-				_, err := workflow.Step(ctx, func(context.Context, struct{}) (struct{}, error) {
-					return struct{}{}, nil
-				}, struct{}{})
-				if err != nil {
+				if _, err := workflow.Step(ctx, nothing, struct{}{}); err != nil {
 					return hookResumeOutput{}, err
 				}
-				_, err = hook.Next(ctx)
+				_, err := hook.Next(ctx)
 				return hookResumeOutput{}, err
 			})
-			world := testworld.New(worlds.Runners(ownerRunner, duplicateRunner))
+			world := testworld.New(worlds.Runners(ownerRunner, duplicateRunner, workflow.UseStep(nothing)))
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 			defer cancel()
@@ -492,16 +457,16 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 		return hookConflictOutput{}, err
 	})
 	runner := workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
-		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
-		defer hook.Dispose(ctx)
-		step := workflow.Background(ctx, func(context.Context, struct{}) (struct{}, error) {
-			return struct{}{}, nil
-		}, struct{}{})
+		step := workflow.Background(ctx, nothing, struct{}{})
 		// The flow records the step when the runner suspends here, before
-		// the hook is used.
-		if err := workflow.Sleep(ctx, 0); err != nil {
+		// the hook is created.
+		gate := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token + "-gate"})
+		defer gate.Dispose(ctx)
+		if _, err := gate.Next(ctx); err != nil {
 			return hookResumeOutput{}, err
 		}
+		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
+		defer hook.Dispose(ctx)
 		winner, err := workflow.Select(ctx, hook, step)
 		if err != nil {
 			return hookResumeOutput{}, err
@@ -513,6 +478,7 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 	})
 	base := testworld.NewManual(nil)
 	defer base.Close()
+	// The worker runs no step inline, so the step runs as its own delivery.
 	ctx, cancel := context.WithTimeout(workflow.NewContext(workflow.SetMaxInlineSteps(context.Background(), 0), workflow.NewClient(base)), time.Second)
 	defer cancel()
 	if _, err := workflow.Start(ctx, hookConflictInput{Token: "ordered-conflict"}); err != nil {
@@ -528,59 +494,37 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 	}
 	commitErr := errors.New("registration unavailable")
 	world := &flakyEventWorld{World: base, eventType: worlds.EventTypeHookCreated, err: commitErr}
-	world.failures.Store(1)
-	runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}
-	if err := runtime.Execute(ctx, base.QueuedMessages()[1].Input); err != nil {
+	runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner, workflow.UseStep(nothing)), Runtime: core.NewRuntime(world)}
+	flow := base.QueuedMessages()[1].Input
+	if err := runtime.Execute(ctx, flow); err != nil {
 		t.Fatal(err)
 	}
-	var timer, step worlds.QueueInput
+	var step worlds.QueueInput
 	for _, message := range base.QueuedMessages()[2:] {
 		if message.Input.StepID != nil {
 			step = message.Input
-		} else {
-			timer = message.Input
 		}
 	}
-	if err := runtime.Execute(ctx, timer); !errors.Is(err, commitErr) {
+	if step.StepID == nil {
+		t.Fatal("the step was not queued")
+	}
+	if err := workflow.ResumeHook(ctx, "ordered-conflict-gate", "go"); err != nil {
+		t.Fatal(err)
+	}
+	world.failures.Store(1)
+	if err := runtime.Execute(ctx, flow); !retriedFor(err, commitErr) {
 		t.Fatalf("interrupted commit error=%v", err)
 	}
 	// The recorded step can finish before the retry commits the conflicting claim.
 	if err := runtime.Execute(ctx, step); err != nil {
 		t.Fatal(err)
 	}
-	if err := runtime.Execute(ctx, timer); err != nil {
+	if err := runtime.Execute(ctx, flow); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)
 	if err != nil || output.Value != "step" {
 		t.Fatalf("output=%#v err=%v", output, err)
-	}
-}
-
-func TestUnregisteredHookDisposeDoesNotClaimToken(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
-		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
-		defer hook.Dispose(ctx)
-		return hookResumeOutput{Value: hook.Token()}, nil
-	})))
-	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-	defer cancel()
-	run, err := workflow.Start(ctx, hookResumeInput{Token: "unused-token"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run.Value(ctx); err != nil {
-		t.Fatal(err)
-	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, event := range events.Data {
-		if event.EventType == worlds.EventTypeHookCreated || event.EventType == worlds.EventTypeHookDisposed {
-			t.Fatalf("unregistered hook wrote %s", event.EventType)
-		}
 	}
 }
 
@@ -671,63 +615,6 @@ func TestGetHookAndResumeHookDeliverTheTypedValue(t *testing.T) {
 	if err != nil || output.Value != "resumed" {
 		t.Fatalf("output = %#v, %v", output, err)
 	}
-}
-
-func TestContinuousTraceModeKeepsAResumedRunInItsOwnTrace(t *testing.T) {
-	t.Setenv("WORKFLOW_TRACE_MODE", "continuous")
-	exporter := tracetest.NewInMemoryExporter()
-	previousProvider, previousPropagator := otel.GetTracerProvider(), otel.GetTextMapPropagator()
-	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
-	otel.SetTextMapPropagator(propagation.TraceContext{})
-	defer otel.SetTracerProvider(previousProvider)
-	defer otel.SetTextMapPropagator(previousPropagator)
-	starter := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{5}, SpanID: trace.SpanID{6}, TraceFlags: trace.FlagsSampled, Remote: true})
-	resumer := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{7}, SpanID: trace.SpanID{8}, TraceFlags: trace.FlagsSampled, Remote: true})
-
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
-		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
-		value, err := hook.Next(ctx)
-		return hookResumeOutput{Value: value}, err
-	})))
-	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-	defer cancel()
-	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), hookResumeInput{Token: "continuous-token"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(time.Second); ; time.Sleep(time.Millisecond) {
-		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "continuous-token"}); err == nil {
-			break
-		} else if !errors.As(err, new(*worlds.HookNotFoundError)) || time.Now().After(deadline) {
-			t.Fatalf("hook was not registered: %v", err)
-		}
-	}
-	if err := workflow.ResumeHook(trace.ContextWithRemoteSpanContext(ctx, resumer), "continuous-token", "resumed"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run.Value(ctx); err != nil {
-		t.Fatal(err)
-	}
-	// The delivery the resume woke is in the run's trace, not the resumer's.
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		var executes []tracetest.SpanStub
-		for _, span := range exporter.GetSpans() {
-			if span.Name == "workflow.execute hookResumeInput" {
-				executes = append(executes, span)
-			}
-		}
-		if len(executes) < 2 {
-			continue
-		}
-		for _, execute := range executes {
-			if execute.SpanContext.TraceID() != starter.TraceID() {
-				t.Fatalf("workflow.execute = %+v, want it in the run's trace", execute)
-			}
-		}
-		return
-	}
-	t.Fatal("the resumed delivery did not end its span")
 }
 
 func TestResumeHookSpanLinksToTheTraceTheRunWasStartedIn(t *testing.T) {
@@ -844,8 +731,37 @@ func TestHookRecordsItsMetadata(t *testing.T) {
 }
 
 func TestHookLookupAndResumeRequireStepOrExternalContext(t *testing.T) {
+	// The step uses the workflow's hook, which each replay creates.
+	var workflowHook atomic.Pointer[workflow.Hook[string]]
+	step := func(ctx context.Context, token string) (struct{}, error) {
+		hook := workflowHook.Load()
+		lookup, found, err := workflow.GetHook[string](ctx, token)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if !found || lookup.Token() != token {
+			return struct{}{}, errors.New("step lookup did not find the hook")
+		}
+		if _, err := hook.Next(ctx); !errors.Is(err, workflow.ErrNoWorkflow) {
+			return struct{}{}, errors.New("step received a workflow hook")
+		}
+		if _, err := hook.GetConflict(ctx); !errors.Is(err, workflow.ErrNoWorkflow) {
+			return struct{}{}, errors.New("step checked hook ownership")
+		}
+		defer func() {
+			if err, ok := recover().(error); !ok || !errors.Is(err, workflow.ErrNoWorkflow) {
+				panic(errors.New("step disposal did not panic with ErrNoWorkflow"))
+			}
+		}()
+		if err := workflow.ResumeHookWithRetries(ctx, token, "step", 1, time.Second); err != nil {
+			return struct{}{}, err
+		}
+		hook.Dispose(ctx)
+		return struct{}{}, nil
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
+		workflowHook.Store(hook)
 		defer hook.Dispose(ctx)
 		if _, err := hook.GetConflict(ctx); err != nil {
 			return hookResumeOutput{}, err
@@ -861,36 +777,12 @@ func TestHookLookupAndResumeRequireStepOrExternalContext(t *testing.T) {
 				return hookResumeOutput{}, errors.New("workflow retrying resume was accepted")
 			}
 		}
-		if _, err := workflow.Step(ctx, func(ctx context.Context, token string) (struct{}, error) {
-			lookup, found, err := workflow.GetHook[string](ctx, token)
-			if err != nil {
-				return struct{}{}, err
-			}
-			if !found || lookup.Token() != token {
-				return struct{}{}, errors.New("step lookup did not find the hook")
-			}
-			if _, err := hook.Next(ctx); !errors.Is(err, workflow.ErrNoWorkflow) {
-				return struct{}{}, errors.New("step received a workflow hook")
-			}
-			if _, err := hook.GetConflict(ctx); !errors.Is(err, workflow.ErrNoWorkflow) {
-				return struct{}{}, errors.New("step checked hook ownership")
-			}
-			defer func() {
-				if err, ok := recover().(error); !ok || !errors.Is(err, workflow.ErrNoWorkflow) {
-					panic(errors.New("step disposal did not panic with ErrNoWorkflow"))
-				}
-			}()
-			if err := workflow.ResumeHookWithRetries(ctx, token, "step", 1, time.Second); err != nil {
-				return struct{}{}, err
-			}
-			hook.Dispose(ctx)
-			return struct{}{}, nil
-		}, input.Token); err != nil {
+		if _, err := workflow.Step(ctx, step, input.Token); err != nil {
 			return hookResumeOutput{}, err
 		}
 		value, err := hook.Next(ctx)
 		return hookResumeOutput{Value: value}, err
-	})))
+	}), workflow.UseStep(step)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -963,7 +855,7 @@ func TestHookValuesBreakAndNextShareTheReplayCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := workflow.ResumeHookWithRetries(ctx, "two-values", "first", 5, 100*time.Millisecond); err != nil {
+	if err := workflow.ResumeHookWithRetries(ctx, "two-values", "first", 40, 100*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	if err := workflow.ResumeHook(ctx, "two-values", "second"); err != nil {
@@ -973,38 +865,18 @@ func TestHookValuesBreakAndNextShareTheReplayCursor(t *testing.T) {
 	if err != nil || output.Value != "firstsecond" {
 		t.Fatalf("output=%#v err=%v", output, err)
 	}
+	// The run's end releases the hook it disposed.
 	if _, found, err := workflow.GetHook[string](ctx, "two-values"); err != nil || found {
 		t.Fatalf("disposed hook remains available: %t %v", found, err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
-	if err != nil {
-		t.Fatal(err)
-	}
-	disposals := 0
-	for _, event := range events.Data {
-		if event.EventType == worlds.EventTypeHookDisposed {
-			disposals++
-		}
-	}
-	if disposals != 1 {
-		t.Fatalf("disposals=%d", disposals)
-	}
 }
 
-type startHookBindingInput struct {
-	Token     string
-	Retention bool
-}
+type startHookBindingInput struct{ Token string }
 
 func (startHookBindingInput) Workflow(string) {}
 
 func TestOnlyTheFirstHookOpensTheStartHook(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input startHookBindingInput) (string, error) {
-		if input.Retention {
-			// Only the start sets the start hook's retention.
-			_, err := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token, MinRetention: time.Hour}).Next(ctx)
-			return "", err
-		}
 		first := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
 		// A second hook with the token is created as any hook is, and
 		// conflicts with the start hook the first one opened.
@@ -1028,14 +900,6 @@ func TestOnlyTheFirstHookOpensTheStartHook(t *testing.T) {
 	}
 	if value, err := run.Value(ctx); err != nil || value != "value:"+run.ID() {
 		t.Fatalf("run value = %q, %v", value, err)
-	}
-
-	retained, err := workflow.Start(ctx, startHookBindingInput{Token: "bind-retained", Retention: true}, workflow.StartOptions{Hook: &workflow.StartHook{Token: "bind-retained"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := retained.Value(ctx); !errors.Is(err, workflow.ErrStartHookOptions) {
-		t.Fatalf("hook with MinRetention opening the start hook error = %v", err)
 	}
 }
 

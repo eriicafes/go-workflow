@@ -23,7 +23,9 @@ func TestArgsAreTheWorkflowsArgumentList(t *testing.T) {
 		return input.A + input.B, nil
 	})))
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(NewContext(context.Background(), NewClient(world)), 5*time.Second)
+	// The first run in the process compiles the native core, which takes
+	// seconds under the race detector.
+	ctx, cancel := context.WithTimeout(NewContext(context.Background(), NewClient(world)), 30*time.Second)
 	defer cancel()
 	run, err := Start(ctx, addArgs{A: 2, B: 3})
 	if err != nil {
