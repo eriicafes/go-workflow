@@ -14,11 +14,66 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// Runners returns the fixtures' runners.
-func Runners() worlds.RunnerSet { return worlds.Runners(fixtures...) }
+// Runners returns the runners of the fixtures and of the steps they call.
+func Runners() worlds.RunnerSet { return worlds.Runners(append(fixtures, steps...)...) }
+
+// steps are the steps the fixtures call, with the retries the SDK's
+// fixtures give them.
+var steps = []worlds.Runner{
+	workflow.UseStep(abortFromStep),
+	workflow.UseStep(acceptAnyValue),
+	workflow.UseStep(add),
+	workflow.UseStep(addNumbers),
+	workflow.UseStep(awaitWorkflowResult),
+	workflow.UseStep(checkSignalState),
+	workflow.UseStep(closeStream),
+	workflow.UseStep(delayMsStep),
+	workflow.UseStep(doubleValue),
+	workflow.UseStep(fetchJSON),
+	workflow.UseStep(fetchWithSignal),
+	workflow.UseStep(forwardPayloadToOwner),
+	workflow.UseStep(hookGetConflictStep),
+	workflow.UseStep(hookGetConflictTimedStep),
+	workflow.UseStep(hookRaceReminderStep),
+	workflow.UseStep(longStep),
+	workflow.UseStep(metadataHelperStep),
+	workflow.UseStep(noopStep),
+	workflow.UseStep(nullByteStep),
+	workflow.UseStep(parallelHookRaceStep),
+	workflow.UseStep(processAndSignalParent),
+	workflow.UseStep(processPayload),
+	workflow.UseStep(promiseRaceStressTestDelayStep),
+	workflow.UseStep(randomDelay),
+	workflow.UseStep(readWebhookBody),
+	workflow.UseStep(sendWebhookResponse),
+	workflow.UseStep(retryUntilAttempt3),
+	workflow.UseStep(returnUnserializableValue),
+	workflow.UseStep(setAttributeFromStep),
+	workflow.UseStep(setAttributesFromStep),
+	workflow.UseStep(spawnChildWorkflow),
+	workflow.UseStep(specificDelay),
+	workflow.UseStep(startChildWithStepWritable),
+	workflow.UseStep(startChildWithWorkflowWritable),
+	workflow.UseStep(stepPollingThrowIfAborted),
+	workflow.UseStep(stepThatFails),
+	workflow.UseStep(stepThatFetchesWithSignal),
+	workflow.UseStep(stepThatThrowsIfAborted),
+	workflow.UseStep(stepWaitingOnAbortListener),
+	workflow.UseStep(stepWithMetadata),
+	workflow.UseStep(throwFatalError),
+	workflow.UseStep(throwFatalErrorWithCause),
+	workflow.UseStep(throwRetryableError),
+	workflow.UseStep(timedDelayStep),
+	workflow.UseStep(unwrapValue),
+	workflow.UseStep(writeAbortSignal),
+	workflow.UseStep(writeBytesToRun),
+	workflow.UseStep(writeStream),
+	workflow.UseStep(throwWithNoRetries, workflow.StepOptions{MaxRetries: 0}),
+}
 
 // ManifestPath is the route the suite reads the manifest from.
 const ManifestPath = "/.well-known/workflow/v1/manifest.json"
