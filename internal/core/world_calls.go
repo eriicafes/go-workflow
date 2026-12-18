@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go.opentelemetry.io/otel/trace"
 	"reflect"
 	"strings"
 	"time"
@@ -33,6 +34,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
+		traceRun(ctx, run)
 		converted := fromRun(run)
 		return protocol.WorldResult{Run: &converted}, nil
 	case request.EventsList != nil:
@@ -82,7 +84,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		}
 		return protocol.WorldResult{Event: &result}, nil
 	case request.QueueQueue != nil:
-		queued, err := world.Queue(ctx, toQueueInput(request.QueueQueue.Input))
+		queued, err := queue(ctx, world, toQueueInput(request.QueueQueue.Input))
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
@@ -91,7 +93,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		items := request.QueueQueueBatch.Input.Items
 		results := make([]protocol.ResultQueueResultOrWorldError, len(items))
 		for i, item := range items {
-			queued, err := world.Queue(ctx, toQueueInput(item))
+			queued, err := queue(ctx, world, toQueueInput(item))
 			if err != nil {
 				results[i].Err = worldError(err)
 				continue
@@ -261,6 +263,16 @@ func fromEvent(event worlds.Event) (protocol.Event, error) {
 		converted.ResumeID = &event.ResumeID
 	}
 	return converted, nil
+}
+
+// queue queues input in a queue.publish span. In continuous trace mode the
+// message carries the trace context of the delivery that sends it, so the
+// run's deliveries chain into one trace, as the Workflow SDK sends them.
+func queue(ctx context.Context, world worlds.World, input worlds.QueueInput) (worlds.QueueResult, error) {
+	if worlds.TraceModeFromEnv() == worlds.TraceContinuous && trace.SpanContextFromContext(ctx).IsValid() {
+		input.TraceCarrier = nil
+	}
+	return worlds.QueueMessage(ctx, world, input)
 }
 
 func toQueueInput(message protocol.QueueMessage) worlds.QueueInput {

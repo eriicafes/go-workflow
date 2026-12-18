@@ -50,7 +50,7 @@ func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
 //
 // Execute removes any Client NewClientContext put in ctx, so a run never
 // uses a Client it inherited from the context its delivery runs in.
-func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input worlds.QueueInput) error {
+func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input worlds.QueueInput) (err error) {
 	if input.RunID == "" {
 		// A delivery that names no run holds nothing for Go workflows,
 		// except a Workflow SDK health check, which is answered.
@@ -59,6 +59,8 @@ func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input w
 		}
 		return nil
 	}
+	ctx, span := r.startDeliverySpan(ctx, input)
+	defer func() { span.end(err) }()
 	ctx = worlds.NewClientContext(ctx, nil)
 	done, err := r.deliver(ctx, runners, input)
 	if err != nil {
@@ -196,8 +198,10 @@ func (r *Runtime) activate(ctx context.Context, runners worlds.RunnerSet, s *ses
 	if !ok || runner.IsStep() || len(activation.Jobs) == 0 || activation.Jobs[0].StartWorkflow == nil {
 		return protocol.WorkflowYield{}, fmt.Errorf("workflow: the core activated workflow %q, which is not registered", activation.Run.WorkflowName)
 	}
+	ctx, span := startWorkflowRunSpan(ctx, activation)
 	execution := newExecution(ctx, r.world, activation.Run, s, activation.Jobs)
 	output, err := execution.runWorkflow(runner, activation.Jobs[0].StartWorkflow.Input)
+	endWorkflowRunSpan(span, execution, err)
 	var delivery deliveryError
 	switch {
 	case errors.Is(err, errReplaySuspended):
@@ -278,20 +282,33 @@ func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *sess
 		Attempt:     int(invocation.Attempt),
 		MaxAttempts: int(invocation.MaxAttempts),
 	}
-	stepCtx := context.WithValue(execution.ctx, stepContextKey{}, metadata)
+	stepCtx, span := startStepSpan(execution.ctx, invocation)
+	var cause error
+	defer func() {
+		var retryAfter *time.Time
+		if failed := outcome.Failed; failed != nil && failed.RetryAfter != nil {
+			due := timeOf(*failed.RetryAfter)
+			retryAfter = &due
+		}
+		traceStepOutcome(span, invocation, cause, retryAfter)
+		span.End()
+	}()
+	stepCtx = context.WithValue(stepCtx, stepContextKey{}, metadata)
 	returned := &stepReturn{}
 	stepCtx = context.WithValue(stepCtx, stepReturnKey{}, returned)
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			outcome = failedOutcome(panicError(recovered))
+			cause = panicError(recovered)
+			outcome = failedOutcome(cause)
 		}
 	}()
 	stepCtx, stop, err := stepCancelContext(stepCtx, execution, stepCancellations(invocation.Input))
 	if err != nil {
+		cause = err
 		return failedOutcome(err)
 	}
 	defer stop()
-	output, err := runner.Run(stepCtx, invocation.Input)
+	output, err := runTraced(stepCtx, func(ctx context.Context) ([]byte, error) { return runner.Run(ctx, invocation.Input) })
 	if returnErr := returned.run(); returnErr != nil && err == nil {
 		err = returnErr
 	}
@@ -301,6 +318,7 @@ func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *sess
 		err = worlds.FatalError{Cause: fmt.Errorf("Aborted: %w", err)}
 	}
 	if err != nil {
+		cause = err
 		return failedOutcome(err)
 	}
 	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: output}}
