@@ -162,7 +162,7 @@ type CallOptions struct {
 // PrepareCallFunc changes the settings of a Stream or Generate call. It runs
 // in workflow context once, before approved calls resume and before the
 // first model call. It can call
-// workflow.Step or workflow.InlineStep to record side effects and external
+// workflow.Step to record side effects and external
 // reads, so replays don't repeat them.
 type PrepareCallFunc func(ctx context.Context, options PrepareCallOptions) (PrepareCallResult, error)
 
@@ -203,7 +203,7 @@ type PrepareCallResult struct {
 
 // PrepareStepFunc changes the settings of the next model call. It runs in
 // workflow context before every step. It can call
-// workflow.Step or workflow.InlineStep to record side effects and external
+// workflow.Step to record side effects and external
 // reads, so replays don't repeat them.
 type PrepareStepFunc func(ctx context.Context, info PrepareStepInfo) (PrepareStepResult, error)
 
@@ -686,7 +686,7 @@ func (r *run) startTrace(ctx context.Context) (context.Context, error) {
 	if !r.telemetryActive() {
 		return ctx, nil
 	}
-	prepared, err := workflow.InlineStep(ctx, prepareWorkflowAgentTelemetry, struct{}{})
+	prepared, err := workflow.Step(ctx, prepareWorkflowAgentTelemetry, struct{}{})
 	if err != nil {
 		return ctx, err
 	}

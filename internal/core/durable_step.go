@@ -42,7 +42,7 @@ type stepClosure struct {
 // DurableStep declares the next step, which the native core runs inline
 // within its limits or as a step delivery.
 func DurableStep[In, Out any](ctx context.Context, options DurableStepOptions, input In) DurableStepResult[Out] {
-	return scheduleStep[Out](ctx, options, input, inlinePolicy(ctx))
+	return scheduleStep[Out](ctx, options, input, protocol.InlinePolicyAuto)
 }
 
 // DurableInlineStep declares the next step, which the native core runs

@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/eriicafes/go-workflow/worlds/core"
+	"github.com/eriicafes/go-workflow/internal/core"
 )
 
 // WithCancel creates a durable cancellation context in workflow context.

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"github.com/fxamacker/cbor/v2"
 )

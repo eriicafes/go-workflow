@@ -7,8 +7,8 @@ import (
 	"iter"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 	"go.opentelemetry.io/otel/attribute"
 )
 

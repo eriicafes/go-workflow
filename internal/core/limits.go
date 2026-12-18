@@ -58,12 +58,3 @@ func limits(ctx context.Context) *protocol.Limits {
 	duration := protocol.Millis(d.Milliseconds())
 	return &protocol.Limits{MaxInlineSteps: &steps, MaxInlineStepsDuration: &duration}
 }
-
-// inlinePolicy returns how a step declared with ctx may run: never inline
-// when ctx sets a limit of zero, and within the delivery's limits otherwise.
-func inlinePolicy(ctx context.Context) protocol.InlinePolicy {
-	if n, ok := ctx.Value(maxInlineStepsKey{}).(int); ok && n == 0 {
-		return protocol.InlinePolicyNever
-	}
-	return protocol.InlinePolicyAuto
-}
