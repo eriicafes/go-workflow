@@ -1002,11 +1002,11 @@ func TestAllCancelsEarlierRunningInputWhenLaterInputFails(t *testing.T) {
 		<-started
 		return 0, workflow.FatalError(failure)
 	}
-	// The steps run as step deliveries, at once.
-	world := testworld.New(noInlineSteps(worlds.Runners(workflow.Use(func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
+	// The steps run inline, at once.
+	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
 		values, err := workflow.All(ctx, step, []int{0, 1})
 		return joinedOutput{Values: values}, err
-	}), workflow.UseStep(step))))
+	}), workflow.UseStep(step)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()

@@ -90,8 +90,8 @@ func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 			return "", ctx.Err()
 		}
 	}
-	// The two steps wait on each other, so they run as step deliveries.
-	world := testworld.New(noInlineSteps(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
+	// The two steps wait on each other, so they run inline at once.
+	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
 		source := workflow.Background(ctx, increment, 1)
 		chained := workflow.Then(ctx, source, func(value int, err error) *workflow.Result[int] {
 			if err != nil {
@@ -108,7 +108,7 @@ func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 			return composedOutput{}, errors.New("chain settled before its returned step")
 		}
 		return composedOutput{Name: other.Unwrap(ctx)}, nil
-	}), workflow.UseStep(increment), workflow.UseStep(blocks), workflow.UseStep(waits))))
+	}), workflow.UseStep(increment), workflow.UseStep(blocks), workflow.UseStep(waits)))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()

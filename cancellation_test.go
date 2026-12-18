@@ -98,8 +98,8 @@ func TestCancelledStepRecordsItsOwnResultAndAbortsWithoutRetry(t *testing.T) {
 		retried := threwErr != nil && strings.HasSuffix(threwErr.Error(), "failed after 1 retry: stop work")
 		return cancellationOutput{Cause: cause, Cancelled: aborted(err) && retried}, nil
 	}), workflow.UseStep(sawStep), workflow.UseStep(gaveUpStep), workflow.UseStep(threwStep, workflow.StepOptions{MaxRetries: 1}))
-	// The steps run as step deliveries, at once, while the flow cancels them.
-	world := testworld.New(noInlineSteps(runners))
+	// The steps run inline, at once, while the flow cancels them.
+	world := testworld.New(runners)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
@@ -330,9 +330,9 @@ func TestDeadlineCancellationStopsWorkWithoutCancellingRun(t *testing.T) {
 							errors.Is(context.Cause(cancelCtx), wantCause),
 					}, nil
 				}), workflow.UseStep(step))
-				// The step runs as a step delivery, so the flow sees the
-				// deadline pass while it runs.
-				world := testworld.New(noInlineSteps(runners))
+				// The step runs inline, and the flow sees the deadline pass
+				// while it runs.
+				world := testworld.New(runners)
 				defer world.Close()
 				ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
 				run, err := workflow.Start(ctx, cancellationInput{})
