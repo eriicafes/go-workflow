@@ -83,6 +83,12 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Event: &result}, nil
+	case request.EventsCreateBatch != nil:
+		result, err := createEventBatch(ctx, world, request.EventsCreateBatch.Input)
+		if err != nil {
+			return protocol.WorldResult{}, err
+		}
+		return protocol.WorldResult{EventBatch: &result}, nil
 	case request.QueueQueue != nil:
 		queued, err := queue(ctx, world, toQueueInput(request.QueueQueue.Input))
 		if err != nil {
@@ -119,18 +125,9 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 }
 
 func createEvent(ctx context.Context, world worlds.World, input protocol.EventsCreateInput) (protocol.EventResult, error) {
-	data, err := toEventData("NewEvent", input.Event.EventType, input.Event.Data)
+	event, err := toNewEvent(input.Event)
 	if err != nil {
 		return protocol.EventResult{}, err
-	}
-	event := worlds.EventsCreateEvent{
-		EventType:     worlds.EventType(input.Event.EventType),
-		CorrelationID: input.Event.CorrelationID,
-		Data:          data,
-		SpecVersion:   int(input.Event.SpecVersion),
-	}
-	if input.Event.OccurredAt != nil {
-		event.OccurredAt = time.UnixMilli(int64(*input.Event.OccurredAt)).UTC()
 	}
 	options := worlds.EventsCreateOptions{ResolveData: worlds.EventsResolveDataAll}
 	if given := input.Options; given != nil {
@@ -152,11 +149,78 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 	if err != nil {
 		return protocol.EventResult{}, err
 	}
-	written := worlds.Event{RunID: runID, EventID: created.EventID, EventType: created.EventType, CorrelationID: input.Event.CorrelationID, Data: created.Data, CreatedAt: created.CreatedAt, SpecVersion: int(input.Event.SpecVersion)}
+	return fromEventResult(runID, event, created)
+}
+
+// createEventBatch makes an events.createBatch call: each event's result or
+// refusal, in order.
+func createEventBatch(ctx context.Context, world worlds.World, input protocol.EventsCreateBatchInput) (protocol.EventBatchResult, error) {
+	runID := worlds.RunID(input.RunID)
+	batch := worlds.EventsCreateBatchInput{RunID: runID, InBandCount: optionalInt(input.InBandCount), EventCount: optionalInt(input.EventCount)}
+	for _, given := range input.Events {
+		event, err := toNewEvent(given)
+		if err != nil {
+			return protocol.EventBatchResult{}, err
+		}
+		batch.Events = append(batch.Events, event)
+	}
+	created, err := world.EventsCreateBatch(ctx, batch)
+	if err != nil {
+		return protocol.EventBatchResult{}, err
+	}
+	result := protocol.EventBatchResult{Results: make([]protocol.ResultEventResultOrWorldError, len(created.Results)), MoreEvents: created.MoreEvents}
+	for i, item := range created.Results {
+		if item.Err != nil {
+			result.Results[i].Err = worldError(item.Err)
+			continue
+		}
+		var event worlds.EventsCreateEvent
+		if i < len(batch.Events) {
+			event = batch.Events[i]
+		}
+		converted, err := fromEventResult(runID, event, item.EventResult)
+		if err != nil {
+			return protocol.EventBatchResult{}, err
+		}
+		result.Results[i].Ok = &converted
+	}
+	for _, event := range created.Events {
+		converted, err := fromEvent(event)
+		if err != nil {
+			return protocol.EventBatchResult{}, err
+		}
+		result.Events = append(result.Events, converted)
+	}
+	return result, nil
+}
+
+// toNewEvent returns the World's form of an event to append.
+func toNewEvent(given protocol.NewEvent) (worlds.EventsCreateEvent, error) {
+	data, err := toEventData("NewEvent", given.EventType, given.Data)
+	if err != nil {
+		return worlds.EventsCreateEvent{}, err
+	}
+	event := worlds.EventsCreateEvent{
+		EventType:     worlds.EventType(given.EventType),
+		CorrelationID: given.CorrelationID,
+		Data:          data,
+		SpecVersion:   int(given.SpecVersion),
+	}
+	if given.OccurredAt != nil {
+		event.OccurredAt = time.UnixMilli(int64(*given.OccurredAt)).UTC()
+	}
+	return event, nil
+}
+
+// fromEventResult returns the protocol's form of the result of appending
+// event to run runID.
+func fromEventResult(runID worlds.RunID, event worlds.EventsCreateEvent, created worlds.EventResult) (protocol.EventResult, error) {
+	written := worlds.Event{RunID: runID, EventID: created.EventID, EventType: created.EventType, CorrelationID: event.CorrelationID, Data: created.Data, CreatedAt: created.CreatedAt, SpecVersion: event.SpecVersion}
 	if created.Event != nil {
 		written = *created.Event
 	}
 	result := protocol.EventResult{MoreEvents: created.MoreEvents, StepCreated: created.StepCreated, InBandCount: uint64(created.InBandCount)}
+	var err error
 	if result.Event, err = fromEvent(written); err != nil {
 		return protocol.EventResult{}, err
 	}
