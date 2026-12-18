@@ -57,15 +57,11 @@ the recorded chain.
 ## Step retries
 
 A failed step gets three retries after its first attempt by default. Set
-`StepOptions.MaxRetries` to change the limit:
+`StepOptions.MaxRetries` where the step is
+[registered](/docs/steps#registering-steps) to change the limit:
 
 ```go
-receipt, err := workflow.Step(ctx, chargeCard, order, workflow.StepOptions{
-	MaxRetries: 10,
-})
-if err != nil {
-	return Result{}, err
-}
+workflow.UseStep(chargeCard, workflow.StepOptions{MaxRetries: 10})
 ```
 
 Omitting options allows three retries. Passing `StepOptions{}` allows none.
@@ -75,7 +71,8 @@ While a retry is scheduled, the step's status is `pending` and `RetryAfter`
 holds the earliest time of the next attempt, one second after the failure
 unless the error names a delay. A step's queue message lives for seven days,
 so a retry that would be due after it expires fails the step instead.
-[Inline steps](/docs/inline-steps#retrying-failures) use the same policy.
+A step the flow ran inline hands a retry to a step delivery under the same
+policy.
 
 When retries run out, the step fails with a fatal error that says so and
 keeps the last attempt's error as its cause:
@@ -119,7 +116,7 @@ fatal when it has a `Fatal() bool` method that returns true.
 
 <Callout type="info" title="Steps only">
 `FatalError` and `RetryableError` only change how a step is retried, so return
-them from step functions, [inline steps](/docs/inline-steps), and
+them from step functions and
 [rollback](/docs/rollbacks) compensations. Runs are never retried: a runner
 that returns an error fails its run whether or not the error is wrapped.
 </Callout>

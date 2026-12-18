@@ -51,12 +51,11 @@ reverse order; the runtime executes them in the order received. In the example,
 but do so immediately, so their registration order differs from deferred calls.
 
 Compensations should be idempotent because they retry like other steps.
-Override their retry limit when needed:
+Register each with `workflow.UseRollback` in the runners, which also sets its
+retry limit:
 
 ```go
-defer workflow.Rollback(ctx, voidInvoice, invoice.ID, workflow.StepOptions{
-	MaxRetries: 10,
-})
+workflow.UseRollback(voidInvoice, workflow.StepOptions{MaxRetries: 10})
 ```
 
 `Rollback` requires workflow context and panics with `ErrNoWorkflow` elsewhere.

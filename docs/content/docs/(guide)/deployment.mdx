@@ -20,7 +20,7 @@ The simplest setup opens the World in the application and uses
 used, and it also works with Postgres.
 
 ```go
-runners := worlds.Runners(workflow.Use(flows.GenerateReport))
+runners := flows.Runners()
 
 world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
 if err != nil {
@@ -52,10 +52,7 @@ if err != nil {
 }
 defer world.Close()
 
-runners := worlds.Runners(
-	workflow.Use(flows.GenerateReport),
-	workflow.Use(flows.PublishReport),
-)
+runners := flows.Runners()
 go func() {
 	if err := postgresworld.Worker(ctx, world, runners); err != nil {
 		log.Printf("workflow worker stopped: %v", err)

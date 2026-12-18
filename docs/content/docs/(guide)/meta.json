@@ -14,7 +14,6 @@
     "data",
     "---Steps---",
     "steps",
-    "inline-steps",
     "errors",
     "rollbacks",
     "---Control Flow---",

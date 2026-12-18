@@ -10,10 +10,11 @@ read them.
 ## Layout
 
 - `*.go` at the root: the `workflow` package that workflow code calls
-  (`Start`, `Step`, `InlineStep`, `Sleep`, hooks, webhooks, streams,
+  (`Start`, `Step`, `UseStep`, `Sleep`, hooks, webhooks, streams,
   cancellation).
 - `worlds/`: the `World` interface, client, RPC server and runtime pieces.
-  - `worlds/core`: the durable runtime that replays runs.
+  - `worlds/core`: the Runtime that executes deliveries through the
+    Workflow SDK's native core, which lives in `internal/core`.
   - World backends: `testworld` (in-memory, for tests), `local`, `postgres`,
     `aws` (DynamoDB, SQS, Scheduler), `vercel`.
 - `workflowtest/`: World conformance cases. Topic files (`steps.go`,

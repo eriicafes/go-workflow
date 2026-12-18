@@ -99,13 +99,26 @@ func findSources(ctx context.Context, topic string) ([]string, error) {
 
 ### Register runners
 
-`workflow.Use` pairs a runner with its workflow, and `worlds.Runners` collects
-them into a set the runtime executes.
+`workflow.Use` pairs a runner with its workflow, `workflow.UseStep` registers
+each step it calls, and `worlds.Runners` collects them into a set the runtime
+executes. Keep the set beside the runners, in `workflows/flows`, so it can
+name their unexported steps.
 
 ```go
-runners := worlds.Runners(
-	workflow.Use(flows.GenerateReport),
+// workflows/flows/runners.go
+package flows
+
+import (
+	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/worlds"
 )
+
+func Runners() worlds.RunnerSet {
+	return worlds.Runners(
+		workflow.Use(GenerateReport),
+		workflow.UseStep(findSources),
+	)
+}
 ```
 
 </Step>
@@ -123,7 +136,6 @@ import (
 	"log"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 
 	"example.com/app/workflows"
@@ -133,9 +145,7 @@ import (
 func main() {
 	ctx := context.Background()
 
-	runners := worlds.Runners(workflow.Use(flows.GenerateReport))
-
-	world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
+	world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, flows.Runners())
 	if err != nil {
 		log.Fatal(err)
 	}
