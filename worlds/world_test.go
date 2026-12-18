@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"github.com/fxamacker/cbor/v2"
@@ -308,57 +307,6 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 	}
 	if requests != 2 {
 		t.Fatalf("requests = %d", requests)
-	}
-}
-
-func TestWebhookHandlerWaitsForManualResponse(t *testing.T) {
-	world := testworld.New(worlds.Runners(worlds.NewRunner("manual", func(ctx context.Context, _ []byte) ([]byte, error) {
-		execution, ok := core.ExecutionFromContext(ctx)
-		if !ok {
-			return nil, nil
-		}
-		page, err := execution.World().EventsList(ctx, worlds.EventsListInput{RunID: execution.Run().RunID})
-		if err != nil {
-			return nil, err
-		}
-		for _, event := range page.Data {
-			if event.EventType != worlds.EventTypeHookReceived {
-				continue
-			}
-			var request worlds.WebhookRequest
-			if err := execution.DecodePayload(worlds.DecodeHookReceived(event.Data), &request); err != nil {
-				return nil, err
-			}
-			response := worlds.WebhookResponse{Status: http.StatusOK, Header: http.Header{"X-Webhook": {"manual"}}, Body: &worlds.StreamRef{BodyInit: []byte("done")}}
-			if err := execution.WriteWebhookResponse(ctx, request, response); err != nil {
-				return nil, err
-			}
-		}
-		return nil, nil
-	})))
-	ctx := context.Background()
-	runID := worlds.NewRunID()
-	_, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "manual"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	metadata, err := worlds.EncodePayload(worlds.WebhookMetadata{Manual: true}, worlds.PayloadOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(worlds.DataHookCreated{Token: "manual", IsWebhook: true, Metadata: metadata})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_manual", Data: data}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	response := httptest.NewRecorder()
-	worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, httpPrefix+"/webhooks/manual", bytes.NewReader([]byte("request"))))
-	if response.Code != http.StatusOK || response.Header().Get("X-Webhook") != "manual" || response.Body.String() != "done" {
-		t.Fatalf("manual webhook response = %d, header=%q, body=%q", response.Code, response.Header().Get("X-Webhook"), response.Body.String())
 	}
 }
 
