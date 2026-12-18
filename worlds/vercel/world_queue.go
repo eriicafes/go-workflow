@@ -124,6 +124,8 @@ type queueRunInput struct {
 	// AllowReservedAttributes is EventsCreateRunInput.AllowReservedAttributes.
 	AllowReservedAttributes bool `json:"allowReservedAttributes,omitempty"`
 	SpecVersion             int  `json:"specVersion"`
+	// Environment is worlds.QueueInput.RunEnvironment.
+	Environment string `json:"environment,omitempty"`
 }
 
 // queueWaitContinuation is worlds.WaitContinuation in a queueMessage.
@@ -153,7 +155,7 @@ func newQueueMessage(id string, input worlds.QueueInput) queueMessage {
 		RunSpecVersion:               input.RunSpecVersion,
 		CompleteWaits:                input.CompleteWaits,
 		Recovery:                     input.Recovery,
-		RunInput:                     toQueueRunInput(input.RunInput),
+		RunInput:                     toQueueRunInput(input.RunInput, input.RunEnvironment),
 		RetentionMs:                  input.Retention.Milliseconds(),
 		TraceCarrier:                 input.TraceCarrier,
 		SDKMessage:                   input.SDKMessage,
@@ -188,6 +190,9 @@ func (message queueMessage) input() worlds.QueueInput {
 		Retention:                    time.Duration(message.RetentionMs) * time.Millisecond,
 		TraceCarrier:                 message.TraceCarrier,
 		SDKMessage:                   message.SDKMessage,
+	}
+	if message.RunInput != nil {
+		input.RunEnvironment = message.RunInput.Environment
 	}
 	if wait := message.WaitContinuation; wait != nil {
 		input.WaitContinuation = &worlds.WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: wait.Attempt, ResumeAt: wait.ResumeAt, HopAt: wait.HopAt}
@@ -569,11 +574,11 @@ func (c *consumer) rotate(ctx context.Context, delivery vqsDelivery, message que
 	return true, nil
 }
 
-func toQueueRunInput(input *worlds.EventsCreateRunInput) *queueRunInput {
+func toQueueRunInput(input *worlds.EventsCreateRunInput, environment string) *queueRunInput {
 	if input == nil {
 		return nil
 	}
-	return &queueRunInput{WorkflowName: input.WorkflowName, DeploymentID: input.DeploymentID, Input: input.Input, Attributes: input.Attributes, ExecutionContext: input.ExecutionContext, EncryptionPublicKey: input.EncryptionPublicKey, StartHook: input.StartHook, AllowReservedAttributes: input.AllowReservedAttributes, SpecVersion: worlds.SpecVersion}
+	return &queueRunInput{WorkflowName: input.WorkflowName, DeploymentID: input.DeploymentID, Input: input.Input, Attributes: input.Attributes, ExecutionContext: input.ExecutionContext, EncryptionPublicKey: input.EncryptionPublicKey, StartHook: input.StartHook, AllowReservedAttributes: input.AllowReservedAttributes, SpecVersion: worlds.SpecVersion, Environment: environment}
 }
 
 func (run *queueRunInput) input(runID worlds.RunID) *worlds.EventsCreateRunInput {

@@ -112,6 +112,12 @@ type (
 		// first delivery replays without reading the log, and its
 		// run_started creates the run when run_created never landed.
 		RunInput *EventsCreateRunInput
+		// RunEnvironment is the environment the run's creator wrote its
+		// run_created in, beside RunInput, when its World has environments
+		// (see Environments). A delivery in another environment is
+		// acknowledged without running, since its run_started would create
+		// a second copy of the run there.
+		RunEnvironment string
 		// CompleteWaits holds the waits a flow that wakes the run completes
 		// first, whether or not they are due. See WakeRun.
 		CompleteWaits []string

@@ -67,6 +67,9 @@ func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input w
 	if done.NotifyParent != nil {
 		r.notifyParent(ctx, *done.NotifyParent)
 	}
+	if done.Refusal != nil {
+		slog.ErrorContext(ctx, *done.Refusal, "runId", input.RunID)
+	}
 	switch outcome := done.Outcome; {
 	case outcome.Ack != nil:
 		return nil
@@ -103,6 +106,7 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, input w
 		Now:             r.now(),
 		Entropy:         make(protocol.Payload, 32),
 		DeploymentID:    r.world.DeploymentID(),
+		Environment:     worlds.EnvironmentOf(r.world),
 		Capabilities:    capabilities(r.world),
 		Registry:        registry(runners),
 		Limits:          limits(ctx),

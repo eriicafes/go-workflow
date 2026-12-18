@@ -7,6 +7,7 @@
 package vercelworld
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -127,6 +128,9 @@ type World struct {
 	config Config
 	http   *http.Client
 	api    *backend
+	// environment is the environment the backend attributes the World's
+	// writes to, or "" when it is not known. See Environment.
+	environment string
 	// latestURL is the deployment route LatestDeploymentID asks for the
 	// latest deployment, or "" when it reports none. latest guards latestID,
 	// the deployment it last read, and latestAt, when it read it.
@@ -223,6 +227,9 @@ func New(config Config) (*World, error) {
 	}
 	if world.api.proxy {
 		world.api.forwardTo = os.Getenv("VERCEL_WORKFLOW_SERVER_URL")
+		world.environment = config.Environment
+	} else {
+		world.environment = cmp.Or(os.Getenv("VERCEL_TARGET_ENV"), os.Getenv("VERCEL_ENV"))
 	}
 	if config.DeploymentID != "" && os.Getenv("VERCEL_ENV") == "production" {
 		world.latestURL = baseURL + deploymentRouteSuffix
@@ -230,8 +237,16 @@ func New(config Config) (*World, error) {
 	return world, nil
 }
 
-func (w *World) BaseURL() string             { return w.config.BaseURL }
-func (w *World) DeploymentID() string        { return w.config.DeploymentID }
+func (w *World) BaseURL() string      { return w.config.BaseURL }
+func (w *World) DeploymentID() string { return w.config.DeploymentID }
+
+// Environment returns the environment the backend attributes the World's
+// writes to, as the Workflow SDK's Vercel World resolves it: with a Token,
+// Config.Environment, which the API proxy is told; inside a deployment,
+// VERCEL_TARGET_ENV, which matches the OIDC token's environment even for a
+// custom environment, else VERCEL_ENV; else "", which skips the checks that
+// compare it.
+func (w *World) Environment() string         { return w.environment }
 func (w *World) Analytics() worlds.Analytics { return analytics{world: w} }
 func (w *World) Capabilities() worlds.Capabilities {
 	return worlds.Capabilities{Analytics: true, SetAttributes: true, DeploymentAffinity: w.config.DeploymentID != "", DeleteData: true, StartHook: true, RegionalRunIDs: true, MaxQueueDelay: maxQueueDelay()}

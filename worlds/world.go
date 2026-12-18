@@ -116,6 +116,25 @@ type EncryptionKeys interface {
 	EncryptionKeyForRun(ctx context.Context, runID RunID, deploymentID string) ([]byte, error)
 }
 
+// Environments is an optional World interface of a World whose writes are
+// attributed to one of several environments, such as Vercel's production and
+// preview, so a run exists only in the environment its creator wrote it in.
+// A run's first delivery carries its creator's environment, and the runtime
+// acknowledges without running a delivery the World places in another one.
+type Environments interface {
+	// Environment returns the environment the World's writes are
+	// attributed to, or "" when it does not know.
+	Environment() string
+}
+
+// EnvironmentOf returns world's environment, or "" when it has none.
+func EnvironmentOf(world World) string {
+	if environments, ok := world.(Environments); ok {
+		return environments.Environment()
+	}
+	return ""
+}
+
 // StepExecutions is an optional World interface the runtime tells that a
 // step's function is about to run, so the World can link the step to the
 // platform invocation running it.
@@ -323,11 +342,12 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 }
 
 // StartQueueInput returns the QueueInput of the run input creates' first
-// delivery: pinned to its deployment, keyed by the run so a retried start
-// queues it once, and carrying the run's creation.
-func StartQueueInput(input EventsCreateRunInput) QueueInput {
+// delivery in world: pinned to its deployment, keyed by the run so a retried
+// start queues it once, and carrying the run's creation and the environment
+// world writes it in.
+func StartQueueInput(world World, input EventsCreateRunInput) QueueInput {
 	run := input
-	return QueueInput{RunID: input.RunID, WorkflowName: input.WorkflowName, IdempotencyKey: string(input.RunID), DeploymentID: input.DeploymentID, RunSpecVersion: SpecVersion, RunInput: &run}
+	return QueueInput{RunID: input.RunID, WorkflowName: input.WorkflowName, IdempotencyKey: string(input.RunID), DeploymentID: input.DeploymentID, RunSpecVersion: SpecVersion, RunInput: &run, RunEnvironment: EnvironmentOf(world)}
 }
 
 // StartRun creates the run input describes and queues its first delivery at
@@ -353,7 +373,7 @@ func StartRun(ctx context.Context, world World, input EventsCreateRunInput) erro
 		_, err := world.EventsCreateRun(ctx, input)
 		created <- err
 	}()
-	_, queueErr := QueueMessage(ctx, world, StartQueueInput(input))
+	_, queueErr := QueueMessage(ctx, world, StartQueueInput(world, input))
 	createErr := <-created
 	if queueErr != nil {
 		return queueErr
