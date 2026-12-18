@@ -15,7 +15,6 @@ type smokeInput struct {
 	N int
 }
 
-
 func smokeDouble(_ context.Context, n int) (int, error) { return n * 2, nil }
 
 func TestPortSmoke(t *testing.T) {
