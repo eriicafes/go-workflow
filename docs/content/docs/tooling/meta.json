@@ -3,5 +3,5 @@
   "description": "Development tools and adapters",
   "icon": "Wrench",
   "root": true,
-  "pages": ["dev", "analyzer", "web-ui", "world-http"]
+  "pages": ["dev", "analyzer", "codegen", "web-ui", "world-http"]
 }

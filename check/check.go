@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/eriicafes/go-workflow/internal/directive"
 	"golang.org/x/tools/go/analysis"
 )
 
@@ -21,8 +22,9 @@ const workflowPackage = "github.com/eriicafes/go-workflow"
 // In runners, it reports operations that break replay, such as goroutines,
 // select, ranging over maps, time.Now, and I/O or randomness outside steps,
 // allowing calls that read from workflow.RandReader. It
-// also reports stream access outside steps, and steps that are not named
-// functions or that capture variables instead of taking them as input.
+// also reports stream access outside steps, steps that are not named
+// functions or that capture variables instead of taking them as input, and
+// malformed //workflow: directives or functions they cannot register.
 var Analyzer = &analysis.Analyzer{Name: "workflowcheck", Doc: "reports invalid or non-deterministic workflows", Run: run}
 
 func run(pass *analysis.Pass) (any, error) {
@@ -38,6 +40,7 @@ func run(pass *analysis.Pass) (any, error) {
 			}
 		}
 	}
+	checkDirectives(pass)
 	for function, declaration := range declarations {
 		if isWorkflowFunction(function) {
 			checkBody(pass, declaration.Body)
@@ -65,6 +68,26 @@ func run(pass *analysis.Pass) (any, error) {
 		})
 	}
 	return nil, nil
+}
+
+// checkDirectives reports malformed //workflow: directives and marked
+// functions that workflowgen cannot register.
+func checkDirectives(pass *analysis.Pass) {
+	for _, file := range pass.Files {
+		directives, errs := directive.File(file)
+		for _, err := range errs {
+			pass.Reportf(err.Pos, "%s", err.Message)
+		}
+		for _, marked := range directives {
+			function, ok := pass.TypesInfo.Defs[marked.Func.Name].(*types.Func)
+			if !ok {
+				continue
+			}
+			if message := directive.Check(marked.Kind, function); message != "" {
+				pass.Reportf(marked.Pos, "%s", message)
+			}
+		}
+	}
 }
 
 func namedFunction(pass *analysis.Pass, expression ast.Expr) *types.Func {
