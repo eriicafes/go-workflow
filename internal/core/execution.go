@@ -43,7 +43,7 @@ func ExecutionFromContext(ctx context.Context) (*Execution, bool) {
 // Execution is one replay of a workflow, or one attempt of a step, within a
 // delivery. In a replay it sends the workflow's durable operations to the
 // native core as commands, and hands the runner the activation's jobs one at
-// a time as it waits (Wait), so concurrent awaits settle in log order.
+// a time as it waits, so concurrent awaits settle in log order.
 type Execution struct {
 	ctx     context.Context
 	world   worlds.World
@@ -52,7 +52,7 @@ type Execution struct {
 	// step is the running step whose code this execution serves, if any:
 	// its commands go to the core as that step's.
 	step protocol.StepID
-	// jobs are the activation's jobs; horizon counts those applied.
+	// jobs are the activation's jobs. horizon counts those applied.
 	jobs    []protocol.Job
 	horizon int
 	// clock is the replay clock: the at of the last job applied.
@@ -67,8 +67,8 @@ type Execution struct {
 	received  map[string][][]byte
 	conflicts map[string]worlds.RunID
 	claims    map[string]protocol.HookForceClaim
+	childRuns *childRunCompletion
 	// cancelled reports that a Cancel job was applied, with its reason.
-	childRuns    *childRunCompletion
 	cancelled    bool
 	cancelReason string
 	// continuations react as jobs are applied.
@@ -149,8 +149,8 @@ func (e *Execution) Random(n int) []float64 {
 	return reply.Random.Values
 }
 
-// ULID draws the next ULID from the run's seed, the stream its correlation
-// IDs come from, as the SDK's generateUlid does.
+// ULID draws the next ULID from the run's seed, as the SDK's generateUlid
+// does.
 func (e *Execution) ULID() string {
 	reply := e.command(protocol.Command{ULID: &protocol.CommandULID{}})
 	if reply.ULID == nil {

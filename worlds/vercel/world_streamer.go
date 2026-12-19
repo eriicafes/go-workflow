@@ -297,8 +297,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 		return worlds.StreamChunksResult{}, err
 	}
 	if input.Cursor != "" {
-		// A cursor that is not a chunk index reads from the beginning, as
-		// the local and Postgres Worlds read one.
+		// A cursor that is not a chunk index reads from the beginning.
 		if start, err = strconv.Atoi(input.Cursor); err != nil || start < 0 {
 			start = 0
 		}

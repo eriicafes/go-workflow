@@ -22,9 +22,8 @@ type Queue interface {
 	//
 	// A delivery whose Runtime.Execute returns a *Redelivery is delivered
 	// again, with the same MessageID and the next DeliveryCount. A World
-	// delivers one serialized flow of a run at a time (see
-	// QueueInput.SerializedFlow): the fence keeps overlapping flows safe, and
-	// this makes them rare.
+	// delivers one serialized flow of a run at a time: the fence keeps
+	// overlapping flows safe, and this makes them rare.
 	Queue(context.Context, QueueInput) (QueueResult, error)
 	// QueueBatch stores the supplied deliveries, each as Queue would store
 	// it, and returns one result per item, in the order of the items. An
@@ -49,8 +48,7 @@ type (
 		QueueName string
 		// WorkflowName is the workflow of the run the delivery belongs to,
 		// so a World can route the run's deliveries to a queue of its
-		// choosing. The Runtime and Client set it on every delivery they
-		// queue for a run. Worlds that don't route ignore it.
+		// choosing.
 		WorkflowName string
 		// StepID selects the step a step delivery executes. Nil makes the
 		// delivery a flow.
@@ -63,7 +61,8 @@ type (
 		IdempotencyKey string
 		// DeploymentID addresses the delivery to a deployment, normally the
 		// one the run is pinned to. Worlds with deployment affinity deliver it
-		// there; other Worlds ignore it. Empty uses the World's own deployment.
+		// there, and other Worlds ignore it. Empty uses the World's own
+		// deployment.
 		DeploymentID string
 		// DeploymentMismatchRetryCount counts how many times the Runtime has
 		// re-routed this delivery to the run's deployment after it arrived at
@@ -80,7 +79,7 @@ type (
 		MessageID string
 		// Attempt is the 1-based number of this delivery of the message,
 		// which the World sets before Runtime.Execute and Queue ignores. A
-		// handoff (a Redeliver of zero) does not count. Zero means the World
+		// handoff, a Redeliver of zero, does not count. Zero means the World
 		// does not count deliveries. Past MaxDeliveries, Runtime.Execute
 		// fails the delivery's run or step instead of executing it.
 		Attempt int
@@ -101,9 +100,8 @@ type (
 		StepResent bool
 		// StepCreatedAt is when the step a step delivery executes was
 		// created, on the message of the step's first attempt, which passes
-		// it on with that attempt's step_started (see
-		// EventsCreateOptions.StepCreatedAt). Zero on a retry's message and
-		// when the time is not known.
+		// it on with that attempt's step_started. Zero on a retry's message
+		// and when the time is not known.
 		StepCreatedAt time.Time
 		// RunSpecVersion is the spec version of the run the delivery
 		// belongs to, SpecVersion.
@@ -113,20 +111,19 @@ type (
 		// run_started creates the run when run_created never landed.
 		RunInput *EventsCreateRunInput
 		// RunEnvironment is the environment the run's creator wrote its
-		// run_created in, beside RunInput, when its World has environments
-		// (see Environments). A delivery in another environment is
-		// acknowledged without running, since its run_started would create
-		// a second copy of the run there.
+		// run_created in, beside RunInput, when its World has environments.
+		// A delivery in another environment is acknowledged without running,
+		// since its run_started would create a second copy of the run there.
 		RunEnvironment string
 		// CompleteWaits holds the waits a flow that wakes the run completes
-		// first, whether or not they are due. See WakeRun.
+		// first, whether or not they are due.
 		CompleteWaits []string
 		// Recovery marks a flow a World queued after it lost the messages
 		// it held. The flow sends again the message of every step that
 		// runs from one, started or not, and arms the timer of every open
 		// wait.
 		Recovery bool
-		// WaitContinuation marks a timer of a wait. See WaitContinuation.
+		// WaitContinuation marks a timer of a wait.
 		WaitContinuation *WaitContinuation
 		// Retention is how long the message may live, redeliveries
 		// included. A World caps it at what its queue supports, and zero
@@ -145,8 +142,7 @@ type (
 		// through world-http: the SDK's queue name and message, encoded as
 		// the JSON object {queueName, message}, with Uint8Array values as
 		// the SDK's local queue writes them. A World stores it with the
-		// delivery, and a RemoteExecutor sends both back to the SDK app
-		// unchanged. The Go Runtime ignores it.
+		// delivery unchanged. The Go Runtime ignores it.
 		SDKMessage []byte `json:",omitempty"`
 	}
 	// WaitContinuation marks a timer of the wait CorrelationID. A wait
@@ -281,8 +277,7 @@ const (
 // not acknowledge the message. A Redelivery of zero is a handoff: the
 // message is delivered again at once, and the redelivery does not count as
 // an Attempt. Any other Redelivery counts as one, except where a World
-// restarts the count for a delayed retry, as the Postgres World restarts it
-// for a step's.
+// restarts the count for a delayed retry.
 type Redelivery struct {
 	After time.Duration
 }

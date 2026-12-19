@@ -23,9 +23,10 @@ const schemaLockKey int64 = 0x676f5f776f726b66
 // They differ where Go needs it:
 //   - Payloads are stored once, in the events. The run, step, and hook views
 //     name the slots of the events carrying them, and reads join
-//     workflow_events. A run's input is always slot 1 (run_created).
-//   - An event's data is payload_cbor, Go's own CBOR (worlds.EncodeEventData),
-//     with payloads as raw bytes. There are no jsonb twins.
+//     workflow_events. A run's input is always slot 1, its run_created.
+//   - An event's data is payload_cbor, Go's own CBOR from
+//     worlds.EncodeEventData, with payloads as raw bytes. There are no jsonb
+//     twins.
 //   - Steps are keyed by run and step, since a step ID is unique only within
 //     its run. That key leads with the run, so there is no separate index on
 //     a step's run.
@@ -41,9 +42,9 @@ const schemaLockKey int64 = 0x676f5f776f726b66
 // A queue row keeps its message across redeliveries: payload holds the whole
 // delivery with the delivery count its current job began at, deliveries
 // counts every delivery and fences its lease, and handoffs counts the
-// deliveries that are not attempts. An idempotency key
-// deduplicates while its message lives, and running marks the one serialized
-// flow of a run that executes. A message does not expire.
+// deliveries that are not attempts. An idempotency key deduplicates while its
+// message lives, and running marks the one serialized flow of a run that
+// executes. A message does not expire.
 var migrations = []string{`
 CREATE TYPE workflow.status AS ENUM ('pending', 'running', 'completed', 'failed', 'cancelled');
 CREATE TYPE workflow.step_status AS ENUM ('pending', 'running', 'completed', 'failed', 'cancelled');

@@ -1,9 +1,8 @@
 // Package vercelworld implements a World on Vercel's managed workflow
 // storage and Vercel Queues, for deployments on Vercel Functions. Runs, steps,
 // hooks, and streams are stored by Vercel's workflow backend, scoped to the
-// deployment's project and environment.
-// Deliveries go through Vercel Queues, in hops of up to 23 hours for work due
-// later.
+// deployment's project and environment. Deliveries go through Vercel Queues,
+// in hops of up to 23 hours for work due later.
 package vercelworld
 
 import (
@@ -59,7 +58,8 @@ type Config struct {
 	// Token is a Vercel access token for reaching the workflow backend and
 	// Vercel Queues from outside a deployment, such as a script or a CLI. With
 	// it, requests go through Vercel's API proxy for ProjectID, TeamID, and
-	// Environment (default production), and the OIDC token is not used.
+	// Environment, which defaults to production, and the OIDC token is not
+	// used.
 	// Inside a deployment leave it empty.
 	Token       string
 	ProjectID   string
@@ -129,7 +129,7 @@ type World struct {
 	http   *http.Client
 	api    *backend
 	// environment is the environment the backend attributes the World's
-	// writes to, or "" when it is not known. See Environment.
+	// writes to, or "" when it is not known.
 	environment string
 	// latestURL is the deployment route LatestDeploymentID asks for the
 	// latest deployment, or "" when it reports none. latest guards latestID,
@@ -141,8 +141,8 @@ type World struct {
 	// cursors remembers where stream reads stopped, so the next read of a
 	// stream continues from the backend's cursor instead of its start.
 	cursors streamCursors
-	// socketDeclinedUntil is when stream writers next try the backend's
-	// stream socket after it declined one.
+	// socketMutex guards socketDeclinedUntil, when stream writers next try
+	// the backend's stream socket after it declined one.
 	socketMutex         sync.Mutex
 	socketDeclinedUntil time.Time
 	// streamsOverHTTP keeps stream writes on HTTP, set by
@@ -241,11 +241,11 @@ func (w *World) BaseURL() string      { return w.config.BaseURL }
 func (w *World) DeploymentID() string { return w.config.DeploymentID }
 
 // Environment returns the environment the backend attributes the World's
-// writes to, as the Workflow SDK's Vercel World resolves it: with a Token,
-// Config.Environment, which the API proxy is told; inside a deployment,
-// VERCEL_TARGET_ENV, which matches the OIDC token's environment even for a
-// custom environment, else VERCEL_ENV; else "", which skips the checks that
-// compare it.
+// writes to, resolved as the Workflow SDK's Vercel World does. With a Token it
+// is Config.Environment, which the API proxy is told. Inside a deployment it
+// is VERCEL_TARGET_ENV, which matches the OIDC token's environment even for a
+// custom environment, else VERCEL_ENV. Otherwise it is "", which skips the
+// checks that compare it.
 func (w *World) Environment() string         { return w.environment }
 func (w *World) Analytics() worlds.Analytics { return analytics{world: w} }
 func (w *World) Capabilities() worlds.Capabilities {
@@ -294,10 +294,9 @@ func RPC(world *World) http.Handler { return worlds.RPCHandler(world) }
 func Webhook(world *World) http.Handler { return worlds.WebhookHandler(world) }
 
 // Queue returns the Vercel Queues push consumer, which executes deliveries
-// with executor: a worlds.RunnerSet runs them with Go workflows, and a
-// worlds.RemoteExecutor sends them to a Workflow SDK app. It acknowledges a delivery that succeeds, leaves
-// the message for its next delivery when the runtime asks for a redelivery,
-// and answers 500 to one that fails, so Vercel redelivers it.
+// with executor. It acknowledges a delivery that succeeds, leaves the message
+// for its next delivery when the runtime asks for a redelivery, and answers
+// 500 to one that fails, so Vercel redelivers it.
 //
 // Deploy it only as a function with a queue/v2beta trigger for Config.Topic.
 // Vercel does not expose such functions publicly, so the handler does not

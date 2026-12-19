@@ -20,12 +20,11 @@ type (
 		Metadata     []byte
 		MinRetention time.Duration
 		Force        bool
-		// System marks a hook the SDK makes for itself, such as an abort
-		// signal's, recorded as isSystem.
+		// System marks a hook the SDK makes for itself, recorded as isSystem.
 		System bool
 	}
 
-	// DurableHookResult is a declared hook: its ID and token, or the Err
+	// DurableHookResult is the hook DurableHook declared, or the error
 	// declaring it failed with.
 	DurableHookResult struct {
 		HookID worlds.HookID
@@ -99,9 +98,9 @@ func HookPayloadID(hookID worlds.HookID, n int) string { return hookPayloadID(st
 // HookClaimedID is the settlement ID of a hook's loss of its token.
 func HookClaimedID(hookID worlds.HookID) string { return hookClaimedID(string(hookID)) }
 
-// startHookOptionsPrefix starts the message the native core rejects a hook
-// with when it opens the run's start hook with options only the start sets,
-// the Workflow SDK's startHookOptionsError.
+// startHookOptionsPrefix starts the Workflow SDK's startHookOptionsError
+// message, which the native core rejects a hook with when it sets options on
+// the run's start hook.
 const startHookOptionsPrefix = "`createHook()` was called with this run's start token"
 
 // rejectedHook returns the error of a hook the native core rejected with
@@ -113,8 +112,7 @@ func rejectedHook(message string) error {
 	return errors.New(message)
 }
 
-// startHookOptionsError is the SDK's message for start hook options, which
-// matches worlds.ErrStartHookOptions.
+// startHookOptionsError matches worlds.ErrStartHookOptions.
 type startHookOptionsError string
 
 func (e startHookOptionsError) Error() string { return string(e) }

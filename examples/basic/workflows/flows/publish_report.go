@@ -22,7 +22,7 @@ const (
 
 // PublishReport drafts a report while streaming it to reviewers, then waits on
 // its review hook. Each change request revises and streams the draft again and
-// starts a new review round; an approval publishes it.
+// starts a new review round. An approval publishes it.
 func PublishReport(ctx context.Context, input workflows.PublishReport) (workflows.PublishReportResult, error) {
 	// Close the draft stream if the run fails, so readers reach its end.
 	defer workflow.Rollback(ctx, abandonDraft, "publishing abandoned")

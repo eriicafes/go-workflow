@@ -25,9 +25,8 @@ func finishes(t worlds.EventType) bool {
 }
 
 // scheduleExpiry deletes a finished run's data when its ExpiredAt has
-// passed, as for a run with $retention "0", and otherwise queues the deletion
-// for its ExpiredAt, which the commit finishing the run set from its
-// workflow's retention. A deletion that fails is queued to run again.
+// passed, and otherwise queues the deletion for its ExpiredAt. A deletion that
+// fails is queued to run again.
 func (w *World) scheduleExpiry(ctx context.Context, run worlds.Run) error {
 	if run.ExpiredAt == nil {
 		return nil
@@ -41,9 +40,8 @@ func (w *World) scheduleExpiry(ctx context.Context, run worlds.Run) error {
 }
 
 // queueExpiry stores the expiry delivery of runID, due at due, and publishes
-// it like any delivery: through SQS within 15 minutes and through Scheduler
-// beyond. Its ID is fixed per run, so queueing it again replaces the record,
-// and a schedule that already exists counts as published.
+// it. Its ID is fixed per run, so queueing it again replaces the record, and a
+// schedule that already exists counts as published.
 func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowName string, due time.Time) error {
 	id := "expire-" + string(runID)
 	input := worlds.QueueInput{RunID: runID, WorkflowName: workflowName}

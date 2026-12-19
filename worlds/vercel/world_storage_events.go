@@ -36,7 +36,7 @@ func (w *World) runCreationMeta(input worlds.EventsCreateRunInput, eventType wor
 	meta := map[string]any{
 		"eventType":   string(eventType),
 		"specVersion": specVersion,
-		// inBand is required on every write. A creation is out-of-band;
+		// inBand is required on every write. A creation is out-of-band, and
 		// EventsCreate overwrites it for a first delivery's run_started.
 		"inBand":       false,
 		"workflowName": input.WorkflowName,
@@ -484,8 +484,8 @@ func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.Even
 }
 
 // eventsPage reads one list answer, and its counters and the run's event
-// limit into list when it is not nil. A correlation listing keeps only the run's events, since
-// correlation IDs are unique only within a run.
+// limit into list when it is not nil. A correlation listing keeps only the
+// run's events, since correlation IDs are unique only within a run.
 func (w *World) eventsPage(ctx context.Context, runID worlds.RunID, path string, query url.Values, resolve worlds.EventsResolveData, correlationID string, list *worlds.EventsPage) (worlds.Page[worlds.Event], error) {
 	page, err := w.readEventLog(ctx, path, query, correlationID == "")
 	if statusOf(err) == http.StatusNotFound {
@@ -631,7 +631,7 @@ func listQuery(pagination worlds.Pagination) url.Values {
 
 // refBehavior is how the backend returns event payloads. Events always
 // carry them, because the payload of step_created and hook_created also holds
-// their metadata; ResolveEventData strips them afterwards.
+// their metadata. ResolveEventData strips them afterwards.
 func refBehavior(worlds.EventsResolveData) string { return "resolve" }
 
 // responseRun returns the run a write's answer holds, or nil when it holds

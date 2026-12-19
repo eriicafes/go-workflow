@@ -33,7 +33,6 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 	if input.RunID == "" {
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	// The run ID and attributes are checked.
 	if err := worlds.CheckRunCreation(input, time.Now()); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -133,11 +132,11 @@ func (w *World) existingRun(ctx context.Context, tx pgx.Tx, input worlds.EventsC
 	return &worlds.EventResult{EventID: created.EventID, EventType: created.EventType, CreatedAt: created.CreatedAt, InBandCount: 1}, nil
 }
 
-// startHookAdmission is what admitStartHook decided: created, for a candidate
-// accepted now, whose start hook is written and whose run the caller creates;
-// repeat, the run_created of a candidate accepted before; or refusal, the
-// error of a rejected one, which the caller returns once the transaction that
-// recorded it has committed.
+// startHookAdmission is what admitStartHook decided. created is set for a
+// candidate accepted now, whose start hook is written and whose run the caller
+// creates. repeat is the run_created of a candidate accepted before. refusal
+// is the error of a rejected one, which the caller returns once the
+// transaction that recorded it has committed.
 type startHookAdmission struct {
 	created bool
 	repeat  *worlds.EventResult
@@ -727,8 +726,8 @@ func (a *appender) forceClaimed(ctx context.Context, hookID string) (*worlds.Hoo
 	return claimed, nil
 }
 
-// replay finds the latest (or, when latest is false, the earliest) event of
-// eventType for correlationID. A missing event yields an empty result.
+// replay finds the latest event of eventType for correlationID, or the
+// earliest when latest is false. A missing event yields an empty result.
 func (a *appender) replay(ctx context.Context, eventType worlds.EventType, correlationID string, latest bool) (*worlds.EventResult, error) {
 	direction := "ASC"
 	if latest {

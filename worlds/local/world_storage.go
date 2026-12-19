@@ -56,8 +56,7 @@ type disposalRecord struct {
 	ForceClaimedBy *worlds.HookForceClaim
 }
 
-// tokenRecord is a token's owner, with the retention its hook asked for. See
-// tokenHeld for when the owner still holds the token.
+// tokenRecord is a token's owner, with the retention its hook asked for.
 type tokenRecord struct {
 	HookID              worlds.HookID
 	RunID               worlds.RunID

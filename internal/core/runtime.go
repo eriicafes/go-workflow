@@ -15,9 +15,8 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// Runtime executes deliveries through the native core. The native core reads
-// the run, decides, and records events; the Runtime makes the World calls it
-// asks for, runs registered steps, and replays registered workflows.
+// Runtime executes deliveries through the native core. It implements
+// worlds.Runtime.
 type Runtime struct {
 	world     worlds.World
 	instances chan *native.Instance
@@ -35,7 +34,7 @@ func WithConcurrency(n int) RuntimeOption {
 }
 
 // NewRuntime returns a Runtime that executes deliveries for runs recorded in
-// world. It implements worlds.Runtime.
+// world.
 func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
 	runtime := &Runtime{world: world, instances: make(chan *native.Instance, 16), Now: time.Now}
 	for _, option := range options {
@@ -217,8 +216,8 @@ func (r *Runtime) activate(ctx context.Context, runners worlds.RunnerSet, s *ses
 }
 
 // runWorkflow runs the workflow's runner on input. A runtime exit stands even
-// when the workflow recovered its panic; a workflow error runs the
-// compensations the workflow registered first.
+// when the workflow recovered its panic, and a workflow error runs the
+// compensations the workflow registered.
 func (e *Execution) runWorkflow(runner worlds.Runner, input []byte) (output []byte, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -339,7 +338,7 @@ func (c valuesFrom) Value(key any) any { return c.values.Value(key) }
 // aborted reports whether err, a step's error, is the abort itself: an
 // error matching context.Canceled, as the Workflow SDK promotes an
 // AbortError. Any other error, such as a cancellation's cause or
-// context.DeadlineExceeded (the SDK's TimeoutError), is retried as usual.
+// context.DeadlineExceeded, is retried as usual.
 func aborted(err error) bool {
 	return errors.Is(err, context.Canceled) && !errors.As(err, new(worlds.FatalError))
 }
@@ -442,7 +441,7 @@ func (s *session) send(ctx context.Context, message []byte) ([]byte, error) {
 	return s.native.Send(ctx, message)
 }
 
-// free frees the session; a step still running after it gets errors.
+// free frees the session. A step still running after it gets errors.
 func (s *session) free(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -487,9 +486,8 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 }
 
 // capabilities returns what the native core may rely on of world. Every
-// go-workflow World fences in-band writes, keeps retained tokens and takes
-// forced claims; none serves events.createBatch, so the core writes one event
-// at a time.
+// go-workflow World creates events in batches, fences in-band writes, keeps
+// retained tokens and takes forced claims.
 func capabilities(world worlds.World) *protocol.Capabilities {
 	capabilities := world.Capabilities()
 	declared := &protocol.Capabilities{

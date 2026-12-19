@@ -24,9 +24,7 @@ type ToolSet map[string]Tool
 //
 // Execute and NeedsApproval run in workflow context, so they replay with the
 // run and must be deterministic. Do side effects in Execute through steps, so
-// a call's result is recorded and survives restarts. ExecuteStep runs a registered step
-// function as a step, and ExecuteFunc calls a function that may combine several operations or wait durably, such
-// as with workflow.Sleep or a hook.
+// a call's result is recorded and survives restarts.
 type Tool struct {
 	Description string
 	// InputSchema is the JSON schema of the tool's input. Inputs that fail it
@@ -173,12 +171,9 @@ type stepExecutor[In, Out any] struct {
 }
 
 // ExecuteStep returns an Executor that decodes a call's input into In and
-// starts fn with it as a background step, so calls run concurrently, each
-// call executes at least once, and its result is recorded. Like any step, it
-// runs inline in the flow up to workflow.SetMaxInlineSteps, and otherwise as
-// a step delivery from the World's queue. The tool's input schema is derived
-// from In's JSON fields when the agent first sends the tool to the model.
-// fn is registered, with its retries, with workflow.UseStep.
+// starts fn with it as a background step, so calls run concurrently and
+// their results are recorded. The tool's input schema is derived from In.
+// fn must be registered with workflow.UseStep.
 func ExecuteStep[In, Out any](fn func(context.Context, In) (Out, error)) Executor {
 	return newStepExecutor(fn)
 }
@@ -203,9 +198,8 @@ func (e stepExecutor[In, Out]) Execute(ctx context.Context, raw json.RawMessage,
 func (e stepExecutor[In, Out]) InputSchema() map[string]any { return e.schema() }
 
 // NeedsApprovalFunc reports whether a tool call needs approval. It runs in
-// workflow context. It can call
-// workflow.Step to record side effects and external
-// reads, so replays don't repeat them.
+// workflow context, so it records side effects and external reads with
+// workflow.Step.
 type NeedsApprovalFunc func(ctx context.Context, input json.RawMessage, options ToolCallOptions) (bool, error)
 
 // NeedsApprovalAlways is a NeedsApprovalFunc that asks for approval for every call.

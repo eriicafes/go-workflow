@@ -29,8 +29,7 @@ func UserStreamName(runID RunID, name string) string {
 type Streamer interface {
 	// StreamsWrite appends Chunk. A closed stream, and a stream of a
 	// run whose data was deleted, takes no more data: the write is dropped,
-	// as the local and Postgres Worlds drop it, or refused with
-	// ErrStreamClosed, as Vercel's backend refuses it.
+	// or refused with ErrStreamClosed.
 	StreamsWrite(context.Context, StreamsWriteInput) error
 	// StreamsWriteMulti appends Chunks in order, as StreamsWrite does.
 	StreamsWriteMulti(context.Context, StreamsWriteMultiInput) error
@@ -38,9 +37,8 @@ type Streamer interface {
 	// stream succeeds.
 	StreamsClose(context.Context, StreamsCloseInput) error
 	// StreamsGetChunks returns chunks after Cursor, or from StartIndex when
-	// Cursor is empty (see StreamsStartIndex). When no chunk is available
-	// and the stream is not done, it blocks for up to Wait or until ctx is
-	// done.
+	// Cursor is empty. When no chunk is available and the stream is not
+	// done, it blocks for up to Wait or until ctx is done.
 	StreamsGetChunks(context.Context, StreamsGetChunksInput) (StreamChunksResult, error)
 	// StreamsGetInfo returns the index of a stream's last chunk and whether the
 	// stream is done.
@@ -51,8 +49,7 @@ type Streamer interface {
 
 // StreamWriterOpener is implemented by a World with a faster transport for a
 // writer that writes a stream many times, such as a WebSocket held for the
-// writer's lifetime. OpenStreamWriter uses it when the World implements it.
-// It gives the writer no exclusive hold on the stream.
+// writer's lifetime. It gives the writer no exclusive hold on the stream.
 type StreamWriterOpener interface {
 	// StreamsOpenWriter returns a writer for the stream Name of run RunID.
 	StreamsOpenWriter(context.Context, StreamsOpenWriterInput) (StreamWriter, error)

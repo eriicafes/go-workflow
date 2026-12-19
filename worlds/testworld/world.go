@@ -62,9 +62,8 @@ func (w *World) Capabilities() worlds.Capabilities {
 }
 
 // New returns a World that executes deliveries with executor in-process, each
-// in its own goroutine once it is due: a worlds.RunnerSet runs them with Go
-// workflows, and a worlds.RemoteExecutor sends them to a Workflow SDK app. A
-// nil executor fails each run as unregistered.
+// in its own goroutine once it is due. A nil executor fails each run as
+// unregistered.
 func New(executor worlds.Executor) *World {
 	return newWorld(true, executor)
 }

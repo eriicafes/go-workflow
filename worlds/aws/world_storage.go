@@ -16,8 +16,8 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// runView is the META item of a run partition. Its Run holds no payloads;
-// resultEventID names the run_completed or run_failed event holding them.
+// runView is the META item of a run partition. Its Run holds no payloads,
+// which its events hold.
 type runView struct {
 	worlds.Run
 	eventCount       int
@@ -26,11 +26,8 @@ type runView struct {
 	resultEventID    worlds.EventID
 }
 
-// stepView is a STEP# item. Its Step holds no payloads; createdEventID,
-// resultEventID, and errorEventID name the events holding them: the one that
-// created the step, its step_created or an inline step's first step_started,
-// its step_completed, and its latest step_failed or step_retrying, which a
-// step_completed keeps.
+// stepView is a STEP# item. Its Step holds no payloads, which the events
+// named by createdEventID, resultEventID, and errorEventID hold.
 type stepView struct {
 	worlds.Step
 	createdEventID worlds.EventID
@@ -324,9 +321,9 @@ func hookItem(hook worlds.Hook) (map[string]ddb.AttributeValue, error) {
 	return item, nil
 }
 
-// disposalItem replaces a disposed hook's HOOK# item: the hook is gone, and
-// the item keeps only what refuses its later deliveries, and its disposal's
-// event ID marks it. It is in no index.
+// disposalItem replaces a disposed hook's HOOK# item. The item keeps only
+// what refuses the hook's later deliveries and its disposal's event ID, and is
+// in no index.
 func disposalItem(id worlds.HookID, disposal hookDisposal) map[string]ddb.AttributeValue {
 	item := merge(hookKey(string(id)), map[string]ddb.AttributeValue{
 		"runId":           avs(string(disposal.runID)),
@@ -435,8 +432,8 @@ func eventFromItem(item map[string]ddb.AttributeValue) worlds.Event {
 	}
 }
 
-// encodeCursor and decodeCursor carry a DynamoDB key (a LastEvaluatedKey or
-// ExclusiveStartKey) or a sort position as an opaque string.
+// encodeCursor and decodeCursor carry a DynamoDB start key or a sort position
+// as an opaque string.
 func encodeCursor(values map[string]string) string {
 	data, _ := json.Marshal(values)
 	return base64.RawURLEncoding.EncodeToString(data)

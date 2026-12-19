@@ -20,8 +20,8 @@ const (
 	// backoffCap is the most failed deliveries the retry delay grows over.
 	backoffCap = 10
 	// maxJobAttempts is the most deliveries of one job: the core's
-	// MAX_DELIVERIES_EXCEEDED delivery (49) plus 24 retries of its terminal
-	// write. A row's job starts when it is queued and again on every
+	// MAX_DELIVERIES_EXCEEDED delivery, the 49th, plus 24 retries of its
+	// terminal write. A row's job starts when it is queued and again on every
 	// Redelivery, and a row whose job failed this many deliveries is deleted.
 	maxJobAttempts = 49 + 24
 	// specVersionSingleOrchestrator is the first spec version whose runs
@@ -131,9 +131,9 @@ func (d delivery) jobAttempts() int { return d.deliveries - d.jobStart }
 func newMessageID() string { return "msg_" + ulid.Make().String() }
 
 // claim leases up to limit due rows that are not leased by a live worker. A
-// serialized flow is claimed only while no other serialized flow of its run is running, and at
-// most one per run, and the unique index on running flows turns a race
-// between two workers into a retry. The deliveries counter doubles as a
+// serialized flow is claimed only while no other serialized flow of its run is
+// running, at most one per run, and the unique index on running flows turns a
+// race between two workers into a retry. The deliveries counter doubles as a
 // fencing token for later updates.
 func (w *World) claim(ctx context.Context, limit int, queues []string) ([]delivery, error) {
 	for attempt := 1; ; attempt++ {
@@ -282,8 +282,8 @@ func (w *World) work(ctx context.Context, runtime executor, options WorkerOption
 // deliver executes one claimed row, renewing its lease meanwhile. Success
 // deletes the row. A Redelivery keeps it, due after its delay, and starts the
 // row's next job, counting Attempt as redeliveryHandoffs describes. Failure
-// schedules a retry after backoff, until the row's job has
-// failed maxJobAttempts deliveries, which deletes it. A shutdown releases the
+// schedules a retry after backoff, until the row's job has failed
+// maxJobAttempts deliveries, which deletes it. A shutdown releases the
 // lease so another worker takes it now. A lease lost to another worker, as
 // after this worker stalled past it, cancels the execution.
 func (w *World) deliver(ctx context.Context, runtime executor, item delivery) {
@@ -360,9 +360,9 @@ func (w *World) deliver(ctx context.Context, runtime executor, item delivery) {
 
 // redeliveryHandoffs returns how many of a redelivered row's deliveries are
 // added to those not counted in Attempt, which sets its next delivery's
-// Attempt. A handoff (a Redelivery of zero of a spec 9 run's message) keeps
-// Attempt, and a spec 9 run's flow redelivered after a delay is a counted
-// redelivery, which adds one to it. Any other Redelivery, as a step's
+// Attempt. A handoff, a zero Redelivery of a single-orchestrator run's
+// message, keeps Attempt, and such a run's flow redelivered after a delay is a
+// counted redelivery, which adds one to it. Any other Redelivery, as a step's
 // in-place retry, starts Attempt over from where the row's job started it, so
 // a step retried in place many times on one message is not failed by the
 // core's MaxDeliveries.

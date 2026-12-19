@@ -25,9 +25,7 @@ import (
 type WorkflowAgentOptions struct {
 	// ID identifies the agent.
 	ID string
-	// Model is the language model the agent calls. The agent is built in
-	// workflow context, and every replay and step delivery of the run builds
-	// it again, so the model never crosses a step boundary.
+	// Model is the language model the agent calls.
 	Model provider.LanguageModel
 	// Instructions is the system prompt.
 	Instructions string
@@ -57,9 +55,7 @@ type WorkflowAgentOptions struct {
 	// DefaultDownload, as the Workflow SDK downloads them by default.
 	Download ai.DownloadFunction
 	// Telemetry records OpenTelemetry spans through go-ai's telemetry
-	// integrations. A call's spans form one trace: its root span starts and
-	// ends in an inline step at the start of the call, and every step the
-	// call starts gets its trace context through ctx. Nil records nothing.
+	// integrations. Nil records nothing.
 	Telemetry *telemetry.Options
 	// Timeout limits how long the model calls of a Stream or Generate call
 	// run, counted durably from the start of the call. When it passes, the
@@ -82,8 +78,7 @@ type WorkflowAgentOptions struct {
 	// NeedsApproval as ToolCallOptions.Context.
 	ToolsContext map[string]any
 	// ToolApprovalSecret names the environment variable holding the secret
-	// that signs tool approval requests with HMAC, so an approval response
-	// only executes a call the agent asked approval for with the same input.
+	// that signs tool approval requests. Nil leaves them unsigned.
 	// Use at least 32 random bytes, the same in every process that runs the
 	// workflow. Changing it invalidates pending approvals.
 	ToolApprovalSecret *ToolApprovalSecret
@@ -144,9 +139,7 @@ type CallOptions struct {
 	Include *ai.IncludeOptions
 
 	// Writer names the run stream that receives the ModelCallStreamParts of
-	// a Stream. Nil writes the run's default stream. Streams can only be
-	// opened in step context, so the steps that write open it with
-	// workflow.Writer. Generate does not write.
+	// a Stream. Nil writes the run's default stream. Generate does not write.
 	Writer *workflow.WriterOption
 	// SendFinish writes a finish part before closing the Writer's stream.
 	// Nil sends it.
@@ -161,9 +154,8 @@ type CallOptions struct {
 
 // PrepareCallFunc changes the settings of a Stream or Generate call. It runs
 // in workflow context once, before approved calls resume and before the
-// first model call. It can call
-// workflow.Step to record side effects and external
-// reads, so replays don't repeat them.
+// first model call. It records side effects and external reads with
+// workflow.Step.
 type PrepareCallFunc func(ctx context.Context, options PrepareCallOptions) (PrepareCallResult, error)
 
 // PrepareCallOptions holds the settings of a call: the agent's
@@ -202,9 +194,8 @@ type PrepareCallResult struct {
 }
 
 // PrepareStepFunc changes the settings of the next model call. It runs in
-// workflow context before every step. It can call
-// workflow.Step to record side effects and external
-// reads, so replays don't repeat them.
+// workflow context before every step. It records side effects and external
+// reads with workflow.Step.
 type PrepareStepFunc func(ctx context.Context, info PrepareStepInfo) (PrepareStepResult, error)
 
 // PrepareStepInfo describes the step about to run.
@@ -330,13 +321,9 @@ type Response struct {
 }
 
 // WorkflowAgent is an agent whose loop runs as a durable workflow. Each model
-// call is a step, and each tool call
-// runs its tool's Execute in workflow context, which records its steps. A
-// run that stops, crashes, or restarts continues from the last recorded
-// model call or tool step instead of starting over, and the parts it streams
-// stay in the run's stream for clients to reconnect to.
-//
-// Create the agent and call Stream or Generate inside a workflow runner.
+// call is a step, and each tool call runs its tool's Execute in workflow
+// context. Create the agent and call Stream or Generate inside a workflow
+// runner.
 type WorkflowAgent struct {
 	options WorkflowAgentOptions
 }
@@ -355,9 +342,9 @@ func (a *WorkflowAgent) Tools() ToolSet { return a.options.Tools }
 // Stream runs the agent loop, writing the stream parts of every model call
 // and tool result to the run's default stream, or the stream options.Writer
 // names, and closes it when the loop ends. It must be called in workflow
-// context. It returns an error when the run
-// fails, such as when a model call cannot be opened, and reports an error
-// part in a model stream in Result.Error.
+// context. It returns an error when the run fails, such as when a model
+// call cannot be opened, and reports an error part in a model stream in
+// Result.Error.
 //
 // The loop ends when a step makes no tool calls, a stop condition is met, or
 // a call needs approval or runs on the client. In the last two cases the
@@ -1318,8 +1305,8 @@ func (r *run) toolCallOptions(call ToolCall, messages []ModelMessage) ToolCallOp
 // executeTools executes calls, at most r.concurrency at once when it is set,
 // and returns their results in call order. A call with an entry in checks is
 // an approved call from client-supplied messages, which runs only after its
-// approval passes checkApproval. Calls start in order, and a call starts when an earlier one settles
-// in recorded order, so replay starts them the same way.
+// approval passes checkApproval. Calls start in order, each as an earlier
+// one settles in recorded order, so replay starts them the same way.
 func (r *run) executeTools(ctx context.Context, stepNumber int, calls []ToolCall, messages []ModelMessage, checks map[string]ai.CollectedToolApproval) ([]toolResult, error) {
 	results := make([]toolResult, len(calls))
 	startedAt := map[string]time.Time{}
@@ -1568,12 +1555,11 @@ func (r *run) resumeApprovals(ctx context.Context) error {
 	return err
 }
 
-// checkApproval checks an approved call from client-supplied messages, as
-// the Workflow SDK does before it executes one: the tool must still need
-// approval, the signature must be valid when the agent has a
-// ToolApprovalSecret, which a verifyWorkflowToolApprovalSignature step
-// checks, and the input must still match the tool's schema. It returns the
-// result of start when the call passes, and an approvalRejection otherwise.
+// checkApproval checks an approved call from client-supplied messages as
+// the Workflow SDK does: the tool must still need approval, a signed
+// request's signature must be valid, and the input must still match the
+// tool's schema. It returns the result of start when the call passes, and
+// an approvalRejection otherwise.
 func (r *run) checkApproval(ctx context.Context, call ToolCall, approval ai.CollectedToolApproval, start func() *workflow.Result[any]) *workflow.Result[any] {
 	status, err := r.resolveApproval(ctx, call, r.messages)
 	if err != nil {

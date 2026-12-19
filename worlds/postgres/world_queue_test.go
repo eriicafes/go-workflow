@@ -218,8 +218,9 @@ func TestClaimHoldsAFlowWhileAnotherOfItsRunRuns(t *testing.T) {
 	}
 }
 
-// TestWorkersSerializeFlows runs workers in two Worlds and checks two flows
-// of one run never execute at once, while step deliveries run beside them.
+// TestQueueDeliversOneFlowOfARunAtATime runs workers in two Worlds and checks
+// two flows of one run never execute at once, while step deliveries run beside
+// them.
 func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
@@ -320,8 +321,8 @@ func queueRows(t *testing.T, world *World) int {
 // redeliveries and failures: a spec 9 handoff keeps it, a spec 9 flow's
 // delayed redelivery counts, a failure counts, and any other redelivery, as a
 // step's in-place retry, starts it over from where the message's job started
-// it (after a handoff, the attempt it carried). DeliveryCount counts every
-// delivery.
+// it, which after a handoff is the attempt it carried. DeliveryCount counts
+// every delivery.
 func TestRedeliveryCountsAttemptsAsWorldPostgres(t *testing.T) {
 	t.Parallel()
 	failed := errors.New("failed")

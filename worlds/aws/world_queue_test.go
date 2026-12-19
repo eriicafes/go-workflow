@@ -315,7 +315,8 @@ func TestConsumerChangesVisibilityOnTheSourceQueue(t *testing.T) {
 	world := routingWorld(t, queue, newFakeScheduler())
 	record := sqsRecord(t, "missing", worlds.QueueInput{RunID: "wrun"})
 	record.EventSourceARN = backfillARN
-	// a record whose queue item is gone is acknowledged; force a failure with a broken store instead
+	// a record whose queue item is gone is acknowledged, so force a failure
+	// with a broken store instead
 	dynamo := newFakeDynamo()
 	dynamo.getErr = context.DeadlineExceeded
 	world.dynamo = dynamo

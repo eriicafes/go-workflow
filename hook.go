@@ -30,7 +30,7 @@ type HookOption struct {
 }
 
 // HookDefinition is a hook declared with DefineHook but not yet created in a
-// run. Receiving or selecting registers it; GetConflict waits only for ownership.
+// run.
 type HookDefinition[T any] struct {
 	token        string
 	minRetention time.Duration
@@ -162,7 +162,7 @@ func (h *Hook[T]) done(ctx context.Context) (bool, error, error) {
 }
 
 // Next waits for and consumes one payload. A disposed or displaced hook
-// returns an error; payloads received before takeover are delivered first.
+// returns an error, after the payloads received before takeover.
 // A conflicting token returns a *HookConflictError.
 func (h *Hook[T]) Next(ctx context.Context) (T, error) {
 	var zero T
@@ -249,8 +249,8 @@ func (h *Hook[T]) Dispose(ctx context.Context) {
 
 // GetHook looks up the active hook with token using the Client in ctx. It
 // returns false when no active hook has the token. The returned Hook only
-// reports identity and claim metadata, and it cannot be awaited. It is for
-// steps and external callers; workflow context returns ErrNotInStep.
+// reports identity and claim metadata, and it cannot be awaited. In workflow
+// context it returns ErrNotInStep.
 func GetHook[T any](ctx context.Context, token string) (*Hook[T], bool, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		return nil, false, ErrNotInStep
@@ -274,7 +274,7 @@ func GetHook[T any](ctx context.Context, token string) (*Hook[T], bool, error) {
 // to the run's public key when its payloads are encrypted, so the caller
 // cannot read the run back. It uses the Client in ctx and returns
 // a *HookNotFoundError when no active hook has the token.
-// It is for steps and external callers; workflow context returns ErrNotInStep.
+// In workflow context it returns ErrNotInStep.
 func ResumeHook[T any](ctx context.Context, token string, value T) error {
 	return resumeHook(ctx, token, value, worlds.NewResumeID())
 }
@@ -342,6 +342,5 @@ func ResumeHookWithRetries[T any](ctx context.Context, token string, value T, at
 	return &HookNotFoundError{Token: token}
 }
 
-// NewHookToken returns a random 21-character hook token. DefineHook generates
-// replay-stable tokens when HookOption.Token is empty.
+// NewHookToken returns a random 21-character hook token.
 func NewHookToken() string { return worlds.NewHookToken() }

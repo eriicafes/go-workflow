@@ -35,9 +35,6 @@ type StorageRuns interface {
 	// whose Capabilities report SetAttributes as false ignores the call and
 	// returns nil.
 	RunsSetAttributes(context.Context, RunsSetAttributesInput) error
-	// A World deletes a run's data as the run finishes when the run's
-	// RetentionAttribute is RetainNone's, as RunsDeleteDataMany does.
-	//
 	// RunsDeleteDataMany deletes the data of finished runs: their payloads,
 	// the payloads in their events, their hooks' metadata, and their streams'
 	// chunks, leaving each stream empty and closed. The run, step, event, and
@@ -76,32 +73,25 @@ type StorageEvents interface {
 	// when the target hook does not allow the event, and a *HookConflictError when
 	// a hook_created token is taken.
 	//
-	// A finished run refuses events as FinishedRunRefusal says: a transition
-	// from it or a creation on it with ErrEntityConflict (which also matches
-	// *RunExpiredError), another attempt or a result of a step that is not
-	// running with a *RunExpiredError, and a wait_completed with
-	// ErrEventNotFound, since its waits end with it. It still records a
-	// running step's step_completed, step_failed, and step_retrying. A
-	// wait_completed needs its wait_created (ErrEventNotFound).
+	// A finished run refuses events as FinishedRunRefusal says. It still
+	// records a running step's step_completed, step_failed, and
+	// step_retrying. A wait_completed without its wait_created is refused
+	// with ErrEventNotFound.
 	//
-	// A step event is checked as CheckStepEvent says: it needs its step
-	// (ErrStepNotFound), unfinished (ErrEntityConflict), except an inline
-	// step's first step_started, whose DataStepStarted has Inline, StepName,
-	// and Input, and which creates the step. A step_started before the
-	// step's retry is due is refused with a *TooEarlyError. An attr_set's
-	// changes are checked as CheckAttrSet says (ErrAttributeInvalid), and a
-	// hook_received's ResumePayloadDigest as CheckResumeDigest says
-	// (ErrEventInvalid).
+	// A step event is checked as CheckStepEvent says. An inline step's first
+	// step_started, whose DataStepStarted has Inline, StepName, and Input,
+	// creates the step. An attr_set's changes are checked as CheckAttrSet
+	// says, and a hook_received's ResumePayloadDigest as CheckResumeDigest
+	// says.
 	//
 	// An event that repeats a creation the run's log holds, a second
 	// step_created, wait_created, wait_completed, hook_created, an inline
 	// step's creating step_started, or an attr_set of the workflow with the
 	// same correlation ID, is refused with ErrEntityConflict. A run_started
 	// of a running run appends nothing and returns a result without an
-	// event (no EventID), or is refused with ErrEntityConflict, as Vercel's
-	// backend does. A run_cancelled of a cancelled run is appended and leaves
-	// the run as it was. A step_started for a step already started is not a
-	// repeat. It appends a new attempt.
+	// EventID, or is refused with ErrEntityConflict. A run_cancelled of a
+	// cancelled run is appended and leaves the run as it was. A step_started
+	// for a step already started is not a repeat. It appends a new attempt.
 	EventsCreate(context.Context, EventsCreateInput) (EventResult, error)
 	// EventsCreateBatch appends Events to a run in order, as one in-band
 	// write when InBandCount is set, fenced as one block. It appends none of
@@ -229,7 +219,7 @@ const (
 	// RootRunIDAttribute holds the ID of the run at the root of a child run's
 	// lineage.
 	RootRunIDAttribute = "$rootRunId"
-	// RetentionAttribute holds a run's data retention. See Retention.
+	// RetentionAttribute holds a run's data retention.
 	RetentionAttribute = "$retention"
 )
 
@@ -246,8 +236,8 @@ type Run struct {
 	// decodes it.
 	Error []byte
 	// ErrorCode is the category of a failed run's error, such as USER_ERROR,
-	// from its run_failed (DataRunFailed.ErrorCode). It is metadata, kept
-	// when the run's data is deleted.
+	// from its run_failed. It is metadata, kept when the run's data is
+	// deleted.
 	ErrorCode  string
 	Attributes map[string]string
 	// DeploymentID is the deployment the run is pinned to, recorded when the
@@ -270,11 +260,10 @@ type Run struct {
 	StartedAt   *time.Time
 	CompletedAt *time.Time
 	// ExecutionContext is plain-text metadata about how the run was started.
-	// See EventsCreateRunInput.
 	ExecutionContext map[string]any
 	// ExpiredAt is when the run's data was deleted, or is deleted for a
 	// World's retention. Once it has passed, the run's payloads are gone and
-	// Run.Value returns a *RunExpiredError. See RunDataExpired.
+	// Run.Value returns a *RunExpiredError.
 	ExpiredAt *time.Time
 	// StartHook is the run's start hook, with its HookID and without its
 	// metadata, when the run was created with one.
@@ -458,15 +447,15 @@ type Hook struct {
 	IsSystem bool
 	// TokenRetentionUntil is the earliest time terminal-run cleanup may release
 	// the token, or nil when there is no retention reservation. Active runs
-	// keep their tokens beyond it; explicit disposal always releases them
+	// keep their tokens beyond it, and explicit disposal always releases them
 	// immediately.
 	TokenRetentionUntil *time.Time
 	ClaimedFrom         *HookForceClaim
 	// SpecVersion is the spec version of the event that created the hook.
 	SpecVersion int
 	// ResumeDedup reports, on a read by token, that the World deduplicates
-	// resumes of the hook now (see EventsCreateOptions.ResumeID): a backend
-	// may attest it per read rather than as a capability.
+	// resumes of the hook now. A backend may attest it per read rather than
+	// as a capability.
 	ResumeDedup bool
 	CreatedAt   time.Time
 }
@@ -589,8 +578,9 @@ type (
 		// started, such as ExecutionContextReplayedFromRunID. The World
 		// records it in run_created and on the Run.
 		ExecutionContext map[string]any
-		// StartHook, on a World with Capabilities().StartHook, creates the
-		// run's start hook in the same write as the run, claiming its token.
+		// StartHook, on a World whose Capabilities report StartHook, creates
+		// the run's start hook in the same write as the run, claiming its
+		// token.
 		// When another run holds the token, no run is created and the World
 		// returns a *HookConflictError naming that run.
 		StartHook *StartHook
@@ -639,21 +629,18 @@ type (
 		// unchanged.
 		InBandCount *int
 		// ResumeID and ResumePayloadDigest deduplicate a hook_received on a
-		// World with Capabilities().HookResumeDedup: ResumeID names one
+		// World whose Capabilities report HookResumeDedup: ResumeID names one
 		// logical resume, and ResumePayloadDigest is the hex SHA-256 of its
-		// payload (ResumeDigest). A repeat of a resume with the same digest
-		// returns the event it committed and appends nothing; one with
-		// another digest returns ErrEventInvalid.
+		// payload. A repeat of a resume with the same digest returns the
+		// event it committed and appends nothing. One with another digest
+		// returns ErrEventInvalid.
 		ResumeID            string
 		ResumePayloadDigest string
 		// AfterStepBody marks a step_failed that records the failure of a
 		// step function that ran. Losing such a write to a redelivery runs
 		// the function again, so a World may keep one it cannot place yet
-		// waiting longer than another write. A step_completed and a
-		// step_retrying are only written after the function ran and need
-		// no mark. A step_failed is also written for a step that never
-		// ran, such as one whose attempts are used up. Advisory: a World
-		// may ignore it.
+		// waiting longer than another write. It is advisory: a World may
+		// ignore it.
 		AfterStepBody bool
 		// StepCreatedAt is when the step a step_started starts was created,
 		// set only on the first attempt's step_started of a step created

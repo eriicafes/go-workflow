@@ -106,10 +106,9 @@ type World struct {
 	execute func(context.Context, worlds.QueueInput) error
 }
 
-// Open returns a World on config.Dir that executes deliveries with executor:
-// a worlds.RunnerSet runs them with Go workflows, and a worlds.RemoteExecutor
-// sends them to a Workflow SDK app. A nil executor fails each run as
-// unregistered. Open reads no state, so call Prepare before using the World.
+// Open returns a World on config.Dir that executes deliveries with executor.
+// A nil executor fails each run as unregistered. Open reads no state, so call
+// Prepare before using the World.
 func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err := worlds.CheckEncryptionKey(config.EncryptionKey); err != nil {
 		return nil, err

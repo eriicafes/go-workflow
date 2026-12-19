@@ -205,12 +205,10 @@ func retryBackoff(receiveCount string) time.Duration {
 }
 
 // deliver executes the delivery a message body names. The queue record keeps
-// the delivery's counts, since a redelivery is a new SQS message: its
-// deliveries rise on every delivery that executes, and its handoffs on every
-// handoff, which Attempt leaves out. A delivery that executes again, early,
-// or while its run's flow lease is taken is sent again as a new message and
-// its SQS message acknowledged, so waiting never counts toward the queue's
-// redrive policy.
+// the delivery's counts, since a redelivery is a new SQS message. A delivery
+// that executes again, arrives early, or finds its run's flow lease taken is
+// sent again as a new message and its SQS message acknowledged, so waiting
+// never counts toward the queue's redrive policy.
 func (w *World) deliver(ctx context.Context, runtime executor, body string) error {
 	var message queueMessage
 	if err := json.Unmarshal([]byte(body), &message); err != nil || message.ID == "" {
@@ -271,10 +269,8 @@ func (w *World) deliver(ctx context.Context, runtime executor, body string) erro
 }
 
 // resend sends delivery id again to the queue it was routed to, due after
-// delay. A delay beyond 15 minutes goes through Scheduler when it is
-// configured, and otherwise waits 15 minutes and arrives early, to be sent
-// again for the rest. A new schedule name keeps it apart from a schedule that
-// already fired.
+// delay. A new schedule name keeps it apart from a schedule that already
+// fired.
 func (w *World) resend(ctx context.Context, id string, record queueRecord, delay time.Duration) error {
 	queue := w.target(record.queue)
 	if w.scheduler == nil {

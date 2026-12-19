@@ -5,12 +5,10 @@
 // A Go error is recorded as an Error named after its Go type, with its JSON
 // encoding as its data property, and the errors it wraps as its causes. An
 // error with no type of its own, made by errors.New, fmt.Errorf or
-// errors.Join, is recorded as a plain Error without a name. A Go type
-// registered with Register is recorded as the SDK's own type instead, one
-// registered with RegisterNamed as an Error with the name of the SDK's class,
-// as the SDK records a class it has no type for, and an error value
-// registered with RegisterSentinel as an Error named after the SDK's class
-// for it, as is an error that wraps it.
+// errors.Join, is recorded as a plain Error without a name. Register,
+// RegisterNamed and RegisterSentinel record errors as the SDK's own types
+// and classes instead.
+//
 // Read back, the chain keeps errors.Is and errors.As working: Is matches a
 // target with the type and message of an error in the chain, which is how
 // sentinel errors are matched, and As decodes an error of the target's type
@@ -282,7 +280,7 @@ var (
 // revives them as its own. fields returns the properties the SDK records for
 // one, and restore sets one from its record, including what JSON cannot
 // hold, such as its cause. T may be a pointer type. Register is called from
-// init functions; a pointer to a non-pointer T is still recorded by its Go
+// init functions. A pointer to a non-pointer T is still recorded by its Go
 // type.
 func Register[T error](typ string, fields func(T) []Field, restore func(target *T, recorded *Error)) {
 	registered := newRegistration(typ, fields, restore)
@@ -292,8 +290,8 @@ func Register[T error](typ string, fields func(T) []Field, restore func(target *
 // RegisterNamed records errors of type T as an Error named name, as the SDK
 // records its errors of the class name, which it has no type for. The SDK
 // revives one as an Error of that name, which its class's is() matches, and
-// keeps only its message and cause; fields and restore are as Register's,
-// for Go to read back.
+// keeps only its message and cause. The fields and restore arguments are as
+// Register's, for Go to read back.
 func RegisterNamed[T error](name string, fields func(T) []Field, restore func(target *T, recorded *Error)) {
 	registered := newRegistration(name, fields, restore)
 	registered.named = true

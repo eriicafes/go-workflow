@@ -460,7 +460,7 @@ func (t *txn) materialize(event worlds.Event) error {
 
 	if event.EventType == worlds.EventTypeRunCompleted || event.EventType == worlds.EventTypeRunFailed || event.EventType == worlds.EventTypeRunCancelled {
 		// A hook whose token is retained stays until its retention ends,
-		// holding the token; every other hook of the run is deleted and its
+		// holding the token. Every other hook of the run is deleted and its
 		// token released.
 		hooks, err := t.s.runHooks(run.RunID)
 		if err != nil {

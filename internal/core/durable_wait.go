@@ -15,8 +15,7 @@ type (
 		DueAt     time.Time
 	}
 
-	// DurableWaitResult is a declared timer: its ID, which settles when its
-	// job is applied.
+	// DurableWaitResult is the timer DurableWait declared.
 	DurableWaitResult struct {
 		WaitID worlds.WaitID
 		Err    error

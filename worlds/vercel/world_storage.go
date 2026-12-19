@@ -60,7 +60,7 @@ func entityRefs(resolve worlds.ResolveData) string {
 	return "resolve"
 }
 
-// tagUint8Array is the CBOR tag of a typed array of uint8 (RFC 8746), under
+// tagUint8Array is the RFC 8746 CBOR tag of a typed array of uint8, under
 // which the backend's encoder writes a Uint8Array payload.
 const tagUint8Array = 64
 

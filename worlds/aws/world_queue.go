@@ -30,18 +30,13 @@ type queueRecord struct {
 	expiresAt *time.Time
 }
 
-// Queue sends a delivery due more than 15 minutes ahead through
-// Config.Scheduler when it is set, and otherwise sends it again on each early
-// arrival until it is due. It routes the
-// delivery to the queue Config.Routes names for its workflow. A delivery with
-// an IdempotencyKey is stored once while its message lives, for
-// worlds.MinDeduplicationWindow from its first send: a repeat returns the
+// Queue sends a delivery to the queue Config.Routes names for its workflow. A
+// delivery with an IdempotencyKey is stored once while its message lives, for
+// worlds.MinDeduplicationWindow from its first send, and a repeat returns the
 // first message's ID.
 func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	// Store a QUEUE# record, claim the idempotency key for it, and publish its
-	// ID through SQS with a delay of up to 15 minutes, or otherwise through a
-	// one-time Scheduler schedule whose name is kept on the record. When
-	// publishing fails the record and the claim are removed.
+	// ID. When publishing fails the record and the claim are removed.
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
@@ -237,8 +232,8 @@ func (w *World) countDelivery(ctx context.Context, id string) (deliveryCount, at
 }
 
 // markRedelivery records on message id's record that it is delivered again
-// after after: a handoff (zero) is counted, so the next delivery's Attempt
-// leaves it out, and a later redelivery is due at its time, so an early
+// after after. A handoff, with zero after, is counted so the next delivery's
+// Attempt leaves it out, and a later redelivery is due at its time so an early
 // arrival waits for it. found is false when the record is gone.
 func (w *World) markRedelivery(ctx context.Context, id string, after time.Duration) (found bool, err error) {
 	update := &dynamodb.UpdateItemInput{

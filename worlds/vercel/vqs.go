@@ -72,7 +72,7 @@ const (
 	vqsLeaseRenewal   = time.Minute
 	vqsPayloadMaxSize = 1 << 20
 	// vqsRequestTimeout is the default deadline of one Vercel Queues
-	// request (see queueRequestTimeout).
+	// request.
 	vqsRequestTimeout = 30 * time.Second
 	// vqsSendMaxAttempts is how many times a send is made, the first
 	// included, vqsSendRetryJitter the most random spread added to each
@@ -252,9 +252,9 @@ func (w *World) topicOf(send vqsSend) string {
 // empty, addressed to send.DeploymentID when it is set, and returns the
 // message ID Vercel Queues gave it: empty when it answers 202, as it does when
 // it fails over to another region and cannot name the message. A send that
-// fails transiently is sent again (see sendRetryDelay). A send Vercel Queues
-// refuses because it cannot find the deployment's consumer returns an error
-// wrapping worlds.ErrDeploymentUnavailable once its retries run out.
+// fails transiently is sent again. A send Vercel Queues refuses because it
+// cannot find the deployment's consumer returns an error wrapping
+// worlds.ErrDeploymentUnavailable once its retries run out.
 func (w *World) publishVQS(ctx context.Context, message queueMessage, send vqsSend) (string, error) {
 	topic := w.topicOf(send)
 	body, err := json.Marshal(message)
@@ -276,8 +276,8 @@ func (w *World) publishVQS(ctx context.Context, message queueMessage, send vqsSe
 }
 
 // retrySend runs one send to topic, and runs it again after a transient
-// failure (see sendRetryDelay), up to vqsSendMaxAttempts attempts and while a
-// retry can still start within vqsSendRetryBudget of the first.
+// failure, up to vqsSendMaxAttempts attempts and while a retry can still
+// start within vqsSendRetryBudget of the first.
 func retrySend(ctx context.Context, topic string, send func() error) error {
 	started := time.Now()
 	for attempt := 1; ; attempt++ {
@@ -318,7 +318,7 @@ type vqsBatchItem struct {
 }
 
 // vqsBatchOutcome is Vercel Queues' answer for one message of a batch send:
-// sent, with its message ID; deferred, accepted without one; or failed.
+// sent with its message ID, deferred when accepted without one, or failed.
 type vqsBatchOutcome struct {
 	Status     string  `json:"status"`
 	MessageID  *string `json:"messageId"`
@@ -546,8 +546,8 @@ type vqsDelivery struct {
 	Region worlds.Region
 }
 
-// parseDelivery reads a push delivery. Binary-mode deliveries (ce-type
-// com.vercel.queue.v2beta) carry the payload and lease in the request.
+// parseDelivery reads a push delivery. Binary-mode deliveries, whose ce-type
+// is com.vercel.queue.v2beta, carry the payload and lease in the request.
 // Deliveries without a receipt handle and structured v1beta CloudEvents are
 // claimed by ID.
 func (w *World) parseDelivery(request *http.Request) (vqsDelivery, error) {

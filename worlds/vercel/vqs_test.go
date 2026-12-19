@@ -202,7 +202,7 @@ func TestQueueKeysFlowsByTheirRun(t *testing.T) {
 		}
 	}
 	// A flow carries its run as its concurrency key, and a step delivery and
-	// an intermediate hop of a timer none; the last hop is a flow.
+	// an intermediate hop of a timer none. The last hop is a flow.
 	for index, want := range []string{"wrun_1", "", "", "wrun_1"} {
 		if got := server.all()[index].Header.Get("Vqs-Experimental-Concurrency-Key"); got != want {
 			t.Errorf("message %d concurrency key = %q, want %q", index, got, want)
@@ -614,8 +614,8 @@ func TestQueueConsumerReceivesByID(t *testing.T) {
 		t.Fatalf("claimed message = %+v, %v", claimed, err)
 	}
 
-	// A v2beta delivery without a receipt handle is claimed by ID; one that
-	// is already processed is skipped.
+	// A v2beta delivery without a receipt handle is claimed by ID, and one
+	// that is already processed is skipped.
 	request = deliveryRequest("msg_gone", "")
 	request.Header.Del("Ce-Vqsreceipthandle")
 	response = httptest.NewRecorder()
@@ -752,7 +752,7 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 
 func TestQueueConsumerCoversCoalescedMessages(t *testing.T) {
 	// refusals is how many acknowledgments the queue refuses for messages
-	// coalesced into the delivery, one more each time; coded drops the error
+	// coalesced into the delivery, one more each time. coded drops the error
 	// code from the refusals.
 	refusals, coded := 0, true
 	server := newRecorder(t, nil)

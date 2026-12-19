@@ -12,17 +12,15 @@ import (
 // writers append to the run from a live feed, as the Workflow SDK's
 // LiveLogFeed does: the World's push, when it implements
 // worlds.EventsSubscriber, and a poll of the log's tail. The feed passes an
-// event on only when it takes the next slot after the last one it passed on,
-// so a late, repeated, or out-of-order push is dropped and the poll fills in,
-// and correctness never depends on the push.
+// event on only when it takes the next slot, so a late, repeated, or
+// out-of-order push is dropped and the poll fills in.
 //
-// Without a live push, each poll that finds nothing doubles the interval from
-// LogPollInterval up to maxLogPollInterval, and a poll that finds an event, a
-// failed poll, or a write of the delivery itself puts it back. With one, the poll
-// is only a safety net: it starts at FeedPollInterval and each clean poll
-// doubles it, up to feedPollBackoff times that, while a feed error, a failed
-// poll, a poll that finds an event the push missed, or a push that leaves a
-// gap puts it back at LogPollInterval at once.
+// Without a push, each poll that finds nothing doubles the interval from
+// LogPollInterval up to maxLogPollInterval. With one, the poll is a safety net
+// that starts at FeedPollInterval and backs off up to feedPollBackoff times
+// that. A failed poll, a poll that finds an event, a write of the delivery
+// without a push, a feed error, or a push that leaves a gap puts it back at
+// LogPollInterval.
 
 var (
 	// LogPollInterval is how often a delivery that waits on the steps it
@@ -61,7 +59,8 @@ type liveFeed struct {
 	feedLive bool
 	current  time.Duration
 	dueAt    time.Time
-	// signal is ready when events are; reschedule when the poll is moved up.
+	// signal is ready when events are. reschedule is ready when the poll is
+	// moved up.
 	signal     chan struct{}
 	reschedule chan struct{}
 }

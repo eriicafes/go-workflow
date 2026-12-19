@@ -275,12 +275,10 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 // liveConfig returns the configuration of a World on Vercel's workflow
 // backend, from the variables the Workflow SDK's tests use:
 // WORKFLOW_VERCEL_AUTH_TOKEN, a Vercel access token, and WORKFLOW_VERCEL_PROJECT
-// and WORKFLOW_VERCEL_TEAM, the project and team to use. The World reads
-// WORKFLOW_VERCEL_BACKEND_URL itself, which overrides the backend URL. The
-// backend refuses to create a run without a deployment ID, and a run's key
-// is fetched for its deployment, so the World is given the project's newest
-// production deployment, as if it ran there. It skips the test without a
-// token.
+// and WORKFLOW_VERCEL_TEAM, the project and team to use. The World is given
+// the project's newest production deployment, since the backend refuses to
+// create a run without a deployment ID and a run's key is fetched for its
+// deployment. It skips the test without a token.
 func liveConfig(t *testing.T) Config {
 	t.Helper()
 	token := os.Getenv("WORKFLOW_VERCEL_AUTH_TOKEN")

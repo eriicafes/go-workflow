@@ -29,11 +29,11 @@ type PayloadMarshaler = devalue.Marshaler
 type PayloadUnmarshaler = devalue.Unmarshaler
 
 // PayloadOptions says how EncodePayload protects a payload. SealTo takes
-// precedence over Keys; with neither, the payload is not encrypted.
+// precedence over Keys. With neither, the payload is not encrypted.
 type PayloadOptions struct {
-	// Keys encrypts the payload with the run's key (encr).
+	// Keys encrypts the payload with the run's key.
 	Keys *RunKeys
-	// SealTo seals the payload to a run's public key (encp).
+	// SealTo seals the payload to a run's public key.
 	SealTo []byte
 	// NoCompression stores the payload uncompressed.
 	NoCompression bool

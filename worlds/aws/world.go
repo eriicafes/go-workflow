@@ -37,18 +37,13 @@ type Config struct {
 	// carries its runs' deliveries. Build it with Routes and Route.
 	Routes map[string]string
 	// Scheduler, when set, delivers work due more than 15 minutes ahead, beyond
-	// the SQS delay limit. Without
-	// it, such a delivery is sent with a 15-minute delay and sent again on each
-	// early arrival until it is due, and Capabilities report a MaxQueueDelay of
-	// 15 minutes, so the runtime reaches a later timer in hops.
+	// the SQS delay limit. Without it, such a delivery is sent with a 15-minute
+	// delay and sent again on each early arrival until it is due.
 	Scheduler *SchedulerConfig
 	// Retention is how long a run's data is kept after the run completes,
-	// fails, or is cancelled. Finishing a run sets its ExpiredAt and queues a
-	// delivery due then, which deletes its data: the run, step, event, hook,
-	// and token items stay, and its streams are left empty and closed. Zero
-	// keeps the data. A run created with $retention "0" loses its data as it
-	// finishes, whatever Retention is. Retention over 15 minutes, the SQS
-	// delay limit, requires Scheduler.
+	// fails, or is cancelled. Zero keeps the data. A run created with
+	// $retention "0" loses its data as it finishes, whatever Retention is.
+	// Retention over 15 minutes requires Scheduler.
 	Retention time.Duration
 	// Retentions overrides Retention for the workflows it names, by workflow
 	// name, as worlds.Retentions builds it. Zero keeps that workflow's runs
@@ -100,11 +95,7 @@ type World struct {
 }
 
 // New returns a World that uses the supplied clients, which carry the region,
-// credentials, retry policy, and endpoints. It does not contact AWS. It returns
-// an error when a client, BaseURL, TableName, or QueueURL is missing, when
-// Scheduler lacks its client, target ARN, or role ARN, when a queue in Queues
-// lacks its URL, or the ARN Scheduler needs, or when a route names a queue not
-// in Queues.
+// credentials, retry policy, and endpoints. It does not contact AWS.
 func New(config Config, dynamoClient *dynamodb.Client, sqsClient *sqs.Client) (*World, error) {
 	if dynamoClient == nil || sqsClient == nil {
 		return nil, errors.New("workflow/aws: DynamoDB and SQS clients are required")
@@ -194,8 +185,7 @@ func RPC(world *World) http.Handler { return worlds.RPCHandler(world) }
 func Webhook(world *World) http.Handler { return worlds.WebhookHandler(world) }
 
 // Queue returns the SQS Lambda handler, which executes deliveries with
-// executor: a worlds.RunnerSet runs them with Go workflows, and a
-// worlds.RemoteExecutor sends them to a Workflow SDK app. Attach it through an SQS event source mapping with
+// executor. Attach it through an SQS event source mapping with
 // ReportBatchItemFailures enabled. It reports each failed delivery
 // individually, so SQS redelivers only those.
 func Queue(world *World, executor worlds.Executor) func(context.Context, events.SQSEvent) (events.SQSEventResponse, error) {

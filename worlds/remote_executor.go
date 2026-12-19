@@ -39,8 +39,7 @@ var ErrRemoteUnauthorized = errors.New("workflow: the Workflow SDK app refused t
 // x-vqs-message-created-at headers. The app answers with JSON:
 // {"timeoutSeconds": n} asks for the message again after n seconds, where 0 is
 // a handoff, and anything else acknowledges it. A response that is not 2xx,
-// or a request that fails, is an error the World retries; the SDK runtime
-// makes a repeated delivery safe.
+// or a request that fails, is an error the World retries.
 type RemoteExecutor struct {
 	// URL is the app's flow route, such as
 	// https://app.example.com/.well-known/workflow/v1/flow.

@@ -1503,9 +1503,9 @@ func writeSecret(ctx context.Context, text string) (struct{}, error) {
 }
 
 // TestEncryptedRunsKeepPayloadsOpaque runs a workflow on a World with an
-// encryption key: its own payloads are encrypted with the run's key (encr),
-// and what is sent from outside the run is sealed to its public key (encp),
-// while every value reads back.
+// encryption key: its own payloads are encrypted with the run's key, and what
+// is sent from outside the run is sealed to its public key, while every value
+// reads back.
 func TestEncryptedRunsKeepPayloadsOpaque(t *testing.T) {
 	for _, mode := range []string{"in process", "over HTTP"} {
 		t.Run(mode, func(t *testing.T) { testEncryptedRun(t, mode == "over HTTP") })

@@ -458,11 +458,9 @@ func (r *streamReader) lookupKeys() (*worlds.RunKeys, error) {
 }
 
 // outsideStreamFrame returns how a writer outside the run writes its stream
-// frames: sealed to the run's public key, or, for a run that published none,
-// encrypted with its key, or plain when it has none. A lookup of the run or
-// its key that fails for good, such as for a run that does not exist,
-// returns an *EncryptionKeyLookupError; a transient failure is returned as
-// it is.
+// frames: sealed to the run's public key, encrypted with its key when it
+// published none, or plain when it has no key. A lookup that fails for good
+// returns an *EncryptionKeyLookupError.
 func outsideStreamFrame(ctx context.Context, client Client, runID worlds.RunID) (func(any) ([]byte, error), error) {
 	run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {

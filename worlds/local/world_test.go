@@ -323,8 +323,9 @@ func TestTagIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A tagged World reads its tag's runs and untagged ones; an untagged World
-	// only untagged ones. A list is not scoped by tag: it holds every run.
+	// A tagged World reads its tag's runs and untagged ones, and an untagged
+	// World only untagged ones. A list is not scoped by tag: it holds every
+	// run.
 	for _, check := range []struct {
 		world   *localworld.World
 		visible []worlds.RunID

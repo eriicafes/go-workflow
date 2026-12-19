@@ -1708,7 +1708,7 @@ func TestSDKAgentLocalAndProviderApprovals(t *testing.T) {
 		if runs := sdkAgentRuns("getWeather"); runs != 1 || sdkAgentOptions("local-1").ToolCallID != "local-1" {
 			t.Fatalf("getWeather ran %d times", runs)
 		}
-		// Only the provider's approval is forwarded; the local one is replaced
+		// Only the provider's approval is forwarded. The local one is replaced
 		// by the call's result.
 		got := sdkAgentApprovalResponses(testModel.prompts()[0])
 		if !slices.Contains(got, sdkAgentApprovalResponse{"approval-provider-1", true}) || slices.Contains(got, sdkAgentApprovalResponse{"approval-local-1", true}) {
@@ -1812,8 +1812,6 @@ var sdkAgentTools struct {
 	outputs map[string]map[string]any
 }
 
-// sdkAgentTool returns a tool that executes its calls in a step returning
-// output, recording the ToolCallOptions of each call by ID.
 // sdkAgentModelSees shows the model "model sees: " and the output's public
 // field.
 func sdkAgentModelSees(_ context.Context, options workflowai.ToolModelOutputOptions) (workflowai.ToolResultOutput, error) {
@@ -1821,6 +1819,8 @@ func sdkAgentModelSees(_ context.Context, options workflowai.ToolModelOutputOpti
 	return workflowai.ToolResultOutput{Type: "text", Value: json.RawMessage(strconv.Quote("model sees: " + public.(string)))}, nil
 }
 
+// sdkAgentTool returns a tool that executes its calls in a step returning
+// output, recording the ToolCallOptions of each call by ID.
 func sdkAgentTool(name string, output map[string]any) workflowai.Tool {
 	sdkAgentTools.mu.Lock()
 	defer sdkAgentTools.mu.Unlock()

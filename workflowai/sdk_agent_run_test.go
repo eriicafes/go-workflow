@@ -187,7 +187,7 @@ func TestSDKRunGenerateOptionPrecedence(t *testing.T) {
 	})
 }
 
-// The SDK stubs the global fetch its default download uses; the port stubs
+// The SDK stubs the global fetch its default download uses, and the port stubs
 // go-ai's DefaultDownload, which refuses loopback test servers.
 //
 // AI SDK: packages/workflow/src/workflow-agent-generate.test.ts > WorkflowAgent.generate > downloads URL-backed files that the generate model does not support
@@ -944,7 +944,7 @@ func TestSDKRunErrorCallbacks(t *testing.T) {
 	})
 }
 
-// Callbacks return nothing in Go, so they cannot throw; the abort callbacks
+// Callbacks return nothing in Go, so they cannot throw. The abort callbacks
 // of an already cancelled call are checked here.
 //
 // AI SDK: packages/workflow/src/workflow-agent-contract.test.ts > WorkflowAgent error and abort callbacks > calls constructor and call onAbort callbacks and ignores errors they throw
@@ -1983,7 +1983,7 @@ func TestSDKRunE2EFinishCallbacks(t *testing.T) {
 	})
 }
 
-// The SDK checks that no sleep is left pending; here the run ends at once,
+// The SDK checks that no sleep is left pending. Here the run ends at once,
 // without waiting for the Timeout.
 //
 // AI SDK: packages/workflow/src/workflow-agent-e2e.integration.test.ts > timeout > completes within timeout without leaving a pending sleep

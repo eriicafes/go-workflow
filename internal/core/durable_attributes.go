@@ -8,10 +8,10 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// DurableSetAttributes changes the run's attributes. In workflow context the
-// native core records the write when the workflow waits, and it returns once
-// the write is applied; in step context it makes the write at once. A change
-// the native core refuses returns a FatalError with its message.
+// DurableSetAttributes changes the run's attributes. In workflow context it
+// returns once the native core has applied the write, and in step context it
+// makes the write at once. A change the native core refuses returns a
+// FatalError.
 func DurableSetAttributes(execution *Execution, inStep bool, changes []worlds.RunsAttributeChange, allowReserved bool) error {
 	command := &protocol.CommandSetAttributes{AllowReservedAttributes: allowReserved}
 	for _, change := range changes {

@@ -36,14 +36,14 @@ type fakeBackend struct {
 	mu     sync.Mutex
 	// requests counts requests by method and route.
 	requests map[string]int
-	// sockets serves stream sockets; the backend declines them otherwise.
+	// sockets serves stream sockets, which the backend declines otherwise.
 	sockets bool
 	// vercelIDs holds the vercelId of each event frame written with one.
 	vercelIDs []string
 	// specs holds the spec version each run was created with.
 	specs map[worlds.RunID]int
 	// heartbeat, when set, is the interval of the events socket's
-	// heartbeats; noEventsSocket declines the events socket.
+	// heartbeats. noEventsSocket declines the events socket.
 	heartbeat      time.Duration
 	noEventsSocket bool
 	// dropPush is a slot whose push the events socket loses.
@@ -589,8 +589,8 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		}
 		return refuse(err)
 	}
-	// The backend refuses a run_started of a running run as a conflict
-	// (run-already-started), where the local World appends nothing.
+	// The backend refuses a run_started of a running run as a
+	// run-already-started conflict, where the local World appends nothing.
 	if eventType == worlds.EventTypeRunStarted && result.EventID == "" {
 		return outcome{status: http.StatusConflict, code: "run-already-started", message: "run already started"}
 	}

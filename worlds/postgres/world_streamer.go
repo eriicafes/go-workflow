@@ -24,9 +24,9 @@ const (
 // A stream's chunks are rows ordered by their chnk_<ULID> id. A stream is
 // keyed by its name alone: each chunk stores its run, for StreamsList and
 // purges, but appends, reads, and infos name the stream only. An eof row with
-// empty data closes the stream. A chunk's index is its position among the stream's other chunks.
-// Writers of one stream take its advisory lock, so each new id follows the
-// stream's last.
+// empty data closes the stream. A chunk's index is its position among the
+// stream's other chunks. Writers of one stream take its advisory lock, so each
+// new id follows the stream's last.
 
 func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
 	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})

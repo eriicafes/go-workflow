@@ -25,8 +25,7 @@ import (
 )
 
 // World is the backend a run is recorded in. It provides event storage, a
-// delivery queue, and streams. The runtime, the client, and HTTPHandler all
-// operate on a World.
+// delivery queue, and streams.
 type World interface {
 	Storage
 	Queue
@@ -68,7 +67,7 @@ type Capabilities struct {
 	// it.
 	StartHook bool `cbor:"startHook"`
 	// RegionalRunIDs reports that the World implements RegionalRunIDs, so
-	// clients ask it for new run IDs (Client.RunsNewID).
+	// clients ask it for new run IDs.
 	RegionalRunIDs bool `cbor:"regionalRunIds"`
 	// MaxQueueDelay is the furthest NotBefore the World's queue accepts
 	// from now. The runtime reaches a later timer in hops. Zero means no
@@ -92,7 +91,7 @@ type LatestDeployments interface {
 // Region is the region a run's data lives in and its deliveries are routed
 // to. Its values belong to the World that uses it, and the empty Region
 // leaves it to the World. Only a World that implements RegionalRunIDs uses
-// it; the others ignore it.
+// it.
 type Region string
 
 // RegionalRunIDs is implemented by a World whose run IDs carry the region the
@@ -216,7 +215,7 @@ const (
 )
 
 // SortOrder is the order in which a list returns its items. The zero value
-// is the list's default order (see Pagination.SortOrder).
+// is the list's default order.
 type SortOrder string
 
 const (
@@ -241,7 +240,7 @@ type HookID string
 type WaitID string
 
 // EventID identifies an event within its run's event log. It encodes the
-// event's position in the log (see EventIDForSlot and EventSlot).
+// event's position in the log.
 type EventID string
 
 // NewRunID returns a new run ID: wrun_ and a ULID.
@@ -298,7 +297,7 @@ type (
 		Data []T
 		// Cursor continues the list after this page when passed back in
 		// Pagination. The last page has one too, so a reader that reached
-		// the end can later read what was added after it; an empty page may
+		// the end can later read what was added after it. An empty page may
 		// have none.
 		Cursor string
 		// HasMore reports whether items remain after this page.
@@ -357,13 +356,10 @@ func StartQueueInput(world World, input EventsCreateRunInput) QueueInput {
 // created first.
 //
 // A run with a StartHook is a candidate the World admits or refuses, and
-// its start returns that decision. Its first delivery is queued first, and
-// its creation then decides it: a refusal is returned as the World gave it. A
-// creation that fails retryably, or with ErrStartHookDisabled, is sent again
-// after each of startHookConfirmDelays, since the World answers every copy of
-// a candidate with the one decision, and so is the queueing of an admitted
-// candidate that failed retryably. A start that still has no answer returns a
-// *StartError.
+// its start returns that decision. A creation that fails retryably, or with
+// ErrStartHookDisabled, is sent again after each of startHookConfirmDelays,
+// and so is the queueing of an admitted candidate that failed retryably. A
+// start that still has no answer returns a *StartError.
 func StartRun(ctx context.Context, world World, input EventsCreateRunInput) error {
 	if input.StartHook != nil {
 		return startCandidate(ctx, world, input)
@@ -475,10 +471,9 @@ func ResumeDigest(payload []byte) string {
 
 // ResumeHook appends payload to hook as a hook_received event and queues a
 // delivery so the hook's run resumes, addressed to the run's deployment. When
-// the World refuses the payload with a *HookNotFoundError or ErrHookNotActive, it
-// still queues the
-// delivery, because an earlier resume may have recorded its payload without
-// queueing one, and returns the error.
+// the World refuses the payload with a *HookNotFoundError or ErrHookNotActive,
+// it still queues the delivery, because an earlier resume may have recorded
+// its payload without queueing one, and returns the error.
 //
 // resumeID names the logical resume, NewResumeID when empty. On a World that
 // deduplicates resumes it is sent with the payload's digest, so a retry of

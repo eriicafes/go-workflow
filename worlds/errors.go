@@ -37,10 +37,8 @@ var (
 	// StartHookCandidateMaxAge.
 	ErrStartHookRejected = errors.New("workflow: start hook admission rejected")
 	// ErrStartHookDisabled is returned for a start hook candidate by a
-	// World whose start hook admission is switched off, with nothing
-	// recorded for the candidate. It is not the candidate's outcome: a
-	// later copy can still be admitted, so a start reports it as a
-	// *StartError and the candidate's queued delivery is delivered again.
+	// World whose start hook admission is switched off. Nothing is recorded
+	// for the candidate, so a later copy can still be admitted.
 	ErrStartHookDisabled = errors.New("workflow: start hook admission is switched off")
 	// ErrMaxDeliveriesExceeded is the error of a run or step whose delivery
 	// was attempted more than MaxDeliveries times.
@@ -246,11 +244,9 @@ func init() {
 }
 
 // Error is the error a failed step or run returns after it is recorded and
-// read back: the chain of errors the original error wrapped. Its message is
-// the original error's message, and errors.Is and errors.As keep working
-// across replay: Is matches a target with the type and message of an error
-// in the chain, as sentinel errors made by errors.New are matched, and As
-// decodes an error of the target's type from its JSON encoding.
+// read back: the chain of errors the original error wrapped, with the
+// original error's message. errors.Is matches an error in the chain by type
+// and message, and errors.As decodes an error of the target's type.
 type Error = sdkerror.Error
 
 // NewError returns an Error that records err and its chain. An Error in the
@@ -266,10 +262,8 @@ func (e FatalError) Unwrap() error { return e.Cause }
 func (e FatalError) Fatal() bool   { return true }
 
 // IsFatal reports whether err must not be retried: whether its chain holds
-// a FatalError, or an error whose Fatal method returns true, such as a
-// *SerializationError, *RunFailedError, *RunCancelledError or
-// *EncryptionKeyLookupError. Read back from a record, as the SDK revives
-// errors, only a FatalError is still fatal.
+// a FatalError, or an error whose Fatal method returns true. Read back from
+// a record, as the SDK revives errors, only a FatalError is still fatal.
 func IsFatal(err error) bool {
 	if err == nil {
 		return false
@@ -364,8 +358,7 @@ func (e *RunCancelledError) Fatal() bool          { return true }
 
 // EncryptionKeyLookupError reports that the encryption key of run RunID
 // could not be resolved for good, such as for a run that does not exist. It
-// is fatal; a transient lookup failure is returned as it is instead, so it
-// is retried. It is recorded as an Error named EncryptionKeyLookupError.
+// is fatal. It is recorded as an Error named EncryptionKeyLookupError.
 type EncryptionKeyLookupError struct {
 	RunID RunID
 	Cause error `json:"-" cbor:"-"`
@@ -385,11 +378,10 @@ const (
 )
 
 // StartError reports a start with a start hook whose outcome could not be
-// confirmed: whether the World admitted the candidate run RunID
-// (StartStageAdmission), or whether its first delivery was queued
-// (StartStageQueue). The run may exist and run. Starting again with the same
-// hook token is safe while the token is held: it never admits a second run
-// while the first one holds it. It is recorded as WorkflowStartError.
+// confirmed: whether the World admitted the candidate run RunID, or whether
+// its first delivery was queued. The run may exist and run. Starting again
+// with the same hook token is safe while the token is held. It is recorded
+// as WorkflowStartError.
 type StartError struct {
 	RunID RunID
 	// Stage is the step whose outcome is not known, StartStageQueue or
@@ -493,9 +485,8 @@ type StreamExpiredError struct {
 
 func (e *StreamExpiredError) Error() string { return "workflow: stream expired" }
 
-// RunNotSupportedError reports an event on a run created under a newer spec
-// version than this release supports (SpecVersion): a newer release runs
-// it.
+// RunNotSupportedError reports an event on a run created under a spec
+// version newer than SpecVersion.
 type RunNotSupportedError struct {
 	RunSpecVersion   int
 	WorldSpecVersion int
@@ -546,9 +537,8 @@ func DeliveryRetryDelay(err error, backoff time.Duration) time.Duration {
 
 // InBandSupersededError is returned by an in-band write whose InBandCount no
 // longer matches the run's, because another orchestrator replaying the run
-// has written since; the writer reloads the run and replays. It holds the
-// run's counters as the World read them when it refused the write:
-// EventCount positions, InBandCount of them in-band.
+// has written since. It holds the run's counters as the World read them when
+// it refused the write.
 type InBandSupersededError struct {
 	EventCount  int
 	InBandCount int
