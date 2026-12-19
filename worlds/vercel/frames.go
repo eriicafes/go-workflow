@@ -127,7 +127,7 @@ func readEventPage(body io.Reader, header interface{ Get(string) string }) (even
 				return page, err
 			}
 			if errors.Is(err, io.EOF) {
-				err = fmt.Errorf("workflow/vercel: event stream ended without its end frame (%d events read)", len(page.Events))
+				err = fmt.Errorf("workflow/vercel: event stream ended without its end frame after %d events", len(page.Events))
 			}
 			return page, &truncatedError{err}
 		}

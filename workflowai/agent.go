@@ -630,7 +630,7 @@ func (r *run) prepare(ctx context.Context) (context.Context, error) {
 	case slices.ContainsFunc(r.instructionMessages, func(message ModelMessage) bool { return message.Role != RoleSystem }):
 		return ctx, errors.New("workflowai: InstructionMessages must be system messages")
 	case !r.agent.options.AllowSystemInMessages && slices.ContainsFunc(r.messages, func(message ModelMessage) bool { return message.Role == RoleSystem }):
-		return ctx, errors.New("workflowai: system messages in Messages need AllowSystemInMessages; use Instructions instead")
+		return ctx, errors.New("workflowai: system messages in Messages need AllowSystemInMessages")
 	}
 	if r.output != nil {
 		format, err := r.output.ResponseFormat(ctx)
