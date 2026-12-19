@@ -212,11 +212,9 @@ func (w *World) announce(ctx context.Context, pending []notification) {
 		send(context.WithoutCancel(ctx))
 		return
 	}
-	w.announcing.Add(1)
-	go func() {
-		defer w.announcing.Done()
+	w.announcing.Go(func() {
 		send(context.Background())
-	}()
+	})
 }
 
 // chunkNotification is the payload of a workflow_event_chunk notification.

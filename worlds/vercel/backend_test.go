@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -141,9 +142,7 @@ func TestBackendRateLimitIsAThrottleError(t *testing.T) {
 		{http.Header{"X-Vercel-Mitigated": {"challenge"}}, false, 0},
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-			for key, values := range test.header {
-				writer.Header()[key] = values
-			}
+			maps.Copy(writer.Header(), test.header)
 			writer.WriteHeader(http.StatusTooManyRequests)
 		}))
 		api := &backend{baseURL: server.URL, http: server.Client(), oidc: func(context.Context) (string, error) { return "token", nil }}

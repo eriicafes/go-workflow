@@ -243,12 +243,10 @@ func (w *World) work(ctx context.Context, runtime executor, options WorkerOption
 			}
 			for _, item := range deliveries {
 				inflight++
-				group.Add(1)
-				go func() {
-					defer group.Done()
+				group.Go(func() {
 					w.deliver(ctx, runtime, item)
 					finished <- struct{}{}
-				}()
+				})
 			}
 			claimedAll = len(deliveries) == free
 		}

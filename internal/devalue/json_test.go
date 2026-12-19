@@ -10,7 +10,7 @@ import (
 // bigID marshals itself as JSON holding a 64-bit integer.
 type bigID struct{ N uint64 }
 
-func (b bigID) MarshalJSON() ([]byte, error) { return []byte(fmt.Sprintf(`{"n":%d}`, b.N)), nil }
+func (b bigID) MarshalJSON() ([]byte, error) { return fmt.Appendf(nil, `{"n":%d}`, b.N), nil }
 
 func (b *bigID) UnmarshalJSON(data []byte) error {
 	var value struct{ N uint64 }

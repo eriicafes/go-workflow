@@ -60,7 +60,7 @@ func TestStreamDisabledTelemetryRecordsNoSpans(t *testing.T) {
 		provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 		setup(text("Hi!"))
 		testOptions.Telemetry = &telemetry.Options{
-			IsEnabled:    telemetry.Bool(false),
+			IsEnabled:    new(false),
 			Integrations: []telemetry.TelemetryIntegration{telemetry.NewOpenTelemetry(telemetry.OpenTelemetryOptions{Tracer: provider.Tracer("test")})},
 		}
 		if _, _, err := chat(t, []workflowai.ModelMessage{user("hi")}); err != nil {

@@ -73,9 +73,9 @@ func TestSDKAgentUserAgent(t *testing.T) {
 func TestSDKAgentPrepareCallMaxRetries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sdkAgentSetup(failWith(retryableError{}), failWith(retryableError{}), failWith(retryableError{}), text("Hi!"))
-		testOptions.MaxRetries = sdkAgentPtr(1)
+		testOptions.MaxRetries = new(1)
 		testOptions.PrepareCall = func(context.Context, workflowai.PrepareCallOptions) (workflowai.PrepareCallResult, error) {
-			return workflowai.PrepareCallResult{GenerationSettings: workflowai.GenerationSettings{MaxRetries: sdkAgentPtr(5)}}, nil
+			return workflowai.PrepareCallResult{GenerationSettings: workflowai.GenerationSettings{MaxRetries: new(5)}}, nil
 		}
 		result, _, err := sdkAgentSteps(t, []workflowai.ModelMessage{user("test")})
 		if err != nil {
@@ -879,10 +879,10 @@ func TestSDKAgentGenerationSettings(t *testing.T) {
 		testOptions.Tools = workflowai.ToolSet{}
 		low := types.ReasoningLow
 		testOptions.GenerationSettings = workflowai.GenerationSettings{
-			Temperature:     sdkAgentPtr(0.7),
-			MaxOutputTokens: sdkAgentPtr(1000),
-			TopP:            sdkAgentPtr(0.9),
-			Seed:            sdkAgentPtr(42),
+			Temperature:     new(0.7),
+			MaxOutputTokens: new(1000),
+			TopP:            new(0.9),
+			Seed:            new(42),
 			Reasoning:       &low,
 		}
 		if _, _, err := sdkAgentSteps(t, []workflowai.ModelMessage{user("test")}); err != nil {
@@ -900,10 +900,10 @@ func TestSDKAgentCallGenerationSettings(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sdkAgentSetup(text("Hi!"))
 		testOptions.Tools = workflowai.ToolSet{}
-		testOptions.Temperature = sdkAgentPtr(0.7)
+		testOptions.Temperature = new(0.7)
 		none := types.ReasoningNone
-		testCallOptions.Temperature = sdkAgentPtr(0.3)
-		testCallOptions.MaxOutputTokens = sdkAgentPtr(500)
+		testCallOptions.Temperature = new(0.3)
+		testCallOptions.MaxOutputTokens = new(500)
 		testCallOptions.Reasoning = &none
 		if _, _, err := sdkAgentSteps(t, []workflowai.ModelMessage{user("test")}); err != nil {
 			t.Fatal(err)
@@ -1385,9 +1385,9 @@ func TestSDKAgentTelemetry(t *testing.T) {
 				integrations := []telemetry.TelemetryIntegration{telemetry.NewOpenTelemetry(telemetry.OpenTelemetryOptions{Tracer: tracer})}
 				sdkAgentSetup(text("Hi!"))
 				testOptions.Tools = workflowai.ToolSet{}
-				testOptions.Telemetry = &telemetry.Options{IsEnabled: telemetry.Bool(true), FunctionID: "test-agent", Integrations: integrations}
+				testOptions.Telemetry = &telemetry.Options{IsEnabled: new(true), FunctionID: "test-agent", Integrations: integrations}
 				if override {
-					testCallOptions.Telemetry = &telemetry.Options{IsEnabled: telemetry.Bool(false), FunctionID: "stream-id", Integrations: integrations}
+					testCallOptions.Telemetry = &telemetry.Options{IsEnabled: new(false), FunctionID: "stream-id", Integrations: integrations}
 				}
 				if _, _, err := sdkAgentSteps(t, []workflowai.ModelMessage{user("test")}); err != nil {
 					t.Fatal(err)
@@ -2086,5 +2086,3 @@ func sdkAgentApprovalResponses(prompt []types.Message) []sdkAgentApprovalRespons
 	}
 	return responses
 }
-
-func sdkAgentPtr[T any](value T) *T { return &value }

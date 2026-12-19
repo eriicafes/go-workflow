@@ -21,16 +21,14 @@ func conformConcurrentAppends(t *testing.T, a, b worlds.World) {
 		if writer%2 == 1 {
 			world = b
 		}
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			for i := range perWriter {
 				correlation := fmt.Sprintf("wait_%d_%d", writer, i)
 				if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: correlation}}); err != nil {
 					errs <- err
 				}
 			}
-		}()
+		})
 	}
 	group.Wait()
 	close(errs)
@@ -74,9 +72,7 @@ func conformConcurrentHookClaims(t *testing.T, a, b worlds.World) {
 		if i%2 == 1 {
 			world = b
 		}
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			result, err := conformClaim(world, runs[i], worlds.HookID(fmt.Sprintf("hook_race_%d", i)), token, false)
 			if err == nil && result.EventType == worlds.EventTypeHookCreated {
 				mu.Lock()
@@ -85,7 +81,7 @@ func conformConcurrentHookClaims(t *testing.T, a, b worlds.World) {
 			} else if err != nil {
 				t.Errorf("claim error = %v", err)
 			}
-		}()
+		})
 	}
 	group.Wait()
 	if winners != 1 {

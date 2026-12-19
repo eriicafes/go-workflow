@@ -451,13 +451,7 @@ func (m *World) deltaLocked(runID worlds.RunID, count *int, cursor string) []wor
 	log := m.events[runID]
 	start := len(log)
 	if count != nil {
-		start = *count
-		if start < 0 {
-			start = 0
-		}
-		if start > len(log) {
-			start = len(log)
-		}
+		start = min(max(*count, 0), len(log))
 	} else if cursor != "" {
 		if slot, err := worlds.EventSlot(worlds.EventID(cursor)); err == nil {
 			start = min(int(slot), len(log))
@@ -732,10 +726,7 @@ func eventPage(values []worlds.Event, pagination worlds.Pagination) worlds.Page[
 	if limit <= 0 {
 		limit = len(values) - start
 	}
-	end := start + limit
-	if end > len(values) {
-		end = len(values)
-	}
+	end := min(start+limit, len(values))
 	result := worlds.Page[worlds.Event]{Data: values[start:end], HasMore: end < len(values)}
 	// The last page's cursor resumes after it.
 	if end > start {

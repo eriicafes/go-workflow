@@ -442,9 +442,9 @@ func conformSDKRaces(t *testing.T, world worlds.World) {
 			conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_race", nil)
 			data := func(n int) worlds.DataStepResult {
 				if eventType == worlds.EventTypeStepCompleted {
-					return worlds.DataStepResult{Result: []byte(fmt.Sprintf("[%d]", n))}
+					return worlds.DataStepResult{Result: fmt.Appendf(nil, "[%d]", n)}
 				}
-				return worlds.DataStepResult{Error: []byte(fmt.Sprintf(`"err%d"`, n))}
+				return worlds.DataStepResult{Error: fmt.Appendf(nil, `"err%d"`, n)}
 			}
 			err := loser(t, race(write(runID, eventType, "step_race", data(1)), write(runID, eventType, "step_race", data(2))))
 			conformExpect(t, err, worlds.ErrEntityConflict, "the losing "+string(eventType))

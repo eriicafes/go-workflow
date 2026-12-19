@@ -150,9 +150,7 @@ func (w *World) vqsRequest(ctx context.Context, region worlds.Region, method, pa
 		return nil, err
 	}
 	for _, values := range []http.Header{routing, header} {
-		for key, value := range values {
-			request.Header[key] = value
-		}
+		maps.Copy(request.Header, values)
 	}
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("User-Agent", w.api.userAgent)

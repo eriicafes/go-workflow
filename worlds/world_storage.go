@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -421,9 +422,7 @@ func ExecutionTraceCarrier(executionContext map[string]any) map[string]string {
 	switch recorded := executionContext[ExecutionContextTraceCarrier].(type) {
 	case map[string]string:
 		carrier = make(map[string]string, len(recorded))
-		for key, value := range recorded {
-			carrier[key] = value
-		}
+		maps.Copy(carrier, recorded)
 	case map[string]any:
 		carrier = make(map[string]string, len(recorded))
 		for key, value := range recorded {

@@ -257,7 +257,7 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 						return hookResumeOutput{Value: value}, err
 					}
 				case "Select", "SelectOk":
-					var winner interface{}
+					var winner any
 					if operation == "Select" {
 						winner, err = workflow.Select(ctx, hook)
 					} else {
