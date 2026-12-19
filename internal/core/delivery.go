@@ -10,9 +10,8 @@ import (
 )
 
 // delivery holds what a delivery's loop keeps beside the native core: the
-// steps the core started, which run on their own goroutines, and, for a
-// flow delivery waiting on them, the live feed that tells it another writer
-// added to the run's log.
+// steps the core started and, for a flow delivery, the live feed of the run's
+// log.
 type delivery struct {
 	runtime *Runtime
 	runners worlds.RunnerSet
@@ -22,9 +21,9 @@ type delivery struct {
 	// while its inline steps run.
 	flow bool
 
-	// known holds the events the core has seen, through its reads and its
-	// writes; an event the feed brings that is not among them is another
-	// writer's. knownSlot is the highest slot among them.
+	// known holds the events the core has seen. An event the feed brings
+	// that is not among them is another writer's. knownSlot is the highest
+	// slot among them.
 	known     map[worlds.EventID]struct{}
 	knownSlot uint64
 	feed      *liveFeed
@@ -39,10 +38,9 @@ type delivery struct {
 	}
 }
 
-// awaitSteps starts the steps the core asks for and returns the core's
-// answer: the steps that returned, or, before any returns, a wake at the
-// core's until or once another writer added to the run's log, as the Workflow
-// SDK's awaitInlineProgress waits.
+// awaitSteps starts the steps the core asks for and returns once a step
+// returns, the core's until passes, or another writer adds to the run's log,
+// as the Workflow SDK's awaitInlineProgress waits.
 func (d *delivery) awaitSteps(ctx, stepsCtx context.Context, await protocol.NextAwaitSteps) (protocol.HostInput, error) {
 	for _, invocation := range await.Start {
 		go func() {
@@ -140,9 +138,7 @@ func (d *delivery) know(events []protocol.Event) {
 	}
 }
 
-// close stops the feed. A step a failed delivery leaves running is not
-// waited for: its context is cancelled, and the session it would answer is
-// freed.
+// close stops the feed. It does not wait for steps still running.
 func (d *delivery) close() {
 	if d.feed != nil {
 		d.feed.close()

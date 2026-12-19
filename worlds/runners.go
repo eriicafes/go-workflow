@@ -4,12 +4,8 @@ import (
 	"context"
 )
 
-// Runner is a registered workflow or step: the function that executes it,
-// paired with its name so core.Runtime can call it. A workflow's name is
-// derived from the workflow type, its package path and type name, and runs
-// record it to select their Runner; a step's is its function's name
-// (StepName). The function receives and returns devalue text: a workflow's
-// argument list and output, or a step's recorded input and output.
+// Runner is a registered workflow or step: its name and the function that
+// executes it.
 type Runner struct {
 	name       string
 	step       bool
@@ -59,10 +55,8 @@ func Runners(values ...Runner) RunnerSet {
 	return set
 }
 
-// Runtime executes a delivery with Go workflows: it replays the Runner of the
-// delivery's run from runners. *core.Runtime implements it. A World builds
-// one Runtime without runners and passes it to its Executor for each
-// delivery.
+// Runtime executes a delivery by replaying the Runner of the delivery's run
+// from runners.
 type Runtime interface {
 	Execute(ctx context.Context, runners RunnerSet, input QueueInput) error
 }
@@ -79,16 +73,13 @@ type Executor interface {
 }
 
 // Execute executes input with the runners in s on runtime. A run whose
-// workflow s does not hold fails with ErrWorkflowNotRegistered. The runtime
-// answers a Workflow SDK health check queued through world-http.
+// workflow s does not hold fails with ErrWorkflowNotRegistered.
 func (s RunnerSet) Execute(ctx context.Context, runtime Runtime, input QueueInput) error {
 	return runtime.Execute(ctx, s, input)
 }
 
-// BoundExecutor is an Executor with the Runtime it executes on, for World
-// code that executes a delivery with a call of Execute(ctx, input). A nil
-// Executor executes as an empty RunnerSet, which fails each run as
-// unregistered.
+// BoundExecutor is an Executor with the Runtime it executes on. A nil
+// Executor executes as an empty RunnerSet.
 type BoundExecutor struct {
 	Executor Executor
 	Runtime  Runtime

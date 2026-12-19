@@ -574,9 +574,9 @@ func conformEventShapes(t *testing.T, world worlds.World) {
 	conformExpect(t, err, worlds.ErrEventInvalid, "noop append")
 }
 
-// conformRepeats checks that a World refuses an event that repeats a
-// creation the run's log holds as a conflict (ErrEntityConflict): a
-// wait_created, a hook_created, and an attr_set of the workflow.
+// conformRepeats checks that a World refuses with ErrEntityConflict an event
+// that repeats a creation the run's log holds: a wait_created, a
+// hook_created, and an attr_set of the workflow.
 func conformRepeats(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "repeats")

@@ -144,7 +144,7 @@ func StreamSocketURL(base string, runID RunID, name, writerID string) (string, e
 
 // StreamSocketOptions configures OpenStreamSocketWriter.
 type StreamSocketOptions struct {
-	// URL is the stream socket's ws:// or wss:// URL (see StreamSocketURL).
+	// URL is the stream socket's ws:// or wss:// URL.
 	URL string
 	// Header is sent with the upgrade request.
 	Header http.Header
@@ -246,7 +246,7 @@ func (w *socketStreamWriter) writeBatch(ctx context.Context, chunks [][]byte) er
 		w.giveUp(websocket.StatusNormalClosure, "throttled")
 		return w.fallback.Write(ctx, chunks)
 	case errors.Is(err, errStreamSocketFailed):
-		// The write may or may not have landed; storing it again keeps
+		// The write may or may not have landed. Storing it again keeps
 		// the chunks, at the cost of a possible duplicate.
 		w.giveUp(websocket.StatusGoingAway, "socket failed")
 		return w.fallback.Write(ctx, chunks)
@@ -286,9 +286,8 @@ func (r streamSocketRefusal) Error() string {
 // waits for ack, its acknowledgment. A request refused with 429 is sent again
 // under a new ID after the wait the refusal asks for. Once the waits of the
 // request would pass their budget or run into the reserve before ctx's
-// deadline (see streamSocketThrottle), or when the server is draining the
-// socket, it returns errStreamSocketNotSent instead: the request did not
-// apply.
+// deadline, or when the server is draining the socket, it returns
+// errStreamSocketNotSent instead: the request did not apply.
 func (w *socketStreamWriter) requestRetrying(ctx context.Context, conn *websocket.Conn, ack string, frame func(reqID int) ([]byte, error)) error {
 	var throttle streamSocketThrottle
 	for {
@@ -435,10 +434,9 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// StreamSocketHandler returns the stream socket endpoint for world, which
-// HTTPHandler serves at <prefix>/websockets/v1/runs/{runId}/streams/{name}
-// behind the RPC endpoint's protection. Each socket is one writer, which
-// writes through world's own StreamWriterOpener when it has them.
+// StreamSocketHandler returns the stream socket endpoint for world. Each
+// socket is one writer, which writes through world's own StreamWriterOpener
+// when it has them.
 func StreamSocketHandler(world World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writerID := r.URL.Query().Get("writerId")

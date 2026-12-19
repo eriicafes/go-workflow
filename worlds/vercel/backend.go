@@ -30,9 +30,7 @@ const (
 	// API, which accepts a Vercel access token from outside a deployment.
 	DefaultProxyURL = "https://api.vercel.com/v1/workflow"
 
-	// specVersion is the spec version of every run this World creates,
-	// worlds.SpecVersion: one orchestrator per run, whose in-band writes the
-	// backend fences, over slot-numbered event IDs in a sealed log. The
+	// specVersion is the spec version of every run this World creates. The
 	// backend serves such runs only on its /v5 event routes.
 	specVersion = worlds.SpecVersion
 
@@ -424,7 +422,7 @@ func (b *backend) attempts(ctx context.Context, kind requestKind, method, path s
 }
 
 // deadlineBody is a response body under its request's deadline. With idle
-// set, the deadline is on each read; otherwise timer is the deadline of the
+// set, the deadline is on each read. Otherwise timer is the deadline of the
 // whole request. Closing it releases the deadline.
 type deadlineBody struct {
 	io.ReadCloser

@@ -47,8 +47,8 @@ func stripEventData(eventType EventType, data []byte, resolve EventsResolveData,
 	}
 	delete(object, field)
 	if raw, ok := object["startHook"]; ok && startHookMetadata && eventType == EventTypeRunCreated {
-		// A start hook's metadata is user data; its token and retention are
-		// not.
+		// A start hook's metadata is user data, but its token and retention
+		// are not.
 		var hook map[string]json.RawMessage
 		if json.Unmarshal(raw, &hook) == nil {
 			delete(hook, "metadata")
@@ -66,13 +66,11 @@ func stripEventData(eventType EventType, data []byte, resolve EventsResolveData,
 }
 
 // EventPayload returns the payload a run, step, or hook view exposes from the
-// event that recorded it: a run's Input from run_created, Output from
-// run_completed, and Error from run_failed; a step's Input from step_created,
-// or from the step_started that created an inline step, Output from step_completed, and Error from step_failed or step_retrying; and
-// a hook's Metadata from hook_created. It returns nil for other events.
-//
-// The event log is the only copy of these payloads. A World's views record
-// which event holds each one and read it back with EventPayload.
+// event that recorded it, or nil for other events. A run's Input comes from
+// run_created, its Output from run_completed and its Error from run_failed. A
+// step's Input comes from step_created or an inline step's first
+// step_started, its Output from step_completed and its Error from step_failed
+// or step_retrying. A hook's Metadata comes from hook_created.
 func EventPayload(event Event) []byte {
 	switch event.EventType {
 	case EventTypeRunCreated:
@@ -108,8 +106,7 @@ func EventPayload(event Event) []byte {
 }
 
 // EventPayloadFields returns, by event type, the Data field holding user
-// data. ScrubEventData removes it. A World that deletes data in its own
-// storage, such as in SQL, uses it to find the payloads.
+// data.
 func EventPayloadFields() map[EventType]string {
 	return maps.Clone(eventPayloadFields)
 }
@@ -146,7 +143,7 @@ type DataRunCreated struct {
 	EncryptionPublicKey string `json:"encryptionPublicKey,omitempty" cbor:"encryptionPublicKey,omitempty"`
 	// ExecutionContext is the run's executionContext.
 	ExecutionContext map[string]any `json:"executionContext,omitempty" cbor:"executionContext,omitempty"`
-	// StartHook is the hook created with the run. See StartHook.
+	// StartHook is the hook created with the run.
 	StartHook *StartHook `json:"startHook,omitempty" cbor:"startHook,omitempty"`
 	// AllowReservedAttributes permits Attributes keys that start with
 	// ReservedAttributePrefix.
@@ -211,9 +208,9 @@ func StartHookRejectionRefusal(input EventsCreateRunInput, rejection StartHookDe
 
 // ExistingRunRefusal returns the error EventsCreateRun refuses input with
 // when its run exists, with the start hook its run_created recorded,
-// runCreated, or nil when input repeats its accepted start
-// (RepeatsAcceptedStart). A start hook candidate is refused with
-// ErrStartHookRejected, and another creation with ErrRunAlreadyExists.
+// runCreated, or nil when input repeats its accepted start. A start hook
+// candidate is refused with ErrStartHookRejected, and another creation with
+// ErrRunAlreadyExists.
 func ExistingRunRefusal(runCreated []byte, input EventsCreateRunInput) error {
 	switch {
 	case RepeatsAcceptedStart(runCreated, input):
@@ -620,7 +617,7 @@ func EncodeAttrSet(input RunsSetAttributesInput) ([]byte, error) {
 	return json.Marshal(data)
 }
 
-// Run attribute limits. See CheckAttributes.
+// Run attribute limits.
 const (
 	// MaxAttributeKeyLength is the longest attribute key, in UTF-16 code
 	// units as JavaScript counts a string's length.
@@ -741,7 +738,7 @@ const (
 // RunIDMaxAge before now and RunIDMaxLead after it, unless the run is
 // created FromRunStarted: otherwise ErrEventInvalid, or ErrStartHookRejected
 // for a run with a start hook. Its attributes must be within the limits of
-// CheckAttributes (ErrAttributeInvalid).
+// CheckAttributes, or it returns ErrAttributeInvalid.
 func CheckRunCreation(input EventsCreateRunInput, now time.Time) error {
 	if !input.FromRunStarted {
 		refused := ErrEventInvalid
@@ -818,8 +815,7 @@ func AttrSetDataSize(data []byte) int {
 }
 
 // CheckAttrSet returns ErrAttributeInvalid unless the attr_set Data is within
-// MaxAttrSetDataBytes and may apply to a run's attributes
-// (CheckAttributeChanges).
+// MaxAttrSetDataBytes and may apply to a run's attributes.
 func CheckAttrSet(attributes map[string]string, data []byte) error {
 	if size := AttrSetDataSize(data); size > MaxAttrSetDataBytes {
 		return attributeError(fmt.Sprintf("Attribute eventData exceeds limit %d UTF-8 JSON bytes (received %d bytes). Split the changes into smaller setAttributes() calls.", MaxAttrSetDataBytes, size))
@@ -858,15 +854,14 @@ func CheckResumeDigest(event EventsCreateEvent, digest string) error {
 // runStatus its run.
 //
 //   - A step_created of a step that exists, and an inline step's creating
-//     step_started (StartCreatesStep) of one, are refused with
-//     ErrEntityConflict.
-//   - Any other step event needs its step (ErrStepNotFound), which must not
-//     have finished (ErrEntityConflict).
+//     step_started of one, are refused with ErrEntityConflict.
+//   - Any other step event is refused with ErrStepNotFound without its step,
+//     and with ErrEntityConflict when the step has finished.
 //   - On a finished run, a step_started, and a step_failed of a step that is
 //     not running, are refused with a *RunExpiredError. A step_completed
 //     and a step_retrying are not checked against the run.
 //   - A step_started before the step's retry is due is refused with a
-//     *TooEarlyError (CheckStepStart).
+//     *TooEarlyError.
 func CheckStepEvent(event EventsCreateEvent, exists bool, status Status, retryAfter *time.Time, runStatus Status, now time.Time) error {
 	switch event.EventType {
 	case EventTypeStepCreated:

@@ -167,9 +167,9 @@ func (m modelCall) options(ctx context.Context, input modelCallInput) (*provider
 // they arrive.
 //
 // Retries only open the model stream again, and an error part in the stream
-// ends the turn instead of retrying it: the part is written
-// and recorded in the result, and the rest of the stream is still read for its
-// finish reason and usage. The step itself is not retried, but it runs again
+// ends the turn instead of retrying it: the part is written and recorded in
+// the result, and the rest of the stream is still read for its finish reason
+// and usage. The step itself is not retried, but it runs again
 // when its delivery is interrupted, so it first writes a reset-step part that
 // makes a client discard the parts of an earlier execution.
 func doStreamStep(ctx context.Context, input modelCallInput) (result modelCallResult, err error) {
@@ -729,9 +729,6 @@ func (input modelCallInput) deadline() time.Time {
 	return time.UnixMilli(input.Deadline)
 }
 
-// cancelCause returns the cause of ctx's cancellation when ctx is done, so
-// a model call cut short by cancellation reports it instead of the
-// provider's error, and err otherwise.
 // streamChunk is a chunk read from a model stream, or the error reading
 // it.
 type streamChunk struct {
@@ -775,6 +772,9 @@ func nextChunk(ctx context.Context, chunks <-chan streamChunk) (*provider.Stream
 	}
 }
 
+// cancelCause returns the cause of ctx's cancellation when ctx is done, so
+// a model call cut short by cancellation reports it instead of the
+// provider's error, and err otherwise.
 func cancelCause(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return context.Cause(ctx)

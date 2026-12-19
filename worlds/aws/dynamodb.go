@@ -32,10 +32,11 @@ type dynamoAPI interface {
 }
 
 const (
-	// listIndex lists every run (RUNS) and every hook (HOOKS) by creation time.
+	// listIndex lists every run under RUNS and every hook under HOOKS by
+	// creation time.
 	listIndex = "list"
-	// listGroupIndex lists runs of one workflow (RUNS#<workflow>) and hooks
-	// of one run (HOOKS#<runID>) by creation time.
+	// listGroupIndex lists the runs of one workflow under RUNS#<workflow> and
+	// the hooks of one run under HOOKS#<runID> by creation time.
 	listGroupIndex = "list_group"
 
 	// maxItemBytes is DynamoDB's item size limit.
@@ -48,9 +49,9 @@ const (
 
 // CreateTable creates the DynamoDB table name in the layout World expects, with
 // on-demand billing, and waits until it is active. The table has string keys pk
-// and sk and two global secondary indexes, list (list_pk, list_sk) and
-// list_group (list_group_pk, list_group_sk), which project only their keys and
-// status.
+// and sk and two global secondary indexes, list keyed by list_pk and list_sk
+// and list_group keyed by list_group_pk and list_group_sk, which project only
+// their keys and status.
 //
 // CreateTable suits tests and DynamoDB Local. Production deployments usually
 // declare the same table with infrastructure as code, such as the module in
@@ -216,7 +217,7 @@ func resumeKey(runID, resumeID string) map[string]ddb.AttributeValue {
 	return key(runPartitionKey(runID), "RESUME#"+resumeID)
 }
 
-// Stream names are encoded so a name containing '#' cannot fall inside the
+// streamName encodes name so a name containing '#' cannot fall inside the
 // chunk key range of another stream.
 func streamName(name string) string { return base64.RawURLEncoding.EncodeToString([]byte(name)) }
 

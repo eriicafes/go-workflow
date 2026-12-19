@@ -15,8 +15,8 @@ import (
 
 // Conformance runs the World contract against Worlds created by newWorld. Each
 // subtest receives a fresh World, so implementations backed by shared storage
-// must isolate state per call (for example with a unique table, prefix, or
-// directory).
+// must isolate state per call, such as with a unique table, prefix, or
+// directory.
 func Conformance(t *testing.T, newWorld func(t *testing.T) worlds.World) {
 	t.Helper()
 	tests := []struct {
@@ -276,7 +276,7 @@ func is[E error](err error) bool {
 
 // conformExpectDropped checks the answer to a write a stream takes no more
 // data for: the local and Postgres Worlds drop it without an error, and
-// Vercel's backend refuses it (ErrStreamClosed).
+// Vercel's backend refuses it with ErrStreamClosed.
 func conformExpectDropped(t *testing.T, err error, label string) {
 	t.Helper()
 	if err != nil && !errors.Is(err, worlds.ErrStreamClosed) {

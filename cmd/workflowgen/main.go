@@ -12,8 +12,8 @@
 //
 // Flags:
 //
-//	-o file  the file to write (default runners_gen.go)
-//	-func name  the generated function's name (default Runners)
+//	-o file     the file to write, runners_gen.go by default
+//	-func name  the generated function's name, Runners by default
 package main
 
 import (

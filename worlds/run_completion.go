@@ -56,7 +56,7 @@ var notifyRetryDelays = []time.Duration{250 * time.Millisecond, time.Second, 3 *
 //
 // A missing hook is not an error: the parent is not waiting for a child, or
 // has finished. Transient failures are retried, and a failure that remains
-// is logged; a waiting parent notices the run finished at its next periodic
+// is logged. A waiting parent notices the run finished at its next periodic
 // check.
 func NotifyRunEnd(ctx context.Context, world World, runID RunID, executionContext map[string]any, status Status) {
 	if executionContext == nil {

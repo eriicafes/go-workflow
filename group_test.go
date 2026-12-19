@@ -194,7 +194,7 @@ func TestGroupsSelectByFinalMemberSettlement(t *testing.T) {
 			if err := workflow.Join(ctx, &group); err != nil {
 				return groupOutput{}, err
 			}
-			// Both are ready now; argument order must not choose the group.
+			// Both are ready now, so argument order must not choose the group.
 			winner, err = workflow.Select(ctx, &group, timer)
 			if err != nil || winner != timer {
 				return groupOutput{}, fmt.Errorf("recorded winner = %T, %v", winner, err)

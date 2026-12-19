@@ -120,11 +120,10 @@ func conformSteps(t *testing.T, world worlds.World) {
 }
 
 // conformTerminalSteps checks what a finished run admits: a step, wait, or
-// hook creation is a conflict (ErrEntityConflict, also *RunExpiredError), a
+// hook creation is an ErrEntityConflict that is also a *RunExpiredError, a
 // missing step or hook is refused as on a running run, another attempt or a
-// step_failed of a step that is not running finds the run finished
-// (*RunExpiredError), a step's step_completed and step_retrying are
-// recorded, and its waits are gone.
+// step_failed of a step that is not running is a *RunExpiredError, a step's
+// step_completed and step_retrying are recorded, and its waits are gone.
 func conformTerminalSteps(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "terminal_steps")

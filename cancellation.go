@@ -42,7 +42,7 @@ func WithTimeoutCause(ctx context.Context, duration time.Duration, cause error) 
 }
 
 // WithDeadline creates a durable cancellation context that is cancelled at deadline.
-// Expiry sets context.Cause to context.DeadlineExceeded; manual cancellation uses
+// Expiry sets context.Cause to context.DeadlineExceeded. Manual cancellation uses
 // context.Canceled. Cancellation affects steps and timers using the context, and
 // does not cancel runs. It returns ErrNoWorkflow outside workflow context.
 func WithDeadline(ctx context.Context, deadline time.Time) (context.Context, func() error, error) {

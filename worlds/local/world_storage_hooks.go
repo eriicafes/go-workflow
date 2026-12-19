@@ -232,9 +232,10 @@ func claimHook(s *store, input worlds.EventsCreateInput, created worlds.DataHook
 // forceRelease releases hook, whose token the claimant's claimantHook takes
 // by force, and returns the claim's ForceClaimedFrom. A live owner's run
 // records hook_disposed naming claimantHook in ForceClaimedBy, and
-// ForceClaimedFrom names its workflow so the runtime wakes it. A finished or missing owner's hook is disposed of
-// without an event or a wake. An owner in the claimant's own run is recorded
-// in the claimant's txn so both events commit together.
+// ForceClaimedFrom names its workflow so the runtime wakes it. A finished or
+// missing owner's hook is disposed of without an event or a wake. An owner
+// in the claimant's own run is recorded in the claimant's txn so both events
+// commit together.
 func forceRelease(claimant *txn, hook *hookRecord, token string, claimantHook worlds.HookID, now time.Time) (*worlds.HookForceClaim, error) {
 	by := &worlds.HookForceClaim{RunID: claimant.run.RunID, HookID: claimantHook}
 	from := &worlds.HookForceClaim{RunID: hook.RunID, HookID: hook.HookID}

@@ -101,7 +101,7 @@ func routes() *http.ServeMux {
 		render(w, "run", data.page)
 	})
 	mux.HandleFunc("GET /runs/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
-		// startIndex resumes from a chunk; a negative value reads the last
+		// startIndex resumes from a chunk, and a negative value reads the last
 		// chunks.
 		startIndex := 0
 		if value := r.URL.Query().Get("startIndex"); value != "" {

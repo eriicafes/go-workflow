@@ -204,18 +204,16 @@ func (message queueMessage) input() worlds.QueueInput {
 }
 
 // Queue publishes the delivery to Vercel Queues, with input.IdempotencyKey as
-// its idempotency key, so Vercel Queues stores one message per key while it
-// lives. A flow other than an intermediate hop of a wait's timer carries its
-// run ID as its concurrency key, so Vercel Queues delivers one flow of a run
-// at a time and coalesces the others into it. The message lives for
-// input.Retention, within the 1 minute to 7 days Vercel Queues accepts, or
+// its idempotency key. A flow other than an intermediate hop of a wait's timer
+// carries its run ID as its concurrency key, so Vercel Queues delivers one
+// flow of a run at a time and coalesces the others into it. The message lives
+// for input.Retention, within the 1 minute to 7 days Vercel Queues accepts, or
 // Vercel's default 24 hours, and its delay is capped an hour short of that.
 // It publishes to input.DeploymentID, or to Config.DeploymentID when that is
 // empty, and returns an error wrapping worlds.ErrDeploymentUnavailable when
 // Vercel cannot find that deployment's consumer. Its result carries the
-// message ID Vercel Queues gave the message, which a delivery of it carries
-// too, and is empty when Vercel Queues failed over to another region that
-// cannot name it.
+// message ID Vercel Queues gave the message, which is empty when Vercel
+// Queues failed over to another region that cannot name it.
 func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
@@ -250,14 +248,13 @@ func (w *World) prepareSend(input worlds.QueueInput) (queueMessage, vqsSend) {
 
 // QueueBatch publishes the deliveries with Vercel Queues' batch send: one
 // request for up to 100 messages that share a topic, a region and a
-// deployment, each message published as Queue would publish it. Requests for
-// different destinations are sent at the same time, and a request that fails
-// transiently is sent again as a single send is. The results are in the order
-// of the items, with an empty message ID for a message Vercel Queues accepted
-// without naming it. A message Vercel Queues refused has its result's Err
-// set, and Retryable as Vercel Queues says whether sending it again may
-// succeed. When a request fails, the outcome of its messages is not known and
-// QueueBatch returns the failure as its error.
+// deployment, each message published as Queue would publish it. A request
+// that fails transiently is sent again as a single send is. The results are
+// in the order of the items, with an empty message ID for a message Vercel
+// Queues accepted without naming it. A message Vercel Queues refused has its
+// result's Err set, and Retryable as Vercel Queues says whether sending it
+// again may succeed. When a request fails, the outcome of its messages is not
+// known and QueueBatch returns the failure as its error.
 func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -423,11 +420,11 @@ func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error
 			return c.redeliver(ctx, delivery, err)
 		}
 		if rerun >= vqsMaxCoalescedReruns {
-			// The last re-run Vercel Queues makes: if more messages are
+			// The last re-run Vercel Queues makes. If more messages are
 			// coalesced into the delivery meanwhile, it refuses the
 			// acknowledgment and the message is handed off, keeping its
 			// expiry and handoff count. A message due for rotation is
-			// continued on a new one first; if the acknowledgment then
+			// continued on a new one first, and if the acknowledgment then
 			// succeeds, the continuation is one extra wake.
 			if _, err := c.rotate(ctx, delivery, message); err != nil {
 				return http.StatusInternalServerError, err
@@ -462,8 +459,8 @@ func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error
 }
 
 // redeliver leaves the delivery's message for its next delivery after err:
-// after a Redelivery's delay, cut to what Vercel Queues honors, or at once
-// for a Redelivery of zero, a handoff; or after a backoff for a failure.
+// after a Redelivery's delay, cut to what Vercel Queues honors, at once for a
+// handoff, which is a Redelivery of zero, or after a backoff for a failure.
 func (c *consumer) redeliver(ctx context.Context, delivery vqsDelivery, err error) (int, error) {
 	ctx = context.WithoutCancel(ctx)
 	if redelivery, ok := worlds.RedeliveryOf(err); ok {

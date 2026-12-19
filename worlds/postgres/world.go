@@ -48,16 +48,14 @@ type Config struct {
 	// crashed worker's delivery is retried. Zero uses 1 minute.
 	LeaseDuration time.Duration
 	// Routes queues the deliveries of each workflow named by workflow name,
-	// as worlds.Routes builds it, on the queue it names, for workers that
-	// claim that queue (WorkerOptions.Queues). Other workflows are queued on
+	// as worlds.Routes builds it, on the queue it names, for workers whose
+	// WorkerOptions.Queues claim that queue. Other workflows are queued on
 	// DefaultQueue.
 	Routes map[string]string
 	// Retention is how long a run's data is kept after the run completes,
-	// fails, or is cancelled. The run's ExpiredAt is set when it finishes,
-	// its payloads read as gone once that passes, and Worker deletes them in
-	// the background: the run, step, event, and hook rows stay, and streams
-	// are left empty and closed. Zero keeps the data. A run created with
-	// $retention "0" loses its data as it finishes, whatever Retention is.
+	// fails, or is cancelled. Worker deletes the data in the background. Zero
+	// keeps the data. A run created with $retention "0" loses its data as it
+	// finishes, whatever Retention is.
 	Retention time.Duration
 	// Retentions overrides Retention for the workflows it names, by workflow
 	// name, as worlds.Retentions builds it. Zero keeps that workflow's runs
@@ -259,21 +257,18 @@ type WorkerOptions struct {
 	Concurrency int
 }
 
-// Worker runs the loop that executes deliveries with executor: a
-// worlds.RunnerSet runs them with Go workflows, and a worlds.RemoteExecutor
-// sends them to a Workflow SDK app. A nil executor fails each run as
-// unregistered.
-// It blocks until ctx is cancelled, waits for in-flight deliveries to return,
-// and returns ctx.Err(). Any number of workers in any number of processes may
-// share one database, and each delivery runs on one worker at a time. With
-// Config.Retention set, it also deletes expired runs in the background. The
-// last options apply.
+// Worker runs the loop that executes deliveries with executor. A nil executor
+// fails each run as unregistered. It blocks until ctx is cancelled, waits for
+// in-flight deliveries to return, and returns ctx.Err(). Any number of workers
+// in any number of processes may share one database, and each delivery runs on
+// one worker at a time. With Config.Retention set, it also deletes expired
+// runs in the background. The last options apply.
 //
-// The World's first Worker queues a flow for every active run first, unless
-// Config.SkipRecovery: a run whose process exited before it queued the run's
-// delivery resumes. Runs parked on a hook or a wait are left alone, and a
-// run's recovery flow is queued once while it lives, however many processes
-// start. A process that runs no Worker recovers nothing.
+// Unless Config.SkipRecovery is set, the World's first Worker queues a flow
+// for every active run, so a run whose process exited before it queued the
+// run's delivery resumes. Runs parked on a hook or a wait are left alone, and
+// a run's recovery flow is queued once while it lives, however many processes
+// start.
 func Worker(ctx context.Context, world *World, executor worlds.Executor, options ...WorkerOptions) error {
 	var option WorkerOptions
 	if len(options) > 0 {

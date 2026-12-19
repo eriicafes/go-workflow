@@ -25,9 +25,9 @@ type recoveryRun struct {
 // before it queued the run's first delivery, resumes. The queue persists, so
 // the flow is not a Recovery flow: the run's queued messages still arrive.
 //
-// A run parked on a hook or a wait is left out (see recoverableRuns), and
-// each run's flow is keyed startup-recovery:<run ID>, so a start while an
-// earlier start's flow is still queued or executing queues nothing more.
+// A run parked on a hook or a wait is left out, and each run's flow is keyed
+// startup-recovery:<run ID>, so a start while an earlier start's flow is still
+// queued or executing queues nothing more.
 func (w *World) recoverActiveRuns(ctx context.Context) error {
 	runs, err := w.recoverableRuns(ctx)
 	if err != nil {

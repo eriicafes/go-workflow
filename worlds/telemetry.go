@@ -144,8 +144,7 @@ func startPublishSpan(ctx context.Context, name string, attributes ...attribute.
 
 // StartHookResumeSpan starts the hook.resume span of a resume of the hook
 // with token, with the global OpenTelemetry tracer, as a child of the span
-// in ctx. TraceHookResume adds the hook to it once the resume finds it, and
-// EndHookResumeSpan ends it.
+// in ctx.
 func StartHookResumeSpan(ctx context.Context, token string) (context.Context, trace.Span) {
 	return Tracer().Start(ctx, "hook.resume", trace.WithAttributes(
 		attribute.String("workflow.hook.token", token),

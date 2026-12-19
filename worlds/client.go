@@ -16,9 +16,7 @@ import (
 
 type clientContextKey struct{}
 
-// NewClientContext returns a copy of ctx that carries client. Runtime.Execute
-// removes it from a delivery's context, so in a run ClientFromContext
-// reports only a Client the run's own code put in its context.
+// NewClientContext returns a copy of ctx that carries client.
 func NewClientContext(ctx context.Context, client Client) context.Context {
 	return context.WithValue(ctx, clientContextKey{}, client)
 }
@@ -31,8 +29,7 @@ func ClientFromContext(ctx context.Context) (Client, bool) {
 
 // Client is the API for starting, reading, cancelling, and resuming runs, and
 // for reading and writing their streams, from outside a run. It does not
-// execute runs. Start, Get, GetHook, and ResumeHook use the Client carried in
-// a context by workflow.NewContext or workflow.Middleware.
+// execute runs.
 //
 // The methods up to Analytics call the World method of the same name. The
 // methods after it are the Client's own.
@@ -274,10 +271,10 @@ func (c worldClient) RunsStartDeployment(ctx context.Context, input ClientRunsSt
 const maxHTTPWait = 10 * time.Second
 
 // NewHTTPClient returns a Client that calls a World served by HTTPHandler.
-// endpoint is the absolute URL of the server followed by the handler's
-// prefix, such as http://worker:8081/v1/workflow, and requests go to
-// <endpoint>/rpc. It panics when endpoint is not an absolute HTTP URL.
-// Requests use the last of clients, or http.DefaultClient when none is given.
+// endpoint is the server's absolute URL followed by the handler's prefix,
+// such as http://worker:8081/v1/workflow. It panics when endpoint is not an
+// absolute HTTP URL. Requests use the last of clients, or http.DefaultClient
+// when none is given.
 func NewHTTPClient(endpoint string, clients ...*http.Client) Client {
 	parsed, err := url.ParseRequestURI(endpoint)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -483,8 +480,6 @@ func (c *httpClient) HooksResume(ctx context.Context, input ClientHooksResumeInp
 	return c.call(ctx, "client.hooks.resume", input, nil)
 }
 
-// Spec calls client.spec once and returns its result from then on, since a
-// World's spec does not change while it serves.
 func (c *httpClient) RunKeys(ctx context.Context, input RunKeysInput) (*RunKeys, error) {
 	if cached, ok := c.runKeys.Load(input.RunID); ok {
 		return cached.(*RunKeys), nil
@@ -516,6 +511,8 @@ func (c *httpClient) RunsStartDeployment(ctx context.Context, input ClientRunsSt
 	return deploymentID, err
 }
 
+// Spec calls client.spec once and returns its result from then on, since a
+// World's spec does not change while it serves.
 func (c *httpClient) Spec(ctx context.Context) (ClientSpec, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()

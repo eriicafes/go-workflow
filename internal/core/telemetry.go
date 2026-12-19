@@ -28,15 +28,13 @@ type deliverySpan struct {
 
 type deliverySpanKey struct{}
 
-// startDeliverySpan starts the workflow.execute span of the delivery input,
-// a consumer span, as the Workflow SDK records each queue delivery. How it
-// relates to the trace the run was started in follows the trace mode of
-// WORKFLOW_TRACE_MODE: in linked mode the span is a child of the span in ctx
-// and links to that trace once the run is read. In continuous mode its parent
-// is the trace context the delivery was sent in, so deliveries chain into one
-// trace, and the span links to the span in ctx. A delivery sent without one,
-// such as a World's recovery, falls back to the trace the run was started in,
-// read from the delivery's run creation or the run.
+// startDeliverySpan starts the workflow.execute consumer span of the delivery
+// input, as the Workflow SDK records each queue delivery. In linked trace mode
+// the span is a child of the span in ctx and links to the trace the run was
+// started in once the run is read. In continuous mode its parent is the trace
+// context the delivery was sent in, so deliveries chain into one trace, and the
+// span links to the span in ctx. A delivery sent without one falls back to the
+// trace the run was started in.
 func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput) (context.Context, *deliverySpan) {
 	delivery := &deliverySpan{mode: worlds.TraceModeFromEnv()}
 	name := input.WorkflowName
@@ -132,9 +130,8 @@ func (delivery *deliverySpan) end(err error) {
 	worlds.EndSpan(delivery.span, err)
 }
 
-// traceRun records run, the run of the delivery ctx belongs to, read by a
-// World call of the core, on the delivery's span once, and in linked mode
-// links the span to the trace the run was started in.
+// traceRun records run once on the span of the delivery ctx belongs to, and
+// in linked mode links the span to the trace the run was started in.
 func traceRun(ctx context.Context, run worlds.Run) {
 	delivery, ok := ctx.Value(deliverySpanKey{}).(*deliverySpan)
 	if !ok || delivery.traced {
@@ -156,10 +153,9 @@ func traceRun(ctx context.Context, run worlds.Run) {
 	}
 }
 
-// recordStepExecutionDuration records elapsed, how long a step attempt's code
-// ran, in the Workflow SDK's workflow.step.execute.duration histogram, in
-// milliseconds, with the attempt's workflow.step.status: "error" when its code
-// returned err, "ok" otherwise.
+// recordStepExecutionDuration records elapsed in milliseconds in the Workflow
+// SDK's workflow.step.execute.duration histogram, with workflow.step.status
+// "error" when err is non-nil and "ok" otherwise.
 func recordStepExecutionDuration(ctx context.Context, elapsed time.Duration, err error) {
 	histogram, histogramErr := worlds.Meter().Float64Histogram("workflow.step.execute.duration",
 		metric.WithDescription("Duration of user step execution"),
@@ -232,10 +228,10 @@ func runTraced(ctx context.Context, run func(context.Context) ([]byte, error)) (
 	return output, err
 }
 
-// traceStepOutcome records the outcome of a step attempt on span, its
-// step.execute span, as the Workflow SDK does: completed when cause is nil;
-// otherwise the error cause, and either the retry due at retryAfter, or the
-// step's failure, as fatal or with its retries exhausted.
+// traceStepOutcome records the outcome of a step attempt on its step.execute
+// span, as the Workflow SDK does: completed when cause is nil, and otherwise
+// the error cause and either the retry due at retryAfter or the step's
+// failure.
 func traceStepOutcome(span trace.Span, invocation protocol.StepInvocation, cause error, retryAfter *time.Time) {
 	if cause == nil {
 		span.SetAttributes(attribute.String("step.status", "completed"))

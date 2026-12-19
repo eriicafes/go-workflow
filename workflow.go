@@ -20,9 +20,8 @@
 //
 // A run executes in one of two contexts. In workflow context, the runner's own
 // code executes as a flow, which replays the runner from the beginning, records
-// the operations it starts (steps, timers, hooks, webhooks, and child runs),
-// queues the steps it needs, and records the run's result once the runner
-// returns. In step context, a step function executes as a step, which replays
+// the steps, timers, hooks, webhooks, and child runs it starts, queues the
+// steps it needs, and records the run's result once the runner returns. In step context, a step function executes as a step, which replays
 // the runner up to that step and calls the step function.
 //
 // # Replay
@@ -104,17 +103,16 @@ const (
 
 // clientWait bounds each blocking client call that Run.Value and stream
 // readers make. It is long so that waiting is one blocking call rather than a
-// series of short polls, which also lets testing/synctest advance its fake
-// clock to the next timer. The HTTP client caps it per request.
+// series of short polls.
 const clientWait = time.Hour
 
 // Run is a handle to a run of a workflow whose output type is Out. Start and
-// Get return one. A Run has an independent lifetime; use Cancel to cancel it.
+// Get return one. A Run has an independent lifetime. Use Cancel to cancel it.
 //
 // A Run started in workflow context is a child run. In workflow context, every
 // Run method reads or changes the run in an inline step and replay returns the
-// recorded result. Value and ReturnValue wait for the run to finish; see
-// ReturnValue. These inline steps do not inherit managed context cancellation.
+// recorded result. These inline steps do not inherit managed context
+// cancellation.
 type Run[Out any] struct {
 	id     worlds.RunID
 	client Client
@@ -284,14 +282,11 @@ func (r *Run[Out]) Value(ctx context.Context) (Out, error) {
 // is first awaited. Outside workflow context, the promise fails with
 // ErrNoWorkflow.
 //
-// For a child run this run started, the run suspends on a system hook, its
-// child-run completion hook, which every child resumes when it finishes, so
-// waiting holds no worker and ends as soon as the child finishes. All the
-// children share the hook, and children awaited together, such as with
-// JoinOk, are read together. A timer reads them again after 5 minutes,
-// doubling up to 6 hours, in case a resume was lost. The child's output is
-// then read in an inline step. Repeated calls for a child return the same
-// promise.
+// For a child run this run started, the run suspends on its child-run
+// completion hook, which every child resumes when it finishes, so waiting
+// holds no worker and ends as soon as the child finishes. Children awaited
+// together, such as with JoinOk, are read together. Repeated calls for a
+// child return the same promise.
 //
 // For any other run, an inline step waits for the run to finish.
 func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
@@ -510,10 +505,9 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOption) (StreamW
 }
 
 // Use registers fn as the runner of workflow In. Pass the returned Runner to
-// worlds.Runners so the runtime can execute the workflow. The workflow name is
-// formed from the package path and type name of In (see worlds.WorkflowName). fn replays on every delivery, so it
-// must be deterministic. It does side effects only through steps and reads
-// time only through Now.
+// worlds.Runners so the runtime can execute the workflow. fn replays on every
+// delivery, so it must be deterministic. It does side effects only through
+// steps and reads time only through Now.
 func Use[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) worlds.Runner {
 	name := worlds.WorkflowName[In]()
 	return worlds.NewRunner(name, func(ctx context.Context, raw []byte) ([]byte, error) {
@@ -539,7 +533,7 @@ func Use[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, er
 }
 
 // Get returns a handle to the run with runID, using the Client in ctx. It does
-// not check that the run exists (see Run.Exists). It returns ErrNoClient when
+// not check that the run exists. It returns ErrNoClient when
 // ctx carries no Client and does not belong to a run.
 func Get[Out any](ctx context.Context, runID string) (*Run[Out], error) {
 	client, err := clientFromContext(ctx)
@@ -580,19 +574,14 @@ type Region = worlds.Region
 // Start without options does.
 type StartOptions struct {
 	// Deployment is the deployment the run starts on and stays pinned to.
-	// LatestDeployment starts it on the World's latest deployment, so a
-	// workflow that starts its next run before it finishes, such as a daily
-	// chain, moves to new code at that boundary instead of staying on the
-	// deployment its first run started on. Use it only for runs nothing waits
-	// on the output of, since a newer deployment may return a different
-	// output. DeploymentWithID names one. On Worlds without deployment
-	// affinity it changes nothing. The zero value is the deployment that
-	// starts the run.
+	// With LatestDeployment, a workflow that starts its next run before it
+	// finishes, such as a daily chain, moves to new code at that boundary.
+	// Use it only for runs nothing waits on the output of, since a newer
+	// deployment may return a different output. On Worlds without deployment
+	// affinity it changes nothing.
 	Deployment Deployment
-	// Retention is how long the run's data is kept after it finishes.
-	// RetainNone deletes it as soon as the run finishes, recorded as the
-	// $retention attribute, and wins over one in Attributes. The zero value,
-	// RetainDefault, leaves it to the World.
+	// Retention is how long the run's data is kept after it finishes. It is
+	// recorded as the $retention attribute and wins over one in Attributes.
 	Retention Retention
 	// Attributes are plain-text attributes set on the run as it is created,
 	// within the limits worlds.CheckAttributes enforces.
@@ -605,8 +594,7 @@ type StartOptions struct {
 	NoArgumentCompression bool
 	// Region is the region the run's data lives in and its deliveries are
 	// routed to, one of the World's regions. Only a World that implements
-	// worlds.RegionalRunIDs uses it, by tagging the run's ID; others ignore
-	// it. The zero value leaves it to the World.
+	// worlds.RegionalRunIDs uses it, and others ignore it.
 	Region Region
 	// Hook creates a hook with the run, claiming its token. When another run
 	// holds the token, Start creates no run and returns a
@@ -722,11 +710,9 @@ func (settings startSettings) startHook(keys *worlds.RunKeys) (*worlds.StartHook
 	return hook, nil
 }
 
-// runExecutionContext returns the ExecutionContext of a run started from ctx
-// whose payloads are encrypted or not: the release that started it, whether
-// it is encrypted, the trace it was started in, the run it replays, and, when
-// ctx belongs to a run, that run, whose completion hook it resumes when it
-// finishes.
+// runExecutionContext returns the ExecutionContext of a run started from ctx:
+// the release that started it, whether it is encrypted, the trace it was
+// started in, the run it replays, and the run ctx belongs to, if any.
 func (settings startSettings) runExecutionContext(ctx context.Context, encrypted bool) map[string]any {
 	// The carrier is the trace context of ctx as the configured propagator
 	// writes it, and empty outside a trace.
@@ -785,7 +771,7 @@ func (settings startSettings) attributes(lineage map[string]string) map[string]s
 // Called in workflow context, Start starts a child run in a step, so replay
 // returns the same run. The child run carries
 // worlds.ParentRunIDAttribute and worlds.RootRunIDAttribute. Cancellation of ctx
-// does not cancel the child; use Run.Cancel explicitly. Called elsewhere,
+// does not cancel the child. Use Run.Cancel to cancel it. Called elsewhere,
 // it uses the Client in ctx and returns ErrNoClient when ctx carries none.
 func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, options ...StartOptions) (_ *Run[Out], err error) {
 	name := worlds.WorkflowName[In]()
@@ -891,11 +877,10 @@ type childStartInput struct {
 }
 
 // startChild is the inline step Start uses in workflow context. It creates the
-// child run, pinned to the deployment executing the parent, or to the one its
-// StartOptions.Deployment names, and queues its first
-// delivery. The child run ID comes from worlds.NewChildRunID, so a retried
-// attempt finds the run an earlier attempt created and queues its first
-// delivery again, to the deployment it was pinned to, while it has not
+// child run, pinned to the deployment executing the parent or to the one
+// StartOptions.Deployment names, and queues its first delivery. The child's ID
+// comes from worlds.NewChildRunID, so a retried attempt finds the run an
+// earlier attempt created and queues its first delivery again while it has not
 // started.
 func startChild(ctx context.Context, input childStartInput) (_ worlds.RunID, err error) {
 	execution, ok := core.ExecutionFromContext(ctx)
@@ -966,7 +951,7 @@ const (
 // A run that has not finished is skipped and left running. Each run's
 // outcome is in the result. Called in a step, DeleteRuns sends retryable
 // failures again once, and returns a RetryableError for those that still
-// fail, so the step retries them; elsewhere they are returned for the caller
+// fail, so the step retries them. Elsewhere they are returned for the caller
 // to retry. It returns an error wrapping errors.ErrUnsupported when the
 // World does not delete run data, and ErrNotInStep in workflow code.
 func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error) {

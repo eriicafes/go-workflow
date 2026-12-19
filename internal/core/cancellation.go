@@ -19,10 +19,8 @@ type cancellationContext struct {
 	cancel context.CancelCauseFunc
 }
 
-// cancellationReference is the durable identity of a cancellation context:
-// its system hook, and the hook's token, abrt_ and an ID, which names the
-// stream that notifies running steps. Steps receive it in their input's
-// closureVars, not as an argument.
+// cancellationReference identifies a cancellation context by its system hook
+// and the hook's token. Steps receive it in their input's closureVars.
 type cancellationReference struct {
 	HookID    worlds.HookID `json:"hookId"`
 	Token     string        `json:"token"`
@@ -30,13 +28,12 @@ type cancellationReference struct {
 }
 
 // stream returns the name of the stream that notifies running steps of the
-// cancellation: strm_, the token's ID, and _system_abort.
+// cancellation.
 func (r cancellationReference) stream() string {
 	return "strm_" + strings.TrimPrefix(r.Token, "abrt_") + "_system_abort"
 }
 
-// cancellationData is a cancellation's hook payload and stream chunk:
-// its cause, as an Error.
+// cancellationData is a cancellation's hook payload and stream chunk.
 type cancellationData struct {
 	Cause error `json:"cause,omitempty"`
 }
@@ -64,8 +61,8 @@ var cancelStepRunner = worlds.NewStepRunner(cancelStepName, 3, func(ctx context.
 })
 
 // NewCancelContext creates a durable workflow cancellation context with hook
-// and stream backing. It draws an ID from the run's seed for the hook's token,
-// abrt_ and the ID, and then the hook's ID, as the SDK's AbortController does.
+// and stream backing. It draws the hook's token and then its ID from the
+// run's seed, as the SDK's AbortController does.
 func NewCancelContext(ctx context.Context, execution *Execution) (context.Context, func(error) error, error) {
 	token := "abrt_" + execution.ULID()
 	hook := DurableHook(DurableHookOptions{Execution: execution, Token: token, System: true})

@@ -451,7 +451,7 @@ func conformRunInputInLog(t *testing.T, world worlds.World) {
 // conformStartedAgain checks the answer to a run_started of a run that
 // started before. It is not started again: the local and Postgres Worlds
 // accept it and append nothing, so the answer holds no event, and Vercel's
-// backend refuses it as a conflict (ErrEntityConflict).
+// backend refuses it with ErrEntityConflict.
 func conformStartedAgain(t *testing.T, result worlds.EventResult, err error) {
 	t.Helper()
 	if errors.Is(err, worlds.ErrEntityConflict) {

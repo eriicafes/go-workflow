@@ -194,7 +194,7 @@ func conformSDKEventsCreate(t *testing.T, world worlds.World) {
 // SDK: packages/world-local/src/storage.test.ts > Storage > events > inline delta (sinceCursor) > does not return a delta on a hook_conflict when sinceCursor is omitted
 //
 // A Go World's SinceCursor delta holds the events after the cursor that
-// were in the log before the write; the write's own event is the result
+// were in the log before the write. The write's own event is the result
 // itself. Together they are what a listing after the cursor returns.
 func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 	ctx := context.Background()

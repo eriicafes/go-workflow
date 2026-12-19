@@ -71,8 +71,8 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 }
 
 func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
-	// Lock the claimant run (and, for a forced claim, the current owner's run,
-	// in run ID order to avoid deadlocks), then the token row, and append
+	// Lock the claimant run and, for a forced claim, the current owner's run,
+	// in run ID order to avoid deadlocks. Then lock the token row, and append
 	// hook_disposed, naming the claimant in ForceClaimedBy, to a live owner
 	// before the claimant's hook_created, all in one transaction.
 	if err := ctx.Err(); err != nil {
@@ -287,10 +287,9 @@ func (w *World) tokenOwner(ctx context.Context, tx pgx.Tx, token string) (worlds
 }
 
 // lockToken locks the hook claiming token, deletes it when its run finished
-// and its retention expired at at, and returns the remaining
-// holder. A token nobody claims is not locked: the claimant's insert detects
-// a concurrent claim instead. A token is held while its run is live or its
-// retention lasts.
+// and its retention expired at at, and returns the remaining holder. A token
+// nobody claims is not locked: the claimant's insert detects a concurrent
+// claim instead. A token is held while its run is live or its retention lasts.
 func (w *World) lockToken(ctx context.Context, tx pgx.Tx, token string, at time.Time) (tokenHolder, error) {
 	var holder tokenHolder
 	var retainUntil *time.Time

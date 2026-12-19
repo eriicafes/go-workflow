@@ -1,8 +1,9 @@
 // Package envelope wraps serialized data in the layers the Workflow SDK
 // stores it in, each marked by a 4-byte format prefix. Prefixes nest:
-// devalue text (devl), optionally compressed (zstd or gzip), optionally
-// encrypted with a run's key (encr) or sealed to a run's public key (encp).
-// The package reads no configuration of its own; callers choose compression
+// devalue text behind devl, optionally compressed with zstd or gzip, then
+// optionally encrypted with a run's key behind encr or sealed to a run's
+// public key behind encp.
+// The package reads no configuration of its own. Callers choose compression
 // and keys.
 package envelope
 
@@ -67,11 +68,11 @@ func Peek(data []byte) Prefix {
 }
 
 // Options says how Wrap protects and compresses devalue text. SealTo takes
-// precedence over Keys; with neither, the data is not encrypted.
+// precedence over Keys. With neither, the data is not encrypted.
 type Options struct {
-	// Keys encrypts the data with the run's key (encr).
+	// Keys encrypts the data with the run's key, behind encr.
 	Keys *RunKeys
-	// SealTo seals the data to a run's public key (encp).
+	// SealTo seals the data to a run's public key, behind encp.
 	SealTo []byte
 	// Compression is the codec to compress with. The zero value does not
 	// compress.

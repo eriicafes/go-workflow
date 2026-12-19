@@ -115,8 +115,6 @@ type countOutput struct{ N int }
 
 func (countInput) Workflow(countOutput) {}
 
-// TestStartWorkersExecuteOnce runs two workers in separate Worlds over
-// separate pools and checks every step executes exactly once.
 // executeOnce counts the executions of executeOnceStep by input.
 var executeOnce struct {
 	sync.Mutex
@@ -130,6 +128,8 @@ func executeOnceStep(_ context.Context, n int) (int, error) {
 	return n * 2, nil
 }
 
+// TestStartWorkersExecuteOnce runs two workers in separate Worlds over
+// separate pools and checks every step executes exactly once.
 func TestStartWorkersExecuteOnce(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)

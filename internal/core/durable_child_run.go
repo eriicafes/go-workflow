@@ -13,16 +13,15 @@ type ReadFinishedRuns func(ctx context.Context, runIDs []worlds.RunID) ([]worlds
 
 // AwaitChildRun starts waiting for child, a run this run started, through the
 // run's child-run completion hook, and returns a function that reports
-// whether the wait is over: the child finished, or waiting through the hook
-// failed and the caller reads the child itself. readFinished is the step that
-// reads which children finished, registered with RegisterStep.
+// whether the wait is over. When waiting through the hook fails, the wait is
+// over and the caller reads the child itself. readFinished is the step that
+// reads which children finished.
 //
-// A run has one completion hook, worlds.ChildRunCompletionToken of its ID,
-// which the first wait registers and which stays open for the rest of the
-// run. While children are awaited, the run reads the ones awaited since its
-// last read in one step, waits for payloads, each the worlds.ChildRunCompletion
-// a finished child resumes the hook with, and keeps a timer open that reads
-// every awaited child again when it fires, in case a resume was lost.
+// A run has one completion hook, which the first wait registers and which
+// stays open for the rest of the run. While children are awaited, the run
+// reads the newly awaited ones in one step, waits for the payloads finished
+// children resume the hook with, and keeps a timer that reads every awaited
+// child again in case a resume was lost.
 //
 // The hook is registered before the children are read, and a child resumes
 // it after its terminal event is recorded, so a resume that finds no hook

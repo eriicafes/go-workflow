@@ -16,7 +16,7 @@ const (
 	indexSparse    = -7
 )
 
-// A devalue value is decoded to, and encoded from, these nodes: nil (null),
+// A devalue value is decoded to, and encoded from, these nodes: nil for null,
 // Undefined, bool, string, Number, special, []any, *Object, and
 // Typed for a reduced type such as Date or Uint8Array.
 type (

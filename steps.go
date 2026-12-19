@@ -21,11 +21,10 @@ type StepOptions struct {
 	MaxRetries int
 }
 
-// UseStep registers fn as a step, so a World can run it: every step a
-// workflow calls is registered with the runners of the Worlds that execute
-// it, as workflows are with Use. The step is named by fn's function name, and
-// options set its retries, where the last option applies and the default
-// allows 3 retries.
+// UseStep registers fn as a step, so a World can run it. Every step a
+// workflow calls must be registered with the runners of the Worlds that
+// execute it. The step is named by fn's function name, and the last of
+// options sets its retries.
 func UseStep[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.Runner {
 	option := stepOptions(options)
 	return worlds.NewStepRunner(worlds.StepName(fn), option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
@@ -91,8 +90,7 @@ func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (
 	return stepResult(execution, durable)
 }
 
-// stepResult returns the Result of the step durable declared, which settles
-// when the walk reaches its result.
+// stepResult returns the Result of the step durable declared.
 func stepResult[Out any](execution *core.Execution, durable core.DurableStepResult[Out]) *Result[Out] {
 	return &Result[Out]{
 		err:     durable.Err,
@@ -105,8 +103,7 @@ func stepResult[Out any](execution *core.Execution, durable core.DurableStepResu
 }
 
 // inlineStep calls the step fn with input as an inline step and waits for
-// it. go-workflow's own steps, such as the reads of another run, use it: the
-// flow runs their first attempt itself, whatever its inline limit.
+// it. The flow runs its first attempt itself, whatever its inline limit.
 func inlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error) {
 	return inlineBackground(ctx, fn, input).Value(ctx)
 }
@@ -182,7 +179,7 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 
 // Rollback registers fn with input as a durable compensation for workflow failure.
 // Defer it after the work it reverses. Compensations run in registration order
-// and retry as fn's registration (UseRollback) allows. It panics with ErrNoWorkflow outside workflow context.
+// and retry as fn's registration with UseRollback allows. It panics with ErrNoWorkflow outside workflow context.
 func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, input In) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
@@ -202,11 +199,10 @@ func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, i
 }
 
 // Now returns the current time. In workflow context it returns the replay
-// clock: the run's creation time, moved forward to the creation time of each
-// step result, timer, hook registration, hook payload, and cancellation as it
-// is delivered to the runner, so every replay reads the same time at the same
-// point and nothing is recorded. A runner reads time only through Now, never
-// time.Now. Elsewhere, including step context, it returns time.Now().
+// clock, which starts at the run's creation time and moves forward to the
+// creation time of each result as it is delivered to the runner, so every
+// replay reads the same time at the same point. A runner reads time only
+// through Now. Elsewhere, including step context, it returns time.Now().
 func Now(ctx context.Context) time.Time {
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
 		return execution.Now()
@@ -214,12 +210,10 @@ func Now(ctx context.Context) time.Time {
 	return time.Now()
 }
 
-// RandReader returns a reader of random bytes for workflow code. Each byte is
-// drawn from the run's seed, which also draws its step, timer, and hook IDs,
-// so every replay reads the same bytes in the same order. In workflow
-// context, a runner reads randomness only through RandReader, never
-// crypto/rand or math/rand. Outside workflow context, including step context,
-// where crypto/rand is safe to use, its Read returns ErrNoWorkflow.
+// RandReader returns a reader of random bytes for workflow code. The bytes
+// are drawn from the run's seed, so every replay reads the same bytes in the
+// same order. A runner reads randomness only through RandReader. Outside
+// workflow context, including step context, its Read returns ErrNoWorkflow.
 func RandReader(ctx context.Context) io.Reader {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {

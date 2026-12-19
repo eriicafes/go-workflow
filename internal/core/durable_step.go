@@ -9,8 +9,7 @@ import (
 )
 
 type (
-	// DurableStepOptions holds the arguments to DurableStep. A step's retries
-	// come from its registration (worlds.NewStepRunner).
+	// DurableStepOptions holds the arguments to DurableStep.
 	DurableStepOptions struct {
 		Execution *Execution
 		Name      string
@@ -19,8 +18,8 @@ type (
 	// DurableInlineStepOptions holds the arguments to DurableInlineStep.
 	DurableInlineStepOptions = DurableStepOptions
 
-	// DurableStepResult is a declared step: its ID, whose result StepOutcome
-	// reads once its job is applied, or the Err declaring it failed with.
+	// DurableStepResult is the step DurableStep declared, or the error
+	// declaring it failed with.
 	DurableStepResult[T any] struct {
 		StepID worlds.StepID
 		Err    error
@@ -52,8 +51,8 @@ func DurableStep[In, Out any](ctx context.Context, options DurableStepOptions, i
 type inlineStepsKey struct{}
 
 // WithInlineSteps returns a copy of ctx whose steps DurableStep runs inline
-// whatever its limits, for go-workflow's own steps whose code needs values
-// of the context they are called with, which a step delivery lacks.
+// whatever its limits. It is for steps that need values of the calling
+// context, which a step delivery lacks.
 func WithInlineSteps(ctx context.Context) context.Context {
 	return context.WithValue(ctx, inlineStepsKey{}, true)
 }

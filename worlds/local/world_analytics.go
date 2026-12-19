@@ -10,10 +10,8 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// analytics exists because worlds.Analytics.RunsGet and RunsList share names
-// with the storage methods but take different inputs.
-// Steps, events, and hooks are read from the event log, by
-// worlds.LogAnalytics.
+// analytics is the World's worlds.Analytics, a type of its own because its
+// RunsGet and RunsList share names with the World's storage methods.
 type analytics struct {
 	worlds.LogAnalytics
 	world *World

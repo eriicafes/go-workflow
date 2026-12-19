@@ -76,9 +76,8 @@ type (
 )
 
 // IsFatal reports whether err fails a step without retrying: whether its
-// chain holds an error made by FatalError, or another fatal error, such as a
-// *SerializationError, *RunFailedError, *RunCancelledError or
-// *EncryptionKeyLookupError.
+// chain holds an error made by FatalError or another fatal error, such as a
+// *RunFailedError.
 func IsFatal(err error) bool { return worlds.IsFatal(err) }
 
 // FatalError wraps cause so that a step returning it fails without retrying.

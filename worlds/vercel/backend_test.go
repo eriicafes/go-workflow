@@ -174,7 +174,7 @@ func TestInBandRefusalCarriesTheCounters(t *testing.T) {
 
 // contractBackend returns a World to address the backend under test with:
 // the fake backend, or with live set a real project, when its credentials
-// are in the environment (see TestWorkflowsRunEndToEndLive).
+// are in the environment.
 func contractBackend(t *testing.T, live bool) *World {
 	t.Helper()
 	if !live {

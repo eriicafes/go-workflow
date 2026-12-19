@@ -21,10 +21,10 @@ const workflowPackage = "github.com/eriicafes/go-workflow"
 //
 // In runners, it reports operations that break replay, such as goroutines,
 // select, ranging over maps, time.Now, and I/O or randomness outside steps,
-// allowing calls that read from workflow.RandReader. It
-// also reports stream access outside steps, steps that are not named
-// functions or that capture variables instead of taking them as input, and
-// malformed //workflow: directives or functions they cannot register.
+// allowing calls that read from workflow.RandReader. It also reports stream
+// access outside steps, steps that are not named functions or that capture
+// variables instead of taking them as input, and malformed //workflow:
+// directives or functions they cannot register.
 var Analyzer = &analysis.Analyzer{Name: "workflowcheck", Doc: "reports invalid or non-deterministic workflows", Run: run}
 
 func run(pass *analysis.Pass) (any, error) {

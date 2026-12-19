@@ -27,7 +27,7 @@ import (
 //
 // for every event appended above afterSlot. When the backend ends a feed it
 // pushes one last run_event with end set, its status, error and message. A
-// backend that sends heartbeats says so on the ack (heartbeatMs) and then
+// backend that sends heartbeats says so in the ack's heartbeatMs and then
 // sends {reqId, type: "run_heartbeat", slot} naming the highest slot it
 // pushed: silence for heartbeatSilenceFactor intervals ends the feed, a slot
 // above the last one delivered is read from the log, and a heartbeat under
@@ -35,7 +35,7 @@ import (
 // on the feed for correctness: the runtime polls the log too.
 
 const (
-	// eventsSocketFlagsHeader lists the protocol features a client takes;
+	// eventsSocketFlagsHeader lists the protocol features a client takes.
 	// run-heartbeat asks for heartbeats.
 	eventsSocketFlagsHeader = "X-Workflow-Ws-Flags"
 	// heartbeatSilenceFactor is how many heartbeat intervals of silence end

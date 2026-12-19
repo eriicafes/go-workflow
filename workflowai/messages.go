@@ -31,7 +31,7 @@ const (
 	PartToolError           = "tool-error"
 	PartToolApprovalRequest = "tool-approval-request"
 	// PartSource is a source the model cited. Steps keep sources in their
-	// content; messages do not carry them.
+	// content, and messages do not carry them.
 	PartSource = "source"
 	// PartCustom is provider-specific content, such as a compaction, which
 	// messages carry back to the provider.

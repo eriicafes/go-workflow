@@ -285,7 +285,7 @@ func (m *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 			input.Event.EventType = worlds.EventTypeHookConflict
 		} else {
 			// A live owner is woken to read its disposal, so the claim names
-			// its workflow; a finished one's hook is disposed of quietly.
+			// its workflow. A finished one's hook is disposed of quietly.
 			by := &worlds.HookForceClaim{RunID: input.RunID, HookID: worlds.HookID(input.Event.CorrelationID)}
 			created.ForceClaimedFrom = &worlds.HookForceClaim{RunID: owner.RunID, HookID: ownerID}
 			if victim, ok := m.runs[owner.RunID]; !ok || victim.Status.Terminal() {
@@ -540,8 +540,8 @@ func (m *World) materializeLocked(event worlds.Event) {
 	}
 	m.runs[event.RunID] = run
 	if event.EventType == worlds.EventTypeRunCompleted || event.EventType == worlds.EventTypeRunFailed || event.EventType == worlds.EventTypeRunCancelled {
-		// A hook whose token is retained stays until its retention ends;
-		// every other hook of the run is deleted.
+		// A hook whose token is retained stays until its retention ends.
+		// Every other hook of the run is deleted.
 		for id, hook := range m.hooks {
 			if hook.RunID == event.RunID && (hook.TokenRetentionUntil == nil || !hook.TokenRetentionUntil.After(now)) {
 				if m.tokens[hook.Token] == id {

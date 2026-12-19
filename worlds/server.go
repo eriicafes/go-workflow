@@ -27,8 +27,8 @@ type httpOptions struct {
 // WithClientToken makes the client endpoints, RPC and the stream socket,
 // answer 401 unless a request carries token as a bearer token, such as
 // WORKFLOW_HTTP_TOKEN, which world-http sends. An empty token refuses every
-// client request, so an unset secret never opens them. Webhooks are unaffected: the hook token in their URL
-// authorizes them, since their callers can't send your credentials.
+// client request, so an unset secret never opens them. Webhooks are
+// unaffected: the hook token in their URL authorizes them.
 func WithClientToken(token string) HTTPOption {
 	want := []byte("Bearer " + token)
 	return WithClientMiddleware(func(next http.Handler) http.Handler {

@@ -47,9 +47,8 @@ func ParseHealthCheck(input QueueInput) (HealthCheck, bool) {
 
 // AnswerHealthCheck writes the answer to check to world and closes its
 // stream, as the Workflow SDK's handleHealthCheckMessage does: a JSON object
-// with healthy, correlationId, specVersion (SpecVersion), timestamp, and,
-// for a ProbeRunID of a World that encrypts runs, the run's
-// encryptionPublicKey.
+// with healthy, correlationId, specVersion, timestamp, and, for a ProbeRunID
+// of a World that encrypts runs, the run's encryptionPublicKey.
 func AnswerHealthCheck(ctx context.Context, world World, check HealthCheck) error {
 	answer := map[string]any{
 		"healthy":       true,

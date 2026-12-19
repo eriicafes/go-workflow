@@ -7,7 +7,7 @@
 // *big.Int a BigInt, *url.URL a URL, http.Header Headers, a map with keys
 // other than strings a Map, and an error an Error.
 //
-// Values are encoded to, and decoded from, a tree of nodes: nil (null),
+// Values are encoded to, and decoded from, a tree of nodes: nil for null,
 // Undefined, bool, string, Number, []any, *Object, Typed for a reduced type,
 // and devalue's special numbers.
 package devalue
@@ -37,7 +37,7 @@ type Unmarshaler interface {
 // Reduced is a value of a reduced type, devalue's ["Type", value],
 // such as a Request or a ReadableStream reference. Decoding into a
 // Reduced whose Value holds a pointer decodes the reduced value into
-// it; otherwise Value holds it as an any does.
+// it. Otherwise Value holds it as an any does.
 type Reduced struct {
 	Type  string
 	Value any

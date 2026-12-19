@@ -60,10 +60,8 @@ func (TelemetryIDGenerator) NewSpanID(ctx context.Context, traceID trace.TraceID
 
 // NewTelemetrySpanProcessor returns an OpenTelemetry span processor that
 // passes spans to next, after it gives the spans a workflow agent reports
-// when a call ends the times their events were recorded at. Until it shuts
-// down, the agent reserves the ID of each call's root span in the process,
-// so the steps the call runs nest under it; a process that runs workflow
-// agents creates it before it runs them. Use it with TelemetryIDGenerator.
+// the times their events were recorded at. Create it before running
+// workflow agents, and use it with TelemetryIDGenerator.
 func NewTelemetrySpanProcessor(next sdktrace.SpanProcessor) sdktrace.SpanProcessor {
 	reportedTelemetry.Add(1)
 	return &telemetrySpanProcessor{next: next}
@@ -218,9 +216,7 @@ func (t *agentTelemetry) parentContext(ctx context.Context) context.Context {
 
 // prepareWorkflowAgentTelemetry draws the call's telemetry call ID and, when
 // the process has a NewTelemetrySpanProcessor, reserves the IDs of the call's
-// root span in this step's trace, as a child of the span this step's span is
-// a child of, as the Workflow SDK's step of the same name reserves them for
-// its durable telemetry integrations.
+// root span as a sibling of this step's span.
 func prepareWorkflowAgentTelemetry(ctx context.Context, input struct{}) (agentTelemetry, error) {
 	prepared := agentTelemetry{CallID: callID()}
 	if reportedTelemetry.Load() == 0 {
