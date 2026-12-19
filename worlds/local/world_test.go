@@ -302,7 +302,7 @@ func TestRefusesANewerSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer newer.Close()
-	if err := newer.Prepare(context.Background()); err == nil || !strings.Contains(err.Error(), "newer release") {
+	if err := newer.Prepare(context.Background()); err == nil || !strings.Contains(err.Error(), "is newer than") {
 		t.Fatalf("Prepare = %v, want the newer schema refused", err)
 	}
 }

@@ -214,7 +214,7 @@ func migrate(ctx context.Context, conn *sql.Conn) error {
 		var value int
 		err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&value)
 		if err == nil && value > schemaVersion {
-			err = fmt.Errorf("workflow/local: the database was written by a newer release (schema %d, this release knows %d); upgrade, or delete the data directory to start over", value, schemaVersion)
+			err = fmt.Errorf("workflow/local: database schema %d is newer than %d", value, schemaVersion)
 		}
 		return value, err
 	}

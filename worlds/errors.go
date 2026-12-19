@@ -80,7 +80,7 @@ var (
 	// ErrStartHookOptions matches the error of a hook that opens its run's
 	// start hook with Metadata, MinRetention or Force, which only the start
 	// can set. The error carries the Workflow SDK's message.
-	ErrStartHookOptions = errors.New("workflow: a hook opening the run's start hook takes no MinRetention or Force; set the retention on StartOptions.Hook")
+	ErrStartHookOptions = errors.New("workflow: a hook opening the run's start hook takes no MinRetention or Force")
 	// ErrAttributeInvalid is returned for run attributes outside the limits
 	// CheckAttributes enforces.
 	ErrAttributeInvalid = errors.New("workflow: invalid run attribute")

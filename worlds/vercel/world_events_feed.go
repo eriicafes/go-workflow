@@ -187,7 +187,7 @@ func (f *eventsFeed) run(ctx context.Context, afterSlot uint64) {
 		case "run_event":
 			if end, _ := meta["end"].(bool); end {
 				status, _ := asInt(meta["status"])
-				f.fail(fmt.Errorf("workflow/vercel: the backend ended the events feed of %s (status %d, %s): %s", f.runID, status, str(meta, "error"), str(meta, "message")))
+				f.fail(fmt.Errorf("workflow/vercel: backend ended the events feed of %s: status %d: %s: %s", f.runID, status, str(meta, "error"), str(meta, "message")))
 				return
 			}
 			heard()
@@ -223,7 +223,7 @@ func (f *eventsFeed) run(ctx context.Context, afterSlot uint64) {
 				continue
 			}
 			if status, _ := asInt(meta["status"]); status < 200 || status >= 300 {
-				f.fail(fmt.Errorf("workflow/vercel: the events subscription of %s was refused (status %d, type %s)", f.runID, status, str(meta, "type")))
+				f.fail(fmt.Errorf("workflow/vercel: events subscription of %s refused: status %d, type %s", f.runID, status, str(meta, "type")))
 				return
 			}
 			acked = true
