@@ -597,7 +597,7 @@ func conformSDKResumeConvergence(t *testing.T, world worlds.World) {
 		for index := range resumes * 2 {
 			group.Go(func() {
 				resume := index / 2
-				results[index], errs[index] = write(runID, fmt.Sprintf("r_multi_%d", resume), []byte(fmt.Sprintf("[%d]", resume)))
+				results[index], errs[index] = write(runID, fmt.Sprintf("r_multi_%d", resume), fmt.Appendf(nil, "[%d]", resume))
 			})
 		}
 		group.Wait()

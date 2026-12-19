@@ -180,7 +180,7 @@ func TestSDKTelemetryModelCallEvents(t *testing.T) {
 // AI SDK: packages/workflow/src/workflow-agent-telemetry.integration.test.ts > WorkflowAgent telemetry with global integrations > %s: includes only opted-in runtime context in model-step telemetry
 func TestSDKTelemetryRuntimeContext(t *testing.T) {
 	for _, mode := range []string{"stream", "generate"} {
-		for _, include := range []*bool{nil, telemetry.Bool(false), telemetry.Bool(true)} {
+		for _, include := range []*bool{nil, new(false), new(true)} {
 			name := "unset"
 			if include != nil {
 				name = fmt.Sprint(*include)

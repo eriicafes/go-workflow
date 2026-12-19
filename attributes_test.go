@@ -22,24 +22,22 @@ type attributesOutput struct {
 
 func (attributesInput) Workflow(attributesOutput) {}
 
-func ptrTo(value string) *string { return &value }
-
 func tagFromStep(ctx context.Context, value string) (struct{}, error) {
 	return struct{}{}, workflow.SetAttributes(ctx, map[string]*string{"step": &value})
 }
 
 func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
-		if err := workflow.SetAttributes(ctx, map[string]*string{"phase": ptrTo("init"), "order": ptrTo("ord_1")}); err != nil {
+		if err := workflow.SetAttributes(ctx, map[string]*string{"phase": new("init"), "order": new("ord_1")}); err != nil {
 			return attributesOutput{}, err
 		}
 		if _, err := workflow.Step(ctx, tagFromStep, "tagged"); err != nil {
 			return attributesOutput{}, err
 		}
-		if err := workflow.SetAttributes(ctx, map[string]*string{"phase": ptrTo("done"), "order": nil}); err != nil {
+		if err := workflow.SetAttributes(ctx, map[string]*string{"phase": new("done"), "order": nil}); err != nil {
 			return attributesOutput{}, err
 		}
-		err := workflow.SetAttributes(ctx, map[string]*string{"$internal": ptrTo("x")})
+		err := workflow.SetAttributes(ctx, map[string]*string{"$internal": new("x")})
 		nilErr := workflow.SetAttributes(ctx, nil)
 		return attributesOutput{
 			Reserved: errors.Is(err, worlds.ErrAttributeInvalid) && strings.Contains(err.Error(), "allowReservedAttributes"),
@@ -103,7 +101,7 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 	if strings.Join(writes, " ") != "workflow:order,phase step:step workflow:order,phase" {
 		t.Fatalf("attribute writes = %v", writes)
 	}
-	if err := workflow.SetAttributes(ctx, map[string]*string{"a": ptrTo("b")}); !errors.Is(err, workflow.ErrNoWorkflow) {
+	if err := workflow.SetAttributes(ctx, map[string]*string{"a": new("b")}); !errors.Is(err, workflow.ErrNoWorkflow) {
 		t.Fatalf("SetAttributes outside a run = %v, want ErrNoWorkflow", err)
 	}
 }
@@ -115,7 +113,7 @@ func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
 	writeAsRun := func(ctx context.Context, _ struct{}) (struct{}, error) {
 		step := workflow.GetStepMetadata(ctx)
 		runID := worlds.RunID(workflow.GetWorkflowMetadata(ctx).RunID)
-		data, err := json.Marshal(worlds.DataAttrSet{Changes: []worlds.RunsAttributeChange{{Key: "phase", Value: ptrTo("step")}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: worlds.StepID(step.ID), Attempt: step.Attempt}})
+		data, err := json.Marshal(worlds.DataAttrSet{Changes: []worlds.RunsAttributeChange{{Key: "phase", Value: new("step")}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: worlds.StepID(step.ID), Attempt: step.Attempt}})
 		if err != nil {
 			return struct{}{}, err
 		}
@@ -147,7 +145,7 @@ func TestSetAttributesPastTheRunLimitFailsTheRun(t *testing.T) {
 	batch := func(prefix string) map[string]*string {
 		attributes := map[string]*string{}
 		for index := range 40 {
-			attributes[prefix+strconv.Itoa(index)] = ptrTo("x")
+			attributes[prefix+strconv.Itoa(index)] = new("x")
 		}
 		return attributes
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -57,7 +58,7 @@ func init() {
 	if err != nil {
 		panic(err)
 	}
-	cborDecode, err = cbor.DecOptions{DefaultMapType: reflect.TypeOf(map[string]any(nil)), MaxArrayElements: 1 << 24, MaxMapPairs: 1 << 24, MaxNestedLevels: 64}.DecMode()
+	cborDecode, err = cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any](), MaxArrayElements: 1 << 24, MaxMapPairs: 1 << 24, MaxNestedLevels: 64}.DecMode()
 	if err != nil {
 		panic(err)
 	}
@@ -478,9 +479,7 @@ func (b *backend) send(ctx context.Context, kind requestKind, method, path strin
 		cancel(nil)
 		return nil, err
 	}
-	for key, values := range header {
-		request.Header[key] = values
-	}
+	maps.Copy(request.Header, header)
 	request.Header.Set("User-Agent", b.userAgent)
 	if err := b.authorize(ctx, request.Header); err != nil {
 		cancel(nil)

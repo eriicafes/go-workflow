@@ -551,7 +551,7 @@ func memberKind(kind, name string) string {
 	return ""
 }
 
-var mapType = reflect.TypeOf(map[string]any(nil))
+var mapType = reflect.TypeFor[map[string]any]()
 
 func millis(duration time.Duration) *protocol.Millis {
 	value := protocol.Millis(duration.Milliseconds())

@@ -32,14 +32,14 @@ var (
 		return mode
 	}()
 	eventDataStrict = func() cbor.DecMode {
-		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeOf(map[string]any(nil)), ExtraReturnErrors: cbor.ExtraDecErrorUnknownField}.DecMode()
+		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any](), ExtraReturnErrors: cbor.ExtraDecErrorUnknownField}.DecMode()
 		if err != nil {
 			panic(err)
 		}
 		return mode
 	}()
 	eventDataGeneric = func() cbor.DecMode {
-		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeOf(map[string]any(nil))}.DecMode()
+		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any]()}.DecMode()
 		if err != nil {
 			panic(err)
 		}

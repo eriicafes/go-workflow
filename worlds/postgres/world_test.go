@@ -323,15 +323,13 @@ func TestConcurrentForcedClaims(t *testing.T) {
 		if i%2 == 1 {
 			world = b
 		}
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{
 				RunID: runID,
 				Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: []byte(`{"token":"forced","force":true}`)},
 			})
 			errs <- err
-		}()
+		})
 	}
 	group.Wait()
 	close(errs)

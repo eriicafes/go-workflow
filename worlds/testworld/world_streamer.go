@@ -3,7 +3,7 @@ package testworld
 import (
 	"bytes"
 	"context"
-	"sort"
+	"slices"
 	"strconv"
 	"time"
 
@@ -128,6 +128,6 @@ func (m *World) StreamsList(_ context.Context, input worlds.StreamsListInput) ([
 	for name := range m.streams[input.RunID] {
 		values = append(values, name)
 	}
-	sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	slices.Sort(values)
 	return values, nil
 }

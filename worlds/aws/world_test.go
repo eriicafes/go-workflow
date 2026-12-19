@@ -203,7 +203,7 @@ func fakeCondition(condition string, item map[string]ddb.AttributeValue, values 
 	if condition == "" {
 		return true, true
 	}
-	for _, term := range strings.Split(condition, " OR ") {
+	for term := range strings.SplitSeq(condition, " OR ") {
 		term = strings.TrimSpace(term)
 		switch {
 		case strings.HasPrefix(term, "attribute_exists(") && strings.HasSuffix(term, ")"):
@@ -289,11 +289,11 @@ func (f *fakeDynamo) UpdateItem(_ context.Context, input *dynamodb.UpdateItemInp
 	}
 	expression := awsv2.ToString(input.UpdateExpression)
 	if rest, ok := strings.CutPrefix(expression, "REMOVE "); ok {
-		for _, path := range strings.Split(rest, ",") {
+		for path := range strings.SplitSeq(rest, ",") {
 			delete(item, name(strings.TrimSpace(path)))
 		}
 	} else if rest, ok := strings.CutPrefix(expression, "SET "); ok {
-		for _, assignment := range strings.Split(rest, ",") {
+		for assignment := range strings.SplitSeq(rest, ",") {
 			path, value, ok := strings.Cut(assignment, "=")
 			attribute, found := input.ExpressionAttributeValues[strings.TrimSpace(value)]
 			if !ok || !found {
@@ -302,7 +302,7 @@ func (f *fakeDynamo) UpdateItem(_ context.Context, input *dynamodb.UpdateItemInp
 			item[name(strings.TrimSpace(path))] = attribute
 		}
 	} else if rest, ok := strings.CutPrefix(expression, "ADD "); ok {
-		for _, addition := range strings.Split(rest, ",") {
+		for addition := range strings.SplitSeq(rest, ",") {
 			path, value, ok := strings.Cut(strings.TrimSpace(addition), " ")
 			if _, found := input.ExpressionAttributeValues[value]; !ok || !found {
 				return nil, errUnsupported

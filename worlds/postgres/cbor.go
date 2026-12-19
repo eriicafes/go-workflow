@@ -11,7 +11,7 @@ import (
 // keeps as bytea, such as execution_context_cbor and start_hook_cbor, with
 // maps keyed by string.
 var cborDecoding = func() cbor.DecMode {
-	mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeOf(map[string]any(nil))}.DecMode()
+	mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any]()}.DecMode()
 	if err != nil {
 		panic(err)
 	}

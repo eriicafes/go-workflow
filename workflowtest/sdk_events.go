@@ -336,7 +336,7 @@ func conformSDKEventsList(t *testing.T, world worlds.World) {
 		for i := range 5 {
 			id := fmt.Sprintf("corr_%d", i)
 			sdkStep(t, world, runID, id, fmt.Sprintf("step-%d", i), []byte(`[]`))
-			conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, worlds.DataStepResult{Result: []byte(fmt.Sprint(i))})
+			conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, worlds.DataStepResult{Result: fmt.Append(nil, i)})
 		}
 		first, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 2}})
 		if err != nil || len(first.Data) != 2 || first.Cursor == "" {

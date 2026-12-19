@@ -96,12 +96,10 @@ func TestConcurrentStartHookAdmissions(t *testing.T) {
 			if (i+c)%2 == 1 {
 				world = b
 			}
-			group.Add(1)
-			go func() {
-				defer group.Done()
+			group.Go(func() {
 				result, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w", StartHook: &worlds.StartHook{Token: "raced"}})
 				answers <- answer{runID, result, err}
-			}()
+			})
 		}
 	}
 	group.Wait()

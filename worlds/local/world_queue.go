@@ -152,11 +152,9 @@ func (w *World) spawn(fn func(context.Context)) bool {
 		return false
 	}
 	workers, ctx := w.workers, w.ctx
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
+	workers.Go(func() {
 		fn(ctx)
-	}()
+	})
 	return true
 }
 

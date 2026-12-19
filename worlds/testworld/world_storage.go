@@ -153,10 +153,7 @@ func page[T any](values []T, pagination worlds.Pagination) worlds.Page[T] {
 	if start > len(values) {
 		start = len(values)
 	}
-	end := start + limit
-	if end > len(values) {
-		end = len(values)
-	}
+	end := min(start+limit, len(values))
 	result := worlds.Page[T]{Data: values[start:end], HasMore: end < len(values)}
 	// The last page's cursor resumes after it.
 	if end > start {

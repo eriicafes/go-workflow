@@ -61,7 +61,7 @@ func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runTest, WorkflowName: "test"}); !errors.Is(err, worlds.ErrRunAlreadyExists) {
 		t.Fatalf("duplicate run error = %v, want ErrRunAlreadyExists", err)
 	}
-	started, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runTest, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}, Options: worlds.EventsCreateOptions{EventCount: ptr(0)}})
+	started, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runTest, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}, Options: worlds.EventsCreateOptions{EventCount: new(0)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,8 @@ func TestCBORRPCAndDefaultPrefix(t *testing.T) {
 	}
 }
 
-func ptr[T any](value T) *T { return &value }
+//go:fix inline
+func ptr[T any](value T) *T { return new(value) }
 
 func TestHookTokensUseNanoIDsAlphabet(t *testing.T) {
 	const alphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict"

@@ -1,6 +1,7 @@
 package vercelworld
 
 import (
+	"maps"
 	"testing"
 	"time"
 )
@@ -13,9 +14,7 @@ func sdkAnalyticsRun(fields map[string]any) map[string]any {
 		"workflowName": "workflow//./src/w//myWorkflow",
 		"updatedAt":    "2026-07-13 17:09:11.593",
 	}
-	for key, value := range fields {
-		values[key] = value
-	}
+	maps.Copy(values, fields)
 	return values
 }
 
