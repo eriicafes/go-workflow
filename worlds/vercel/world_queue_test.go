@@ -103,7 +103,7 @@ func TestQueueConsumerNamesTheStepsAFlowRan(t *testing.T) {
 }
 
 // A Workflow SDK message without a run, such as a health check queued
-// through world-http, is delivered, and a message without one or the other is
+// through world-remote, is delivered, and a message without one or the other is
 // dropped.
 func TestQueueConsumerDeliversAnSDKMessageWithoutARun(t *testing.T) {
 	all, _, _ := newWorlds(t, 1)

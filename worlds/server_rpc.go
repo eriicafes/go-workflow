@@ -112,6 +112,8 @@ var rpcErrors = []rpcErrorKind{
 	rpcSentinel("deployment_mismatch", "internal", ErrDeploymentMismatch),
 	rpcSentinel("corrupted_event_log", "internal", ErrCorruptedEventLog),
 	rpcSentinel("delete_data_invalid", "invalid_argument", ErrDeleteDataInvalid),
+	rpcSentinel("usage_unavailable", "unimplemented", ErrUsageUnavailable),
+	rpcSentinel("usage_read_failed", "internal", ErrUsageReadFailed),
 	rpcSentinel("unsupported", "unimplemented", errors.ErrUnsupported),
 	rpcType[*ThrottleError]("throttled", "resource_exhausted"),
 	rpcSentinel("cancelled", "cancelled", context.Canceled),
@@ -145,7 +147,7 @@ func rpcType[E error](name, code string) rpcErrorKind {
 			if !ok {
 				return nil, false
 			}
-			details, _ := rpcEncoding.Marshal(found)
+			details, _ := marshalRPC(found)
 			return details, true
 		},
 		rebuild: func(details cbor.RawMessage) error {
@@ -168,7 +170,15 @@ func (e rpcVersionMismatchError) Error() string {
 	return fmt.Sprintf("workflow: RPC version does not match server: client=%d server=%d", e.client, e.server)
 }
 
-func handleRPC(writer http.ResponseWriter, request *http.Request, world World) {
+// rpcServer is what an RPC endpoint serves: a World, and the optional parts
+// of the RPC its HTTPHandler offers.
+type rpcServer struct {
+	world      World
+	manifest   *Manifest
+	streamRead bool
+}
+
+func handleRPC(writer http.ResponseWriter, request *http.Request, server rpcServer) {
 	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil || mediaType != RPCContentType {
 		http.Error(writer, "workflow: Content-Type must be application/cbor", http.StatusUnsupportedMediaType)
@@ -187,7 +197,7 @@ func handleRPC(writer http.ResponseWriter, request *http.Request, world World) {
 		writeRPC(writer, RPCResponse{Error: newRPCError(fmt.Errorf("%w: %w", errRPCInvalidInput, err))})
 		return
 	}
-	output, err := dispatchRPC(request.Context(), world, envelope)
+	output, err := dispatchRPC(request.Context(), server, envelope)
 	if err != nil {
 		writeRPC(writer, RPCResponse{Error: newRPCError(err)})
 		return
@@ -206,11 +216,14 @@ func writeRPC(writer http.ResponseWriter, response RPCResponse) {
 	_, _ = writer.Write(body)
 }
 
-func dispatchRPC(ctx context.Context, world World, request RPCRequest) (cbor.RawMessage, error) {
+func dispatchRPC(ctx context.Context, server rpcServer, request RPCRequest) (cbor.RawMessage, error) {
 	if request.RPCVersion != nil && *request.RPCVersion != RPCVersion {
 		return nil, rpcVersionMismatchError{client: *request.RPCVersion, server: RPCVersion}
 	}
+	world := server.world
 	switch request.Method {
+	case "world.spec":
+		return encodeRPC(RemoteSpecOf(world, server.manifest != nil, server.streamRead))
 	case "world.deploymentId":
 		return encodeRPC(world.DeploymentID())
 	case "runs.get":
@@ -348,7 +361,7 @@ func dispatchRPC(ctx context.Context, world World, request RPCRequest) (cbor.Raw
 			return nil, err
 		}
 		return encodeRPC(value)
-	case "events.listByCorrelationID":
+	case "events.listByCorrelationId":
 		input, err := decodeRPC[EventsListByCorrelationIDInput](request.Input)
 		if err != nil {
 			return nil, err
@@ -555,6 +568,19 @@ func dispatchRPC(ctx context.Context, world World, request RPCRequest) (cbor.Raw
 		default:
 			return nil, fmt.Errorf("%w: unknown analytics method %q", errRPCInvalidInput, request.Method)
 		}
+	case "analytics.usage.getRun":
+		input, err := decodeRPC[AnalyticsRunsGetInput](request.Input)
+		if err != nil {
+			return nil, err
+		}
+		usage, err := RunUsage(ctx, world, input.RunID)
+		if err != nil {
+			if errors.Is(err, ErrRunNotFound) || errors.Is(err, ErrUsageUnavailable) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: %w", ErrUsageReadFailed, err)
+		}
+		return encodeRPC(usage)
 	case "runs.encryptionKey":
 		input, err := decodeRPC[RunKeysInput](request.Input)
 		if err != nil {
@@ -583,8 +609,11 @@ func dispatchRPC(ctx context.Context, world World, request RPCRequest) (cbor.Raw
 			return nil, err
 		}
 		return encodeRPC(deploymentID)
-	case "client.spec":
-		return encodeRPC(ClientSpec{RPCVersion: RPCVersion, Capabilities: world.Capabilities()})
+	case "client.manifest":
+		if server.manifest == nil {
+			return nil, fmt.Errorf("%w: the server has no manifest", errors.ErrUnsupported)
+		}
+		return encodeRPC(server.manifest)
 	case "client.runs.create":
 		input, err := decodeRPC[ClientRunsCreateInput](request.Input)
 		if err != nil {
@@ -707,7 +736,7 @@ type (
 	// method, which calls WakeRun.
 	ClientRunsWakeInput struct {
 		RunID          RunID
-		CorrelationIDs []string
+		CorrelationIDs []string `cbor:"correlationIds"`
 	}
 	// ClientHooksResumeInput holds the arguments to the client.hooks.resume
 	// RPC method, which calls ResumeHook for the hook that owns Token with
@@ -951,7 +980,7 @@ func analyticsRPC[In, Out any](ctx context.Context, raw cbor.RawMessage, read fu
 }
 
 func encodeRPC(value any) (cbor.RawMessage, error) {
-	encoded, err := rpcEncoding.Marshal(value)
+	encoded, err := marshalRPC(value)
 	return cbor.RawMessage(encoded), err
 }
 

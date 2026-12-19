@@ -1,26 +1,15 @@
 {
   "name": "go-workflow",
   "version": "0.13.0",
+  "private": true,
   "description": "Event-sourced durable workflows for Go worlds.",
   "type": "module",
-  "exports": {
-    "./world-http": {
-      "types": "./world-http/dist/index.d.mts",
-      "default": "./world-http/dist/index.mjs"
-    }
-  },
-  "files": [
-    "world-http/dist"
-  ],
   "scripts": {
-    "build": "tsdown",
     "check": "tsc --noEmit",
-    "prepack": "npm run build && mv README.md .README.go.md && cp world-http/README.md README.md",
-    "postpack": "mv .README.go.md README.md",
     "release": "changeset publish",
     "test": "vitest run",
     "test:world-testing": "vitest run --config vitest.world-testing.config.ts",
-    "test:sdk-e2e": "world-http/tests/sdk-e2e/e2e-suite.sh run"
+    "test:sdk-e2e": "worlds/remote/tests/sdk-e2e/e2e-suite.sh run"
   },
   "keywords": [],
   "author": "Eric Afes <eriicafes@gmail.com>",
@@ -37,23 +26,10 @@
     "@changesets/cli": "^3.0.3",
     "@opentelemetry/api": "^1.10.0",
     "@types/node": "^26.6.5",
-    "@types/ws": "^8.18.1",
-    "@workflow/world": "^5.3.0",
+    "@workflow/world": "^5.5.2",
+    "@workflow/world-remote": "file:../workflow-sdk-native/js/world-remote",
     "@workflow/world-testing": "5.1.5",
-    "tsdown": "^0.21.10",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
-  },
-  "dependencies": {
-    "cbor-x": "^1.6.6",
-    "ws": "^8.18.3"
-  },
-  "peerDependencies": {
-    "@opentelemetry/api": "^1.9.0"
-  },
-  "peerDependenciesMeta": {
-    "@opentelemetry/api": {
-      "optional": true
-    }
   }
 }

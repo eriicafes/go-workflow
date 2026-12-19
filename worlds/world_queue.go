@@ -139,7 +139,7 @@ type (
 		// the one that sent it.
 		TraceCarrier map[string]string `json:",omitempty"`
 		// SDKMessage is set on a delivery a Workflow SDK runtime queued
-		// through world-http: the SDK's queue name and message, encoded as
+		// through world-remote: the SDK's queue name and message, encoded as
 		// the JSON object {queueName, message}, with Uint8Array values as
 		// the SDK's local queue writes them. A World stores it with the
 		// delivery unchanged. The Go Runtime ignores it.

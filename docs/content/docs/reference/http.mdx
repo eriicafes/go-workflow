@@ -5,12 +5,14 @@ icon: Network
 ---
 
 `worlds.HTTPHandler(world, prefix)`, which every World package wraps as
-`HTTP(world)`, serves three endpoints under a prefix (default `/v1/workflow`).
-It does not execute deliveries.
+`HTTP(world)`, serves four endpoints under a prefix (default `/v1/workflow`).
+It does not execute deliveries. Together they are the world-remote protocol,
+which [`@workflow/world-remote`](/docs/tooling/world-remote) speaks.
 
 | Route | Handler | Purpose |
 | --- | --- | --- |
 | `POST <prefix>/rpc` | `worlds.RPCHandler` | CBOR RPC for clients and tools |
+| `GET <prefix>/runs/{runId}/streams/{name}` | `worlds.StreamReadHandler` | streaming stream reads |
 | `GET <prefix>/websockets/v1/runs/{runId}/streams/{name}` | `worlds.StreamSocketHandler` | stream writes over a WebSocket |
 | `<prefix>/webhooks/{token}` | `worlds.WebhookHandler` | webhook requests |
 
@@ -37,14 +39,31 @@ The server answers each with `{ type: "write_ack" | "close_ack", reqId }` or
 stream is closed. A `429` is the World's rate limit (`*worlds.ThrottleError`):
 the request did not apply, and `retryAfter` names the seconds to wait. A
 writer sends it again under a new `reqId` after that wait, at least a second,
-and leaves the socket for RPC once one request's waits pass 30 seconds. `workflow.NewHTTPClient` and the `world-http` adapter open the socket
+and leaves the socket for RPC once one request's waits pass 30 seconds. `workflow.NewHTTPClient` and world-remote open the socket
 for each writer and write through RPC while it opens and when it is declined or
 fails, so a server that does not serve it still works.
+
+## Stream read
+
+`GET <prefix>/runs/{runId}/streams/{name}?startIndex=N` reads a stream as its
+chunks arrive, behind the same protection as RPC. `startIndex` defaults to 0
+and is negative to count back from the stream's end. The body is a sequence of
+frames in the stream socket's framing:
+
+| Meta | Body | Meaning |
+| --- | --- | --- |
+| `{ type: "chunks", index, numChunks }` | each chunk as a u32 length and its bytes | chunks from `index` on |
+| `{ type: "end" }` | empty | the stream is closed and every chunk was sent |
+| `{ type: "error", error }` | empty | the read failed, with an RPC error |
+| `{ type: "ping" }` | empty | sent while no chunk arrives, at most 15 seconds apart |
+
+A body that ends without `end` or `error` was cut off, and a reader reads again
+from one past the last chunk it received.
 
 ## RPC
 
 The RPC endpoint exposes the World and Client APIs. `workflow.NewHTTPClient`
-and the [`world-http` adapter](/docs/tooling/world-http) use it.
+and [world-remote](/docs/tooling/world-remote) use it.
 
 - **Request:** `POST` with `Content-Type: application/cbor` (other types get
   `415`), a body of at most 8 MiB:
@@ -78,25 +97,34 @@ and the [`world-http` adapter](/docs/tooling/world-http) use it.
 
 - **RPC version:** when `rpcVersion` is set and differs from the server's
   (`worlds.RPCVersion`, currently `1`), the request fails with
-  `invalid_argument`. Clients call `client.spec` first, which returns
-  `{ rpcVersion, capabilities }`.
+  `invalid_argument`. Clients call `world.spec` first, which returns
+  `{ rpcVersion, specVersion, deploymentId, capabilities, features }`:
+  the World's capabilities in the Workflow SDK's names, and the optional
+  features the server has, such as `analytics`, `usage`, `manifest` and
+  `streamRead`.
+
+- **Encoding:** inputs and outputs are maps with lowerCamel keys, such as
+  `runId` and `createdAt`. Keys of data maps, such as attributes, are kept as
+  they are.
 
 ### Methods
 
 | Group | Methods |
 | --- | --- |
-| World | `world.deploymentId` |
+| World | `world.spec`, `world.deploymentId` |
 | Runs | `runs.get`, `runs.list`, `runs.waitForTerminalStatus`, `runs.setAttributes`, `runs.deleteDataMany` |
 | Steps | `steps.get`, `steps.list` |
-| Events | `events.create`, `events.createRun`, `events.createBatch`, `events.get`, `events.list`, `events.listByCorrelationID` |
+| Events | `events.create`, `events.createRun`, `events.createBatch`, `events.get`, `events.list`, `events.listByCorrelationId` |
 | Hooks | `hooks.get`, `hooks.getByToken`, `hooks.list` |
 | Queue | `queue.queue`, `queue.queueBatch` |
 | Streams | `streams.write`, `streams.writeMulti`, `streams.close`, `streams.getChunks`, `streams.getInfo`, `streams.list` |
-| Analytics | `analytics.runs.get`, `analytics.runs.list`, `analytics.attributes.list`, `analytics.steps.get`, `analytics.steps.list`, `analytics.events.get`, `analytics.events.getMany`, `analytics.events.list`, `analytics.events.listByCorrelationId`, `analytics.hooks.get`, `analytics.hooks.list`, `analytics.waits.get`, `analytics.waits.list` |
+| Analytics | `analytics.runs.get`, `analytics.runs.list`, `analytics.attributes.list`, `analytics.steps.get`, `analytics.steps.list`, `analytics.events.get`, `analytics.events.getMany`, `analytics.events.list`, `analytics.events.listByCorrelationId`, `analytics.hooks.get`, `analytics.hooks.list`, `analytics.waits.get`, `analytics.waits.list`, `analytics.usage.getRun` |
 | Keys | `runs.encryptionKey` |
-| Client | `client.spec`, `client.runs.newId`, `client.runs.create`, `client.runs.startDeployment`, `client.runs.cancel`, `client.runs.wake`, `client.streams.write`, `client.streams.writeMulti`, `client.streams.close`, `client.hooks.resume` |
+| Client | `client.manifest`, `client.runs.newId`, `client.runs.create`, `client.runs.startDeployment`, `client.runs.cancel`, `client.runs.wake`, `client.streams.write`, `client.streams.writeMulti`, `client.streams.close`, `client.hooks.resume` |
 
-Most methods return the World's Go types. The event writes return the Workflow
+Most methods return the World's Go types. `analytics.usage.getRun` returns a
+run's usage, which `worlds.RunUsage` counts from its events and streams, and
+`client.manifest` the manifest given with `worlds.WithManifest`. The event writes return the Workflow
 SDK's result shapes instead: `events.create` and `events.createRun` return
 `worlds.RPCEventResult`, with the committed event and the run, step, or hook
 it changed, and `events.createBatch` returns `worlds.RPCEventBatchResult`,

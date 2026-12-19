@@ -449,11 +449,10 @@ The [`workflowdev`](workflowdev) package integrates with
 [go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Check` runs the
 analyzer before every start or reload, and `workflowdev.Web` runs the Workflow
 SDK web UI against a World served by `HTTP`. The web UI needs the Workflow SDK
-CLI and this repository's World adapter for it, installed in the directory
-go-dev runs from.
+CLI and `@workflow/world-remote`, installed in the directory go-dev runs from.
 
 ```sh
-npm install --save-dev workflow go-workflow
+npm install --save-dev workflow @workflow/world-remote
 ```
 
 ```go

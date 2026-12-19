@@ -27,7 +27,7 @@ func TestCapabilitiesReportTheQueueContract(t *testing.T) {
 }
 
 // A delivery due beyond SQS's longest delay is accepted without Scheduler,
-// as a Workflow SDK runtime queues one through world-http: it is sent with
+// as a Workflow SDK runtime queues one through world-remote: it is sent with
 // that delay, and each early arrival sends it again until it is due.
 func TestQueueHoldsALongDelayWithoutScheduler(t *testing.T) {
 	ctx := context.Background()

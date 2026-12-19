@@ -80,7 +80,7 @@ has none.
 ### Outside a deployment
 
 A script, a CLI, or the [web UI](https://go-workflow.vercel.app/docs/tooling/web-ui) behind
-[world-http](https://go-workflow.vercel.app/docs/tooling/world-http) can read and write the same storage with a
+[world-remote](https://go-workflow.vercel.app/docs/tooling/world-remote) can read and write the same storage with a
 Vercel access token:
 
 ```go

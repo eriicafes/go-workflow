@@ -28,7 +28,7 @@ const sdkWorkflowQueuePrefix = "__wkf_workflow_"
 var ErrRemoteUnauthorized = errors.New("workflow: the Workflow SDK app refused the delivery's token")
 
 // RemoteExecutor executes each delivery by sending it to a Workflow SDK app
-// whose World is world-http, at the app's flow route, which serves both flow
+// whose World is world-remote, at the app's flow route, which serves both flow
 // and step deliveries. It lets a Go World back a JavaScript app.
 //
 // A delivery is sent as the Workflow SDK's local queue sends one: a POST of
@@ -44,7 +44,7 @@ type RemoteExecutor struct {
 	// URL is the app's flow route, such as
 	// https://app.example.com/.well-known/workflow/v1/flow.
 	URL string
-	// Token is sent as a bearer token. It is the token world-http
+	// Token is sent as a bearer token. It is the token world-remote
 	// authenticates RPC requests with, the one passed to WithClientToken.
 	// Empty sends no Authorization header.
 	Token string

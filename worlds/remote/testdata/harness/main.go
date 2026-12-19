@@ -9,17 +9,18 @@
 // temporary directory; postgres, in a fresh schema of the database at
 // WORKFLOW_POSTGRES_URL, or DATABASE_URL; aws, on DynamoDB Local and
 // ElasticMQ (see openAWS); or vercel, on Vercel's workflow backend (see
-// openVercel). WORKFLOW_HTTP_TOKEN, when set, protects the client endpoints
+// openVercel). WORKFLOW_REMOTE_TOKEN, when set, protects the client endpoints
 // and authenticates the deliveries. HARNESS_DEBUG, when set, logs
 // each delivery and, on exit, every run's events; set to a path, it appends
 // the log to that file.
 //
 // HARNESS_APP=go runs the Go ports of the SDK's e2e fixtures in
-// world-http/tests/sdk-e2e in process instead, and serves the routes the
-// suite reads from the app beside the World: the manifest, the webhook
-// route, and the flow route's health check.
+// worlds/remote/tests/sdk-e2e in process instead, serves their manifest
+// through the World, and serves the routes the suite reads from the app beside
+// the World: the manifest, the webhook route, and the flow route's health
+// check.
 //
-// It prints one line of JSON with its base URL, then serves. When its standard
+// It prints one line of JSON with its URL, then serves. When its standard
 // input is a pipe, it exits once the pipe closes, which happens when the
 // process that started it exits.
 package main
@@ -42,10 +43,10 @@ import (
 	"syscall"
 	"time"
 
-	sdke2e "github.com/eriicafes/go-workflow/world-http/tests/sdk-e2e"
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 	postgresworld "github.com/eriicafes/go-workflow/worlds/postgres"
+	sdke2e "github.com/eriicafes/go-workflow/worlds/remote/tests/sdk-e2e"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"github.com/fxamacker/cbor/v2"
 	"github.com/jackc/pgx/v5"
@@ -82,7 +83,7 @@ func main() {
 		log.Fatal(err)
 	}
 	baseURL := "http://" + listener.Addr().String() + worlds.HTTPPrefixPath("")
-	token := os.Getenv("WORKFLOW_HTTP_TOKEN")
+	token := os.Getenv("WORKFLOW_REMOTE_TOKEN")
 	remote := &remote{token: token}
 	if url := os.Getenv("HARNESS_REMOTE_URL"); url != "" {
 		remote.url.Store(&url)
@@ -114,6 +115,9 @@ func main() {
 	if token != "" {
 		options = append(options, worlds.WithClientToken(token))
 	}
+	if goApp {
+		options = append(options, worlds.WithManifest(sdke2e.Manifest()))
+	}
 	mux := http.NewServeMux()
 	var handler http.Handler = worlds.HTTPHandler(world, "", options...)
 	if os.Getenv("HARNESS_DEBUG") != "" {
@@ -131,11 +135,11 @@ func main() {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	if goApp {
-		mux.Handle("GET "+sdke2e.ManifestPath, sdke2e.Manifest())
+		mux.Handle("GET "+sdke2e.ManifestPath, sdke2e.ManifestHandler())
 		mux.Handle("/.well-known/workflow/v1/webhook/", worlds.WebhookHandler(world))
 		mux.Handle("/.well-known/workflow/v1/flow", worlds.WithHealthCheck(nil))
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"baseURL": baseURL}); err != nil {
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"url": baseURL}); err != nil {
 		log.Fatal(err)
 	}
 	// Node.js gives a child a socket for its standard input, and a shell a

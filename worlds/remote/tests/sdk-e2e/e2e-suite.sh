@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Runs the Workflow SDK's e2e suite against a Go World. The SDK's nitro-v3
-# workbench app runs with world-http as its World, backed by the harness in
-# world-http/testdata/harness, which delivers to the app with a
+# workbench app runs with world-remote as its World, backed by the harness in
+# worlds/remote/testdata/harness, which delivers to the app with a
 # worlds.RemoteExecutor. With SDK_APP=go, the suite runs the Go ports of its
-# fixtures in world-http/tests/sdk-e2e instead, which the harness runs in
+# fixtures in worlds/remote/tests/sdk-e2e instead, which the harness runs in
 # process and declares in their e2e-conformance.json.
 #
 #   e2e-suite.sh prepare   installs and builds the app in SDK_DIR
@@ -19,7 +19,7 @@ set -euo pipefail
 
 : "${SDK_DIR:?SDK_DIR must be a checkout of github.com/vercel/workflow}"
 SDK_DIR="$(cd "$SDK_DIR" && pwd)"
-ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
 case "$SDK_DIR/" in
 "$ROOT"/*)
 	echo "SDK_DIR must be outside $ROOT" >&2
@@ -35,9 +35,11 @@ GO_APP_DIR="${GO_APP_DIR:-$SDK_DIR/workbench/go}"
 APP_PORT="${APP_PORT:-3000}"
 HARNESS_PORT="${HARNESS_PORT:-4100}"
 
-export WORKFLOW_HTTP_TOKEN="${WORKFLOW_HTTP_TOKEN:-sdk-e2e}"
-export WORKFLOW_HTTP_BASE_URL="http://127.0.0.1:$HARNESS_PORT/v1/workflow"
-export WORKFLOW_TARGET_WORLD="$ROOT/world-http/dist/index.mjs"
+export WORKFLOW_REMOTE_TOKEN="${WORKFLOW_REMOTE_TOKEN:-sdk-e2e}"
+export WORKFLOW_REMOTE_URL="http://127.0.0.1:$HARNESS_PORT/v1/workflow"
+# The app loads world-remote from this repository's node_modules by path, as
+# the checkout's own node_modules does not have it.
+export WORKFLOW_TARGET_WORLD="$ROOT/node_modules/@workflow/world-remote/dist/index.mjs"
 # Go Worlds create spec 9 runs, which the suite checks against this.
 export WORKFLOW_SPEC_VERSION=9
 # The app serves its manifest, which the suite reads, when built with this.
@@ -62,10 +64,10 @@ run() {
 	bin="$(mktemp -d)"
 	trap 'kill "${pids[@]:-}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$bin"' EXIT
 
-	(cd "$ROOT" && npm run build >/dev/null && go build -o "$bin/harness" ./world-http/testdata/harness)
+	(cd "$ROOT" && go build -o "$bin/harness" ./worlds/remote/testdata/harness)
 
 	if [ "$SDK_APP" = go ]; then
-		cp "$ROOT/world-http/tests/sdk-e2e/e2e-conformance.json" "$GO_APP_DIR/"
+		cp "$ROOT/worlds/remote/tests/sdk-e2e/e2e-conformance.json" "$GO_APP_DIR/"
 		HARNESS_ADDR="127.0.0.1:$HARNESS_PORT" HARNESS_APP=go "$bin/harness" </dev/null &
 		pids+=($!)
 		app_url="http://127.0.0.1:$HARNESS_PORT"

@@ -29,7 +29,7 @@ run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "go"})
 
 `New` takes any `worlds.Executor`: a `worlds.RunnerSet` runs deliveries with Go
 workflows, and a `worlds.RemoteExecutor` sends them to a Workflow SDK app (see
-[world-http](/docs/tooling/world-http)). `New(nil)` fails every run as
+[world-remote](/docs/tooling/world-remote)). `New(nil)` fails every run as
 unregistered.
 
 Waiting for runs and stream chunks blocks on a change notification rather than
