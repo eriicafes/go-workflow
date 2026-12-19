@@ -241,7 +241,7 @@ How it works:
 
 - **Pinned at start.** `workflow.Start` records the World's deployment ID on the
   new run (`Run.DeploymentID`). Runs started from JavaScript through the
-  [world-http adapter](/docs/tooling/world-http) get the Go World's deployment ID.
+  [world-remote](/docs/tooling/world-remote) get the Go World's deployment ID.
 - **Addressed to the run's deployment.** Every delivery for a run is sent to
   its deployment, including the ones queued from outside the run: hook and
   webhook resumes, `WakeUp`, and the hops of long timers. A newer deployment handling a

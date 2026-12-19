@@ -170,7 +170,7 @@ type (
 	// RunsDeleteDataManyInput holds the arguments to RunsDeleteDataMany:
 	// one to MaxDeleteDataRunIDs unique run IDs.
 	RunsDeleteDataManyInput struct {
-		RunIDs []RunID
+		RunIDs []RunID `cbor:"runIds"`
 	}
 	// RunsDeleteDataManyResult is the result of RunsDeleteDataMany: one
 	// result per requested run, in order, and a count of each outcome.

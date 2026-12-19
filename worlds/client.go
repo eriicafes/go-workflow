@@ -119,9 +119,9 @@ type Client interface {
 // ClientSpec describes the World a Client calls.
 type ClientSpec struct {
 	// RPCVersion is the RPC protocol version of the server.
-	RPCVersion int `cbor:"rpcVersion"`
+	RPCVersion int
 	// Capabilities reports the optional behavior the World implements.
-	Capabilities Capabilities `cbor:"capabilities"`
+	Capabilities Capabilities
 }
 
 // CreateRun creates a run and queues its first delivery, as StartRun does. It
@@ -302,7 +302,7 @@ type httpClient struct {
 func (c *httpClient) call(ctx context.Context, method string, input, output any) error {
 	var raw cbor.RawMessage
 	if input != nil {
-		encoded, err := rpcEncoding.Marshal(input)
+		encoded, err := marshalRPC(input)
 		if err != nil {
 			return err
 		}
@@ -511,7 +511,7 @@ func (c *httpClient) RunsStartDeployment(ctx context.Context, input ClientRunsSt
 	return deploymentID, err
 }
 
-// Spec calls client.spec once and returns its result from then on, since a
+// Spec calls world.spec once and returns its result from then on, since a
 // World's spec does not change while it serves.
 func (c *httpClient) Spec(ctx context.Context) (ClientSpec, error) {
 	c.mutex.Lock()
@@ -519,12 +519,13 @@ func (c *httpClient) Spec(ctx context.Context) (ClientSpec, error) {
 	if c.spec != nil {
 		return *c.spec, nil
 	}
-	var output ClientSpec
-	if err := c.call(ctx, "client.spec", nil, &output); err != nil {
+	var output RemoteSpec
+	if err := c.call(ctx, "world.spec", nil, &output); err != nil {
 		return ClientSpec{}, err
 	}
-	c.spec = &output
-	return output, nil
+	spec := output.ClientSpec()
+	c.spec = &spec
+	return spec, nil
 }
 
 type httpAnalytics struct{ client *httpClient }

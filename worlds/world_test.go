@@ -349,7 +349,7 @@ func TestCBORRPCAndDefaultPrefix(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	assertRPCError(t, response, "conflict")
 
-	body, err = cbor.Marshal(rpcRequest{Method: "client.spec"})
+	body, err = cbor.Marshal(rpcRequest{Method: "world.spec"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,11 +366,12 @@ func TestCBORRPCAndDefaultPrefix(t *testing.T) {
 	if envelope.Error != nil {
 		t.Fatal(envelope.Error)
 	}
-	var spec worlds.ClientSpec
+	var spec worlds.RemoteSpec
 	if err := cbor.Unmarshal(envelope.Output, &spec); err != nil {
 		t.Fatal(err)
 	}
-	if spec.RPCVersion != worlds.RPCVersion || !spec.Capabilities.Analytics || !spec.Capabilities.SetAttributes {
+	if spec.RPCVersion != worlds.RPCVersion || spec.SpecVersion != worlds.SpecVersion || !spec.Features.Analytics || !spec.Features.SetAttributes ||
+		!spec.Features.Usage || !spec.Features.StreamRead || spec.Features.Manifest || spec.Capabilities.HookRetention == nil {
 		t.Fatalf("spec=%#v", spec)
 	}
 }

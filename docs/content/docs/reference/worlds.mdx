@@ -55,7 +55,7 @@ should be retried. `Execute` filters managed cancellation bindings and removes a
 `NewClientContext`, so a run never uses a Client it inherited.
 
 A delivery without a run ID holds nothing for Go workflows and returns nil,
-except a Workflow SDK health check queued through world-http, the probe of the
+except a Workflow SDK health check queued through world-remote, the probe of the
 SDK's `healthCheck` and `workflow health`: `Execute` answers it as an SDK app
 does, writing `{"healthy": true, "correlationId": ..., "specVersion": ...}` to
 the stream `HealthCheckStreamName(id)` of `HealthCheckRunID(id)` and closing

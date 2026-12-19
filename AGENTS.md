@@ -28,8 +28,11 @@ read them.
 - `internal/`: `devalue` and `envelope` (the SDK's payload formats),
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
   skipped).
-- `world-http/`: the npm package (TypeScript) that lets a JS Workflow SDK app
-  use a Go World over HTTP. Its tests are in `world-http/tests`.
+- `worlds/remote/`: tests that drive a Go World served by `worlds.HTTPHandler`
+  through `@workflow/world-remote`, the JS World of the world-remote protocol,
+  which lives in `../workflow-sdk-native/js/world-remote`. `testdata/` holds the
+  Go server and the harness of the SDK's suites, `tests/` the vitest tests, the
+  SDK's World test suite and the Go ports of the SDK's e2e fixtures.
 - `docs/`: the docs site (Fumadocs on Next.js; see `docs/AGENTS.md`). Guides
   are in `docs/content/docs`.
 - `skills/`: agent skills for users of the library.
@@ -41,9 +44,8 @@ read them.
 go vet ./...
 go test ./...                    # Postgres and AWS tests need their services; see below
 go test ./... -run SDK           # only tests ported from the SDKs
-npm ci && npm run check          # type-check world-http
-npm test                         # world-http tests (vitest)
-npm run build                    # build world-http
+npm ci && npm run check          # type-check worlds/remote/tests
+npm test                         # worlds/remote tests (vitest)
 pnpm --dir docs dev              # docs dev server
 ```
 
@@ -86,8 +88,8 @@ CI pins both commits (`SDK_COMMIT`, `AI_SDK_COMMIT`).
 
 - Name test files after the file they test (`world_streamer_test.go`), never
   after a topic. Shared test helpers live once in one of those files; don't add
-  catch-all files like `export_test.go`. In world-http, shared helpers are in
-  `world-http/tests/helpers.ts`.
+  catch-all files like `export_test.go`. In `worlds/remote/tests`, shared
+  helpers are in `helpers.ts`.
 - Put a file's main content first and helpers at the bottom. Split large files
   by component, and keep a class's members inside the class.
 - Write plain comments that state the rule or what the code does. Don't narrate

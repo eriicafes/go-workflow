@@ -37,7 +37,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          changed=$(git diff --name-only "$BASE" HEAD | grep -v '\.md$' | grep -E '^([^/]+\.go|go\.(mod|sum)|worlds/[^/]+\.go|worlds/(core|vercel|testworld)/|internal/(devalue|envelope|sdkerror)/|workflowtest/|world-http/|package-lock\.json|\.github/workflows/)' || true)
+          changed=$(git diff --name-only "$BASE" HEAD | grep -v '\.md$' | grep -E '^([^/]+\.go|go\.(mod|sum)|worlds/[^/]+\.go|worlds/(core|vercel|testworld)/|internal/(devalue|envelope|sdkerror)/|workflowtest/|worlds/remote/|package-lock\.json|\.github/workflows/)' || true)
           if [ -n "$changed" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
 
   test:
@@ -65,12 +65,28 @@ jobs:
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
+    # workflow-sdk-native is checked out beside this repository, where go.mod's
+    # replace and package.json's file dependency find it.
+    defaults:
+      run:
+        working-directory: go-workflow
     steps:
-      - uses: actions/checkout@v7
-      - name: Setup Go
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          path: go-workflow
+      - &checkout-native
+        name: Checkout workflow-sdk-native
+        uses: actions/checkout@v7
+        with:
+          repository: eriicafes/workflow-sdk-native
+          path: workflow-sdk-native
+      - &setup-go
+        name: Setup Go
         uses: actions/setup-go@v6
         with:
           go-version: '1.26.x'
+          cache-dependency-path: go-workflow/go.sum
       - name: Vet
         run: go vet ./...
       - name: Wait for backing services
@@ -87,24 +103,32 @@ jobs:
   test-js:
     name: Test JS
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go-workflow
     steps:
-      - uses: actions/checkout@v7
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.x'
-      - uses: actions/setup-node@v6
+      - *checkout
+      - *checkout-native
+      - *setup-go
+      - &setup-node
+        uses: actions/setup-node@v6
         with:
           node-version: 24.x
+      - &setup-pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: workflow-sdk-native/js/package.json
+      - &build-world-remote
+        name: Build world-remote
+        working-directory: workflow-sdk-native/js
+        run: pnpm install --frozen-lockfile --filter @workflow/world-remote && pnpm --filter @workflow/world-remote build
       - run: npm ci
       - name: Type check
         run: npm run check
       - name: Run tests
         run: npm test
-      - name: Build
-        run: npm run build
       - name: Check Go-written payloads with the Workflow SDK
-        working-directory: worlds/testdata/payload
+        working-directory: go-workflow/worlds/testdata/payload
         run: |
           npm ci
           WORKFLOW_PAYLOAD_VECTORS_OUT="$PWD/go-vectors.json" go test ../.. -run TestWriteGoPayloadVectors -count=1
@@ -142,15 +166,16 @@ jobs:
     env:
       HARNESS_WORLD: ${{ matrix.world }}
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    defaults:
+      run:
+        working-directory: go-workflow
     steps:
-      - uses: actions/checkout@v7
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.x'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24.x
+      - *checkout
+      - *checkout-native
+      - *setup-go
+      - *setup-node
+      - *setup-pnpm
+      - *build-world-remote
       - run: npm ci
       - name: Run the Workflow SDK's World test suite
         run: npm run test:world-testing
@@ -167,19 +192,20 @@ jobs:
       WORKFLOW_VERCEL_AUTH_TOKEN: ${{ secrets.WORKFLOW_VERCEL_AUTH_TOKEN }}
       WORKFLOW_VERCEL_PROJECT: ${{ vars.WORKFLOW_VERCEL_PROJECT }}
       WORKFLOW_VERCEL_TEAM: ${{ vars.WORKFLOW_VERCEL_TEAM }}
+    defaults:
+      run:
+        working-directory: go-workflow
     steps:
-      - uses: actions/checkout@v7
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.x'
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24.x
+      - *checkout
+      - *checkout-native
+      - *setup-go
+      - *setup-node
       # The Go live tests run first, so a backend that refuses the project
       # fails the job in a minute, before the suite waits out its timeouts.
       - name: Run the Vercel World's live tests
         run: go test ./worlds/vercel -run Live -count=1 -timeout 10m -v
+      - *setup-pnpm
+      - *build-world-remote
       - run: npm ci
       - name: Run the Workflow SDK's World test suite
         run: npm run test:world-testing
@@ -227,22 +253,15 @@ jobs:
       # The vercel/workflow commit whose e2e suite and workbench app run.
       SDK_COMMIT: &sdk-commit f717314b6fa8e91d653f56f90b9a1facf36a5f38
     steps:
-      - uses: actions/checkout@v7
-        with:
-          path: go-workflow
+      - *checkout
+      - *checkout-native
       - uses: actions/checkout@v7
         with:
           repository: vercel/workflow
           ref: ${{ env.SDK_COMMIT }}
           path: sdk
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.x'
-          cache-dependency-path: go-workflow/go.sum
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24.x
+      - *setup-go
+      - *setup-node
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: sdk/package.json
@@ -252,9 +271,10 @@ jobs:
             ~/.cargo/registry
             sdk/target
           key: sdk-cargo-${{ env.SDK_COMMIT }}
+      - *build-world-remote
       - run: npm ci
       - name: Build the Workflow SDK's workbench app
-        run: world-http/tests/sdk-e2e/e2e-suite.sh prepare
+        run: worlds/remote/tests/sdk-e2e/e2e-suite.sh prepare
       - name: Run the Workflow SDK's e2e suite
         run: npm run test:sdk-e2e
       - name: Run the Workflow SDK's e2e suite on the Go fixtures
@@ -280,22 +300,15 @@ jobs:
       WORKFLOW_VERCEL_PROJECT: ${{ vars.WORKFLOW_VERCEL_PROJECT }}
       WORKFLOW_VERCEL_TEAM: ${{ vars.WORKFLOW_VERCEL_TEAM }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          path: go-workflow
+      - *checkout
+      - *checkout-native
       - uses: actions/checkout@v7
         with:
           repository: vercel/workflow
           ref: ${{ env.SDK_COMMIT }}
           path: sdk
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.x'
-          cache-dependency-path: go-workflow/go.sum
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24.x
+      - *setup-go
+      - *setup-node
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: sdk/package.json
@@ -305,9 +318,10 @@ jobs:
             ~/.cargo/registry
             sdk/target
           key: sdk-cargo-${{ env.SDK_COMMIT }}
+      - *build-world-remote
       - run: npm ci
       - name: Build the Workflow SDK's workbench app
-        run: world-http/tests/sdk-e2e/e2e-suite.sh prepare
+        run: worlds/remote/tests/sdk-e2e/e2e-suite.sh prepare
       # parallelStepsThenWebhookWorkflow polls the backend's hook listing,
       # which shows a new hook about 20 seconds after it is created, for 10
       # hooks in a row: more than the test's 180 seconds.
@@ -345,11 +359,8 @@ jobs:
           ref: ${{ env.AI_SDK_COMMIT }}
           path: ai-sdk
           sparse-checkout: packages/workflow/src
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.26.x'
-          cache-dependency-path: go-workflow/go.sum
+      - *checkout-native
+      - *setup-go
       - name: Check every SDK test is ported or skipped
         working-directory: go-workflow
         run: go test ./internal/sdkdrift/ -run TestSDKTestsAreAccountedFor -count=1 -v
@@ -359,19 +370,21 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'push' }}
     needs: [test, test-js, world-testing, sdk-e2e, sdk-drift]
+    defaults:
+      run:
+        working-directory: go-workflow
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24.x
-
+      - *checkout
+      - *checkout-native
+      - *setup-node
+      - *setup-pnpm
+      - *build-world-remote
       - run: npm ci
 
+      # The package is private, so publishing tags the release instead.
       - name: Create Release Pull Request
         id: changesets
         uses: changesets/action@v2
         with:
+          cwd: go-workflow
           publish-script: npm run release
-        env:
-          NPM_CONFIG_PROVENANCE: true

@@ -85,6 +85,12 @@ var (
 	// ErrDeleteDataInvalid is returned by RunsDeleteDataMany for a request
 	// without one to MaxDeleteDataRunIDs unique run IDs.
 	ErrDeleteDataInvalid = errors.New("workflow: invalid delete data request")
+	// ErrUsageUnavailable is returned for a run's usage by a World that
+	// cannot count it.
+	ErrUsageUnavailable = errors.New("workflow: run usage is unavailable")
+	// ErrUsageReadFailed wraps a failure to count a run's usage that may
+	// not happen again.
+	ErrUsageReadFailed = errors.New("workflow: run usage could not be read")
 )
 
 func init() {

@@ -150,7 +150,7 @@ client endpoints, RPC and the stream socket. Webhook requests still pass, since 
 credentials:
 
 ```go
-handler := postgresworld.HTTP(world, worlds.WithClientToken(os.Getenv("WORKFLOW_HTTP_TOKEN")))
+handler := postgresworld.HTTP(world, worlds.WithClientToken(os.Getenv("WORKFLOW_REMOTE_TOKEN")))
 log.Fatal(http.ListenAndServe(":8081", handler))
 ```
 
@@ -159,8 +159,8 @@ them open. For other checks, such as a session or an IP allowlist,
 `worlds.WithClientMiddleware(middleware)` wraps only the client endpoints in
 your own middleware.
 
-The [world-http adapter](/docs/tooling/world-http), and so the
-[web UI](/docs/tooling/web-ui), sends `WORKFLOW_HTTP_TOKEN` as the bearer token.
+The [world-remote](/docs/tooling/world-remote), and so the
+[web UI](/docs/tooling/web-ui), sends `WORKFLOW_REMOTE_TOKEN` as the bearer token.
 Go clients send it through their `*http.Client`:
 
 ```go
@@ -174,7 +174,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 client := workflow.NewHTTPClient(
 	"http://workflow-worker:8081/v1/workflow",
-	&http.Client{Transport: bearer{os.Getenv("WORKFLOW_HTTP_TOKEN")}},
+	&http.Client{Transport: bearer{os.Getenv("WORKFLOW_REMOTE_TOKEN")}},
 )
 ```
 

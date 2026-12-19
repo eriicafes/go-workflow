@@ -60,7 +60,7 @@ func TestRPCClassifiesMissingWorldRecordsAsNotFound(t *testing.T) {
 
 func TestRPCRejectsMismatchedRPCVersion(t *testing.T) {
 	version := worlds.RPCVersion + 1
-	body, err := cbor.Marshal(rpcRequest{Method: "client.spec", RPCVersion: &version})
+	body, err := cbor.Marshal(rpcRequest{Method: "world.spec", RPCVersion: &version})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +180,8 @@ func TestRPCEncodesTimesAsTaggedRFC3339(t *testing.T) {
 	if err := cbor.Unmarshal(envelope.Output, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if createdAt := fields["CreatedAt"]; len(createdAt) == 0 || createdAt[0] != 0xc0 {
-		t.Fatalf("CreatedAt = %x, want tag 0", createdAt)
+	if createdAt := fields["createdAt"]; len(createdAt) == 0 || createdAt[0] != 0xc0 {
+		t.Fatalf("createdAt = %x, want tag 0", createdAt)
 	}
 	var got worlds.Run
 	if err := cbor.Unmarshal(envelope.Output, &got); err != nil {
@@ -228,26 +228,26 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 	// A run created without an ID gets one, and the result carries the run.
 	created := callRPC(t, handler, "events.createRun", worlds.EventsCreateRunInput{WorkflowName: "rpc", Input: []byte(`"in"`)})
 	var run worlds.Run
-	if err := cbor.Unmarshal(created["Run"], &run); err != nil || run.RunID == "" || run.WorkflowName != "rpc" {
+	if err := cbor.Unmarshal(created["run"], &run); err != nil || run.RunID == "" || run.WorkflowName != "rpc" {
 		t.Fatalf("createRun run = %#v err=%v", run, err)
 	}
 	var event worlds.Event
-	if err := cbor.Unmarshal(created["Event"], &event); err != nil || event.EventType != worlds.EventTypeRunCreated || event.RunID != run.RunID {
+	if err := cbor.Unmarshal(created["event"], &event); err != nil || event.EventType != worlds.EventTypeRunCreated || event.RunID != run.RunID {
 		t.Fatalf("createRun event = %#v err=%v", event, err)
 	}
 
 	// A step event carries the step it changed, and no run.
 	stepData, _ := json.Marshal(worlds.DataStepCreated{StepName: "pkg.step", Input: json.RawMessage(`1`)})
 	step := callRPC(t, handler, "events.create", worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}})
-	if _, ok := step["Run"]; ok {
+	if _, ok := step["run"]; ok {
 		t.Fatalf("step event result has a run: %v", step)
 	}
 	var value worlds.Step
-	if err := cbor.Unmarshal(step["Step"], &value); err != nil || value.StepID != "step_rpc" || value.StepName != "pkg.step" {
+	if err := cbor.Unmarshal(step["step"], &value); err != nil || value.StepID != "step_rpc" || value.StepName != "pkg.step" {
 		t.Fatalf("step event step = %#v err=%v", value, err)
 	}
 	var allocated int
-	if err := cbor.Unmarshal(step["Allocated"], &allocated); err != nil || allocated != 1 {
+	if err := cbor.Unmarshal(step["allocated"], &allocated); err != nil || allocated != 1 {
 		t.Fatalf("step event allocated = %d err=%v", allocated, err)
 	}
 
@@ -264,7 +264,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 		Error  string
 		Event  *worlds.Event
 	}
-	if err := cbor.Unmarshal(batch["Results"], &results); err != nil || len(results) != 3 {
+	if err := cbor.Unmarshal(batch["results"], &results); err != nil || len(results) != 3 {
 		t.Fatalf("batch results = %#v err=%v", results, err)
 	}
 	if results[0].Status != http.StatusOK || results[1].Status != http.StatusConflict || results[1].Error != "conflict" || results[1].Event != nil {
@@ -274,7 +274,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 		t.Fatalf("wait result = %#v", results[2])
 	}
 	var allocated2 int
-	if err := cbor.Unmarshal(batch["Allocated"], &allocated2); err != nil || allocated2 != 2 {
+	if err := cbor.Unmarshal(batch["allocated"], &allocated2); err != nil || allocated2 != 2 {
 		t.Fatalf("batch allocated = %d err=%v", allocated2, err)
 	}
 }
@@ -315,13 +315,13 @@ func TestRPCCreatedEventKeepsItsDataWithoutResolveData(t *testing.T) {
 	handler := worlds.HTTPHandler(testworld.New(nil), "")
 	created := callRPC(t, handler, "events.createRun", worlds.EventsCreateRunInput{WorkflowName: "rpc"})
 	var run worlds.Run
-	if err := cbor.Unmarshal(created["Run"], &run); err != nil {
+	if err := cbor.Unmarshal(created["run"], &run); err != nil {
 		t.Fatal(err)
 	}
 	stepData, _ := json.Marshal(worlds.DataStepCreated{StepName: "pkg.step", Input: json.RawMessage(`"in"`)})
 	step := callRPC(t, handler, "events.create", worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}, Options: worlds.EventsCreateOptions{ResolveData: worlds.EventsResolveDataNone}})
 	var event worlds.Event
-	if err := cbor.Unmarshal(step["Event"], &event); err != nil || string(event.Data) != string(stepData) {
+	if err := cbor.Unmarshal(step["event"], &event); err != nil || string(event.Data) != string(stepData) {
 		t.Fatalf("created event data = %s, err = %v, want %s", event.Data, err, stepData)
 	}
 }
@@ -358,7 +358,7 @@ func TestRPCCapsWaits(t *testing.T) {
 }
 
 func TestHTTPHandlerWithClientTokenProtectsClientEndpoints(t *testing.T) {
-	body, err := cbor.Marshal(rpcRequest{Method: "client.spec"})
+	body, err := cbor.Marshal(rpcRequest{Method: "world.spec"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +516,7 @@ func TestRPCQueueBatchCarriesEachItemsOutcome(t *testing.T) {
 	if err := cbor.Unmarshal(envelope.Output, &results); err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 2 || results[0]["MessageID"] == "" || results[0]["Error"] != nil || results[1]["MessageID"] != "" || results[1]["Error"] != "workflow: rate limited" || results[1]["Retryable"] != true {
+	if len(results) != 2 || results[0]["messageId"] == "" || results[0]["error"] != nil || results[1]["messageId"] != "" || results[1]["error"] != "workflow: rate limited" || results[1]["retryable"] != true {
 		t.Fatalf("results = %+v, want the first stored and the second refused retryably", results)
 	}
 }

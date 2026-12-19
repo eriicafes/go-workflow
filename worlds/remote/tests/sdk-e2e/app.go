@@ -1,6 +1,6 @@
 // Package sdke2e ports the Workflow SDK's workbench/example/workflows/99_e2e.ts
 // fixtures to Go, so the SDK's e2e suite can run against Go workflows. The
-// harness in world-http/testdata/harness runs them with HARNESS_APP=go and
+// harness in worlds/remote/testdata/harness runs them with HARNESS_APP=go and
 // serves the manifest that maps each fixture's TypeScript name to its Go
 // workflow. e2e-conformance.json lists the fixtures ported so far.
 //
@@ -78,21 +78,29 @@ var steps = []worlds.Runner{
 // ManifestPath is the route the suite reads the manifest from.
 const ManifestPath = "/.well-known/workflow/v1/manifest.json"
 
-// Manifest serves the manifest the suite reads to find each fixture's
+// Manifest returns the manifest the suite reads to find each fixture's
 // workflow name. Fixtures are listed under workflows/99_e2e, which the suite
 // matches to workflows/99_e2e.ts by its stem. It strips only .ts and .py
 // extensions, so the key has none.
-func Manifest() http.Handler {
-	workflows := map[string]map[string]string{}
+func Manifest() worlds.Manifest {
+	workflows := map[string]worlds.ManifestWorkflow{}
 	for _, runner := range fixtures {
 		name := runner.Name()
-		workflows[name[strings.LastIndex(name, "//")+2:]] = map[string]string{"workflowId": name}
+		workflows[name[strings.LastIndex(name, "//")+2:]] = worlds.ManifestWorkflow{
+			WorkflowID: name,
+			Graph:      worlds.ManifestGraph{Nodes: []map[string]any{}, Edges: []map[string]any{}},
+		}
 	}
-	manifest := map[string]any{
-		"version":   "1.0.0",
-		"workflows": map[string]any{"workflows/99_e2e": workflows},
-		"steps":     map[string]any{},
+	return worlds.Manifest{
+		Version:   "1.0.0",
+		Workflows: map[string]map[string]worlds.ManifestWorkflow{"workflows/99_e2e": workflows},
+		Steps:     map[string]map[string]worlds.ManifestStep{},
 	}
+}
+
+// ManifestHandler serves Manifest as JSON.
+func ManifestHandler() http.Handler {
+	manifest := Manifest()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(manifest)

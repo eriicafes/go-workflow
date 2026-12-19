@@ -1,11 +1,12 @@
-// Command server serves an in-memory World over HTTP for world-http's tests,
-// which drive it through the adapter as the Workflow SDK would. It prints one
-// line of JSON with its base URL and the names of its workflows, then serves
-// until it is killed.
+// Command server serves an in-memory World over HTTP for the tests in
+// worlds/remote/tests, which drive it through world-remote as the Workflow SDK
+// would. It prints one line of JSON with its URL and the names of its
+// workflows, then serves until it is killed. Its World serves the manifest of
+// its workflows.
 //
-// With WORKFLOW_REMOTE_URL set, the World sends its deliveries to that URL
-// with a worlds.RemoteExecutor instead of running Go workflows, and with
-// WORKFLOW_HTTP_TOKEN set, both the deliveries and the client endpoints use
+// With SERVER_REMOTE_URL set, the World sends its deliveries to that URL with
+// a worlds.RemoteExecutor instead of running Go workflows, and with
+// WORKFLOW_REMOTE_TOKEN set, both the deliveries and the client endpoints use
 // that token.
 package main
 
@@ -40,7 +41,7 @@ type Nap struct {
 }
 
 func main() {
-	var executor worlds.Executor = worlds.Runners(
+	runners := worlds.Runners(
 		workflow.Use(func(ctx context.Context, input Review) (Decision, error) {
 			return workflow.CreateHook[Decision](ctx, workflow.HookOption{Token: input.Token}).Next(ctx)
 		}),
@@ -51,12 +52,13 @@ func main() {
 			return "rested", nil
 		}),
 	)
-	token := os.Getenv("WORKFLOW_HTTP_TOKEN")
-	if url := os.Getenv("WORKFLOW_REMOTE_URL"); url != "" {
+	var executor worlds.Executor = runners
+	token := os.Getenv("WORKFLOW_REMOTE_TOKEN")
+	if url := os.Getenv("SERVER_REMOTE_URL"); url != "" {
 		executor = worlds.RemoteExecutor{URL: url, Token: token}
 	}
 	world := testworld.New(executor)
-	var options []worlds.HTTPOption
+	options := []worlds.HTTPOption{worlds.WithManifest(worlds.RunnerManifest(runners))}
 	if token != "" {
 		options = append(options, worlds.WithClientToken(token))
 	}
@@ -65,9 +67,9 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{
-		"baseURL": "http://" + listener.Addr().String() + worlds.HTTPPrefixPath(""),
-		"review":  worlds.WorkflowName[Review](),
-		"nap":     worlds.WorkflowName[Nap](),
+		"url":    "http://" + listener.Addr().String() + worlds.HTTPPrefixPath(""),
+		"review": worlds.WorkflowName[Review](),
+		"nap":    worlds.WorkflowName[Nap](),
 	}); err != nil {
 		log.Fatal(err)
 	}

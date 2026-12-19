@@ -1,32 +1,19 @@
-// Shared helpers of world-http's tests.
+// Shared helpers of the tests that drive a Go World through world-remote.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { encode } from "cbor-x";
-
-export const rpcContentType = "application/cbor";
-
-// rpcResponse returns an RPC response whose output is output.
-export function rpcResponse(output: unknown): Response {
-	const encoded = encode({ output });
-	const body = new Uint8Array(encoded.byteLength);
-	body.set(encoded);
-	return new Response(body, {
-		headers: { "Content-Type": rpcContentType },
-	});
-}
 
 // startServer builds and starts the Go RPC server in testdata/server with
 // env, and returns the line of JSON it prints once it listens and a function
 // that stops it.
 export async function startServer<T>(env: Record<string, string>): Promise<{ started: T; stop: () => void }> {
-	const root = fileURLToPath(new URL("../..", import.meta.url));
-	const directory = mkdtempSync(join(tmpdir(), "world-http-"));
+	const root = fileURLToPath(new URL("../../..", import.meta.url));
+	const directory = mkdtempSync(join(tmpdir(), "world-remote-"));
 	const binary = join(directory, "server");
-	execFileSync("go", ["build", "-o", binary, "./world-http/testdata/server"], { cwd: root, stdio: "inherit" });
+	execFileSync("go", ["build", "-o", binary, "./worlds/remote/testdata/server"], { cwd: root, stdio: "inherit" });
 	const server = spawn(binary, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "inherit"] });
 	const line = await new Promise<string>((resolve, reject) => {
 		createInterface({ input: server.stdout! }).once("line", resolve);

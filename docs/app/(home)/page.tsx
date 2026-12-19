@@ -140,8 +140,8 @@ export default async function HomePage() {
             <DynamicCodeBlock
               lang="sh"
               code={`# mount your World's HTTP handler, then
-export WORKFLOW_TARGET_WORLD=go-workflow/world-http
-export WORKFLOW_HTTP_BASE_URL=http://localhost:8080/v1/workflow
+export WORKFLOW_TARGET_WORLD=@workflow/world-remote
+export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
 npx workflow web`}
             />
           </div>
