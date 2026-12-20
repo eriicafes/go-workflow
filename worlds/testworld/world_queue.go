@@ -101,11 +101,18 @@ func (w *World) deliver(message queuedMessage) {
 }
 
 // execute executes message, one flow of a run at a time: a flow message
-// waits for the run's flow that is executing to finish. Other messages do
-// not wait.
+// waits for the run's flow that is executing to finish. A lock tick's
+// message waits likewise for the tick's delivery that is executing, as
+// worlds.LockTickConcurrencyKey asks of a queue. Other messages do not wait.
 func (w *World) execute(message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-	if message.SerializedFlow() {
-		gate := w.flowGate(message.RunID())
+	var gate chan struct{}
+	switch {
+	case message.SerializedFlow():
+		gate = w.flowGate(message.RunID())
+	case message.LockTick != nil:
+		gate = w.tickGate(message.LockTick.ID)
+	}
+	if gate != nil {
 		select {
 		case gate <- struct{}{}:
 		case <-w.ctx.Done():
@@ -124,6 +131,19 @@ func (w *World) flowGate(runID worlds.RunID) chan struct{} {
 	if !ok {
 		gate = make(chan struct{}, 1)
 		w.flowGates[runID] = gate
+	}
+	return gate
+}
+
+// tickGate returns the gate that lets one delivery of the lock tick id
+// execute at a time.
+func (w *World) tickGate(id string) chan struct{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	gate, ok := w.tickGates[id]
+	if !ok {
+		gate = make(chan struct{}, 1)
+		w.tickGates[id] = gate
 	}
 	return gate
 }

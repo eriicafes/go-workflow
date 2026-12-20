@@ -90,6 +90,10 @@ func cloneRun(value worlds.Run) worlds.Run {
 
 func cloneEvent(value worlds.Event) worlds.Event {
 	value.Data = bytes.Clone(value.Data)
+	if value.ConsumedThrough != nil {
+		through := *value.ConsumedThrough
+		value.ConsumedThrough = &through
+	}
 	return value
 }
 

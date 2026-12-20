@@ -89,7 +89,10 @@ var rpcErrors = []rpcErrorKind{
 	rpcSentinel("step_not_found", "not_found", ErrStepNotFound),
 	rpcSentinel("event_not_found", "not_found", ErrEventNotFound),
 	rpcType[*HookNotFoundError]("hook_not_found", "not_found"),
-	rpcType[*LockRefusedError]("lock_refused", "invalid_argument"),
+	rpcLockRefusal(LockRequestMismatch),
+	rpcLockRefusal(LockAcquiredWithoutCreated),
+	rpcLockRefusal(LockNotHeld),
+	rpcLockRefusal(LockCallUnknown),
 	rpcSentinel("event_invalid", "invalid_argument", ErrEventInvalid),
 	rpcSentinel("entity_conflict", "conflict", ErrEntityConflict),
 	rpcType[*RunNotSupportedError]("run_not_supported", "invalid_argument"),
@@ -157,6 +160,30 @@ func rpcType[E error](name, code string) rpcErrorKind {
 				_ = cbor.Unmarshal(details, value.Interface())
 			}
 			return value.Interface().(E)
+		},
+	}
+}
+
+// rpcLockRefusal is the rpcErrorKind of a *LockRefusedError with code, which
+// the failure names by that code, as the Workflow SDK does.
+func rpcLockRefusal(code string) rpcErrorKind {
+	return rpcErrorKind{
+		name: code, code: "invalid_argument",
+		find: func(err error) (cbor.RawMessage, bool) {
+			refused, ok := errors.AsType[*LockRefusedError](err)
+			if !ok || refused.Code != code {
+				return nil, false
+			}
+			details, _ := marshalRPC(refused)
+			return details, true
+		},
+		rebuild: func(details cbor.RawMessage) error {
+			refused := &LockRefusedError{}
+			if len(details) > 0 {
+				_ = cbor.Unmarshal(details, refused)
+			}
+			refused.Code = code
+			return refused
 		},
 	}
 }

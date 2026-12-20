@@ -419,6 +419,25 @@ func (f *fakeBackend) fence(ctx context.Context, runID worlds.RunID, version str
 // specVersion returns the spec version run_created stamped on runID.
 func (f *fakeBackend) specVersion(_ context.Context, runID worlds.RunID) int { return f.spec(runID) }
 
+// runSpec returns the spec version run_created stamped on runID in place of
+// stored, the version the store minted, which stays when it is zero or the
+// client stamped none.
+func (f *fakeBackend) runSpec(runID worlds.RunID, stored int) int {
+	if spec := f.spec(runID); spec != 0 && stored != 0 {
+		return spec
+	}
+	return stored
+}
+
+// eventSpec returns event's spec version, the client's for its run's
+// run_created.
+func (f *fakeBackend) eventSpec(event worlds.Event) int {
+	if event.EventType == worlds.EventTypeRunCreated {
+		return f.runSpec(event.RunID, event.SpecVersion)
+	}
+	return event.SpecVersion
+}
+
 // spec returns the spec version run_created stamped on runID.
 func (f *fakeBackend) spec(runID worlds.RunID) int {
 	f.mu.Lock()
@@ -788,11 +807,11 @@ func (f *fakeBackend) wireEvent(event worlds.Event, _ bool) map[string]any {
 		if event.EventType == worlds.EventTypeHookCreated {
 			var created worlds.DataHookCreated
 			if json.Unmarshal(event.Data, &created) == nil && created.ForceClaimedFrom != nil {
-				stored["forceClaimedFrom"] = wireClaim(created.ForceClaimedFrom)
+				stored["forceClaimedFrom"] = f.wireClaim(created.ForceClaimedFrom)
 			}
 		}
 	}
-	wire := map[string]any{"runId": string(event.RunID), "eventId": string(event.EventID), "eventType": string(event.EventType), "createdAt": event.CreatedAt, "specVersion": event.SpecVersion, "eventData": stored}
+	wire := map[string]any{"runId": string(event.RunID), "eventId": string(event.EventID), "eventType": string(event.EventType), "createdAt": event.CreatedAt, "specVersion": f.eventSpec(event), "eventData": stored}
 	if event.ResumeID != "" {
 		wire["resumeId"] = event.ResumeID
 	}
@@ -875,7 +894,7 @@ func (f *fakeBackend) writeHook(ctx context.Context, writer http.ResponseWriter,
 }
 
 func (f *fakeBackend) wireHook(ctx context.Context, hook worlds.Hook) map[string]any {
-	wire := map[string]any{"runId": string(hook.RunID), "hookId": string(hook.HookID), "token": hook.Token, "ownerId": "team", "projectId": "project", "environment": "production", "createdAt": hook.CreatedAt, "specVersion": hook.SpecVersion, "resumeCapabilities": map[string]any{"hookResumeDedupVersion": hookResumeDedupVersion}, "resumeContext": map[string]any{"deploymentId": hook.ResumeContext.DeploymentID, "workflowName": hook.ResumeContext.WorkflowName, "encryptionPublicKey": hook.ResumeContext.EncryptionPublicKey, "runSpecVersion": hook.ResumeContext.RunSpecVersion}}
+	wire := map[string]any{"runId": string(hook.RunID), "hookId": string(hook.HookID), "token": hook.Token, "ownerId": "team", "projectId": "project", "environment": "production", "createdAt": hook.CreatedAt, "specVersion": hook.SpecVersion, "resumeCapabilities": map[string]any{"hookResumeDedupVersion": hookResumeDedupVersion}, "resumeContext": map[string]any{"deploymentId": hook.ResumeContext.DeploymentID, "workflowName": hook.ResumeContext.WorkflowName, "encryptionPublicKey": hook.ResumeContext.EncryptionPublicKey, "runSpecVersion": f.runSpec(hook.RunID, hook.ResumeContext.RunSpecVersion)}}
 	if hook.ResumeContext.TraceCarrier != nil {
 		wire["resumeContext"].(map[string]any)["traceCarrier"] = hook.ResumeContext.TraceCarrier
 	}
@@ -883,7 +902,7 @@ func (f *fakeBackend) wireHook(ctx context.Context, hook worlds.Hook) map[string
 		wire["tokenRetentionUntil"] = *hook.TokenRetentionUntil
 	}
 	if hook.ClaimedFrom != nil {
-		wire["claimedFrom"] = wireClaim(hook.ClaimedFrom)
+		wire["claimedFrom"] = f.wireClaim(hook.ClaimedFrom)
 	}
 	if len(hook.Metadata) > 0 {
 		wire["metadata"] = uint8Array(hook.Metadata)
@@ -1021,8 +1040,9 @@ func (f *fakeBackend) purge(ctx context.Context, writer http.ResponseWriter, req
 	})
 }
 
-// wireClaim returns a hook claim as the backend stores it.
-func wireClaim(claim *worlds.HookForceClaim) map[string]any {
+// wireClaim returns a hook claim as the backend stores it, naming the spec
+// version the client stamped on the run it took the token from.
+func (f *fakeBackend) wireClaim(claim *worlds.HookForceClaim) map[string]any {
 	wire := map[string]any{"runId": string(claim.RunID), "hookId": string(claim.HookID)}
 	if claim.WorkflowName != "" {
 		wire["workflowName"] = claim.WorkflowName
@@ -1030,8 +1050,8 @@ func wireClaim(claim *worlds.HookForceClaim) map[string]any {
 	if claim.DeploymentID != "" {
 		wire["deploymentId"] = claim.DeploymentID
 	}
-	if claim.RunSpecVersion != 0 {
-		wire["runSpecVersion"] = claim.RunSpecVersion
+	if spec := f.runSpec(claim.RunID, claim.RunSpecVersion); spec != 0 {
+		wire["runSpecVersion"] = spec
 	}
 	return wire
 }

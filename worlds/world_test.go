@@ -373,7 +373,7 @@ func TestCBORRPCAndDefaultPrefix(t *testing.T) {
 	if err := cbor.Unmarshal(envelope.Output, &spec); err != nil {
 		t.Fatal(err)
 	}
-	if spec.RPCVersion != worlds.RPCVersion || spec.SpecVersion != worlds.SpecVersion || !spec.Features.Analytics || !spec.Features.SetAttributes ||
+	if spec.RPCVersion != worlds.RPCVersion || spec.SpecVersion != worlds.SpecVersionLocks || !spec.Features.Analytics || !spec.Features.SetAttributes ||
 		!spec.Features.Usage || !spec.Features.StreamRead || spec.Features.Manifest || spec.Capabilities.HookRetention == nil {
 		t.Fatalf("spec=%#v", spec)
 	}

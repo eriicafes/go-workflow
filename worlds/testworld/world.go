@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"sync"
+	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/core"
@@ -43,7 +44,21 @@ type World struct {
 	startDecisions map[worlds.RunID]worlds.StartHookDecision
 	// flowGates lets one flow of each run execute at a time.
 	flowGates map[worlds.RunID]chan struct{}
+	// tickGates lets one delivery of each lock tick execute at a time.
+	tickGates map[string]chan struct{}
 	autoRun   bool
+	// rateTats holds each rate limit key's next free slot.
+	rateTats map[string]time.Time
+	// lockStates holds each lock key's state, and lockCalls each run's lock
+	// calls, by correlation ID, with how each ended.
+	lockStates map[string]worlds.LockKeyState
+	lockCalls  map[worlds.RunID]map[string]*lockCall
+	// lockTicks holds the lock key and deployment of each tick the World
+	// named.
+	lockTicks map[string]lockTickTarget
+	// maxLockWaiters is the most calls that may wait on one lock key, or
+	// worlds.MaxLockWaiters when 0.
+	maxLockWaiters int
 
 	changesMu sync.Mutex
 	changes   chan struct{}
@@ -65,6 +80,19 @@ func (w *World) Capabilities() worlds.Capabilities {
 		InBandFence:     true,
 		HookResumeDedup: true,
 		HookForceClaim:  true,
+		// An in-band write's ConsumedThrough is stored on its event.
+		ConsumedThrough: true,
+		// An in-band batch refuses every item behind an outcome it refused.
+		BatchOutcomeBarrier: true,
+		// Each rate limit key's next free slot is reserved in the write, and
+		// a batch decides its rate events as single writes do.
+		RateLimits:        true,
+		RateEventsInBatch: true,
+		// Each lock key's holders and queue are decided on in the write, a
+		// run's calls are reclaimed in the write that ends it, and the
+		// World names a tick per waiting key and deployment.
+		Locks:     true,
+		LockTicks: true,
 	}
 }
 
@@ -89,7 +117,7 @@ func NewManual(executor worlds.Executor) *World {
 
 func newWorld(autoRun bool, executor worlds.Executor) *World {
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &World{ctx: ctx, cancel: cancel, runs: make(map[worlds.RunID]worlds.Run), events: make(map[worlds.RunID][]worlds.Event), steps: make(map[worlds.RunID]map[worlds.StepID]worlds.Step), hooks: make(map[worlds.HookID]worlds.Hook), disposals: make(map[worlds.HookID]hookDisposal), tokens: make(map[string]worlds.HookID), streams: make(map[worlds.RunID]map[string]*memoryStream), autoRun: autoRun, handedOff: make(map[string]int), resumes: make(map[string]resumeClaim), startDecisions: make(map[worlds.RunID]worlds.StartHookDecision), flowGates: make(map[worlds.RunID]chan struct{}), changes: make(chan struct{})}
+	w := &World{ctx: ctx, cancel: cancel, runs: make(map[worlds.RunID]worlds.Run), events: make(map[worlds.RunID][]worlds.Event), steps: make(map[worlds.RunID]map[worlds.StepID]worlds.Step), hooks: make(map[worlds.HookID]worlds.Hook), disposals: make(map[worlds.HookID]hookDisposal), tokens: make(map[string]worlds.HookID), streams: make(map[worlds.RunID]map[string]*memoryStream), autoRun: autoRun, handedOff: make(map[string]int), resumes: make(map[string]resumeClaim), startDecisions: make(map[worlds.RunID]worlds.StartHookDecision), flowGates: make(map[worlds.RunID]chan struct{}), tickGates: make(map[string]chan struct{}), rateTats: make(map[string]time.Time), lockStates: make(map[string]worlds.LockKeyState), lockCalls: make(map[worlds.RunID]map[string]*lockCall), lockTicks: make(map[string]lockTickTarget), changes: make(chan struct{})}
 	w.executor = worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(w)}
 	return w
 }

@@ -396,7 +396,7 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 
 	plain := testworld.New(nil)
 	defer plain.Close()
-	unsupported := httptest.NewServer(worlds.HTTPHandler(plain, httpPrefix))
+	unsupported := httptest.NewServer(worlds.HTTPHandler(untickedWorld{plain}, httpPrefix))
 	defer unsupported.Close()
 	if _, err := worlds.NewHTTPClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickInput{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("LocksTick of a World without ticks = %v, want errors.ErrUnsupported", err)
@@ -420,6 +420,20 @@ func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
 	got, ok := errors.AsType[*worlds.TooEarlyError](err)
 	if !ok || !reflect.DeepEqual(got, early) {
 		t.Fatalf("EventsCreate = %#v, want %#v", err, early)
+	}
+}
+
+func TestHTTPClientReturnsALockRefusalByItsCode(t *testing.T) {
+	refused := &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: "lock call lock_1 does not hold fencing token 7"}
+	world := earlyWorld{World: testworld.New(nil), err: refused}
+	defer world.Close()
+	server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
+	defer server.Close()
+
+	_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_a"})
+	got, ok := errors.AsType[*worlds.LockRefusedError](err)
+	if !ok || *got != *refused || !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("EventsCreate = %#v, want %#v matching ErrEventInvalid", err, refused)
 	}
 }
 
@@ -462,6 +476,16 @@ func (w tickingWorld) LocksTick(_ context.Context, input worlds.LocksTickInput) 
 		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_a", CorrelationID: "lock_1", FencingToken: 3, WorkflowName: "w", DeploymentID: input.DeploymentID}},
 		Next:         &worlds.LockTickRef{ID: input.ID, At: w.next},
 	}, nil
+}
+
+// untickedWorld is a World that implements no Locks and declares no
+// LockTicks.
+type untickedWorld struct{ worlds.World }
+
+func (w untickedWorld) Capabilities() worlds.Capabilities {
+	capabilities := w.World.Capabilities()
+	capabilities.LockTicks = false
+	return capabilities
 }
 
 // earlyWorld refuses every event with err.

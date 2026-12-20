@@ -74,6 +74,98 @@ func TestRolledBackBatchKeepsAPurgedRunsStreams(t *testing.T) {
 	}
 }
 
+func TestInBandWritesKeepConsumedThrough(t *testing.T) {
+	ctx := context.Background()
+	world := testworld.NewManual(nil)
+	defer world.Close()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	through := func(slot uint64) *uint64 { return &slot }
+	count := 1
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted, ConsumedThrough: through(1)}, Options: worlds.EventsCreateOptions{InBandCount: &count}}); err != nil {
+		t.Fatal(err)
+	}
+	count = 2
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: []worlds.EventsCreateEvent{
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(2)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
+	}})
+	if err != nil || batch.AllocatedEventCount != 2 {
+		t.Fatalf("batch = %+v, %v", batch, err)
+	}
+	// An out-of-band write keeps none.
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(4)}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []*uint64{nil, through(1), through(2), nil, nil}
+	for index, event := range page.Data {
+		if got := event.ConsumedThrough; (got == nil) != (want[index] == nil) || got != nil && *got != *want[index] {
+			t.Fatalf("event %d %s consumed through %v, want %v", index+1, event.EventType, got, want[index])
+		}
+	}
+}
+
+func TestInBandBatchRefusesEverythingBehindARefusedOutcome(t *testing.T) {
+	ctx := context.Background()
+	world := testworld.NewManual(nil)
+	defer world.Close()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	count := 1
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}, Options: worlds.EventsCreateOptions{InBandCount: &count}}); err != nil {
+		t.Fatal(err)
+	}
+	events := []worlds.EventsCreateEvent{
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
+		// A step that was never created: its outcome is refused...
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: []byte(`{"result":null}`)},
+		// ...and so is every item behind it, whatever its entity.
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_next", Data: []byte(`{"stepName":"next","input":null}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
+	}
+	count = 2
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: events})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.Results[0].Err != nil || batch.Results[1].Err == nil || batch.AllocatedEventCount != 1 {
+		t.Fatalf("batch = %+v", batch)
+	}
+	for _, item := range batch.Results[2:] {
+		if !errors.Is(item.Err, worlds.ErrEntityConflict) {
+			t.Fatalf("item behind the refused outcome = %v, want ErrEntityConflict", item.Err)
+		}
+	}
+	// An out-of-band batch is ordered per entity only.
+	events[0].CorrelationID, events[3].CorrelationID = "wait_c", "wait_d"
+	batch, err = world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateEvent{events[1], events[3]}})
+	if err != nil || batch.Results[0].Err == nil || batch.Results[1].Err != nil {
+		t.Fatalf("out-of-band batch = %+v, %v", batch, err)
+	}
+}
+
+func TestRunsAreCreatedAtTheMintedSpecVersion(t *testing.T) {
+	ctx := context.Background()
+	world := testworld.NewManual(nil)
+	defer world.Close()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	if want := worlds.MintedSpecVersion(world.Capabilities()); err != nil || run.SpecVersion != want || want != worlds.SpecVersionLocks {
+		t.Fatalf("run spec version = %d, %v, want %d", run.SpecVersion, err, worlds.SpecVersionLocks)
+	}
+}
+
 // runCorrelation is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runCorrelation = worlds.NewRunID()

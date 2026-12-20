@@ -213,14 +213,26 @@ func TestLockHandsTheSlotToTheNextWaiter(t *testing.T) {
 	}
 	slot, _ := worlds.EventSlot(queued.EventID)
 	claim := worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true}
+	otherKey, otherConcurrency, otherLease := "other", uint64(2), uint64(1)
+	for name, mismatch := range map[string]worlds.DataLockAcquired{
+		"key":         {CreatedSlot: &slot, Key: &otherKey},
+		"concurrency": {CreatedSlot: &slot, Concurrency: &otherConcurrency},
+		"lease":       {CreatedSlot: &slot, LeaseTTLMs: &otherLease},
+	} {
+		_, err := inBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", mismatch)
+		checkLockRefused(t, "claim with another "+name, err, worlds.LockRequestMismatch)
+	}
+	for _, wrong := range []uint64{0, slot - 1} {
+		_, err := inBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", worlds.DataLockAcquired{CreatedSlot: &wrong})
+		checkLockRefused(t, "claim naming a slot without the call's lock_created", err, worlds.LockAcquiredWithoutCreated)
+	}
 	var early *worlds.TooEarlyError
 	if _, err := inBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", claim); !errors.As(err, &early) || early.RetryAt == nil || early.LockTick == nil || early.LockTick.ID != queued.LockTick.ID {
 		t.Fatalf("early claim error = %#v", err)
 	}
 	// A token the call never held is refused.
-	if _, err := inBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", worlds.DataLockReleased{FencingToken: 7}); !errors.Is(err, worlds.ErrEventInvalid) {
-		t.Fatalf("release of another token error = %v", err)
-	}
+	_, err = inBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", worlds.DataLockReleased{FencingToken: 7})
+	checkLockRefused(t, "release of another token", err, worlds.LockNotHeld)
 	released, err := inBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", worlds.DataLockReleased{FencingToken: 1})
 	if err != nil || len(released.LockHandoffs) != 1 || released.LockHandoffs[0].RunID != waiter || released.LockHandoffs[0].FencingToken != 2 || released.LockHandoffs[0].DeploymentID != "dpl_a" || released.LockHandoffs[0].WorkflowName != "locks" {
 		t.Fatalf("release = %+v err = %v", released, err)
@@ -266,9 +278,10 @@ func TestLockRefusals(t *testing.T) {
 	if err != nil || failed.EventType != worlds.EventTypeLockFailed || json.Unmarshal(failed.Data, &data) != nil || data.Reason != "concurrency_too_high" || data.MaxConcurrency == nil || *data.MaxConcurrency != maxLockConcurrency {
 		t.Fatalf("wide call = %+v err = %v", failed, err)
 	}
-	if _, err := inBand(t, world, runID, worlds.EventTypeLockAcquired, "lock_unknown", worlds.DataLockAcquired{}); !errors.Is(err, worlds.ErrEventInvalid) {
-		t.Fatalf("claim of an unknown call error = %v", err)
-	}
+	_, err = inBand(t, world, runID, worlds.EventTypeLockAcquired, "lock_unknown", worlds.DataLockAcquired{})
+	checkLockRefused(t, "claim of an unknown call", err, worlds.LockCallUnknown)
+	_, err = inBand(t, world, runID, worlds.EventTypeLockReleased, "lock_unknown", worlds.DataLockReleased{FencingToken: 1})
+	checkLockRefused(t, "release of an unknown call", err, worlds.LockCallUnknown)
 	if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_a", call); err != nil {
 		t.Fatal(err)
 	}
@@ -476,4 +489,13 @@ func mustJSON(t *testing.T, value any) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// checkLockRefused fails t unless err is a *worlds.LockRefusedError with
+// code that matches worlds.ErrEventInvalid.
+func checkLockRefused(t *testing.T, name string, err error, code string) {
+	t.Helper()
+	if refused, ok := errors.AsType[*worlds.LockRefusedError](err); !ok || refused.Code != code || !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("%s = %v, want a lock refusal %s", name, err, code)
+	}
 }
