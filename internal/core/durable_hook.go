@@ -50,6 +50,9 @@ type (
 // jobs.
 func DurableHook(options DurableHookOptions) DurableHookResult {
 	execution := options.Execution
+	if err := execution.LeaseLost(); err != nil {
+		return DurableHookResult{Token: options.Token, Err: err}
+	}
 	command := &protocol.CommandCreateHook{Webhook: options.IsWebhook, Metadata: options.Metadata, Force: options.Force, System: options.System}
 	if options.Token != "" {
 		command.Token = &options.Token

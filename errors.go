@@ -73,6 +73,21 @@ type (
 	// EncryptionKeyLookupError reports that a run's encryption key could
 	// not be resolved for good. It is fatal.
 	EncryptionKeyLookupError = worlds.EncryptionKeyLookupError
+	// RateLimitMaxWaitError is returned by a CreateRateLimit call whose
+	// slot would come after its MaxWait.
+	RateLimitMaxWaitError = worlds.RateLimitMaxWaitError
+	// LockWaitlistFullError is returned by a CreateLock call on a key that
+	// has too many calls waiting already.
+	LockWaitlistFullError = worlds.LockWaitlistFullError
+	// LockConcurrencyTooHighError is returned by a CreateLock call that
+	// asks for more concurrency than the World accepts.
+	LockConcurrencyTooHighError = worlds.LockConcurrencyTooHighError
+	// LockFailedError is returned by a CreateLock call that ended before it
+	// held a slot for another reason.
+	LockFailedError = worlds.LockFailedError
+	// LockLostError is returned by a step, sleep, hook, lock or rate limit
+	// call made while the run holds a lock slot whose lease has run out.
+	LockLostError = worlds.LockLostError
 )
 
 // IsFatal reports whether err fails a step without retrying: whether its

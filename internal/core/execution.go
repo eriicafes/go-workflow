@@ -68,6 +68,12 @@ type Execution struct {
 	conflicts map[string]worlds.RunID
 	claims    map[string]protocol.HookForceClaim
 	childRuns *childRunCompletion
+	// rateFailures holds the rate limit calls that failed, with the slot
+	// that was too late when the World said; locks holds each lock call's
+	// jobs; and held the slots workflow code holds.
+	rateFailures map[string]*protocol.Timestamp
+	locks        map[string]*lockJobs
+	held         []HeldSlot
 	// cancelled reports that a Cancel job was applied, with its reason.
 	cancelled    bool
 	cancelReason string
@@ -98,6 +104,9 @@ func newExecution(ctx context.Context, world worlds.World, run protocol.RunInfo,
 		received:  make(map[string][][]byte),
 		conflicts: make(map[string]worlds.RunID),
 		claims:    make(map[string]protocol.HookForceClaim),
+
+		rateFailures: make(map[string]*protocol.Timestamp),
+		locks:        make(map[string]*lockJobs),
 	}
 	if len(jobs) > 0 && jobs[0].StartWorkflow != nil {
 		e.clock = timeOf(jobs[0].StartWorkflow.At)
@@ -254,15 +263,19 @@ func (e *Execution) apply(job protocol.Job) {
 		e.settled[job.RateAcquired.RateID] = position
 	case job.RateFailed != nil:
 		e.clock = timeOf(job.RateFailed.At)
+		e.rateFailures[job.RateFailed.RateID] = job.RateFailed.AcquireAt
 		e.settled[job.RateFailed.RateID] = position
 	case job.LockAcquired != nil:
 		e.clock = timeOf(job.LockAcquired.At)
+		e.lockJobs(job.LockAcquired.LockID).acquired = job.LockAcquired
 		e.settled[job.LockAcquired.LockID] = position
 	case job.LockFailed != nil:
 		e.clock = timeOf(job.LockFailed.At)
+		e.lockJobs(job.LockFailed.LockID).failed = job.LockFailed
 		e.settled[job.LockFailed.LockID] = position
 	case job.LockReleased != nil:
 		e.clock = timeOf(job.LockReleased.At)
+		e.lockJobs(job.LockReleased.LockID).released = job.LockReleased
 		e.settled[lockReleaseID(job.LockReleased.LockID)] = position
 	}
 }
