@@ -78,13 +78,9 @@ func (a *appender) createLock(ctx context.Context, correlationID string, data []
 		return lockCommit{}, err
 	}
 	if recorded != nil {
-		switch {
-		case recorded.key != call.Key:
-			return lockCommit{}, fmt.Errorf("%w: lock call %q was made on another key", worlds.ErrEventInvalid, correlationID)
-		case recorded.concurrency != call.Concurrency:
-			return lockCommit{}, fmt.Errorf("%w: lock call %q was made with another concurrency", worlds.ErrEventInvalid, correlationID)
-		case recorded.leaseTTL != call.LeaseTTL:
-			return lockCommit{}, fmt.Errorf("%w: lock call %q was made with another lease", worlds.ErrEventInvalid, correlationID)
+		lease := uint64(call.LeaseTTL.Milliseconds())
+		if err := checkLockRequest(correlationID, worlds.LockCall{Key: recorded.key, Concurrency: recorded.concurrency, LeaseTTL: recorded.leaseTTL}, &call.Key, &call.Concurrency, &lease); err != nil {
+			return lockCommit{}, err
 		}
 	} else if _, err := a.tx.Exec(ctx, a.w.q(`INSERT INTO workflow.workflow_lock_calls (run_id, correlation_id, key, concurrency, lease_ttl_ms) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (run_id, correlation_id) DO NOTHING`), a.run.RunID, correlationID, call.Key, int64(call.Concurrency), call.LeaseTTL.Milliseconds()); err != nil {
@@ -137,7 +133,7 @@ func (a *appender) acquireLock(ctx context.Context, correlationID string, data [
 		return lockCommit{}, err
 	}
 	if recorded == nil {
-		return lockCommit{}, fmt.Errorf("%w: lock call %q has no lock_created in run %q", worlds.ErrEventInvalid, correlationID, a.run.RunID)
+		return lockCommit{}, &worlds.LockRefusedError{Code: worlds.LockCallUnknown, Message: fmt.Sprintf("lock call %q has no lock_created in run %q", correlationID, a.run.RunID)}
 	}
 	var slot uint64
 	if request.CreatedSlot != nil {
@@ -149,7 +145,7 @@ func (a *appender) acquireLock(ctx context.Context, correlationID string, data [
 		return lockCommit{}, err
 	}
 	if slot < 1 || !found || event.EventType != worlds.EventTypeLockCreated || event.CorrelationID != correlationID || json.Unmarshal(event.Data, &created) != nil {
-		return lockCommit{}, fmt.Errorf("%w: slot %d does not hold the lock_created of %s", worlds.ErrEventInvalid, slot, correlationID)
+		return lockCommit{}, &worlds.LockRefusedError{Code: worlds.LockAcquiredWithoutCreated, Message: fmt.Sprintf("slot %d does not hold the lock_created of %s", slot, correlationID)}
 	}
 	if later, err := a.laterEvent(ctx, correlationID, slot); err != nil {
 		return lockCommit{}, err
@@ -158,13 +154,8 @@ func (a *appender) acquireLock(ctx context.Context, correlationID string, data [
 	}
 	call := worlds.LockCall{Key: created.Key, Concurrency: created.Concurrency, LeaseTTL: time.Duration(created.LeaseTTLMs) * time.Millisecond}
 	// The request may repeat the call, which must be the call it names.
-	switch {
-	case request.Key != nil && *request.Key != call.Key:
-		return lockCommit{}, fmt.Errorf("%w: lock_acquired of %s asks for another key than its lock_created", worlds.ErrEventInvalid, correlationID)
-	case request.Concurrency != nil && *request.Concurrency != call.Concurrency:
-		return lockCommit{}, fmt.Errorf("%w: lock_acquired of %s asks for another concurrency than its lock_created", worlds.ErrEventInvalid, correlationID)
-	case request.LeaseTTLMs != nil && *request.LeaseTTLMs != created.LeaseTTLMs:
-		return lockCommit{}, fmt.Errorf("%w: lock_acquired of %s asks for another lease than its lock_created", worlds.ErrEventInvalid, correlationID)
+	if err := checkLockRequest(correlationID, call, request.Key, request.Concurrency, request.LeaseTTLMs); err != nil {
+		return lockCommit{}, err
 	}
 	state, err := a.w.lockKeyState(ctx, a.tx, recorded.key)
 	if err != nil {
@@ -220,7 +211,7 @@ func (a *appender) releaseLock(ctx context.Context, correlationID string, data [
 		return lockCommit{}, err
 	}
 	if recorded == nil {
-		return lockCommit{}, fmt.Errorf("%w: lock call %q has no lock_created in run %q", worlds.ErrEventInvalid, correlationID, a.run.RunID)
+		return lockCommit{}, &worlds.LockRefusedError{Code: worlds.LockCallUnknown, Message: fmt.Sprintf("lock call %q has no lock_created in run %q", correlationID, a.run.RunID)}
 	}
 	state, err := a.w.lockKeyState(ctx, a.tx, recorded.key)
 	if err != nil {
@@ -233,7 +224,7 @@ func (a *appender) releaseLock(ctx context.Context, correlationID string, data [
 	at := time.Now()
 	decision := worlds.DecideLockRelease(state, worlds.LockCallRef{RunID: a.run.RunID, CorrelationID: correlationID, Closed: closed}, request.FencingToken, at)
 	if decision.Result.NotHeld {
-		return lockCommit{}, fmt.Errorf("%w: lock call %s does not hold fencing token %d", worlds.ErrEventInvalid, correlationID, request.FencingToken)
+		return lockCommit{}, &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: fmt.Sprintf("lock call %q does not hold fencing token %d", correlationID, request.FencingToken)}
 	}
 	if err := a.w.saveLockDecision(ctx, a.tx, recorded.key, decision.State, decision.Closed, ""); err != nil {
 		return lockCommit{}, err
@@ -535,4 +526,21 @@ func grantLapsesAt(entry worlds.LockEntry) time.Time {
 func lockTickID(key, deploymentID string) string {
 	sum := sha256.Sum256([]byte(deploymentID + "\x00" + key))
 	return lockTickPrefix + hex.EncodeToString(sum[:20])
+}
+
+// checkLockRequest returns a *worlds.LockRefusedError when a field a request
+// sets differs from the call's recorded one.
+func checkLockRequest(correlationID string, call worlds.LockCall, key *string, concurrency, leaseTTLMs *uint64) error {
+	field := ""
+	switch {
+	case key != nil && *key != call.Key:
+		field = "key"
+	case concurrency != nil && *concurrency != call.Concurrency:
+		field = "concurrency"
+	case leaseTTLMs != nil && *leaseTTLMs != uint64(call.LeaseTTL.Milliseconds()):
+		field = "leaseTtlMs"
+	default:
+		return nil
+	}
+	return &worlds.LockRefusedError{Code: worlds.LockRequestMismatch, Message: fmt.Sprintf("lock call %q was created with another %s", correlationID, field)}
 }

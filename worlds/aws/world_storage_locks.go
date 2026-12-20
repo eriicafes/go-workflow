@@ -374,7 +374,7 @@ func (tx *appendTx) acquireLock(ctx context.Context, run *runEntry, event *world
 		return callOutcome{}, err
 	}
 	if !recorded.found {
-		return callOutcome{}, fmt.Errorf("%w: lock call %s has no lock_created in run %s", worlds.ErrEventInvalid, event.CorrelationID, run.view.RunID)
+		return callOutcome{}, &worlds.LockRefusedError{Code: worlds.LockCallUnknown, Message: fmt.Sprintf("lock call %q has no lock_created in run %q", event.CorrelationID, run.view.RunID)}
 	}
 	var created worlds.DataLockCreated
 	createdOK := false
@@ -390,7 +390,7 @@ func (tx *appendTx) acquireLock(ctx context.Context, run *runEntry, event *world
 		if data.CreatedSlot != nil {
 			slot = fmt.Sprint(*data.CreatedSlot)
 		}
-		return callOutcome{}, fmt.Errorf("%w: slot %s does not hold the lock_created of %s", worlds.ErrEventInvalid, slot, event.CorrelationID)
+		return callOutcome{}, &worlds.LockRefusedError{Code: worlds.LockAcquiredWithoutCreated, Message: fmt.Sprintf("slot %s does not hold the lock_created of %s", slot, event.CorrelationID)}
 	}
 	slot := *data.CreatedSlot
 	call := worlds.LockCall{Key: created.Key, Concurrency: created.Concurrency, LeaseTTL: time.Duration(min(created.LeaseTTLMs, 1<<40)) * time.Millisecond}
@@ -447,7 +447,7 @@ func (tx *appendTx) releaseLock(ctx context.Context, run *runEntry, event *world
 		return callOutcome{}, err
 	}
 	if !recorded.found {
-		return callOutcome{}, fmt.Errorf("%w: lock call %s has no lock_created in run %s", worlds.ErrEventInvalid, event.CorrelationID, run.view.RunID)
+		return callOutcome{}, &worlds.LockRefusedError{Code: worlds.LockCallUnknown, Message: fmt.Sprintf("lock call %q has no lock_created in run %q", event.CorrelationID, run.view.RunID)}
 	}
 	keyEntry, err := tx.lockKey(ctx, recorded.call.Key)
 	if err != nil {
@@ -456,7 +456,7 @@ func (tx *appendTx) releaseLock(ctx context.Context, run *runEntry, event *world
 	// Decided before anything is written: a refused release commits nothing.
 	decision := worlds.DecideLockRelease(keyEntry.state, worlds.LockCallRef{RunID: run.view.RunID, CorrelationID: event.CorrelationID, Closed: recorded.closed}, data.FencingToken, tx.now)
 	if decision.Result.NotHeld {
-		return callOutcome{}, fmt.Errorf("%w: lock call %s does not hold fencing token %d", worlds.ErrEventInvalid, event.CorrelationID, data.FencingToken)
+		return callOutcome{}, &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: fmt.Sprintf("lock call %q does not hold fencing token %d", event.CorrelationID, data.FencingToken)}
 	}
 	if err := tx.applyLock(ctx, keyEntry, decision.State, decision.Closed, run.view.RunID); err != nil {
 		return callOutcome{}, err
@@ -777,18 +777,22 @@ func (w *World) reclaimLocks(ctx context.Context, runID worlds.RunID) ([]worlds.
 	return handoffs, nil
 }
 
-// sameLockCall refuses a write of a lock call that names another key,
-// concurrency or lease than the call was created with.
+// sameLockCall refuses, with a *worlds.LockRefusedError, a write of a lock
+// call that names another key, concurrency or lease than the call was
+// created with.
 func sameLockCall(correlationID string, call worlds.LockCall, key *string, concurrency, leaseTTLMs *uint64) error {
+	field := ""
 	switch {
 	case key != nil && *key != call.Key:
-		return fmt.Errorf("%w: lock call %s was created with another key", worlds.ErrEventInvalid, correlationID)
+		field = "key"
 	case concurrency != nil && *concurrency != call.Concurrency:
-		return fmt.Errorf("%w: lock call %s was created with another concurrency", worlds.ErrEventInvalid, correlationID)
+		field = "concurrency"
 	case leaseTTLMs != nil && *leaseTTLMs != uint64(call.LeaseTTL.Milliseconds()):
-		return fmt.Errorf("%w: lock call %s was created with another leaseTtlMs", worlds.ErrEventInvalid, correlationID)
+		field = "leaseTtlMs"
+	default:
+		return nil
 	}
-	return nil
+	return &worlds.LockRefusedError{Code: worlds.LockRequestMismatch, Message: fmt.Sprintf("lock call %q was created with another %s", correlationID, field)}
 }
 
 // finishedRunCallRefusal returns the error a rate limit or lock write on a

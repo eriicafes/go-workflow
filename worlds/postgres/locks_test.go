@@ -39,6 +39,15 @@ func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
 		t.Fatalf("waiting call's tick = %+v", queued.LockTick)
 	}
 	createdSlot := slotOfResult(t, queued)
+	otherKey, otherConcurrency, otherLease := "other", uint64(2), uint64(1)
+	for name, claim := range map[string]worlds.DataLockAcquired{
+		"key":         {CreatedSlot: &createdSlot, Key: &otherKey},
+		"concurrency": {CreatedSlot: &createdSlot, Concurrency: &otherConcurrency},
+		"lease":       {CreatedSlot: &createdSlot, LeaseTTLMs: &otherLease},
+	} {
+		_, err := writeInBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", claim)
+		checkLockRefused(t, "claim with another "+name, err, worlds.LockRequestMismatch)
+	}
 
 	_, err = writeInBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", worlds.DataLockAcquired{CreatedSlot: &createdSlot})
 	early, ok := errors.AsType[*worlds.TooEarlyError](err)
@@ -81,9 +90,8 @@ func TestLockReleaseAnswersFromTheClosedCall(t *testing.T) {
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockCreated, "lock", lockCreated("key", 2)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockReleased, "lock", worlds.DataLockReleased{FencingToken: 7}); !errors.Is(err, worlds.ErrEventInvalid) {
-		t.Fatalf("release of a token never held = %v", err)
-	}
+	_, err := writeInBand(t, world, runID, worlds.EventTypeLockReleased, "lock", worlds.DataLockReleased{FencingToken: 7})
+	checkLockRefused(t, "release of a token never held", err, worlds.LockNotHeld)
 	for range 2 {
 		released, err := writeInBand(t, world, runID, worlds.EventTypeLockReleased, "lock", worlds.DataLockReleased{FencingToken: 1})
 		var release worlds.DataLockReleased
@@ -141,11 +149,16 @@ func TestLockWritesAreRefused(t *testing.T) {
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockCreated, "lock", lockCreated("$reserved", 1)); !errors.Is(err, worlds.ErrEventInvalid) || !errors.Is(err, worlds.ErrLockCallInvalid) {
 		t.Fatalf("reserved key = %v", err)
 	}
-	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockAcquired, "lock", worlds.DataLockAcquired{CreatedSlot: new(uint64(1))}); !errors.Is(err, worlds.ErrEventInvalid) {
-		t.Fatalf("claim without a call = %v", err)
-	}
+	_, err := writeInBand(t, world, runID, worlds.EventTypeLockAcquired, "lock", worlds.DataLockAcquired{CreatedSlot: new(uint64(1))})
+	checkLockRefused(t, "claim without a call", err, worlds.LockCallUnknown)
+	_, err = writeInBand(t, world, runID, worlds.EventTypeLockReleased, "lock", worlds.DataLockReleased{FencingToken: 1})
+	checkLockRefused(t, "release without a call", err, worlds.LockCallUnknown)
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockCreated, "lock", lockCreated("key", 1)); err != nil {
 		t.Fatal(err)
+	}
+	for _, slot := range []uint64{0, 1} {
+		_, err := writeInBand(t, world, runID, worlds.EventTypeLockAcquired, "lock", worlds.DataLockAcquired{CreatedSlot: &slot})
+		checkLockRefused(t, "claim naming a slot without the call's lock_created", err, worlds.LockAcquiredWithoutCreated)
 	}
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockCreated, "lock", lockCreated("key", 1)); !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("second lock_created = %v", err)
@@ -294,5 +307,14 @@ func setLockState(t *testing.T, world *World, key string, state worlds.LockKeySt
 	}
 	if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_lock_keys SET state = $2 WHERE key = $1`, key, string(encoded)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// checkLockRefused fails t unless err is a *worlds.LockRefusedError with
+// code that matches worlds.ErrEventInvalid.
+func checkLockRefused(t *testing.T, name string, err error, code string) {
+	t.Helper()
+	if refused, ok := errors.AsType[*worlds.LockRefusedError](err); !ok || refused.Code != code || !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("%s = %v, want a lock refusal %s", name, err, code)
 	}
 }

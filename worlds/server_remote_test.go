@@ -27,7 +27,7 @@ func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	capabilities := world.Capabilities()
-	if spec.RPCVersion != worlds.RPCVersion || spec.SpecVersion != worlds.SpecVersion || spec.DeploymentID != world.DeploymentID() {
+	if spec.RPCVersion != worlds.RPCVersion || spec.SpecVersion != worlds.SpecVersionLocks || spec.DeploymentID != world.DeploymentID() {
 		t.Fatalf("spec = %#v", spec)
 	}
 	if !spec.Features.Manifest || !spec.Features.StreamRead || !spec.Features.Usage {
