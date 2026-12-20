@@ -335,7 +335,10 @@ func TestCBORRPCAndDefaultPrefix(t *testing.T) {
 	if envelope.Error != nil {
 		t.Fatal(envelope.Error)
 	}
-	var result worlds.RPCEventResult
+	var result struct {
+		Event *worlds.Event
+		Run   *worlds.Run
+	}
 	if err := cbor.Unmarshal(envelope.Output, &result); err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +369,7 @@ func TestCBORRPCAndDefaultPrefix(t *testing.T) {
 	if envelope.Error != nil {
 		t.Fatal(envelope.Error)
 	}
-	var spec worlds.RemoteSpec
+	var spec worlds.Spec
 	if err := cbor.Unmarshal(envelope.Output, &spec); err != nil {
 		t.Fatal(err)
 	}

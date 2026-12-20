@@ -15,14 +15,14 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-func TestCapabilitiesReportTheQueueContract(t *testing.T) {
-	without := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil).Capabilities()
+func TestFeaturesReportTheQueueContract(t *testing.T) {
+	without := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil).Features()
 	if without.MaxQueueDelay != 15*time.Minute {
-		t.Fatalf("capabilities without Scheduler = %+v", without)
+		t.Fatalf("features without Scheduler = %+v", without)
 	}
-	with := testWorld(t, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()).Capabilities()
+	with := testWorld(t, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()).Features()
 	if with.MaxQueueDelay != 0 {
-		t.Fatalf("capabilities with Scheduler = %+v", with)
+		t.Fatalf("features with Scheduler = %+v", with)
 	}
 }
 

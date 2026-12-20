@@ -485,37 +485,51 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 	return reply, nil
 }
 
-// capabilities returns what the native core may rely on of world. Every
-// go-workflow World fences in-band writes, keeps retained tokens and takes
-// forced claims.
+// capabilities returns the capabilities world declares, which the native
+// core relies on.
 func capabilities(world worlds.World) *protocol.Capabilities {
 	capabilities := world.Capabilities()
 	return &protocol.Capabilities{
-		AtomicStartHook:    &protocol.Active{Active: capabilities.StartHook},
-		InBandFence:        true,
-		DeploymentAffinity: capabilities.DeploymentAffinity,
-		HookRetention:      &protocol.Active{Active: true},
-		HookForceClaim:     true,
-		HookResumeDedup:    capabilities.HookResumeDedup,
+		HookRetention:       active(capabilities.HookRetention),
+		AtomicStartHook:     active(capabilities.AtomicStartHook),
+		MaxConcurrency:      capabilities.MaxConcurrency,
+		InBandFence:         capabilities.InBandFence,
+		ConsumedThrough:     capabilities.ConsumedThrough,
+		BatchOutcomeBarrier: capabilities.BatchOutcomeBarrier,
+		RateLimits:          capabilities.RateLimits,
+		RateEventsInBatch:   capabilities.RateEventsInBatch,
+		Locks:               capabilities.Locks,
+		LockTicks:           capabilities.LockTicks,
+		HookResumeDedup:     capabilities.HookResumeDedup,
+		ResolvedHookResume:  capabilities.ResolvedHookResume,
+		HookForceClaim:      capabilities.HookForceClaim,
+		DeploymentAffinity:  capabilities.DeploymentAffinity,
 	}
 }
 
-// features returns the optional World members the native core may use.
-// Every go-workflow World creates events in batches.
+// features returns the optional members world declares, which the native
+// core may use.
 func features(world worlds.World) *protocol.Features {
-	capabilities := world.Capabilities()
+	declared := world.Features()
 	features := &protocol.Features{
-		Analytics:      capabilities.Analytics,
-		CreateBatch:    true,
-		DeleteData:     capabilities.DeleteData,
-		RegionalRunIDs: capabilities.RegionalRunIDs,
-		SetAttributes:  capabilities.SetAttributes,
+		Analytics:      declared.Analytics,
+		CreateBatch:    declared.CreateBatch,
+		DeleteData:     declared.DeleteData,
+		RegionalRunIDs: declared.RegionalRunIDs,
+		SetAttributes:  declared.SetAttributes,
 	}
-	if capabilities.MaxQueueDelay > 0 {
-		delay := uint64(capabilities.MaxQueueDelay.Milliseconds())
+	if declared.MaxQueueDelay > 0 {
+		delay := uint64(declared.MaxQueueDelay.Milliseconds())
 		features.MaxQueueDelayMs = &delay
 	}
 	return features
+}
+
+func active(capability *worlds.Active) *protocol.Active {
+	if capability == nil {
+		return nil
+	}
+	return &protocol.Active{Active: capability.Active}
 }
 
 // registry lists runners' workflows and steps.

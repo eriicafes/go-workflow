@@ -374,9 +374,9 @@ func TestMaxQueueDelayFromEnv(t *testing.T) {
 	}
 }
 
-func TestCapabilitiesReportTheQueueContract(t *testing.T) {
+func TestFeaturesReportTheQueueContract(t *testing.T) {
 	world := newQueueWorld(t, newRecorder(t, nil))
-	capabilities := world.Capabilities()
+	capabilities := world.Features()
 	if capabilities.MaxQueueDelay != 23*time.Hour {
 		t.Fatalf("capabilities = %+v", capabilities)
 	}

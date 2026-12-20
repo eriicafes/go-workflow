@@ -15,7 +15,7 @@ import (
 
 // SDK: packages/world-local/src/storage/delete-data-many.test.ts > runs.deleteDataMany (world-local) > does not expose the original writer cache after another instance writes %s and deletes data
 func conformSDKSharedDeleteData(t *testing.T, a, b worlds.World) {
-	if !b.Capabilities().DeleteData {
+	if !b.Features().DeleteData {
 		t.Skip("the World does not delete data on demand")
 	}
 	ctx := context.Background()

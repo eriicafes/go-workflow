@@ -25,7 +25,6 @@ import (
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -53,13 +52,13 @@ type Config struct {
 	DeploymentID string
 }
 
-// World is a World that a server serves over HTTP.
+// World is a World that a server serves over HTTP: the server's
+// worlds.HTTPClient, and what the handshake reported of the server's World.
 type World struct {
-	worlds.Client
+	*worlds.HTTPClient
 	endpoint     string
 	token        string
-	http         *http.Client
-	spec         worlds.RemoteSpec
+	spec         worlds.Spec
 	deploymentID string
 }
 
@@ -94,8 +93,8 @@ func Connect(ctx context.Context, config Config) (*World, error) {
 		client = &authorized
 	}
 	endpoint := strings.TrimRight(config.URL, "/")
-	world := &World{Client: worlds.NewHTTPClient(endpoint, client), endpoint: endpoint, token: config.Token, http: client, deploymentID: config.DeploymentID}
-	if err := world.call(ctx, "world.spec", struct{}{}, &world.spec); err != nil {
+	world := &World{HTTPClient: worlds.NewHTTPClient(endpoint, client), endpoint: endpoint, token: config.Token, deploymentID: config.DeploymentID}
+	if world.spec, err = world.Spec(ctx); err != nil {
 		return nil, fmt.Errorf("workflow: connect to %s: %w", endpoint, err)
 	}
 	return world, nil
@@ -104,21 +103,20 @@ func Connect(ctx context.Context, config Config) (*World, error) {
 // BaseURL returns the server's URL.
 func (w *World) BaseURL() string { return w.endpoint }
 
-// Analytics returns nil: the remote World serves no analytics.
-func (w *World) Analytics() worlds.Analytics { return nil }
-
-// Capabilities reports what the server's World implements.
-func (w *World) Capabilities() worlds.Capabilities {
-	capabilities, features := w.spec.Capabilities, w.spec.Features
-	return worlds.Capabilities{
-		SetAttributes:      features.SetAttributes,
-		DeploymentAffinity: capabilities.DeploymentAffinity,
-		DeleteData:         features.DeleteData,
-		StartHook:          capabilities.AtomicStartHook != nil && capabilities.AtomicStartHook.Active,
-		MaxQueueDelay:      time.Duration(features.MaxQueueDelayMs) * time.Millisecond,
-		HookResumeDedup:    capabilities.HookResumeDedup,
+// Analytics returns the analytics of the server's World, or nil when the
+// server serves none.
+func (w *World) Analytics() worlds.Analytics {
+	if !w.spec.Features.Analytics {
+		return nil
 	}
+	return w.HTTPClient.Analytics()
 }
+
+// Capabilities reports the capabilities of the server's World.
+func (w *World) Capabilities() worlds.Capabilities { return w.spec.Capabilities }
+
+// Features reports the optional members of the server's World.
+func (w *World) Features() worlds.Features { return w.spec.Features }
 
 // DeploymentID returns Config.DeploymentID, or else the server's
 // deployment when the handshake was made.
@@ -127,98 +125,6 @@ func (w *World) DeploymentID() string {
 		return w.deploymentID
 	}
 	return w.spec.DeploymentID
-}
-
-// EncryptionKeyForRun returns the key of a run's payloads, which the
-// server's World resolves.
-func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
-	var key []byte
-	err := w.call(ctx, "runs.encryptionKey", worlds.RunKeysInput{RunID: runID, DeploymentID: deploymentID}, &key)
-	return key, err
-}
-
-func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
-	var result worlds.RPCEventResult
-	err := w.call(ctx, "events.createRun", input, &result)
-	return result.EventResult(), err
-}
-
-func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
-	var result worlds.RPCEventResult
-	err := w.call(ctx, "events.create", input, &result)
-	return result.EventResult(), err
-}
-
-func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
-	var result worlds.RPCEventBatchResult
-	err := w.call(ctx, "events.createBatch", input, &result)
-	return result.EventBatchResult(), err
-}
-
-func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetInput) (worlds.Event, error) {
-	var event worlds.Event
-	err := w.call(ctx, "events.get", input, &event)
-	return event, err
-}
-
-func (w *World) EventsList(ctx context.Context, input worlds.EventsListInput) (worlds.EventsPage, error) {
-	var page worlds.EventsPage
-	err := w.call(ctx, "events.list", input, &page)
-	return page, err
-}
-
-func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDInput) (worlds.Page[worlds.Event], error) {
-	var page worlds.Page[worlds.Event]
-	err := w.call(ctx, "events.listByCorrelationId", input, &page)
-	return page, err
-}
-
-func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.Page[worlds.Hook], error) {
-	var page worlds.Page[worlds.Hook]
-	err := w.call(ctx, "hooks.list", input, &page)
-	return page, err
-}
-
-// Queue stores a message, which the server pushes back to the flow route
-// of the deployment it is addressed to.
-func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
-	var result worlds.QueueResult
-	err := w.call(ctx, "queue.queue", input, &result)
-	return result, err
-}
-
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
-	var answers []worlds.RPCQueueBatchResult
-	if err := w.call(ctx, "queue.queueBatch", input, &answers); err != nil {
-		return nil, err
-	}
-	if len(answers) != len(input.Items) {
-		return nil, fmt.Errorf("workflow: queued %d messages and got %d results", len(input.Items), len(answers))
-	}
-	results := make([]worlds.QueueBatchResult, len(answers))
-	for index, answer := range answers {
-		results[index] = worlds.QueueBatchResult{MessageID: answer.MessageID}
-		if answer.Error != "" {
-			results[index].Err, results[index].Retryable = errors.New(answer.Error), answer.Retryable
-		}
-	}
-	return results, nil
-}
-
-func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
-	return w.call(ctx, "streams.write", input, nil)
-}
-
-func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
-	return w.call(ctx, "streams.writeMulti", input, nil)
-}
-
-func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
-	return w.call(ctx, "streams.close", input, nil)
-}
-
-func (w *World) call(ctx context.Context, method string, input, output any) error {
-	return worlds.CallRPC(ctx, w.http, w.endpoint, method, input, output)
 }
 
 // headerTransport sends header with every request.

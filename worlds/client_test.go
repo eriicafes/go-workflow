@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -171,7 +172,7 @@ func TestHTTPClientReportsRPCFailures(t *testing.T) {
 	// A failed spec is returned as an error and not cached.
 	before := calls.Load()
 	for range 2 {
-		if spec, err := client.Spec(ctx); err == nil || spec != (worlds.ClientSpec{}) {
+		if spec, err := client.Spec(ctx); err == nil || !reflect.DeepEqual(spec, worlds.Spec{}) {
 			t.Fatalf("spec after RPC failure = %#v, %v", spec, err)
 		}
 	}
@@ -270,8 +271,8 @@ func TestHTTPClientCachesItsSpec(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := (worlds.ClientSpec{RPCVersion: worlds.RPCVersion, Capabilities: world.Capabilities()}); spec != want {
-			t.Fatalf("spec = %#v, want %#v", spec, want)
+		if spec.RPCVersion != worlds.RPCVersion || !reflect.DeepEqual(spec.Capabilities, world.Capabilities()) || !spec.Features.CreateBatch {
+			t.Fatalf("spec = %#v", spec)
 		}
 	}
 	if requests.Load() != 1 {

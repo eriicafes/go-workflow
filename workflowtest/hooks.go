@@ -330,7 +330,7 @@ func conformHookDisposal(t *testing.T, world worlds.World) {
 
 // SDK: packages/world-local/src/storage/atomic-start-hook.test.ts > atomic start Hook (world-local) > writes the start Hook with its run, so it resolves at once
 func conformStartHook(t *testing.T, world worlds.World) {
-	if !world.Capabilities().StartHook {
+	if !world.Capabilities().AtomicStartHook.On() {
 		return
 	}
 	ctx := context.Background()
@@ -446,7 +446,7 @@ func conformResumeDedup(t *testing.T, world worlds.World) {
 //
 // SDK: packages/world/src/start-hook.test.ts > start Hook schemas > round-trips the echo on a run
 func conformStartHookDecisions(t *testing.T, world worlds.World) {
-	if !world.Capabilities().StartHook {
+	if !world.Capabilities().AtomicStartHook.On() {
 		return
 	}
 	ctx := context.Background()
