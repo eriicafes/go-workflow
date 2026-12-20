@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -416,19 +417,27 @@ func eventItem(event worlds.Event, slot uint64) map[string]ddb.AttributeValue {
 	setString(item, "correlationId", event.CorrelationID)
 	setString(item, "resumeId", event.ResumeID)
 	setBytes(item, "data", event.Data)
+	if event.ConsumedThrough != nil {
+		item["consumedThrough"] = &ddb.AttributeValueMemberN{Value: strconv.FormatUint(*event.ConsumedThrough, 10)}
+	}
 	return item
 }
 
 func eventFromItem(item map[string]ddb.AttributeValue) worlds.Event {
+	var consumedThrough *uint64
+	if value, err := strconv.ParseUint(read(item, "consumedThrough"), 10, 64); err == nil {
+		consumedThrough = &value
+	}
 	return worlds.Event{
-		RunID:         worlds.RunID(read(item, "runId")),
-		EventID:       worlds.EventID(read(item, "eventId")),
-		EventType:     worlds.EventType(read(item, "eventType")),
-		CorrelationID: read(item, "correlationId"),
-		Data:          readBytes(item, "data"),
-		CreatedAt:     readTime(item, "createdAt"),
-		SpecVersion:   int(readInt(item, "specVersion")),
-		ResumeID:      read(item, "resumeId"),
+		ConsumedThrough: consumedThrough,
+		RunID:           worlds.RunID(read(item, "runId")),
+		EventID:         worlds.EventID(read(item, "eventId")),
+		EventType:       worlds.EventType(read(item, "eventType")),
+		CorrelationID:   read(item, "correlationId"),
+		Data:            readBytes(item, "data"),
+		CreatedAt:       readTime(item, "createdAt"),
+		SpecVersion:     int(readInt(item, "specVersion")),
+		ResumeID:        read(item, "resumeId"),
 	}
 }
 
