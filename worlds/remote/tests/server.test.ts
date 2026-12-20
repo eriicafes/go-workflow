@@ -69,21 +69,21 @@ describe("against a Go RPC server", () => {
 	}
 
 	test("starts a run, resumes its hook once, and reads everything back through the SDK's schemas", async () => {
-		expect(world.specVersion).toBe(9);
+		expect(world.specVersion).toBe(11);
 		expect(world.capabilities).toMatchObject({ inBandFence: true, hookResumeDedup: true, atomicStartHook: { active: true } });
 
 		const token = `review-${ulid()}`;
 		const { runId, created } = await start(names.review, `devl[[1],{"token":2},"${token}"]`);
 		expect(created?.run?.runId).toBe(runId);
 		expect(WorkflowRunSchema.safeParse(created?.run).error).toBeUndefined();
-		expect(created?.run?.specVersion).toBe(9);
+		expect(created?.run?.specVersion).toBe(11);
 		expect(created?.run?.workflowName).toBe(names.review);
 		expect(EventSchema.safeParse(created?.event).error).toBeUndefined();
 
 		// The workflow opens its hook once its first delivery reaches it.
 		const hook = await eventually(() => world.hooks.getByToken(token));
 		expect(HookSchema.safeParse(hook).error).toBeUndefined();
-		expect(hook).toMatchObject({ runId, token, ownerId: "", projectId: "", environment: "", resumeContext: { workflowName: names.review, runSpecVersion: 9, traceCarrier } });
+		expect(hook).toMatchObject({ runId, token, ownerId: "", projectId: "", environment: "", resumeContext: { workflowName: names.review, runSpecVersion: 11, traceCarrier } });
 		expect((await world.hooks.get(hook.hookId)).hookId).toBe(hook.hookId);
 		const hooks = await world.hooks.list({ runId });
 		expect(hooks.data.map((item) => HookSchema.safeParse(item).error)).toEqual([undefined]);
@@ -100,7 +100,7 @@ describe("against a Go RPC server", () => {
 		const received = await resume();
 		expect(EventSchema.safeParse(received.event).error).toBeUndefined();
 		expect((await resume()).event?.eventId).toBe(received.event?.eventId);
-		await world.queue(`__wkf_workflow_${names.review}` as never, { runId, runSpecVersion: 9, wakeEventId: received.event?.eventId } as never, { deploymentId: hook.resumeContext?.deploymentId, specVersion: 9 });
+		await world.queue(`__wkf_workflow_${names.review}` as never, { runId, runSpecVersion: 11, wakeEventId: received.event?.eventId } as never, { deploymentId: hook.resumeContext?.deploymentId, specVersion: 11 });
 
 		const run = await world.runs.waitForTerminalStatus!(runId, { timeoutMs: 20_000 });
 		expect(WorkflowRunSchema.safeParse(run).error).toBeUndefined();
@@ -108,10 +108,11 @@ describe("against a Go RPC server", () => {
 		expect(new TextDecoder().decode(run.output as Uint8Array)).toBe('devl[{"approved":1},true]');
 		expect((await world.runs.list({ workflowName: names.review } as never)).data.some((item) => item.runId === runId)).toBe(true);
 
-		const events = await world.events.list({ runId, pagination: { sortOrder: "asc" }, resolveData: "all", specVersion: 9 } as never);
+		const events = await world.events.list({ runId, pagination: { sortOrder: "asc" }, resolveData: "all", specVersion: 11 } as never);
 		for (const event of events.data) {
 			expect(EventSchema.safeParse(event).error, event.eventType).toBeUndefined();
-			expect(event.specVersion).toBe(9);
+			// The run's creation and start carry its spec version, and the core's other writes its own.
+			expect(event.specVersion, event.eventType).toBe(event.eventType === "run_created" || event.eventType === "run_started" ? 11 : 9);
 		}
 		const types = events.data.map((event) => event.eventType);
 		expect(types.slice(0, 2)).toEqual(["run_created", "run_started"]);
@@ -143,10 +144,10 @@ describe("against a Go RPC server", () => {
 		const hook = await eventually(() => world.hooks.getByToken(token));
 		expect(hook.runId).toBe(runId);
 		const run = await world.runs.get(runId, { resolveData: "none" });
-		expect(run).toMatchObject({ status: "running", specVersion: 9, workflowName: names.review });
+		expect(run).toMatchObject({ status: "running", specVersion: 11, workflowName: names.review });
 
 		// cancelRun writes run_cancelled out of band, then wakes the run.
-		await createEvent(runId, { eventType: "run_cancelled", specVersion: 9 }, { inBand: false });
+		await createEvent(runId, { eventType: "run_cancelled", specVersion: 11 }, { inBand: false });
 		await world.queue(`__wkf_workflow_${run.workflowName}` as never, { runId, requestedAt: new Date(), runSpecVersion: run.specVersion } as never, { deploymentId: run.deploymentId, specVersion: run.specVersion });
 		const cancelled = await world.runs.waitForTerminalStatus!(runId, { timeoutMs: 20_000 });
 		expect(cancelled.status).toBe("cancelled");

@@ -28,7 +28,7 @@
     "@types/node": "^26.6.5",
     "@workflow/world": "^5.5.2",
     "@workflow/world-remote": "file:../workflow-sdk-native/js/world-remote",
-    "@workflow/world-testing": "5.1.5",
+    "@workflow/world-testing": "5.1.18",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12"
   }
