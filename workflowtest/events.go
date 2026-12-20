@@ -220,8 +220,8 @@ func conformSnapshot(t *testing.T, world worlds.World, runID worlds.RunID) world
 func conformSkippedSlots(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "skipped")
-	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.SpecVersion != worlds.SpecVersion {
-		t.Fatalf("run SpecVersion = %d err=%v, want %d", run.SpecVersion, err, worlds.SpecVersion)
+	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.SpecVersion != worlds.MintedSpecVersion(world.Capabilities()) {
+		t.Fatalf("run SpecVersion = %d err=%v, want %d", run.SpecVersion, err, worlds.MintedSpecVersion(world.Capabilities()))
 	}
 	held := 1
 	// Two out-of-band writes land after the position the writer holds.
@@ -533,8 +533,8 @@ func conformEventShapes(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "shapes")
 	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
-	if err != nil || run.Attributes == nil || run.SpecVersion != worlds.SpecVersion {
-		t.Fatalf("run = %+v err = %v, want attributes and spec version %d", run, err, worlds.SpecVersion)
+	if err != nil || run.Attributes == nil || run.SpecVersion != worlds.MintedSpecVersion(world.Capabilities()) {
+		t.Fatalf("run = %+v err = %v, want attributes and spec version %d", run, err, worlds.MintedSpecVersion(world.Capabilities()))
 	}
 	step := conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_shape", worlds.DataStepCreated{StepName: "shape", Input: []byte(`"x"`)})
 	if step.Step == nil || step.Step.SpecVersion != worlds.SpecVersion {
@@ -544,10 +544,10 @@ func conformEventShapes(t *testing.T, world worlds.World) {
 		t.Fatalf("step = %+v err = %v", got, err)
 	}
 	hook := conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_shape", conformHookData("shape:"+string(runID), false, 0))
-	if hook.Hook == nil || hook.Hook.SpecVersion != worlds.SpecVersion || hook.Hook.ResumeContext.RunSpecVersion != worlds.SpecVersion {
+	if hook.Hook == nil || hook.Hook.SpecVersion != worlds.SpecVersion || hook.Hook.ResumeContext.RunSpecVersion != worlds.MintedSpecVersion(world.Capabilities()) {
 		t.Fatalf("hook_created hook = %+v", hook.Hook)
 	}
-	if got, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_shape"}); err != nil || got.SpecVersion != worlds.SpecVersion || got.ResumeContext.RunSpecVersion != worlds.SpecVersion {
+	if got, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_shape"}); err != nil || got.SpecVersion != worlds.SpecVersion || got.ResumeContext.RunSpecVersion != worlds.MintedSpecVersion(world.Capabilities()) {
 		t.Fatalf("hook = %+v err = %v", got, err)
 	}
 	resumeAt := time.Now().Add(time.Hour).UTC().Truncate(time.Millisecond)
@@ -566,8 +566,14 @@ func conformEventShapes(t *testing.T, world worlds.World) {
 		t.Fatalf("batch = %+v err = %v", batch, err)
 	}
 	for _, event := range conformAllEvents(t, world, runID) {
-		if event.SpecVersion != worlds.SpecVersion {
-			t.Fatalf("event %s %s spec version = %d, want %d", event.EventID, event.EventType, event.SpecVersion, worlds.SpecVersion)
+		// The run_created event carries the run's spec version, and the
+		// others the version of the write.
+		want := worlds.SpecVersion
+		if event.EventType == worlds.EventTypeRunCreated {
+			want = worlds.MintedSpecVersion(world.Capabilities())
+		}
+		if event.SpecVersion != want {
+			t.Fatalf("event %s %s spec version = %d, want %d", event.EventID, event.EventType, event.SpecVersion, want)
 		}
 	}
 	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeNoop}})

@@ -38,6 +38,10 @@ const schemaLockKey int64 = 0x676f5f776f726b66
 //     data, for Config.Retention's background purge.
 //   - There are no snapshot, invocation, dynamic workflow code, or
 //     graphile-worker tables. workflow_queue is Go's own queue.
+//   - Rate limit and lock keys have no scope column: every World sharing a
+//     schema shares its keys. A lock key's state is json rather than jsonb,
+//     which keeps the order of its entries. workflow_lock_ticks names the
+//     key and deployment of each lock tick.
 //
 // A queue row keeps its message across redeliveries: payload holds the SDK
 // queue name, message and options, with the message's creation time and the
@@ -84,6 +88,7 @@ CREATE TABLE workflow.workflow_events (
 	spec_version integer,
 	resume_id varchar,
 	resume_payload_digest varchar,
+	consumed_through bigint,
 	PRIMARY KEY (run_id, id)
 );
 CREATE INDEX workflow_events_correlation_id_index ON workflow.workflow_events (correlation_id);
@@ -194,6 +199,45 @@ CREATE INDEX workflow_queue_routed_claim_index ON workflow.workflow_queue (queue
 CREATE INDEX workflow_queue_run_id_index ON workflow.workflow_queue (run_id);
 CREATE UNIQUE INDEX workflow_queue_idempotency_key_unique ON workflow.workflow_queue (run_id, idempotency_key) WHERE idempotency_key <> '';
 CREATE UNIQUE INDEX workflow_queue_running_unique ON workflow.workflow_queue (run_id) WHERE running;
+
+-- A rate limit key's next free slot, GCRA's tat, in microseconds since the
+-- Unix epoch. NULL is an idle key, the same as no row: a reservation inserts
+-- the row before it locks it.
+CREATE TABLE workflow.workflow_rate_limits (
+	key varchar PRIMARY KEY,
+	tat_us bigint
+);
+
+-- A lock key's worlds.LockKeyState: its open calls and counters, as JSON
+-- that keeps the order of its entries. A write on a key inserts the row if
+-- missing, then locks it before it reads the state. Never deleted, so a
+-- key's fencing tokens only go up.
+CREATE TABLE workflow.workflow_lock_keys (
+	key varchar PRIMARY KEY,
+	state json NOT NULL
+);
+
+-- Each lock call of a run: its key, so the run's end closes them all, what
+-- it asked for, and, once it ended, how, for as long as its run lives.
+CREATE TABLE workflow.workflow_lock_calls (
+	run_id varchar NOT NULL,
+	correlation_id varchar NOT NULL,
+	key varchar NOT NULL,
+	concurrency bigint NOT NULL,
+	lease_ttl_ms bigint NOT NULL,
+	closed_reason varchar,
+	fencing_token bigint,
+	closed_at_ms bigint,
+	PRIMARY KEY (run_id, correlation_id)
+);
+
+-- The lock ticks the World named: the key and deployment whose queue each
+-- serves.
+CREATE TABLE workflow.workflow_lock_ticks (
+	id varchar PRIMARY KEY,
+	key varchar NOT NULL,
+	deployment_id varchar NOT NULL
+);
 `}
 
 // qualifier rewrites the "workflow." of the World's statements to its

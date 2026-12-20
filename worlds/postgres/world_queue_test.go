@@ -323,6 +323,45 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 	}
 }
 
+// TestQueueDeliversOneMessageOfALockTickAtATime queues a lock tick's
+// messages for two grid points, deduplicated by their keys, and checks one
+// is claimed at a time.
+func TestQueueDeliversOneMessageOfALockTickAtATime(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	const id = "lk:tick"
+	queueName := worlds.LockTickQueueName(worlds.WorkflowQueueName("wf"))
+	var ids []string
+	for _, point := range []time.Time{worlds.LockTickGridTime(time.Now()), worlds.LockTickGridTime(time.Now().Add(time.Minute)), worlds.LockTickGridTime(time.Now())} {
+		key, _ := worlds.LockTickMessageKeys(id, point)
+		queued, err := world.Queue(ctx, worlds.QueueInput{QueueName: queueName, Message: worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: id, DeploymentID: "dpl_1"}}, Opts: worlds.QueueOptions{IdempotencyKey: key}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, queued.MessageID)
+	}
+	if ids[0] != ids[2] || ids[0] == ids[1] || queueRows(t, world) != 2 {
+		t.Fatalf("tick messages = %v, rows %d", ids, queueRows(t, world))
+	}
+	if _, err := world.pool.Exec(ctx, `UPDATE workflow_queue SET not_before = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := world.claim(ctx, 10, nil)
+	if err != nil || len(claimed) != 1 || claimed[0].stored.Message.LockTick == nil || claimed[0].stored.Message.LockTick.ID != id {
+		t.Fatalf("claimed = %+v err=%v", claimed, err)
+	}
+	if again, err := world.claim(ctx, 10, nil); err != nil || len(again) != 0 {
+		t.Fatalf("claimed while the tick runs = %+v err=%v", again, err)
+	}
+	world.deliver(ctx, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		return worlds.QueueHandlerResult{}, nil
+	}), claimed[0])
+	if next, err := world.claim(ctx, 10, nil); err != nil || len(next) != 1 || next[0].id == claimed[0].id {
+		t.Fatalf("claimed after the tick ran = %+v err=%v", next, err)
+	}
+}
+
 // deliverDue makes the message's row due, claims it, and delivers it with
 // result, returning the meta its delivery saw, or false when nothing was
 // claimed.

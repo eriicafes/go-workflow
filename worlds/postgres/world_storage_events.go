@@ -64,6 +64,9 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 			return worlds.EventResult{}, err
 		}
 	}
+	// A run is created at the newest spec version the World's
+	// capabilities allow.
+	specVersion := worlds.MintedSpecVersion(w.Capabilities())
 	for attempt := 1; ; attempt++ {
 		at := now()
 		// A candidate's decision, the start hook, and the run commit
@@ -84,7 +87,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 			}
 			tag, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_runs (id, name, status, attributes, deployment_id, encryption_public_key, execution_context_cbor, spec_version, created_at, updated_at, start_hook_cbor)
 				VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $8, $9) ON CONFLICT (id) DO NOTHING`),
-				input.RunID, input.WorkflowName, encodedAttributes, input.DeploymentID, nullable(input.EncryptionPublicKey), executionContext, worlds.SpecVersion, at, startHook)
+				input.RunID, input.WorkflowName, encodedAttributes, input.DeploymentID, nullable(input.EncryptionPublicKey), executionContext, specVersion, at, startHook)
 			if err != nil {
 				return err
 			}
@@ -98,7 +101,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 			}
 			// run_created takes the first position, which counts as in-band.
 			if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_events (run_id, id, type, payload_cbor, created_at, spec_version) VALUES ($1, $2, $3, $4, $5, $6)`),
-				input.RunID, worlds.EventIDForSlot(1), worlds.EventTypeRunCreated, data, at, worlds.SpecVersion); err != nil {
+				input.RunID, worlds.EventIDForSlot(1), worlds.EventTypeRunCreated, data, at, specVersion); err != nil {
 				return err
 			}
 			_, err = tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_event_slots (run_id, seq_in_band) VALUES ($1, 1)`), input.RunID)
@@ -299,7 +302,11 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 		input.Event.Data = nil
 	}
 	var result worlds.EventResult
+	// refusal is a lock write's refusal that commits the key's state.
+	var refusal error
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
+		refusal = nil
+		value := input.Event
 		a, err := w.lockRun(ctx, tx, input.RunID)
 		if err != nil {
 			return err
@@ -341,7 +348,19 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 			result.InBandCount = a.inBandCount
 			return nil
 		}
-		event, err := a.append(ctx, input.Event)
+		if callEvent(value.EventType) {
+			// A rate limit or lock write commits what it decided in place
+			// of the request.
+			value, err = a.decideCall(ctx, value)
+			if committed, ok := errors.AsType[commitRefusal](err); ok {
+				refusal = committed.err
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		event, err := a.append(ctx, value)
 		if err != nil {
 			return err
 		}
@@ -357,10 +376,16 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 			return err
 		}
 		result.Events = delta
-		return a.flush(ctx)
+		if err := a.flush(ctx); err != nil {
+			return err
+		}
+		return a.answer(ctx, &result, value.CorrelationID)
 	})
 	if err != nil {
 		return worlds.EventResult{}, err
+	}
+	if refusal != nil {
+		return worlds.EventResult{}, refusal
 	}
 	return result, nil
 }
@@ -374,7 +399,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		return worlds.EventBatchResult{}, err
 	}
 	for _, value := range input.Events {
-		if !validEvent(value) || value.EventType == worlds.EventTypeHookCreated {
+		if !validEvent(value) || value.EventType == worlds.EventTypeHookCreated || !batchable(value.EventType) {
 			return worlds.EventBatchResult{}, worlds.ErrEventInvalid
 		}
 	}
@@ -394,10 +419,18 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			}
 		}
 		refused := map[string]bool{}
+		// barred is set once an in-band batch has an outcome refused: every
+		// later item is refused too.
+		barred := false
 		for index, value := range input.Events {
 			item := &result.Results[index]
+			if barred {
+				item.Err = fmt.Errorf("%w: an earlier outcome of the batch was refused", worlds.ErrStepNotStartable)
+				continue
+			}
 			if value.CorrelationID != "" && refused[value.CorrelationID] {
 				item.Err = fmt.Errorf("%w: an earlier event of %s was refused", worlds.ErrStepNotStartable, value.CorrelationID)
+				barred = a.inBand && batchOutcome(value.EventType)
 				continue
 			}
 			replay, err := a.admit(ctx, value)
@@ -407,9 +440,17 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			if err == nil && replay != nil {
 				err = fmt.Errorf("%w: batch repeats %s %s", worlds.ErrEntityConflict, value.EventType, value.CorrelationID)
 			}
+			if err == nil && callEvent(value.EventType) {
+				// A rate limit write commits what it decided in place of
+				// the request.
+				if value, err = a.decideCall(ctx, value); err != nil && !worlds.IsEventRefusal(err) {
+					return err
+				}
+			}
 			if err != nil {
 				item.Err = err
 				refused[value.CorrelationID] = value.CorrelationID != ""
+				barred = a.inBand && batchOutcome(value.EventType)
 				continue
 			}
 			event, err := a.append(ctx, value)
@@ -426,7 +467,17 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		for index := range result.Results {
 			result.Results[index].InBandCount = result.InBandCount
 		}
-		return a.flush(ctx)
+		if err := a.flush(ctx); err != nil {
+			return err
+		}
+		for index := range result.Results {
+			if item := &result.Results[index]; item.Err == nil {
+				if err := a.answer(ctx, &item.EventResult, input.Events[index].CorrelationID); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return worlds.EventBatchResult{}, err
@@ -562,6 +613,10 @@ type appender struct {
 	// errorCode its run_failed's code, which flush writes.
 	resultSlot *int64
 	errorCode  *string
+	// handoffs and tick are the lock handoffs and tick of the event being
+	// appended, which its result carries.
+	handoffs []worlds.LockHandoff
+	tick     *worlds.LockTickRef
 }
 
 // admit applies the transition rules. An event that repeats a creation the
@@ -572,6 +627,9 @@ func (a *appender) admit(ctx context.Context, event worlds.EventsCreateEvent) (*
 	// A run of a newer spec version is a newer release's, and is refused.
 	if err := worlds.CheckRunSpecVersion(a.run.RunID, a.run.SpecVersion); err != nil {
 		return nil, err
+	}
+	if callEvent(event.EventType) || event.EventType == worlds.EventTypeRateFailed || event.EventType == worlds.EventTypeLockFailed {
+		return nil, a.checkCall(ctx, event)
 	}
 	var step *worlds.Step
 	switch event.EventType {
@@ -788,8 +846,14 @@ func (a *appender) append(ctx context.Context, value worlds.EventsCreateEvent) (
 	if err != nil {
 		return worlds.Event{}, err
 	}
-	if _, err := a.tx.Exec(ctx, a.w.q(`INSERT INTO workflow.workflow_events (run_id, id, type, correlation_id, payload_cbor, created_at, spec_version) VALUES ($1, $2, $3, $4, $5, $6, $7)`),
-		event.RunID, event.EventID, event.EventType, nullable(event.CorrelationID), data, event.CreatedAt, event.SpecVersion); err != nil {
+	// An in-band write's consumedThrough is stored with its event.
+	var consumedThrough *int64
+	if through := value.ConsumedThrough; a.inBand && through != nil && *through <= maxSafeInteger {
+		event.ConsumedThrough = new(*through)
+		consumedThrough = new(int64(*through))
+	}
+	if _, err := a.tx.Exec(ctx, a.w.q(`INSERT INTO workflow.workflow_events (run_id, id, type, correlation_id, payload_cbor, created_at, spec_version, consumed_through) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`),
+		event.RunID, event.EventID, event.EventType, nullable(event.CorrelationID), data, event.CreatedAt, event.SpecVersion, consumedThrough); err != nil {
 		return worlds.Event{}, err
 	}
 	return event, a.materialize(ctx, event, int64(a.count))
@@ -797,8 +861,19 @@ func (a *appender) append(ctx context.Context, value worlds.EventsCreateEvent) (
 
 // materialize applies event, appended at slot, to the views. Payloads stay in
 // the event log, and the views record the slots holding them.
-func (a *appender) materialize(ctx context.Context, event worlds.Event, slot int64) error {
+func (a *appender) materialize(ctx context.Context, event worlds.Event, slot int64) (err error) {
 	at := event.CreatedAt
+	if !a.run.Status.Terminal() {
+		defer func() {
+			if a.run.Status.Terminal() && err == nil {
+				// A run's lock calls end with it, freeing their slots and
+				// places in queues for other runs' calls.
+				var handoffs []worlds.LockHandoff
+				handoffs, err = a.reclaimLocks(ctx)
+				a.handoffs = append(a.handoffs, handoffs...)
+			}
+		}()
+	}
 	// The run itself changes, and is updated, only on its own events.
 	switch event.EventType {
 	case worlds.EventTypeRunStarted:
@@ -981,6 +1056,13 @@ func (a *appender) result(ctx context.Context, event worlds.Event, created bool)
 	if created {
 		result.AllocatedEventCount = 1
 	}
+	result.LockHandoffs, result.LockTick = a.handoffs, a.tick
+	a.handoffs, a.tick = nil, nil
+	if event.ConsumedThrough != nil {
+		// The answer carries the event, with its consumedThrough.
+		answered := event
+		result.Event = &answered
+	}
 	if event.EventType == worlds.EventTypeHookCreated {
 		hook, _, err := a.w.loadHook(ctx, a.tx, worlds.HookID(event.CorrelationID), worlds.ResolveDataNone)
 		if err != nil {
@@ -1061,13 +1143,17 @@ func (a *appender) expire(ctx context.Context) error {
 
 // eventColumns are the columns scanEvent reads. Data is always read, since
 // worlds.ResolveEventData keeps its metadata when payloads are omitted.
-const eventColumns = "run_id, id, type, coalesce(correlation_id, ''), payload_cbor, created_at, coalesce(spec_version, 0), coalesce(resume_id, '')"
+const eventColumns = "run_id, id, type, coalesce(correlation_id, ''), payload_cbor, created_at, coalesce(spec_version, 0), coalesce(resume_id, ''), consumed_through"
 
 func scanEvent(row pgx.Row) (worlds.Event, error) {
 	var event worlds.Event
 	var data []byte
-	if err := row.Scan(&event.RunID, &event.EventID, &event.EventType, &event.CorrelationID, &data, &event.CreatedAt, &event.SpecVersion, &event.ResumeID); err != nil {
+	var consumedThrough *int64
+	if err := row.Scan(&event.RunID, &event.EventID, &event.EventType, &event.CorrelationID, &data, &event.CreatedAt, &event.SpecVersion, &event.ResumeID, &consumedThrough); err != nil {
 		return worlds.Event{}, err
+	}
+	if consumedThrough != nil {
+		event.ConsumedThrough = new(uint64(*consumedThrough))
 	}
 	var err error
 	if event.Data, err = worlds.DecodeEventData(event.EventType, data); err != nil {
@@ -1170,4 +1256,155 @@ func (a *appender) resumed(ctx context.Context, requested worlds.EventsCreateEve
 	}
 	result, err := a.result(ctx, event, false)
 	return &result, err
+}
+
+// checkCall refuses a rate limit or lock write the run cannot take, before
+// any key is touched: one only the World writes, one on a run older than
+// the event's spec version, one that is not in-band, one on a finished run,
+// and a second call of one correlation ID.
+func (a *appender) checkCall(ctx context.Context, event worlds.EventsCreateEvent) error {
+	minimum := worlds.SpecVersionLocks
+	switch event.EventType {
+	case worlds.EventTypeRateFailed, worlds.EventTypeLockFailed:
+		return fmt.Errorf("%w: %s is written only by the World", worlds.ErrEventInvalid, event.EventType)
+	case worlds.EventTypeRateCreated, worlds.EventTypeRateAcquired:
+		minimum = worlds.SpecVersionRateLimits
+	}
+	switch {
+	case event.CorrelationID == "":
+		return fmt.Errorf("%w: %s requires a correlation ID", worlds.ErrEventInvalid, event.EventType)
+	case a.run.SpecVersion < minimum:
+		return fmt.Errorf("%w: %s can only be written to a run of spec version %d or later", worlds.ErrEventInvalid, event.EventType, minimum)
+	case !a.inBand:
+		return fmt.Errorf("%w: %s is written only by the run's orchestrator, in-band", worlds.ErrEventInvalid, event.EventType)
+	case a.run.Status.Terminal():
+		return fmt.Errorf("%w: cannot write %s on a run in terminal state %s", worlds.ErrEntityConflict, event.EventType, a.run.Status)
+	}
+	if event.EventType == worlds.EventTypeRateCreated || event.EventType == worlds.EventTypeLockCreated {
+		// One call is one request: a second for the same ID would decide
+		// again for a call already decided.
+		var exists bool
+		if err := a.tx.QueryRow(ctx, a.w.q(`SELECT EXISTS (SELECT 1 FROM workflow.workflow_events WHERE run_id = $1 AND correlation_id = $2)`), a.run.RunID, event.CorrelationID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return fmt.Errorf("%w: call %q already exists", worlds.ErrEntityConflict, event.CorrelationID)
+		}
+	}
+	return nil
+}
+
+// decideCall decides a rate limit or lock write admitted by checkCall and
+// returns the event to commit in place of value, which it returns unchanged
+// with an error. A lock write's handoffs and tick go on its result.
+func (a *appender) decideCall(ctx context.Context, value worlds.EventsCreateEvent) (worlds.EventsCreateEvent, error) {
+	// The committed event's creation time, which a rate limit slot acquired
+	// at once is never after.
+	at := a.createdAt(value)
+	var eventType worlds.EventType
+	var data any
+	var err error
+	switch value.EventType {
+	case worlds.EventTypeRateCreated:
+		var request worlds.DataRateCreated
+		if json.Unmarshal(value.Data, &request) != nil {
+			return value, fmt.Errorf("%w: rate_created data", worlds.ErrEventInvalid)
+		}
+		// The reserved namespace is checked on the request only: a call
+		// reserved again was checked when it was made.
+		if err := worlds.CheckRateLimitKeyAllowed(request.Key, request.AllowReservedKey); err != nil {
+			return value, fmt.Errorf("%w: %w", worlds.ErrEventInvalid, err)
+		}
+		eventType, data, err = a.reserveRate(ctx, request, 0, at)
+	case worlds.EventTypeRateAcquired:
+		eventType, data, err = a.acquireRate(ctx, value.CorrelationID, value.Data, at)
+	default:
+		var commit lockCommit
+		switch value.EventType {
+		case worlds.EventTypeLockCreated:
+			commit, err = a.createLock(ctx, value.CorrelationID, value.Data)
+		case worlds.EventTypeLockAcquired:
+			commit, err = a.acquireLock(ctx, value.CorrelationID, value.Data)
+		default:
+			commit, err = a.releaseLock(ctx, value.CorrelationID, value.Data)
+		}
+		eventType, data = commit.eventType, commit.data
+		a.handoffs, a.tick = commit.handoffs, commit.tick
+	}
+	if err != nil {
+		return value, err
+	}
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return value, err
+	}
+	value.EventType, value.Data, value.OccurredAt = eventType, encoded, at
+	return value, nil
+}
+
+// answer completes a result that carries its event, as a write's answer
+// that holds the event holds the entity it changed too: the run of a run
+// event and the step of a step event. It runs after flush, which writes the
+// run's view.
+func (a *appender) answer(ctx context.Context, result *worlds.EventResult, correlationID string) error {
+	if result.Event == nil {
+		return nil
+	}
+	switch result.EventType {
+	case worlds.EventTypeRunStarted, worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled, worlds.EventTypeAttrSet:
+		run, err := scanRun(a.tx.QueryRow(ctx, a.w.q(runSelect(worlds.ResolveDataAll)+` WHERE r.id = $1`), a.run.RunID))
+		if err != nil {
+			return err
+		}
+		result.Run = &run
+	case worlds.EventTypeStepCreated, worlds.EventTypeStepStarted, worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying:
+		if result.Step != nil {
+			return nil
+		}
+		step, err := a.w.getStep(ctx, a.tx, a.run.RunID, worlds.StepID(correlationID))
+		if errors.Is(err, worlds.ErrStepNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		result.Step = &step
+	}
+	return nil
+}
+
+// maxSafeInteger is JavaScript's Number.MAX_SAFE_INTEGER, the largest
+// consumedThrough a World stores.
+const maxSafeInteger = 1<<53 - 1
+
+// callEvent reports whether t is a rate limit or lock write a World decides.
+func callEvent(t worlds.EventType) bool {
+	switch t {
+	case worlds.EventTypeRateCreated, worlds.EventTypeRateAcquired,
+		worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased:
+		return true
+	}
+	return false
+}
+
+// batchable reports whether events of type t may be written with
+// EventsCreateBatch: any but lock events, which are written one at a time.
+func batchable(t worlds.EventType) bool {
+	switch t {
+	case worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased, worlds.EventTypeLockFailed:
+		return false
+	}
+	return true
+}
+
+// batchOutcome reports whether t is an outcome a workflow consumes before it
+// decides what follows: once an in-band batch has one refused, every later
+// item is refused too.
+func batchOutcome(t worlds.EventType) bool {
+	switch t {
+	case worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying,
+		worlds.EventTypeWaitCompleted, worlds.EventTypeRateAcquired:
+		return true
+	}
+	return false
 }

@@ -232,3 +232,90 @@ func TestForceClaimedRefusalNamesTheTokensHolder(t *testing.T) {
 		t.Fatalf("delivery after the holder disposed = %#v (%v), want hook_1 of %s", claimed, err, runs[1])
 	}
 }
+
+// TestRunsAreCreatedAtTheMintedSpecVersion checks a run is created at the
+// newest spec version the World's capabilities allow.
+func TestRunsAreCreatedAtTheMintedSpecVersion(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	runID := startRun(t, world, "")
+	run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: runID})
+	if err != nil || run.SpecVersion != worlds.SpecVersionLocks || worlds.MintedSpecVersion(world.Capabilities()) != worlds.SpecVersionLocks {
+		t.Fatalf("run spec version = %d err=%v", run.SpecVersion, err)
+	}
+}
+
+// TestConsumedThroughIsStoredOnInBandWrites checks an in-band write's
+// consumedThrough is stored with its event and returned on its answer and
+// its reads, and an out-of-band write's is not.
+func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	runID := startRun(t, world, "")
+	through := uint64(1)
+	count := inBandCount(t, world, runID)
+	written, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID,
+		Event:   worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted, ConsumedThrough: &through},
+		Options: worlds.EventsCreateOptions{InBandCount: &count}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written.Event == nil || written.Event.ConsumedThrough == nil || *written.Event.ConsumedThrough != through || written.Run == nil || written.Run.Status != worlds.StatusRunning {
+		t.Fatalf("in-band answer = %+v", written)
+	}
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_out", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: &through}}); err != nil {
+		t.Fatal(err)
+	}
+	step := batchEvent(t, worlds.EventTypeStepCreated, "step", worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
+	step.ConsumedThrough = new(uint64(3))
+	batch, err := batchInBand(t, world, runID, step, batchEvent(t, worlds.EventTypeWaitCreated, "wait_in", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)}))
+	if err != nil || batch.Results[0].Err != nil || batch.Results[0].Event == nil || batch.Results[0].Step == nil || batch.Results[1].Event != nil {
+		t.Fatalf("batch = %+v err=%v", batch, err)
+	}
+	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marks []any
+	for _, event := range page.Data {
+		if event.ConsumedThrough == nil {
+			marks = append(marks, nil)
+		} else {
+			marks = append(marks, *event.ConsumedThrough)
+		}
+	}
+	if want := []any{nil, uint64(1), nil, uint64(3), nil}; fmt.Sprint(marks) != fmt.Sprint(want) {
+		t.Fatalf("consumedThrough of the log = %v, want %v", marks, want)
+	}
+}
+
+// TestBatchOutcomeBarrier checks an in-band batch refuses every item after
+// a refused outcome, whatever its entity, and an out-of-band batch only the
+// items of the refused one's.
+func TestBatchOutcomeBarrier(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	runID := startRun(t, world, "")
+	events := []worlds.EventsCreateEvent{
+		batchEvent(t, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "a", Input: []byte(`"x"`)}),
+		batchEvent(t, worlds.EventTypeStepCompleted, "step_missing", worlds.DataStepResult{}),
+		batchEvent(t, worlds.EventTypeWaitCreated, "wait", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)}),
+	}
+	barred, err := batchInBand(t, world, runID, events...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if barred.Results[0].Err != nil || !errors.Is(barred.Results[1].Err, worlds.ErrStepNotFound) || !errors.Is(barred.Results[2].Err, worlds.ErrStepNotStartable) || barred.AllocatedEventCount != 1 {
+		t.Fatalf("in-band batch = %+v", barred)
+	}
+	events[0] = batchEvent(t, worlds.EventTypeStepCreated, "step_b", worlds.DataStepCreated{StepName: "b", Input: []byte(`"x"`)})
+	open, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: events})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open.Results[0].Err != nil || open.Results[1].Err == nil || open.Results[2].Err != nil || open.AllocatedEventCount != 2 {
+		t.Fatalf("out-of-band batch = %+v", open)
+	}
+}
