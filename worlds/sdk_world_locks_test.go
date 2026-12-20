@@ -8,10 +8,8 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// lockTickT is a point of the tick grid.
-var lockTickT = lockAt(1_900_000_000_000)
-
-func TestLockTickGridTimeRoundsUpToTheGrid(t *testing.T) {
+// SDK: packages/world/src/lock-ticks.test.ts > lock tick grid > rounds up to the 5 s grid
+func TestSDKLockTickGridTimeRoundsUpToTheGrid(t *testing.T) {
 	if worlds.LockTickGrid != 5*time.Second {
 		t.Fatalf("LockTickGrid = %v, want 5s", worlds.LockTickGrid)
 	}
@@ -28,7 +26,8 @@ func TestLockTickGridTimeRoundsUpToTheGrid(t *testing.T) {
 	}
 }
 
-func TestLockTickRearmAtTakesTheWorldsNextTimeAheadOfTheClock(t *testing.T) {
+// SDK: packages/world/src/lock-ticks.test.ts > lock tick grid > re-arms at the World’s next time when it is ahead of the clock
+func TestSDKLockTickRearmAtTakesTheWorldsNextTimeAheadOfTheClock(t *testing.T) {
 	if got := worlds.LockTickRearmAt(lockTickT.Add(20*time.Second), lockTickT); !got.Equal(lockTickT.Add(20 * time.Second)) {
 		t.Fatalf("rearm = %v, want T+20s", got)
 	}
@@ -37,7 +36,8 @@ func TestLockTickRearmAtTakesTheWorldsNextTimeAheadOfTheClock(t *testing.T) {
 	}
 }
 
-func TestLockTickRearmAtGoesPastTheClockNeverAtTheRunningTicksPoint(t *testing.T) {
+// SDK: packages/world/src/lock-ticks.test.ts > lock tick grid > re-arms past the clock, never at the running tick’s own point
+func TestSDKLockTickRearmAtGoesPastTheClockNeverAtTheRunningTicksPoint(t *testing.T) {
 	// Delivered a little before its own point T by this clock.
 	if got := worlds.LockTickRearmAt(lockTickT, lockTickT.Add(-5*time.Millisecond)); !got.Equal(lockTickT.Add(5 * time.Second)) {
 		t.Fatalf("early rearm = %v, want T+5s", got)
@@ -56,7 +56,8 @@ func TestLockTickRearmAtGoesPastTheClockNeverAtTheRunningTicksPoint(t *testing.T
 	}
 }
 
-func TestIsLockTickIDAcceptsTheSafeCharactersOnly(t *testing.T) {
+// SDK: packages/world/src/lock-ticks.test.ts > lock tick refs > accepts the safe id characters only
+func TestSDKIsLockTickIDAcceptsTheSafeCharactersOnly(t *testing.T) {
 	if !worlds.IsLockTickID("lt:p_1-2:AB") {
 		t.Fatal("IsLockTickID(lt:p_1-2:AB) = false, want true")
 	}
@@ -67,7 +68,8 @@ func TestIsLockTickIDAcceptsTheSafeCharactersOnly(t *testing.T) {
 	}
 }
 
-func TestDecodeLockTickRefDecodesAWellFormedTickAndDropsAnythingElse(t *testing.T) {
+// SDK: packages/world/src/lock-ticks.test.ts > lock tick refs > decodes a well-formed tick and drops anything else
+func TestSDKDecodeLockTickRefDecodesAWellFormedTickAndDropsAnythingElse(t *testing.T) {
 	got := worlds.DecodeLockTickRef([]byte(`{"id":"lt:1","at":1900000000000,"extra":1}`))
 	if got == nil || got.ID != "lt:1" || !got.At.Equal(lockTickT) {
 		t.Fatalf("DecodeLockTickRef = %+v, want lt:1 at T", got)
@@ -89,7 +91,8 @@ func TestDecodeLockTickRefDecodesAWellFormedTickAndDropsAnythingElse(t *testing.
 	}
 }
 
-func TestLockTickMessageKeysKeyATickByItsIDAndGridPoint(t *testing.T) {
+// SDK: packages/world/src/lock-ticks.test.ts > lock tick queue > keys a tick by its id and grid point
+func TestSDKLockTickMessageKeysKeyATickByItsIDAndGridPoint(t *testing.T) {
 	idempotencyKey, concurrencyKey := worlds.LockTickMessageKeys("lt:1", lockTickT)
 	if idempotencyKey != "lock-tick:lt:1:1900000000000" || concurrencyKey != "lock-tick:lt:1" {
 		t.Fatalf("keys = %q, %q, want the tick's id and grid point", idempotencyKey, concurrencyKey)
@@ -98,3 +101,6 @@ func TestLockTickMessageKeysKeyATickByItsIDAndGridPoint(t *testing.T) {
 		t.Fatalf("LockTickConcurrencyKey = %q, want %q", got, concurrencyKey)
 	}
 }
+
+// lockTickT is a point of the tick grid.
+var lockTickT = lockAt(1_900_000_000_000)

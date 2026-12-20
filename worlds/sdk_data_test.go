@@ -109,3 +109,35 @@ func TestSDKUnknownEventTypesHaveNoPayloadField(t *testing.T) {
 		}
 	}
 }
+
+// SDK: packages/world/src/events.test.ts > lock_created lockTicks > is optional, and kept when set
+func TestSDKLockCreatedLockTicksIsOptionalAndKept(t *testing.T) {
+	for _, test := range []struct {
+		data string
+		want bool
+	}{
+		{`{"key":"k","concurrency":1,"leaseTtlMs":60000}`, false},
+		{`{"key":"k","concurrency":1,"leaseTtlMs":60000,"lockTicks":true}`, true},
+	} {
+		var created worlds.DataLockCreated
+		if err := json.Unmarshal([]byte(test.data), &created); err != nil || created.LockTicks != test.want {
+			t.Errorf("lock_created %s = %+v, %v, want lockTicks %v", test.data, created, err, test.want)
+		}
+	}
+	var created worlds.DataLockCreated
+	if err := json.Unmarshal([]byte(`{"key":"k","concurrency":1,"leaseTtlMs":60000,"lockTicks":"yes"}`), &created); err == nil {
+		t.Fatalf("lock_created with lockTicks \"yes\" = %+v, want an error", created)
+	}
+}
+
+// SDK: packages/world/src/events.test.ts > lock_failed reason > accepts waitlist_full
+// SDK: packages/world/src/events.test.ts > lock_failed reason > accepts a reason this SDK does not know, so the log stays readable
+func TestSDKLockFailedKeepsItsReason(t *testing.T) {
+	for _, reason := range []string{"waitlist_full", "some_future_reason"} {
+		var failed worlds.DataLockFailed
+		data := `{"key":"k","concurrency":300,"leaseTtlMs":3600000,"reason":"` + reason + `"}`
+		if err := json.Unmarshal([]byte(data), &failed); err != nil || failed.Reason != reason {
+			t.Errorf("lock_failed %s = %+v, %v, want reason %s", data, failed, err, reason)
+		}
+	}
+}

@@ -16,6 +16,8 @@ packages/world/src/events.test.ts > step_started ownerMessageId > accepts an opt
 packages/world/src/events.test.ts > step_started ownerMessageId > retains ownerMessageId when reading back a stored step_started event (not stripped) -- go-workflow's step_started records no ownerMessageId (worlds.DataStepStarted).
 packages/world/src/events.test.ts > sealed-log noop events > parses a noop event from the read union -- Zod's read union of event types; Go reads every event into worlds.Event whatever its type.
 packages/world/src/events.test.ts > sealed-log noop events > parses a noop with no eventData at all -- Zod's read union of event types; Go reads every event into worlds.Event whatever its type.
+packages/world/src/events.test.ts > lock_failed reason > accepts concurrency_too_high, keeping maxConcurrency -- Zod's refusal of a maxConcurrency below 1; worlds.DataLockFailed keeps maxConcurrency but encoding/json sets it no minimum, and only a World writes lock_failed.
+packages/world/src/events.test.ts > lock_failed reason > still requires a string reason -- Zod's required reason; encoding/json refuses a reason that is not a string but has no required fields, so a lock_failed without one decodes with an empty Reason, and only a World writes lock_failed.
 packages/world/src/hooks.test.ts -- Zod parsing of the Hook schema's optional resumeContext, and older clients stripping it; Go decodes hooks into worlds.Hook, whose ResumeContext the conformance suite checks.
 packages/world/src/runs.test.ts > WorkflowRunSchema -- Zod's optional output and error fields of terminal runs; worlds.Run holds them as nil-able byte slices.
 packages/world/src/runs.test.ts > BulkCancelWorkflowRunsRequestSchema -- bulk run cancellation, which go-workflow does not implement.
@@ -24,6 +26,7 @@ packages/world/src/runs.test.ts > BulkCancelWorkflowRunsResultSchema -- bulk run
 packages/world/src/shared.test.ts -- caching of compiled Zod page schemas per module copy; Go decodes pages into worlds.Page.
 packages/world/src/snapshots.test.ts -- the SDK's workflow VM snapshot envelope; go-workflow replays runs from their event log and stores no snapshots.
 packages/world/src/usage.test.ts -- the per-run usage report of the SDK's CLI and web UI (workflow inspect run --usage); go-workflow has no usage report.
+packages/world/src/well-formed.test.ts -- hasLoneSurrogate over UTF-16 strings; Go strings are UTF-8, and lock and rate limit keys are checked with utf8.ValidString, which refuses the bytes a lone surrogate encodes to (SDKValidateLockCallRefusesAKeyThatIsNotWellFormed).
 
 # packages/world/src/queue.test.ts: the SDK's queue topic names and message
 # payload schemas. Go Worlds deliver worlds.QueueInput through queues of
