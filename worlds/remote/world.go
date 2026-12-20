@@ -5,11 +5,11 @@
 // A process plays one or more of three roles: the World, which stores runs
 // and queues their deliveries; the executor, which runs the deliveries; and
 // the client, which starts runs and reads them. An app that can't hold the
-// World's credentials or libraries reaches the World through New, and
+// World's credentials or libraries reaches the World through Connect, and
 // executes its deliveries with the handler Queue returns, which the
 // server's worlds.RemoteExecutor posts to:
 //
-//	world, err := remote.New(ctx, remote.Config{URL: "https://workflows.internal/v1/workflow", Token: token})
+//	world, err := remote.Connect(ctx, remote.Config{URL: "https://workflows.internal/v1/workflow", Token: token})
 //	if err != nil {
 //		return err
 //	}
@@ -35,7 +35,7 @@ import (
 // serves, as the Workflow SDK names its workflow queues.
 const flowQueuePrefix = "__wkf_workflow_"
 
-// Config is how New reaches the server.
+// Config is how Connect reaches the server.
 type Config struct {
 	// URL is the server's absolute URL followed by the handler's prefix,
 	// such as https://workflows.internal/v1/workflow. It defaults to
@@ -73,8 +73,8 @@ var (
 	_ worlds.EncryptionKeys = (*World)(nil)
 )
 
-// New connects to the server config names and makes the handshake.
-func New(ctx context.Context, config Config) (*World, error) {
+// Connect connects to the server config names and makes the handshake.
+func Connect(ctx context.Context, config Config) (*World, error) {
 	config.URL = cmp.Or(config.URL, os.Getenv("WORKFLOW_REMOTE_URL"))
 	config.Token = cmp.Or(config.Token, os.Getenv("WORKFLOW_REMOTE_TOKEN"))
 	config.DeploymentID = cmp.Or(config.DeploymentID, os.Getenv("WORKFLOW_REMOTE_DEPLOYMENT_ID"))
@@ -234,19 +234,17 @@ func (w *World) call(ctx context.Context, method string, input, output any) erro
 	return worlds.CallRPC(ctx, w.http, w.endpoint, method, input, output)
 }
 
-// withMessage returns input with the message the server delivers back to
-// the flow route: the delivery as JSON, which Queue reads.
+// withMessage returns input with the Workflow SDK message the server
+// delivers back to a flow route.
 func withMessage(input worlds.QueueInput) (worlds.QueueInput, error) {
-	message := input
-	message.SDKMessage, message.MessageID, message.Attempt, message.DeliveryCount, message.CreatedAt = nil, "", 0, 0, time.Time{}
-	data, err := json.Marshal(message)
+	message, err := worlds.SDKMessage(input)
 	if err != nil {
 		return input, fmt.Errorf("workflow: encode the delivery of run %s: %w", input.RunID, err)
 	}
 	input.SDKMessage, err = json.Marshal(struct {
 		QueueName string          `json:"queueName"`
 		Message   json.RawMessage `json:"message"`
-	}{flowQueuePrefix + input.WorkflowName, data})
+	}{flowQueuePrefix + input.WorkflowName, message})
 	return input, err
 }
 

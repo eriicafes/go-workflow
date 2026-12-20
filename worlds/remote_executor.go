@@ -162,38 +162,8 @@ func remoteDelivery(input QueueInput) (string, []byte, error) {
 	}
 	// A delivery the Go World queued itself, such as a recovery flow,
 	// carries no SDK message, so it gets one built from its fields.
-	body, err := json.Marshal(sdkMessageOf(input))
+	body, err := SDKMessage(input)
 	return sdkWorkflowQueuePrefix + input.WorkflowName, body, err
-}
-
-// sdkMessageOf returns the Workflow SDK message of a delivery that has none.
-func sdkMessageOf(input QueueInput) map[string]any {
-	message := map[string]any{"runId": string(input.RunID)}
-	if input.StepID != nil {
-		message["stepId"] = string(*input.StepID)
-	}
-	if input.StepName != "" {
-		message["stepName"] = input.StepName
-	}
-	if input.StepAttempt > 1 {
-		message["stepAttempt"] = input.StepAttempt
-	}
-	if input.StepResent {
-		message["stepResent"] = true
-	}
-	if input.RunSpecVersion != 0 {
-		message["runSpecVersion"] = input.RunSpecVersion
-	}
-	if input.Recovery {
-		message["recovery"] = true
-	}
-	if len(input.CompleteWaits) > 0 {
-		message["completeWaits"] = input.CompleteWaits
-	}
-	if input.DeploymentMismatchRetryCount > 0 {
-		message["deploymentMismatchRetryCount"] = input.DeploymentMismatchRetryCount
-	}
-	return message
 }
 
 // remoteOutcome returns the delivery outcome of the SDK queue handler's
