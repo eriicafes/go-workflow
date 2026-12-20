@@ -30,7 +30,7 @@ func spec(world World, manifest, streamRead bool) Spec {
 	features.Manifest, features.StreamRead = manifest, streamRead
 	return Spec{
 		RPCVersion:   RPCVersion,
-		SpecVersion:  SpecVersion,
+		SpecVersion:  MintedSpecVersion(world.Capabilities()),
 		DeploymentID: world.DeploymentID(),
 		Capabilities: world.Capabilities(),
 		Features:     features,

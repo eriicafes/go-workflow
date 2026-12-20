@@ -533,6 +533,22 @@ const (
 	EventTypeWaitCreated EventType = "wait_created"
 	// EventTypeWaitCompleted records that a wait completed.
 	EventTypeWaitCompleted EventType = "wait_completed"
+	// EventTypeRateCreated records a rate limit call and, once committed,
+	// the slot it waits for.
+	EventTypeRateCreated EventType = "rate_created"
+	// EventTypeRateAcquired records that a rate limit call took its slot.
+	EventTypeRateAcquired EventType = "rate_acquired"
+	// EventTypeRateFailed records that a rate limit call gave up.
+	EventTypeRateFailed EventType = "rate_failed"
+	// EventTypeLockCreated records a lock call and, once committed, when it
+	// asks again for its slot.
+	EventTypeLockCreated EventType = "lock_created"
+	// EventTypeLockAcquired records that a lock call took a slot.
+	EventTypeLockAcquired EventType = "lock_acquired"
+	// EventTypeLockReleased records that a lock call gave its slot back.
+	EventTypeLockReleased EventType = "lock_released"
+	// EventTypeLockFailed records that a lock call ended without a slot.
+	EventTypeLockFailed EventType = "lock_failed"
 	// EventTypeNoop fills a position whose writer allocated it and stopped.
 	// Only a World writes it, and it means nothing to a replay.
 	EventTypeNoop EventType = "noop"
@@ -545,7 +561,9 @@ func (t EventType) Valid() bool {
 		EventTypeRunCancelled, EventTypeAttrSet, EventTypeStepCreated, EventTypeStepStarted,
 		EventTypeStepCompleted, EventTypeStepFailed, EventTypeStepRetrying,
 		EventTypeHookCreated, EventTypeHookReceived, EventTypeHookDisposed, EventTypeHookConflict,
-		EventTypeWaitCreated, EventTypeWaitCompleted:
+		EventTypeWaitCreated, EventTypeWaitCompleted,
+		EventTypeRateCreated, EventTypeRateAcquired, EventTypeRateFailed,
+		EventTypeLockCreated, EventTypeLockAcquired, EventTypeLockReleased, EventTypeLockFailed:
 		return true
 	default:
 		return false
@@ -684,6 +702,11 @@ type (
 		// SpecVersion is the spec version of the writer, which the World
 		// records on the event. Zero records SpecVersion.
 		SpecVersion int
+		// ConsumedThrough is set on an in-band write the workflow consumed
+		// before it was committed: the highest slot of the log the writer
+		// held when the workflow consumed it. A World whose Capabilities
+		// report ConsumedThrough stores it on the event.
+		ConsumedThrough *uint64
 	}
 	// EventsListInput holds the arguments to EventsList.
 	EventsListInput struct {
@@ -780,9 +803,32 @@ type (
 	}
 )
 
-// SpecVersion is the version of the specification every run follows. A
-// World records it on each run it creates.
-const SpecVersion = 9
+// The spec versions of the runs a World creates, as the Workflow SDK names
+// them. A World records the version MintedSpecVersion picks on each run it
+// creates.
+const (
+	// SpecVersion is the single-orchestrator model, which every run follows.
+	SpecVersion = 9
+	// SpecVersionRateLimits adds rate limits.
+	SpecVersionRateLimits = 10
+	// SpecVersionLocks adds locks. It is the newest version the runtime
+	// runs.
+	SpecVersionLocks = 11
+)
+
+// MintedSpecVersion returns the spec version of the runs a World with
+// capabilities creates, as the Workflow SDK's mintedSpecVersion picks it:
+// SpecVersionRateLimits once the World admits rate limits, SpecVersionLocks
+// once it also admits locks, and SpecVersion otherwise.
+func MintedSpecVersion(capabilities Capabilities) int {
+	switch {
+	case capabilities.RateLimits && capabilities.Locks:
+		return SpecVersionLocks
+	case capabilities.RateLimits:
+		return SpecVersionRateLimits
+	}
+	return SpecVersion
+}
 
 // Event is one entry in a run's event log.
 type Event struct {
@@ -799,6 +845,11 @@ type Event struct {
 	ResumeID string
 	// SpecVersion is the spec version of the event's writer.
 	SpecVersion int
+	// ConsumedThrough is the highest slot the writer's log held when the
+	// workflow consumed the event, for a write it made running ahead. It
+	// orders the events another writer committed below it after it on
+	// replay.
+	ConsumedThrough *uint64
 }
 
 // EventSpecVersion returns the spec version a World records for an event

@@ -401,6 +401,20 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 			return nil, err
 		}
 		return encodeRPC(value)
+	case "locks.tick":
+		input, err := decodeRPC[LocksTickInput](request.Input)
+		if err != nil {
+			return nil, err
+		}
+		locks, ok := world.(Locks)
+		if !ok {
+			return nil, fmt.Errorf("%w: the World does not run lock ticks", errors.ErrUnsupported)
+		}
+		value, err := locks.LocksTick(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		return encodeRPC(value)
 	case "queue.queue":
 		input, err := decodeRPC[QueueInput](request.Input)
 		if err != nil {
@@ -766,8 +780,10 @@ type wireEventResult struct {
 	InBandCount int
 	// Events holds the events EventsCreateOptions selected. HasMore is set
 	// with them, since they are never paged.
-	Events  []Event `cbor:",omitempty"`
-	HasMore *bool   `cbor:",omitempty"`
+	Events       []Event       `cbor:",omitempty"`
+	HasMore      *bool         `cbor:",omitempty"`
+	LockHandoffs []LockHandoff `cbor:",omitempty"`
+	LockTick     *LockTickRef  `cbor:",omitempty"`
 }
 
 // wireEventBatchResult is the output of the events.createBatch RPC method, with
@@ -807,7 +823,7 @@ type wireQueueBatchResult struct {
 
 // EventResult returns r as a World returns it.
 func (r wireEventResult) EventResult() EventResult {
-	result := EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount, Events: r.Events}
+	result := EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount, Events: r.Events, LockHandoffs: r.LockHandoffs, LockTick: r.LockTick}
 	if r.Event != nil {
 		result.EventID, result.EventType, result.CreatedAt, result.Data = r.Event.EventID, r.Event.EventType, r.Event.CreatedAt, r.Event.Data
 	}
@@ -839,7 +855,7 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 	if result.EventID == "" {
 		// An event accepted without appending, such as a run_started of a
 		// running run, is answered with the run alone.
-		value := wireEventResult{Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount}
+		value := wireEventResult{Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick}
 		run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID})
 		if err != nil {
 			return wireEventResult{}, err
@@ -851,7 +867,7 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 		}
 		return value, nil
 	}
-	value := wireEventResult{Event: result.Event, Run: result.Run, Step: result.Step, Hook: result.Hook, Wait: result.Wait, StepCreated: result.StepCreated, Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount}
+	value := wireEventResult{Event: result.Event, Run: result.Run, Step: result.Step, Hook: result.Hook, Wait: result.Wait, StepCreated: result.StepCreated, Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick}
 	if result.Event == nil {
 		// The World answered with the event's ID alone, so the event and the
 		// entity it changed are read.

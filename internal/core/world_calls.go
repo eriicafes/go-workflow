@@ -251,6 +251,10 @@ func toNewEvent(given protocol.NewEvent) (worlds.EventsCreateEvent, error) {
 		Data:          data,
 		SpecVersion:   int(given.SpecVersion),
 	}
+	if given.ConsumedThrough != nil {
+		through := *given.ConsumedThrough
+		event.ConsumedThrough = &through
+	}
 	if given.OccurredAt != nil {
 		event.OccurredAt = time.UnixMilli(int64(*given.OccurredAt)).UTC()
 	}
@@ -303,6 +307,11 @@ func worldError(err error) *protocol.WorldError {
 		failure.Code, failure.Sentinel, failure.RetryAfter = "resource_exhausted", "throttled", millis(throttle.After)
 	case errors.As(err, &early):
 		failure.Code, failure.Sentinel, failure.RetryAfter = "too_early", "too_early", millis(early.RetryAfter)
+		failure.RetryAt = optionalTimestamp(early.RetryAt)
+		failure.LockHandoffs = fromLockHandoffs(early.LockHandoffs)
+		if tick := early.LockTick; tick != nil {
+			failure.LockTick = &protocol.LockTickRef{ID: tick.ID, At: timestamp(tick.At)}
+		}
 	case errors.As(err, &superseded):
 		failure.Code, failure.Sentinel = "conflict", "in_band_superseded"
 	case errors.As(err, &expired):
@@ -370,6 +379,10 @@ func fromEvent(event worlds.Event) (protocol.Event, error) {
 		RunID: protocol.RunID(event.RunID), EventID: protocol.EventID(event.EventID), EventType: string(event.EventType),
 		Data: data, CorrelationID: event.CorrelationID, CreatedAt: timestamp(event.CreatedAt),
 		OccurredAt: optionalTimestamp(event.OccurredAt), SpecVersion: uint32(event.SpecVersion),
+	}
+	if event.ConsumedThrough != nil {
+		through := *event.ConsumedThrough
+		converted.ConsumedThrough = &through
 	}
 	if event.ResumeID != "" {
 		converted.ResumeID = &event.ResumeID

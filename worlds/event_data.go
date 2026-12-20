@@ -77,6 +77,20 @@ func eventDataType(eventType EventType) any {
 		return &HookDisposedEventData{}
 	case EventTypeAttrSet:
 		return &DataAttrSet{}
+	case EventTypeRateCreated:
+		return &DataRateCreated{}
+	case EventTypeRateAcquired:
+		return &DataRateAcquired{}
+	case EventTypeRateFailed:
+		return &DataRateFailed{}
+	case EventTypeLockCreated:
+		return &DataLockCreated{}
+	case EventTypeLockAcquired:
+		return &DataLockAcquired{}
+	case EventTypeLockReleased:
+		return &DataLockReleased{}
+	case EventTypeLockFailed:
+		return &DataLockFailed{}
 	}
 	return nil
 }

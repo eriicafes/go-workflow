@@ -376,6 +376,53 @@ func TestCreateRunQueuesAPendingRunAgain(t *testing.T) {
 
 var errQueueUnavailable = errors.New("queue unavailable")
 
+func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
+	ctx := context.Background()
+	next := time.UnixMilli(1_700_000_005_000).UTC()
+	world := tickingWorld{World: testworld.New(nil), next: next}
+	defer world.Close()
+	server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
+	defer server.Close()
+	client := worlds.NewHTTPClient(server.URL + httpPrefix)
+
+	result, err := client.LocksTick(ctx, worlds.LocksTickInput{ID: "tick_a", DeploymentID: "dpl_a"})
+	want := worlds.LocksTickResult{
+		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_a", CorrelationID: "lock_1", FencingToken: 3, WorkflowName: "w", DeploymentID: "dpl_a"}},
+		Next:         &worlds.LockTickRef{ID: "tick_a", At: next},
+	}
+	if err != nil || !reflect.DeepEqual(result, want) {
+		t.Fatalf("LocksTick = %+v, %v, want %+v", result, err, want)
+	}
+
+	plain := testworld.New(nil)
+	defer plain.Close()
+	unsupported := httptest.NewServer(worlds.HTTPHandler(plain, httpPrefix))
+	defer unsupported.Close()
+	if _, err := worlds.NewHTTPClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickInput{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("LocksTick of a World without ticks = %v, want errors.ErrUnsupported", err)
+	}
+}
+
+func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
+	retryAt := time.UnixMilli(1_700_000_001_000).UTC()
+	early := &worlds.TooEarlyError{
+		RetryAfter:   time.Second,
+		RetryAt:      &retryAt,
+		LockTick:     &worlds.LockTickRef{ID: "tick_a", At: retryAt},
+		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_b", CorrelationID: "lock_2", FencingToken: 4}},
+	}
+	world := earlyWorld{World: testworld.New(nil), err: early}
+	defer world.Close()
+	server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
+	defer server.Close()
+
+	_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_a"})
+	got, ok := errors.AsType[*worlds.TooEarlyError](err)
+	if !ok || !reflect.DeepEqual(got, early) {
+		t.Fatalf("EventsCreate = %#v, want %#v", err, early)
+	}
+}
+
 // queueOutage fails every Queue call.
 type queueOutage struct{ *testworld.World }
 
@@ -402,3 +449,27 @@ var runStream = worlds.NewRunID()
 // runNew is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runNew = worlds.NewRunID()
+
+// tickingWorld runs one lock tick, which hands a slot to wrun_a and names
+// the next tick at next.
+type tickingWorld struct {
+	*testworld.World
+	next time.Time
+}
+
+func (w tickingWorld) LocksTick(_ context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
+	return worlds.LocksTickResult{
+		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_a", CorrelationID: "lock_1", FencingToken: 3, WorkflowName: "w", DeploymentID: input.DeploymentID}},
+		Next:         &worlds.LockTickRef{ID: input.ID, At: w.next},
+	}, nil
+}
+
+// earlyWorld refuses every event with err.
+type earlyWorld struct {
+	*testworld.World
+	err error
+}
+
+func (w earlyWorld) EventsCreate(context.Context, worlds.EventsCreateInput) (worlds.EventResult, error) {
+	return worlds.EventResult{}, w.err
+}
