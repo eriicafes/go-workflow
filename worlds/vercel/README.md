@@ -287,8 +287,10 @@ deployment that starts them.
 
 ## Queue delivery
 
-`Queue` publishes the whole delivery as the message, `POST
-{QueueURL}/topic/{Topic}`, and stores nothing for it. Its result is the
+`Queue` publishes the message, `POST {QueueURL}/topic/{Topic}`, and stores
+nothing for it. The body is the envelope the Workflow SDK's CBOR transport
+writes (`application/cbor`): the message as `payload`, the queue as
+`queueName`, and the deployment it is addressed to as `deploymentId`. Its result is the
 message ID Vercel Queues answers with, or none when it answers `202` after
 failing over to another region. A send that fails with a transport error, its
 30-second request deadline (`WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS`), a 5xx, or a
@@ -298,11 +300,11 @@ answers are final. The request carries:
 
 | Header | Value |
 | --- | --- |
-| `Vqs-Idempotency-Key` | The delivery's `IdempotencyKey`, when it has one. Vercel Queues stores one message per key while it lives. |
-| `Vqs-Experimental-Concurrency-Key` | The run ID, on a flow other than an intermediate hop of a wait's timer. Vercel Queues delivers one message per key at a time and coalesces the key's other messages into that delivery. Step deliveries carry none. |
-| `Vqs-Retention-Seconds` | The delivery's `Retention`, clamped to 60 seconds through 7 days, when it is set. |
-| `Vqs-Delay-Seconds` | The time until `NotBefore`, rounded up, and capped as in [long timers](#long-timers). |
-| `Vqs-Deployment-Id` | The deployment the delivery is addressed to. |
+| `Vqs-Idempotency-Key` | The options' `IdempotencyKey`, when it is set. Vercel Queues stores one message per key while it lives. |
+| `Vqs-Experimental-Concurrency-Key` | The run ID, on an orchestrator message of a spec 9 run other than an intermediate hop of a wait's timer, and `lock-tick:<id>` on a lock tick. Vercel Queues delivers one message per key at a time and coalesces the key's other messages into that delivery. Step messages carry none. |
+| `Vqs-Retention-Seconds` | The options' `Retention`, clamped to 60 seconds through 7 days, when it is set. |
+| `Vqs-Delay-Seconds` | The options' `Delay`, rounded up, and capped as in [long timers](#long-timers). |
+| `Vqs-Deployment-Id` | The options' `DeploymentID`, else `Config.DeploymentID`. |
 | `x-vercel-workflow-run-id`, `x-vercel-workflow-step-id` | The run, and the step of a step delivery, by which Vercel links the message's invocation to them. |
 | `Vqs-Client-Ts` | When the request was sent. |
 
@@ -321,21 +323,22 @@ The consumer handles each delivery as follows:
    structured `v1beta` one. A delivery without a receipt handle is claimed by
    ID, which Vercel Queues answers with the message as one `multipart/mixed`
    part.
-2. If the delivery is not yet due, hides it until it is, for at most 15
-   minutes at a time.
-3. Executes the delivery, renewing the lease every minute. The delivery's
-   `MessageID` is Vercel Queues' ID for the message, the same on every
-   redelivery. Its `DeliveryCount` is Vercel's delivery count, and its
-   `Attempt` that count less the message's handoffs.
+2. Reads the envelope, CBOR or else JSON. A body that is not one is
+   acknowledged without running.
+3. Executes the message, renewing the lease every minute. Its `QueueMeta`
+   carries the envelope's queue and deployment, Vercel Queues' ID for the
+   message, the same on every redelivery, and when it was first sent. Its
+   `DeliveryCount` is Vercel's delivery count, and its `Attempt` that count
+   less the message's handoffs.
 4. On success acknowledges the message. When Vercel refuses because messages
    were coalesced into the delivery, executes it again with the next
    `DeliveryCount`, as a redelivery, and acknowledges with
    `Vqs-Experimental-If-Coalesced` covering them. After 32 such runs it hands
    the message off instead.
-5. When the runtime asks for a redelivery after a delay, sets the message's
-   visibility to that delay, at most the 15 minutes Vercel Queues honors (the
-   runtime asks again when it arrives early), and leaves it unacknowledged.
-   A redelivery of zero hands the message off: a visibility of zero with
+5. When the executor answers with a `Timeout`, sets the message's visibility
+   to it, at most the 15 minutes Vercel Queues honors (the runtime asks again
+   when it arrives early), and leaves it unacknowledged. A `Timeout` of zero
+   hands the message off: a visibility of zero with
    `Vqs-Experimental-Handoff: 1`, which Vercel Queues redelivers at once and
    does not count as an attempt.
 6. On failure sets the visibility to a backoff, a second doubling with each
@@ -347,8 +350,7 @@ The consumer handles each delivery as follows:
 The response to a flow's delivery names the steps whose functions it ran, up
 to ten, as a JSON array in `x-vercel-internal-workflow-step-ids`, by which
 Vercel links the invocation's logs to those steps. The runtime tells the World
-right before it calls a step's function (`worlds.StepExecutions`). A delivery's `CreatedAt` is when Vercel
-Queues says the message was first sent.
+right before it calls a step's function (`worlds.StepExecutions`).
 
 ## Differences from the Workflow SDK's client
 
@@ -361,7 +363,6 @@ Where it differs, it is for one of these reasons:
 | `ownerMessageId` is never sent on `step_started`. The SDK's client sends it when the event's data has it. | Only a runtime below spec 9 writes it. A spec 9 run, which is all the Go runtime records, marks an inline step with `inline` on the event that creates it and names a flow's message as `creatorMessageId`. |
 | A stream write whose socket fails before its acknowledgment is sent again through HTTP, and the writer stays on HTTP once its socket fails, drains, or is closed. The SDK fails the writer after an unacknowledged write, and reconnects a socket that drained or closed while idle. | The Go writer reads its socket only while a request waits for its answer, so it cannot tell a socket closed while idle from one that lost a write. Sending the write again keeps every chunk, at the cost of a possible duplicate, where failing the writer fails the step that writes. |
 | The rate limit and start-hook waits stop 15 seconds before the context's deadline. The SDK reads the function's deadline from the platform. | A Go function's deadline reaches the World as its context's. Without one, the short budgets apply. |
-| The queue payload is the delivery as JSON. The SDK sends CBOR in its own wrapper. | A message is read only by the deployment's own Go consumer. |
 | A request names its client as `go-workflow/vercelworld <go version> <os> (<arch>) <deployment>`. | The same shape as the SDK's, naming this client. |
 | The latest deployment is asked of the production domain's [deployment route](#latest-deployment), not of Vercel's API. | It needs no access token in the deployment. |
 | With `Token`, the proxy is used whether or not `TeamID` is set. The SDK needs both a project and a team. | A personal account has no team. |

@@ -278,7 +278,7 @@ func (q *localQueue) next() (*localMessage, *http.Request) {
 		if message.handoffs > 0 {
 			request.Header.Set("Ce-Vqsexperimentalhandoffcount", strconv.Itoa(message.handoffs))
 		}
-		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Content-Type", "application/cbor")
 		return message, request
 	}
 	return nil, nil

@@ -15,7 +15,7 @@ func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 	url, schema := testSchema(t)
 	world := testWorld(t, testPool(t, url, schema), Config{LeaseDuration: 300 * time.Millisecond})
 	ctx := context.Background()
-	queued, err := world.Queue(ctx, worlds.QueueInput{RunID: runA})
+	queued, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,9 +26,9 @@ func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		world.deliver(ctx, executorFunc(func(context.Context, worlds.QueueInput) error {
+		world.deliver(ctx, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 			time.Sleep(1200 * time.Millisecond)
-			return nil
+			return worlds.QueueHandlerResult{}, nil
 		}), claimed[0])
 	}()
 	// The delivery outlives its lease four times over, and no other worker
@@ -50,7 +50,7 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 	url, schema := testSchema(t)
 	world := testWorld(t, testPool(t, url, schema), Config{LeaseDuration: 300 * time.Millisecond})
 	ctx := context.Background()
-	queued, err := world.Queue(ctx, worlds.QueueInput{RunID: runA})
+	queued, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,11 +62,11 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		world.deliver(ctx, executorFunc(func(ctx context.Context, _ worlds.QueueInput) error {
+		world.deliver(ctx, executorFunc(func(ctx context.Context, _ worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 			// Another worker takes the delivery over, as after this one
 			// stalled past its lease.
 			if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_queue SET deliveries = deliveries + 1, lease_until = now() + interval '1 minute' WHERE id = $1`, queued.MessageID); err != nil {
-				return err
+				return worlds.QueueHandlerResult{}, err
 			}
 			select {
 			case <-ctx.Done():
@@ -75,7 +75,7 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 			}
 			// Success, which must not acknowledge the other worker's
 			// delivery.
-			return nil
+			return worlds.QueueHandlerResult{}, nil
 		}), claimed[0])
 	}()
 	select {
@@ -98,7 +98,7 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 func TestSDKJobHasAttemptsPastTheCoresMaxDeliveries(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
-	queued, err := world.Queue(context.Background(), worlds.QueueInput{RunID: runA})
+	queued, err := world.Queue(context.Background(), flowInput(runA, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestSDKJobHasAttemptsPastTheCoresMaxDeliveries(t *testing.T) {
 	if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_queue SET deliveries = 48`); err != nil {
 		t.Fatal(err)
 	}
-	if seen, ok := deliverDue(t, world, queued.MessageID, errors.New("terminal write failed")); !ok || seen.Attempt != 49 {
+	if seen, ok := deliverDue(t, world, queued.MessageID, outcome{err: errors.New("terminal write failed")}); !ok || seen.Attempt != 49 {
 		t.Fatalf("delivery = %#v claimed %v, want attempt 49", seen, ok)
 	}
 	if rows := queueRows(t, world); rows != 1 {

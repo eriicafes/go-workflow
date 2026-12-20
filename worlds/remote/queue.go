@@ -4,11 +4,9 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -62,17 +60,17 @@ func requireToken(token string) func(http.Handler) http.Handler {
 	}
 }
 
-// serveDelivery executes the delivery request carries.
-func serveDelivery(writer http.ResponseWriter, request *http.Request, execute func(context.Context, worlds.QueueInput) error) {
-	queueName := request.Header.Get("x-vqs-queue-name")
-	messageID := request.Header.Get("x-vqs-message-id")
-	if queueName == "" || messageID == "" {
+// serveDelivery executes the message request carries: its JSON body, with
+// its meta in the x-vqs-* headers. It answers {"timeoutSeconds": n} when the
+// executor asks for the message again, and {"ok": true} otherwise.
+func serveDelivery(writer http.ResponseWriter, request *http.Request, execute func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)) {
+	meta := worlds.QueueMeta{QueueName: request.Header.Get("x-vqs-queue-name"), MessageID: request.Header.Get("x-vqs-message-id")}
+	if meta.QueueName == "" || meta.MessageID == "" {
 		respond(writer, http.StatusBadRequest, map[string]any{"error": "the delivery has no x-vqs-queue-name or x-vqs-message-id"})
 		return
 	}
-	workflowName, ok := strings.CutPrefix(queueName, flowQueuePrefix)
-	if !ok {
-		respond(writer, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("queue %s is not served by the flow route", queueName)})
+	if _, ok := worlds.QueueWorkflowName(meta.QueueName); !ok && worlds.LockTickQueueName(meta.QueueName) != meta.QueueName {
+		respond(writer, http.StatusBadRequest, map[string]any{"error": "queue " + meta.QueueName + " is not served by the flow route"})
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(request.Body, maxDelivery))
@@ -80,32 +78,23 @@ func serveDelivery(writer http.ResponseWriter, request *http.Request, execute fu
 		respond(writer, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	input, err := worlds.ReadSDKMessage(workflowName, body)
-	if err != nil {
+	var message worlds.QueuePayload
+	if err := json.Unmarshal(body, &message); err != nil {
 		respond(writer, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	if input.RunID == "" {
-		// A message without a run, such as a health check, goes to the
-		// executor as the SDK message it is.
-		input.SDKMessage, _ = json.Marshal(struct {
-			QueueName string          `json:"queueName"`
-			Message   json.RawMessage `json:"message"`
-		}{queueName, body})
-	}
-	input.MessageID = messageID
-	input.Attempt = max(headerInt(request, "x-vqs-message-attempt"), 1)
-	input.DeliveryCount = max(headerInt(request, "x-vqs-message-delivery-count"), input.Attempt)
+	meta.Attempt = max(headerInt(request, "x-vqs-message-attempt"), 1)
+	meta.DeliveryCount = max(headerInt(request, "x-vqs-message-delivery-count"), meta.Attempt)
 	if created, err := time.Parse(time.RFC3339Nano, request.Header.Get("x-vqs-message-created-at")); err == nil {
-		input.CreatedAt = created
+		meta.CreatedAt = created
 	}
-	err = execute(request.Context(), input)
-	if redelivery, ok := worlds.RedeliveryOf(err); ok {
-		respond(writer, http.StatusOK, map[string]any{"timeoutSeconds": redelivery.After.Seconds()})
-		return
-	}
+	result, err := execute(request.Context(), message, meta)
 	if err != nil {
 		respond(writer, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+		return
+	}
+	if result.Timeout != nil {
+		respond(writer, http.StatusOK, map[string]any{"timeoutSeconds": result.Timeout.Seconds()})
 		return
 	}
 	respond(writer, http.StatusOK, map[string]any{"ok": true})

@@ -37,7 +37,7 @@ func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 	if len(received) != 1 || received[0] != (worlds.ChildRunCompletion{RunID: child, Status: worlds.StatusFailed}) {
 		t.Fatalf("payloads = %v, want the child's completion", received)
 	}
-	if queued := world.QueuedMessages(); len(queued) == 0 || queued[len(queued)-1].Input.RunID != parent {
+	if queued := world.QueuedMessages(); len(queued) == 0 || queued[len(queued)-1].Message.RunID() != parent {
 		t.Fatalf("queued = %#v, want a delivery of the parent", queued)
 	}
 }

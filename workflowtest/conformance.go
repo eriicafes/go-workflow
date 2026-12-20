@@ -190,7 +190,7 @@ func ConformanceDelivery(t *testing.T, newWorld func(t *testing.T, executor worl
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			test.run(t, func(execute func(context.Context, worlds.QueueInput) error) worlds.World {
+			test.run(t, func(execute func(context.Context, sdkDelivery) (worlds.QueueHandlerResult, error)) worlds.World {
 				return newWorld(t, sdkExecutor(execute))
 			})
 		})

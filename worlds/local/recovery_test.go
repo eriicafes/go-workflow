@@ -13,12 +13,15 @@ import (
 func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := queueWorld(t, Config{Dir: dir}, func(context.Context, worlds.QueueInput) error { return nil })
+	deliveries := make(chan delivery, 10)
+	world := queueWorld(t, Config{Dir: dir}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+		return worlds.QueueHandlerResult{}, nil
+	})
 	runID := worlds.NewRunID()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "orphans"}); err != nil {
 		t.Fatal(err)
 	}
+	resumeAt := time.Now().Add(200 * time.Millisecond).UTC()
 	inline, _ := json.Marshal(worlds.DataStepStarted{StepName: "inline", Inline: true})
 	for _, event := range []worlds.EventsCreateEvent{
 		{EventType: worlds.EventTypeRunStarted},
@@ -27,7 +30,7 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_inline", Data: inline},
 		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_queued", Data: []byte(`{"stepName":"queued"}`)},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_queued"},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"` + time.Now().Add(200*time.Millisecond).UTC().Format(time.RFC3339Nano) + `"}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"` + resumeAt.Format(time.RFC3339Nano) + `"}`)},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
@@ -45,10 +48,10 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reopened.execute = func(_ context.Context, input worlds.QueueInput) error {
+	reopened.execute = testExecutor(func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		return nil
-	}
+		return worlds.QueueHandlerResult{}, nil
+	}).bind()
 	if err := reopened.Prepare(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -86,11 +89,12 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	}
 	// The recovery flow, then the open wait's backstop wake.
 	recovery := receive(t, deliveries)
-	if !recovery.Recovery || recovery.RunID != runID {
+	queueName := worlds.WorkflowQueueName("orphans")
+	if !recovery.invoke().Recovery || recovery.Message.RunID() != runID || recovery.QueueName != queueName {
 		t.Fatalf("first delivery = %+v, want the recovery flow", recovery)
 	}
 	wake := receive(t, deliveries)
-	if wake.Recovery || wake.NotBefore == nil || wake.IdempotencyKey == "" {
+	if wake.invoke().Recovery || wake.Message.RunID() != runID || wake.QueueName != queueName || time.Now().Before(resumeAt) {
 		t.Fatalf("second delivery = %+v, want the wait's backstop", wake)
 	}
 }

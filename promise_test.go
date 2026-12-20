@@ -243,7 +243,7 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 			// the flow, so every result is visible when Select compares them.
 			for len(world.QueuedMessages()) != 0 {
 				message := world.QueuedMessages()[0]
-				if err := runtime.Execute(ctx, message.Input); err != nil {
+				if err := execute(ctx, runtime, message); err != nil {
 					t.Fatal(err)
 				}
 				if err := world.Acknowledge(ctx, message.ID); err != nil {

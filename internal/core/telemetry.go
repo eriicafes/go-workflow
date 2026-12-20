@@ -29,24 +29,28 @@ type deliverySpan struct {
 type deliverySpanKey struct{}
 
 // startDeliverySpan starts the workflow.execute consumer span of the delivery
-// input, as the Workflow SDK records each queue delivery. In linked trace mode
+// of message, as the Workflow SDK records each queue delivery. In linked trace mode
 // the span is a child of the span in ctx and links to the trace the run was
 // started in once the run is read. In continuous mode its parent is the trace
 // context the delivery was sent in, so deliveries chain into one trace, and the
 // span links to the span in ctx. A delivery sent without one falls back to the
 // trace the run was started in.
-func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput) (context.Context, *deliverySpan) {
+func (r *Runtime) startDeliverySpan(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (context.Context, *deliverySpan) {
 	delivery := &deliverySpan{mode: worlds.TraceModeFromEnv()}
-	name := input.WorkflowName
-	if name == "" && input.RunInput != nil {
-		name = input.RunInput.WorkflowName
+	name, _ := worlds.QueueWorkflowName(meta.QueueName)
+	invoke := message.WorkflowInvoke
+	if invoke == nil {
+		invoke = &worlds.WorkflowInvokePayload{}
+	}
+	if name == "" && invoke.RunInput != nil {
+		name = invoke.RunInput.WorkflowName
 	}
 	options := []trace.SpanStartOption{trace.WithSpanKind(trace.SpanKindConsumer)}
 	parent := ctx
 	if delivery.mode == worlds.TraceContinuous {
-		carrier := input.TraceCarrier
-		if _, ok := worlds.TraceCarrierLink(carrier); !ok {
-			carrier = r.runTraceCarrier(ctx, input, &name)
+		carrier := invoke.TraceCarrier
+		if _, ok := worlds.TraceCarrierLink(carrier); !ok && invoke.RunID != "" {
+			carrier = r.runTraceCarrier(ctx, invoke, &name)
 		}
 		if local := trace.SpanContextFromContext(ctx); local.IsValid() {
 			options = append(options, trace.WithLinks(trace.Link{SpanContext: local}))
@@ -59,24 +63,24 @@ func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput
 	attributes := []attribute.KeyValue{
 		attribute.String("workflow.operation", "execute_v2"),
 		attribute.String("messaging.operation.type", "process"),
-		attribute.String("workflow.run.id", string(input.RunID)),
+		attribute.String("workflow.run.id", string(invoke.RunID)),
 		attribute.String("workflow.trace.mode", string(delivery.mode)),
-		attribute.Int("workflow.delivery.attempt", input.Attempt),
+		attribute.Int("workflow.delivery.attempt", meta.Attempt),
 	}
 	if name != "" {
 		attributes = append(attributes, attribute.String("workflow.name", name))
 	}
-	if input.QueueName != "" {
-		attributes = append(attributes, attribute.String("messaging.destination.name", input.QueueName))
+	if meta.QueueName != "" {
+		attributes = append(attributes, attribute.String("messaging.destination.name", meta.QueueName))
 	}
-	if input.MessageID != "" {
-		attributes = append(attributes, attribute.String("messaging.message.id", input.MessageID))
+	if meta.MessageID != "" {
+		attributes = append(attributes, attribute.String("messaging.message.id", meta.MessageID))
 	}
-	if input.DeliveryCount > 0 {
-		attributes = append(attributes, attribute.Int("workflow.delivery.count", input.DeliveryCount))
+	if meta.DeliveryCount > 0 {
+		attributes = append(attributes, attribute.Int("workflow.delivery.count", meta.DeliveryCount))
 	}
-	if !input.CreatedAt.IsZero() {
-		attributes = append(attributes, attribute.Int64("workflow.queue.overhead_ms", time.Since(input.CreatedAt).Milliseconds()))
+	if !meta.CreatedAt.IsZero() {
+		attributes = append(attributes, attribute.Int64("workflow.queue.overhead_ms", time.Since(meta.CreatedAt).Milliseconds()))
 	}
 	if delivery.mode == worlds.TraceContinuous {
 		attributes = append(attributes, attribute.Bool("workflow.trace.propagated", delivery.linked))
@@ -85,7 +89,7 @@ func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput
 	// sets them, after any trace context read into parent.
 	bag := baggage.FromContext(parent)
 	members := []baggage.Member{}
-	if member, err := baggage.NewMemberRaw("workflow.run_id", string(input.RunID)); err == nil {
+	if member, err := baggage.NewMemberRaw("workflow.run_id", string(invoke.RunID)); err == nil {
 		members = append(members, member)
 	}
 	if member, err := baggage.NewMemberRaw("workflow.name", name); err == nil && name != "" {
@@ -105,14 +109,14 @@ func (r *Runtime) startDeliverySpan(ctx context.Context, input worlds.QueueInput
 	return context.WithValue(ctx, deliverySpanKey{}, delivery), delivery
 }
 
-// runTraceCarrier returns the trace context the run of the delivery input was
-// started in, from its run creation or the run, and sets *name to the run's
-// workflow when it is empty.
-func (r *Runtime) runTraceCarrier(ctx context.Context, input worlds.QueueInput, name *string) map[string]string {
-	if input.RunInput != nil {
-		return worlds.ExecutionTraceCarrier(input.RunInput.ExecutionContext)
+// runTraceCarrier returns the trace context the run of message was started
+// in, from its run creation or the run, and sets *name to the run's workflow
+// when it is empty.
+func (r *Runtime) runTraceCarrier(ctx context.Context, message *worlds.WorkflowInvokePayload, name *string) map[string]string {
+	if message.RunInput != nil {
+		return worlds.ExecutionTraceCarrier(message.RunInput.ExecutionContext)
 	}
-	run, err := r.world.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: worlds.ResolveDataNone})
+	run, err := r.world.RunsGet(ctx, worlds.RunsGetInput{RunID: message.RunID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		return nil
 	}
@@ -122,11 +126,8 @@ func (r *Runtime) runTraceCarrier(ctx context.Context, input worlds.QueueInput, 
 	return worlds.ExecutionTraceCarrier(run.ExecutionContext)
 }
 
-// end ends the delivery's span. A Redelivery is not recorded as an error.
+// end ends the delivery's span.
 func (delivery *deliverySpan) end(err error) {
-	if _, ok := worlds.RedeliveryOf(err); ok {
-		err = nil
-	}
 	worlds.EndSpan(delivery.span, err)
 }
 

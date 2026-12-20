@@ -55,12 +55,12 @@ func TestQueueRouting(t *testing.T) {
 	dynamo, queue, schedules := newFakeDynamo(), &fakeSQS{}, newFakeScheduler()
 	world := testWorld(t, dynamo, queue, schedules)
 
-	now, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a"})
+	now, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	soon := time.Now().Add(10 * time.Minute)
-	short, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", NotBefore: &soon})
+	short, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{Delay: time.Until(soon)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestQueueRouting(t *testing.T) {
 		t.Fatalf("sent = %#v", sent)
 	}
 	var message queueMessage
-	if err := json.Unmarshal([]byte(awsv2.ToString(sent[1].MessageBody)), &message); err != nil || message.ID != short.MessageID || message.Input.RunID != "wrun_a" || message.Input.NotBefore == nil {
+	if err := json.Unmarshal([]byte(awsv2.ToString(sent[1].MessageBody)), &message); err != nil || message.ID != short.MessageID || message.Message == nil || message.Message.RunID() != "wrun_a" {
 		t.Fatalf("body = %s err=%v", awsv2.ToString(sent[1].MessageBody), err)
 	}
 	if !dynamo.has(now.MessageID) || !dynamo.has(short.MessageID) {
@@ -77,7 +77,7 @@ func TestQueueRouting(t *testing.T) {
 	}
 
 	later := time.Now().Add(2 * time.Hour)
-	long, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", NotBefore: &later})
+	long, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{Delay: time.Until(later)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,12 +103,12 @@ func TestQueuePublishFailure(t *testing.T) {
 	ctx := context.Background()
 	dynamo, queue, schedules := newFakeDynamo(), &fakeSQS{err: errors.New("sqs down")}, newFakeScheduler()
 	world := testWorld(t, dynamo, queue, schedules)
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a"}); err == nil {
+	if _, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{})); err == nil {
 		t.Fatal("queue succeeded while SQS failed")
 	}
 	schedules.err = errors.New("scheduler down")
 	later := time.Now().Add(time.Hour)
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", NotBefore: &later}); err == nil {
+	if _, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{Delay: time.Until(later)})); err == nil {
 		t.Fatal("queue succeeded while Scheduler failed")
 	}
 	if dynamo.count() != 0 {

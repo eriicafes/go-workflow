@@ -307,7 +307,7 @@ func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 	if _, ok := errors.AsType[*worlds.HookNotFoundError](err); !ok {
 		t.Fatalf("error = %v, want &HookNotFoundError{}", err)
 	}
-	if queued := world.QueuedMessages(); len(queued) != 2 || queued[1].Input.RunID != runResume || queued[1].Input.StepID != nil {
+	if queued := world.QueuedMessages(); len(queued) != 2 || queued[1].Message.RunID() != runResume || !queued[1].Message.SerializedFlow() {
 		t.Fatalf("queued = %#v, want a flow of the run for each resume", queued)
 	}
 }
@@ -368,7 +368,7 @@ func TestCreateRunQueuesAPendingRunAgain(t *testing.T) {
 	if err != nil || runID != input.RunID {
 		t.Fatalf("retried create = %q, %v", runID, err)
 	}
-	if queued := world.Queued(); len(queued) != 1 || queued[0].RunID != input.RunID {
+	if queued := world.Queued(); len(queued) != 1 || queued[0].Message.RunID() != input.RunID {
 		t.Fatalf("queued = %#v, want the run's delivery", queued)
 	}
 }

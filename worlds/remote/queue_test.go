@@ -23,17 +23,18 @@ func TestTheFlowRouteReadsTheDeliveryVector(t *testing.T) {
 	expect := vector["expect"].(map[string]any)
 	for _, item := range vector["outcomes"].([]any) {
 		outcome := item.(map[string]any)
-		var got worlds.QueueInput
-		executor := executorFunc(func(_ context.Context, _ worlds.Runtime, input worlds.QueueInput) error {
-			got = input
+		var got worlds.QueuePayload
+		var gotMeta worlds.QueueMeta
+		executor := executorFunc(func(_ context.Context, _ worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+			got, gotMeta = message, meta
 			switch {
 			case outcome["throws"] == true:
-				return errors.New("the handler threw")
+				return worlds.QueueHandlerResult{}, errors.New("the handler threw")
 			case outcome["handler"] != nil:
 				seconds := outcome["handler"].(map[string]any)["timeoutSeconds"].(float64)
-				return worlds.Redeliver(time.Duration(seconds) * time.Second)
+				return worlds.RedeliverAfter(time.Duration(seconds) * time.Second), nil
 			}
-			return nil
+			return worlds.QueueHandlerResult{}, nil
 		})
 		recorder := httptest.NewRecorder()
 		remote.Queue(world, executor).ServeHTTP(recorder, vectorRequest(request))
@@ -48,20 +49,22 @@ func TestTheFlowRouteReadsTheDeliveryVector(t *testing.T) {
 		}
 		message := expect["message"].(map[string]any)
 		metadata := expect["metadata"].(map[string]any)
-		if string(got.RunID) != message["runId"] || got.TraceCarrier["traceparent"] != "00-x" || got.WorkflowName != "order" {
-			t.Fatalf("input = %+v", got)
+		invoke := got.WorkflowInvoke
+		if invoke == nil || string(invoke.RunID) != message["runId"] || invoke.TraceCarrier["traceparent"] != "00-x" {
+			t.Fatalf("message = %+v", invoke)
 		}
-		if got.MessageID != metadata["messageId"] || float64(got.Attempt) != metadata["attempt"] || got.DeliveryCount != 3 {
-			t.Fatalf("delivery = %q %d %d", got.MessageID, got.Attempt, got.DeliveryCount)
+		created := time.Date(2025, time.March, 26, 10, 15, 5, 76_000_000, time.UTC)
+		if gotMeta.QueueName != metadata["queueName"] || gotMeta.MessageID != metadata["messageId"] || float64(gotMeta.Attempt) != metadata["attempt"] || gotMeta.DeliveryCount != 3 || !gotMeta.CreatedAt.Equal(created) {
+			t.Fatalf("meta = %+v", gotMeta)
 		}
 	}
 }
 
 func TestTheFlowRouteRefusesTheRefusedDeliveryVector(t *testing.T) {
 	vector := remoteVector(t, "delivery-refused.json")
-	flow := remote.Queue(connect(t), executorFunc(func(context.Context, worlds.Runtime, worlds.QueueInput) error {
+	flow := remote.Queue(connect(t), executorFunc(func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		t.Fatal("executed a refused delivery")
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	}))
 	for _, item := range vector["cases"].([]any) {
 		refused := item.(map[string]any)
@@ -74,10 +77,10 @@ func TestTheFlowRouteRefusesTheRefusedDeliveryVector(t *testing.T) {
 	}
 }
 
-type executorFunc func(context.Context, worlds.Runtime, worlds.QueueInput) error
+type executorFunc func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 
-func (f executorFunc) Execute(ctx context.Context, runtime worlds.Runtime, input worlds.QueueInput) error {
-	return f(ctx, runtime, input)
+func (f executorFunc) Execute(ctx context.Context, runtime worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	return f(ctx, runtime, message, meta)
 }
 
 // connect returns a remote World of a test server with the token.

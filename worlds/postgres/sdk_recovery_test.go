@@ -68,7 +68,7 @@ func TestSDKRecoveryStampsEachFlowWithItsRunsSpecVersion(t *testing.T) {
 	}
 	flows := recoveryFlows(t, world)
 	for id, version := range versions {
-		if flow, ok := flows[id]; !ok || flow.RunSpecVersion != version {
+		if flow, ok := flows[id]; !ok || flow.Message.WorkflowInvoke.RunSpecVersion != version {
 			t.Errorf("recovery flow of a spec %d run = %+v, %v", version, flow, ok)
 		}
 	}

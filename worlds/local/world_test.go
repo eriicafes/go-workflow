@@ -88,7 +88,7 @@ func TestRequiresPrepare(t *testing.T) {
 	if _, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runA}); !errors.Is(err, localworld.ErrNotPrepared) {
 		t.Fatalf("read before Prepare = %v", err)
 	}
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runA}); !errors.Is(err, localworld.ErrNotPrepared) {
+	if _, err := world.Queue(ctx, queued(runA, "wf", 0)); !errors.Is(err, localworld.ErrNotPrepared) {
 		t.Fatalf("queue before Prepare = %v", err)
 	}
 	if err := world.Close(); err != nil {
@@ -414,8 +414,7 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: workflow.Use(double).Name(), Input: input}); err != nil {
 		t.Fatal(err)
 	}
-	later := time.Now().Add(time.Hour)
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runID, NotBefore: &later}); err != nil {
+	if _, err := world.Queue(ctx, queued(runID, workflow.Use(double).Name(), time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	other := startWorld(t, localworld.Config{Dir: dir, Tag: "theirs", SkipRecovery: true}, nil)
@@ -446,8 +445,7 @@ func TestClear(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runClear, WorkflowName: "clear"}); err != nil {
 		t.Fatal(err)
 	}
-	later := time.Now().Add(time.Hour)
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runClear, NotBefore: &later}); err != nil {
+	if _, err := world.Queue(ctx, queued(runClear, "clear", time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.Clear(ctx); err != nil {
@@ -463,7 +461,7 @@ func TestClear(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runAfter, WorkflowName: "clear"}); err != nil {
 		t.Fatalf("create after Clear: %v", err)
 	}
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runAfter}); err != nil {
+	if _, err := world.Queue(ctx, queued(runAfter, "clear", 0)); err != nil {
 		t.Fatalf("queue after Clear: %v", err)
 	}
 	if err := world.Clear(ctx); err != nil {
@@ -646,3 +644,13 @@ var runAfter = worlds.NewRunID()
 // runB is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runB = worlds.NewRunID()
+
+// queued returns a QueueInput of a flow of runID on its workflow's queue,
+// delivered after delay.
+func queued(runID worlds.RunID, workflowName string, delay time.Duration) worlds.QueueInput {
+	return worlds.QueueInput{
+		QueueName: worlds.WorkflowQueueName(workflowName),
+		Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}},
+		Opts:      worlds.QueueOptions{Delay: delay},
+	}
+}

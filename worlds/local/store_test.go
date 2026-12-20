@@ -13,7 +13,9 @@ import (
 // storageWorld returns a prepared World that delivers nothing.
 func storageWorld(t *testing.T, config Config) *World {
 	t.Helper()
-	return queueWorld(t, config, func(context.Context, worlds.QueueInput) error { return nil })
+	return queueWorld(t, config, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+		return worlds.QueueHandlerResult{}, nil
+	})
 }
 
 // startedRun creates a run and starts it.

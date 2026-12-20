@@ -88,7 +88,7 @@ func TraceCarrierLink(carrier map[string]string) (trace.Link, bool) {
 // QueueMessage queues input with queue in a queue.publish producer span, as
 // the Workflow SDK's runtime records each message it sends.
 func QueueMessage(ctx context.Context, queue Queue, input QueueInput) (result QueueResult, err error) {
-	input = withTraceCarriers(ctx, []QueueInput{input})[0]
+	input.Message = withTraceCarriers(ctx, []QueueBatchItem{{Message: input.Message}})[0].Message
 	ctx, span := startPublishSpan(ctx, input.QueueName)
 	defer func() {
 		if result.MessageID != "" {
@@ -100,11 +100,11 @@ func QueueMessage(ctx context.Context, queue Queue, input QueueInput) (result Qu
 }
 
 // withTraceCarriers returns items with the trace context of ctx as the
-// TraceCarrier of each that has none, in continuous trace mode, as the
-// Workflow SDK sends each message with the context it was sent in. It
-// returns items unchanged in linked mode, where a delivery links to the
-// trace its run was started in instead.
-func withTraceCarriers(ctx context.Context, items []QueueInput) []QueueInput {
+// TraceCarrier of each run's message that has none, in continuous trace
+// mode, as the Workflow SDK sends each message with the context it was sent
+// in. It returns items unchanged in linked mode, where a delivery links to
+// the trace its run was started in instead.
+func withTraceCarriers(ctx context.Context, items []QueueBatchItem) []QueueBatchItem {
 	if TraceModeFromEnv() != TraceContinuous || !trace.SpanContextFromContext(ctx).IsValid() {
 		return items
 	}
@@ -114,9 +114,11 @@ func withTraceCarriers(ctx context.Context, items []QueueInput) []QueueInput {
 		return items
 	}
 	items = slices.Clone(items)
-	for index := range items {
-		if items[index].TraceCarrier == nil {
-			items[index].TraceCarrier = carrier
+	for index, item := range items {
+		if invoke := item.Message.WorkflowInvoke; invoke != nil && invoke.TraceCarrier == nil {
+			copied := *invoke
+			copied.TraceCarrier = carrier
+			items[index].Message.WorkflowInvoke = &copied
 		}
 	}
 	return items

@@ -1,6 +1,7 @@
 package vercelworld
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,8 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/oklog/ulid/v2"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -76,177 +75,64 @@ func (r *stepRecorder) header() string {
 	return string(encoded)
 }
 
-// queueMessage is the Vercel Queues payload: the whole delivery, so the
-// World keeps no record of queued work.
-type queueMessage struct {
-	// ID marks the payload as one this World published. A delivery's
-	// MessageID is Vercel Queues' own message ID, not this.
-	ID                           string                 `json:"id"`
-	QueueName                    string                 `json:"queueName,omitempty"`
-	RunID                        worlds.RunID           `json:"runId"`
-	WorkflowName                 string                 `json:"workflowName,omitempty"`
-	StepID                       *worlds.StepID         `json:"stepId,omitempty"`
-	NotBefore                    *time.Time             `json:"notBefore,omitempty"`
-	IdempotencyKey               string                 `json:"idempotencyKey,omitempty"`
-	DeploymentID                 string                 `json:"deploymentId,omitempty"`
-	DeploymentMismatchRetryCount int                    `json:"deploymentMismatchRetryCount,omitempty"`
-	ReplayDivergenceCount        int                    `json:"replayDivergenceCount,omitempty"`
-	StepName                     string                 `json:"stepName,omitempty"`
-	StepAttempt                  int                    `json:"stepAttempt,omitempty"`
-	StepResent                   bool                   `json:"stepResent,omitempty"`
-	RunSpecVersion               int                    `json:"runSpecVersion,omitempty"`
-	RunInput                     *queueRunInput         `json:"runInput,omitempty"`
-	CompleteWaits                []string               `json:"completeWaits,omitempty"`
-	Recovery                     bool                   `json:"recovery,omitempty"`
-	WaitContinuation             *queueWaitContinuation `json:"waitContinuation,omitempty"`
-	// RetentionMs is the delivery's Retention in milliseconds.
-	RetentionMs int64 `json:"retentionMs,omitempty"`
-	// StepCreatedAt is the delivery's StepCreatedAt in milliseconds since
-	// the epoch.
-	StepCreatedAt int64 `json:"stepCreatedAt,omitempty"`
-	// TraceCarrier is the delivery's TraceCarrier, under the Workflow SDK
-	// message's key.
-	TraceCarrier map[string]string `json:"traceCarrier,omitempty"`
-	// SDKMessage is the delivery's SDKMessage.
-	SDKMessage []byte `json:"sdkMessage,omitempty"`
-}
+// specVersionSingleOrchestrator is the first spec version whose runs have
+// one orchestrator at a time.
+const specVersionSingleOrchestrator = 9
 
-// queueRunInput is a first delivery's RunInput in a queueMessage: the run's
-// creation.
-type queueRunInput struct {
-	WorkflowName        string            `json:"workflowName"`
-	DeploymentID        string            `json:"deploymentId,omitempty"`
-	Input               []byte            `json:"input,omitempty"`
-	Attributes          map[string]string `json:"attributes,omitempty"`
-	ExecutionContext    map[string]any    `json:"executionContext,omitempty"`
-	EncryptionPublicKey string            `json:"encryptionPublicKey,omitempty"`
-	StartHook           *worlds.StartHook `json:"startHook,omitempty"`
-	// AllowReservedAttributes is EventsCreateRunInput.AllowReservedAttributes.
-	AllowReservedAttributes bool `json:"allowReservedAttributes,omitempty"`
-	SpecVersion             int  `json:"specVersion"`
-	// Environment is worlds.QueueInput.RunEnvironment.
-	Environment string `json:"environment,omitempty"`
-}
-
-// queueWaitContinuation is worlds.WaitContinuation in a queueMessage.
-type queueWaitContinuation struct {
-	CorrelationID string     `json:"correlationId"`
-	Attempt       int        `json:"attempt,omitempty"`
-	ResumeAt      *time.Time `json:"resumeAt,omitempty"`
-	HopAt         *time.Time `json:"hopAt,omitempty"`
-}
-
-// newQueueMessage returns the message of input, whose ID is id.
-func newQueueMessage(id string, input worlds.QueueInput) queueMessage {
-	message := queueMessage{
-		ID:                           id,
-		QueueName:                    input.QueueName,
-		RunID:                        input.RunID,
-		WorkflowName:                 input.WorkflowName,
-		StepID:                       input.StepID,
-		NotBefore:                    input.NotBefore,
-		IdempotencyKey:               input.IdempotencyKey,
-		DeploymentID:                 input.DeploymentID,
-		DeploymentMismatchRetryCount: input.DeploymentMismatchRetryCount,
-		ReplayDivergenceCount:        input.ReplayDivergenceCount,
-		StepName:                     input.StepName,
-		StepAttempt:                  input.StepAttempt,
-		StepResent:                   input.StepResent,
-		RunSpecVersion:               input.RunSpecVersion,
-		CompleteWaits:                input.CompleteWaits,
-		Recovery:                     input.Recovery,
-		RunInput:                     toQueueRunInput(input.RunInput, input.RunEnvironment),
-		RetentionMs:                  input.Retention.Milliseconds(),
-		TraceCarrier:                 input.TraceCarrier,
-		SDKMessage:                   input.SDKMessage,
-	}
-	if wait := input.WaitContinuation; wait != nil {
-		message.WaitContinuation = &queueWaitContinuation{CorrelationID: wait.CorrelationID, Attempt: wait.Attempt, ResumeAt: wait.ResumeAt, HopAt: wait.HopAt}
-	}
-	if !input.StepCreatedAt.IsZero() {
-		message.StepCreatedAt = input.StepCreatedAt.UnixMilli()
-	}
-	return message
-}
-
-func (message queueMessage) input() worlds.QueueInput {
-	input := worlds.QueueInput{
-		QueueName:                    message.QueueName,
-		RunID:                        message.RunID,
-		WorkflowName:                 message.WorkflowName,
-		StepID:                       message.StepID,
-		NotBefore:                    message.NotBefore,
-		IdempotencyKey:               message.IdempotencyKey,
-		DeploymentID:                 message.DeploymentID,
-		DeploymentMismatchRetryCount: message.DeploymentMismatchRetryCount,
-		ReplayDivergenceCount:        message.ReplayDivergenceCount,
-		StepName:                     message.StepName,
-		StepAttempt:                  message.StepAttempt,
-		StepResent:                   message.StepResent,
-		RunSpecVersion:               message.RunSpecVersion,
-		CompleteWaits:                message.CompleteWaits,
-		Recovery:                     message.Recovery,
-		RunInput:                     message.RunInput.input(message.RunID),
-		Retention:                    time.Duration(message.RetentionMs) * time.Millisecond,
-		TraceCarrier:                 message.TraceCarrier,
-		SDKMessage:                   message.SDKMessage,
-	}
-	if message.RunInput != nil {
-		input.RunEnvironment = message.RunInput.Environment
-	}
-	if wait := message.WaitContinuation; wait != nil {
-		input.WaitContinuation = &worlds.WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: wait.Attempt, ResumeAt: wait.ResumeAt, HopAt: wait.HopAt}
-	}
-	if message.StepCreatedAt > 0 {
-		input.StepCreatedAt = time.UnixMilli(message.StepCreatedAt).UTC()
-	}
-	return input
-}
-
-// Queue publishes the delivery to Vercel Queues, with input.IdempotencyKey as
-// its idempotency key. A flow other than an intermediate hop of a wait's timer
-// carries its run ID as its concurrency key, so Vercel Queues delivers one
-// flow of a run at a time and coalesces the others into it. The message lives
-// for input.Retention, within the 1 minute to 7 days Vercel Queues accepts, or
-// Vercel's default 24 hours, and its delay is capped an hour short of that.
-// It publishes to input.DeploymentID, or to Config.DeploymentID when that is
-// empty, and returns an error wrapping worlds.ErrDeploymentUnavailable when
-// Vercel cannot find that deployment's consumer. Its result carries the
-// message ID Vercel Queues gave the message, which is empty when Vercel
-// Queues failed over to another region that cannot name it.
+// Queue publishes the message to Vercel Queues in the envelope the Workflow
+// SDK's CBOR transport writes, with input.Opts.IdempotencyKey as its
+// idempotency key. The orchestrator message of a run with one orchestrator
+// at a time, other than an intermediate hop of a wait's timer, carries its
+// run ID as its concurrency key, so Vercel Queues delivers one of them at a
+// time and coalesces the others into it, and a lock tick carries its lock's.
+// The message lives for input.Opts.Retention, within the 1 minute to 7 days
+// Vercel Queues accepts, or Vercel's default 24 hours, and its delay is
+// capped an hour short of that. It publishes to input.Opts.DeploymentID, or
+// to Config.DeploymentID when that is empty, and returns an error wrapping
+// worlds.ErrDeploymentUnavailable when Vercel cannot find that deployment's
+// consumer. Its result carries the message ID Vercel Queues gave the
+// message, which is empty when Vercel Queues failed over to another region
+// that cannot name it.
 func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
-	message, send := w.prepareSend(input)
-	id, err := w.publishVQS(ctx, message, send)
+	send, err := w.prepareSend(input.QueueName, input.Message, input.Opts)
+	if err != nil {
+		return worlds.QueueResult{}, err
+	}
+	id, err := w.publishVQS(ctx, send)
 	if err != nil {
 		return worlds.QueueResult{}, err
 	}
 	return worlds.QueueResult{MessageID: id}, nil
 }
 
-// prepareSend returns the message of a delivery and how it is published.
-func (w *World) prepareSend(input worlds.QueueInput) (queueMessage, vqsSend) {
-	if input.DeploymentID == "" {
-		input.DeploymentID = w.config.DeploymentID
+// prepareSend returns how a message is published.
+func (w *World) prepareSend(queueName string, message worlds.QueuePayload, opts worlds.QueueOptions) (vqsSend, error) {
+	deploymentID := cmp.Or(opts.DeploymentID, w.config.DeploymentID)
+	body, err := queueEnvelope{Payload: message, QueueName: queueName, DeploymentID: deploymentID}.encode()
+	if err != nil {
+		return vqsSend{}, err
 	}
+	workflowName, _ := worlds.QueueWorkflowName(queueName)
 	send := vqsSend{
-		Topic:          w.config.Topics[w.config.Routes[input.WorkflowName]],
-		DeploymentID:   input.DeploymentID,
-		IdempotencyKey: input.IdempotencyKey,
-		Retention:      input.Retention,
+		Body:           body,
+		Topic:          w.config.Topics[w.config.Routes[workflowName]],
+		DeploymentID:   deploymentID,
+		RunID:          message.RunID(),
+		IdempotencyKey: opts.IdempotencyKey,
+		ConcurrencyKey: concurrencyKey(message, opts),
+		Delay:          opts.Delay,
+		Retention:      opts.Retention,
 	}
-	if input.SerializedFlow() {
-		send.ConcurrencyKey = string(input.RunID)
+	if invoke := message.WorkflowInvoke; invoke != nil {
+		send.StepID = invoke.StepID
 	}
-	if input.NotBefore != nil {
-		send.Delay = time.Until(*input.NotBefore)
-	}
-	return newQueueMessage(ulid.Make().String(), input), send
+	return send, nil
 }
 
-// QueueBatch publishes the deliveries with Vercel Queues' batch send: one
+// QueueBatch publishes the messages with Vercel Queues' batch send: one
 // request for up to 100 messages that share a topic, a region and a
 // deployment, each message published as Queue would publish it. A request
 // that fails transiently is sent again as a single send is. The results are
@@ -255,7 +141,7 @@ func (w *World) prepareSend(input worlds.QueueInput) (queueMessage, vqsSend) {
 // result's Err set, and Retryable as Vercel Queues says whether sending it
 // again may succeed. When a request fails, the outcome of its messages is not
 // known and QueueBatch returns the failure as its error.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueResult, error) {
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -266,20 +152,17 @@ func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([
 	var order []destination
 	groups := map[destination][]vqsBatchItem{}
 	for index, item := range input.Items {
-		message, send := w.prepareSend(item)
-		body, err := json.Marshal(message)
+		send, err := w.prepareSend(input.QueueName, item.Message, item.Opts)
 		if err != nil {
 			return nil, err
 		}
-		header := messageHeaders(message, send)
-		header.Set("Content-Type", "application/json")
-		to := destination{messageRegion(message.RunID), w.topicOf(send), send.DeploymentID}
+		to := destination{messageRegion(send.RunID), w.topicOf(send), send.DeploymentID}
 		if _, ok := groups[to]; !ok {
 			order = append(order, to)
 		}
-		groups[to] = append(groups[to], vqsBatchItem{index: index, body: body, header: header})
+		groups[to] = append(groups[to], vqsBatchItem{index: index, body: send.Body, header: messageHeaders(send)})
 	}
-	results := make([]worlds.QueueResult, len(input.Items))
+	results := make([]worlds.QueueBatchResult, len(input.Items))
 	failures := make([]error, len(order))
 	var sending sync.WaitGroup
 	for group, to := range order {
@@ -316,7 +199,7 @@ func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([
 type consumer struct {
 	world *World
 	// execute executes a delivery with the consumer's executor.
-	execute func(context.Context, worlds.QueueInput) error
+	execute func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 }
 
 func (c *consumer) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -353,62 +236,58 @@ func (c *consumer) ServeHTTP(writer http.ResponseWriter, request *http.Request) 
 }
 
 // handle executes a delivery and settles its message: acknowledged when it
-// succeeds, hidden for a Redelivery's delay or handed off for a Redelivery of
+// succeeds, hidden for a result's Timeout or handed off for a Timeout of
 // zero, and hidden for a backoff when it fails. It answers 200 for an
 // acknowledged message, 202 for one left for its next delivery, and 500 for a
 // failure.
 func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error) {
-	var message queueMessage
-	if err := json.Unmarshal(delivery.Body, &message); err != nil || message.ID == "" || (message.RunID == "" && len(message.SDKMessage) == 0) {
-		// This is not a message this World published, so drop it rather than
-		// retry. A Workflow SDK message without a run, such as a health
-		// check, is delivered.
+	message, err := decodeQueueEnvelope(delivery.Body)
+	if err != nil {
+		// This is not a message of the Workflow SDK's transport, so drop it
+		// rather than retry.
+		log.Printf("workflow/vercel: dropping queue message %s: %v", delivery.MessageID, err)
 		return http.StatusOK, c.world.acknowledge(ctx, delivery, 0)
 	}
-	if message.NotBefore != nil {
-		if early := time.Until(*message.NotBefore); early > 0 {
-			// Hide the message until it is due instead of failing it.
-			if err := c.world.setVisibility(ctx, delivery, early); err != nil {
-				return http.StatusInternalServerError, err
-			}
-			return http.StatusAccepted, nil
-		}
-	}
-	if recorder, ok := ctx.Value(stepRecorderKey{}).(*stepRecorder); ok && message.StepID != nil {
+	if recorder, ok := ctx.Value(stepRecorderKey{}).(*stepRecorder); ok && message.Payload.WorkflowInvoke != nil && message.Payload.WorkflowInvoke.StepID != "" {
 		// A step's own delivery is linked to its step by the message.
 		recorder.mu.Lock()
 		recorder.off = true
 		recorder.mu.Unlock()
 	}
-	input := message.input()
 	// The delivery carries Vercel Queues' message ID, which stays the same
-	// across its redeliveries.
-	input.MessageID = delivery.MessageID
-	// When the message was queued, as Vercel Queues reports it.
-	input.CreatedAt = delivery.CreatedAt
-	input.DeliveryCount = delivery.DeliveryCount
+	// across its redeliveries, and when the message was queued.
+	meta := worlds.QueueMeta{
+		QueueName:     message.QueueName,
+		MessageID:     delivery.MessageID,
+		CreatedAt:     delivery.CreatedAt,
+		DeliveryCount: delivery.DeliveryCount,
+		DeploymentID:  message.DeploymentID,
+	}
 	if delivery.DeliveryCount > 0 {
 		// A handoff is not an attempt.
-		input.Attempt = max(delivery.DeliveryCount-delivery.HandoffCount, 1)
+		meta.Attempt = max(delivery.DeliveryCount-delivery.HandoffCount, 1)
 	}
 	coalesced := 0
 	for rerun := 0; ; rerun++ {
 		stop := c.renewLease(ctx, delivery)
-		err := c.execute(ctx, input)
+		result, err := c.execute(ctx, message.Payload, meta)
 		stop()
 		if errors.Is(err, worlds.ErrRunNotFound) {
 			// Retrying cannot create the run, so drop the delivery.
 			log.Printf("workflow/vercel: queue message %s: %v", delivery.MessageID, err)
-			err = nil
+			result, err = worlds.QueueHandlerResult{}, nil
 		}
 		if err != nil {
-			// A handoff of a flow message close to its expiry, or to its
-			// handoff bound, continues on a new message instead, and this
-			// one is acknowledged.
-			if redelivery, ok := worlds.RedeliveryOf(err); ok && redelivery.After == 0 {
-				rotated, rotateErr := c.rotate(ctx, delivery, message)
-				if rotateErr != nil {
-					return http.StatusInternalServerError, rotateErr
+			return c.retry(ctx, delivery, err)
+		}
+		if timeout := result.Timeout; timeout != nil {
+			if *timeout == 0 {
+				// A handoff of an orchestrator message close to its expiry,
+				// or to its handoff bound, continues on a new message
+				// instead, and this one is acknowledged.
+				rotated, err := c.rotate(ctx, delivery, message)
+				if err != nil {
+					return http.StatusInternalServerError, err
 				}
 				if rotated {
 					if err := c.world.acknowledge(ctx, delivery, coalesced); err != nil && !errors.As(err, new(*errCoalescedPending)) {
@@ -417,7 +296,7 @@ func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error
 					return http.StatusOK, nil
 				}
 			}
-			return c.redeliver(ctx, delivery, err)
+			return c.redeliver(ctx, delivery, *timeout)
 		}
 		if rerun >= vqsMaxCoalescedReruns {
 			// The last re-run Vercel Queues makes. If more messages are
@@ -451,30 +330,34 @@ func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error
 		// executed, so it executes again, as a redelivery would, before its
 		// acknowledgment covers them.
 		coalesced = pending.Count
-		if input.DeliveryCount > 0 {
-			input.DeliveryCount++
+		if meta.DeliveryCount > 0 {
+			meta.DeliveryCount++
 		}
 		delivery.VisibilityDeadline = time.Time{}
 	}
 }
 
-// redeliver leaves the delivery's message for its next delivery after err:
-// after a Redelivery's delay, cut to what Vercel Queues honors, at once for a
-// handoff, which is a Redelivery of zero, or after a backoff for a failure.
-func (c *consumer) redeliver(ctx context.Context, delivery vqsDelivery, err error) (int, error) {
+// redeliver leaves the delivery's message for its next delivery after
+// timeout, cut to what Vercel Queues honors, or at once for a handoff, a
+// timeout of zero.
+func (c *consumer) redeliver(ctx context.Context, delivery vqsDelivery, timeout time.Duration) (int, error) {
 	ctx = context.WithoutCancel(ctx)
-	if redelivery, ok := worlds.RedeliveryOf(err); ok {
-		var settleErr error
-		if redelivery.After == 0 {
-			settleErr = c.world.handOff(ctx, delivery)
-		} else {
-			settleErr = c.world.setVisibility(ctx, delivery, redelivery.After)
-		}
-		if settleErr != nil {
-			return http.StatusInternalServerError, settleErr
-		}
-		return http.StatusAccepted, nil
+	var err error
+	if timeout == 0 {
+		err = c.world.handOff(ctx, delivery)
+	} else {
+		err = c.world.setVisibility(ctx, delivery, timeout)
 	}
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	return http.StatusAccepted, nil
+}
+
+// retry leaves the delivery's message for its next delivery after a backoff
+// for the failure err.
+func (c *consumer) retry(ctx context.Context, delivery vqsDelivery, err error) (int, error) {
+	ctx = context.WithoutCancel(ctx)
 	// The backoff is never shorter than the wait the failure itself asks for.
 	delay := worlds.DeliveryRetryDelay(err, retryDelay(delivery.DeliveryCount))
 	if api, ok := errors.AsType[*apiError](err); ok {
@@ -520,19 +403,15 @@ func (c *consumer) renewLease(ctx context.Context, delivery vqsDelivery) func() 
 	}
 }
 
-// rotation returns why a flow message asked to hand off continues on a new
+// rotation returns why a message asked to hand off continues on a new
 // message instead, or "" to hand it off: it expires within
 // vqsRotationExpiryMargin, by Vercel Queues' expiry or else its first send
-// and retention, or it is within vqsRotationHandoffMargin handoffs of
-// vqsMaxHandoffs.
-func rotation(delivery vqsDelivery, message queueMessage, now time.Time) string {
+// and the default retention, or it is within vqsRotationHandoffMargin
+// handoffs of vqsMaxHandoffs.
+func rotation(delivery vqsDelivery, now time.Time) string {
 	expiresAt := delivery.ExpiresAt
 	if expiresAt.IsZero() && !delivery.CreatedAt.IsZero() {
-		retention := vqsDefaultRetention
-		if message.RetentionMs > 0 {
-			retention = time.Duration(message.RetentionMs) * time.Millisecond
-		}
-		expiresAt = delivery.CreatedAt.Add(retention)
+		expiresAt = delivery.CreatedAt.Add(vqsDefaultRetention)
 	}
 	if !expiresAt.IsZero() && !now.Before(expiresAt.Add(-vqsRotationExpiryMargin)) {
 		return "expiry"
@@ -543,44 +422,69 @@ func rotation(delivery vqsDelivery, message queueMessage, now time.Time) string 
 	return ""
 }
 
-// rotate continues the run of a flow message due for rotation on a new
-// message, due after this one is acknowledged, and reports whether it did.
-// The new message carries what the old one is a wake for, its wait's timer
-// and the waits it completes, and none of what marks a recovered flow or
-// counts the old one's retries. A step message keeps its own, since
-// its key would drop a copy.
-func (c *consumer) rotate(ctx context.Context, delivery vqsDelivery, message queueMessage) (bool, error) {
-	if message.StepID != nil {
+// rotate continues the run of an orchestrator message due for rotation on a
+// new message, due after this one is acknowledged, and reports whether it
+// did. Only the orchestrator messages of a run with one orchestrator at a
+// time rotate: a step message keeps its own, since its key would drop a copy.
+func (c *consumer) rotate(ctx context.Context, delivery vqsDelivery, message queueEnvelope) (bool, error) {
+	next, ok := continuation(message.Payload)
+	if !ok {
 		return false, nil
 	}
-	why := rotation(delivery, message, time.Now())
+	why := rotation(delivery, time.Now())
 	if why == "" {
 		return false, nil
 	}
-	input := message.input()
-	due := time.Now().Add(vqsRotationDelay)
-	continuation := worlds.QueueInput{
-		QueueName: input.QueueName, RunID: input.RunID, WorkflowName: input.WorkflowName, DeploymentID: input.DeploymentID,
-		RunSpecVersion: input.RunSpecVersion, CompleteWaits: input.CompleteWaits, WaitContinuation: input.WaitContinuation,
-		TraceCarrier: input.TraceCarrier, NotBefore: &due,
-	}
-	if _, err := c.world.Queue(context.WithoutCancel(ctx), continuation); err != nil {
+	opts := worlds.QueueOptions{DeploymentID: message.DeploymentID, Delay: vqsRotationDelay, SpecVersion: next.RunSpecVersion}
+	if _, err := c.world.Queue(context.WithoutCancel(ctx), worlds.QueueInput{QueueName: message.QueueName, Message: worlds.QueuePayload{WorkflowInvoke: next}, Opts: opts}); err != nil {
 		return false, err
 	}
-	log.Printf("workflow/vercel: continuing run %s on a new message instead of handing off queue message %s (%s; handoffs: %d)", input.RunID, delivery.MessageID, why, delivery.HandoffCount)
+	log.Printf("workflow/vercel: continuing run %s on a new message instead of handing off queue message %s (%s; handoffs: %d)", next.RunID, delivery.MessageID, why, delivery.HandoffCount)
 	return true, nil
 }
 
-func toQueueRunInput(input *worlds.EventsCreateRunInput, environment string) *queueRunInput {
-	if input == nil {
-		return nil
+// continuation returns the message that continues the orchestrator message
+// of a run with one orchestrator at a time on a new one: what it is a wake
+// for, without what marks a first or recovered delivery or counts its
+// retries.
+func continuation(message worlds.QueuePayload) (*worlds.WorkflowInvokePayload, bool) {
+	invoke := message.WorkflowInvoke
+	if !message.SerializedFlow() || runSpecVersion(invoke) < specVersionSingleOrchestrator {
+		return nil, false
 	}
-	return &queueRunInput{WorkflowName: input.WorkflowName, DeploymentID: input.DeploymentID, Input: input.Input, Attributes: input.Attributes, ExecutionContext: input.ExecutionContext, EncryptionPublicKey: input.EncryptionPublicKey, StartHook: input.StartHook, AllowReservedAttributes: input.AllowReservedAttributes, SpecVersion: worlds.SpecVersion, Environment: environment}
+	return &worlds.WorkflowInvokePayload{
+		RunID:            invoke.RunID,
+		RunContext:       invoke.RunContext,
+		TraceCarrier:     invoke.TraceCarrier,
+		WaitContinuation: invoke.WaitContinuation,
+		CompleteWaits:    invoke.CompleteWaits,
+		HookInput:        invoke.HookInput,
+		RunSpecVersion:   runSpecVersion(invoke),
+	}, true
 }
 
-func (run *queueRunInput) input(runID worlds.RunID) *worlds.EventsCreateRunInput {
-	if run == nil {
-		return nil
+// concurrencyKey returns the concurrency key of a message: the run ID of the
+// orchestrator message of a run with one orchestrator at a time, other than
+// an intermediate hop of a wait's timer, "lock-tick:<id>" for a lock tick,
+// and "" for anything else.
+func concurrencyKey(message worlds.QueuePayload, opts worlds.QueueOptions) string {
+	switch {
+	case message.LockTick != nil:
+		return "lock-tick:" + message.LockTick.ID
+	case message.SerializedFlow() && max(runSpecVersion(message.WorkflowInvoke), opts.SpecVersion) >= specVersionSingleOrchestrator:
+		return string(message.WorkflowInvoke.RunID)
 	}
-	return &worlds.EventsCreateRunInput{RunID: runID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, Input: run.Input, Attributes: run.Attributes, ExecutionContext: run.ExecutionContext, EncryptionPublicKey: run.EncryptionPublicKey, StartHook: run.StartHook, AllowReservedAttributes: run.AllowReservedAttributes}
+	return ""
+}
+
+// runSpecVersion returns the spec version of a run's message: its run input's,
+// else its run context's, else its RunSpecVersion.
+func runSpecVersion(invoke *worlds.WorkflowInvokePayload) int {
+	switch {
+	case invoke.RunInput != nil:
+		return invoke.RunInput.SpecVersion
+	case invoke.RunContext != nil:
+		return invoke.RunContext.SpecVersion
+	}
+	return invoke.RunSpecVersion
 }

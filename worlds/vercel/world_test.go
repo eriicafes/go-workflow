@@ -393,7 +393,7 @@ func TestProxyCredentials(t *testing.T) {
 	}
 	// A queue send goes through the proxy too, with the same credentials and
 	// the region to forward it to.
-	_, _ = world.Queue(context.Background(), worlds.QueueInput{RunID: "wrun_1", WorkflowName: "w"})
+	_, _ = world.Queue(context.Background(), flowInput("w", worlds.WorkflowInvokePayload{RunID: "wrun_1"}))
 	if path != "/v1/workflow/queues-proxy/api/v3/topic/workflow" || header.Get("Authorization") != "Bearer vercel-token" || header.Get("X-Vercel-Project-Id") != "prj_1" || header.Get("X-Vercel-Team-Id") != "team_1" || header.Get("X-Vercel-Environment") != "preview" || header.Get("X-Vercel-Queue-Region") == "" {
 		t.Fatalf("proxied queue send = %s with %v", path, header)
 	}

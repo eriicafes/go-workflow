@@ -1,7 +1,6 @@
 package testworld
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -12,15 +11,18 @@ import (
 )
 
 type queuedMessage struct {
-	id    string
-	input worlds.QueueInput
+	id        string
+	input     worlds.QueueInput
+	meta      worlds.QueueMeta
+	notBefore time.Time
 }
 
 // QueueMessage is a delivery that has not been acknowledged. A test that
 // executes it acknowledges it by passing ID to Acknowledge.
 type QueueMessage struct {
-	ID    string
-	Input worlds.QueueInput
+	ID      string
+	Message worlds.QueuePayload
+	Meta    worlds.QueueMeta
 }
 
 func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
@@ -28,33 +30,35 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 		return worlds.QueueResult{}, err
 	}
 	w.mu.Lock()
-	if input.IdempotencyKey != "" {
+	if key := input.Opts.IdempotencyKey; key != "" {
 		// A message with a key is stored once while it lives.
 		for _, message := range w.queued {
-			if message.input.IdempotencyKey == input.IdempotencyKey {
+			if message.input.Opts.IdempotencyKey == key {
 				w.mu.Unlock()
 				return worlds.QueueResult{MessageID: message.id}, nil
 			}
 		}
 	}
-	id := ulid.Make().String()
-	w.queued = append(w.queued, queuedMessage{id: id, input: input})
+	now := time.Now().UTC()
+	message := queuedMessage{
+		id:        ulid.Make().String(),
+		input:     input,
+		meta:      worlds.QueueMeta{QueueName: input.QueueName, CreatedAt: now, DeploymentID: input.Opts.DeploymentID},
+		notBefore: now.Add(input.Opts.Delay),
+	}
+	message.meta.MessageID = message.id
+	w.queued = append(w.queued, message)
 	w.mu.Unlock()
 	w.notify()
 	if w.autoRun {
-		go w.deliver(id, input)
+		go w.deliver(message)
 	}
-	return worlds.QueueResult{MessageID: id}, nil
+	return worlds.QueueResult{MessageID: message.id}, nil
 }
 
-func (w *World) deliver(id string, input worlds.QueueInput) {
-	input.MessageID = id
-	input.CreatedAt = time.Now().UTC()
-	wait := func(until *time.Time) bool {
-		if until == nil {
-			return true
-		}
-		timer := time.NewTimer(time.Until(*until))
+func (w *World) deliver(message queuedMessage) {
+	wait := func(until time.Time) bool {
+		timer := time.NewTimer(time.Until(until))
 		defer timer.Stop()
 		select {
 		case <-w.ctx.Done():
@@ -63,26 +67,26 @@ func (w *World) deliver(id string, input worlds.QueueInput) {
 			return true
 		}
 	}
-	if !wait(input.NotBefore) {
+	if !wait(message.notBefore) {
 		return
 	}
 	// A failed delivery is retried a few times, as a real queue redelivers
 	// it, and a delivery that asks for its message again gets it.
 	failures := 0
+	meta := message.meta
 	for count := 1; count <= maxDeliveries; count++ {
-		input.DeliveryCount = count
-		input.Attempt = count - w.handoffs(id)
-		err := w.execute(input)
-		if err == nil {
-			_ = w.Acknowledge(w.ctx, id)
+		meta.DeliveryCount = count
+		meta.Attempt = count - w.handoffs(message.id)
+		result, err := w.execute(message.input.Message, meta)
+		if err == nil && result.Timeout == nil {
+			_ = w.Acknowledge(w.ctx, message.id)
 			return
 		}
-		if redelivery, ok := worlds.RedeliveryOf(err); ok {
-			if redelivery.After == 0 {
-				w.addHandoff(id)
+		if err == nil {
+			if *result.Timeout == 0 {
+				w.addHandoff(message.id)
 			}
-			until := time.Now().Add(redelivery.After)
-			if !wait(&until) {
+			if !wait(time.Now().Add(*result.Timeout)) {
 				return
 			}
 			continue
@@ -90,26 +94,26 @@ func (w *World) deliver(id string, input worlds.QueueInput) {
 		if failures++; failures >= deliveryAttempts {
 			return
 		}
-		until := time.Now().Add(time.Duration(failures) * 10 * time.Millisecond)
-		if !wait(&until) {
+		if !wait(time.Now().Add(time.Duration(failures) * 10 * time.Millisecond)) {
 			return
 		}
 	}
 }
 
-// execute executes input, one flow of a run at a time: a flow message waits
-// for the run's flow that is executing to finish. Step messages do not wait.
-func (w *World) execute(input worlds.QueueInput) error {
-	if input.StepID == nil {
-		gate := w.flowGate(input.RunID)
+// execute executes message, one flow of a run at a time: a flow message
+// waits for the run's flow that is executing to finish. Other messages do
+// not wait.
+func (w *World) execute(message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	if message.SerializedFlow() {
+		gate := w.flowGate(message.RunID())
 		select {
 		case gate <- struct{}{}:
 		case <-w.ctx.Done():
-			return w.ctx.Err()
+			return worlds.QueueHandlerResult{}, w.ctx.Err()
 		}
 		defer func() { <-gate }()
 	}
-	return w.executor.Execute(w.ctx, input)
+	return w.executor.Execute(w.ctx, message, meta)
 }
 
 // flowGate returns the gate that lets one flow of runID execute at a time.
@@ -145,12 +149,11 @@ func (w *World) addHandoff(id string) {
 }
 
 // Redeliver puts back the delivery identified by id, which a test using a
-// NewManual World calls when executing it returned a worlds.Redelivery: the
-// message moves to the back of the queue, due after the redelivery's delay,
-// with its DeliveryCount raised, and its Attempt raised unless the
-// redelivery is a handoff. It returns ErrMessageNotFound when no such
-// delivery is queued.
-func (w *World) Redeliver(ctx context.Context, id string, redelivery *worlds.Redelivery) error {
+// NewManual World calls when executing it returned a result with a Timeout:
+// the message moves to the back of the queue, due after timeout, with its
+// DeliveryCount raised, and its Attempt raised unless timeout is zero, a
+// handoff. It returns ErrMessageNotFound when no such delivery is queued.
+func (w *World) Redeliver(ctx context.Context, id string, timeout time.Duration) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -162,12 +165,11 @@ func (w *World) Redeliver(ctx context.Context, id string, redelivery *worlds.Red
 			continue
 		}
 		w.queued = append(w.queued[:index], w.queued[index+1:]...)
-		message.input.DeliveryCount = max(message.input.DeliveryCount, 1) + 1
-		message.input.Attempt = max(message.input.Attempt, 1)
-		if redelivery.After > 0 {
-			message.input.Attempt++
-			due := time.Now().Add(redelivery.After)
-			message.input.NotBefore = &due
+		message.meta.DeliveryCount = max(message.meta.DeliveryCount, 1) + 1
+		message.meta.Attempt = max(message.meta.Attempt, 1)
+		if timeout > 0 {
+			message.meta.Attempt++
+			message.notBefore = time.Now().Add(timeout)
 		}
 		w.queued = append(w.queued, message)
 		return nil
@@ -200,8 +202,8 @@ func (w *World) Acknowledge(ctx context.Context, id string) error {
 
 // QueueBatch queues the items one after another, and reports an item that
 // failed in its result.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueResult, error) {
-	return worlds.QueueEach(ctx, w.Queue, input.Items), nil
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
 // Queued returns the inputs of the deliveries not yet acknowledged, in the
@@ -224,24 +226,10 @@ func (w *World) QueuedMessages() []QueueMessage {
 	defer w.mu.RUnlock()
 	values := make([]QueueMessage, len(w.queued))
 	for index, message := range w.queued {
-		input := cloneQueueInput(message.input)
-		input.MessageID = message.id
-		input.DeliveryCount = max(input.DeliveryCount, 1)
-		input.Attempt = max(input.Attempt, 1)
-		values[index] = QueueMessage{ID: message.id, Input: input}
+		meta := message.meta
+		meta.DeliveryCount = max(meta.DeliveryCount, 1)
+		meta.Attempt = max(meta.Attempt, 1)
+		values[index] = QueueMessage{ID: message.id, Message: message.input.Message, Meta: meta}
 	}
 	return values
-}
-
-func cloneQueueInput(value worlds.QueueInput) worlds.QueueInput {
-	if value.StepID != nil {
-		stepID := *value.StepID
-		value.StepID = &stepID
-	}
-	if value.NotBefore != nil {
-		notBefore := *value.NotBefore
-		value.NotBefore = &notBefore
-	}
-	value.SDKMessage = bytes.Clone(value.SDKMessage)
-	return value
 }

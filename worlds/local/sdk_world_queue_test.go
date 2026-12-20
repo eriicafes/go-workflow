@@ -14,38 +14,38 @@ import (
 // delivery returns.
 type recordingQueue struct {
 	mu      sync.Mutex
-	seen    []worlds.QueueInput
+	seen    []delivery
 	release chan struct{}
 	world   *World
 }
 
-func newRecordingQueue(t *testing.T, answer func(seen []worlds.QueueInput, input worlds.QueueInput) error) *recordingQueue {
+func newRecordingQueue(t *testing.T, answer func(seen []delivery, input delivery) (worlds.QueueHandlerResult, error)) *recordingQueue {
 	t.Helper()
 	recorder := &recordingQueue{release: make(chan struct{})}
-	recorder.world = queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
+	recorder.world = queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		recorder.mu.Lock()
 		recorder.seen = append(recorder.seen, input)
-		seen := append([]worlds.QueueInput(nil), recorder.seen...)
+		seen := append([]delivery(nil), recorder.seen...)
 		recorder.mu.Unlock()
 		if len(seen) == 1 {
 			<-recorder.release
 		}
 		if answer == nil {
-			return nil
+			return worlds.QueueHandlerResult{}, nil
 		}
 		return answer(seen, input)
 	})
 	return recorder
 }
 
-func (r *recordingQueue) deliveries() []worlds.QueueInput {
+func (r *recordingQueue) deliveries() []delivery {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]worlds.QueueInput(nil), r.seen...)
+	return append([]delivery(nil), r.seen...)
 }
 
 // waitFor waits until count deliveries were made.
-func (r *recordingQueue) waitFor(t *testing.T, count int) []worlds.QueueInput {
+func (r *recordingQueue) waitFor(t *testing.T, count int) []delivery {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for len(r.deliveries()) < count {
@@ -57,17 +57,17 @@ func (r *recordingQueue) waitFor(t *testing.T, count int) []worlds.QueueInput {
 	return r.deliveries()
 }
 
-func (r *recordingQueue) queue(t *testing.T, input worlds.QueueInput) string {
+func (r *recordingQueue) queue(t *testing.T, invoke worlds.WorkflowInvokePayload) string {
 	t.Helper()
-	result, err := r.world.Queue(context.Background(), input)
+	result, err := r.world.Queue(context.Background(), flowWith(invoke, worlds.QueueOptions{SpecVersion: invoke.RunSpecVersion}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return result.MessageID
 }
 
-func spec9(runID worlds.RunID) worlds.QueueInput {
-	return worlds.QueueInput{RunID: runID, RunSpecVersion: worlds.SpecVersion}
+func spec9(runID worlds.RunID) worlds.WorkflowInvokePayload {
+	return worlds.WorkflowInvokePayload{RunID: runID, RunSpecVersion: worlds.SpecVersion}
 }
 
 // SDK: packages/world-local/src/queue.test.ts > coalescing a spec 9 run’s orchestrator messages > covers the wakes queued behind a delivery with one re-run of it
@@ -83,15 +83,15 @@ func TestSDKQueueCoversWakesWithOneRerun(t *testing.T) {
 	waitWaiters(t, recorder.world, runA, 3)
 	// Another run's wake is not this run's to cover.
 	recorder.queue(t, spec9(runB))
-	if seen := recorder.waitFor(t, 2); seen[1].RunID != runB {
+	if seen := recorder.waitFor(t, 2); seen[1].Message.RunID() != runB {
 		t.Fatalf("second delivery = %+v, want the other run's", seen[1])
 	}
 	close(recorder.release)
 	recorder.waitFor(t, 3)
 	waitQueueEmpty(t, recorder.world)
-	var runADeliveries []worlds.QueueInput
+	var runADeliveries []delivery
 	for _, input := range recorder.deliveries() {
-		if input.RunID == runA {
+		if input.Message.RunID() == runA {
 			runADeliveries = append(runADeliveries, input)
 		}
 		if coalesced[input.MessageID] {
@@ -110,9 +110,8 @@ func TestSDKQueueCoversWakesWithOneRerun(t *testing.T) {
 	}
 }
 
-// The SDK's legacy hook resume and invocation messages have no Go
-// counterpart: a run's first delivery and a wake-up naming its waits are the
-// flows that carry what the log does not.
+// A run's first delivery, a hook resume and a wake-up naming its waits are
+// the flows that carry what the log does not.
 //
 // SDK: packages/world-local/src/queue.test.ts > coalescing a spec 9 run’s orchestrator messages > leaves a start message, a legacy hook resume, a wake-up and an invocation to their own deliveries
 func TestSDKQueueLeavesStartAndWakeUpToTheirOwnDeliveries(t *testing.T) {
@@ -121,25 +120,35 @@ func TestSDKQueueLeavesStartAndWakeUpToTheirOwnDeliveries(t *testing.T) {
 	recorder.queue(t, spec9(runA))
 	recorder.waitFor(t, 1)
 	start := spec9(runA)
-	start.RunInput = &worlds.EventsCreateRunInput{RunID: runA, WorkflowName: "wf", DeploymentID: "dpl"}
+	start.RunInput = &worlds.RunInput{WorkflowName: "wf", DeploymentID: "dpl"}
 	startID := recorder.queue(t, start)
 	// A message waits behind the run's delivery once its sender's goroutine
 	// reaches the run's gate, so the next is sent after that.
 	waitWaiters(t, recorder.world, runA, 1)
+	// A hook resume carries a payload the log does not hold.
+	resume := spec9(runA)
+	resume.HookInput = &worlds.HookResumeInput{ResumeID: "res_1", HookID: "hook_1", Token: "tok", Payload: []byte("x"), PayloadDigest: "digest"}
+	resumeID := recorder.queue(t, resume)
+	waitWaiters(t, recorder.world, runA, 2)
 	// A wake-up names waits the log does not hold, which coalescing loses.
 	wakeUp := spec9(runA)
 	wakeUp.CompleteWaits = []string{"wait_1"}
 	wakeUpID := recorder.queue(t, wakeUp)
-	waitWaiters(t, recorder.world, runA, 2)
+	waitWaiters(t, recorder.world, runA, 3)
 	close(recorder.release)
-	seen := recorder.waitFor(t, 3)
+	recorder.waitFor(t, 4)
 	waitQueueEmpty(t, recorder.world)
-	seen = recorder.deliveries()
-	if len(seen) != 3 || seen[1].MessageID != startID || seen[2].MessageID != wakeUpID || seen[1].DeliveryCount != 1 || seen[2].DeliveryCount != 1 {
-		t.Fatalf("deliveries = %+v, want the start and the wake-up after the first", seen)
+	seen := recorder.deliveries()
+	if len(seen) != 4 || seen[1].MessageID != startID || seen[2].MessageID != resumeID || seen[3].MessageID != wakeUpID {
+		t.Fatalf("deliveries = %+v, want the start, the hook resume and the wake-up after the first", seen)
 	}
-	if len(seen[2].CompleteWaits) != 1 || seen[2].CompleteWaits[0] != "wait_1" {
-		t.Fatalf("wake-up = %+v", seen[2])
+	for _, input := range seen[1:] {
+		if input.DeliveryCount != 1 {
+			t.Fatalf("delivery %s count %d, want 1", input.MessageID, input.DeliveryCount)
+		}
+	}
+	if waits := seen[3].invoke().CompleteWaits; len(waits) != 1 || waits[0] != "wait_1" {
+		t.Fatalf("wake-up = %+v", seen[3])
 	}
 }
 
@@ -150,20 +159,20 @@ func TestSDKQueueRerunsAtMostTheCapPerHold(t *testing.T) {
 	var recorder *recordingQueue
 	ready := make(chan struct{})
 	// Every delivery of the first message queues one more wake of its run.
-	recorder = newRecordingQueue(t, func(seen []worlds.QueueInput, input worlds.QueueInput) error {
+	recorder = newRecordingQueue(t, func(seen []delivery, input delivery) (worlds.QueueHandlerResult, error) {
 		<-ready
 		if input.MessageID == first && len(seen) <= maxCoalescedReruns+1 {
 			recorder.queue(t, spec9(runA))
 			waitWaiters(t, recorder.world, runA, 1)
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	first = recorder.queue(t, spec9(runA))
 	close(ready)
 	recorder.waitFor(t, 1)
 	close(recorder.release)
 	seen := recorder.waitFor(t, maxCoalescedReruns+2)
-	var ofFirst []worlds.QueueInput
+	var ofFirst []delivery
 	for _, input := range seen[:maxCoalescedReruns+1] {
 		if input.MessageID == first {
 			ofFirst = append(ofFirst, input)
@@ -189,20 +198,20 @@ func TestSDKQueueDeliversAHandoffBeforeWhatQueuedBehindIt(t *testing.T) {
 	handedOff := false
 	var first string
 	ready := make(chan struct{})
-	recorder := newRecordingQueue(t, func(_ []worlds.QueueInput, input worlds.QueueInput) error {
+	recorder := newRecordingQueue(t, func(_ []delivery, input delivery) (worlds.QueueHandlerResult, error) {
 		<-ready
 		if !handedOff && input.MessageID == first {
 			handedOff = true
-			return worlds.Redeliver(0)
+			return worlds.RedeliverAfter(0), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	first = recorder.queue(t, spec9(runA))
 	close(ready)
 	recorder.waitFor(t, 1)
 	// Not coalescible, so only the handoff's place decides which goes next.
 	start := spec9(runA)
-	start.RunInput = &worlds.EventsCreateRunInput{RunID: runA, WorkflowName: "wf", DeploymentID: "dpl"}
+	start.RunInput = &worlds.RunInput{WorkflowName: "wf", DeploymentID: "dpl"}
 	startID := recorder.queue(t, start)
 	waitWaiters(t, recorder.world, runA, 1)
 	close(recorder.release)
@@ -215,7 +224,7 @@ func TestSDKQueueDeliversAHandoffBeforeWhatQueuedBehindIt(t *testing.T) {
 	}
 }
 
-// The Go QueueInput carries no hook resume timing to carry over.
+// The Go message carries no hook resume timing to carry over.
 //
 // SDK: packages/world-local/src/queue.test.ts > coalescing a spec 9 run’s orchestrator messages > covers the wakes waiting behind a handoff with its redelivery, carrying a hook wake's timing
 func TestSDKQueueHandoffCoversTheWakesWaitingBehindIt(t *testing.T) {
@@ -223,13 +232,13 @@ func TestSDKQueueHandoffCoversTheWakesWaitingBehindIt(t *testing.T) {
 	handedOff := false
 	var first string
 	ready := make(chan struct{})
-	recorder := newRecordingQueue(t, func(_ []worlds.QueueInput, input worlds.QueueInput) error {
+	recorder := newRecordingQueue(t, func(_ []delivery, input delivery) (worlds.QueueHandlerResult, error) {
 		<-ready
 		if !handedOff && input.MessageID == first {
 			handedOff = true
-			return worlds.Redeliver(0)
+			return worlds.RedeliverAfter(0), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	first = recorder.queue(t, spec9(runA))
 	close(ready)
@@ -258,13 +267,13 @@ func TestSDKCloseAbortsAnInFlightDelivery(t *testing.T) {
 	t.Parallel()
 	started := make(chan struct{})
 	aborted := make(chan struct{})
-	world := queueWorld(t, Config{}, func(ctx context.Context, _ worlds.QueueInput) error {
+	world := queueWorld(t, Config{}, func(ctx context.Context, _ delivery) (worlds.QueueHandlerResult, error) {
 		close(started)
 		<-ctx.Done()
 		close(aborted)
-		return ctx.Err()
+		return worlds.QueueHandlerResult{}, ctx.Err()
 	})
-	if _, err := world.Queue(context.Background(), spec9(runA)); err != nil {
+	if _, err := world.Queue(context.Background(), flow(spec9(runA))); err != nil {
 		t.Fatal(err)
 	}
 	<-started

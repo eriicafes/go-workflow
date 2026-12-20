@@ -669,8 +669,8 @@ func TestDeleteRunsInAStepRetriesFailures(t *testing.T) {
 		runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
 		for delivered := 0; delivered < 3 && len(inner.QueuedMessages()) > 0; delivered++ {
 			message := inner.QueuedMessages()[0]
-			err := runtime.Execute(ctx, message.Input)
-			if _, retry := worlds.RedeliveryOf(err); retry {
+			err := execute(ctx, runtime, message)
+			if _, retry := redeliveryOf(err); retry {
 				// The step's retry waits for its message to come again.
 				break
 			}
@@ -885,10 +885,10 @@ func TestStartRegion(t *testing.T) {
 	}
 	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
 	for _, message := range inner.QueuedMessages() {
-		if message.Input.RunID != worlds.RunID(parent.ID()) {
+		if message.Message.RunID() != worlds.RunID(parent.ID()) {
 			continue
 		}
-		if err := runtime.Execute(ctx, message.Input); err != nil {
+		if err := execute(ctx, runtime, message); err != nil {
 			t.Fatal(err)
 		}
 		_ = inner.Acknowledge(ctx, message.ID)
@@ -936,7 +936,7 @@ func TestStartHook(t *testing.T) {
 		runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
 		for len(world.QueuedMessages()) != 0 {
 			message := world.QueuedMessages()[0]
-			if err := runtime.Execute(ctx, message.Input); err != nil {
+			if err := execute(ctx, runtime, message); err != nil {
 				t.Fatal(err)
 			}
 			_ = world.Acknowledge(ctx, message.ID)
@@ -1188,10 +1188,10 @@ func TestStepsIgnoreInheritedClientsButUseExplicitOnes(t *testing.T) {
 	for range 10 {
 		executed := false
 		for _, message := range world.QueuedMessages() {
-			if string(message.Input.RunID) != parent.ID() {
+			if string(message.Message.RunID()) != parent.ID() {
 				continue
 			}
-			if err := runtime.Execute(ctx, message.Input); err != nil {
+			if err := execute(ctx, runtime, message); err != nil {
 				t.Fatal(err)
 			}
 			_ = world.Acknowledge(ctx, message.ID)
@@ -1678,7 +1678,7 @@ func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 	drain := func() {
 		t.Helper()
 		for ; executed < len(world.QueuedMessages()); executed++ {
-			if err := runtime.Execute(ctx, world.QueuedMessages()[executed].Input); err != nil {
+			if err := execute(ctx, runtime, world.QueuedMessages()[executed]); err != nil {
 				t.Fatalf("delivery %d: %v", executed, err)
 			}
 		}
@@ -1699,10 +1699,10 @@ func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 	want := worlds.WorkflowName[routedInput]()
 	steps := 0
 	for _, message := range world.QueuedMessages() {
-		if message.Input.WorkflowName != want {
-			t.Errorf("delivery %+v has workflow %q, want %q", message.Input, message.Input.WorkflowName, want)
+		if name, _ := worlds.QueueWorkflowName(message.Meta.QueueName); name != want {
+			t.Errorf("delivery %+v has workflow %q, want %q", message, name, want)
 		}
-		if message.Input.StepID != nil {
+		if message.Message.WorkflowInvoke.StepID != "" {
 			steps++
 		}
 	}
@@ -1798,7 +1798,7 @@ func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
 	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
 	for len(inner.QueuedMessages()) != 0 {
 		message := inner.QueuedMessages()[0]
-		if err := runtime.Execute(ctx, message.Input); err != nil {
+		if err := execute(ctx, runtime, message); err != nil {
 			t.Fatal(err)
 		}
 		_ = inner.Acknowledge(ctx, message.ID)
@@ -1844,7 +1844,7 @@ func TestFirstDeliveryInAnotherEnvironmentIsRefused(t *testing.T) {
 			runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(environmentWorld{lostCreationWorld{inner}, test.consumer})}
 			for len(inner.QueuedMessages()) != 0 {
 				message := inner.QueuedMessages()[0]
-				if err := runtime.Execute(ctx, message.Input); err != nil {
+				if err := execute(ctx, runtime, message); err != nil {
 					t.Fatal(err)
 				}
 				_ = inner.Acknowledge(ctx, message.ID)

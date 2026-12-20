@@ -48,20 +48,20 @@ func (d *recoveryDeliveries) waitFor(t *testing.T, count int) []worlds.RunID {
 
 // openSDKWorld opens a World on dir that hands its deliveries to execute
 // instead of executing them.
-func openSDKWorld(t *testing.T, config Config, execute func(context.Context, worlds.QueueInput) error) *World {
+func openSDKWorld(t *testing.T, config Config, execute testExecutor) *World {
 	t.Helper()
-	return openSDKWorldWith(t, config, func(*World) func(context.Context, worlds.QueueInput) error { return execute })
+	return openSDKWorldWith(t, config, func(*World) testExecutor { return execute })
 }
 
 // openSDKWorldWith opens a World whose deliveries go to the function
 // executor returns for it.
-func openSDKWorldWith(t *testing.T, config Config, executor func(*World) func(context.Context, worlds.QueueInput) error) *World {
+func openSDKWorldWith(t *testing.T, config Config, executor func(*World) testExecutor) *World {
 	t.Helper()
 	world, err := Open(config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	world.execute = executor(world)
+	world.execute = executor(world).bind()
 	world.queue.retry = func(int) time.Duration { return 10 * time.Millisecond }
 	if err := world.Prepare(context.Background()); err != nil {
 		_ = world.Close()
@@ -74,18 +74,20 @@ func openSDKWorldWith(t *testing.T, config Config, executor func(*World) func(co
 // writer opens a World on dir for writing runs, which delivers nothing.
 func writer(t *testing.T, dir, tag string) *World {
 	t.Helper()
-	return openSDKWorld(t, Config{Dir: dir, Tag: tag, SkipRecovery: true}, func(context.Context, worlds.QueueInput) error { return nil })
+	return openSDKWorld(t, Config{Dir: dir, Tag: tag, SkipRecovery: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+		return worlds.QueueHandlerResult{}, nil
+	})
 }
 
 // restart opens a World on dir as a restarted process: bootedAt moves past
 // everything written so far, so the steps started until now were started by
 // a process that is gone.
-func restart(t *testing.T, config Config, execute func(context.Context, worlds.QueueInput) error) *World {
+func restart(t *testing.T, config Config, execute testExecutor) *World {
 	t.Helper()
-	return restartWith(t, config, func(*World) func(context.Context, worlds.QueueInput) error { return execute })
+	return restartWith(t, config, func(*World) testExecutor { return execute })
 }
 
-func restartWith(t *testing.T, config Config, executor func(*World) func(context.Context, worlds.QueueInput) error) *World {
+func restartWith(t *testing.T, config Config, executor func(*World) testExecutor) *World {
 	t.Helper()
 	time.Sleep(2 * time.Millisecond)
 	previous := bootedAt
@@ -184,12 +186,12 @@ func TestSDKRecoveryReleasesAnInlineStepBeforeQueueingItsRun(t *testing.T) {
 
 	atDelivery := make(chan []worlds.EventType, 1)
 	var once sync.Once
-	world := restartWith(t, Config{Dir: dir}, func(world *World) func(context.Context, worlds.QueueInput) error {
-		return func(_ context.Context, input worlds.QueueInput) error {
-			if input.RunID == runID {
+	world := restartWith(t, Config{Dir: dir}, func(world *World) testExecutor {
+		return func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+			if input.Message.RunID() == runID {
 				once.Do(func() { atDelivery <- stepEventTypes(t, world, runID, "step_inline") })
 			}
-			return nil
+			return worlds.QueueHandlerResult{}, nil
 		}
 	})
 	select {
@@ -235,9 +237,9 @@ func TestSDKRecoveryLeavesQueuedAndFinishedStepsAlone(t *testing.T) {
 	}
 
 	var deliveries recoveryDeliveries
-	world := restart(t, Config{Dir: dir}, func(_ context.Context, input worlds.QueueInput) error {
-		deliveries.record(input.RunID)
-		return nil
+	world := restart(t, Config{Dir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+		deliveries.record(input.Message.RunID())
+		return worlds.QueueHandlerResult{}, nil
 	})
 	deliveries.waitFor(t, 1)
 	expectTypes(t, "queued step", stepEventTypes(t, world, runID, "step_queued"), worlds.EventTypeStepCreated, worlds.EventTypeStepStarted)
@@ -259,9 +261,9 @@ func TestSDKRecoveryReleasesOnlyItsOwnTag(t *testing.T) {
 		}
 	}
 	var deliveries recoveryDeliveries
-	world := restart(t, Config{Dir: dir, Tag: "vitest-0"}, func(_ context.Context, input worlds.QueueInput) error {
-		deliveries.record(input.RunID)
-		return nil
+	world := restart(t, Config{Dir: dir, Tag: "vitest-0"}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+		deliveries.record(input.Message.RunID())
+		return worlds.QueueHandlerResult{}, nil
 	})
 	deliveries.waitFor(t, 1)
 	expectTypes(t, "own tag's step", stepEventTypes(t, world, runs["vitest-0"], "step_inline"), worlds.EventTypeStepStarted, worlds.EventTypeStepRetrying)
@@ -281,7 +283,9 @@ func TestSDKReleaseOrphanedStepsWithoutRecovery(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	world := restart(t, Config{Dir: dir, SkipRecovery: true}, func(context.Context, worlds.QueueInput) error { return nil })
+	world := restart(t, Config{Dir: dir, SkipRecovery: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+		return worlds.QueueHandlerResult{}, nil
+	})
 	expectTypes(t, "step before the release", stepEventTypes(t, world, runID, "step_inline"), worlds.EventTypeStepStarted)
 	// A released step is the queue's from then on, so a second release does
 	// nothing.
@@ -302,7 +306,9 @@ func TestSDKRecoveryLeavesAStepStartedSinceBootAlone(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	world := restart(t, Config{Dir: dir, SkipRecovery: true}, func(context.Context, worlds.QueueInput) error { return nil })
+	world := restart(t, Config{Dir: dir, SkipRecovery: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+		return worlds.QueueHandlerResult{}, nil
+	})
 	// A delivery in this process starts another inline step before the run
 	// is released.
 	startInlineStep(t, world, runID, "step_live")
@@ -324,7 +330,9 @@ func TestSDKRecoveryLeavesTheStepsOfAFinishedRunAlone(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	world := restart(t, Config{Dir: dir, SkipRecovery: true}, func(context.Context, worlds.QueueInput) error { return nil })
+	world := restart(t, Config{Dir: dir, SkipRecovery: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+		return worlds.QueueHandlerResult{}, nil
+	})
 	if err := world.releaseOrphanedSteps(ctx, runID); err != nil {
 		t.Fatal(err)
 	}
@@ -353,9 +361,9 @@ func TestSDKRecoveryQueuesARunWhoseStepsCouldNotBeReleased(t *testing.T) {
 		t.Fatal(err)
 	}
 	var deliveries recoveryDeliveries
-	world := restart(t, Config{Dir: dir}, func(_ context.Context, input worlds.QueueInput) error {
-		deliveries.record(input.RunID)
-		return nil
+	world := restart(t, Config{Dir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+		deliveries.record(input.Message.RunID())
+		return worlds.QueueHandlerResult{}, nil
 	})
 	if got := deliveries.waitFor(t, 1); !slices.Equal(got, []worlds.RunID{runID}) {
 		t.Fatalf("deliveries = %v, want the run", got)
@@ -368,9 +376,9 @@ func TestSDKRecoveryQueuesARunWhoseStepsCouldNotBeReleased(t *testing.T) {
 func recoveredRuns(t *testing.T, config Config, count int) []worlds.RunID {
 	t.Helper()
 	var deliveries recoveryDeliveries
-	restart(t, config, func(_ context.Context, input worlds.QueueInput) error {
-		deliveries.record(input.RunID)
-		return nil
+	restart(t, config, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+		deliveries.record(input.Message.RunID())
+		return worlds.QueueHandlerResult{}, nil
 	})
 	if count == 0 {
 		time.Sleep(50 * time.Millisecond)

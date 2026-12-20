@@ -43,7 +43,8 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 		if err := w.releaseOrphanedSteps(ctx, run.RunID); err != nil {
 			log.Printf("workflow/local: release orphaned steps of run %s: %v", run.RunID, err)
 		}
-		flow := worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: run.SpecVersion, Recovery: true}
+		flow := runMessage(run, worlds.QueueOptions{})
+		flow.Message.WorkflowInvoke.Recovery = true
 		if _, err := w.Queue(ctx, flow); err != nil {
 			return err
 		}
@@ -65,14 +66,24 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 			if !ok {
 				continue
 			}
-			due := now.Add(delay)
-			wake := worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: run.SpecVersion, NotBefore: &due, IdempotencyKey: fmt.Sprintf("recovery-wait:%s:%s:%d", run.RunID, wait.WaitID, resumeAt.UnixMilli())}
+			wake := runMessage(run, worlds.QueueOptions{Delay: delay, IdempotencyKey: fmt.Sprintf("recovery-wait:%s:%s:%d", run.RunID, wait.WaitID, resumeAt.UnixMilli())})
 			if _, err := w.Queue(ctx, wake); err != nil {
 				log.Printf("workflow/local: re-arm wait %s of run %s: %v", wait.WaitID, run.RunID, err)
 			}
 		}
 	}
 	return nil
+}
+
+// runMessage returns an orchestrator message of run, addressed to its
+// deployment, with opts.
+func runMessage(run runRecord, opts worlds.QueueOptions) worlds.QueueInput {
+	opts.DeploymentID, opts.SpecVersion = run.DeploymentID, run.SpecVersion
+	return worlds.QueueInput{
+		QueueName: worlds.WorkflowQueueName(run.WorkflowName),
+		Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.RunID, RunSpecVersion: run.SpecVersion}},
+		Opts:      opts,
+	}
 }
 
 // backstopWakeDelay returns the delay of a recovered wait's backstop wake:

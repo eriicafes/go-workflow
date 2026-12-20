@@ -65,7 +65,9 @@ func cpuTime(t *testing.T) time.Duration {
 //
 // SDK: packages/world-local/src/stream-idle-readers.test.ts > an idle reader costs the same at the tail of a long stream as of a short one
 func TestSDKIdleStreamReaderCostsTheSameOnALongStream(t *testing.T) {
-	world := queueWorld(t, Config{}, func(context.Context, worlds.QueueInput) error { return nil })
+	world := queueWorld(t, Config{}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+		return worlds.QueueHandlerResult{}, nil
+	})
 	short := idleReaderCPU(t, world, "short", 100)
 	long := idleReaderCPU(t, world, "long", 20_000)
 	// Against the same measurement on a short stream, so the bound does not

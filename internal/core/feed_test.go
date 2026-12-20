@@ -91,7 +91,8 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 	go func() { resumed <- workflow.ResumeHookWithRetries(ctx, "poll", "polled", 1000, 20*time.Millisecond) }()
 	// The delivery waits on its inline step until the poll brings it the
 	// payload.
-	if err := (worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(pollOnly{base})}).Execute(ctx, base.QueuedMessages()[0].Input); err != nil {
+	message := base.QueuedMessages()[0]
+	if _, err := (worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(pollOnly{base})}).Execute(ctx, message.Message, message.Meta); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-resumed; err != nil {

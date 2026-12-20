@@ -39,10 +39,11 @@ const schemaLockKey int64 = 0x676f5f776f726b66
 //   - There are no snapshot, invocation, dynamic workflow code, or
 //     graphile-worker tables. workflow_queue is Go's own queue.
 //
-// A queue row keeps its message across redeliveries: payload holds the whole
-// delivery with the delivery count its current job began at, deliveries
-// counts every delivery and fences its lease, and handoffs counts the
-// deliveries that are not attempts. An idempotency key deduplicates while its
+// A queue row keeps its message across redeliveries: payload holds the SDK
+// queue name, message and options, with the message's creation time and the
+// delivery count its current job began at, queue_name is the worker queue it
+// is routed to, deliveries counts every delivery and fences its lease, and
+// handoffs counts the deliveries that are not attempts. An idempotency key deduplicates while its
 // message lives, and running marks the one serialized flow of a run that
 // executes. A message does not expire.
 var migrations = []string{`

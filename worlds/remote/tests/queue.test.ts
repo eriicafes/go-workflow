@@ -60,7 +60,7 @@ describe("against a Go World that delivers with worlds.RemoteExecutor", () => {
 
 	test("delivers the SDK message unchanged, and hands it off again for timeoutSeconds 0", async () => {
 		const runId = `wrun_${ulid()}`;
-		const message = { runId, traceCarrier: { traceparent: "00-abc" }, stepInput: new Uint8Array([1, 2, 3]), waitContinuation: { correlationId: "wait_1" } };
+		const message = { runId, traceCarrier: { traceparent: "00-abc" }, stepId: "step_1", stepInput: { input: new Uint8Array([1, 2, 3]) }, waitContinuation: { correlationId: "wait_1", attempt: 1 } };
 		let handedOff = false;
 		answer = (delivered) => {
 			if (delivered.runId !== runId || handedOff) return undefined;
