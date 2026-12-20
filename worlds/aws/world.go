@@ -58,6 +58,12 @@ type Config struct {
 	// different scopes. Changing it leaves earlier runs' payloads
 	// unreadable.
 	EncryptionScope string
+	// DeploymentAffinity declares that the World's executor delivers each
+	// delivery to the deployment its QueueInput.DeploymentID names, as a
+	// worlds.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
+	// the deployment they are pinned to. Leave it unset when the World's
+	// deliveries all execute in one place.
+	DeploymentAffinity bool
 }
 
 // QueueConfig is an SQS standard queue that deliveries can be routed to.
@@ -155,7 +161,7 @@ func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }
 func (w *World) Capabilities() worlds.Capabilities {
-	capabilities := worlds.Capabilities{Analytics: true, SetAttributes: true, DeleteData: true, StartHook: true, HookResumeDedup: true}
+	capabilities := worlds.Capabilities{Analytics: true, SetAttributes: true, DeleteData: true, StartHook: true, HookResumeDedup: true, DeploymentAffinity: w.config.DeploymentAffinity}
 	if w.scheduler == nil {
 		// Without Scheduler a delivery is due within SQS's delay limit.
 		capabilities.MaxQueueDelay = maxSQSDelay

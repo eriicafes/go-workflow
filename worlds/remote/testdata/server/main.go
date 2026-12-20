@@ -55,7 +55,7 @@ func main() {
 	var executor worlds.Executor = runners
 	token := os.Getenv("WORKFLOW_REMOTE_TOKEN")
 	if url := os.Getenv("SERVER_REMOTE_URL"); url != "" {
-		executor = worlds.RemoteExecutor{URL: url, Token: token}
+		executor = worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(url), Token: token}
 	}
 	world := testworld.New(executor)
 	options := []worlds.HTTPOption{worlds.WithManifest(worlds.RunnerManifest(runners))}

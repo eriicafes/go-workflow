@@ -53,6 +53,7 @@ context before calling `Close`.
 | `Routes` | none | The queue of each routed workflow. See [routing](#routing-workflows-to-queues). |
 | `Retention`, `Retentions` | keep forever | How long finished runs keep their data, by default and per workflow. See [retention](#retention). |
 | `SkipRecovery` | false | Leaves active runs alone when `Worker` starts. See [recovery](#recovery). |
+| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 
 ## Entry points
 

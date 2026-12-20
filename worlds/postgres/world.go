@@ -73,6 +73,12 @@ type Config struct {
 	// SkipRecovery leaves the active runs alone when Worker starts, rather
 	// than queueing a flow for each of them again.
 	SkipRecovery bool
+	// DeploymentAffinity declares that the World's executor delivers each
+	// delivery to the deployment its QueueInput.DeploymentID names, as a
+	// worlds.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
+	// the deployment they are pinned to. Leave it unset when the World's
+	// deliveries all execute in one place.
+	DeploymentAffinity bool
 }
 
 const (
@@ -123,6 +129,8 @@ type World struct {
 	hookRetentionLimit time.Duration
 	// skipRecovery is Config.SkipRecovery.
 	skipRecovery bool
+	// deploymentAffinity is Config.DeploymentAffinity.
+	deploymentAffinity bool
 	// recovery guards recovered, which is set once a Worker recovered the
 	// active runs.
 	recovery  sync.Mutex
@@ -202,6 +210,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config) (*World, error)
 		retention:          config.Retention,
 		retentions:         config.Retentions,
 		skipRecovery:       config.SkipRecovery,
+		deploymentAffinity: config.DeploymentAffinity,
 	}, nil
 }
 
@@ -221,8 +230,8 @@ func (*World) DeploymentID() string { return "" }
 func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }
-func (*World) Capabilities() worlds.Capabilities {
-	return worlds.Capabilities{Analytics: true, SetAttributes: true, DeleteData: true, StartHook: true, HookResumeDedup: true}
+func (w *World) Capabilities() worlds.Capabilities {
+	return worlds.Capabilities{Analytics: true, SetAttributes: true, DeleteData: true, StartHook: true, HookResumeDedup: true, DeploymentAffinity: w.deploymentAffinity}
 }
 
 // HTTP returns a handler serving the client and webhook endpoints under

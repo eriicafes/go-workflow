@@ -47,6 +47,7 @@ client := workflow.NewClient(world)
 | `Concurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `SkipRecovery` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
+| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 
 ## Lifecycle
 

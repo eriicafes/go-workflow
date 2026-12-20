@@ -6,6 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -480,6 +483,51 @@ func TestClear(t *testing.T) {
 	defer unprepared.Close()
 	if err := unprepared.Clear(ctx); !errors.Is(err, localworld.ErrNotPrepared) {
 		t.Fatalf("Clear before Prepare = %v", err)
+	}
+}
+
+// pinnedRun is a workflow a remote app runs.
+type pinnedRun struct {
+	workflow.Struct[string]
+}
+
+func TestDeploymentAffinityDeliversToTheRunsDeployment(t *testing.T) {
+	t.Parallel()
+	paths := make(chan string, 1)
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case paths <- r.URL.Path:
+		default:
+		}
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(app.Close)
+	executor := worlds.RemoteExecutor{FlowURL: worlds.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
+		return app.URL + "/" + deploymentID, nil
+	})}
+	world, err := localworld.Open(localworld.Config{Dir: t.TempDir(), DeploymentAffinity: true}, executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.Prepare(context.Background()); err != nil {
+		_ = world.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = world.Close() })
+	if !world.Capabilities().DeploymentAffinity {
+		t.Fatal("the World does not report DeploymentAffinity")
+	}
+	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
+	if _, err := workflow.Start(ctx, pinnedRun{}, workflow.StartOptions{Deployment: workflow.DeploymentWithID("dpl_1")}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case path := <-paths:
+		if path != "/dpl_1" {
+			t.Fatalf("delivered to %s, want /dpl_1", path)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no delivery")
 	}
 }
 

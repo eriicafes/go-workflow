@@ -40,10 +40,15 @@ var ErrRemoteUnauthorized = errors.New("workflow: the Workflow SDK app refused t
 // {"timeoutSeconds": n} asks for the message again after n seconds, where 0 is
 // a handoff, and anything else acknowledges it. A response that is not 2xx,
 // or a request that fails, is an error the World retries.
+//
+// A delivery goes to the flow route FlowURL returns for its deployment. A
+// World that sends each deployment's deliveries to that deployment's app
+// declares deployment affinity, which go-workflow's Worlds do with
+// Config.DeploymentAffinity.
 type RemoteExecutor struct {
-	// URL is the app's flow route, such as
+	// FlowURL returns the app's flow route, such as
 	// https://app.example.com/.well-known/workflow/v1/flow.
-	URL string
+	FlowURL FlowURL
 	// Token is sent as a bearer token. It is the token world-remote
 	// authenticates RPC requests with, the one passed to WithClientToken.
 	// Empty sends no Authorization header.
@@ -53,6 +58,29 @@ type RemoteExecutor struct {
 	Header http.Header
 	// Client sends the requests. Nil uses http.DefaultClient.
 	Client *http.Client
+}
+
+// FlowURL returns the flow route of the app that runs a deployment.
+type FlowURL interface {
+	// FlowURL returns the flow route of deploymentID. An empty deploymentID
+	// is a delivery addressed to no deployment, such as one for a run that
+	// recorded none, which normally goes to the latest deployment.
+	FlowURL(ctx context.Context, deploymentID string) (string, error)
+}
+
+// FlowURLString is a FlowURL that returns the same flow route for every
+// deployment.
+type FlowURLString string
+
+// FlowURL returns u.
+func (u FlowURLString) FlowURL(context.Context, string) (string, error) { return string(u), nil }
+
+// FlowURLFunc is a FlowURL that builds a deployment's flow route.
+type FlowURLFunc func(ctx context.Context, deploymentID string) (string, error)
+
+// FlowURL returns f(ctx, deploymentID).
+func (f FlowURLFunc) FlowURL(ctx context.Context, deploymentID string) (string, error) {
+	return f(ctx, deploymentID)
 }
 
 // sdkMessage is QueueInput.SDKMessage decoded.
@@ -74,7 +102,14 @@ func (e RemoteExecutor) Execute(ctx context.Context, _ Runtime, input QueueInput
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, e.URL, bytes.NewReader(body))
+	if e.FlowURL == nil {
+		return fmt.Errorf("workflow: deliver run %s: the RemoteExecutor has no FlowURL", input.RunID)
+	}
+	url, err := e.FlowURL.FlowURL(ctx, input.DeploymentID)
+	if err != nil {
+		return fmt.Errorf("workflow: resolve the flow route of deployment %q: %w", input.DeploymentID, err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -100,18 +135,18 @@ func (e RemoteExecutor) Execute(ctx context.Context, _ Runtime, input QueueInput
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return fmt.Errorf("workflow: deliver to %s: %w", e.URL, err)
+		return fmt.Errorf("workflow: deliver to %s: %w", url, err)
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return fmt.Errorf("workflow: read the delivery response from %s: %w", e.URL, err)
+		return fmt.Errorf("workflow: read the delivery response from %s: %w", url, err)
 	}
 	switch {
 	case response.StatusCode == http.StatusUnauthorized:
 		return ErrRemoteUnauthorized
 	case response.StatusCode < 200 || response.StatusCode > 299:
-		return fmt.Errorf("workflow: deliver to %s: %s: %s", e.URL, response.Status, bytes.TrimSpace(data[:min(len(data), 512)]))
+		return fmt.Errorf("workflow: deliver to %s: %s: %s", url, response.Status, bytes.TrimSpace(data[:min(len(data), 512)]))
 	}
 	return remoteOutcome(data)
 }

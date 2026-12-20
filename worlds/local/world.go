@@ -69,6 +69,12 @@ type Config struct {
 	// SkipRecovery leaves the active runs of the World's tag alone when it
 	// is prepared, rather than queueing each of them again.
 	SkipRecovery bool
+	// DeploymentAffinity declares that the World's executor delivers each
+	// delivery to the deployment its QueueInput.DeploymentID names, as a
+	// worlds.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
+	// the deployment they are pinned to. Leave it unset when the World's
+	// deliveries all execute in one place.
+	DeploymentAffinity bool
 }
 
 // World is the local World. It stores events, run, step, wait, and hook
@@ -88,6 +94,8 @@ type World struct {
 	encryptionScope    string
 	hookRetentionLimit time.Duration
 	skipRecovery       bool
+	// deploymentAffinity is Config.DeploymentAffinity.
+	deploymentAffinity bool
 	// parent is Prepare's context, which ends delivery. ctx and cancel are
 	// the current deliveries' context, which Clear replaces, and workers
 	// counts them.
@@ -132,7 +140,7 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, encryptionKey: bytes.Clone(config.EncryptionKey), encryptionScope: config.EncryptionScope, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, encryptionKey: bytes.Clone(config.EncryptionKey), encryptionScope: config.EncryptionScope, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, changes: make(chan struct{})}
 	world.runtime = core.NewRuntime(world)
 	world.execute = worlds.BoundExecutor{Executor: executor, Runtime: world.runtime}.Execute
 	world.queue = newQueue(world, queueConcurrency(config.Concurrency))
@@ -322,8 +330,8 @@ func (*World) DeploymentID() string { return "" }
 func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }
-func (*World) Capabilities() worlds.Capabilities {
-	return worlds.Capabilities{Analytics: true, SetAttributes: true, DeleteData: true, StartHook: true, HookResumeDedup: true}
+func (w *World) Capabilities() worlds.Capabilities {
+	return worlds.Capabilities{Analytics: true, SetAttributes: true, DeleteData: true, StartHook: true, HookResumeDedup: true, DeploymentAffinity: w.deploymentAffinity}
 }
 
 // HTTP returns a handler serving the client and webhook endpoints under

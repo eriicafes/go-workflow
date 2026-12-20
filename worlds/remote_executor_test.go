@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 // remoteRequest is a request a RemoteExecutor sent, as the app received it.
 type remoteRequest struct {
+	path   string
 	header http.Header
 	body   string
 }
@@ -29,7 +31,7 @@ func remoteApp(t *testing.T, status int, body string) (*httptest.Server, *[]remo
 		if err != nil {
 			t.Error(err)
 		}
-		requests = append(requests, remoteRequest{header: r.Header.Clone(), body: string(data)})
+		requests = append(requests, remoteRequest{path: r.URL.Path, header: r.Header.Clone(), body: string(data)})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, body)
@@ -47,7 +49,7 @@ func TestRemoteExecutorSendsTheSDKMessageUnchanged(t *testing.T) {
 	}
 	created := time.Date(2026, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
 	input := worlds.QueueInput{RunID: "wrun_1", WorkflowName: "ignored", SDKMessage: sdk, MessageID: "msg_1", Attempt: 2, DeliveryCount: 3, CreatedAt: created}
-	if err := (worlds.RemoteExecutor{URL: server.URL, Token: "secret"}).Execute(context.Background(), nil, input); err != nil {
+	if err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL), Token: "secret"}).Execute(context.Background(), nil, input); err != nil {
 		t.Fatal(err)
 	}
 	got := (*requests)[0]
@@ -74,7 +76,7 @@ func TestRemoteExecutorBuildsAMessageForAGoDelivery(t *testing.T) {
 	server, requests := remoteApp(t, http.StatusOK, `{"ok":true}`)
 	stepID := worlds.StepID("step_1")
 	input := worlds.QueueInput{RunID: "wrun_1", WorkflowName: "workflow//./w//w", StepID: &stepID, StepName: "step//./w//s", RunSpecVersion: 9, Recovery: true, MessageID: "msg_1"}
-	if err := (worlds.RemoteExecutor{URL: server.URL}).Execute(context.Background(), nil, input); err != nil {
+	if err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, input); err != nil {
 		t.Fatal(err)
 	}
 	got := (*requests)[0]
@@ -96,7 +98,7 @@ func TestRemoteExecutorBuildsAMessageForAGoDelivery(t *testing.T) {
 func TestRemoteExecutorSendsItsHeader(t *testing.T) {
 	server, requests := remoteApp(t, http.StatusOK, `{"ok":true}`)
 	header := http.Header{"x-proxy-key": {"key"}, "X-Vqs-Message-Id": {"overridden"}}
-	if err := (worlds.RemoteExecutor{URL: server.URL, Header: header}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"}); err != nil {
+	if err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL), Header: header}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"}); err != nil {
 		t.Fatal(err)
 	}
 	got := (*requests)[0].header
@@ -125,7 +127,7 @@ func TestRemoteExecutorMapsTheHandlerResult(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			server, _ := remoteApp(t, http.StatusOK, test.body)
-			err := (worlds.RemoteExecutor{URL: server.URL}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"})
+			err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"})
 			redelivery, ok := worlds.RedeliveryOf(err)
 			switch {
 			case test.want == nil && err != nil:
@@ -139,12 +141,47 @@ func TestRemoteExecutorMapsTheHandlerResult(t *testing.T) {
 
 func TestRemoteExecutorFailsOnRefusals(t *testing.T) {
 	server, _ := remoteApp(t, http.StatusUnauthorized, `{"error":"no"}`)
-	if err := (worlds.RemoteExecutor{URL: server.URL}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"}); !errors.Is(err, worlds.ErrRemoteUnauthorized) {
+	if err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"}); !errors.Is(err, worlds.ErrRemoteUnauthorized) {
 		t.Fatalf("401: err = %v, want ErrRemoteUnauthorized", err)
 	}
 	server, _ = remoteApp(t, http.StatusInternalServerError, `"Error: boom"`)
-	err := (worlds.RemoteExecutor{URL: server.URL}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"})
+	err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"})
 	if _, redelivery := worlds.RedeliveryOf(err); err == nil || redelivery {
 		t.Fatalf("500: err = %v, want an error the World retries", err)
+	}
+}
+
+func TestRemoteExecutorDeliversToTheDeploymentsFlowURL(t *testing.T) {
+	server, requests := remoteApp(t, http.StatusOK, `{}`)
+	var asked []string
+	flowURL := worlds.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
+		asked = append(asked, deploymentID)
+		return server.URL + "/" + deploymentID, nil
+	})
+	paths := []string{}
+	executor := worlds.RemoteExecutor{FlowURL: flowURL}
+	for _, deployment := range []string{"dpl_1", ""} {
+		if err := executor.Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1", DeploymentID: deployment}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, request := range *requests {
+		paths = append(paths, request.path)
+	}
+	if len(asked) != 2 || asked[0] != "dpl_1" || asked[1] != "" {
+		t.Fatalf("FlowURL asked for %q, want dpl_1 then the empty deployment", asked)
+	}
+	if len(paths) != 2 || paths[0] != "/dpl_1" || paths[1] != "/" {
+		t.Fatalf("paths = %q, want /dpl_1 and /", paths)
+	}
+}
+
+func TestRemoteExecutorFailsWithoutAFlowURL(t *testing.T) {
+	failing := worlds.FlowURLFunc(func(context.Context, string) (string, error) { return "", errors.New("unknown deployment") })
+	if err := (worlds.RemoteExecutor{FlowURL: failing}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1", DeploymentID: "dpl_gone"}); err == nil || !strings.Contains(err.Error(), "unknown deployment") {
+		t.Fatalf("err = %v, want the FlowURL error", err)
+	}
+	if err := (worlds.RemoteExecutor{}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"}); err == nil {
+		t.Fatal("a RemoteExecutor without a FlowURL delivered")
 	}
 }

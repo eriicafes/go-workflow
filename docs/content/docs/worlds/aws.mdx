@@ -79,6 +79,7 @@ lambdaurl.Start(awsworld.HTTP(world))
 | `Routes` | Optional. Workflow name to queue name, built with `Routes` and `Route`. |
 | `Scheduler` | Optional. Delivers work due more than 15 minutes ahead. |
 | `Retention`, `Retentions` | Optional. How long finished runs keep their data, by default and per workflow. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
+| `DeploymentAffinity` | Optional. Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 
 `SchedulerConfig` requires `Client`, `TargetARN` (the queue's ARN), and
 `RoleARN` (the role Scheduler assumes to send to the queue). `Group` defaults to
