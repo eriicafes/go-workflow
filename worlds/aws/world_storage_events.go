@@ -35,13 +35,14 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 		return worlds.EventResult{}, err
 	}
 	now := time.Now().UTC()
+	specVersion := worlds.MintedSpecVersion(w.Capabilities())
 	attributes := maps.Clone(input.Attributes)
 	if attributes == nil {
 		attributes = map[string]string{}
 	}
 	// run_created takes the first position, which counts as in-band.
-	view := runView{Run: worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: attributes, DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, InBandCount: 1, SpecVersion: worlds.SpecVersion, CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(data)}, eventCount: 1}
-	event := worlds.Event{RunID: input.RunID, EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: data, CreatedAt: now, SpecVersion: worlds.SpecVersion}
+	view := runView{Run: worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: attributes, DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, InBandCount: 1, SpecVersion: specVersion, CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(data)}, eventCount: 1}
+	event := worlds.Event{RunID: input.RunID, EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: data, CreatedAt: now, SpecVersion: specVersion}
 	items := []ddb.TransactWriteItem{{Put: &ddb.Put{TableName: awsv2.String(w.config.TableName), Item: runItem(view), ConditionExpression: awsv2.String("attribute_not_exists(pk)")}}, put(w.config.TableName, eventItem(event, 1))}
 	if input.StartHook != nil {
 		// A candidate's decision is permanent.
@@ -133,9 +134,17 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 		}
 		input.Event.Data = nil
 	}
+	inBand := input.Options.InBandCount != nil
+	if !inBand {
+		// Only an in-band write records how far it was consumed.
+		input.Event.ConsumedThrough = nil
+	}
 	var result worlds.EventResult
 	var finished worlds.Run
+	// refusal refuses a write whose lock state committed without an event.
+	var refusal error
 	err := w.appendRetry(ctx, func(tx *appendTx) error {
+		refusal = nil
 		if err := tx.preload(ctx, input.RunID, []worlds.EventsCreateEvent{input.Event}); err != nil {
 			return err
 		}
@@ -143,6 +152,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 		if err != nil {
 			return err
 		}
+		tx.fenced = run
 		defer func() { finished = run.view.Run }()
 		if err := fence(run, input.Options.InBandCount); err != nil {
 			return err
@@ -166,7 +176,16 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 		if replay != nil {
 			result = *replay
 		} else {
-			event, err := tx.append(ctx, run, input.Event, createdAt(input.Event, input.Options.InBandCount))
+			requested, at := input.Event, createdAt(input.Event, input.Options.InBandCount)
+			outcome, err := tx.decide(ctx, run, &requested, inBand, at)
+			if err != nil {
+				return err
+			}
+			if outcome.refusal != nil {
+				refusal = outcome.refusal
+				return nil
+			}
+			event, err := tx.append(ctx, run, requested, at)
 			if err != nil {
 				return err
 			}
@@ -176,6 +195,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 			}
 			advance(run, input.Options.InBandCount, 1)
 			result = tx.result(event, true)
+			result.LockHandoffs, result.LockTick = outcome.handoffs, outcome.tick
 		}
 		result.InBandCount = run.view.InBandCount
 		// The delta is read before the commit, so a failed read does not
@@ -187,17 +207,55 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
+	if refusal != nil {
+		return worlds.EventResult{}, refusal
+	}
 	// Also on a replay, so a retried append queues the expiry a failed one
 	// could not.
 	if finishes(input.Event.EventType) {
 		if err := w.scheduleExpiry(ctx, finished); err != nil {
 			return worlds.EventResult{}, err
 		}
+		handoffs, err := w.reclaimLocks(ctx, input.RunID)
+		result.LockHandoffs = append(result.LockHandoffs, handoffs...)
+		if err != nil {
+			return worlds.EventResult{}, err
+		}
 	}
 	if err := w.addWait(ctx, input.RunID, input.Event, &result); err != nil {
 		return worlds.EventResult{}, err
 	}
+	if err := w.answerEntity(ctx, input.Event.CorrelationID, &result); err != nil {
+		return worlds.EventResult{}, err
+	}
 	return result, nil
+}
+
+// answerEntity adds to a result that answers with its Event the run or step
+// the event changed, as a caller would read them for a result without it.
+func (w *World) answerEntity(ctx context.Context, correlationID string, result *worlds.EventResult) error {
+	if result.Event == nil {
+		return nil
+	}
+	runID := result.Event.RunID
+	switch result.Event.EventType {
+	case worlds.EventTypeRunCreated, worlds.EventTypeRunStarted, worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled, worlds.EventTypeAttrSet:
+		run, err := w.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+		if err != nil {
+			return err
+		}
+		result.Run = &run
+	case worlds.EventTypeStepCreated, worlds.EventTypeStepStarted, worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying:
+		if result.Step != nil {
+			return nil
+		}
+		step, err := w.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: worlds.StepID(correlationID)})
+		if err != nil {
+			return err
+		}
+		result.Step = &step
+	}
+	return nil
 }
 
 // addWait adds to the result of a wait_created or wait_completed the wait
@@ -223,6 +281,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			return worlds.EventBatchResult{}, worlds.ErrEventInvalid
 		}
 	}
+	inBand := input.InBandCount != nil
 	var result worlds.EventBatchResult
 	var finished worlds.Run
 	err := w.appendRetry(ctx, func(tx *appendTx) error {
@@ -234,6 +293,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		if err != nil {
 			return err
 		}
+		tx.fenced = run
 		defer func() { finished = run.view.Run }()
 		// The fence holds for the whole block: the commit requires the event
 		// count read here, which every in-band write moves.
@@ -248,16 +308,34 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			}
 		}
 		refused := map[string]bool{}
+		// barrier is set once an in-band batch refused an outcome: every
+		// later item is refused.
+		barrier := false
 		for index, value := range input.Events {
 			item := &result.Results[index]
+			if barrier {
+				item.Err = fmt.Errorf("%w: an earlier outcome of the batch was refused", worlds.ErrStepNotStartable)
+				continue
+			}
 			if value.CorrelationID != "" && refused[value.CorrelationID] {
 				// A step's outcome never lands behind its refused creation.
 				item.Err = fmt.Errorf("%w: an earlier event of %s was refused", worlds.ErrStepNotStartable, value.CorrelationID)
 				continue
 			}
+			if !inBand {
+				value.ConsumedThrough = nil
+			}
+			at := createdAt(value, input.InBandCount)
 			replay, err := tx.admit(ctx, run, value)
 			if err == nil && replay != nil {
 				err = fmt.Errorf("%w: batch repeats %s %s", worlds.ErrEntityConflict, value.EventType, value.CorrelationID)
+			}
+			var outcome callOutcome
+			if err == nil {
+				outcome, err = tx.decide(ctx, run, &value, inBand, at)
+			}
+			if err == nil && outcome.refusal != nil {
+				err = outcome.refusal
 			}
 			if err != nil {
 				if !worlds.IsEventRefusal(err) {
@@ -267,13 +345,15 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 				if value.CorrelationID != "" {
 					refused[value.CorrelationID] = true
 				}
+				barrier = inBand && batchOutcome(input.Events[index].EventType)
 				continue
 			}
-			event, err := tx.append(ctx, run, value, createdAt(value, input.InBandCount))
+			event, err := tx.append(ctx, run, value, at)
 			if err != nil {
 				return err
 			}
 			item.EventResult = tx.result(event, true)
+			item.LockHandoffs, item.LockTick = outcome.handoffs, outcome.tick
 			result.AllocatedEventCount++
 		}
 		advance(run, input.InBandCount, result.AllocatedEventCount)
@@ -286,19 +366,41 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	if err != nil {
 		return worlds.EventBatchResult{}, err
 	}
-	if slices.ContainsFunc(input.Events, func(event worlds.EventsCreateEvent) bool { return finishes(event.EventType) }) {
+	for index, event := range input.Events {
+		if result.Results[index].Err != nil || !finishes(event.EventType) {
+			continue
+		}
 		if err := w.scheduleExpiry(ctx, finished); err != nil {
 			return worlds.EventBatchResult{}, err
 		}
+		handoffs, err := w.reclaimLocks(ctx, input.RunID)
+		result.Results[index].LockHandoffs = append(result.Results[index].LockHandoffs, handoffs...)
+		if err != nil {
+			return worlds.EventBatchResult{}, err
+		}
+		break
 	}
 	for index, event := range input.Events {
 		if result.Results[index].Err == nil {
 			if err := w.addWait(ctx, input.RunID, event, &result.Results[index].EventResult); err != nil {
 				return worlds.EventBatchResult{}, err
 			}
+			if err := w.answerEntity(ctx, event.CorrelationID, &result.Results[index].EventResult); err != nil {
+				return worlds.EventBatchResult{}, err
+			}
 		}
 	}
 	return result, nil
+}
+
+// batchOutcome reports whether an event of type t is an outcome, behind
+// which an in-band batch admits nothing once it refused it.
+func batchOutcome(t worlds.EventType) bool {
+	switch t {
+	case worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying, worlds.EventTypeWaitCompleted, worlds.EventTypeRateAcquired:
+		return true
+	}
+	return false
 }
 
 // createdAt returns the creation time of event: its OccurredAt for an
@@ -344,6 +446,9 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 	if err := json.Unmarshal(input.Event.Data, &created); err != nil || created.Token == "" || input.Event.CorrelationID == string(worlds.StartHookID(input.RunID)) {
 		// The start hook's ID is the start hook's alone.
 		return worlds.EventResult{}, worlds.ErrEventInvalid
+	}
+	if input.Options.InBandCount == nil {
+		input.Event.ConsumedThrough = nil
 	}
 	original := input.Event
 	var result worlds.EventResult
@@ -596,18 +701,34 @@ type appendTx struct {
 	tokens  map[string]*tokenEntry
 	waits   map[string]*waitEntry
 	resumes map[string]*resumeEntry
+	// rates, lockKeys and lockCalls are the rate limit keys, lock keys and
+	// lock calls the transaction read, and ticks the lock ticks it named.
+	rates     map[string]*rateEntry
+	lockKeys  map[string]*lockKeyEntry
+	lockCalls map[string]*lockCallEntry
+	ticks     map[string]lockTickTarget
+	// provisional are calls of other runs the transaction ended, recorded
+	// ahead of it.
+	provisional []worlds.LockClosedCall
+	// fenced is the run the write is fenced on, whose event count the commit
+	// checks even when the write appends no event.
+	fenced *runEntry
 }
 
 func newAppendTx(world *World) *appendTx {
 	return &appendTx{
-		world:   world,
-		now:     time.Now().UTC(),
-		runs:    map[worlds.RunID]*runEntry{},
-		steps:   map[string]*stepEntry{},
-		hooks:   map[worlds.HookID]*hookEntry{},
-		tokens:  map[string]*tokenEntry{},
-		waits:   map[string]*waitEntry{},
-		resumes: map[string]*resumeEntry{},
+		world:     world,
+		now:       time.Now().UTC(),
+		runs:      map[worlds.RunID]*runEntry{},
+		steps:     map[string]*stepEntry{},
+		hooks:     map[worlds.HookID]*hookEntry{},
+		tokens:    map[string]*tokenEntry{},
+		waits:     map[string]*waitEntry{},
+		resumes:   map[string]*resumeEntry{},
+		rates:     map[string]*rateEntry{},
+		lockKeys:  map[string]*lockKeyEntry{},
+		lockCalls: map[string]*lockCallEntry{},
+		ticks:     map[string]lockTickTarget{},
 	}
 }
 
@@ -892,7 +1013,11 @@ func (tx *appendTx) admit(ctx context.Context, run *runEntry, requested worlds.E
 		return nil, err
 	}
 	if run.view.Status.Terminal() {
-		if err := worlds.FinishedRunRefusal(run.view.Status, requested); err != nil {
+		err, handled := finishedRunCallRefusal(run.view.Status, requested)
+		if !handled {
+			err = worlds.FinishedRunRefusal(run.view.Status, requested)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -1068,6 +1193,10 @@ func (tx *appendTx) append(ctx context.Context, run *runEntry, requested worlds.
 		CreatedAt:     createdAt,
 		SpecVersion:   worlds.EventSpecVersion(requested.SpecVersion),
 	}
+	if through := requested.ConsumedThrough; through != nil {
+		value := *through
+		event.ConsumedThrough = &value
+	}
 	now := time.Now().UTC()
 	if worlds.RunDataExpired(run.view.Run, now) {
 		// A step still running when its run's data was deleted settles after
@@ -1239,6 +1368,13 @@ func (tx *appendTx) result(event worlds.Event, created bool) worlds.EventResult 
 	if created {
 		result.AllocatedEventCount = 1
 	}
+	if event.ConsumedThrough != nil {
+		// The answer carries the event, so the writer reads back the
+		// ConsumedThrough it sent.
+		answered := event
+		answered.Data = bytes.Clone(event.Data)
+		result.Event = &answered
+	}
 	if event.EventType == worlds.EventTypeHookCreated {
 		if entry := tx.hooks[worlds.HookID(event.CorrelationID)]; entry != nil {
 			value := *entry.hook
@@ -1295,9 +1431,24 @@ func (tx *appendTx) commit(ctx context.Context) error {
 			items = append(items, put(*table, eventItem(event, slot)))
 		}
 	}
-	if len(items) == 0 {
+	locks, err := tx.lockItems()
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 && len(locks) == 0 {
 		return nil
 	}
+	if run := tx.fenced; len(items) == 0 && run != nil {
+		// Lock state written without an event still requires the run's log
+		// as the write read it.
+		items = append(items, ddb.TransactWriteItem{ConditionCheck: &ddb.ConditionCheck{
+			TableName:                 table,
+			Key:                       runKey(string(run.view.RunID)),
+			ConditionExpression:       awsv2.String("eventCount = :seen"),
+			ExpressionAttributeValues: map[string]ddb.AttributeValue{":seen": avn(int64(run.seen))},
+		}})
+	}
+	items = append(items, locks...)
 	for _, entry := range tx.steps {
 		if entry.dirty && entry.view != nil {
 			items = append(items, ddb.TransactWriteItem{Put: &ddb.Put{TableName: table, Item: stepItem(*entry.view)}})
@@ -1337,6 +1488,12 @@ func (tx *appendTx) commit(ctx context.Context) error {
 		if entry.created {
 			items = append(items, put(*table, merge(waitKey(string(entry.runID), entry.correlationID), map[string]ddb.AttributeValue{"eventId": avs(string(entry.eventID))})))
 		}
+	}
+	if len(items) > maxTransactItems {
+		return fmt.Errorf("%w: %w: %d transaction items, over the limit of %d", worlds.ErrEventInvalid, errWriteTooLarge, len(items), maxTransactItems)
+	}
+	if err := tx.recordProvisional(ctx); err != nil {
+		return err
 	}
 	if err := tx.world.transact(ctx, items); err != nil {
 		if errors.Is(err, errWriteTooLarge) {
@@ -1424,7 +1581,10 @@ func (w *World) startHookItems(ctx context.Context, input worlds.EventsCreateRun
 		return nil, &worlds.HookConflictError{Token: start.Token, RunID: token.cur.runID, Start: true}
 	}
 	id := worlds.StartHookID(input.RunID)
-	hook, err := hookItem(worlds.Hook{RunID: input.RunID, HookID: id, Token: start.Token, TokenRetentionUntil: start.TokenRetentionUntil, ResumeContext: input.HookResumeContext(), SpecVersion: worlds.SpecVersion, CreatedAt: now})
+	// The start hook resumes a run of the minted spec version.
+	resume := input.HookResumeContext()
+	resume.RunSpecVersion = worlds.MintedSpecVersion(w.Capabilities())
+	hook, err := hookItem(worlds.Hook{RunID: input.RunID, HookID: id, Token: start.Token, TokenRetentionUntil: start.TokenRetentionUntil, ResumeContext: resume, SpecVersion: worlds.SpecVersion, CreatedAt: now})
 	if err != nil {
 		return nil, err
 	}

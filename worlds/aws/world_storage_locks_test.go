@@ -1,0 +1,479 @@
+package awsworld
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/eriicafes/go-workflow/worlds"
+)
+
+func TestCapabilitiesDeclareRateLimitsAndLocks(t *testing.T) {
+	capabilities := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil).Capabilities()
+	if !capabilities.RateLimits || !capabilities.RateEventsInBatch || !capabilities.Locks || !capabilities.LockTicks || !capabilities.ConsumedThrough || !capabilities.BatchOutcomeBarrier || !capabilities.InBandFence {
+		t.Fatalf("capabilities = %+v", capabilities)
+	}
+	if version := worlds.MintedSpecVersion(capabilities); version != worlds.SpecVersionLocks {
+		t.Fatalf("minted spec version = %d, want %d", version, worlds.SpecVersionLocks)
+	}
+}
+
+func TestRunsAreCreatedAtTheMintedSpecVersion(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: runID})
+	if err != nil || run.SpecVersion != worlds.SpecVersionLocks {
+		t.Fatalf("run spec version = %d err = %v", run.SpecVersion, err)
+	}
+	created, err := world.EventsGet(context.Background(), worlds.EventsGetInput{RunID: runID, EventID: worlds.EventIDForSlot(1)})
+	if err != nil || created.SpecVersion != worlds.SpecVersionLocks {
+		t.Fatalf("run_created spec version = %d err = %v", created.SpecVersion, err)
+	}
+}
+
+func TestRateLimitReservesSlotsOnTheKey(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	call := worlds.DataRateCreated{Key: "api", Limit: 1, PeriodMs: 1000, ExpiresAt: time.Now().Add(time.Hour)}
+
+	first, err := inBand(t, world, runID, worlds.EventTypeRateCreated, "rate_a", call)
+	if err != nil || first.EventType != worlds.EventTypeRateAcquired {
+		t.Fatalf("first call = %+v err = %v, want rate_acquired", first, err)
+	}
+	second, err := inBand(t, world, runID, worlds.EventTypeRateCreated, "rate_b", call)
+	if err != nil || second.EventType != worlds.EventTypeRateCreated {
+		t.Fatalf("second call = %+v err = %v, want rate_created", second, err)
+	}
+	var waiting worlds.DataRateCreated
+	if err := json.Unmarshal(second.Data, &waiting); err != nil || waiting.AcquireAt == nil || !waiting.AcquireAt.After(time.Now()) {
+		t.Fatalf("waiting call = %s err = %v, want a later acquireAt", second.Data, err)
+	}
+	// Its event holds what was committed, not the request.
+	stored, err := world.EventsGet(context.Background(), worlds.EventsGetInput{RunID: runID, EventID: second.EventID})
+	if err != nil || stored.EventType != worlds.EventTypeRateCreated || string(stored.Data) != string(second.Data) {
+		t.Fatalf("stored = %+v err = %v", stored, err)
+	}
+
+	slot, _ := worlds.EventSlot(second.EventID)
+	claim := worlds.DataRateAcquired{CreatedSlot: &slot}
+	var early *worlds.TooEarlyError
+	if _, err := inBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", claim); !errors.As(err, &early) || early.RetryAfter <= 0 {
+		t.Fatalf("early claim error = %v, want too early", err)
+	}
+	time.Sleep(time.Until(*waiting.AcquireAt))
+	acquired, err := inBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", claim)
+	if err != nil || acquired.EventType != worlds.EventTypeRateAcquired {
+		t.Fatalf("claim = %+v err = %v", acquired, err)
+	}
+	var data worlds.DataRateAcquired
+	if err := json.Unmarshal(acquired.Data, &data); err != nil || data.CreatedSlot == nil || *data.CreatedSlot != slot || data.AcquireAt == nil || !data.AcquireAt.Equal(*waiting.AcquireAt) {
+		t.Fatalf("claim data = %s err = %v", acquired.Data, err)
+	}
+	if _, err := inBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", claim); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("second claim error = %v, want a conflict", err)
+	}
+	if _, err := inBand(t, world, runID, worlds.EventTypeRateCreated, "rate_a", call); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("repeated call error = %v, want a conflict", err)
+	}
+}
+
+func TestRateLimitRefusals(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	ctx := context.Background()
+	call := worlds.DataRateCreated{Key: "api", Limit: 1, PeriodMs: 1000, ExpiresAt: time.Now().Add(time.Hour)}
+	data, _ := json.Marshal(call)
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate_out", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("out-of-band call error = %v", err)
+	}
+	if _, err := inBand(t, world, runID, worlds.EventTypeRateFailed, "rate_failed", worlds.DataRateFailed{Reason: "max_wait"}); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("rate_failed error = %v", err)
+	}
+	reserved := call
+	reserved.Key = "$sdk"
+	if _, err := inBand(t, world, runID, worlds.EventTypeRateCreated, "rate_reserved", reserved); !errors.Is(err, worlds.ErrEventInvalid) || !errors.Is(err, worlds.ErrRateLimitCallInvalid) {
+		t.Fatalf("reserved key error = %v", err)
+	}
+	reserved.AllowReservedKey = true
+	if result, err := inBand(t, world, runID, worlds.EventTypeRateCreated, "rate_reserved", reserved); err != nil || result.EventType != worlds.EventTypeRateAcquired || containsJSONKey(result.Data, "allowReservedKey") {
+		t.Fatalf("allowed reserved key = %+v err = %v", result, err)
+	}
+	invalid := call
+	invalid.Limit = 0
+	if _, err := inBand(t, world, runID, worlds.EventTypeRateCreated, "rate_invalid", invalid); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("invalid call error = %v", err)
+	}
+	// A slot past the call's deadline reserves nothing and fails the call.
+	if _, err := inBand(t, world, runID, worlds.EventTypeRateCreated, "rate_now", call); err != nil {
+		t.Fatal(err)
+	}
+	soon := call
+	soon.ExpiresAt = time.Now().Add(10 * time.Millisecond)
+	failed, err := inBand(t, world, runID, worlds.EventTypeRateCreated, "rate_late", soon)
+	if err != nil || failed.EventType != worlds.EventTypeRateFailed {
+		t.Fatalf("late call = %+v err = %v, want rate_failed", failed, err)
+	}
+	// A run below the rate limits' spec version takes no rate events.
+	older := lockRun(t, world, "")
+	setRunSpecVersion(t, world, older, worlds.SpecVersion)
+	if _, err := inBand(t, world, older, worlds.EventTypeRateCreated, "rate_old", call); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("spec 9 run error = %v", err)
+	}
+}
+
+func TestRateEventsInABatch(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	call := worlds.DataRateCreated{Key: "batched", Limit: 1, PeriodMs: 60_000, ExpiresAt: time.Now().Add(time.Hour)}
+	batch := inBandBatch(t, world, runID, []worlds.EventsCreateEvent{
+		lockEvent(t, worlds.EventTypeRateCreated, "rate_a", call),
+		lockEvent(t, worlds.EventTypeRateCreated, "rate_b", call),
+	})
+	if batch.Results[0].Err != nil || batch.Results[0].EventType != worlds.EventTypeRateAcquired || batch.Results[1].Err != nil || batch.Results[1].EventType != worlds.EventTypeRateCreated {
+		t.Fatalf("batch = %+v", batch.Results)
+	}
+	events := allEvents(t, world, runID)
+	if len(events) != 3 || events[1].EventType != worlds.EventTypeRateAcquired || events[2].EventType != worlds.EventTypeRateCreated {
+		t.Fatalf("events = %+v", events)
+	}
+}
+
+func TestBatchOutcomeBarrier(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	refused := lockEvent(t, worlds.EventTypeStepCompleted, "step_missing", worlds.DataStepResult{})
+	later := lockEvent(t, worlds.EventTypeWaitCreated, "wait_after", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+	batch := inBandBatch(t, world, runID, []worlds.EventsCreateEvent{refused, later})
+	if batch.Results[0].Err == nil || !errors.Is(batch.Results[1].Err, worlds.ErrStepNotStartable) || batch.AllocatedEventCount != 0 {
+		t.Fatalf("in-band batch = %+v", batch)
+	}
+	// An out-of-band batch orders only each entity's own events.
+	outOfBand, err := world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateEvent{refused, later}})
+	if err != nil || outOfBand.Results[0].Err == nil || outOfBand.Results[1].Err != nil {
+		t.Fatalf("out-of-band batch = %+v err = %v", outOfBand, err)
+	}
+}
+
+func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	ctx := context.Background()
+	through := uint64(1)
+	event := lockEvent(t, worlds.EventTypeWaitCreated, "wait_marked", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+	event.ConsumedThrough = &through
+	count := inBandCount(t, world, runID)
+	result, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event, Options: worlds.EventsCreateOptions{InBandCount: &count}})
+	if err != nil || result.Event == nil || result.Event.ConsumedThrough == nil || *result.Event.ConsumedThrough != 1 || result.Wait == nil {
+		t.Fatalf("result = %+v err = %v", result, err)
+	}
+	step := lockEvent(t, worlds.EventTypeStepCreated, "step_marked", worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
+	step.ConsumedThrough = &through
+	count = inBandCount(t, world, runID)
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: []worlds.EventsCreateEvent{step}})
+	if err != nil || batch.Results[0].Err != nil || batch.Results[0].Event == nil || batch.Results[0].Event.ConsumedThrough == nil || batch.Results[0].Step == nil {
+		t.Fatalf("batch = %+v err = %v", batch, err)
+	}
+	// An out-of-band write records none.
+	outOfBand := lockEvent(t, worlds.EventTypeWaitCreated, "wait_unmarked", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+	outOfBand.ConsumedThrough = &through
+	if result, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: outOfBand}); err != nil || result.Event != nil {
+		t.Fatalf("out-of-band result = %+v err = %v", result, err)
+	}
+	events := allEvents(t, world, runID)
+	if len(events) != 4 || events[1].ConsumedThrough == nil || events[2].ConsumedThrough == nil || events[3].ConsumedThrough != nil {
+		t.Fatalf("events = %+v", events)
+	}
+}
+
+func TestLockHandsTheSlotToTheNextWaiter(t *testing.T) {
+	world := lockWorld(t)
+	holder, waiter := lockRun(t, world, "dpl_a"), lockRun(t, world, "dpl_a")
+	call := worlds.DataLockCreated{Key: "db", Concurrency: 1, LeaseTTLMs: 60_000, LockTicks: true}
+
+	held, err := inBand(t, world, holder, worlds.EventTypeLockCreated, "lock_a", call)
+	if err != nil || held.EventType != worlds.EventTypeLockAcquired || held.LockTick != nil {
+		t.Fatalf("holder = %+v err = %v, want lock_acquired and no tick", held, err)
+	}
+	var holding worlds.DataLockAcquired
+	if err := json.Unmarshal(held.Data, &holding); err != nil || holding.FencingToken == nil || *holding.FencingToken != 1 {
+		t.Fatalf("holder data = %s err = %v", held.Data, err)
+	}
+	queued, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_b", call)
+	if err != nil || queued.EventType != worlds.EventTypeLockCreated || queued.LockTick == nil || !worlds.IsLockTickID(queued.LockTick.ID) {
+		t.Fatalf("waiter = %+v err = %v, want lock_created with a tick", queued, err)
+	}
+	var waiting worlds.DataLockCreated
+	if err := json.Unmarshal(queued.Data, &waiting); err != nil || waiting.RetryAt == nil || waiting.LockTicks {
+		t.Fatalf("waiter data = %s err = %v", queued.Data, err)
+	}
+	slot, _ := worlds.EventSlot(queued.EventID)
+	claim := worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true}
+	var early *worlds.TooEarlyError
+	if _, err := inBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", claim); !errors.As(err, &early) || early.RetryAt == nil || early.LockTick == nil || early.LockTick.ID != queued.LockTick.ID {
+		t.Fatalf("early claim error = %#v", err)
+	}
+	// A token the call never held is refused.
+	if _, err := inBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", worlds.DataLockReleased{FencingToken: 7}); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("release of another token error = %v", err)
+	}
+	released, err := inBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", worlds.DataLockReleased{FencingToken: 1})
+	if err != nil || len(released.LockHandoffs) != 1 || released.LockHandoffs[0].RunID != waiter || released.LockHandoffs[0].FencingToken != 2 || released.LockHandoffs[0].DeploymentID != "dpl_a" || released.LockHandoffs[0].WorkflowName != "locks" {
+		t.Fatalf("release = %+v err = %v", released, err)
+	}
+	var release worlds.DataLockReleased
+	if err := json.Unmarshal(released.Data, &release); err != nil || release.Released == nil || !*release.Released || release.LeaseExpired == nil || *release.LeaseExpired {
+		t.Fatalf("release data = %s err = %v", released.Data, err)
+	}
+	// A release repeated after the slot moved on says it released nothing
+	// new, as the call's kept end tells.
+	if again, err := inBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", worlds.DataLockReleased{FencingToken: 1}); err != nil || !json.Valid(again.Data) {
+		t.Fatalf("repeated release = %+v err = %v", again, err)
+	}
+	claimed, err := inBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", claim)
+	if err != nil || claimed.EventType != worlds.EventTypeLockAcquired {
+		t.Fatalf("claim = %+v err = %v", claimed, err)
+	}
+	var claimedData worlds.DataLockAcquired
+	if err := json.Unmarshal(claimed.Data, &claimedData); err != nil || claimedData.FencingToken == nil || *claimedData.FencingToken != 2 || claimedData.CreatedSlot == nil || *claimedData.CreatedSlot != slot {
+		t.Fatalf("claim data = %s err = %v", claimed.Data, err)
+	}
+	if _, err := inBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", claim); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("second claim error = %v", err)
+	}
+}
+
+func TestLockRefusals(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	call := worlds.DataLockCreated{Key: "db", Concurrency: 1, LeaseTTLMs: 60_000}
+	if _, err := inBand(t, world, runID, worlds.EventTypeLockFailed, "lock_failed", worlds.DataLockFailed{Reason: "expired"}); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("lock_failed error = %v", err)
+	}
+	short := call
+	short.LeaseTTLMs = 10
+	if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_short", short); !errors.Is(err, worlds.ErrEventInvalid) || !errors.Is(err, worlds.ErrLockCallInvalid) {
+		t.Fatalf("short lease error = %v", err)
+	}
+	wide := call
+	wide.Concurrency = maxLockConcurrency + 1
+	failed, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_wide", wide)
+	var data worlds.DataLockFailed
+	if err != nil || failed.EventType != worlds.EventTypeLockFailed || json.Unmarshal(failed.Data, &data) != nil || data.Reason != "concurrency_too_high" || data.MaxConcurrency == nil || *data.MaxConcurrency != maxLockConcurrency {
+		t.Fatalf("wide call = %+v err = %v", failed, err)
+	}
+	if _, err := inBand(t, world, runID, worlds.EventTypeLockAcquired, "lock_unknown", worlds.DataLockAcquired{}); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("claim of an unknown call error = %v", err)
+	}
+	if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_a", call); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_a", call); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("repeated call error = %v", err)
+	}
+	older := lockRun(t, world, "")
+	setRunSpecVersion(t, world, older, worlds.SpecVersionRateLimits)
+	if _, err := inBand(t, world, older, worlds.EventTypeLockCreated, "lock_old", call); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("spec 10 run error = %v", err)
+	}
+}
+
+func TestLockWaitlistFullAtTheStateBudget(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	call := worlds.DataLockCreated{Key: "crowded", Concurrency: 1, LeaseTTLMs: 60_000}
+	state := worlds.LockKeyState{LastToken: 1, LastSeq: 5000}
+	state.Entries = append(state.Entries, worlds.LockEntry{RunID: "wrun_holder", CorrelationID: "lock_h", Status: worlds.LockEntryHeld, Concurrency: 1, LeaseTTL: time.Hour, FencingToken: 1, HeldAt: time.Now(), LeaseExpiresAt: time.Now().Add(time.Hour)})
+	for index := range 5000 {
+		state.Entries = append(state.Entries, worlds.LockEntry{RunID: worlds.NewRunID(), CorrelationID: "lock_waiting", Status: worlds.LockEntryQueued, Concurrency: 1, LeaseTTL: time.Hour, Seq: uint64(index + 1), RetryAt: time.Now().Add(time.Hour)})
+	}
+	// Trim the waiters to the budget, leaving room for no other call.
+	size := len(mustJSON(t, state))
+	state.Entries = state.Entries[:len(state.Entries)-(size-lockStateBudget)/(size/len(state.Entries))+20]
+	for len(mustJSON(t, state)) > lockStateBudget {
+		state.Entries = state.Entries[:len(state.Entries)-1]
+	}
+	putLockState(t, world, call.Key, state)
+	failed, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_late", call)
+	var data worlds.DataLockFailed
+	if err != nil || failed.EventType != worlds.EventTypeLockFailed || json.Unmarshal(failed.Data, &data) != nil || data.Reason != string(worlds.LockCallWaitlistFull) {
+		t.Fatalf("call on a full key = %+v err = %v", failed, err)
+	}
+}
+
+func TestRunEndReclaimsItsLockCalls(t *testing.T) {
+	world := lockWorld(t)
+	holder, waiter := lockRun(t, world, ""), lockRun(t, world, "")
+	call := worlds.DataLockCreated{Key: "db", Concurrency: 1, LeaseTTLMs: 60_000}
+	if _, err := inBand(t, world, holder, worlds.EventTypeLockCreated, "lock_a", call); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_b", call)
+	if err != nil || queued.EventType != worlds.EventTypeLockCreated {
+		t.Fatalf("waiter = %+v err = %v", queued, err)
+	}
+	// The holder's other call, waiting on another key, is withdrawn too.
+	other := call
+	other.Key = "other"
+	if _, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_c", other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inBand(t, world, holder, worlds.EventTypeLockCreated, "lock_d", other); err != nil {
+		t.Fatal(err)
+	}
+	completed, err := inBand(t, world, holder, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{})
+	if err != nil || len(completed.LockHandoffs) != 1 || completed.LockHandoffs[0].RunID != waiter || completed.LockHandoffs[0].CorrelationID != "lock_b" {
+		t.Fatalf("run end = %+v err = %v", completed, err)
+	}
+	slot, _ := worlds.EventSlot(queued.EventID)
+	if claimed, err := inBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", worlds.DataLockAcquired{CreatedSlot: &slot}); err != nil || claimed.EventType != worlds.EventTypeLockAcquired {
+		t.Fatalf("claim after the reclaim = %+v err = %v", claimed, err)
+	}
+	if _, err := inBand(t, world, holder, worlds.EventTypeLockAcquired, "lock_d", worlds.DataLockAcquired{CreatedSlot: &slot}); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("claim on an ended run error = %v", err)
+	}
+	if state := lockState(t, world, "other"); len(state.Entries) != 1 || state.Entries[0].RunID != waiter {
+		t.Fatalf("other key = %+v, want only the waiter's call", state)
+	}
+}
+
+func TestRunEndReclaimsCallsOnManyKeys(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	keys := maxReclaimKeys + 3
+	for index := range keys {
+		call := worlds.DataLockCreated{Key: "key-" + string(rune('a'+index)), Concurrency: 1, LeaseTTLMs: 60_000}
+		if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_"+string(rune('a'+index)), call); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := inBand(t, world, runID, worlds.EventTypeRunFailed, "", worlds.DataRunFailed{}); err != nil {
+		t.Fatal(err)
+	}
+	for index := range keys {
+		if state := lockState(t, world, "key-"+string(rune('a'+index))); len(state.Entries) != 0 {
+			t.Fatalf("key %d still holds %+v", index, state.Entries)
+		}
+	}
+}
+
+// helpers
+
+// lockWorld returns a World on a fresh DynamoDB Local table.
+func lockWorld(t *testing.T) *World {
+	t.Helper()
+	client := dynamoClient(t)
+	return dynamoWorld(t, client, newTable(t, client))
+}
+
+// lockRun creates a run of workflow locks on deployment.
+func lockRun(t *testing.T, world *World, deployment string) worlds.RunID {
+	t.Helper()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "locks", DeploymentID: deployment, Input: []byte(`"input"`)}); err != nil {
+		t.Fatal(err)
+	}
+	return runID
+}
+
+// inBand appends an event with data as an in-band write.
+func inBand(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) (worlds.EventResult, error) {
+	t.Helper()
+	count := inBandCount(t, world, runID)
+	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: lockEvent(t, eventType, correlationID, data), Options: worlds.EventsCreateOptions{InBandCount: &count}})
+}
+
+// inBandBatch appends events as one in-band batch.
+func inBandBatch(t *testing.T, world *World, runID worlds.RunID, events []worlds.EventsCreateEvent) worlds.EventBatchResult {
+	t.Helper()
+	count := inBandCount(t, world, runID)
+	batch, err := world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: events})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return batch
+}
+
+func inBandCount(t *testing.T, world *World, runID worlds.RunID) int {
+	t.Helper()
+	run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run.InBandCount
+}
+
+func lockEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateEvent {
+	t.Helper()
+	return worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID, Data: mustJSON(t, data)}
+}
+
+func allEvents(t *testing.T, world *World, runID worlds.RunID) []worlds.Event {
+	t.Helper()
+	page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 1000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Data
+}
+
+// setRunSpecVersion stamps a run with another spec version, as an older
+// World would have created it.
+func setRunSpecVersion(t *testing.T, world *World, runID worlds.RunID, version int) {
+	t.Helper()
+	if _, err := world.dynamo.UpdateItem(context.Background(), &dynamodb.UpdateItemInput{
+		TableName:                 awsv2.String(world.config.TableName),
+		Key:                       runKey(string(runID)),
+		UpdateExpression:          awsv2.String("SET specVersion = :version"),
+		ExpressionAttributeValues: map[string]ddb.AttributeValue{":version": avn(int64(version))},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// putLockState stores a lock key's state, as writes would have left it.
+func putLockState(t *testing.T, world *World, lockKey string, state worlds.LockKeyState) {
+	t.Helper()
+	item := merge(lockItemKey(lockKey), map[string]ddb.AttributeValue{"state": avs(string(mustJSON(t, state))), "version": avn(1)})
+	if _, err := world.dynamo.PutItem(context.Background(), &dynamodb.PutItemInput{TableName: awsv2.String(world.config.TableName), Item: item}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lockState reads a lock key's stored state.
+func lockState(t *testing.T, world *World, lockKey string) worlds.LockKeyState {
+	t.Helper()
+	item, found, err := world.item(context.Background(), lockItemKey(lockKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state worlds.LockKeyState
+	if found {
+		if err := json.Unmarshal([]byte(read(item, "state")), &state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return state
+}
+
+func containsJSONKey(data []byte, name string) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return false
+	}
+	_, ok := fields[name]
+	return ok
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
