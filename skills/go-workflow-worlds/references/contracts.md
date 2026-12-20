@@ -50,7 +50,7 @@ Use SDK payload types such as `DataStepCreated`, `DataStepResult`,
 `DataHookReceived`, `DataAttrSet`, and `DataWaitCreated` from
 `worlds/data.go`. Materialize run output and error with
 `worlds.DecodeRunCompleted` and `worlds.DecodeRunFailed`, decode webhook
-receipts with `worlds.DecodeWebhookReceived`, and build attr_set data with
+receipts with `worlds.DecodeHookReceived`, and build attr_set data with
 `worlds.EncodeAttrSet`. Error fields hold encoded error JSON.
 Preserve the complete encoded error through storage. Apply
 `worlds.ResolveEventData` for `EventsResolveDataNone`, which drops payload
@@ -66,8 +66,10 @@ expected count and leaves the in-band count unchanged. It still must pass
 lifecycle admission checks. Every `EventsList` page carries the counters in
 `Snapshot`, read before the page. An in-band write with `EventCount` reports
 the events between that count and its own position (`MoreEvents` when
-incomplete) and is stored with its `OccurredAt` as `CreatedAt`. Every run
-records `worlds.SpecVersion`.
+incomplete) and is stored with its `OccurredAt` as `CreatedAt`. A World that
+declares `ConsumedThrough` stores an event's `ConsumedThrough` with it and
+returns it on reads. Every run records the spec version
+`worlds.MintedSpecVersion` picks from the World's capabilities.
 
 ## Hook ownership and webhooks
 
@@ -107,30 +109,85 @@ failure.
 
 ## Queue delivery
 
-Deliver at least once, respect NotBefore, and redeliver failures. Deduplicate
-by IdempotencyKey while the first message with the key lives, for at least
-`worlds.MinDeduplicationWindow`. QueueBatch can report items published before
-an error. Queued deliveries are never cancelled. Set `QueueInput.MessageID`
-(stable across redeliveries), `DeliveryCount` (every redelivery), and
-`Attempt` (every redelivery but a handoff); the Runtime fails a run or step
-whose delivery passes `core.MaxDeliveries` attempts. A `*worlds.Redelivery`
-from the World's `worlds.Executor` asks for the same message again after
-`After`, a handoff when zero. Store `QueueInput.SDKMessage` with the delivery
-and hand it back unchanged: a `worlds.RemoteExecutor` sends it to the Workflow
-SDK app at the flow route of its DeploymentID. Deliver one serialized flow of a run at a time
-(`QueueInput.SerializedFlow`); report the furthest NotBefore the queue accepts as
-`MaxQueueDelay`, and the runtime reaches later timers in hops.
+The queue carries the Workflow SDK's message. `Queue` takes a
+`worlds.QueueInput`: the `QueueName`, the `worlds.QueuePayload` (a run's
+`WorkflowInvoke`, a `HealthCheck` or a `LockTick`), and the `QueueOptions`
+kept outside it (`DeploymentID`, `IdempotencyKey`, `Delay`, `Retention`,
+`SpecVersion`). Store the payload and options unchanged, including recovery
+counters such as `ReplayDivergence` and `DeploymentMismatchRetryCount`.
+`QueuePayload` encodes as the SDK writes it, as JSON for a flow route and as
+CBOR for the RPC. A World that picks a queue per workflow reads it with
+`worlds.QueueWorkflowName`; lock ticks go to `worlds.LockTickQueueName`.
 
-Persist every QueueInput field, including StepID, QueueName, DeploymentID,
-DeploymentMismatchRetryCount, and ReplayDivergenceCount. Runtime uses these
-fields to select work, route pinned runs, and bound recovery. Do not reset them
-while wrapping or serializing a message. A World that chooses a queue by
-WorkflowName persists it too. Every World copies
+Deliver at least once, not before `Delay`, and redeliver failures.
+Deduplicate by `IdempotencyKey` while the first message with the key lives,
+for at least `worlds.MinDeduplicationWindow`. `QueueBatch` returns one result
+per item and an error only when no item's outcome is known. Queued deliveries
+are never cancelled.
+
+Each delivery calls the World's `worlds.Executor` with the payload and a
+`worlds.QueueMeta`: the `QueueName`, a `MessageID` stable across
+redeliveries, the 1-based `DeliveryCount` (every redelivery) and `Attempt`
+(every redelivery but a handoff), `CreatedAt`, and the `DeploymentID`. The
+runtime fails a run or step whose delivery passes its maximum attempts with
+`worlds.ErrMaxDeliveriesExceeded`. The `worlds.QueueHandlerResult` acknowledges
+the message without a `Timeout`, and asks for it again after one, a handoff
+when zero. An error is retried as the queue retries failures.
+`worlds.RemoteExecutor` sends deliveries to a Workflow SDK app's flow route,
+and `worlds.NewQueueHandler(prefix, handler)` serves that route.
+
+Deliver one serialized flow of a run at a time (`QueuePayload.SerializedFlow`),
+and one delivery of a lock tick at a time (`worlds.LockTickConcurrencyKey`).
+Report the furthest delay the queue accepts as `Features.MaxQueueDelay`; the
+runtime reaches later timers in hops. Every World copies
 the run's resume context onto the hooks it creates (Hook.ResumeContext, built
 with Run.HookResumeContext, or EventsCreateRunInput.HookResumeContext for a
 start hook), which ResumeHook uses instead of reading the run. A Workflow SDK
 resume reads the runtime versions in it to choose the payload formats it
 writes, so a World stores every field.
+
+## Locks and rate limits
+
+Locks and rate limits are shared by every run of the World. A World that
+admits them declares `Capabilities.RateLimits` and `Capabilities.Locks`, and
+then creates runs at `SpecVersionRateLimits` (10) or `SpecVersionLocks` (11)
+through `worlds.MintedSpecVersion`. `RateEventsInBatch` declares that rate
+events may come in an `EventsCreateBatch`, and `LockTicks` that the World
+implements `worlds.Locks`. testworld, local, postgres and aws implement both;
+read their `Capabilities()` and lock files as references.
+
+The World decides each call and commits the decision in place of the
+request, atomically with the event write, in one transaction or under one
+lock on the key. It applies the shared sans-IO rules rather than its own:
+
+- Rate limits (`worlds/rate_limits.go`): store each key's tat. A
+  `rate_created` is checked with `ValidateRateLimitCall` and
+  `CheckRateLimitKeyAllowed`, reserved with `DecideRateLimit`, and commits
+  `rate_acquired` when the slot is now, `rate_created` with `AcquireAt` when
+  it is later, or `rate_failed` past the call's deadline, which reserves
+  nothing. A `rate_acquired` before its slot is a `*worlds.TooEarlyError`;
+  after it, `DecideRateWake` admits it, reserves it again, or fails it.
+- Locks (`worlds/locks.go`): store each key's `LockKeyState`, and each
+  call's `LockClosedCall` with its run. A `lock_created` is checked with
+  `ValidateLockCall` and decided with `DecideLockAcquire`; commit what
+  `LockStateEventData` returns. A `lock_acquired` while the call still waits
+  keeps the key's new state but commits nothing: refuse it with a
+  `*worlds.TooEarlyError` carrying `RetryAt`, `LockTick` and `LockHandoffs`.
+  A `lock_released` is decided with `DecideLockRelease`.
+- Refuse a lock write for good, committing nothing, with a
+  `*worlds.LockRefusedError` and its SDK code: `LockRequestMismatch`,
+  `LockAcquiredWithoutCreated`, `LockNotHeld` or `LockCallUnknown`.
+- Return the decision's handoffs on the write's result (`LockHandoffs`), and
+  with `LockTicks` the tick that serves the key's queue (`LockTick`), so the
+  runtime wakes the waiters' runs.
+- When a run ends, reclaim its lock calls with `DecideLockClose` and
+  `LockClosedReclaimed`, in the transaction that ends it.
+- `LocksTick` runs a tick the World named: it does the key's housekeeping,
+  returns the handoffs, and names the next tick while calls of the
+  deployment still wait. Tick IDs pass `worlds.IsLockTickID`; refuse one the
+  World never named with an error matching `ErrEventInvalid`. The tick
+  helpers in `worlds/world_locks.go` place ticks on the grid and build their
+  queue keys.
 
 ## Streams
 

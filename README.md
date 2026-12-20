@@ -273,6 +273,45 @@ ErrGroup and a durable context cancelled on failure or when its Wait returns.
 `workflow.Sleep` suspends the run for a duration, `Timer` returns a promise that
 settles after one, and `WithTimeout` and `WithDeadline` return a cancellation context and cancel function, using a timer to cancel work that uses that context. A sleeping run consumes no resources, so it can sleep for days or months.
 
+## Locks and rate limits
+
+`workflow.CreateLock` holds one of a key's slots, shared by every run. A call
+that can't hold one at once waits its turn, first come first served, and the
+run suspends like `Sleep`. `LockOptions.Concurrency` sets how many calls hold
+the key at once, one by default, and `Lease` how long a slot is held at most,
+an hour by default. Release the slot with `Release`, usually deferred; a run
+that ends frees the slots it still holds. Pass `FencingToken` to steps whose
+resource must never see two holders at once.
+
+```go
+slot, err := workflow.CreateLock(ctx, "account:"+input.AccountID).Value(ctx)
+if err != nil {
+	return Result{}, err
+}
+defer slot.Release(ctx)
+
+_, err = workflow.Step(ctx, debit, Debit{AccountID: input.AccountID, FencingToken: slot.FencingToken})
+```
+
+`workflow.CreateRateLimit` waits for a slot under a rate shared by every run:
+calls with the same key go ahead at most `Limit` per `Period`, and a run
+whose slot is later sleeps until it. A call whose slot would come after
+`MaxWait` fails with a `*workflow.RateLimitMaxWaitError` instead.
+
+```go
+limit := workflow.RateLimitOptions{Key: "email-api", Limit: 10, Period: time.Minute}
+if _, err := workflow.CreateRateLimit(ctx, limit).Value(ctx); err != nil {
+	return Result{}, err
+}
+```
+
+A lock call fails with a `*LockWaitlistFullError`, a
+`*LockConcurrencyTooHighError` or a `*LockFailedError` when it ends without a
+slot, and once a held slot's lease runs out, the run's next durable call
+returns a `*LockLostError`. Locks need a World that keeps them, and runs
+created at spec version 11 or later; rate limits need spec version 10. The
+`testworld`, local, Postgres and AWS Worlds keep both.
+
 ## Errors
 
 A failed step's error is persisted with the step and comes back as a

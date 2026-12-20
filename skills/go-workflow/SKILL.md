@@ -1,6 +1,6 @@
 ---
 name: go-workflow
-description: Build, review, and test durable Go workflows using github.com/eriicafes/go-workflow. Use for runners, steps, concurrency, hooks, webhooks, cancellation, compensation, and application or worker integration with this SDK.
+description: Build, review, and test durable Go workflows using github.com/eriicafes/go-workflow. Use for runners, steps, concurrency, locks, rate limits, hooks, webhooks, cancellation, compensation, and application or worker integration with this SDK.
 ---
 
 # go-workflow
@@ -72,6 +72,7 @@ on the latest deployment. Use it only for runs nothing waits on the output of.
 - Put `defer workflow.Rollback(ctx, undo, input)` immediately after the
   successful step it compensates and its error check. Compensations execute on
   workflow failure, in reverse acquisition order.
+- Put `defer slot.Release(ctx)` immediately after a lock's error check.
 - Keep these defers in the runner so cleanup follows the runner's lifetime.
   SDK cleanup handles replay suspension. A defer in a helper runs when that
   helper exits instead.
@@ -81,6 +82,45 @@ it when deliberately retaining the token with `MinRetention`. Calling Dispose
 directly releases the hook immediately; calling Rollback directly only
 registers compensation. See the bundled hooks reference for examples and exit
 behavior.
+
+## Locks and rate limits
+
+`workflow.CreateLock(ctx, key, workflow.LockOptions{...})` returns a
+`*Result[*LockSlot]` that settles once the call holds one of the key's slots.
+The key is shared by every run; a call that can't hold a slot waits its turn,
+first come first served, suspended like `Sleep`. `Concurrency` defaults to one
+holder and `Lease` to an hour, from a minute to a day. Pass
+`slot.FencingToken` to steps that need to refuse a stale holder. A run that
+ends frees its slots, and once a held slot's lease runs out, the run's next
+step, sleep, hook, lock or rate limit call returns a `*LockLostError`.
+
+```go
+slot, err := workflow.CreateLock(ctx, "account:"+input.AccountID).Value(ctx)
+if err != nil {
+	return Output{}, err
+}
+defer slot.Release(ctx)
+```
+
+`workflow.CreateRateLimit(ctx, workflow.RateLimitOptions{...})` returns a
+`*Result[struct{}]` that settles at the call's slot: at most `Limit` calls per
+`Period` per key, with an optional `Burst`. A slot later than `MaxWait`
+(30 days at most) fails at once with a `*RateLimitMaxWaitError`.
+
+```go
+limit := workflow.RateLimitOptions{Key: "email-api", Limit: 10, Period: time.Minute}
+if _, err := workflow.CreateRateLimit(ctx, limit).Value(ctx); err != nil {
+	return Output{}, err
+}
+```
+
+Use one setting per key everywhere it is used, and keep personal data out of
+keys, since they are stored in events. Keys starting with `$` are reserved.
+Lock calls also fail with `*LockWaitlistFullError`,
+`*LockConcurrencyTooHighError` or `*LockFailedError`. Locks need a World whose
+Capabilities report `Locks` and runs at spec version 11; rate limits need
+`RateLimits` and spec version 10. The testworld, local, postgres and aws
+Worlds have both.
 
 ## Choose the relevant pattern
 
