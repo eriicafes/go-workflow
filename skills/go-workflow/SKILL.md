@@ -119,8 +119,8 @@ keys, since they are stored in events. Keys starting with `$` are reserved.
 Lock calls also fail with `*LockWaitlistFullError`,
 `*LockConcurrencyTooHighError` or `*LockFailedError`. Locks need a World whose
 Capabilities report `Locks` and runs at spec version 11; rate limits need
-`RateLimits` and spec version 10. The testworld, local, postgres and aws
-Worlds have both.
+`RateLimits` and spec version 10. Every World in this module has both, and
+the remote World has those of the World it calls.
 
 ## Choose the relevant pattern
 

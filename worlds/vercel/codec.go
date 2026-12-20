@@ -44,6 +44,9 @@ type wireEvent struct {
 	OccurredAt    *time.Time
 	SpecVersion   int
 	ResumeID      string
+	// ConsumedThrough is the event's consumedThrough, which the backend
+	// keeps in its eventData and may also return beside it.
+	ConsumedThrough *uint64
 }
 
 // decodeWireEvent reads an event frame: meta is the event and body is the
@@ -81,6 +84,16 @@ func wireEventFromMap(value map[string]any) wireEvent {
 	}
 	event.SpecVersion, _ = asInt(value["specVersion"])
 	event.ResumeID = str(value, "resumeId")
+	// The backend keeps consumedThrough in the event's eventData, and the
+	// World's Event carries it at the top level.
+	through, ok := value["consumedThrough"]
+	if !ok {
+		through = event.Data["consumedThrough"]
+	}
+	if slot, ok := asInt(through); ok && slot >= 0 {
+		consumed := uint64(slot)
+		event.ConsumedThrough = &consumed
+	}
 	return event
 }
 
@@ -89,6 +102,11 @@ func encodeEvent(event worlds.EventsCreateEvent) (map[string]any, []byte, error)
 	meta := map[string]any{"eventType": string(event.EventType), "specVersion": worlds.EventSpecVersion(event.SpecVersion)}
 	if event.CorrelationID != "" {
 		meta["correlationId"] = event.CorrelationID
+	}
+	// How far the workflow had consumed the log when it consumed the event
+	// ahead of its commit, which the backend stores with the event.
+	if event.ConsumedThrough != nil {
+		meta["consumedThrough"] = *event.ConsumedThrough
 	}
 	invalid := func(err error) error {
 		return fmt.Errorf("%w: %s data: %v", worlds.ErrEventInvalid, event.EventType, err)
@@ -261,6 +279,75 @@ func encodeEvent(event worlds.EventsCreateEvent) (map[string]any, []byte, error)
 		}
 		setString(meta, "creatorMessageId", data.CreatorMessageID)
 		return meta, nil, nil
+	case worlds.EventTypeRateCreated:
+		// A rate limit call rides under the rate names, since key, limit
+		// and the rest are generic.
+		var data worlds.DataRateCreated
+		if err := decode(&data); err != nil {
+			return nil, nil, err
+		}
+		meta["rateKey"], meta["rateLimit"], meta["ratePeriodMs"] = data.Key, data.Limit, data.PeriodMs
+		if data.Burst != nil {
+			meta["rateBurst"] = *data.Burst
+		}
+		if data.AllowReservedKey {
+			meta["rateAllowReservedKey"] = true
+		}
+		if !data.ExpiresAt.IsZero() {
+			meta["rateExpiresAt"] = data.ExpiresAt.UTC()
+		}
+		setString(meta, "creatorMessageId", data.CreatorMessageID)
+		return meta, nil, nil
+	case worlds.EventTypeRateAcquired:
+		var data worlds.DataRateAcquired
+		if err := decode(&data); err != nil {
+			return nil, nil, err
+		}
+		if data.CreatedSlot != nil {
+			meta["rateCreatedSlot"] = *data.CreatedSlot
+		}
+		return meta, nil, nil
+	case worlds.EventTypeLockCreated:
+		var data worlds.DataLockCreated
+		if err := decode(&data); err != nil {
+			return nil, nil, err
+		}
+		meta["lockKey"], meta["lockConcurrency"], meta["lockLeaseTtlMs"] = data.Key, data.Concurrency, data.LeaseTTLMs
+		if data.LockTicks {
+			meta["lockTicks"] = true
+		}
+		if data.AllowReservedKey {
+			meta["lockAllowReservedKey"] = true
+		}
+		setString(meta, "creatorMessageId", data.CreatorMessageID)
+		return meta, nil, nil
+	case worlds.EventTypeLockAcquired:
+		var data worlds.DataLockAcquired
+		if err := decode(&data); err != nil {
+			return nil, nil, err
+		}
+		// A claim names its lock_created, and marks lock ticks too: the
+		// backend ORs them with the call's.
+		if data.CreatedSlot != nil {
+			meta["lockCreatedSlot"] = *data.CreatedSlot
+			if data.LockTicks {
+				meta["lockTicks"] = true
+			}
+		}
+		return meta, nil, nil
+	case worlds.EventTypeLockReleased:
+		var data worlds.DataLockReleased
+		if err := decode(&data); err != nil {
+			return nil, nil, err
+		}
+		meta["lockFencingToken"] = data.FencingToken
+		if data.AcquiredSlot != nil {
+			meta["lockAcquiredSlot"] = *data.AcquiredSlot
+		}
+		return meta, nil, nil
+	case worlds.EventTypeRateFailed, worlds.EventTypeLockFailed:
+		// The backend decides these, so a write carries nothing of its own.
+		return meta, nil, nil
 	}
 	return nil, nil, fmt.Errorf("%w: %s cannot be written", worlds.ErrEventInvalid, event.EventType)
 }
@@ -288,15 +375,16 @@ func toEvent(runID worlds.RunID, wire wireEvent, resolve worlds.EventsResolveDat
 	}
 	eventType := worlds.EventType(wire.EventType)
 	return worlds.Event{
-		RunID:         runID,
-		EventID:       worlds.EventID(wire.EventID),
-		EventType:     eventType,
-		CorrelationID: wire.CorrelationID,
-		Data:          worlds.ResolveEventData(eventType, data, resolve),
-		CreatedAt:     wire.CreatedAt,
-		OccurredAt:    wire.OccurredAt,
-		SpecVersion:   wire.SpecVersion,
-		ResumeID:      wire.ResumeID,
+		RunID:           runID,
+		EventID:         worlds.EventID(wire.EventID),
+		EventType:       eventType,
+		CorrelationID:   wire.CorrelationID,
+		Data:            worlds.ResolveEventData(eventType, data, resolve),
+		CreatedAt:       wire.CreatedAt,
+		OccurredAt:      wire.OccurredAt,
+		SpecVersion:     wire.SpecVersion,
+		ResumeID:        wire.ResumeID,
+		ConsumedThrough: wire.ConsumedThrough,
 	}, nil
 }
 
@@ -420,10 +508,55 @@ func eventDataFields(wire wireEvent, payload func(field string) json.RawMessage)
 		if reason := str(d, "cancelReason"); reason != "" {
 			return json.Marshal(worlds.DataRunCancelled{CancelReason: reason})
 		}
+	case worlds.EventTypeRateCreated:
+		return decidedData(d, &worlds.DataRateCreated{})
+	case worlds.EventTypeRateAcquired:
+		return decidedData(d, &worlds.DataRateAcquired{})
+	case worlds.EventTypeRateFailed:
+		return decidedData(d, &worlds.DataRateFailed{})
+	case worlds.EventTypeLockCreated:
+		return decidedData(d, &worlds.DataLockCreated{})
+	case worlds.EventTypeLockAcquired:
+		return decidedData(d, &worlds.DataLockAcquired{})
+	case worlds.EventTypeLockReleased:
+		return decidedData(d, &worlds.DataLockReleased{})
+	case worlds.EventTypeLockFailed:
+		return decidedData(d, &worlds.DataLockFailed{})
 	}
 	// run_started, a run_cancelled without a reason, and the backend's noop
 	// slot fillers carry no Data.
 	return nil, nil
+}
+
+// decidedTimeKeys are the times of rate limit and lock event data, which
+// the backend may send as dates, ISO text or epoch milliseconds.
+var decidedTimeKeys = map[string]bool{"expiresAt": true, "acquireAt": true, "retryAt": true, "heldAt": true, "leaseExpiresAt": true}
+
+// decidedData returns the Data of a rate limit or lock event, whose eventData
+// the backend returns under the names of the World's event data: the fields
+// of data, a pointer to the event type's Data, read from d and written as
+// JSON. Fields data does not have, consumedThrough among them, are dropped.
+func decidedData(d map[string]any, data any) ([]byte, error) {
+	if d == nil {
+		return nil, nil
+	}
+	fields := make(map[string]any, len(d))
+	for key, value := range d {
+		if decidedTimeKeys[key] {
+			if at, ok := asTime(value); ok {
+				value = at
+			}
+		}
+		fields[key] = value
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(encoded, data); err != nil {
+		return nil, err
+	}
+	return json.Marshal(data)
 }
 
 // asFloat reads a decoded CBOR or JSON number as a float.

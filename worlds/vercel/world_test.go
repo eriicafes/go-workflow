@@ -530,3 +530,14 @@ func TestNewRejectsARouteWithoutATopic(t *testing.T) {
 		t.Fatalf("New = %v, want an error for the queue without a topic", err)
 	}
 }
+
+func TestCapabilitiesMintTheSpecVersionSent(t *testing.T) {
+	all, _, _ := newWorlds(t, 1)
+	capabilities := all[0].Capabilities()
+	if got := worlds.MintedSpecVersion(capabilities); got != specVersion {
+		t.Fatalf("capabilities mint spec version %d, the World sends %d", got, specVersion)
+	}
+	if !capabilities.ConsumedThrough || !capabilities.BatchOutcomeBarrier || !capabilities.RateLimits || !capabilities.RateEventsInBatch || !capabilities.Locks || !capabilities.LockTicks {
+		t.Fatalf("capabilities = %+v, want rate limits, locks, lock ticks, consumedThrough and the batch barrier", capabilities)
+	}
+}

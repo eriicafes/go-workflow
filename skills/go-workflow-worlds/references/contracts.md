@@ -153,8 +153,9 @@ admits them declares `Capabilities.RateLimits` and `Capabilities.Locks`, and
 then creates runs at `SpecVersionRateLimits` (10) or `SpecVersionLocks` (11)
 through `worlds.MintedSpecVersion`. `RateEventsInBatch` declares that rate
 events may come in an `EventsCreateBatch`, and `LockTicks` that the World
-implements `worlds.Locks`. testworld, local, postgres and aws implement both;
-read their `Capabilities()` and lock files as references.
+implements `worlds.Locks`. Every World in this module implements both (the
+remote World when the World it calls does); read their `Capabilities()` and
+lock files as references.
 
 The World decides each call and commits the decision in place of the
 request, atomically with the event write, in one transaction or under one

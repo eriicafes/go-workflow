@@ -2,8 +2,10 @@ package vercelworld
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -97,4 +99,110 @@ func TestRunCancelledCarriesItsReason(t *testing.T) {
 	if _, set := meta["cancelReason"]; set || stored != nil {
 		t.Fatalf("run_cancelled without a reason = %v, %s", meta, stored)
 	}
+}
+
+func TestRateAndLockEventsCarryTheirMeta(t *testing.T) {
+	burst := uint64(3)
+	slot := uint64(4)
+	expires := time.UnixMilli(1_700_000_000_000).UTC()
+	for _, test := range []struct {
+		event worlds.EventType
+		data  any
+		want  map[string]any
+		none  []string
+	}{
+		{worlds.EventTypeRateCreated, worlds.DataRateCreated{Key: "api", Limit: 2, PeriodMs: 1000, Burst: &burst, AllowReservedKey: true, ExpiresAt: expires, CreatorMessageID: "msg_1"},
+			map[string]any{"rateKey": "api", "rateLimit": uint64(2), "ratePeriodMs": uint64(1000), "rateBurst": uint64(3), "rateAllowReservedKey": true, "rateExpiresAt": expires, "creatorMessageId": "msg_1"}, nil},
+		{worlds.EventTypeRateCreated, worlds.DataRateCreated{Key: "api", Limit: 2, PeriodMs: 1000},
+			map[string]any{"rateKey": "api"}, []string{"rateBurst", "rateAllowReservedKey", "rateExpiresAt"}},
+		{worlds.EventTypeRateAcquired, worlds.DataRateAcquired{CreatedSlot: &slot},
+			map[string]any{"rateCreatedSlot": uint64(4)}, nil},
+		{worlds.EventTypeLockCreated, worlds.DataLockCreated{Key: "db", Concurrency: 1, LeaseTTLMs: 60_000, LockTicks: true, AllowReservedKey: true, CreatorMessageID: "msg_1"},
+			map[string]any{"lockKey": "db", "lockConcurrency": uint64(1), "lockLeaseTtlMs": uint64(60_000), "lockTicks": true, "lockAllowReservedKey": true, "creatorMessageId": "msg_1"}, nil},
+		{worlds.EventTypeLockAcquired, worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true},
+			map[string]any{"lockCreatedSlot": uint64(4), "lockTicks": true}, nil},
+		// A claim names no ticks without the call it claims for.
+		{worlds.EventTypeLockAcquired, worlds.DataLockAcquired{LockTicks: true},
+			map[string]any{}, []string{"lockCreatedSlot", "lockTicks"}},
+		{worlds.EventTypeLockReleased, worlds.DataLockReleased{FencingToken: 2, AcquiredSlot: &slot},
+			map[string]any{"lockFencingToken": uint64(2), "lockAcquiredSlot": uint64(4)}, nil},
+	} {
+		data, _ := json.Marshal(test.data)
+		meta, _, err := encodeEvent(worlds.EventsCreateEvent{EventType: test.event, CorrelationID: "call_1", Data: data})
+		if err != nil {
+			t.Fatalf("%s: %v", test.event, err)
+		}
+		for key, want := range test.want {
+			if got := meta[key]; !reflect.DeepEqual(normalizeMeta(got), normalizeMeta(want)) {
+				t.Errorf("%s %s = %#v, want %#v", test.event, key, got, want)
+			}
+		}
+		for _, key := range test.none {
+			if _, sent := meta[key]; sent {
+				t.Errorf("%s sends %s: %v", test.event, key, meta)
+			}
+		}
+	}
+}
+
+func TestDecidedRateAndLockEventsReadTheirTimes(t *testing.T) {
+	at := time.UnixMilli(1_700_000_000_123).UTC()
+	stored, err := eventData(wireEvent{EventType: string(worlds.EventTypeLockAcquired), Data: map[string]any{"key": "db", "concurrency": uint64(1), "leaseTtlMs": uint64(60_000), "fencingToken": uint64(2), "heldAt": at, "leaseExpiresAt": at.Format(time.RFC3339Nano)}})
+	var held worlds.DataLockAcquired
+	if err != nil || json.Unmarshal(stored, &held) != nil {
+		t.Fatalf("stored lock_acquired = %s, %v", stored, err)
+	}
+	if *held.Key != "db" || *held.FencingToken != 2 || !held.HeldAt.Equal(at) || !held.LeaseExpiresAt.Equal(at) {
+		t.Fatalf("lock_acquired = %+v", held)
+	}
+	stored, err = eventData(wireEvent{EventType: string(worlds.EventTypeRateCreated), Data: map[string]any{"key": "api", "limit": uint64(1), "periodMs": uint64(1000), "expiresAt": float64(at.UnixMilli()), "acquireAt": at}})
+	var waiting worlds.DataRateCreated
+	if err != nil || json.Unmarshal(stored, &waiting) != nil {
+		t.Fatalf("stored rate_created = %s, %v", stored, err)
+	}
+	if waiting.Key != "api" || !waiting.ExpiresAt.Equal(at) || waiting.AcquireAt == nil || !waiting.AcquireAt.Equal(at) {
+		t.Fatalf("rate_created = %+v", waiting)
+	}
+	// An event without data has none.
+	if stored, err := eventData(wireEvent{EventType: string(worlds.EventTypeLockFailed)}); err != nil || stored != nil {
+		t.Fatalf("lock_failed without data = %s, %v", stored, err)
+	}
+}
+
+func TestConsumedThroughIsSentAndRead(t *testing.T) {
+	through := uint64(7)
+	meta, _, err := encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled, ConsumedThrough: &through})
+	if err != nil || meta["consumedThrough"] != through {
+		t.Fatalf("meta = %v, %v, want consumedThrough 7", meta, err)
+	}
+	if meta, _, _ := encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled}); meta["consumedThrough"] != nil {
+		t.Fatalf("meta = %v, want no consumedThrough", meta)
+	}
+	for name, value := range map[string]map[string]any{
+		"at the top level":   {"consumedThrough": uint64(7)},
+		"in the event data":  {"eventData": map[string]any{"consumedThrough": uint64(7)}},
+		"top level and data": {"consumedThrough": uint64(7), "eventData": map[string]any{"consumedThrough": uint64(1)}},
+	} {
+		wire := wireEventFromMap(value)
+		if wire.ConsumedThrough == nil || *wire.ConsumedThrough != 7 {
+			t.Errorf("%s: consumedThrough = %v, want 7", name, wire.ConsumedThrough)
+		}
+	}
+	if wire := wireEventFromMap(map[string]any{"consumedThrough": int64(-1)}); wire.ConsumedThrough != nil {
+		t.Errorf("negative consumedThrough = %d, want none", *wire.ConsumedThrough)
+	}
+}
+
+// normalizeMeta returns a meta value with its integers as uint64, so meta
+// built from different integer types compares equal.
+func normalizeMeta(value any) any {
+	switch value := value.(type) {
+	case int:
+		return uint64(value)
+	case int64:
+		return uint64(value)
+	case time.Time:
+		return value.UTC()
+	}
+	return value
 }

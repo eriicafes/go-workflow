@@ -326,3 +326,79 @@ func latestDeployment(ctx context.Context, token, project, team string) (string,
 	}
 	return answer.Deployments[0].UID, nil
 }
+
+type lockedInput struct{ Hold time.Duration }
+
+type lockedOutput struct {
+	FencingToken uint64
+	Released     bool
+}
+
+func (lockedInput) Workflow(lockedOutput) {}
+
+// TestLocksAndRateLimitsRunEndToEnd runs two workflows that each take a slot
+// of one rate limit and then hold one lock for a while, so the second of
+// them waits for the rate limit's next slot and for the first to give the
+// lock back, which hands the slot on.
+func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
+	all, queue, backend := newWorlds(t, 1)
+	world := all[0]
+	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input lockedInput) (lockedOutput, error) {
+		limit := workflow.RateLimitOptions{Key: "api", Limit: 1, Period: 500 * time.Millisecond}
+		if _, err := workflow.CreateRateLimit(ctx, limit).Value(ctx); err != nil {
+			return lockedOutput{}, err
+		}
+		slot, err := workflow.CreateLock(ctx, "orders", workflow.LockOptions{Lease: time.Minute}).Value(ctx)
+		if err != nil {
+			return lockedOutput{}, err
+		}
+		if err := workflow.Sleep(ctx, input.Hold); err != nil {
+			return lockedOutput{}, err
+		}
+		release, err := slot.Release(ctx)
+		if err != nil {
+			return lockedOutput{}, err
+		}
+		return lockedOutput{FencingToken: slot.FencingToken, Released: release.Released}, nil
+	}))
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
+	defer cancel()
+	go deliverAll(ctx, t, queue, Queue(world, runners))
+
+	var runs []*workflow.Run[lockedOutput]
+	for range 2 {
+		run, err := workflow.Start(ctx, lockedInput{Hold: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs = append(runs, run)
+	}
+	tokens := map[uint64]bool{}
+	waited := false
+	for _, run := range runs {
+		output, err := run.Value(ctx)
+		events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+		if err != nil || !output.Released || output.FencingToken == 0 {
+			for _, event := range events.Data {
+				t.Logf("%s %s %s %s", event.EventID, event.EventType, event.CorrelationID, event.Data)
+			}
+			t.Fatalf("output = %+v err=%v, want a released slot", output, err)
+		}
+		tokens[output.FencingToken] = true
+		for _, event := range events.Data {
+			var created worlds.DataLockCreated
+			if event.EventType == worlds.EventTypeLockCreated && json.Unmarshal(event.Data, &created) == nil && created.RetryAt != nil {
+				waited = true
+			}
+		}
+	}
+	if len(tokens) != 2 {
+		t.Fatalf("fencing tokens = %v, want one per run", tokens)
+	}
+	if !waited {
+		t.Fatal("no run waited for the lock")
+	}
+	if backend.count("POST v5/runs/:id/events/lock_created") == 0 || backend.count("POST v5/runs/:id/events/rate_created") == 0 {
+		t.Fatal("no lock or rate limit call was written")
+	}
+}
