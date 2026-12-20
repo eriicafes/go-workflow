@@ -64,7 +64,7 @@ func (r *remote) Execute(ctx context.Context, runtime worlds.Runtime, input worl
 	if url == nil {
 		return errors.New("harness: the app's flow route is not known yet")
 	}
-	err := worlds.RemoteExecutor{URL: *url, Token: r.token}.Execute(ctx, runtime, input)
+	err := worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(*url), Token: r.token}.Execute(ctx, runtime, input)
 	if os.Getenv("HARNESS_DEBUG") != "" {
 		step := ""
 		if input.StepID != nil {

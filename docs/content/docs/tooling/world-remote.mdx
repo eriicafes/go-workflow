@@ -72,8 +72,9 @@ handler is unreachable. The World has `analytics` only when the Go World has
 analytics, and `getManifest` only when the handler was given one with
 `worlds.WithManifest`. A run's usage is read with
 `world.analytics.usage.getRun`, or `world.experimental_usage.getRun` without
-analytics. `world.getDeploymentId()` asks the Go World for its deployment on
-every call, so it stays correct across redeploys.
+analytics. `world.getDeploymentId()` returns the `deploymentId` option, or
+`WORKFLOW_REMOTE_DEPLOYMENT_ID`, and without either asks the Go World for its
+deployment on every call, so it stays correct across redeploys.
 
 If you [protect the client endpoints](/docs/worlds#protecting-the-client-endpoints) with
 `worlds.WithClientToken`, set `WORKFLOW_REMOTE_TOKEN` or pass the token:
@@ -107,8 +108,8 @@ serve it with the same token the app's World sends:
 
 ```go
 world, err := localworld.Open(localworld.Config{Dir: ".workflow-data"}, worlds.RemoteExecutor{
-	URL:   "https://app.example.com/.well-known/workflow/v1/flow",
-	Token: token,
+	FlowURL: worlds.FlowURLString("https://app.example.com/.well-known/workflow/v1/flow"),
+	Token:   token,
 })
 if err != nil {
 	log.Fatal(err)
@@ -136,15 +137,43 @@ that needs headers of its own:
 
 ```go
 worlds.RemoteExecutor{
-	URL:    "https://app.example.com/.well-known/workflow/v1/flow",
-	Token:  token,
-	Header: http.Header{"X-Proxy-Key": {proxyKey}},
+	FlowURL: worlds.FlowURLString("https://app.example.com/.well-known/workflow/v1/flow"),
+	Token:   token,
+	Header:  http.Header{"X-Proxy-Key": {proxyKey}},
 }
 ```
 
 An app deployed on Vercel cannot be backed this way: its Vercel build gives the
 flow route a queue trigger, and Vercel does not expose queue-triggered
 functions publicly.
+
+### Deployments
+
+Each run records the deployment that started it, which world-remote takes from
+its `deploymentId` option or `WORKFLOW_REMOTE_DEPLOYMENT_ID`, such as the app's
+image tag or commit. To keep a run on the code that started it while newer
+versions of the app are deployed, give the executor a `FlowURLFunc` that
+returns each deployment's flow route, and set `DeploymentAffinity` on the
+World:
+
+```go
+flowURL := worlds.FlowURLFunc(func(ctx context.Context, deploymentID string) (string, error) {
+	if deploymentID == "" {
+		return "https://app.example.com/.well-known/workflow/v1/flow", nil
+	}
+	return "https://" + deploymentID + ".app.example.com/.well-known/workflow/v1/flow", nil
+})
+world, err := localworld.Open(localworld.Config{Dir: ".workflow-data", DeploymentAffinity: true}, worlds.RemoteExecutor{
+	FlowURL: flowURL,
+	Token:   token,
+})
+```
+
+The World then declares `deploymentAffinity` to the app, which replays a run
+only on its own deployment and sends hook resumes and wakes there. A delivery
+with no deployment, such as one for a run started by a Go client of the World,
+asks `FlowURL` for `""`, which should be the latest deployment. Keep each
+deployment's app running until its runs have finished.
 
 ## Limits
 

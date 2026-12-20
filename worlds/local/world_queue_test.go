@@ -402,7 +402,7 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 
 func TestCapabilitiesReportTheQueueContract(t *testing.T) {
 	t.Parallel()
-	capabilities := (*World)(nil).Capabilities()
+	capabilities := (&World{}).Capabilities()
 	if capabilities.MaxQueueDelay != 0 {
 		t.Fatalf("capabilities = %+v", capabilities)
 	}

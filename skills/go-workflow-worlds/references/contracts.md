@@ -117,7 +117,7 @@ whose delivery passes `core.MaxDeliveries` attempts. A `*worlds.Redelivery`
 from the World's `worlds.Executor` asks for the same message again after
 `After`, a handoff when zero. Store `QueueInput.SDKMessage` with the delivery
 and hand it back unchanged: a `worlds.RemoteExecutor` sends it to the Workflow
-SDK app. Deliver one serialized flow of a run at a time
+SDK app at the flow route of its DeploymentID. Deliver one serialized flow of a run at a time
 (`QueueInput.SerializedFlow`); report the furthest NotBefore the queue accepts as
 `MaxQueueDelay`, and the runtime reaches later timers in hops.
 
