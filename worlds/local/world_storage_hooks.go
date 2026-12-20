@@ -215,7 +215,7 @@ func claimHook(s *store, input worlds.EventsCreateInput, created worlds.DataHook
 	if input.Event.Data, err = json.Marshal(created); err != nil {
 		return worlds.EventResult{}, err
 	}
-	event, err := claimant.append(input.Event, eventTime(input.Event, input.Options.InBandCount, now))
+	event, err := claimant.append(input.Event, input.Options.InBandCount, eventTime(input.Event, input.Options.InBandCount, now))
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -246,7 +246,7 @@ func forceRelease(claimant *txn, hook *hookRecord, token string, claimantHook wo
 	event := worlds.EventsCreateEvent{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(hook.HookID), Data: data}
 	if hook.RunID == claimant.run.RunID {
 		from.WorkflowName, from.DeploymentID, from.RunSpecVersion = claimant.run.WorkflowName, claimant.run.DeploymentID, claimant.run.SpecVersion
-		_, err := claimant.append(event, now)
+		_, err := claimant.append(event, nil, now)
 		return from, err
 	}
 	run, err := claimant.s.getRunAnyTag(hook.RunID)
@@ -261,7 +261,7 @@ func forceRelease(claimant *txn, hook *hookRecord, token string, claimantHook wo
 	}
 	from.WorkflowName, from.DeploymentID, from.RunSpecVersion = run.WorkflowName, run.DeploymentID, run.SpecVersion
 	owner := newTxn(claimant.s, run)
-	if _, err := owner.append(event, now); err != nil {
+	if _, err := owner.append(event, nil, now); err != nil {
 		return nil, err
 	}
 	if err := owner.commit(); err != nil {

@@ -33,6 +33,11 @@ type txn struct {
 	dirty     map[any]bool
 	// purged reports that the commit deleted the run's data.
 	purged bool
+	// handoffs are the slots the lock decisions of the write handed to
+	// waiting calls, and tick the lock tick it names, which its answer
+	// returns.
+	handoffs []worlds.LockHandoff
+	tick     *worlds.LockTickRef
 }
 
 type (
@@ -144,7 +149,7 @@ func (t *txn) admit(event worlds.EventsCreateEvent, now time.Time) (worlds.Event
 		return "", err
 	}
 	if t.run.Status.Terminal() {
-		if err := worlds.FinishedRunRefusal(t.run.Status, event); err != nil {
+		if err := finishedRunRefusal(t.run.Status, event); err != nil {
 			return "", err
 		}
 	}
@@ -258,6 +263,104 @@ func (t *txn) admit(event worlds.EventsCreateEvent, now time.Time) (worlds.Event
 	return "", nil
 }
 
+// finishedRunRefusal returns the refusal of event on a run in status that
+// has finished, as worlds.FinishedRunRefusal says, or nil. A rate limit or
+// lock call is not made on a finished run, nor a waiting call acquired: its
+// calls were reclaimed when it ended. A release and the events only the
+// World writes are left to the call's own rules.
+func finishedRunRefusal(status worlds.Status, event worlds.EventsCreateEvent) error {
+	switch event.EventType {
+	case worlds.EventTypeRateCreated, worlds.EventTypeLockCreated:
+		return fmt.Errorf("%w: cannot record %s: %w", worlds.ErrEntityConflict, event.EventType, &worlds.RunExpiredError{RunStatus: status})
+	case worlds.EventTypeRateAcquired, worlds.EventTypeLockAcquired:
+		return fmt.Errorf("%w: cannot acquire %s: %w", worlds.ErrEntityConflict, event.CorrelationID, &worlds.RunExpiredError{RunStatus: status})
+	case worlds.EventTypeLockReleased, worlds.EventTypeRateFailed, worlds.EventTypeLockFailed:
+		return nil
+	}
+	return worlds.FinishedRunRefusal(status, event)
+}
+
+// decide decides a rate limit or lock call once the write was admitted, and
+// returns the event to commit in its place. Any other event is returned as
+// it is. A call is made only in band, on a run whose spec version has it.
+// createdAt is the time the committed event records, and now the World's
+// clock, which decides the call.
+func (t *txn) decide(event worlds.EventsCreateEvent, inBand bool, createdAt, now time.Time) (worlds.EventsCreateEvent, error) {
+	var since int
+	switch event.EventType {
+	case worlds.EventTypeRateCreated, worlds.EventTypeRateAcquired, worlds.EventTypeRateFailed:
+		since = worlds.SpecVersionRateLimits
+	case worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased, worlds.EventTypeLockFailed:
+		since = worlds.SpecVersionLocks
+	default:
+		return event, nil
+	}
+	switch {
+	case event.EventType == worlds.EventTypeRateFailed || event.EventType == worlds.EventTypeLockFailed:
+		return worlds.EventsCreateEvent{}, fmt.Errorf("%w: %s is written only by the World", worlds.ErrEventInvalid, event.EventType)
+	case t.run.SpecVersion < since:
+		return worlds.EventsCreateEvent{}, fmt.Errorf("%w: %s can only be written to a run of spec version %d or later", worlds.ErrEventInvalid, event.EventType, since)
+	case !inBand:
+		return worlds.EventsCreateEvent{}, fmt.Errorf("%w: %s is written only by the run's orchestrator, in band", worlds.ErrEventInvalid, event.EventType)
+	}
+	switch event.EventType {
+	case worlds.EventTypeRateCreated, worlds.EventTypeLockCreated:
+		// One call is one request: a second for the same correlation ID
+		// would ask again for a call already decided.
+		events, err := t.correlated(event.CorrelationID)
+		if err != nil {
+			return worlds.EventsCreateEvent{}, err
+		}
+		if len(events) > 0 {
+			return worlds.EventsCreateEvent{}, fmt.Errorf("%w: call %s already exists", worlds.ErrEntityConflict, event.CorrelationID)
+		}
+	}
+	switch event.EventType {
+	case worlds.EventTypeRateCreated:
+		var data worlds.DataRateCreated
+		if err := decodeCall(event, &data); err != nil {
+			return worlds.EventsCreateEvent{}, err
+		}
+		// The reserved namespace is checked on the request only: a call
+		// reserved again was checked when it was made.
+		if err := worlds.CheckRateLimitKeyAllowed(data.Key, data.AllowReservedKey); err != nil {
+			return worlds.EventsCreateEvent{}, invalidCall{err}
+		}
+		return t.decideRateCreated(event, data, 0, createdAt, now)
+	case worlds.EventTypeRateAcquired:
+		var data worlds.DataRateAcquired
+		if err := decodeCall(event, &data); err != nil {
+			return worlds.EventsCreateEvent{}, err
+		}
+		return t.acquireRate(event, data, createdAt, now)
+	case worlds.EventTypeLockCreated:
+		var data worlds.DataLockCreated
+		if err := decodeCall(event, &data); err != nil {
+			return worlds.EventsCreateEvent{}, err
+		}
+		return t.decideLockCreated(event, data, now)
+	case worlds.EventTypeLockAcquired:
+		var data worlds.DataLockAcquired
+		if err := decodeCall(event, &data); err != nil {
+			return worlds.EventsCreateEvent{}, err
+		}
+		return t.acquireLock(event, data, now)
+	}
+	var data worlds.DataLockReleased
+	if err := decodeCall(event, &data); err != nil {
+		return worlds.EventsCreateEvent{}, err
+	}
+	return t.releaseLock(event, data, now)
+}
+
+// decodeCall decodes a rate limit or lock event's Data into value.
+func decodeCall(event worlds.EventsCreateEvent, value any) error {
+	if err := json.Unmarshal(event.Data, value); err != nil {
+		return fmt.Errorf("%w: malformed %s data: %w", worlds.ErrEventInvalid, event.EventType, err)
+	}
+	return nil
+}
+
 // forceClaimed returns the redirect a delivery to the run's force-claimed
 // hook id is refused with. It names the token and the hook that holds it
 // now, which is not the claimant once the token was taken again, and the
@@ -320,6 +423,21 @@ func (t *txn) correlated(correlationID string) ([]worlds.Event, error) {
 	return committed, nil
 }
 
+// hasEventAfter reports whether the run has an event of correlationID,
+// committed or staged, after slot.
+func (t *txn) hasEventAfter(correlationID string, slot int) (bool, error) {
+	events, err := t.correlated(correlationID)
+	if err != nil {
+		return false, err
+	}
+	for _, event := range events {
+		if eventSlot(event) > slot {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // findEvent returns the ID of the run's first eventType event for
 // correlationID, committed or staged, or "" when it has none.
 func (t *txn) findEvent(eventType worlds.EventType, correlationID string) (worlds.EventID, error) {
@@ -344,8 +462,9 @@ func eventTime(event worlds.EventsCreateEvent, inBand *int, now time.Time) time.
 	return now
 }
 
-// append stages the next slot and materializes it.
-func (t *txn) append(value worlds.EventsCreateEvent, now time.Time) (worlds.Event, error) {
+// append stages the next slot and materializes it. An in-band write keeps
+// its ConsumedThrough.
+func (t *txn) append(value worlds.EventsCreateEvent, inBand *int, now time.Time) (worlds.Event, error) {
 	event := worlds.Event{
 		RunID:         t.run.RunID,
 		EventID:       worlds.EventIDForSlot(uint64(t.run.EventCount + len(t.appended) + 1)),
@@ -355,13 +474,25 @@ func (t *txn) append(value worlds.EventsCreateEvent, now time.Time) (worlds.Even
 		CreatedAt:     now,
 		SpecVersion:   worlds.EventSpecVersion(value.SpecVersion),
 	}
+	if inBand != nil && value.ConsumedThrough != nil {
+		through := *value.ConsumedThrough
+		event.ConsumedThrough = &through
+	}
 	t.appended = append(t.appended, event)
 	return event, t.materialize(event)
 }
 
-func (t *txn) materialize(event worlds.Event) error {
+func (t *txn) materialize(event worlds.Event) (err error) {
 	run := &t.run
 	now := event.CreatedAt
+	if !run.Status.Terminal() {
+		// A run that ends reclaims its lock calls.
+		defer func() {
+			if err == nil && run.Status.Terminal() {
+				err = t.reclaimLocks(clock())
+			}
+		}()
+	}
 	// The run itself changes, and is updated, only on its own events.
 	switch event.EventType {
 	case worlds.EventTypeRunStarted:
@@ -651,6 +782,7 @@ func (t *txn) load(slot int) (worlds.Event, bool, error) {
 // already in hand.
 func (t *txn) result(event worlds.Event, delta []worlds.Event) (worlds.EventResult, error) {
 	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: bytes.Clone(event.Data), Events: delta, AllocatedEventCount: 1, InBandCount: t.run.InBandCount}
+	result.LockHandoffs, result.LockTick = t.takeLockAnswer()
 	if event.EventType == worlds.EventTypeHookCreated {
 		if hook := t.hooks[worlds.HookID(event.CorrelationID)]; hook != nil {
 			value := hook.Hook
@@ -768,8 +900,11 @@ func (w *World) createRun(s *store, input worlds.EventsCreateRunInput, now time.
 	if attributes == nil {
 		attributes = map[string]string{}
 	}
-	run := runRecord{Run: worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: attributes, DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, InBandCount: 1, SpecVersion: worlds.SpecVersion, CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(payload)}, EventCount: 1}
-	event := worlds.Event{RunID: input.RunID, EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: payload, CreatedAt: now, SpecVersion: worlds.SpecVersion}
+	// A run is created at the newest spec version the World's capabilities
+	// allow, so its calls can use them.
+	specVersion := worlds.MintedSpecVersion(w.Capabilities())
+	run := runRecord{Run: worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: attributes, DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, InBandCount: 1, SpecVersion: specVersion, CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(payload)}, EventCount: 1}
+	event := worlds.Event{RunID: input.RunID, EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: payload, CreatedAt: now, SpecVersion: specVersion}
 	if start := input.StartHook; start != nil {
 		if start.Token == "" {
 			return worlds.EventResult{}, worlds.ErrEventInvalid
@@ -795,7 +930,7 @@ func (w *World) createRun(s *store, input worlds.EventsCreateRunInput, now time.
 			}
 			return worlds.EventResult{}, &refused{decision.Err()}
 		}
-		hook := &hookRecord{Hook: worlds.Hook{RunID: input.RunID, HookID: worlds.StartHookID(input.RunID), Token: start.Token, TokenRetentionUntil: start.TokenRetentionUntil, ResumeContext: input.HookResumeContext(), SpecVersion: worlds.SpecVersion, CreatedAt: now}}
+		hook := &hookRecord{Hook: worlds.Hook{RunID: input.RunID, HookID: worlds.StartHookID(input.RunID), Token: start.Token, TokenRetentionUntil: start.TokenRetentionUntil, ResumeContext: input.HookResumeContext(), SpecVersion: specVersion, CreatedAt: now}}
 		if owner != nil {
 			// The previous owner's claim lapsed: it goes with its token.
 			if err := s.deleteHook(owner.HookID); err != nil {
@@ -889,6 +1024,12 @@ func (w *World) appendEvent(s *store, input worlds.EventsCreateInput) (worlds.Ev
 	} else if replay, err = t.admit(input.Event, now); err != nil {
 		return worlds.EventResult{}, false, err
 	}
+	createdAt := eventTime(input.Event, input.Options.InBandCount, now)
+	if replay == "" {
+		if input.Event, err = t.decide(input.Event, input.Options.InBandCount != nil, createdAt, now); err != nil {
+			return worlds.EventResult{}, false, err
+		}
+	}
 	delta, err := s.delta(t.run, input.Options)
 	if err != nil {
 		return worlds.EventResult{}, false, err
@@ -906,7 +1047,7 @@ func (w *World) appendEvent(s *store, input worlds.EventsCreateInput) (worlds.Ev
 		}
 		return result, false, nil
 	}
-	event, err := t.append(input.Event, eventTime(input.Event, input.Options.InBandCount, now))
+	event, err := t.append(input.Event, input.Options.InBandCount, createdAt)
 	if err != nil {
 		return worlds.EventResult{}, false, err
 	}
@@ -929,6 +1070,11 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	for _, value := range input.Events {
 		if !validAppend(value.EventType) || value.EventType == worlds.EventTypeHookCreated {
 			return worlds.EventBatchResult{}, worlds.ErrEventInvalid
+		}
+		if lockEvent(value.EventType) {
+			// A lock write answers with its handoffs and tick, or is refused
+			// while it waits keeping what it decided: it goes alone.
+			return worlds.EventBatchResult{}, fmt.Errorf("%w: %s cannot be written in a batch", worlds.ErrEventInvalid, value.EventType)
 		}
 		if err := checkAppendIDs(input.RunID, value); err != nil {
 			return worlds.EventBatchResult{}, err
@@ -961,17 +1107,29 @@ func appendBatch(s *store, input worlds.EventsCreateBatchInput) (worlds.EventBat
 			return worlds.EventBatchResult{}, false, err
 		}
 	}
-	// A refused event refuses the later events of its correlation ID.
+	// A refused event refuses the later events of its correlation ID, and
+	// in band a refused outcome refuses every later event.
 	refusedIDs := map[string]bool{}
+	barrier := false
 	for index, value := range input.Events {
+		if barrier {
+			result.Results[index].Err = fmt.Errorf("%w: an earlier outcome of the batch was refused", worlds.ErrStepNotStartable)
+			continue
+		}
 		if value.CorrelationID != "" && refusedIDs[value.CorrelationID] {
 			result.Results[index].Err = fmt.Errorf("%w: an earlier event of %s was refused", worlds.ErrStepNotStartable, value.CorrelationID)
+			barrier = input.InBandCount != nil && batchOutcome(value.EventType)
 			continue
 		}
 		now := clock()
+		createdAt := eventTime(value, input.InBandCount, now)
 		replay, err := t.admit(value, now)
 		if err == nil && replay != "" {
 			err = fmt.Errorf("%w: batch repeats %s %s", worlds.ErrEntityConflict, value.EventType, value.CorrelationID)
+		}
+		decided := value
+		if err == nil {
+			decided, err = t.decide(value, input.InBandCount != nil, createdAt, now)
 		}
 		if err != nil && !worlds.IsEventRefusal(err) {
 			return worlds.EventBatchResult{}, false, err
@@ -979,9 +1137,10 @@ func appendBatch(s *store, input worlds.EventsCreateBatchInput) (worlds.EventBat
 		if err != nil {
 			result.Results[index].Err = err
 			refusedIDs[value.CorrelationID] = value.CorrelationID != ""
+			barrier = input.InBandCount != nil && batchOutcome(value.EventType)
 			continue
 		}
-		event, err := t.append(value, eventTime(value, input.InBandCount, now))
+		event, err := t.append(decided, input.InBandCount, createdAt)
 		if err != nil {
 			return worlds.EventBatchResult{}, false, err
 		}
@@ -1094,12 +1253,34 @@ func checkAppendIDs(runID worlds.RunID, event worlds.EventsCreateEvent) error {
 }
 
 // correlated reports whether an event of eventType belongs to the step,
-// hook, or wait its correlation ID names.
+// hook, wait, or rate limit or lock call its correlation ID names.
 func correlated(eventType worlds.EventType) bool {
 	switch eventType {
 	case worlds.EventTypeStepCreated, worlds.EventTypeStepStarted, worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying,
 		worlds.EventTypeHookCreated, worlds.EventTypeHookReceived, worlds.EventTypeHookDisposed,
-		worlds.EventTypeWaitCreated, worlds.EventTypeWaitCompleted:
+		worlds.EventTypeWaitCreated, worlds.EventTypeWaitCompleted,
+		worlds.EventTypeRateCreated, worlds.EventTypeRateAcquired, worlds.EventTypeRateFailed,
+		worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased, worlds.EventTypeLockFailed:
+		return true
+	}
+	return false
+}
+
+// lockEvent reports whether eventType is a lock call's.
+func lockEvent(eventType worlds.EventType) bool {
+	switch eventType {
+	case worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased, worlds.EventTypeLockFailed:
+		return true
+	}
+	return false
+}
+
+// batchOutcome reports whether an in-band batch's event of eventType is an
+// outcome, whose refusal refuses every later event of the batch: what a
+// later step may have been decided from.
+func batchOutcome(eventType worlds.EventType) bool {
+	switch eventType {
+	case worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying, worlds.EventTypeWaitCompleted, worlds.EventTypeRateAcquired:
 		return true
 	}
 	return false

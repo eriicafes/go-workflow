@@ -172,6 +172,9 @@ type eventDoc struct {
 	CreatedAt   time.Time       `cbor:"createdAt"`
 	SpecVersion int             `cbor:"specVersion,omitempty"`
 	ResumeID    string          `cbor:"resumeId,omitempty"`
+	// ConsumedThrough is an in-band write's, see
+	// worlds.EventsCreateEvent.ConsumedThrough.
+	ConsumedThrough *uint64 `cbor:"consumedThrough,omitempty"`
 }
 
 var docEncoding = func() cbor.EncMode {
@@ -187,7 +190,7 @@ func encodeEvent(event worlds.Event) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return docEncoding.Marshal(eventDoc{Data: data, CreatedAt: event.CreatedAt, SpecVersion: event.SpecVersion, ResumeID: event.ResumeID})
+	return docEncoding.Marshal(eventDoc{Data: data, CreatedAt: event.CreatedAt, SpecVersion: event.SpecVersion, ResumeID: event.ResumeID, ConsumedThrough: event.ConsumedThrough})
 }
 
 func decodeEvent(runID worlds.RunID, slot int, eventType, correlationID string, raw []byte) (worlds.Event, error) {
@@ -199,7 +202,7 @@ func decodeEvent(runID worlds.RunID, slot int, eventType, correlationID string, 
 	if err != nil {
 		return worlds.Event{}, fmt.Errorf("workflow/local: decode event %d of run %s: %w", slot, runID, err)
 	}
-	return worlds.Event{RunID: runID, EventID: worlds.EventIDForSlot(uint64(slot)), EventType: worlds.EventType(eventType), CorrelationID: correlationID, Data: data, CreatedAt: doc.CreatedAt.UTC(), SpecVersion: doc.SpecVersion, ResumeID: doc.ResumeID}, nil
+	return worlds.Event{RunID: runID, EventID: worlds.EventIDForSlot(uint64(slot)), EventType: worlds.EventType(eventType), CorrelationID: correlationID, Data: data, CreatedAt: doc.CreatedAt.UTC(), SpecVersion: doc.SpecVersion, ResumeID: doc.ResumeID, ConsumedThrough: doc.ConsumedThrough}, nil
 }
 
 func (s *store) insertEvent(event worlds.Event) error {

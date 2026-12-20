@@ -89,6 +89,7 @@ var rpcErrors = []rpcErrorKind{
 	rpcSentinel("step_not_found", "not_found", ErrStepNotFound),
 	rpcSentinel("event_not_found", "not_found", ErrEventNotFound),
 	rpcType[*HookNotFoundError]("hook_not_found", "not_found"),
+	rpcType[*LockRefusedError]("lock_refused", "invalid_argument"),
 	rpcSentinel("event_invalid", "invalid_argument", ErrEventInvalid),
 	rpcSentinel("entity_conflict", "conflict", ErrEntityConflict),
 	rpcType[*RunNotSupportedError]("run_not_supported", "invalid_argument"),

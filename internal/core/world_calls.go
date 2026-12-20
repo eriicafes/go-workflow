@@ -302,6 +302,7 @@ func worldError(err error) *protocol.WorldError {
 	var expired *worlds.RunExpiredError
 	var superseded *worlds.InBandSupersededError
 	var hookConflict *worlds.HookConflictError
+	var lockRefused *worlds.LockRefusedError
 	switch {
 	case errors.As(err, &throttle):
 		failure.Code, failure.Sentinel, failure.RetryAfter = "resource_exhausted", "throttled", millis(throttle.After)
@@ -325,6 +326,9 @@ func worldError(err error) *protocol.WorldError {
 		failure.Code, failure.Sentinel = "not_found", "run_not_found"
 	case errors.Is(err, worlds.ErrStepNotFound):
 		failure.Code, failure.Sentinel = "not_found", "step_not_found"
+	case errors.As(err, &lockRefused):
+		// The SDK's refusal code is the sentinel the core branches on.
+		failure.Code, failure.Sentinel = "invalid_argument", lockRefused.Code
 	case errors.Is(err, worlds.ErrEventInvalid):
 		failure.Code, failure.Sentinel = "invalid_argument", "event_invalid"
 	case errors.Is(err, worlds.ErrAttributeInvalid):

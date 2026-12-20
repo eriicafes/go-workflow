@@ -23,10 +23,14 @@ const databaseFile = "world.db"
 // process or another, to release the database.
 const busyTimeout = 30 * time.Second
 
-// schemaVersion is PRAGMA user_version once the schema is created. A
+// schemaVersion is PRAGMA user_version once every migration ran. A
 // database with a higher version was written by a newer release and is
 // refused.
-const schemaVersion = 1
+var schemaVersion = len(migrations)
+
+// migrations are the schema's versions in order: a database at version n
+// has run the first n.
+var migrations = []string{schema, callsSchema}
 
 // schema is the Workflow SDK's local World schema, without its snapshots
 // table, which holds QuickJS virtual machine images that Go has no use for.
@@ -124,6 +128,50 @@ CREATE TABLE stream_chunks (
 CREATE INDEX stream_chunks_by_run ON stream_chunks (run_id);
 `
 
+// callsSchema adds rate limits and locks. Their keys are scoped to the tag of
+// the World that made the call, the empty tag when untagged.
+//
+// A rate limit key's row holds its next free slot, in microseconds since the
+// Unix epoch. A lock key's row holds its worlds.LockKeyState as JSON, and is
+// never deleted: its lastToken keeps the key's fencing tokens increasing.
+// lock_calls holds every lock call a run made: the key it is on, so the
+// run's end finds the calls to reclaim, what it asked for, and how it ended
+// once it did, as a worlds.LockClosedCall in JSON. lock_ticks names the key
+// and deployment of each lock tick the World named.
+const callsSchema = `
+CREATE TABLE rate_limits (
+  tag TEXT NOT NULL,
+  key TEXT NOT NULL,
+  tat_us INTEGER NOT NULL,
+  PRIMARY KEY (tag, key)
+) WITHOUT ROWID;
+
+CREATE TABLE locks (
+  tag TEXT NOT NULL,
+  key TEXT NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (tag, key)
+) WITHOUT ROWID;
+
+CREATE TABLE lock_calls (
+  run_id TEXT NOT NULL,
+  correlation_id TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  key TEXT NOT NULL,
+  concurrency INTEGER NOT NULL,
+  lease_ttl_ms INTEGER NOT NULL,
+  closed TEXT,
+  PRIMARY KEY (run_id, correlation_id)
+) WITHOUT ROWID;
+
+CREATE TABLE lock_ticks (
+  tick_id TEXT PRIMARY KEY,
+  tag TEXT NOT NULL,
+  key TEXT NOT NULL,
+  deployment_id TEXT NOT NULL
+) WITHOUT ROWID;
+`
+
 // database is the World's SQLite database: one connection for writes, which
 // serializes this process's writers and holds BEGIN IMMEDIATE transactions,
 // and a pool for reads, each a snapshot of the WAL.
@@ -207,8 +255,8 @@ func (db *database) configure(ctx context.Context) error {
 	return migrate(ctx, conn)
 }
 
-// migrate creates the schema of an empty database under the write lock,
-// re-reading the version there: another process may have created it.
+// migrate runs the migrations a database has not run under the write lock,
+// re-reading the version there: another process may have run them.
 func migrate(ctx context.Context, conn *sql.Conn) error {
 	version := func() (int, error) {
 		var value int
@@ -225,10 +273,11 @@ func migrate(ctx context.Context, conn *sql.Conn) error {
 		return err
 	}
 	current, err := version()
+	for index := current; err == nil && index < schemaVersion; index++ {
+		_, err = conn.ExecContext(ctx, migrations[index])
+	}
 	if err == nil && current < schemaVersion {
-		if _, err = conn.ExecContext(ctx, schema); err == nil {
-			_, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
-		}
+		_, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
 	}
 	if err != nil {
 		_, _ = conn.ExecContext(ctx, "ROLLBACK")
@@ -316,7 +365,7 @@ func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
 		return err
 	}
 	if tag == "" {
-		for _, table := range []string{"events", "steps", "waits", "hooks", "hook_disposals", "hook_tokens", "hook_resumes", "start_hook_rejections", "stream_chunks", "runs"} {
+		for _, table := range []string{"events", "steps", "waits", "hooks", "hook_disposals", "hook_tokens", "hook_resumes", "start_hook_rejections", "stream_chunks", "lock_calls", "rate_limits", "locks", "lock_ticks", "runs"} {
 			if err := exec("DELETE FROM " + table); err != nil {
 				return err
 			}
@@ -324,7 +373,7 @@ func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
 		return nil
 	}
 	const runs = "SELECT run_id FROM runs WHERE tag = ?"
-	for _, table := range []string{"events", "steps", "waits", "hook_disposals", "hook_resumes"} {
+	for _, table := range []string{"events", "steps", "waits", "hook_disposals", "hook_resumes", "lock_calls"} {
 		if err := exec("DELETE FROM "+table+" WHERE run_id IN ("+runs+")", tag); err != nil {
 			return err
 		}
@@ -334,6 +383,9 @@ func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
 		"DELETE FROM hooks WHERE tag = ?",
 		"DELETE FROM start_hook_rejections WHERE tag = ?",
 		"DELETE FROM stream_chunks WHERE tag = ?",
+		"DELETE FROM rate_limits WHERE tag = ?",
+		"DELETE FROM locks WHERE tag = ?",
+		"DELETE FROM lock_ticks WHERE tag = ?",
 		"DELETE FROM runs WHERE tag = ?",
 	} {
 		args := []any{tag}

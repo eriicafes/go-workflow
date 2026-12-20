@@ -189,6 +189,17 @@ func coalescible(message worlds.QueuePayload) bool {
 	return invoke != nil && invoke.RunInput == nil && invoke.HookInput == nil && len(invoke.CompleteWaits) == 0 && !invoke.Recovery
 }
 
+// gateKey returns the key of the gate a message takes, and false for one
+// that takes none: a serialized flow takes its run's, and a lock tick its
+// tick's, so one delivery of each tick runs at a time, as a queue with
+// concurrency keys runs them under worlds.LockTickConcurrencyKey.
+func gateKey(message worlds.QueuePayload) (worlds.RunID, bool) {
+	if tick := message.LockTick; tick != nil {
+		return worlds.RunID(worlds.LockTickConcurrencyKey(tick.ID)), true
+	}
+	return message.RunID(), message.SerializedFlow()
+}
+
 // run delivers a message until a delivery succeeds, it is coalesced into
 // another, or the World closes.
 func (q *queue) run(ctx context.Context, m *message) {
@@ -198,7 +209,7 @@ func (q *queue) run(ctx context.Context, m *message) {
 	if !sleep(ctx, time.Until(m.notBefore)) {
 		return
 	}
-	serialized := m.input.Message.SerializedFlow()
+	gate, serialized := gateKey(m.input.Message)
 	var lease *lease
 	held := false
 	release := func() {
@@ -219,7 +230,7 @@ func (q *queue) run(ctx context.Context, m *message) {
 		if serialized {
 			var coalesced bool
 			var err error
-			lease, coalesced, err = q.gate.acquire(ctx, m.input.Message.RunID(), coalescible(m.input.Message))
+			lease, coalesced, err = q.gate.acquire(ctx, gate, coalescible(m.input.Message))
 			if err != nil || coalesced {
 				return false
 			}

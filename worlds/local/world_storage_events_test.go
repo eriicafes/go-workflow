@@ -2,6 +2,7 @@ package localworld
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -237,4 +238,129 @@ func TestTokenKeepsItsRetentionFromTheClaim(t *testing.T) {
 	if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "retained-token"}); err != nil || hook.HookID != "hook_retained" {
 		t.Fatalf("retained hook by token = %#v err=%v", hook, err)
 	}
+}
+
+// TestNewRunsAreMintedAtTheirCapabilities checks a new run, created or
+// started without its run_created, records the spec version the World's
+// capabilities mint: locks.
+func TestNewRunsAreMintedAtTheirCapabilities(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	world := storageWorld(t, Config{})
+	if minted := worlds.MintedSpecVersion(world.Capabilities()); minted != worlds.SpecVersionLocks {
+		t.Fatalf("minted spec version = %d, want %d", minted, worlds.SpecVersionLocks)
+	}
+	created := startedRun(t, world)
+	started := worlds.NewRunID()
+	data, _ := json.Marshal(worlds.DataRunCreated{WorkflowName: "storage", Input: []byte(`[]`)})
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: started, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted, Data: data}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, runID := range []worlds.RunID{created, started} {
+		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+		if err != nil || run.SpecVersion != worlds.SpecVersionLocks {
+			t.Fatalf("run spec version = %d err=%v, want %d", run.SpecVersion, err, worlds.SpecVersionLocks)
+		}
+		first, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: worlds.EventIDForSlot(1)})
+		if err != nil || first.SpecVersion != worlds.SpecVersionLocks {
+			t.Fatalf("run_created spec version = %d err=%v", first.SpecVersion, err)
+		}
+	}
+}
+
+// TestConsumedThroughIsKeptInBand checks an in-band write's ConsumedThrough,
+// alone or in a batch, is stored on its event and read back, and an
+// out-of-band write's is dropped.
+func TestConsumedThroughIsKeptInBand(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	world := storageWorld(t, Config{})
+	runID := startedRun(t, world)
+	through := uint64(2)
+	single := worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{}`), ConsumedThrough: &through}
+	written, err := writeInBand(t, world, runID, single)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outOfBand := single
+	outOfBand.CorrelationID = "wait_b"
+	unfenced := appendWith(t, world, runID, outOfBand)
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: []worlds.EventsCreateEvent{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{}`), ConsumedThrough: &through}}})
+	if err != nil || batch.Results[0].Err != nil {
+		t.Fatalf("batch = %+v err=%v", batch, err)
+	}
+	for eventID, want := range map[worlds.EventID]*uint64{written.EventID: &through, unfenced.EventID: nil, batch.Results[0].EventID: &through} {
+		event, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: eventID})
+		if err != nil || (event.ConsumedThrough == nil) != (want == nil) || want != nil && *event.ConsumedThrough != *want {
+			t.Fatalf("event %s ConsumedThrough = %v err=%v, want %v", eventID, event.ConsumedThrough, err, want)
+		}
+	}
+	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	if err != nil || page.Data[2].ConsumedThrough == nil || *page.Data[2].ConsumedThrough != through {
+		t.Fatalf("listed event = %+v err=%v", page.Data[2], err)
+	}
+}
+
+// TestInBandBatchStopsAtARefusedOutcome checks an in-band batch refuses
+// every event after an outcome it refused, whatever its correlation ID,
+// while an out-of-band batch refuses only the outcome's own.
+func TestInBandBatchStopsAtARefusedOutcome(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	world := storageWorld(t, Config{})
+	runID := startedRun(t, world)
+	events := []worlds.EventsCreateEvent{
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_before", Data: []byte(`{}`)},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: []byte(`{}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_after", Data: []byte(`{}`)},
+	}
+	fenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: events})
+	if err != nil || fenced.Results[0].Err != nil || fenced.Results[1].Err == nil || !errors.Is(fenced.Results[2].Err, worlds.ErrStepNotStartable) || fenced.AllocatedEventCount != 1 {
+		t.Fatalf("in-band batch = %+v err=%v", fenced, err)
+	}
+	for index := range events {
+		events[index].CorrelationID += "_unfenced"
+	}
+	unfenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: events})
+	if err != nil || unfenced.Results[1].Err == nil || unfenced.Results[2].Err != nil || unfenced.AllocatedEventCount != 2 {
+		t.Fatalf("out-of-band batch = %+v err=%v", unfenced, err)
+	}
+}
+
+// writeInBand writes event to the run in band, fenced at the run's current
+// InBandCount.
+func writeInBand(t *testing.T, world *World, runID worlds.RunID, event worlds.EventsCreateEvent) (worlds.EventResult, error) {
+	t.Helper()
+	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: event, Options: worlds.EventsCreateOptions{InBandCount: inBandCount(t, world, runID)}})
+}
+
+// appendWith writes event to the run out of band.
+func appendWith(t *testing.T, world *World, runID worlds.RunID, event worlds.EventsCreateEvent) worlds.EventResult {
+	t.Helper()
+	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: event})
+	if err != nil {
+		t.Fatalf("%s %s: %v", event.EventType, event.CorrelationID, err)
+	}
+	return result
+}
+
+// inBandCount returns the run's current InBandCount.
+func inBandCount(t *testing.T, world *World, runID worlds.RunID) *int {
+	t.Helper()
+	page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := page.Snapshot.InBandCount
+	return &count
+}
+
+// callEvent returns an event of eventType whose Data is value in JSON.
+func callEvent(t *testing.T, eventType worlds.EventType, correlationID string, value any) worlds.EventsCreateEvent {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID, Data: data}
 }
