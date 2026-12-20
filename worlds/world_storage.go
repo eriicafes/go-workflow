@@ -849,7 +849,7 @@ type Event struct {
 	// workflow consumed the event, for a write it made running ahead. It
 	// orders the events another writer committed below it after it on
 	// replay.
-	ConsumedThrough *uint64
+	ConsumedThrough *uint64 `cbor:"consumedThrough,omitempty"`
 }
 
 // EventSpecVersion returns the spec version a World records for an event
