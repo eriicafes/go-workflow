@@ -64,6 +64,12 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 		value := string(invoke.StepID)
 		stepID = &value
 	}
+	// A lock tick's messages are serialized under its concurrency key, in
+	// place of a run, so one delivery per tick runs at a time.
+	runID, serialized := string(input.Message.RunID()), input.Message.SerializedFlow()
+	if tick := input.Message.LockTick; tick != nil {
+		runID, serialized = worlds.LockTickConcurrencyKey(tick.ID), true
+	}
 	for attempt := 1; ; attempt++ {
 		var id string
 		err := w.inTx(ctx, func(tx pgx.Tx) error {
@@ -79,7 +85,7 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 				UNION ALL
 				SELECT id, false FROM workflow.workflow_queue WHERE $5 <> '' AND run_id = $3 AND idempotency_key = $5
 				LIMIT 1`),
-				newMessageID(), w.route(input.QueueName), input.Message.RunID(), stepID, input.Opts.IdempotencyKey, input.Opts.Delay.Seconds(), payload, input.Message.SerializedFlow()).Scan(&id, &inserted)
+				newMessageID(), w.route(input.QueueName), runID, stepID, input.Opts.IdempotencyKey, input.Opts.Delay.Seconds(), payload, serialized).Scan(&id, &inserted)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}

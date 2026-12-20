@@ -66,7 +66,7 @@ func TestSchemaQualifiesEveryTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tables int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 10 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 14 {
 		t.Fatalf("tables in %s = %d err=%v", schema, tables, err)
 	}
 }
@@ -128,6 +128,13 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 	}
 	if dataType, _, _ := column("workflow_hooks", "claimed_from"); dataType != "bytea" {
 		t.Errorf("workflow_hooks.claimed_from is %s", dataType)
+	}
+	// A lock key's state keeps the order of its entries.
+	if dataType, _, _ := column("workflow_lock_keys", "state"); dataType != "json" {
+		t.Errorf("workflow_lock_keys.state is %s", dataType)
+	}
+	if dataType, nullable, _ := column("workflow_events", "consumed_through"); dataType != "bigint" || !nullable {
+		t.Errorf("workflow_events.consumed_through is %s, nullable %v", dataType, nullable)
 	}
 	// A queued message does not expire.
 	if _, _, found := column("workflow_queue", "expires_at"); found {
