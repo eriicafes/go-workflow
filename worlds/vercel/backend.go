@@ -30,9 +30,11 @@ const (
 	// API, which accepts a Vercel access token from outside a deployment.
 	DefaultProxyURL = "https://api.vercel.com/v1/workflow"
 
-	// specVersion is the spec version of every run this World creates. The
-	// backend serves such runs only on its /v5 event routes.
-	specVersion = worlds.SpecVersion
+	// specVersion is the spec version of every run this World creates, the
+	// one worlds.MintedSpecVersion picks for its capabilities, which admit
+	// rate limits and locks. The backend serves such runs only on its /v5
+	// event routes.
+	specVersion = worlds.SpecVersionLocks
 
 	// eventsRoute is the version of the run-scoped event routes.
 	eventsRoute = "/v5"
@@ -366,18 +368,30 @@ func recordsStepOutcome(eventType worlds.EventType, options worlds.EventsCreateO
 // after a transient failure. The backend refuses a repeat of the others as a
 // conflict, but it counts a second step_started as another attempt, records a
 // second step_retrying, and delivers a hook_received twice unless it carries
-// a resume ID. An in-band write is never sent again: the fence decides it.
+// a resume ID. Of the rate limit and lock writes, only rate_created and
+// rate_acquired are sent again. An in-band write is never sent again: the
+// fence decides it.
 func retriesTransient(eventType worlds.EventType, inBand, resume bool) bool {
 	if inBand {
 		return false
 	}
 	switch eventType {
-	case worlds.EventTypeStepStarted, worlds.EventTypeStepRetrying:
+	case worlds.EventTypeStepStarted, worlds.EventTypeStepRetrying, worlds.EventTypeRateFailed:
 		return false
 	case worlds.EventTypeHookReceived:
 		return resume
 	}
-	return true
+	return !lockEvent(eventType)
+}
+
+// lockEvent reports whether eventType is a lock write's. A transient failure
+// of one is never retried, since the backend decides it on every attempt.
+func lockEvent(eventType worlds.EventType) bool {
+	switch eventType {
+	case worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased, worlds.EventTypeLockFailed:
+		return true
+	}
+	return false
 }
 
 // request sends a request to path, relative to the backend root, and returns
@@ -517,10 +531,11 @@ func (b *backend) send(ctx context.Context, kind requestKind, method, path strin
 		}
 		return nil, &worlds.ThrottleError{Cause: err, After: api.RetryAfter}
 	}
-	// A 425 is a step started before its retry is due, returned as a
-	// TooEarlyError with the Retry-After wait.
+	// A 425 is a step started before its retry is due, or a lock claim
+	// before its slot is free, returned as a TooEarlyError with the
+	// Retry-After wait.
 	if response.StatusCode == http.StatusTooEarly {
-		return nil, &worlds.TooEarlyError{RetryAfter: api.RetryAfter}
+		return nil, tooEarly(api)
 	}
 	return nil, err
 }
@@ -728,6 +743,17 @@ func classify(err error, eventType worlds.EventType) error {
 		return err
 	}
 	switch {
+	case lockRefusalCodes[api.Code]:
+		// A lock write refused for good, with nothing committed: a 422,
+		// deliberately not a conflict, which reads as already created.
+		message := api.Message
+		if message == "" {
+			message = api.Error()
+		}
+		return &worlds.LockRefusedError{Code: api.Code, Message: message}
+	case api.Status == http.StatusTooEarly:
+		// A batch item before it is due.
+		return tooEarly(api)
 	case api.Status == http.StatusPreconditionFailed && api.Code == "in-band-superseded":
 		// The refusal reports the run's counters as the backend read them.
 		superseded := &worlds.InBandSupersededError{Cause: err}

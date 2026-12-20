@@ -48,6 +48,8 @@ type fakeBackend struct {
 	noEventsSocket bool
 	// dropPush is a slot whose push the events socket loses.
 	dropPush uint64
+	// ticks holds the ID of each lock tick run.
+	ticks []string
 }
 
 func newFakeBackend(t testing.TB) *fakeBackend {
@@ -92,6 +94,22 @@ var storedKeys = map[string]string{
 	"ttfs":                    "ttfs",
 	"executionContext":        "executionContext",
 	"startHook":               "startHook",
+	"consumedThrough":         "consumedThrough",
+	"rateKey":                 "key",
+	"rateLimit":               "limit",
+	"ratePeriodMs":            "periodMs",
+	"rateBurst":               "burst",
+	"rateExpiresAt":           "expiresAt",
+	"rateAllowReservedKey":    "allowReservedKey",
+	"rateCreatedSlot":         "createdSlot",
+	"lockKey":                 "key",
+	"lockConcurrency":         "concurrency",
+	"lockLeaseTtlMs":          "leaseTtlMs",
+	"lockTicks":               "lockTicks",
+	"lockAllowReservedKey":    "allowReservedKey",
+	"lockCreatedSlot":         "createdSlot",
+	"lockFencingToken":        "fencingToken",
+	"lockAcquiredSlot":        "acquiredSlot",
 }
 
 func (f *fakeBackend) count(route string) int {
@@ -124,6 +142,8 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 		mux := http.NewServeMux()
 		mux.Handle("GET /websockets/v1/runs/{runId}/streams/{name}", worlds.StreamSocketHandler(f.store))
 		mux.ServeHTTP(writer, request)
+	case len(parts) == 2 && parts[0] == "v5" && parts[1] == "lock-ticks" && request.Method == http.MethodPost:
+		f.lockTick(ctx, writer, request)
 	case len(parts) == 3 && parts[0] == "v4" && parts[1] == "runs" && parts[2] == "purge" && request.Method == http.MethodPost:
 		f.purge(ctx, writer, request)
 	case len(parts) == 5 && eventsVersion(parts[0]) && parts[1] == "runs" && parts[3] == "events" && parts[4] == "batch" && request.Method == http.MethodPost:
@@ -359,6 +379,9 @@ func (f *fakeBackend) createEvent(ctx context.Context, writer http.ResponseWrite
 		_ = json.NewEncoder(writer).Encode(map[string]any{"error": result.code, "message": result.message, "seq": result.seq, "seqInBand": result.seqInBand})
 	case result.details != nil:
 		writer.Header().Set("Content-Type", "application/json")
+		if result.retryAfter > 0 {
+			writer.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(result.retryAfter.Seconds()))))
+		}
 		writer.WriteHeader(result.status)
 		body := map[string]any{"error": result.code, "message": result.message}
 		maps.Copy(body, result.details)
@@ -489,8 +512,14 @@ func (f *fakeBackend) createBatch(ctx context.Context, writer http.ResponseWrite
 	results := make([]map[string]any, len(frames))
 	failed := map[string]bool{}
 	allocated := 0
+	// An in-band batch refuses every item behind an outcome it refused.
+	barrier := false
 	for index, next := range frames {
 		correlation := str(next.Meta, "correlationId")
+		if barrier {
+			results[index] = map[string]any{"status": http.StatusConflict, "error": "batch-earlier-item-failed", "message": "an earlier outcome of the batch failed"}
+			continue
+		}
 		if correlation != "" && failed[correlation] {
 			results[index] = map[string]any{"status": http.StatusConflict, "error": "batch-earlier-item-failed", "message": "an earlier event of " + correlation + " failed"}
 			continue
@@ -507,6 +536,7 @@ func (f *fakeBackend) createBatch(ctx context.Context, writer http.ResponseWrite
 		if result.status != http.StatusOK {
 			failed[correlation] = true
 			results[index] = map[string]any{"status": result.status, "error": result.code, "message": result.message}
+			barrier = fence != nil && batchOutcome(worlds.EventType(str(next.Meta, "eventType")))
 			continue
 		}
 		result.answer["status"] = http.StatusOK
@@ -543,6 +573,18 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		var early *worlds.TooEarlyError
 		if errors.As(err, &early) {
 			refused.retryAfter = early.RetryAfter
+			if early.RetryAt != nil {
+				// A lock claim before its slot: when it asks again is in
+				// the details, the handoffs and tick beside them.
+				refused.code = "lock-not-granted"
+				refused.details = map[string]any{"details": map[string]any{"retryAt": early.RetryAt.UTC().Format(time.RFC3339Nano)}}
+				if len(early.LockHandoffs) > 0 {
+					refused.details["lockHandoffs"] = wireLockHandoffs(early.LockHandoffs)
+				}
+				if early.LockTick != nil {
+					refused.details["lockTick"] = wireLockTick(*early.LockTick)
+				}
+			}
 		}
 		return refused
 	}
@@ -553,7 +595,7 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		f.mu.Unlock()
 	}
 	spec, _ := asInt(in.Meta["specVersion"])
-	if spec != 8 && spec != 9 {
+	if spec < 8 || spec > worlds.SpecVersionLocks {
 		return outcome{status: http.StatusBadRequest, code: "spec-version", message: "unexpected spec version"}
 	}
 	// Keep only what the backend keeps, under the names it returns.
@@ -600,7 +642,12 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		events, _ := f.store.EventsList(ctx, worlds.EventsListInput{RunID: runID})
 		return outcome{status: http.StatusOK, answer: map[string]any{"event": f.wireEvent(events.Data[0], true), "run": f.wireRun(run, nil), "allocated": 1}}
 	}
-	result, err := f.store.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: eventType, CorrelationID: wire.CorrelationID, Data: data, OccurredAt: occurred, SpecVersion: spec}, Options: worlds.EventsCreateOptions{InBandCount: fence, EventCount: report, ResumeID: str(in.Meta, "resumeId"), ResumePayloadDigest: str(in.Meta, "resumePayloadDigest")}})
+	create := worlds.EventsCreateEvent{EventType: eventType, CorrelationID: wire.CorrelationID, Data: data, OccurredAt: occurred, SpecVersion: spec}
+	if through, ok := asInt(in.Meta["consumedThrough"]); ok {
+		consumed := uint64(through)
+		create.ConsumedThrough = &consumed
+	}
+	result, err := f.store.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: create, Options: worlds.EventsCreateOptions{InBandCount: fence, EventCount: report, ResumeID: str(in.Meta, "resumeId"), ResumePayloadDigest: str(in.Meta, "resumePayloadDigest")}})
 	if err != nil {
 		if _, ok := errors.AsType[*worlds.InBandSupersededError](err); ok {
 			seq, seqInBand := f.counters(ctx, runID)
@@ -618,6 +665,12 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		return refuse(err)
 	}
 	answer := map[string]any{"event": f.wireEvent(event, true), "allocated": result.AllocatedEventCount}
+	if len(result.LockHandoffs) > 0 {
+		answer["lockHandoffs"] = wireLockHandoffs(result.LockHandoffs)
+	}
+	if result.LockTick != nil {
+		answer["lockTick"] = wireLockTick(*result.LockTick)
+	}
 	if report != nil {
 		// The skipped-slot report of an in-band write.
 		skipped := make([]map[string]any, 0, len(result.Events))
@@ -781,6 +834,15 @@ func (f *fakeBackend) wireEvent(event worlds.Event, _ bool) map[string]any {
 		var created worlds.DataHookCreated
 		_ = json.Unmarshal(event.Data, &created)
 		stored["token"], stored["conflictingRunId"] = created.Token, string(created.ConflictingRunID)
+	case worlds.EventTypeRateCreated, worlds.EventTypeRateAcquired, worlds.EventTypeRateFailed, worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased, worlds.EventTypeLockFailed:
+		// What the backend decided, under the names of the World's event
+		// data, with its times as dates.
+		_ = json.Unmarshal(event.Data, &stored)
+		for key, value := range stored {
+			if text, ok := value.(string); ok && decidedTimeKeys[key] {
+				stored[key], _ = time.Parse(time.RFC3339Nano, text)
+			}
+		}
 	case worlds.EventTypeHookDisposed:
 		var disposed worlds.HookDisposedEventData
 		if len(event.Data) > 0 && json.Unmarshal(event.Data, &disposed) == nil {
@@ -810,6 +872,10 @@ func (f *fakeBackend) wireEvent(event worlds.Event, _ bool) map[string]any {
 				stored["forceClaimedFrom"] = f.wireClaim(created.ForceClaimedFrom)
 			}
 		}
+	}
+	// The backend keeps consumedThrough in the eventData.
+	if event.ConsumedThrough != nil {
+		stored["consumedThrough"] = *event.ConsumedThrough
 	}
 	wire := map[string]any{"runId": string(event.RunID), "eventId": string(event.EventID), "eventType": string(event.EventType), "createdAt": event.CreatedAt, "specVersion": f.eventSpec(event), "eventData": stored}
 	if event.ResumeID != "" {
@@ -970,6 +1036,10 @@ func goErrorStatus(err error) (int, string) {
 		return http.StatusNotFound, "hook-not-found"
 	case is[*worlds.TooEarlyError](err):
 		return http.StatusTooEarly, "too-early"
+	case is[*worlds.LockRefusedError](err):
+		// A lock refusal is a 422 named by its code.
+		refused, _ := errors.AsType[*worlds.LockRefusedError](err)
+		return http.StatusUnprocessableEntity, refused.Code
 	case errors.Is(err, worlds.ErrAttributeInvalid):
 		return http.StatusBadRequest, "validation-error"
 	case errors.Is(err, worlds.ErrEntityConflict) && is[*worlds.RunExpiredError](err):
@@ -1120,6 +1190,67 @@ func (f *fakeBackend) eventsSocket(ctx context.Context, writer http.ResponseWrit
 	}
 	// The client sends nothing more: the read ends when it closes.
 	_, _, _ = conn.Read(ctx)
+}
+
+// lockTick runs a lock tick as the backend's POST /v5/lock-ticks does,
+// answering with the handoffs it made and when it runs next.
+func (f *fakeBackend) lockTick(ctx context.Context, writer http.ResponseWriter, request *http.Request) {
+	var in struct {
+		ID           string `cbor:"id"`
+		DeploymentID string `cbor:"deploymentId"`
+	}
+	body, err := io.ReadAll(request.Body)
+	if err == nil {
+		err = cborDecode.Unmarshal(body, &in)
+	}
+	if err != nil || !worlds.IsLockTickID(in.ID) {
+		writeError(writer, http.StatusBadRequest, "validation-error", "invalid lock tick")
+		return
+	}
+	f.mu.Lock()
+	f.ticks = append(f.ticks, in.ID)
+	f.mu.Unlock()
+	result, err := f.store.LocksTick(ctx, worlds.LocksTickInput{ID: in.ID, DeploymentID: in.DeploymentID})
+	if err != nil {
+		writeGoError(writer, err)
+		return
+	}
+	answer := map[string]any{"lockHandoffs": wireLockHandoffs(result.LockHandoffs)}
+	if result.Next != nil {
+		answer["next"] = map[string]any{"at": result.Next.At.UnixMilli()}
+	}
+	writeCBOR(writer, answer)
+}
+
+// wireLockHandoffs returns lock handoffs as the backend sends them.
+func wireLockHandoffs(handoffs []worlds.LockHandoff) []map[string]any {
+	wire := make([]map[string]any, len(handoffs))
+	for index, handoff := range handoffs {
+		wire[index] = map[string]any{"runId": string(handoff.RunID), "correlationId": handoff.CorrelationID, "fencingToken": handoff.FencingToken}
+		if handoff.WorkflowName != "" {
+			wire[index]["workflowName"] = handoff.WorkflowName
+		}
+		if handoff.DeploymentID != "" {
+			wire[index]["deploymentId"] = handoff.DeploymentID
+		}
+	}
+	return wire
+}
+
+// wireLockTick returns a lock tick as the backend names it, its time in
+// epoch milliseconds.
+func wireLockTick(tick worlds.LockTickRef) map[string]any {
+	return map[string]any{"id": tick.ID, "at": tick.At.UnixMilli()}
+}
+
+// batchOutcome reports whether a batch's refusal of eventType bars the
+// items after it.
+func batchOutcome(eventType worlds.EventType) bool {
+	switch eventType {
+	case worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying, worlds.EventTypeWaitCompleted, worlds.EventTypeRateAcquired:
+		return true
+	}
+	return false
 }
 
 // is reports whether err's chain has an error of type E.

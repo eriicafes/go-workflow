@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -237,4 +239,176 @@ func TestStepStartedCarriesItsStepsCreationTime(t *testing.T) {
 			t.Errorf("%s carries stepCreatedAt: %v", name, meta)
 		}
 	}
+}
+
+func TestInBandWriteKeepsItsConsumedThrough(t *testing.T) {
+	all, _, _ := newWorlds(t, 1)
+	run := newCallRun(t, all[0])
+	through := uint64(2)
+	data, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+	run.commit(t, worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: data, ConsumedThrough: &through})
+	page, err := run.world.EventsList(context.Background(), worlds.EventsListInput{RunID: run.id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := page.Data[len(page.Data)-1]
+	if last.EventType != worlds.EventTypeWaitCreated || last.ConsumedThrough == nil || *last.ConsumedThrough != through {
+		t.Fatalf("stored %s with consumedThrough %v, want %d", last.EventType, last.ConsumedThrough, through)
+	}
+}
+
+func TestInBandLockCallsCarryTheirHandoffsAndTicks(t *testing.T) {
+	all, _, _ := newWorlds(t, 1)
+	a, b := newCallRun(t, all[0]), newCallRun(t, all[0])
+	holding := lockCreated("db", time.Minute)
+	held := a.commit(t, holding)
+	if held.EventType != worlds.EventTypeLockAcquired || tokenOf(t, held) != 1 {
+		t.Fatalf("free key committed %s %s, want lock_acquired with token 1", held.EventType, held.Data)
+	}
+	waitingCall := lockCreated("db", time.Minute)
+	waiting := b.commit(t, waitingCall)
+	var created worlds.DataLockCreated
+	if err := json.Unmarshal(waiting.Data, &created); err != nil || waiting.EventType != worlds.EventTypeLockCreated || created.RetryAt == nil {
+		t.Fatalf("busy key committed %s %s, %v, want lock_created with retryAt", waiting.EventType, waiting.Data, err)
+	}
+	if waiting.LockTick == nil || !worlds.IsLockTickID(waiting.LockTick.ID) {
+		t.Fatalf("waiting call tick = %+v", waiting.LockTick)
+	}
+
+	// A claim before the slot is free is too early, with when to ask again.
+	_, err := b.write(lockAcquired(t, waitingCall.CorrelationID, waiting))
+	early, ok := errors.AsType[*worlds.TooEarlyError](err)
+	if !ok || early.RetryAt == nil || early.LockTick == nil || early.LockTick.ID != waiting.LockTick.ID {
+		t.Fatalf("early claim = %v, want a TooEarlyError naming the retry and the tick", err)
+	}
+
+	released := a.commit(t, lockReleased(holding.CorrelationID, 1))
+	want := []worlds.LockHandoff{{RunID: b.id, CorrelationID: waitingCall.CorrelationID, FencingToken: 2, WorkflowName: "lockWorkflow", DeploymentID: "dpl_lock"}}
+	if !reflect.DeepEqual(released.LockHandoffs, want) {
+		t.Fatalf("handoffs = %+v, want %+v", released.LockHandoffs, want)
+	}
+	claimed := b.commit(t, lockAcquired(t, waitingCall.CorrelationID, waiting))
+	if claimed.EventType != worlds.EventTypeLockAcquired || tokenOf(t, claimed) != 2 {
+		t.Fatalf("claim committed %s %s, want token 2", claimed.EventType, claimed.Data)
+	}
+
+	// A token the call does not hold is refused for good.
+	_, err = b.write(lockReleased(waitingCall.CorrelationID, 9))
+	refused, ok := errors.AsType[*worlds.LockRefusedError](err)
+	if !ok || refused.Code != worlds.LockNotHeld || !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("release of another token = %v, want a LockRefusedError %s", err, worlds.LockNotHeld)
+	}
+}
+
+func TestBatchDecidesRateEventsAndRefusesLockEvents(t *testing.T) {
+	all, _, _ := newWorlds(t, 1)
+	run := newCallRun(t, all[0])
+	ctx := context.Background()
+	first, second := rateCreated(), rateCreated()
+	count := run.count
+	batch, err := run.world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: run.id, Events: []worlds.EventsCreateEvent{first, second}, InBandCount: &count})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch.Results[0].Err != nil || batch.Results[0].EventType != worlds.EventTypeRateAcquired {
+		t.Fatalf("first = %+v, want rate_acquired", batch.Results[0])
+	}
+	var waiting worlds.DataRateCreated
+	if err := json.Unmarshal(batch.Results[1].Data, &waiting); batch.Results[1].Err != nil || batch.Results[1].EventType != worlds.EventTypeRateCreated || err != nil || waiting.AcquireAt == nil || !waiting.AcquireAt.After(time.Now()) {
+		t.Fatalf("second = %+v, %v, want rate_created with a later acquireAt", batch.Results[1], err)
+	}
+	count += batch.AllocatedEventCount
+	_, err = run.world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: run.id, Events: []worlds.EventsCreateEvent{lockCreated("db", time.Minute)}, InBandCount: &count})
+	if !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("batched lock_created = %v, want ErrEventInvalid", err)
+	}
+}
+
+// callRun is a running run whose events a test writes in band.
+type callRun struct {
+	world *World
+	id    worlds.RunID
+	count int
+}
+
+// newCallRun creates a running run that may make rate limit and lock calls.
+func newCallRun(t *testing.T, world *World) *callRun {
+	t.Helper()
+	run := &callRun{world: world, id: worlds.NewRunID()}
+	created, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: run.id, WorkflowName: "lockWorkflow", DeploymentID: "dpl_lock", Input: []byte(`[]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.count = created.InBandCount
+	run.commit(t, worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted})
+	return run
+}
+
+// write appends event to the run in band, at the run's current count.
+func (r *callRun) write(event worlds.EventsCreateEvent) (worlds.EventResult, error) {
+	count := r.count
+	result, err := r.world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: r.id, Event: event, Options: worlds.EventsCreateOptions{InBandCount: &count}})
+	if err == nil {
+		r.count = result.InBandCount
+	}
+	return result, err
+}
+
+// commit writes event in band and fails the test unless it commits.
+func (r *callRun) commit(t *testing.T, event worlds.EventsCreateEvent) worlds.EventResult {
+	t.Helper()
+	result, err := r.write(event)
+	if err != nil {
+		t.Fatalf("%s %s: %v", event.EventType, event.CorrelationID, err)
+	}
+	return result
+}
+
+// lockCalls numbers the lock and rate limit calls the tests make.
+var lockCalls atomic.Int64
+
+// nextCall returns a new call's correlation ID with prefix.
+func nextCall(prefix string) string {
+	return fmt.Sprintf("%s_%026d", prefix, lockCalls.Add(1))
+}
+
+// rateCreated returns a new rate limit call's rate_created request, one call
+// a minute.
+func rateCreated() worlds.EventsCreateEvent {
+	data, _ := json.Marshal(worlds.DataRateCreated{Key: "api", Limit: 1, PeriodMs: 60_000, ExpiresAt: time.Now().Add(10 * time.Minute), CreatorMessageID: "msg_1"})
+	return worlds.EventsCreateEvent{EventType: worlds.EventTypeRateCreated, CorrelationID: nextCall("rate"), Data: data, SpecVersion: worlds.SpecVersionRateLimits}
+}
+
+// lockCreated returns a new lock call's lock_created request for one slot
+// of key.
+func lockCreated(key string, lease time.Duration) worlds.EventsCreateEvent {
+	data, _ := json.Marshal(worlds.DataLockCreated{Key: key, Concurrency: 1, LeaseTTLMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1", LockTicks: true})
+	return worlds.EventsCreateEvent{EventType: worlds.EventTypeLockCreated, CorrelationID: nextCall("lock"), Data: data, SpecVersion: worlds.SpecVersionLocks}
+}
+
+// lockAcquired returns the lock_acquired a waiting call writes once woken.
+func lockAcquired(t *testing.T, correlationID string, waiting worlds.EventResult) worlds.EventsCreateEvent {
+	t.Helper()
+	slot, err := worlds.EventSlot(waiting.EventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true})
+	return worlds.EventsCreateEvent{EventType: worlds.EventTypeLockAcquired, CorrelationID: correlationID, Data: data, SpecVersion: worlds.SpecVersionLocks}
+}
+
+// lockReleased returns a lock call's lock_released of token.
+func lockReleased(correlationID string, token uint64) worlds.EventsCreateEvent {
+	data, _ := json.Marshal(worlds.DataLockReleased{FencingToken: token})
+	return worlds.EventsCreateEvent{EventType: worlds.EventTypeLockReleased, CorrelationID: correlationID, Data: data, SpecVersion: worlds.SpecVersionLocks}
+}
+
+// tokenOf returns the fencing token a committed lock_acquired holds.
+func tokenOf(t *testing.T, result worlds.EventResult) uint64 {
+	t.Helper()
+	var data worlds.DataLockAcquired
+	if err := json.Unmarshal(result.Data, &data); err != nil || data.FencingToken == nil {
+		t.Fatalf("%s %s holds no fencing token: %v", result.EventType, result.Data, err)
+	}
+	return *data.FencingToken
 }

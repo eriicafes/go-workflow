@@ -28,6 +28,11 @@ type createResponse struct {
 	Events           []map[string]any `cbor:"events"`
 	HasMore          bool             `cbor:"hasMore"`
 	ReportIncomplete bool             `cbor:"reportIncomplete"`
+	// LockHandoffs are the waiting lock calls the write handed a slot to,
+	// and LockTick the tick serving a lock write's queue. Both are read
+	// leniently.
+	LockHandoffs any `cbor:"lockHandoffs"`
+	LockTick     any `cbor:"lockTick"`
 }
 
 // runCreationMeta returns the frame meta of a run's creation, which
@@ -178,6 +183,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 		allocated = *response.Allocated
 	}
 	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, AllocatedEventCount: allocated}
+	result.LockHandoffs, result.LockTick = decodeLockHandoffs(response.LockHandoffs), decodeLockTick(response.LockTick)
 	if result.Run, err = responseRun(response); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -307,7 +313,9 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	eligible := true
 	for _, event := range input.Events {
 		eligible = eligible && retriesTransient(event.EventType, input.InBandCount != nil, false)
-		if !event.EventType.Creatable() || event.EventType == worlds.EventTypeHookReceived || event.EventType == worlds.EventTypeHookCreated {
+		// A batch decides rate limit events but not lock events, which go
+		// one at a time.
+		if !event.EventType.Creatable() || event.EventType == worlds.EventTypeHookReceived || event.EventType == worlds.EventTypeHookCreated || lockEvent(event.EventType) {
 			return worlds.EventBatchResult{}, fmt.Errorf("%w: %s cannot be batched", worlds.ErrEventInvalid, event.EventType)
 		}
 		meta, payload, err := encodeEvent(event)
@@ -375,6 +383,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			return worlds.EventBatchResult{}, err
 		}
 		one := worlds.EventResult{EventID: appended.EventID, EventType: appended.EventType, CreatedAt: appended.CreatedAt, Data: appended.Data, Event: &appended, AllocatedEventCount: 1}
+		one.LockHandoffs, one.LockTick = decodeLockHandoffs(item.LockHandoffs), decodeLockTick(item.LockTick)
 		if one.Run, err = responseRun(item.createResponse); err != nil {
 			return worlds.EventBatchResult{}, err
 		}

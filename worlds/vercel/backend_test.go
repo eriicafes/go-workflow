@@ -83,6 +83,12 @@ func TestClassify(t *testing.T) {
 		{http.StatusConflict, "run-already-started", worlds.EventTypeRunStarted, worlds.ErrEntityConflict},
 		{http.StatusConflict, "entity-conflict", worlds.EventTypeWaitCompleted, worlds.ErrEntityConflict},
 		{http.StatusBadRequest, "validation-error", worlds.EventTypeAttrSet, worlds.ErrEventInvalid},
+		{http.StatusUnprocessableEntity, worlds.LockNotHeld, worlds.EventTypeLockReleased, &worlds.LockRefusedError{}},
+		{http.StatusUnprocessableEntity, worlds.LockRequestMismatch, worlds.EventTypeLockCreated, &worlds.LockRefusedError{}},
+		{http.StatusUnprocessableEntity, worlds.LockAcquiredWithoutCreated, worlds.EventTypeLockAcquired, &worlds.LockRefusedError{}},
+		{http.StatusUnprocessableEntity, worlds.LockCallUnknown, worlds.EventTypeLockReleased, &worlds.LockRefusedError{}},
+		{http.StatusUnprocessableEntity, "lock-other", worlds.EventTypeLockReleased, worlds.ErrEventInvalid},
+		{http.StatusTooEarly, "too-early", worlds.EventTypeRateAcquired, &worlds.TooEarlyError{}},
 	} {
 		err := classify(&apiError{Status: test.status, Code: test.code}, test.eventType)
 		if !matchesError(err, test.want) {
@@ -824,6 +830,12 @@ func TestRetryEventWrite(t *testing.T) {
 		worlds.EventTypeStepStarted:   false,
 		worlds.EventTypeStepRetrying:  false,
 		worlds.EventTypeHookReceived:  false,
+		worlds.EventTypeRateCreated:   true,
+		worlds.EventTypeRateAcquired:  true,
+		worlds.EventTypeRateFailed:    false,
+		worlds.EventTypeLockCreated:   false,
+		worlds.EventTypeLockAcquired:  false,
+		worlds.EventTypeLockReleased:  false,
 	} {
 		if got := retriesTransient(eventType, false, false); got != want {
 			t.Errorf("retriesTransient(%s) = %v, want %v", eventType, got, want)

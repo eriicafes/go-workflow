@@ -250,10 +250,26 @@ func (w *World) Environment() string         { return w.environment }
 func (w *World) Analytics() worlds.Analytics { return analytics{world: w} }
 func (w *World) Capabilities() worlds.Capabilities {
 	return worlds.Capabilities{
-		HookRetention:      &worlds.Active{Active: true},
-		AtomicStartHook:    &worlds.Active{Active: true},
-		MaxConcurrency:     true,
-		InBandFence:        true,
+		HookRetention:   &worlds.Active{Active: true},
+		AtomicStartHook: &worlds.Active{Active: true},
+		MaxConcurrency:  true,
+		InBandFence:     true,
+		// The backend stores an in-band write's consumedThrough with its
+		// event and returns it on every read.
+		ConsumedThrough: true,
+		// The backend refuses every item of an in-band batch behind an
+		// outcome it refused.
+		BatchOutcomeBarrier: true,
+		// The backend reserves each rate limit call's slot when its in-band
+		// rate_created is written, and decides rate events in a batch as
+		// single writes do.
+		RateLimits:        true,
+		RateEventsInBatch: true,
+		// The backend decides each lock call in the write, reclaims a run's
+		// calls when it ends, and may answer a waiting call with the tick
+		// serving its queue, which LocksTick runs.
+		Locks:              true,
+		LockTicks:          true,
 		HookForceClaim:     true,
 		DeploymentAffinity: w.config.DeploymentID != "",
 	}
