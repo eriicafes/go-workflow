@@ -33,7 +33,7 @@ var greeter = worlds.Runners(workflow.Use(func(ctx context.Context, input greetI
 
 func TestAWorkflowRunsOnARemoteWorld(t *testing.T) {
 	app, served := serve(t, nil)
-	world, err := remote.New(context.Background(), remote.Config{URL: served, Token: token})
+	world, err := remote.Connect(context.Background(), remote.Config{URL: served, Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestAWorkflowRunsOnARemoteWorld(t *testing.T) {
 
 func TestTheFlowRouteServesOnlyTheServer(t *testing.T) {
 	_, served := serve(t, nil)
-	world, err := remote.New(context.Background(), remote.Config{URL: served, Token: token})
+	world, err := remote.Connect(context.Background(), remote.Config{URL: served, Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,17 +104,17 @@ func TestTheWorldSendsItsHeader(t *testing.T) {
 		})
 	}
 	_, served := serve(t, []worlds.HTTPOption{worlds.WithClientMiddleware(session)})
-	if _, err := remote.New(context.Background(), remote.Config{URL: served}); err == nil {
+	if _, err := remote.Connect(context.Background(), remote.Config{URL: served}); err == nil {
 		t.Fatal("connected without the session")
 	}
-	if _, err := remote.New(context.Background(), remote.Config{URL: served, Header: http.Header{"X-Session": {"ok"}}}); err != nil {
+	if _, err := remote.Connect(context.Background(), remote.Config{URL: served, Header: http.Header{"X-Session": {"ok"}}}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestRunsRecordTheAppsDeployment(t *testing.T) {
 	app, served := serve(t, nil)
-	world, err := remote.New(context.Background(), remote.Config{URL: served, Token: token, DeploymentID: "dpl_a"})
+	world, err := remote.Connect(context.Background(), remote.Config{URL: served, Token: token, DeploymentID: "dpl_a"})
 	if err != nil {
 		t.Fatal(err)
 	}

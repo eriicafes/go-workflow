@@ -27,7 +27,7 @@ The server holds the World and executes the deliveries with its runners. The
 app only starts and reads runs:
 
 ```go
-world, err := remote.New(ctx, remote.Config{
+world, err := remote.Connect(ctx, remote.Config{
 	URL:   "https://workflows.internal/v1/workflow",
 	Token: os.Getenv("WORKFLOW_REMOTE_TOKEN"),
 })
@@ -61,7 +61,7 @@ The app runs the workflows. `remote.Queue` returns its flow route, which runs
 each delivery with an executor:
 
 ```go
-world, err := remote.New(ctx, remote.Config{URL: "https://workflows.internal/v1/workflow", Token: token})
+world, err := remote.Connect(ctx, remote.Config{URL: "https://workflows.internal/v1/workflow", Token: token})
 if err != nil {
 	log.Fatal(err)
 }
@@ -83,7 +83,7 @@ and a Rust app with the Rust SDK's `remote` feature.
 | `Client` | `http.DefaultClient` | Sends the requests, such as one with a client certificate. |
 | `DeploymentID` | `WORKFLOW_REMOTE_DEPLOYMENT_ID` | The deployment the runs the app starts record. Without one, the World reports the server's. |
 
-`New` makes the `world.spec` handshake before it returns, so it fails fast when
+`Connect` makes the `world.spec` handshake before it returns, so it fails fast when
 the server is unreachable or refuses the app. The World's capabilities are the
 server's.
 

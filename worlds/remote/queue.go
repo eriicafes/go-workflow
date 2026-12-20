@@ -80,13 +80,18 @@ func serveDelivery(writer http.ResponseWriter, request *http.Request, execute fu
 		respond(writer, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	var input worlds.QueueInput
-	if err := json.Unmarshal(body, &input); err != nil || input.RunID == "" {
-		respond(writer, http.StatusBadRequest, map[string]any{"error": "the delivery is not a message with a runId"})
+	input, err := worlds.ReadSDKMessage(workflowName, body)
+	if err != nil {
+		respond(writer, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	if input.WorkflowName == "" {
-		input.WorkflowName = workflowName
+	if input.RunID == "" {
+		// A message without a run, such as a health check, goes to the
+		// executor as the SDK message it is.
+		input.SDKMessage, _ = json.Marshal(struct {
+			QueueName string          `json:"queueName"`
+			Message   json.RawMessage `json:"message"`
+		}{queueName, body})
 	}
 	input.MessageID = messageID
 	input.Attempt = max(headerInt(request, "x-vqs-message-attempt"), 1)
