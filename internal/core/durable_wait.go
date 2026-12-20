@@ -25,6 +25,9 @@ type (
 // DurableWait declares the next timer, due at options.DueAt.
 func DurableWait(options DurableWaitOptions) DurableWaitResult {
 	execution := options.Execution
+	if err := execution.LeaseLost(); err != nil {
+		return DurableWaitResult{Err: err}
+	}
 	reply := execution.command(protocol.Command{Sleep: &protocol.CommandSleep{Until: timestampOf(options.DueAt)}})
 	if reply.Rejected != nil {
 		return DurableWaitResult{Err: worlds.FatalError{Cause: fmt.Errorf("%s", reply.Rejected.Message)}}

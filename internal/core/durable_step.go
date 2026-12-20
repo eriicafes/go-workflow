@@ -65,6 +65,9 @@ func DurableInlineStep[In, Out any](ctx context.Context, options DurableInlineSt
 
 func scheduleStep[Out, In any](ctx context.Context, options DurableStepOptions, input In, inline protocol.InlinePolicy) DurableStepResult[Out] {
 	execution := options.Execution
+	if err := execution.LeaseLost(); err != nil {
+		return DurableStepResult[Out]{Err: err}
+	}
 	args := StepArgs[In]{Args: [1]In{input}}
 	if refs := CancellationReferences(ctx); len(refs) > 0 {
 		args.ClosureVars = &stepClosure{Cancellations: refs}
