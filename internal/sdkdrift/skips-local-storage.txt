@@ -35,6 +35,7 @@ packages/world-local/src/storage.test.ts > Storage > events > reuses locally app
 packages/world-local/src/storage.test.ts > Storage > events > reuses sequential-step events with a relative data directory -- world-local's in-memory cache of appended events and its relative data directory, observed by spying on its event file reads.
 packages/world-local/src/storage.test.ts > Storage > events > reuses locally appended events for correlation queries -- world-local's in-memory cache of appended events, observed by spying on its event file reads.
 packages/world-local/src/storage/events-query-plan.test.ts -- SQLite query plans of world-local's own indexes.
+packages/world-local/src/storage/analytics-storage.test.ts -- world-local's SQLite analytics queries, its events_hook_creations index and its Zod row parsing; the Go Worlds answer analytics from their storage and event log (worlds.LogAnalytics), as workflowtest's conformAnalytics checks.
 packages/world-local/src/storage/events-page-bytes.test.ts > reads no further than the capped page, however large the limit -- the rows world-local's SQL reads, counted by spying on its Database class.
 packages/world-local/src/storage/crash-consistency.test.ts -- world-local writers killed with SIGKILL in Node.js child processes on one data directory.
 packages/world-local/src/storage/atomic-start-hook.test.ts > atomic start Hook (world-local) > logs decisions under DEBUG, naming runs but never the token -- world-local's console.debug lines under DEBUG; the Go local World logs no start hook decisions.
@@ -42,3 +43,4 @@ packages/world-local/src/storage/slot-identity.test.ts > sealed-log noop events 
 
 # Real differences.
 packages/world-local/src/storage/run-retention.test.ts > run retention (world-local) > $retention: '0', a step that finishes after the run ended > deletes nothing a run kept when it was given $retention: '0' after it ended -- gives a finished run attributes through runs.experimentalSetAttributes, which world-local writes to the run without an event; a Go World's RunsSetAttributes appends an attr_set, which a finished run refuses (RunExpiredError).
+packages/world-local/src/storage/locks.test.ts > locks on the Local World > runs no lock ticks: no capability, no World.locks, no lockTick on a wait -- the Local World runs no lock ticks; go-workflow's local World and testworld report Capabilities.LockTicks, implement worlds.Locks and name a tick on a waiting call (TestLockCallsHoldQueueAndHandOff, TestLockWritesNameTheTickOfTheirKey).

@@ -10,7 +10,8 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-func TestValidateRateLimitCallAcceptsAWellFormedCall(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > validateRateLimitCall > accepts a well-formed call
+func TestSDKValidateRateLimitCallAcceptsAWellFormedCall(t *testing.T) {
 	ok := worlds.RateLimitCall{Key: "openai", Limit: 10, Period: time.Second}
 	if err := worlds.ValidateRateLimitCall(ok); err != nil {
 		t.Fatalf("ValidateRateLimitCall(%+v) = %v, want nil", ok, err)
@@ -21,7 +22,8 @@ func TestValidateRateLimitCallAcceptsAWellFormedCall(t *testing.T) {
 	}
 }
 
-func TestValidateRateLimitCallRefusesABadField(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > validateRateLimitCall > refuses %o
+func TestSDKValidateRateLimitCallRefusesABadField(t *testing.T) {
 	for _, test := range []struct {
 		change  func(*worlds.RateLimitCall)
 		message string
@@ -55,7 +57,8 @@ func TestValidateRateLimitCallRefusesABadField(t *testing.T) {
 	}
 }
 
-func TestCheckRateLimitKeyAllowedReservesTheDollarNamespace(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > assertRateLimitKeyAllowed > reserves the $ namespace unless the call opts in
+func TestSDKCheckRateLimitKeyAllowedReservesTheDollarNamespace(t *testing.T) {
 	if err := worlds.CheckRateLimitKeyAllowed("$workflow.agent", false); !errors.Is(err, worlds.ErrRateLimitCallInvalid) || !strings.Contains(err.Error(), `reserved prefix "$"`) {
 		t.Fatalf("CheckRateLimitKeyAllowed($workflow.agent) = %v, want the reserved refusal", err)
 	}
@@ -73,7 +76,9 @@ func TestCheckRateLimitKeyAllowedReservesTheDollarNamespace(t *testing.T) {
 	}
 }
 
-func TestRateLimitIntervalRoundsUpAndIsNeverZero(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > rateLimitIntervalUs > rounds up, so a period never holds more than the limit
+// SDK: packages/world/src/rate-limits.test.ts > rateLimitIntervalUs > is never 0
+func TestSDKRateLimitIntervalRoundsUpAndIsNeverZero(t *testing.T) {
 	for _, test := range []struct {
 		limit  uint64
 		period time.Duration
@@ -89,7 +94,8 @@ func TestRateLimitIntervalRoundsUpAndIsNeverZero(t *testing.T) {
 	}
 }
 
-func TestDecideRateLimitAdmitsAnIdleKeyAtOnce(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > decideRateLimit > admits an idle key at once
+func TestSDKDecideRateLimitAdmitsAnIdleKeyAtOnce(t *testing.T) {
 	got := worlds.DecideRateLimit(worlds.RateLimitRequest{Interval: 100 * time.Microsecond, Now: rateAt(1_000), Deadline: rateAt(1_000)})
 	want := worlds.RateLimitDecision{Status: worlds.RateLimitReserved, AcquireAt: rateAt(1_000), Tat: rateAt(1_100)}
 	if got != want {
@@ -102,7 +108,8 @@ func TestDecideRateLimitAdmitsAnIdleKeyAtOnce(t *testing.T) {
 	}
 }
 
-func TestDecideRateLimitSpacesABurstExactlyAnIntervalApart(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > decideRateLimit > spaces a burst exactly T apart
+func TestSDKDecideRateLimitSpacesABurstExactlyAnIntervalApart(t *testing.T) {
 	var tat time.Time
 	var slots []time.Time
 	for range 5 {
@@ -118,14 +125,16 @@ func TestDecideRateLimitSpacesABurstExactlyAnIntervalApart(t *testing.T) {
 	}
 }
 
-func TestDecideRateLimitRefusesPastTheDeadline(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > decideRateLimit > refuses past the deadline and reserves nothing
+func TestSDKDecideRateLimitRefusesPastTheDeadline(t *testing.T) {
 	got := worlds.DecideRateLimit(worlds.RateLimitRequest{Tat: rateAt(2_000), Interval: 100 * time.Microsecond, Now: rateAt(1_000), Deadline: rateAt(1_999)})
 	if want := (worlds.RateLimitDecision{Status: worlds.RateLimitDeadlineExceeded, WouldAcquireAt: rateAt(2_000)}); got != want {
 		t.Fatalf("past the deadline = %+v, want %+v", got, want)
 	}
 }
 
-func TestDecideRateLimitNarrowsAFarFutureDeadline(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > decideRateLimit > narrows a far-future deadline so tat stays a safe integer
+func TestSDKDecideRateLimitNarrowsAFarFutureDeadline(t *testing.T) {
 	got := worlds.DecideRateLimit(worlds.RateLimitRequest{
 		Tat:      rateAt(1<<53 - 1 - 10),
 		Interval: time.Millisecond,
@@ -137,7 +146,8 @@ func TestDecideRateLimitNarrowsAFarFutureDeadline(t *testing.T) {
 	}
 }
 
-func TestRateGraceIsATenthOfThePeriodBetweenTheFloorAndTheMax(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > rateGraceMs > is a tenth of the period, between the floor and the max
+func TestSDKRateGraceIsATenthOfThePeriodBetweenTheFloorAndTheMax(t *testing.T) {
 	for _, test := range []struct {
 		period time.Duration
 		want   time.Duration
@@ -152,7 +162,8 @@ func TestRateGraceIsATenthOfThePeriodBetweenTheFloorAndTheMax(t *testing.T) {
 	}
 }
 
-func TestRateGraceDoublesOnEachLateWakeUpToFourTimesTheFirst(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > rateGraceMs > doubles on each late wake, up to four times the first
+func TestSDKRateGraceDoublesOnEachLateWakeUpToFourTimesTheFirst(t *testing.T) {
 	var graces []time.Duration
 	for _, lateWakes := range []uint32{0, 1, 2, 3, 10} {
 		graces = append(graces, worlds.RateGrace(time.Minute, lateWakes))
@@ -166,7 +177,8 @@ func TestRateGraceDoublesOnEachLateWakeUpToFourTimesTheFirst(t *testing.T) {
 	}
 }
 
-func TestDecideRateWakeGoesAheadWithinItsGraceAtAnyCount(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > decideRateWake > goes ahead within its grace, at any count
+func TestSDKDecideRateWakeGoesAheadWithinItsGraceAtAnyCount(t *testing.T) {
 	if worlds.RateMaxLateWakes != 2 {
 		t.Fatalf("RateMaxLateWakes = %d, want 2", worlds.RateMaxLateWakes)
 	}
@@ -181,14 +193,16 @@ func TestDecideRateWakeGoesAheadWithinItsGraceAtAnyCount(t *testing.T) {
 	}, 30*24*time.Hour)
 }
 
-func TestDecideRateWakeReservesAgainPastItsGraceWhileItCanGrow(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > decideRateWake > is reserved again past its grace while the grace can still grow
+func TestSDKDecideRateWakeReservesAgainPastItsGraceWhileItCanGrow(t *testing.T) {
 	rateWakes(t, []rateWakeCase{
 		{0, 6*time.Second + time.Millisecond, worlds.RateWakeReserveAgain},
 		{1, 24 * time.Hour, worlds.RateWakeReserveAgain},
 	}, 30*24*time.Hour)
 }
 
-func TestDecideRateWakeGoesAheadLateAtTheLargestGraceUpToTheCeiling(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > decideRateWake > goes ahead late at the largest grace, up to the ceiling
+func TestSDKDecideRateWakeGoesAheadLateAtTheLargestGraceUpToTheCeiling(t *testing.T) {
 	ceiling := worlds.RateLateAdmitMax(time.Minute)
 	rateWakes(t, []rateWakeCase{
 		{2, 24*time.Second + time.Millisecond, worlds.RateWakeAcquireLate},
@@ -197,14 +211,16 @@ func TestDecideRateWakeGoesAheadLateAtTheLargestGraceUpToTheCeiling(t *testing.T
 	}, 30*24*time.Hour)
 }
 
-func TestDecideRateWakeFailsALateAdmissionPastTheDeadline(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > decideRateWake > fails a late admission past the deadline rather than going ahead
+func TestSDKDecideRateWakeFailsALateAdmissionPastTheDeadline(t *testing.T) {
 	rateWakes(t, []rateWakeCase{
 		{2, 24*time.Second + time.Millisecond, worlds.RateWakeFail},
 		{2, 24 * time.Second, worlds.RateWakeAcquire},
 	}, 10*time.Second)
 }
 
-func TestRateLimitToleranceIsBurstLessOneIntervals(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > burst > is (burst - 1) intervals, 0 without one
+func TestSDKRateLimitToleranceIsBurstLessOneIntervals(t *testing.T) {
 	call := worlds.RateLimitCall{Key: "k", Limit: 10, Period: time.Minute}
 	interval := 6 * time.Second
 	for _, test := range []struct {
@@ -223,7 +239,8 @@ func TestRateLimitToleranceIsBurstLessOneIntervals(t *testing.T) {
 	}
 }
 
-func TestRateLimitToleranceIsNeverMoreThanThePeriodWhenTheIntervalRoundsUp(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > burst > is never more than the period, even when T rounds up
+func TestSDKRateLimitToleranceIsNeverMoreThanThePeriodWhenTheIntervalRoundsUp(t *testing.T) {
 	huge := worlds.RateLimitCall{Key: "k", Limit: 1<<53 - 1, Period: time.Millisecond}
 	if got := worlds.RateLimitInterval(huge); got != time.Microsecond {
 		t.Fatalf("RateLimitInterval(huge) = %v, want 1µs", got)
@@ -234,7 +251,8 @@ func TestRateLimitToleranceIsNeverMoreThanThePeriodWhenTheIntervalRoundsUp(t *te
 	}
 }
 
-func TestRateLimitBurstMayBeLargerThanTheLimit(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > burst > may be larger than the limit, saving up to a day of the rate
+func TestSDKRateLimitBurstMayBeLargerThanTheLimit(t *testing.T) {
 	call := worlds.RateLimitCall{Key: "k", Limit: 10, Period: time.Minute, Burst: rateBurst(11)}
 	if err := worlds.ValidateRateLimitCall(call); err != nil {
 		t.Fatalf("ValidateRateLimitCall(burst 11) = %v, want nil", err)
@@ -250,7 +268,8 @@ func TestRateLimitBurstMayBeLargerThanTheLimit(t *testing.T) {
 	}
 }
 
-func TestRateLimitBurstAboveTheLimitKeepsItsExactTolerance(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > burst > keeps a burst above the limit at its exact tolerance when T rounds up
+func TestSDKRateLimitBurstAboveTheLimitKeepsItsExactTolerance(t *testing.T) {
 	// 3 per microsecond: the interval rounds 1/3 µs up to 1 µs. A burst of 3
 	// million saves up about one second, not three.
 	fast := worlds.RateLimitCall{Key: "k", Limit: 3_000_000, Period: time.Second}
@@ -267,7 +286,8 @@ func TestRateLimitBurstAboveTheLimitKeepsItsExactTolerance(t *testing.T) {
 	}
 }
 
-func TestRateLimitBurstAdmitsMoreThanTheLimitAtOnceThenOnePerInterval(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > burst > admits a burst larger than the limit at once, then one per interval
+func TestSDKRateLimitBurstAdmitsMoreThanTheLimitAtOnceThenOnePerInterval(t *testing.T) {
 	slots := rateSlots(t, slices.Repeat([]time.Time{rateBurstNow}, 27), rateBurst(25))
 	if !slices.Equal(slots[:25], slices.Repeat([]time.Time{rateBurstNow}, 25)) {
 		t.Fatalf("first slots = %v, want all now", slots[:25])
@@ -277,7 +297,8 @@ func TestRateLimitBurstAdmitsMoreThanTheLimitAtOnceThenOnePerInterval(t *testing
 	}
 }
 
-func TestRateLimitBurstAdmitsAFullBurstOnAnIdleKeyThenOnePerInterval(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > burst > admits a full burst at once on an idle key, then one per interval
+func TestSDKRateLimitBurstAdmitsAFullBurstOnAnIdleKeyThenOnePerInterval(t *testing.T) {
 	slots := rateSlots(t, slices.Repeat([]time.Time{rateBurstNow}, 12), rateBurst(10))
 	if !slices.Equal(slots[:10], slices.Repeat([]time.Time{rateBurstNow}, 10)) {
 		t.Fatalf("first slots = %v, want all now", slots[:10])
@@ -287,14 +308,16 @@ func TestRateLimitBurstAdmitsAFullBurstOnAnIdleKeyThenOnePerInterval(t *testing.
 	}
 }
 
-func TestRateLimitWithoutABurstSpacesCallsAnIntervalApart(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > burst > spaces calls T apart without a burst, as before
+func TestSDKRateLimitWithoutABurstSpacesCallsAnIntervalApart(t *testing.T) {
 	slots := rateSlots(t, slices.Repeat([]time.Time{rateBurstNow}, 3), nil)
 	if want := []time.Time{rateBurstNow, rateBurstNow.Add(6 * time.Second), rateBurstNow.Add(12 * time.Second)}; !slices.Equal(slots, want) {
 		t.Fatalf("slots = %v, want %v", slots, want)
 	}
 }
 
-func TestRateLimitBurstRefillsOnePerIntervalNeverPastTheBurst(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > burst > refills one call per interval, never past the burst
+func TestSDKRateLimitBurstRefillsOnePerIntervalNeverPastTheBurst(t *testing.T) {
 	// A full burst, then an hour idle: still only burst calls go at once.
 	later := rateBurstNow.Add(time.Hour)
 	arrivals := append(slices.Repeat([]time.Time{rateBurstNow}, 10), slices.Repeat([]time.Time{later}, 11)...)
@@ -304,7 +327,8 @@ func TestRateLimitBurstRefillsOnePerIntervalNeverPastTheBurst(t *testing.T) {
 	}
 }
 
-func TestRateLimitBurstMeasuresTheDeadlineFromTatLessTheTolerance(t *testing.T) {
+// SDK: packages/world/src/rate-limits.test.ts > burst > measures the deadline from tat - τ
+func TestSDKRateLimitBurstMeasuresTheDeadlineFromTatLessTheTolerance(t *testing.T) {
 	call := worlds.RateLimitCall{Key: "k", Limit: 10, Period: time.Minute, Burst: rateBurst(3)}
 	interval := 6 * time.Second
 	got := worlds.DecideRateLimit(worlds.RateLimitRequest{

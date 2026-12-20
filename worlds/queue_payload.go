@@ -390,6 +390,9 @@ func (p *QueuePayload) read(wire wirePayload) error {
 		p.HealthCheck = &HealthCheckPayload{CorrelationID: wire.CorrelationID, ProbeRunID: RunID(wire.ProbeRunID)}
 		return nil
 	case wire.LockTick:
+		if !IsLockTickID(wire.ID) {
+			return fmt.Errorf("workflow: the lock tick message has an invalid tick ID %q", wire.ID)
+		}
 		p.LockTick = &LockTickPayload{ID: wire.ID, DeploymentID: wire.DeploymentID}
 		return nil
 	case wire.RunID == "":

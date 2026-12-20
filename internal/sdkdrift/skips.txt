@@ -31,6 +31,8 @@ packages/world-local/src/vercel-deployment-warning.test.ts -- world-local's warn
 packages/world-local/src/db/lock-contention.test.ts -- world-local's SQLite locking.
 packages/world-local/src/db/schema.test.ts -- world-local's SQLite migrations.
 packages/world-local/src/db/write-lock-wait.test.ts -- world-local's SQLite write lock.
+packages/world-local/src/db/driver-close.test.ts -- finalizing the cached statements of world-local's SQLite driver on Bun.
+packages/world-local/src/world-close.test.ts -- closing world-local's undici Agent and HTTP queue; the Go local World delivers in process, and Close releases its database.
 packages/world-local/src/queue-auth.test.ts -- world-local's HTTP queue authentication; the Go local World delivers in process.
 packages/world-local/src/queue-auth-key.test.ts -- world-local's HTTP queue authentication key file.
 packages/world-local/src/queue-auth-key-clear.test.ts -- world-local's HTTP queue authentication key file.
@@ -43,3 +45,9 @@ packages/world-postgres/src/kubernetes/prune/cli.test.ts -- world-postgres's Kub
 packages/world-postgres/src/kubernetes/prune/plan.test.ts -- world-postgres's Kubernetes prune command.
 packages/world-postgres/src/kubernetes/prune/prune.test.ts -- world-postgres's Kubernetes prune command.
 packages/world-postgres/src/kubernetes/prune/prune.fuzz.test.ts -- world-postgres's Kubernetes prune command.
+
+# world-postgres's own configuration and storage.
+packages/world-postgres/src/encryption.test.ts -- world-postgres's dated key list (WORKFLOW_POSTGRES_ENCRYPTION_KEYS) and getEncryptionKeyForRun callback; the Go Postgres World takes one Config.EncryptionKey and derives each run's key from it with worlds.DeriveRunKey in Config.EncryptionScope.
+packages/world-postgres/src/retention-sweep.test.ts -- WORKFLOW_POSTGRES_DATA_RETENTION_DAYS and WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS of world-postgres's sweep; the Go Postgres World deletes a finished run's data after Config.Retention and keeps its metadata.
+packages/world-postgres/src/stored-event.test.ts -- world-postgres's parsing of its event rows: a legacy JSON column, Zod checks of the data and a runs lookup for purged data; the Go Postgres World stores Data as worlds.EncodeEventData's CBOR in one column.
+packages/world-postgres/src/transport-errors.test.ts -- node-postgres error codes, and world-postgres's mapping of a lost connection to a TRANSPORT World error and its retries; the Go Postgres World returns pgx's errors, and a failed delivery is retried by the queue.

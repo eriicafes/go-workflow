@@ -1,11 +1,18 @@
 package worlds_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http/httptest"
+	"reflect"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 // SDK: packages/errors/src/corrupted-event-log-error.test.ts > CorruptedEventLogError > sets the name and extends WorkflowRuntimeError
@@ -173,3 +180,144 @@ type contextViolation struct{ fatal bool }
 
 func (e contextViolation) Error() string { return "context violation" }
 func (e contextViolation) Fatal() bool   { return e.fatal }
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > carries the key, the concurrency asked for and the World's maximum
+func TestSDKLockConcurrencyTooHighCarriesItsKeyConcurrencyAndMaximum(t *testing.T) {
+	want := worlds.LockConcurrencyTooHighError{Key: "stripe", Concurrency: 300, MaxConcurrency: 256}
+	recorded := roundTripError(t, &want)
+	got, ok := errors.AsType[*worlds.LockConcurrencyTooHighError](recorded)
+	if !ok || *got != want {
+		t.Fatalf("recorded = %+v, read back as %+v", recorded, got)
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > says what was asked for and what the World accepts
+func TestSDKLockConcurrencyTooHighSaysWhatWasAskedForAndWhatTheWorldAccepts(t *testing.T) {
+	err := &worlds.LockConcurrencyTooHighError{Key: "stripe", Concurrency: 300, MaxConcurrency: 256}
+	if want := `workflow: lock "stripe" asked for concurrency 300, but the World accepts at most 256`; err.Error() != want {
+		t.Fatalf("message = %q, want %q", err.Error(), want)
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > leaves maxConcurrency unset when the World did not send it
+func TestSDKLockConcurrencyTooHighWithoutTheWorldsMaximum(t *testing.T) {
+	err := &worlds.LockConcurrencyTooHighError{Key: "stripe", Concurrency: 300}
+	if want := `workflow: lock "stripe" asked for concurrency 300, which is more than the World accepts`; err.Error() != want {
+		t.Fatalf("message = %q, want %q", err.Error(), want)
+	}
+	got, ok := errors.AsType[*worlds.LockConcurrencyTooHighError](roundTripError(t, err))
+	if !ok || got.MaxConcurrency != 0 {
+		t.Fatalf("read back as %+v, want no maximum", got)
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > is() recognizes it by name, across realms
+// SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > is registered on globalThis for revivers
+func TestSDKLockConcurrencyTooHighIsRecognizedByName(t *testing.T) {
+	if _, ok := errors.AsType[*worlds.LockConcurrencyTooHighError](roundTripError(t, &worlds.LockConcurrencyTooHighError{Key: "k", Concurrency: 2})); !ok {
+		t.Fatal("a recorded LockConcurrencyTooHighError is not read back as one")
+	}
+	for _, other := range []error{&worlds.LockWaitlistFullError{Key: "k"}, errors.New("nope")} {
+		if _, ok := errors.AsType[*worlds.LockConcurrencyTooHighError](roundTripError(t, other)); ok {
+			t.Errorf("%v is read back as a LockConcurrencyTooHighError", other)
+		}
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockLostError > carries the key, the fencing token and when the lease ran out
+func TestSDKLockLostCarriesItsKeyTokenAndLeaseExpiry(t *testing.T) {
+	want := worlds.LockLostError{Key: "stripe", FencingToken: 7, LeaseExpiresAt: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)}
+	recorded := roundTripError(t, &want)
+	got, ok := errors.AsType[*worlds.LockLostError](recorded)
+	if !ok || got.Key != want.Key || got.FencingToken != want.FencingToken || !got.LeaseExpiresAt.Equal(want.LeaseExpiresAt) {
+		t.Fatalf("recorded = %+v, read back as %+v", recorded, got)
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockLostError > says when the lease ran out, and that nothing more runs under it
+func TestSDKLockLostSaysWhenTheLeaseRanOut(t *testing.T) {
+	err := &worlds.LockLostError{Key: "stripe", FencingToken: 7, LeaseExpiresAt: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)}
+	if want := `workflow: lock "stripe" lease expired at 2026-12-11T10:00:00Z while held, so nothing more can run under it`; err.Error() != want {
+		t.Fatalf("message = %q, want %q", err.Error(), want)
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockLostError > names no time it cannot read
+func TestSDKLockLostNamesNoTimeItDoesNotKnow(t *testing.T) {
+	err := &worlds.LockLostError{Key: "stripe", FencingToken: 7}
+	if want := `workflow: lock "stripe" lease expired at an unknown time while held`; !strings.HasPrefix(err.Error(), want) {
+		t.Fatalf("message = %q, want it to start with %q", err.Error(), want)
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockLostError > is() recognizes it by name, and not the other lock errors
+func TestSDKLockLostIsRecognizedByName(t *testing.T) {
+	if _, ok := errors.AsType[*worlds.LockLostError](roundTripError(t, &worlds.LockLostError{Key: "k", FencingToken: 1, LeaseExpiresAt: time.UnixMilli(0)})); !ok {
+		t.Fatal("a recorded LockLostError is not read back as one")
+	}
+	if _, ok := errors.AsType[*worlds.LockLostError](roundTripError(t, &worlds.LockFailedError{Key: "k", Reason: "expired"})); ok {
+		t.Fatal("a LockFailedError is read back as a LockLostError")
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockFailedError > carries the key and the World's reason
+func TestSDKLockFailedCarriesItsKeyAndReason(t *testing.T) {
+	want := worlds.LockFailedError{Key: "stripe", Reason: "some_future_reason"}
+	if message := want.Error(); !strings.HasPrefix(message, `workflow: lock "stripe" failed before it was held: some_future_reason`) {
+		t.Fatalf("message = %q", message)
+	}
+	recorded := roundTripError(t, &want)
+	got, ok := errors.AsType[*worlds.LockFailedError](recorded)
+	if !ok || *got != want {
+		t.Fatalf("recorded = %+v, read back as %+v", recorded, got)
+	}
+	if _, ok := errors.AsType[*worlds.LockLostError](recorded); ok {
+		t.Fatal("a LockFailedError is read back as a LockLostError")
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > LockFailedError > is() recognizes it by name, and not the other lock errors
+func TestSDKLockFailedIsRecognizedByName(t *testing.T) {
+	if _, ok := errors.AsType[*worlds.LockFailedError](roundTripError(t, &worlds.LockFailedError{Key: "k", Reason: "r"})); !ok {
+		t.Fatal("a recorded LockFailedError is not read back as one")
+	}
+	if _, ok := errors.AsType[*worlds.LockFailedError](roundTripError(t, &worlds.LockLostError{Key: "k", FencingToken: 1, LeaseExpiresAt: time.UnixMilli(0)})); ok {
+		t.Fatal("a LockLostError is read back as a LockFailedError")
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > a lock key in an error message > is escaped, so a key with line breaks forges no log line
+func TestSDKALockKeyIsEscapedInErrorMessages(t *testing.T) {
+	key := "k\n[workflow-sdk] forged\r\x1b[2K"
+	for _, err := range []error{
+		&worlds.LockWaitlistFullError{Key: key},
+		&worlds.LockLostError{Key: key, FencingToken: 3, LeaseExpiresAt: time.UnixMilli(0)},
+		&worlds.LockConcurrencyTooHighError{Key: key, Concurrency: 300},
+		&worlds.LockConcurrencyTooHighError{Key: key, Concurrency: 300, MaxConcurrency: 256},
+		&worlds.LockFailedError{Key: key, Reason: "some_reason"},
+	} {
+		message := err.Error()
+		if !strings.Contains(message, strconv.Quote(key)) || strings.ContainsAny(message, "\n\r\x1b") {
+			t.Errorf("message = %q, want the key quoted on one line", message)
+		}
+	}
+}
+
+// SDK: packages/errors/src/lock-errors.test.ts > TooEarlyError lockTick > carries the lock tick of a waiting call, and none without one
+func TestSDKTooEarlyCarriesTheLockTickOfAWaitingCall(t *testing.T) {
+	at := time.UnixMilli(1_900_000_000_000).UTC()
+	for _, early := range []*worlds.TooEarlyError{
+		{RetryAfter: 900 * time.Second, RetryAt: &at, LockTick: &worlds.LockTickRef{ID: "lt:1", At: at}},
+		{RetryAfter: time.Second},
+	} {
+		world := earlyWorld{World: testworld.New(nil), err: early}
+		server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
+		_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_a"})
+		server.Close()
+		world.Close()
+		got, ok := errors.AsType[*worlds.TooEarlyError](err)
+		if !ok || !reflect.DeepEqual(got.LockTick, early.LockTick) {
+			t.Errorf("EventsCreate = %#v, want the lock tick %+v", err, early.LockTick)
+		}
+	}
+}

@@ -674,12 +674,16 @@ type LockLostError struct {
 	Key string
 	// FencingToken is the lost slot's fencing token.
 	FencingToken uint64
-	// LeaseExpiresAt is when the slot's lease ran out.
+	// LeaseExpiresAt is when the slot's lease ran out, zero when unknown.
 	LeaseExpiresAt time.Time
 }
 
 func (e *LockLostError) Error() string {
-	return fmt.Sprintf("workflow: lock %q lease expired at %s while held, so nothing more can run under it", e.Key, e.LeaseExpiresAt.Format(time.RFC3339Nano))
+	at := "an unknown time"
+	if !e.LeaseExpiresAt.IsZero() {
+		at = e.LeaseExpiresAt.Format(time.RFC3339Nano)
+	}
+	return fmt.Sprintf("workflow: lock %q lease expired at %s while held, so nothing more can run under it", e.Key, at)
 }
 
 // The codes of a lock write a World refuses for good, with nothing
