@@ -296,7 +296,7 @@ func TestRefusesANewerSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("PRAGMA user_version = 2"); err != nil {
+	if _, err := db.Exec("PRAGMA user_version = 1000"); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
@@ -307,6 +307,21 @@ func TestRefusesANewerSchema(t *testing.T) {
 	defer newer.Close()
 	if err := newer.Prepare(context.Background()); err == nil || !strings.Contains(err.Error(), "is newer than") {
 		t.Fatalf("Prepare = %v, want the newer schema refused", err)
+	}
+}
+
+func TestCapabilitiesReportLocksAndRateLimits(t *testing.T) {
+	t.Parallel()
+	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
+	capabilities := world.Capabilities()
+	if !capabilities.RateLimits || !capabilities.RateEventsInBatch || !capabilities.Locks || !capabilities.LockTicks || !capabilities.ConsumedThrough || !capabilities.BatchOutcomeBarrier {
+		t.Fatalf("capabilities = %+v", capabilities)
+	}
+	if _, ok := any(world).(worlds.Locks); !ok {
+		t.Fatal("World does not implement worlds.Locks")
+	}
+	if version := worlds.MintedSpecVersion(capabilities); version != 11 {
+		t.Fatalf("runs are minted at spec %d, want 11", version)
 	}
 }
 

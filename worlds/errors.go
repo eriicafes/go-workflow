@@ -682,6 +682,38 @@ func (e *LockLostError) Error() string {
 	return fmt.Sprintf("workflow: lock %q lease expired at %s while held, so nothing more can run under it", e.Key, e.LeaseExpiresAt.Format(time.RFC3339Nano))
 }
 
+// The codes of a lock write a World refuses for good, with nothing
+// committed. None is a conflict: a client reading one as already created
+// would take the write as committed.
+const (
+	// LockRequestMismatch refuses a call already asked for with another
+	// key, concurrency or lease.
+	LockRequestMismatch = "lock-request-mismatch"
+	// LockAcquiredWithoutCreated refuses a lock_acquired whose slot holds no
+	// lock_created of the call.
+	LockAcquiredWithoutCreated = "lock-acquired-without-lock-created"
+	// LockNotHeld refuses a lock_released under a token the call never held.
+	LockNotHeld = "lock-not-held"
+	// LockCallUnknown refuses a lock write for a call the run never created.
+	LockCallUnknown = "lock-call-unknown"
+)
+
+// LockRefusedError is a lock write a World refuses for good, with nothing
+// committed. It matches ErrEventInvalid.
+type LockRefusedError struct {
+	// Code is why: LockRequestMismatch, LockAcquiredWithoutCreated,
+	// LockNotHeld or LockCallUnknown.
+	Code string `cbor:"code"`
+	// Message describes the refusal.
+	Message string `cbor:"message"`
+}
+
+func (e *LockRefusedError) Error() string {
+	return fmt.Sprintf("workflow: lock write refused, %s: %s", e.Code, e.Message)
+}
+
+func (e *LockRefusedError) Is(target error) bool { return target == ErrEventInvalid }
+
 // DeliveryRetryDelay returns how long a World waits before retrying a
 // delivery that failed with err: backoff, or longer when err is a
 // *ThrottleError asking for more, so a retry does not run into the same rate

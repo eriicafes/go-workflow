@@ -1,0 +1,238 @@
+package localworld
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/eriicafes/go-workflow/worlds"
+)
+
+// TestRateCreatedReservesSlots checks a rate_created commits rate_acquired
+// when its key's slot is now and rate_created with the slot when it is
+// later, one interval after the slot before, and stores the key's next free
+// slot.
+func TestRateCreatedReservesSlots(t *testing.T) {
+	t.Parallel()
+	world := storageWorld(t, Config{})
+	runID := startedRun(t, world)
+	first, err := writeInBand(t, world, runID, rateCreated(t, "rate_a", "key", time.Hour))
+	if err != nil || first.EventType != worlds.EventTypeRateAcquired {
+		t.Fatalf("first call = %+v err=%v, want rate_acquired", first, err)
+	}
+	var acquired worlds.DataRateAcquired
+	if err := json.Unmarshal(first.Data, &acquired); err != nil || acquired.AcquireAt == nil || acquired.AcquireAt.After(first.CreatedAt) || acquired.CreatedSlot != nil {
+		t.Fatalf("first call data = %s err=%v", first.Data, err)
+	}
+	second, err := writeInBand(t, world, runID, rateCreated(t, "rate_b", "key", time.Hour))
+	if err != nil || second.EventType != worlds.EventTypeRateCreated {
+		t.Fatalf("second call = %+v err=%v, want rate_created", second, err)
+	}
+	var created worlds.DataRateCreated
+	if err := json.Unmarshal(second.Data, &created); err != nil || created.AcquireAt == nil || created.AllowReservedKey || created.CreatorMessageID != "msg" {
+		t.Fatalf("second call data = %s err=%v", second.Data, err)
+	}
+	if wait := created.AcquireAt.Sub(*acquired.AcquireAt); wait < time.Hour-time.Millisecond || wait > time.Hour+time.Second {
+		t.Fatalf("second slot %s after the first, want an hour", wait)
+	}
+	tat := scalar[int64](t, world, "SELECT tat_us FROM rate_limits WHERE tag = '' AND key = 'key'")
+	if want := created.AcquireAt.Add(time.Hour); time.UnixMicro(tat).Sub(want).Abs() > time.Millisecond {
+		t.Fatalf("stored tat = %s, want %s", time.UnixMicro(tat).UTC(), want)
+	}
+}
+
+// TestRateCreatedPastItsDeadlineReservesNothing checks a call whose slot
+// comes after its deadline commits rate_failed and leaves the key's next
+// free slot alone.
+func TestRateCreatedPastItsDeadlineReservesNothing(t *testing.T) {
+	t.Parallel()
+	world := storageWorld(t, Config{})
+	runID := startedRun(t, world)
+	if _, err := writeInBand(t, world, runID, rateCreated(t, "rate_a", "key", time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	tat := scalar[int64](t, world, "SELECT tat_us FROM rate_limits WHERE key = 'key'")
+	call := rateCall("key", time.Hour)
+	call.ExpiresAt = time.Now().Add(time.Minute)
+	failed, err := writeInBand(t, world, runID, callEvent(t, worlds.EventTypeRateCreated, "rate_b", call))
+	if err != nil || failed.EventType != worlds.EventTypeRateFailed {
+		t.Fatalf("late call = %+v err=%v, want rate_failed", failed, err)
+	}
+	var data worlds.DataRateFailed
+	if err := json.Unmarshal(failed.Data, &data); err != nil || data.Reason != "max_wait" || data.AcquireAt == nil {
+		t.Fatalf("rate_failed data = %s err=%v", failed.Data, err)
+	}
+	if after := scalar[int64](t, world, "SELECT tat_us FROM rate_limits WHERE key = 'key'"); after != tat {
+		t.Fatalf("tat moved from %d to %d", tat, after)
+	}
+}
+
+// TestRateWritesAreRefused checks the rate writes a World refuses, and that
+// a refused write reserves nothing.
+func TestRateWritesAreRefused(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	world := storageWorld(t, Config{})
+	runID := startedRun(t, world)
+	if _, err := writeInBand(t, world, runID, rateCreated(t, "rate_taken", "key", time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	reserved := rateCall("$key", time.Second)
+	unlimited := rateCall("other", time.Second)
+	unlimited.Limit = 0
+	finished := startedRun(t, world)
+	appendEvent(t, world, finished, worlds.EventTypeRunCancelled, "", nil)
+	for name, refusal := range map[string]struct {
+		runID   worlds.RunID
+		event   worlds.EventsCreateEvent
+		inBand  bool
+		matches error
+	}{
+		"out of band":     {runID, rateCreated(t, "rate_a", "other", time.Second), false, worlds.ErrEventInvalid},
+		"reserved key":    {runID, callEvent(t, worlds.EventTypeRateCreated, "rate_b", reserved), true, worlds.ErrRateLimitCallInvalid},
+		"invalid limit":   {runID, callEvent(t, worlds.EventTypeRateCreated, "rate_c", unlimited), true, worlds.ErrRateLimitCallInvalid},
+		"repeated call":   {runID, rateCreated(t, "rate_taken", "other", time.Second), true, worlds.ErrEntityConflict},
+		"rate_failed":     {runID, callEvent(t, worlds.EventTypeRateFailed, "rate_d", worlds.DataRateFailed{Reason: "max_wait"}), true, worlds.ErrEventInvalid},
+		"no created slot": {runID, callEvent(t, worlds.EventTypeRateAcquired, "rate_taken", worlds.DataRateAcquired{}), true, worlds.ErrEventInvalid},
+		"finished run":    {finished, rateCreated(t, "rate_e", "other", time.Second), true, worlds.ErrEntityConflict},
+	} {
+		var err error
+		if refusal.inBand {
+			_, err = writeInBand(t, world, refusal.runID, refusal.event)
+		} else {
+			_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: refusal.runID, Event: refusal.event})
+		}
+		if !errors.Is(err, refusal.matches) || !errors.Is(err, worlds.ErrEventInvalid) && !errors.Is(err, worlds.ErrEntityConflict) {
+			t.Errorf("%s = %v, want %v", name, err, refusal.matches)
+		}
+	}
+	allowed := rateCall("$key", time.Second)
+	allowed.AllowReservedKey = true
+	if result, err := writeInBand(t, world, runID, callEvent(t, worlds.EventTypeRateCreated, "rate_f", allowed)); err != nil || result.EventType != worlds.EventTypeRateAcquired {
+		t.Fatalf("reserved key allowed = %+v err=%v", result, err)
+	}
+	if keys := scalar[int](t, world, "SELECT count(*) FROM rate_limits"); keys != 2 {
+		t.Fatalf("%d keys reserved, want the two calls admitted", keys)
+	}
+}
+
+// TestRateAcquiredTakesTheRecordedSlot checks a rate_acquired is refused
+// before its call's slot and commits the recorded slot once it comes, once.
+func TestRateAcquiredTakesTheRecordedSlot(t *testing.T) {
+	t.Parallel()
+	world := storageWorld(t, Config{})
+	runID := startedRun(t, world)
+	if _, err := writeInBand(t, world, runID, rateCreated(t, "rate_a", "key", 300*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := writeInBand(t, world, runID, rateCreated(t, "rate_b", "key", 300*time.Millisecond))
+	if err != nil || waiting.EventType != worlds.EventTypeRateCreated {
+		t.Fatalf("waiting call = %+v err=%v", waiting, err)
+	}
+	slot, _ := worlds.EventSlot(waiting.EventID)
+	claim := callEvent(t, worlds.EventTypeRateAcquired, "rate_b", worlds.DataRateAcquired{CreatedSlot: &slot})
+	_, err = writeInBand(t, world, runID, claim)
+	if early, ok := errors.AsType[*worlds.TooEarlyError](err); !ok || early.RetryAfter != time.Second {
+		t.Fatalf("early claim = %v, want too early by a second", err)
+	}
+	wrongSlot := slot - 1
+	if _, err := writeInBand(t, world, runID, callEvent(t, worlds.EventTypeRateAcquired, "rate_b", worlds.DataRateAcquired{CreatedSlot: &wrongSlot})); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("claim of another slot = %v, want ErrEntityConflict", err)
+	}
+	time.Sleep(350 * time.Millisecond)
+	acquired, err := writeInBand(t, world, runID, claim)
+	if err != nil || acquired.EventType != worlds.EventTypeRateAcquired {
+		t.Fatalf("claim = %+v err=%v", acquired, err)
+	}
+	var created, data worlds.DataRateAcquired
+	_ = json.Unmarshal(waiting.Data, &created)
+	if err := json.Unmarshal(acquired.Data, &data); err != nil || data.CreatedSlot == nil || *data.CreatedSlot != slot || !data.AcquireAt.Equal(*created.AcquireAt) || *data.Key != "key" {
+		t.Fatalf("claim data = %s err=%v", acquired.Data, err)
+	}
+	if _, err := writeInBand(t, world, runID, claim); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("second claim = %v, want ErrEntityConflict", err)
+	}
+}
+
+// TestLateRateAcquiredReservesAgain checks a call woken past its grace is
+// reserved again, with one more late wake, and what that decided committed
+// in its place.
+func TestLateRateAcquiredReservesAgain(t *testing.T) {
+	t.Parallel()
+	world := storageWorld(t, Config{})
+	runID := startedRun(t, world)
+	if _, err := writeInBand(t, world, runID, rateCreated(t, "rate_a", "key", time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := writeInBand(t, world, runID, rateCreated(t, "rate_b", "key", time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The slot came ten minutes ago, past its grace of a minute.
+	var data worlds.DataRateCreated
+	_ = json.Unmarshal(waiting.Data, &data)
+	past := clock().Add(-10 * time.Minute)
+	data.AcquireAt = &past
+	rewriteEvent(t, world, runID, waiting.EventID, data)
+	slot, _ := worlds.EventSlot(waiting.EventID)
+	again, err := writeInBand(t, world, runID, callEvent(t, worlds.EventTypeRateAcquired, "rate_b", worlds.DataRateAcquired{CreatedSlot: &slot}))
+	if err != nil || again.EventType != worlds.EventTypeRateCreated {
+		t.Fatalf("late claim = %+v err=%v, want rate_created", again, err)
+	}
+	var reserved worlds.DataRateCreated
+	if err := json.Unmarshal(again.Data, &reserved); err != nil || reserved.LateWakes == nil || *reserved.LateWakes != 1 || reserved.CreatorMessageID != "msg" || !reserved.AcquireAt.After(clock()) {
+		t.Fatalf("reserved again = %s err=%v", again.Data, err)
+	}
+}
+
+// TestRateEventsInBatch checks an in-band batch decides each rate write as
+// the single write does, in order, and an out-of-band batch refuses them.
+func TestRateEventsInBatch(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	world := storageWorld(t, Config{})
+	runID := startedRun(t, world)
+	events := []worlds.EventsCreateEvent{rateCreated(t, "rate_a", "key", time.Hour), rateCreated(t, "rate_b", "key", time.Hour)}
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: events})
+	if err != nil || batch.AllocatedEventCount != 2 || batch.Results[0].EventType != worlds.EventTypeRateAcquired || batch.Results[1].EventType != worlds.EventTypeRateCreated {
+		t.Fatalf("in-band batch = %+v err=%v", batch, err)
+	}
+	events = []worlds.EventsCreateEvent{rateCreated(t, "rate_c", "key", time.Hour)}
+	unfenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: events})
+	if err != nil || !errors.Is(unfenced.Results[0].Err, worlds.ErrEventInvalid) {
+		t.Fatalf("out-of-band batch = %+v err=%v", unfenced, err)
+	}
+}
+
+// rateCall returns a call of one slot per period on key, with a day to
+// wait.
+func rateCall(key string, period time.Duration) worlds.DataRateCreated {
+	return worlds.DataRateCreated{Key: key, Limit: 1, PeriodMs: uint64(period.Milliseconds()), ExpiresAt: time.Now().Add(24 * time.Hour), CreatorMessageID: "msg"}
+}
+
+// rateCreated returns the rate_created of rateCall.
+func rateCreated(t *testing.T, correlationID, key string, period time.Duration) worlds.EventsCreateEvent {
+	t.Helper()
+	return callEvent(t, worlds.EventTypeRateCreated, correlationID, rateCall(key, period))
+}
+
+// rewriteEvent replaces the Data of the run's event eventID with value.
+func rewriteEvent(t *testing.T, world *World, runID worlds.RunID, eventID worlds.EventID, value any) {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.write(context.Background(), func(s *store) error {
+		event, ok, err := s.readEvent(runID, eventSlot(worlds.Event{EventID: eventID}))
+		if err != nil || !ok {
+			return errors.Join(err, worlds.ErrEventNotFound)
+		}
+		event.Data = data
+		return s.updateEventData(event)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

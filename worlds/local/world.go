@@ -332,10 +332,23 @@ func (w *World) Analytics() worlds.Analytics {
 }
 func (w *World) Capabilities() worlds.Capabilities {
 	return worlds.Capabilities{
-		HookRetention:      &worlds.Active{Active: true},
-		AtomicStartHook:    &worlds.Active{Active: true},
-		MaxConcurrency:     true,
-		InBandFence:        true,
+		HookRetention:   &worlds.Active{Active: true},
+		AtomicStartHook: &worlds.Active{Active: true},
+		MaxConcurrency:  true,
+		InBandFence:     true,
+		// An in-band write's ConsumedThrough is stored on its event.
+		ConsumedThrough: true,
+		// An in-band batch refuses every event after an outcome it refused.
+		BatchOutcomeBarrier: true,
+		// A rate limit key's next free slot is a row, reserved in the
+		// transaction of its rate_created, in a batch too.
+		RateLimits:        true,
+		RateEventsInBatch: true,
+		// A lock key's holders and queue are a row, decided on in the
+		// transaction of the lock write, and a run's calls are reclaimed in
+		// the transaction that ends it. Lock answers name ticks.
+		Locks:              true,
+		LockTicks:          true,
 		HookResumeDedup:    true,
 		HookForceClaim:     true,
 		DeploymentAffinity: w.deploymentAffinity,
