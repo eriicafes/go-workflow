@@ -754,7 +754,7 @@ func (w *flakyEventWorld) EventsCreate(ctx context.Context, input worlds.EventsC
 // retriedFor reports whether err, a delivery's outcome, retries the
 // delivery for the World error cause, whose message it carries.
 func retriedFor(err, cause error) bool {
-	_, redelivery := worlds.RedeliveryOf(err)
+	_, redelivery := redeliveryOf(err)
 	return err != nil && !redelivery && strings.Contains(err.Error(), cause.Error())
 }
 
@@ -829,19 +829,19 @@ func TestInlineStepStorageErrorRetriesDeliveryAndCompletesStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	delivery := world.QueuedMessages()[0].Input
+	delivery := world.QueuedMessages()[0]
 	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
 	before := inlineCounter.Load()
 	// fn runs, then recording step_completed fails, so the delivery returns
 	// the storage error instead of failing the run.
-	if err := runtime.Execute(ctx, delivery); !retriedFor(err, storageErr) {
+	if err := execute(ctx, runtime, delivery); !retriedFor(err, storageErr) {
 		t.Fatalf("first delivery error = %v, want the storage error", err)
 	}
 	// The retried delivery finds the attempt without a result, starts
 	// another, and completes the step.
 	retried := delivery
-	retried.DeliveryCount, retried.Attempt = 2, 2
-	if err := runtime.Execute(ctx, retried); err != nil {
+	retried.Meta.DeliveryCount, retried.Meta.Attempt = 2, 2
+	if err := execute(ctx, runtime, retried); err != nil {
 		t.Fatalf("retried delivery: %v", err)
 	}
 	if calls := inlineCounter.Load() - before; calls != 2 {
@@ -926,7 +926,7 @@ func TestInlineStepStorageErrorBeforeItIsCreatedRecordsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}).Execute(ctx, world.QueuedMessages()[0].Input); !retriedFor(err, storageErr) {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}, world.QueuedMessages()[0]); !retriedFor(err, storageErr) {
 		t.Fatalf("delivery error = %v, want the storage error", err)
 	}
 	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
@@ -966,7 +966,7 @@ func TestInlineStepHandsItsRetryOverOnceItIsRecorded(t *testing.T) {
 
 	// The attempt fails, and recording its step_retrying fails, so nothing
 	// hands the retry over.
-	if err := runtime.Execute(ctx, first.Input); !retriedFor(err, storageErr) {
+	if err := execute(ctx, runtime, first); !retriedFor(err, storageErr) {
 		t.Fatalf("delivery error = %v, want the storage error", err)
 	}
 	if queued := world.QueuedMessages(); len(queued) != 1 || queued[0].ID != first.ID {
@@ -975,9 +975,9 @@ func TestInlineStepHandsItsRetryOverOnceItIsRecorded(t *testing.T) {
 
 	// The flow's redelivery finds the attempt without a result and runs the
 	// next one.
-	redelivery := first.Input
-	redelivery.DeliveryCount = 2
-	if err := runtime.Execute(ctx, redelivery); err != nil {
+	redelivery := first
+	redelivery.Meta.DeliveryCount = 2
+	if err := execute(ctx, runtime, redelivery); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)
@@ -1163,15 +1163,15 @@ func TestBackgroundRunsInlineAndHandsRetriesToStepDeliveries(t *testing.T) {
 		stepDeliveries := 0
 		for len(world.QueuedMessages()) != 0 {
 			message := world.QueuedMessages()[0]
-			if err := runtime.Execute(ctx, message.Input); err != nil {
+			if err := execute(ctx, runtime, message); err != nil {
 				// The retry's message is delivered again once it is due.
-				if redelivery, ok := worlds.RedeliveryOf(err); ok {
+				if redelivery, ok := redeliveryOf(err); ok {
 					time.Sleep(redelivery.After)
 					continue
 				}
 				t.Fatal(err)
 			}
-			if message.Input.StepID != nil {
+			if message.Message.WorkflowInvoke.StepID != "" {
 				stepDeliveries++
 			}
 			if err := world.Acknowledge(ctx, message.ID); err != nil {
@@ -1278,6 +1278,38 @@ func TestStepValuesThatDoNotEncodeFailWithASerializationError(t *testing.T) {
 // step inline, so every step runs as a step delivery.
 type noInlineSteps worlds.RunnerSet
 
-func (r noInlineSteps) Execute(ctx context.Context, runtime worlds.Runtime, input worlds.QueueInput) error {
-	return worlds.RunnerSet(r).Execute(workflow.SetMaxInlineSteps(ctx, 0), runtime, input)
+func (r noInlineSteps) Execute(ctx context.Context, runtime worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	return worlds.RunnerSet(r).Execute(workflow.SetMaxInlineSteps(ctx, 0), runtime, message, meta)
+}
+
+// execute executes message with runtime, and returns a *redelivered error
+// when the delivery asks for its message again.
+func execute(ctx context.Context, runtime worlds.BoundExecutor, message testworld.QueueMessage) error {
+	result, err := runtime.Execute(ctx, message.Message, message.Meta)
+	if err == nil && result.Timeout != nil {
+		return &redelivered{After: *result.Timeout}
+	}
+	return err
+}
+
+// redelivered is the error execute returns for a delivery that asks for its
+// message again after After.
+type redelivered struct{ After time.Duration }
+
+func (r *redelivered) Error() string { return fmt.Sprintf("redeliver after %s", r.After) }
+
+// redeliveryOf reports the redelivery err is.
+func redeliveryOf(err error) (*redelivered, bool) {
+	var redelivery *redelivered
+	ok := errors.As(err, &redelivery)
+	return redelivery, ok
+}
+
+// flowMessage returns a flow delivery of run runID of the workflow
+// workflowName.
+func flowMessage(runID, workflowName string) testworld.QueueMessage {
+	return testworld.QueueMessage{
+		Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: worlds.RunID(runID), RunSpecVersion: worlds.SpecVersion}},
+		Meta:    worlds.QueueMeta{QueueName: worlds.WorkflowQueueName(workflowName), Attempt: 1, DeliveryCount: 1},
+	}
 }

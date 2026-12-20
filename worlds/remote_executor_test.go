@@ -40,21 +40,21 @@ func remoteApp(t *testing.T, status int, body string) (*httptest.Server, *[]remo
 	return server, &requests
 }
 
-func TestRemoteExecutorSendsTheSDKMessageUnchanged(t *testing.T) {
+func TestRemoteExecutorSendsTheMessageAsAFlowRouteReadsIt(t *testing.T) {
 	server, requests := remoteApp(t, http.StatusOK, `{"ok":true}`)
-	message := `{"runId":"wrun_1","traceCarrier":{"traceparent":"00-x"},"stepInput":{"__type":"Uint8Array","data":"AQID"}}`
-	sdk, err := json.Marshal(map[string]any{"queueName": "__wkf_workflow_workflow//./workflows/a//a", "message": json.RawMessage(message)})
-	if err != nil {
+	message := `{"runId":"wrun_1","traceCarrier":{"traceparent":"00-x"},"stepId":"step_1","stepName":"step//./w//s","stepInput":{"input":{"__type":"Uint8Array","data":"AQID"}}}`
+	var payload worlds.QueuePayload
+	if err := json.Unmarshal([]byte(message), &payload); err != nil {
 		t.Fatal(err)
 	}
 	created := time.Date(2026, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
-	input := worlds.QueueInput{RunID: "wrun_1", WorkflowName: "ignored", SDKMessage: sdk, MessageID: "msg_1", Attempt: 2, DeliveryCount: 3, CreatedAt: created}
-	if err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL), Token: "secret"}).Execute(context.Background(), nil, input); err != nil {
+	meta := worlds.QueueMeta{QueueName: "__wkf_workflow_workflow//./workflows/a//a", MessageID: "msg_1", Attempt: 2, DeliveryCount: 3, CreatedAt: created}
+	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL), Token: "secret"}).Execute(context.Background(), nil, payload, meta); err != nil {
 		t.Fatal(err)
 	}
 	got := (*requests)[0]
 	if got.body != message {
-		t.Fatalf("body = %s, want the SDK message unchanged", got.body)
+		t.Fatalf("body = %s, want %s", got.body, message)
 	}
 	want := map[string]string{
 		"Authorization":                "Bearer secret",
@@ -70,35 +70,26 @@ func TestRemoteExecutorSendsTheSDKMessageUnchanged(t *testing.T) {
 			t.Errorf("%s = %q, want %q", name, got.header.Get(name), value)
 		}
 	}
+	if got := (*requests)[0]; got.header.Get("Authorization") == "" {
+		t.Fatal("sent no Authorization header with a token")
+	}
 }
 
-func TestRemoteExecutorBuildsAMessageForAGoDelivery(t *testing.T) {
+func TestRemoteExecutorSendsNoTokenItDoesNotHave(t *testing.T) {
 	server, requests := remoteApp(t, http.StatusOK, `{"ok":true}`)
-	stepID := worlds.StepID("step_1")
-	input := worlds.QueueInput{RunID: "wrun_1", WorkflowName: "workflow//./w//w", StepID: &stepID, StepName: "step//./w//s", RunSpecVersion: 9, Recovery: true, MessageID: "msg_1"}
-	if err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, input); err != nil {
+	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err != nil {
 		t.Fatal(err)
 	}
 	got := (*requests)[0]
-	if got.header.Get("x-vqs-queue-name") != "__wkf_workflow_workflow//./w//w" || got.header.Get("x-vqs-message-attempt") != "1" {
+	if got.header.Get("Authorization") != "" || got.header.Get("x-vqs-message-attempt") != "1" {
 		t.Fatalf("headers = %v", got.header)
-	}
-	var message map[string]any
-	if err := json.Unmarshal([]byte(got.body), &message); err != nil {
-		t.Fatal(err)
-	}
-	if message["runId"] != "wrun_1" || message["stepId"] != "step_1" || message["stepName"] != "step//./w//s" || message["recovery"] != true || message["runSpecVersion"] != 9.0 {
-		t.Fatalf("message = %#v", message)
-	}
-	if got.header.Get("Authorization") != "" {
-		t.Fatal("sent an Authorization header without a token")
 	}
 }
 
 func TestRemoteExecutorSendsItsHeader(t *testing.T) {
 	server, requests := remoteApp(t, http.StatusOK, `{"ok":true}`)
 	header := http.Header{"x-proxy-key": {"key"}, "X-Vqs-Message-Id": {"overridden"}}
-	if err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL), Header: header}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"}); err != nil {
+	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL), Header: header}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err != nil {
 		t.Fatal(err)
 	}
 	got := (*requests)[0].header
@@ -127,13 +118,14 @@ func TestRemoteExecutorMapsTheHandlerResult(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			server, _ := remoteApp(t, http.StatusOK, test.body)
-			err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"})
-			redelivery, ok := worlds.RedeliveryOf(err)
+			result, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"})
 			switch {
-			case test.want == nil && err != nil:
-				t.Fatalf("err = %v, want an acknowledgement", err)
-			case test.want != nil && (!ok || redelivery.After != *test.want):
-				t.Fatalf("err = %v, want a redelivery after %s", err, *test.want)
+			case err != nil:
+				t.Fatal(err)
+			case test.want == nil && result.Timeout != nil:
+				t.Fatalf("timeout = %s, want an acknowledgement", *result.Timeout)
+			case test.want != nil && (result.Timeout == nil || *result.Timeout != *test.want):
+				t.Fatalf("result = %+v, want a redelivery after %s", result, *test.want)
 			}
 		})
 	}
@@ -141,12 +133,11 @@ func TestRemoteExecutorMapsTheHandlerResult(t *testing.T) {
 
 func TestRemoteExecutorFailsOnRefusals(t *testing.T) {
 	server, _ := remoteApp(t, http.StatusUnauthorized, `{"error":"no"}`)
-	if err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"}); !errors.Is(err, worlds.ErrRemoteUnauthorized) {
+	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); !errors.Is(err, worlds.ErrRemoteUnauthorized) {
 		t.Fatalf("401: err = %v, want ErrRemoteUnauthorized", err)
 	}
 	server, _ = remoteApp(t, http.StatusInternalServerError, `"Error: boom"`)
-	err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"})
-	if _, redelivery := worlds.RedeliveryOf(err); err == nil || redelivery {
+	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err == nil {
 		t.Fatalf("500: err = %v, want an error the World retries", err)
 	}
 }
@@ -161,7 +152,7 @@ func TestRemoteExecutorDeliversToTheDeploymentsFlowURL(t *testing.T) {
 	paths := []string{}
 	executor := worlds.RemoteExecutor{FlowURL: flowURL}
 	for _, deployment := range []string{"dpl_1", ""} {
-		if err := executor.Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1", DeploymentID: deployment}); err != nil {
+		if _, err := executor.Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1", DeploymentID: deployment}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -178,10 +169,15 @@ func TestRemoteExecutorDeliversToTheDeploymentsFlowURL(t *testing.T) {
 
 func TestRemoteExecutorFailsWithoutAFlowURL(t *testing.T) {
 	failing := worlds.FlowURLFunc(func(context.Context, string) (string, error) { return "", errors.New("unknown deployment") })
-	if err := (worlds.RemoteExecutor{FlowURL: failing}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1", DeploymentID: "dpl_gone"}); err == nil || !strings.Contains(err.Error(), "unknown deployment") {
+	if _, err := (worlds.RemoteExecutor{FlowURL: failing}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1", DeploymentID: "dpl_gone"}); err == nil || !strings.Contains(err.Error(), "unknown deployment") {
 		t.Fatalf("err = %v, want the FlowURL error", err)
 	}
-	if err := (worlds.RemoteExecutor{}).Execute(context.Background(), nil, worlds.QueueInput{RunID: "wrun_1", MessageID: "msg_1"}); err == nil {
+	if _, err := (worlds.RemoteExecutor{}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err == nil {
 		t.Fatal("a RemoteExecutor without a FlowURL delivered")
 	}
+}
+
+// remoteFlow returns a flow message of run wrun_1.
+func remoteFlow() worlds.QueuePayload {
+	return worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_1"}}
 }

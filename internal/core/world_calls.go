@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"go.opentelemetry.io/otel/trace"
+	"math"
 	"reflect"
 	"strings"
 	"time"
@@ -40,17 +41,22 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 	case request.EventsList != nil:
 		input := request.EventsList.Input
 		list := worlds.EventsListInput{RunID: worlds.RunID(input.RunID), ResolveData: worlds.EventsResolveDataAll}
-		if input.Cursor != nil {
-			list.Pagination.Cursor = *input.Cursor
-		}
-		if input.Limit != nil {
-			list.Pagination.Limit = int(*input.Limit)
+		if pagination := input.Pagination; pagination != nil {
+			if pagination.Cursor != nil {
+				list.Pagination.Cursor = *pagination.Cursor
+			}
+			if pagination.Limit != nil {
+				list.Pagination.Limit = int(*pagination.Limit)
+			}
+			if pagination.SortOrder != nil {
+				list.Pagination.SortOrder = worlds.SortOrder(*pagination.SortOrder)
+			}
 		}
 		page, err := world.EventsList(ctx, list)
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
-		result := protocol.EventPage{Data: make([]protocol.Event, 0, len(page.Data))}
+		result := protocol.EventsPage{Data: make([]protocol.Event, 0, len(page.Data)), HasMore: page.HasMore}
 		for _, event := range page.Data {
 			converted, err := fromEvent(event)
 			if err != nil {
@@ -58,13 +64,14 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 			}
 			result.Data = append(result.Data, converted)
 		}
-		if page.HasMore {
+		if page.Cursor != "" {
 			result.Cursor = &page.Cursor
 		}
-		if page.Snapshot.InBandCount > 0 {
-			count := uint64(page.Snapshot.InBandCount)
-			result.InBandCount = &count
+		if page.MaxEvents > 0 {
+			maxEvents := uint32(page.MaxEvents)
+			result.MaxEvents = &maxEvents
 		}
+		result.Snapshot = &protocol.EventLogSnapshot{EventCount: uint64(page.Snapshot.EventCount), InBandCount: uint64(page.Snapshot.InBandCount)}
 		return protocol.WorldResult{Events: &result}, nil
 	case request.EventsGet != nil:
 		input := request.EventsGet.Input
@@ -89,24 +96,62 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{EventBatch: &result}, nil
+	case request.EventsCreateRun != nil:
+		result, err := createRun(ctx, world, request.EventsCreateRun.Input)
+		if err != nil {
+			return protocol.WorldResult{}, err
+		}
+		return protocol.WorldResult{Event: &result}, nil
 	case request.QueueQueue != nil:
-		queued, err := queue(ctx, world, toQueueInput(request.QueueQueue.Input))
+		input := request.QueueQueue.Input
+		message, err := toQueuePayload(input.Message)
+		if err != nil {
+			return protocol.WorldResult{}, err
+		}
+		queued, err := queue(ctx, world, worlds.QueueInput{QueueName: input.QueueName, Message: message, Opts: toQueueOptions(input.Opts)})
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Queued: &protocol.QueueResult{MessageID: queued.MessageID}}, nil
 	case request.QueueQueueBatch != nil:
-		items := request.QueueQueueBatch.Input.Items
-		results := make([]protocol.ResultQueueResultOrWorldError, len(items))
-		for i, item := range items {
-			queued, err := queue(ctx, world, toQueueInput(item))
+		input := request.QueueQueueBatch.Input
+		batch := worlds.QueueBatchInput{QueueName: input.QueueName, Items: make([]worlds.QueueBatchItem, len(input.Items))}
+		for i, item := range input.Items {
+			message, err := toQueuePayload(item.Message)
 			if err != nil {
-				results[i].Err = worldError(err)
+				return protocol.WorldResult{}, err
+			}
+			batch.Items[i] = worlds.QueueBatchItem{Message: message, Opts: toQueueOptions(item.Opts)}
+		}
+		queued, err := queueBatch(ctx, world, batch)
+		if err != nil {
+			return protocol.WorldResult{}, err
+		}
+		results := make([]protocol.ResultQueueResultOrWorldError, len(queued))
+		for i, item := range queued {
+			if item.Err != nil {
+				results[i].Err = worldError(item.Err)
 				continue
 			}
-			results[i].Ok = &protocol.QueueResult{MessageID: queued.MessageID}
+			results[i].Ok = &protocol.QueueResult{MessageID: item.MessageID}
 		}
 		return protocol.WorldResult{QueuedBatch: &results}, nil
+	case request.LocksTick != nil:
+		result, err := lockTick(ctx, world, request.LocksTick.Input)
+		if err != nil {
+			return protocol.WorldResult{}, err
+		}
+		return protocol.WorldResult{LockTick: &result}, nil
+	case request.StreamsWriteMulti != nil:
+		input := request.StreamsWriteMulti.Input
+		chunks := make([][]byte, len(input.Chunks))
+		for i, chunk := range input.Chunks {
+			chunks[i] = chunk
+		}
+		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: worlds.RunID(input.RunID), Name: input.Name, Chunks: chunks}); err != nil {
+			return protocol.WorldResult{}, err
+		}
+		return protocol.WorldResult{Done: true}, nil
 	case request.RunsEncryptionKey != nil:
 		input := request.RunsEncryptionKey.Input
 		var key []byte
@@ -219,7 +264,10 @@ func fromEventResult(runID worlds.RunID, event worlds.EventsCreateEvent, created
 	if created.Event != nil {
 		written = *created.Event
 	}
-	result := protocol.EventResult{MoreEvents: created.MoreEvents, StepCreated: created.StepCreated, InBandCount: uint64(created.InBandCount)}
+	result := protocol.EventResult{MoreEvents: created.MoreEvents, StepCreated: created.StepCreated, InBandCount: uint64(created.InBandCount), LockHandoffs: fromLockHandoffs(created.LockHandoffs)}
+	if tick := created.LockTick; tick != nil {
+		result.LockTick = &protocol.LockTickRef{ID: tick.ID, At: timestamp(tick.At)}
+	}
 	var err error
 	if result.Event, err = fromEvent(written); err != nil {
 		return protocol.EventResult{}, err
@@ -333,104 +381,240 @@ func fromEvent(event worlds.Event) (protocol.Event, error) {
 // message carries the trace context of the delivery that sends it, so the
 // run's deliveries chain into one trace, as the Workflow SDK sends them.
 func queue(ctx context.Context, world worlds.World, input worlds.QueueInput) (worlds.QueueResult, error) {
-	if worlds.TraceModeFromEnv() == worlds.TraceContinuous && trace.SpanContextFromContext(ctx).IsValid() {
-		input.TraceCarrier = nil
+	if invoke := input.Message.WorkflowInvoke; invoke != nil && continuousTrace(ctx) {
+		invoke.TraceCarrier = nil
 	}
 	return worlds.QueueMessage(ctx, world, input)
 }
 
-func toQueueInput(message protocol.QueueMessage) worlds.QueueInput {
-	input := worlds.QueueInput{
-		RunID: worlds.RunID(message.RunID), QueueName: message.QueueName, WorkflowName: message.WorkflowName,
-		IdempotencyKey: message.IdempotencyKey, DeploymentID: message.DeploymentID,
-		DeploymentMismatchRetryCount: int(message.DeploymentMismatchRetryCount), ReplayDivergenceCount: int(message.ReplayDivergenceCount),
-		StepName: message.StepName, StepResent: message.StepResent,
-		RunSpecVersion: int(message.RunSpecVersion), CompleteWaits: message.CompleteWaits, Recovery: message.Recovery,
-		TraceCarrier: message.TraceCarrier, NotBefore: optionalTime(message.NotBefore),
-	}
-	if message.StepAttempt != nil {
-		input.StepAttempt = int(*message.StepAttempt)
-	}
-	if message.StepID != nil {
-		stepID := worlds.StepID(*message.StepID)
-		input.StepID = &stepID
-	}
-	if message.StepCreatedAt != nil {
-		input.StepCreatedAt = time.UnixMilli(int64(*message.StepCreatedAt)).UTC()
-	}
-	if message.Retention != nil {
-		input.Retention = time.Duration(*message.Retention) * time.Millisecond
-	}
-	if wait := message.WaitContinuation; wait != nil {
-		input.WaitContinuation = &worlds.WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: int(wait.Attempt), ResumeAt: optionalTime(wait.ResumeAt), HopAt: optionalTime(wait.HopAt)}
-	}
-	return input
-}
-
-// fromQueueInput returns the protocol's form of a delivered message.
-func fromQueueInput(input worlds.QueueInput) (protocol.QueueMessage, error) {
-	message := protocol.QueueMessage{
-		RunID: protocol.RunID(input.RunID), WorkflowName: input.WorkflowName, QueueName: input.QueueName,
-		StepName: input.StepName, StepResent: input.StepResent,
-		NotBefore: optionalTimestamp(input.NotBefore), IdempotencyKey: input.IdempotencyKey, DeploymentID: input.DeploymentID,
-		DeploymentMismatchRetryCount: uint32(input.DeploymentMismatchRetryCount), ReplayDivergenceCount: uint32(input.ReplayDivergenceCount),
-		RunSpecVersion: uint32(input.RunSpecVersion), CompleteWaits: input.CompleteWaits, Recovery: input.Recovery,
-		TraceCarrier: input.TraceCarrier,
-		Delivery:     &protocol.DeliveryInfo{MessageID: input.MessageID, Attempt: uint32(input.Attempt), DeliveryCount: uint32(input.DeliveryCount)},
-	}
-	if input.StepAttempt != 0 {
-		attempt := uint32(input.StepAttempt)
-		message.StepAttempt = &attempt
-	}
-	if input.StepID != nil {
-		stepID := protocol.StepID(*input.StepID)
-		message.StepID = &stepID
-	}
-	if !input.StepCreatedAt.IsZero() {
-		message.StepCreatedAt = optionalTimestamp(&input.StepCreatedAt)
-	}
-	if !input.CreatedAt.IsZero() {
-		message.Delivery.CreatedAt = optionalTimestamp(&input.CreatedAt)
-	}
-	if input.Retention > 0 {
-		retention := protocol.Millis(input.Retention.Milliseconds())
-		message.Retention = &retention
-	}
-	if wait := input.WaitContinuation; wait != nil {
-		message.WaitContinuation = &protocol.WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: uint32(wait.Attempt), ResumeAt: optionalTimestamp(wait.ResumeAt), HopAt: optionalTimestamp(wait.HopAt)}
-	}
-	if input.RunInput != nil {
-		runInput, err := fromRunInput(*input.RunInput, input.RunSpecVersion)
-		if err != nil {
-			return protocol.QueueMessage{}, err
+// queueBatch queues input with one QueueBatch in a queue.publish span, with
+// each message's trace context as queue sets it.
+func queueBatch(ctx context.Context, world worlds.World, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+	for _, item := range input.Items {
+		if invoke := item.Message.WorkflowInvoke; invoke != nil && continuousTrace(ctx) {
+			invoke.TraceCarrier = nil
 		}
-		runInput.Environment = input.RunEnvironment
-		message.RunInput = runInput
 	}
-	return message, nil
+	results, err := worlds.QueueAll(ctx, world, input)
+	var batch *worlds.QueueBatchError
+	if errors.As(err, &batch) && len(results) == len(input.Items) {
+		// Each refused item answers with its own error.
+		err = nil
+	}
+	return results, err
 }
 
-// fromRunInput returns the creation data a run's first message carries, as
-// its run_created would record it, in the protocol's form.
-func fromRunInput(input worlds.EventsCreateRunInput, specVersion int) (*protocol.RunInput, error) {
-	data, err := worlds.RunCreatedData(input)
+func continuousTrace(ctx context.Context) bool {
+	return worlds.TraceModeFromEnv() == worlds.TraceContinuous && trace.SpanContextFromContext(ctx).IsValid()
+}
+
+// toQueuePayload returns the World's form of a message the core sent, which
+// it holds in CBOR as the RPC does, with times in Unix milliseconds.
+func toQueuePayload(message protocol.QueuePayload) (worlds.QueuePayload, error) {
+	encoded, err := protocol.Marshal(message)
+	if err != nil {
+		return worlds.QueuePayload{}, err
+	}
+	var payload worlds.QueuePayload
+	if err := payload.UnmarshalCBOR(encoded); err != nil {
+		return worlds.QueuePayload{}, err
+	}
+	return payload, nil
+}
+
+func toQueueOptions(opts *protocol.QueueOptions) worlds.QueueOptions {
+	if opts == nil {
+		return worlds.QueueOptions{}
+	}
+	options := worlds.QueueOptions{DeploymentID: opts.DeploymentID, IdempotencyKey: opts.IdempotencyKey}
+	if opts.DelaySeconds != nil {
+		options.Delay = seconds(*opts.DelaySeconds)
+	}
+	if opts.RetentionSeconds != nil {
+		options.Retention = seconds(*opts.RetentionSeconds)
+	}
+	if opts.SpecVersion != nil {
+		options.SpecVersion = int(*opts.SpecVersion)
+	}
+	return options
+}
+
+// seconds returns a duration of s seconds, rounded to the millisecond.
+func seconds(s float64) time.Duration {
+	return time.Duration(math.Round(s*1000)) * time.Millisecond
+}
+
+// fromQueuePayload returns the protocol's form of a delivered message.
+func fromQueuePayload(message worlds.QueuePayload) (protocol.QueuePayload, error) {
+	switch {
+	case message.HealthCheck != nil:
+		check := protocol.HealthCheckPayload{HealthCheck: true, CorrelationID: message.HealthCheck.CorrelationID}
+		if message.HealthCheck.ProbeRunID != "" {
+			probe := string(message.HealthCheck.ProbeRunID)
+			check.ProbeRunID = &probe
+		}
+		return check, nil
+	case message.LockTick != nil:
+		return protocol.LockTickPayload{LockTick: true, ID: message.LockTick.ID, DeploymentID: message.LockTick.DeploymentID}, nil
+	case message.WorkflowInvoke == nil:
+		return nil, errors.New("workflow: the queue message has no variant set")
+	}
+	invoke := message.WorkflowInvoke
+	payload := protocol.WorkflowInvokePayload{
+		RunID: protocol.RunID(invoke.RunID), RunSpecVersion: uint32(invoke.RunSpecVersion), Recovery: invoke.Recovery,
+		TraceCarrier: invoke.TraceCarrier, DeploymentMismatchRetryCount: uint32(invoke.DeploymentMismatchRetryCount),
+		CompleteWaits: invoke.CompleteWaits, StepName: invoke.StepName, StepResent: invoke.StepResent,
+	}
+	if invoke.ReplayDivergence != nil {
+		payload.ReplayDivergence = &protocol.ReplayDivergence{EventID: string(invoke.ReplayDivergence.EventID), Count: uint32(invoke.ReplayDivergence.Count)}
+	}
+	if wait := invoke.WaitContinuation; wait != nil {
+		payload.WaitContinuation = &protocol.WaitContinuation{CorrelationID: wait.CorrelationID, Attempt: uint32(wait.Attempt), ResumeAtMs: optionalTimestamp(wait.ResumeAt), HopAtMs: optionalTimestamp(wait.HopAt)}
+	}
+	if invoke.StepID != "" {
+		stepID := protocol.StepID(invoke.StepID)
+		payload.StepID = &stepID
+	}
+	if invoke.StepAttempt != 0 {
+		attempt := uint32(invoke.StepAttempt)
+		payload.StepAttempt = &attempt
+	}
+	if invoke.StepCreatedEventID != "" {
+		eventID := protocol.EventID(invoke.StepCreatedEventID)
+		payload.StepCreatedEventID = &eventID
+	}
+	if !invoke.StepCreatedAt.IsZero() {
+		payload.StepCreatedAt = optionalTimestamp(&invoke.StepCreatedAt)
+	}
+	if run := invoke.RunInput; run != nil {
+		executionContext, err := fromExecutionContext(run.ExecutionContext)
+		if err != nil {
+			return nil, err
+		}
+		payload.RunInput = &protocol.RunInput{
+			Input: run.Input, WorkflowName: run.WorkflowName, SpecVersion: uint32(cmp.Or(run.SpecVersion, worlds.SpecVersion)),
+			AllowReservedAttributes: run.AllowReservedAttributes, Attributes: run.Attributes, DeploymentID: run.DeploymentID,
+			EncryptionPublicKey: run.EncryptionPublicKey, Environment: run.Environment, ExecutionContext: executionContext,
+		}
+		if hook := run.StartHook; hook != nil {
+			payload.RunInput.StartHook = fromStartHook(hook)
+		}
+	}
+	if hook := invoke.HookInput; hook != nil {
+		payload.HookInput = &protocol.HookResumeInput{ResumeID: hook.ResumeID, HookID: protocol.HookID(hook.HookID), Token: hook.Token, Payload: hook.Payload, PayloadDigest: hook.PayloadDigest}
+		if hook.DeploymentID != "" {
+			payload.HookInput.DeploymentID = &hook.DeploymentID
+		}
+	}
+	if step := invoke.StepInput; step != nil {
+		payload.StepInput = &protocol.StepDispatchInput{Input: step.Input}
+	}
+	if run := invoke.RunContext; run != nil {
+		payload.RunContext = &protocol.RunDispatchContext{DeploymentID: run.DeploymentID, SpecVersion: uint32(run.SpecVersion), RootRunID: string(run.RootRunID)}
+		if !run.StartedAt.IsZero() {
+			payload.RunContext.StartedAt = optionalTimestamp(&run.StartedAt)
+		}
+	}
+	return payload, nil
+}
+
+// fromQueueMeta returns the protocol's form of a delivery's meta.
+func fromQueueMeta(meta worlds.QueueMeta) protocol.QueueMeta {
+	converted := protocol.QueueMeta{
+		QueueName: meta.QueueName, MessageID: meta.MessageID, Attempt: uint32(meta.Attempt),
+		DeliveryCount: uint32(meta.DeliveryCount), DeploymentID: meta.DeploymentID,
+	}
+	if !meta.CreatedAt.IsZero() {
+		converted.CreatedAt = optionalTimestamp(&meta.CreatedAt)
+	}
+	return converted
+}
+
+func fromStartHook(hook *worlds.StartHook) *protocol.StartHook {
+	converted := &protocol.StartHook{Token: hook.Token, Metadata: hook.Metadata, TokenRetentionUntil: optionalTimestamp(hook.TokenRetentionUntil)}
+	if hook.HookID != "" {
+		hookID := protocol.HookID(hook.HookID)
+		converted.HookID = &hookID
+	}
+	return converted
+}
+
+// fromExecutionContext returns a run's execution context as the protocol
+// holds it.
+func fromExecutionContext(executionContext map[string]any) (map[string]protocol.Value, error) {
+	if executionContext == nil {
+		return nil, nil
+	}
+	encoded, err := protocol.Marshal(executionContext)
 	if err != nil {
 		return nil, err
 	}
-	converted, err := fromEventData("Event", string(worlds.EventTypeRunCreated), data)
+	var converted map[string]protocol.Value
+	if err := protocol.Unmarshal(encoded, &converted); err != nil {
+		return nil, fmt.Errorf("workflow: execution context: %w", err)
+	}
+	return converted, nil
+}
+
+// createRun makes an events.createRun call.
+func createRun(ctx context.Context, world worlds.World, input protocol.EventsCreateRunInput) (protocol.EventResult, error) {
+	run := worlds.EventsCreateRunInput{
+		RunID: worlds.RunID(input.RunID), WorkflowName: input.WorkflowName, Input: input.Input, Attributes: input.Attributes,
+		DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey,
+		AllowReservedAttributes: input.AllowReservedAttributes, FromRunStarted: input.FromRunStarted,
+	}
+	if input.ExecutionContext != nil {
+		encoded, err := protocol.Marshal(input.ExecutionContext)
+		if err != nil {
+			return protocol.EventResult{}, err
+		}
+		if err := protocol.Unmarshal(encoded, &run.ExecutionContext); err != nil {
+			return protocol.EventResult{}, err
+		}
+	}
+	if hook := input.StartHook; hook != nil {
+		run.StartHook = &worlds.StartHook{Token: hook.Token, Metadata: hook.Metadata, TokenRetentionUntil: optionalTime(hook.TokenRetentionUntil)}
+		if hook.HookID != nil {
+			run.StartHook.HookID = worlds.HookID(*hook.HookID)
+		}
+	}
+	created, err := world.EventsCreateRun(ctx, run)
 	if err != nil {
-		return nil, fmt.Errorf("workflow: run input: %w", err)
+		return protocol.EventResult{}, err
 	}
-	encoded, err := protocol.Marshal(converted)
+	return fromEventResult(run.RunID, worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCreated}, created)
+}
+
+// lockTick makes a locks.tick call on a World that runs lock ticks.
+func lockTick(ctx context.Context, world worlds.World, input protocol.LockTickParams) (protocol.LockTickResult, error) {
+	locks, ok := world.(worlds.Locks)
+	if !ok {
+		return protocol.LockTickResult{}, fmt.Errorf("%w: the World does not run lock ticks", errors.ErrUnsupported)
+	}
+	tick, err := locks.LocksTick(ctx, worlds.LocksTickInput{ID: input.ID, DeploymentID: input.DeploymentID})
 	if err != nil {
-		return nil, err
+		return protocol.LockTickResult{}, err
 	}
-	var runInput protocol.RunInput
-	if err := protocol.Unmarshal(encoded, &runInput); err != nil {
-		return nil, fmt.Errorf("workflow: run input: %w", err)
+	result := protocol.LockTickResult{LockHandoffs: fromLockHandoffs(tick.LockHandoffs)}
+	if next := tick.Next; next != nil {
+		result.Next = &protocol.LockTickRef{ID: next.ID, At: timestamp(next.At)}
 	}
-	runInput.SpecVersion = uint32(cmp.Or(specVersion, worlds.SpecVersion))
-	return &runInput, nil
+	return result, nil
+}
+
+func fromLockHandoffs(handoffs []worlds.LockHandoff) []protocol.LockHandoff {
+	var converted []protocol.LockHandoff
+	for _, handoff := range handoffs {
+		item := protocol.LockHandoff{RunID: protocol.RunID(handoff.RunID), CorrelationID: handoff.CorrelationID, FencingToken: handoff.FencingToken}
+		if handoff.DeploymentID != "" {
+			item.DeploymentID = &handoff.DeploymentID
+		}
+		if handoff.WorkflowName != "" {
+			item.WorkflowName = &handoff.WorkflowName
+		}
+		converted = append(converted, item)
+	}
+	return converted
 }
 
 // Event data crosses as the World stores it in JSON, with payloads in

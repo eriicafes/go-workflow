@@ -72,20 +72,20 @@ func TestPublishVQS(t *testing.T) {
 	world := newQueueWorld(t, server)
 	world.config.OIDCToken = func(context.Context) (string, error) { return "rotated-token", nil }
 	world.config.DeploymentID = "dpl_1"
-	if id, err := world.publishVQS(context.Background(), queueMessage{ID: "01ID", RunID: "wrun_1"}, vqsSend{IdempotencyKey: "key", ConcurrencyKey: "wrun_1", Delay: 90*time.Second + time.Millisecond}); err != nil || id != "msg_1" {
+	if id, err := world.publishVQS(context.Background(), vqsSend{Body: []byte("01ID"), RunID: "wrun_1", IdempotencyKey: "key", ConcurrencyKey: "wrun_1", Delay: 90*time.Second + time.Millisecond}); err != nil || id != "msg_1" {
 		t.Fatalf("publish = %q, %v, want Vercel Queues' message ID msg_1", id, err)
 	}
-	if _, err := world.publishVQS(context.Background(), queueMessage{ID: "02ID", RunID: "wrun_1"}, vqsSend{DeploymentID: "dpl_run", Retention: time.Hour}); err != nil {
+	if _, err := world.publishVQS(context.Background(), vqsSend{Body: []byte("02ID"), RunID: "wrun_1", DeploymentID: "dpl_run", Retention: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	requests := server.all()
 	first := requests[0]
-	if first.Method != http.MethodPost || first.Path != "/api/v3/topic/workflow" || first.Body != `{"id":"01ID","runId":"wrun_1"}` {
+	if first.Method != http.MethodPost || first.Path != "/api/v3/topic/workflow" || first.Body != "01ID" {
 		t.Fatalf("publish = %+v", first)
 	}
 	for header, want := range map[string]string{
 		"Authorization":                    "Bearer rotated-token",
-		"Content-Type":                     "application/json",
+		"Content-Type":                     "application/cbor",
 		"Vqs-Idempotency-Key":              "key",
 		"Vqs-Experimental-Concurrency-Key": "wrun_1",
 		"Vqs-Delay-Seconds":                "91",
@@ -101,8 +101,7 @@ func TestPublishVQS(t *testing.T) {
 	if got := first.Header.Get("X-Vercel-Workflow-Step-Id"); got != "" {
 		t.Fatalf("flow message names step %q", got)
 	}
-	stepID := worlds.StepID("step_1")
-	if _, err := world.publishVQS(context.Background(), queueMessage{ID: "03ID", RunID: "wrun_1", StepID: &stepID}, vqsSend{}); err != nil {
+	if _, err := world.publishVQS(context.Background(), vqsSend{Body: []byte("03ID"), RunID: "wrun_1", StepID: "step_1"}); err != nil {
 		t.Fatal(err)
 	}
 	if step := server.all()[2].Header; step.Get("X-Vercel-Workflow-Run-Id") != "wrun_1" || step.Get("X-Vercel-Workflow-Step-Id") != "step_1" {
@@ -126,16 +125,26 @@ func TestPublishVQS(t *testing.T) {
 func TestQueueRoundTripsEveryField(t *testing.T) {
 	server := newRecorder(t, nil)
 	world := newQueueWorld(t, server)
-	stepID := worlds.StepID("step_1")
-	due := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	resumeAt, hopAt := due.Add(48*time.Hour), due.Add(25*time.Hour)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	resumeAt, hopAt := now.Add(48*time.Hour), now.Add(25*time.Hour)
+	message := worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{
+		RunID: "wrun_1", RunSpecVersion: worlds.SpecVersion, Recovery: true,
+		TraceCarrier:                 map[string]string{"traceparent": "00-0102030405060708090a0b0c0d0e0f10-0102030405060708-01"},
+		ReplayDivergence:             &worlds.ReplayDivergence{EventID: "evnt_1", Count: 2},
+		DeploymentMismatchRetryCount: 1,
+		WaitContinuation:             &worlds.WaitContinuation{CorrelationID: "wait_2", Attempt: 1, ResumeAt: &resumeAt, HopAt: &hopAt},
+		CompleteWaits:                []string{"wait_1"},
+		StepID:                       "step_1", StepName: "double", StepAttempt: 3, StepResent: true,
+		StepCreatedEventID: "evnt_2",
+		StepCreatedAt:      time.UnixMilli(1_700_000_000_123).UTC(),
+		StepInput:          &worlds.StepDispatchInput{Input: []byte("input")},
+		HookInput:          &worlds.HookResumeInput{ResumeID: "r", HookID: "hook_1", Token: "tok", Payload: []byte("payload"), PayloadDigest: "d", DeploymentID: "dpl_run"},
+		RunContext:         &worlds.RunDispatchContext{DeploymentID: "dpl_run", SpecVersion: worlds.SpecVersion, RootRunID: "wrun_0", StartedAt: now},
+	}}
 	sent := worlds.QueueInput{
-		RunID: "wrun_1", QueueName: "queue", WorkflowName: "wf", StepID: &stepID, NotBefore: &due, IdempotencyKey: "key", DeploymentID: "dpl_run",
-		ReplayDivergenceCount: 2, DeploymentMismatchRetryCount: 1, StepName: "double", StepAttempt: 3, StepResent: true,
-		StepCreatedAt:  time.UnixMilli(1_700_000_000_123).UTC(),
-		RunSpecVersion: worlds.SpecVersion,
-		CompleteWaits:  []string{"wait_1"}, Recovery: true, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_2", Attempt: 1, ResumeAt: &resumeAt, HopAt: &hopAt},
-		Retention: worlds.StepRetention,
+		QueueName: worlds.WorkflowQueueName("wf"),
+		Message:   message,
+		Opts:      worlds.QueueOptions{IdempotencyKey: "key", DeploymentID: "dpl_run", Delay: time.Hour, Retention: worlds.StepRetention, SpecVersion: worlds.SpecVersion},
 	}
 	result, err := world.Queue(context.Background(), sent)
 	if err != nil {
@@ -146,17 +155,13 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 		t.Fatalf("message ID = %q, want msg_1", result.MessageID)
 	}
 	publish := server.all()[0]
-	var message queueMessage
-	if err := json.Unmarshal([]byte(publish.Body), &message); err != nil {
-		t.Fatal(err)
+	// Every field of the message comes back from the envelope.
+	got := readBody(t, []byte(publish.Body))
+	if want := (queueEnvelope{Payload: message, QueueName: sent.QueueName, DeploymentID: "dpl_run"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("published message = %+v\nwant %+v", got.Payload.WorkflowInvoke, want.Payload.WorkflowInvoke)
 	}
-	// Every field of the delivery comes back from the message.
-	got, want := message.input(), sent
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("published delivery = %+v\nwant %+v", got, want)
-	}
-	if delay, _ := strconv.Atoi(publish.Header.Get("Vqs-Delay-Seconds")); delay < 3599 || delay > 3600 {
-		t.Fatalf("delay = %d", delay)
+	if got := publish.Header.Get("Vqs-Delay-Seconds"); got != "3600" {
+		t.Fatalf("delay = %s", got)
 	}
 	// The runtime's key is the message's idempotency key.
 	if got := publish.Header.Get("Vqs-Idempotency-Key"); got != "key" {
@@ -169,41 +174,48 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 		t.Fatalf("deployment = %q", got)
 	}
 
-	// A delivery without a key is published without one, and a delay beyond
-	// what the default retention allows is cut to 23 hours: the runtime
-	// reaches later timers in hops.
-	later := time.Now().Add(10 * 24 * time.Hour)
-	if _, err := world.Queue(context.Background(), worlds.QueueInput{RunID: "wrun_1", NotBefore: &later}); err != nil {
+	// A message without a key is published without one, addressed to the
+	// World's deployment, and a delay beyond what the default retention
+	// allows is cut to 23 hours: the runtime reaches later timers in hops.
+	world.config.DeploymentID = "dpl_1"
+	later := flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1"})
+	later.Opts.Delay = 10 * 24 * time.Hour
+	if _, err := world.Queue(context.Background(), later); err != nil {
 		t.Fatal(err)
 	}
 	long := server.all()[1]
 	if got := long.Header.Get("Vqs-Delay-Seconds"); got != strconv.Itoa(int(vqsMaxQueueDelay/time.Second)) {
 		t.Fatalf("long delay = %s", got)
 	}
-	if long.Header.Get("Vqs-Idempotency-Key") != "" || long.Header.Get("Vqs-Retention-Seconds") != "" {
+	if long.Header.Get("Vqs-Idempotency-Key") != "" || long.Header.Get("Vqs-Retention-Seconds") != "" || long.Header.Get("Vqs-Deployment-Id") != "dpl_1" || readBody(t, []byte(long.Body)).DeploymentID != "dpl_1" {
 		t.Fatalf("unkeyed publish headers = %v", long.Header)
 	}
 }
 
-func TestQueueKeysFlowsByTheirRun(t *testing.T) {
+func TestQueueKeysOrchestratorMessagesByTheirRun(t *testing.T) {
 	server := newRecorder(t, nil)
 	world := newQueueWorld(t, server)
 	ctx := context.Background()
-	stepID := worlds.StepID("step_1")
 	resumeAt, hopAt := time.Now().Add(48*time.Hour), time.Now().Add(time.Hour)
+	spec := worlds.SpecVersion
 	for _, input := range []worlds.QueueInput{
-		{RunID: "wrun_1"},
-		{RunID: "wrun_1", StepID: &stepID},
-		{RunID: "wrun_1", NotBefore: &hopAt, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1", ResumeAt: &resumeAt, HopAt: &hopAt}},
-		{RunID: "wrun_1", NotBefore: &hopAt, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1"}},
+		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: spec}),
+		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: spec, StepID: "step_1"}),
+		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: spec, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1", ResumeAt: &resumeAt, HopAt: &hopAt}}),
+		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: spec, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1"}}),
+		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: 8}),
+		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunContext: &worlds.RunDispatchContext{SpecVersion: spec}}),
+		{QueueName: worlds.LockTickQueueName(worlds.WorkflowQueueName("wf")), Message: worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: "lock:a"}}},
 	} {
 		if _, err := world.Queue(ctx, input); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// A flow carries its run as its concurrency key, and a step delivery and
-	// an intermediate hop of a timer none. The last hop is a flow.
-	for index, want := range []string{"wrun_1", "", "", "wrun_1"} {
+	// The orchestrator message of a run with one orchestrator at a time
+	// carries its run as its concurrency key, and a step message, an
+	// intermediate hop of a timer and an older run's message none. The last
+	// hop is an orchestrator message, and a lock tick carries its lock's key.
+	for index, want := range []string{"wrun_1", "", "", "wrun_1", "", "wrun_1", "lock-tick:lock:a"} {
 		if got := server.all()[index].Header.Get("Vqs-Experimental-Concurrency-Key"); got != want {
 			t.Errorf("message %d concurrency key = %q, want %q", index, got, want)
 		}
@@ -251,12 +263,11 @@ func TestQueueBatchSendsOneRequestPerDestination(t *testing.T) {
 			}
 			data, _ := io.ReadAll(part)
 			got.parts, got.bodies = append(got.parts, http.Header(part.Header)), append(got.bodies, string(data))
-			var message queueMessage
-			_ = json.Unmarshal(data, &message)
+			message := readBody(t, data).Payload.WorkflowInvoke
 			switch {
 			case refuse != "" && string(message.RunID) == refuse:
 				results = append(results, map[string]any{"status": "failed", "statusCode": 503, "error": "refused", "retryable": true})
-			case message.StepID != nil:
+			case message.StepID != "":
 				results = append(results, map[string]any{"status": "deferred", "messageId": nil})
 			default:
 				results = append(results, map[string]any{"status": "sent", "messageId": "msg_" + string(message.RunID)})
@@ -273,64 +284,69 @@ func TestQueueBatchSendsOneRequestPerDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	stepID := worlds.StepID("step_1")
-	results, err := world.QueueBatch(ctx, worlds.QueueBatchInput{Items: []worlds.QueueInput{
-		{RunID: "wrun_a", WorkflowName: "w"},
-		{RunID: "wrun_b", WorkflowName: "routed"},
-		{RunID: "wrun_c", WorkflowName: "w", StepID: &stepID, IdempotencyKey: "step_1", Retention: time.Hour},
-	}})
+	spec := worlds.SpecVersion
+	results, err := world.QueueBatch(ctx, batchInput("w",
+		worlds.QueueBatchItem{Message: flowPayload(worlds.WorkflowInvokePayload{RunID: "wrun_a", RunSpecVersion: spec})},
+		worlds.QueueBatchItem{Message: flowPayload(worlds.WorkflowInvokePayload{RunID: "wrun_b"}), Opts: worlds.QueueOptions{DeploymentID: "dpl_2"}},
+		worlds.QueueBatchItem{Message: flowPayload(worlds.WorkflowInvokePayload{RunID: "wrun_c", StepID: "step_1"}), Opts: worlds.QueueOptions{IdempotencyKey: "step_1", Retention: time.Hour}},
+	))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Results are in the order of the items, and a message accepted without an
 	// ID has none.
-	if want := []worlds.QueueResult{{MessageID: "msg_wrun_a"}, {MessageID: "msg_wrun_b"}, {}}; !reflect.DeepEqual(results, want) {
+	if want := []worlds.QueueBatchResult{{MessageID: "msg_wrun_a"}, {MessageID: "msg_wrun_b"}, {}}; !reflect.DeepEqual(results, want) {
 		t.Fatalf("results = %+v, want %+v", results, want)
 	}
 	if len(batches) != 2 {
-		t.Fatalf("%d requests, want one per topic", len(batches))
+		t.Fatalf("%d requests, want one per deployment", len(batches))
 	}
 	for _, sent := range batches {
-		if sent.deployment != "dpl_1" {
-			t.Errorf("batch to %s names deployment %q", sent.path, sent.deployment)
+		if sent.path != "/api/v3/topic/workflow/batch" {
+			t.Errorf("batch sent to %s", sent.path)
 		}
-		switch sent.path {
-		case "/api/v3/topic/workflow/batch":
+		switch sent.deployment {
+		case "dpl_1":
 			if len(sent.parts) != 2 {
-				t.Fatalf("default topic batch has %d messages, want 2", len(sent.parts))
+				t.Fatalf("batch of the World's deployment has %d messages, want 2", len(sent.parts))
 			}
 			flow, step := sent.parts[0], sent.parts[1]
-			if flow.Get("Vqs-Experimental-Concurrency-Key") != "wrun_a" || flow.Get("X-Vercel-Workflow-Run-Id") != "wrun_a" || flow.Get("Content-Type") != "application/json" || !strings.Contains(sent.bodies[0], `"runId":"wrun_a"`) {
-				t.Errorf("flow message = %v %s", flow, sent.bodies[0])
+			if flow.Get("Vqs-Experimental-Concurrency-Key") != "wrun_a" || flow.Get("X-Vercel-Workflow-Run-Id") != "wrun_a" || flow.Get("Content-Type") != "application/cbor" || readBody(t, []byte(sent.bodies[0])).Payload.RunID() != "wrun_a" {
+				t.Errorf("flow message = %v %x", flow, sent.bodies[0])
 			}
 			if step.Get("Vqs-Idempotency-Key") != "step_1" || step.Get("Vqs-Retention-Seconds") != "3600" || step.Get("X-Vercel-Workflow-Step-Id") != "step_1" || step.Get("Vqs-Experimental-Concurrency-Key") != "" {
 				t.Errorf("step message = %v", step)
 			}
-		case "/api/v3/topic/workflow-slow/batch":
+		case "dpl_2":
 			if len(sent.parts) != 1 || sent.parts[0].Get("X-Vercel-Workflow-Run-Id") != "wrun_b" {
-				t.Errorf("routed batch = %v", sent.parts)
+				t.Errorf("addressed batch = %v", sent.parts)
 			}
 		default:
-			t.Errorf("batch sent to %s", sent.path)
+			t.Errorf("batch names deployment %q", sent.deployment)
 		}
+	}
+	// A routed workflow's messages go to its queue's topic.
+	batches = nil
+	if _, err := world.QueueBatch(ctx, batchInput("routed", worlds.QueueBatchItem{Message: flowPayload(worlds.WorkflowInvokePayload{RunID: "wrun_d"})})); err != nil || len(batches) != 1 || batches[0].path != "/api/v3/topic/workflow-slow/batch" {
+		t.Fatalf("routed batch = %+v, %v", batches, err)
 	}
 
 	// More messages than one request takes go in several.
 	batches = nil
-	many := make([]worlds.QueueInput, vqsBatchMax+1)
+	many := make([]worlds.QueueBatchItem, vqsBatchMax+1)
 	for index := range many {
-		many[index] = worlds.QueueInput{RunID: worlds.RunID(fmt.Sprintf("wrun_%d", index)), WorkflowName: "w"}
+		many[index] = worlds.QueueBatchItem{Message: flowPayload(worlds.WorkflowInvokePayload{RunID: worlds.RunID(fmt.Sprintf("wrun_%d", index))})}
 	}
-	if results, err := world.QueueBatch(ctx, worlds.QueueBatchInput{Items: many}); err != nil || len(results) != len(many) || len(batches) != 2 || len(batches[0].parts) != vqsBatchMax || len(batches[1].parts) != 1 || results[vqsBatchMax].MessageID != fmt.Sprintf("msg_wrun_%d", vqsBatchMax) {
+	if results, err := world.QueueBatch(ctx, batchInput("w", many...)); err != nil || len(results) != len(many) || len(batches) != 2 || len(batches[0].parts) != vqsBatchMax || len(batches[1].parts) != 1 || results[vqsBatchMax].MessageID != fmt.Sprintf("msg_wrun_%d", vqsBatchMax) {
 		t.Fatalf("large batch = %d results in %d requests, %v", len(results), len(batches), err)
 	}
 
 	// A message Vercel Queues refuses is reported in its own result, beside
 	// the results of the others, with whether sending it again may succeed.
 	refuse = "wrun_b"
-	items := []worlds.QueueInput{{RunID: "wrun_a", WorkflowName: "w"}, {RunID: "wrun_b", WorkflowName: "w"}}
-	results, err = world.QueueBatch(ctx, worlds.QueueBatchInput{Items: items})
-	if err != nil || len(results) != 2 || results[0] != (worlds.QueueResult{MessageID: "msg_wrun_a"}) || results[1].MessageID != "" || results[1].Err == nil || !strings.Contains(results[1].Err.Error(), "503: refused") || !results[1].Retryable {
+	items := batchInput("w", worlds.QueueBatchItem{Message: flowPayload(worlds.WorkflowInvokePayload{RunID: "wrun_a"})}, worlds.QueueBatchItem{Message: flowPayload(worlds.WorkflowInvokePayload{RunID: "wrun_b"})})
+	results, err = world.QueueBatch(ctx, items)
+	if err != nil || len(results) != 2 || results[0] != (worlds.QueueBatchResult{MessageID: "msg_wrun_a"}) || results[1].MessageID != "" || results[1].Err == nil || !strings.Contains(results[1].Err.Error(), "503: refused") || !results[1].Retryable {
 		t.Fatalf("batch with a refused message = %+v, %v", results, err)
 	}
 	// A caller that needs the whole batch stored gets one error for it.
@@ -376,7 +392,7 @@ func TestPublishVQSReportsUnavailableDeployment(t *testing.T) {
 	t.Cleanup(unavailable.Close)
 	world.config.QueueURL = unavailable.URL + "/api/v3"
 
-	_, err := world.publishVQS(context.Background(), queueMessage{ID: "01ID", RunID: "wrun_1"}, vqsSend{DeploymentID: "dpl_gone"})
+	_, err := world.publishVQS(context.Background(), vqsSend{Body: []byte("01ID"), RunID: "wrun_1", DeploymentID: "dpl_gone"})
 	if !errors.Is(err, worlds.ErrDeploymentUnavailable) {
 		t.Fatalf("publish error = %v, want ErrDeploymentUnavailable", err)
 	}
@@ -422,7 +438,7 @@ func TestPublishVQSRetriesTransientFailures(t *testing.T) {
 		server.requests = nil
 		server.mu.Unlock()
 		answers = sent
-		id, err := world.publishVQS(context.Background(), queueMessage{ID: "01ID", RunID: "wrun_1"}, vqsSend{DeploymentID: "dpl_1"})
+		id, err := world.publishVQS(context.Background(), vqsSend{Body: []byte("01ID"), RunID: "wrun_1", DeploymentID: "dpl_1"})
 		return id, len(server.all()), err
 	}
 
@@ -518,10 +534,6 @@ func TestQueueConsumerPaths(t *testing.T) {
 	world := newQueueWorld(t, server)
 	handler := Queue(world, nil)
 	lease := "/api/v3/topic/workflow/consumer/api-queue/lease/rh%2F1"
-	message := func(value queueMessage) string {
-		data, _ := json.Marshal(value)
-		return string(data)
-	}
 
 	// A message this World did not publish is acknowledged without running.
 	response := httptest.NewRecorder()
@@ -533,22 +545,12 @@ func TestQueueConsumerPaths(t *testing.T) {
 		t.Fatalf("ack authorization = %q", got)
 	}
 
-	// An early delivery is hidden until due, for as long as Vercel Queues
-	// honors, and nothing is published for it.
-	due := time.Now().Add(8 * 24 * time.Hour)
-	response = httptest.NewRecorder()
-	handler.ServeHTTP(response, deliveryRequest("msg_2", message(queueMessage{ID: "early", RunID: "wrun_1", NotBefore: &due})))
-	patch := server.all()[1]
-	if response.Code != http.StatusAccepted || len(server.all()) != 2 || patch.Method != http.MethodPatch || patch.Path != lease || patch.Body != `{"visibilityTimeoutSeconds":900}` {
-		t.Fatalf("early delivery: status %d request %+v", response.Code, server.all())
-	}
-
 	// A failing execution schedules a retry.
 	shorten(t, &readRetryBase, time.Millisecond)
 	world.api.baseURL = "http://127.0.0.1:1"
 	response = httptest.NewRecorder()
-	handler.ServeHTTP(response, deliveryRequest("msg_3", message(queueMessage{ID: "fail", RunID: "wrun_1"})))
-	retry := server.all()[2]
+	handler.ServeHTTP(response, deliveryRequest("msg_3", flowBody(t, worlds.WorkflowInvokePayload{RunID: "wrun_1"})))
+	retry := server.all()[1]
 	if response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch || retry.Body != `{"visibilityTimeoutSeconds":5}` {
 		t.Fatalf("failed delivery: status %d request %+v", response.Code, retry)
 	}
@@ -557,8 +559,8 @@ func TestQueueConsumerPaths(t *testing.T) {
 	// SDK's orchestrator retries it: the run may not be readable yet.
 	world.api.baseURL = newFakeBackend(t).server.URL
 	response = httptest.NewRecorder()
-	handler.ServeHTTP(response, deliveryRequest("msg_4", message(queueMessage{ID: "missing", RunID: "wrun_missing"})))
-	if retry := server.all()[3]; response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch {
+	handler.ServeHTTP(response, deliveryRequest("msg_4", flowBody(t, worlds.WorkflowInvokePayload{RunID: "wrun_missing"})))
+	if retry := server.all()[2]; response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch {
 		t.Fatalf("missing run: status %d request %+v", response.Code, retry)
 	}
 
@@ -651,7 +653,7 @@ func TestQueueConsumerExecutes(t *testing.T) {
 	if _, err := world[0].EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: consumerID, WorkflowName: "missing", Input: []byte(`devl[[1],null]`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world[0].Queue(ctx, worlds.QueueInput{RunID: consumerID}); err != nil {
+	if _, err := world[0].Queue(ctx, flowInput("missing", worlds.WorkflowInvokePayload{RunID: consumerID})); err != nil {
 		t.Fatal(err)
 	}
 	published := queue.published()
@@ -699,24 +701,24 @@ func deliveryRequest(messageID, body string) *http.Request {
 	request.Header.Set("Ce-Vqsmessageid", messageID)
 	request.Header.Set("Ce-Vqsreceipthandle", "rh/1")
 	request.Header.Set("Ce-Vqsdeliverycount", "2")
-	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Type", "application/cbor")
 	return request
 }
 
-func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
+func TestTimeoutKeepsTheMessageAndCountsAttempts(t *testing.T) {
 	server := newRecorder(t, func(recorded) (int, string) { return http.StatusOK, `{"success":true}` })
 	world := newQueueWorld(t, server)
-	var got worlds.QueueInput
-	var result error
-	handler := &consumer{world: world, execute: func(_ context.Context, input worlds.QueueInput) error {
-		got = input
-		return result
+	var got worlds.QueueMeta
+	var result worlds.QueueHandlerResult
+	handler := &consumer{world: world, execute: func(_ context.Context, _ worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		got = meta
+		return result, nil
 	}}
-	body, _ := json.Marshal(queueMessage{ID: "01MSG", RunID: "wrun_1"})
-	deliver := func(redelivery error) (int, recorded) {
+	body := flowBody(t, worlds.WorkflowInvokePayload{RunID: "wrun_1"})
+	deliver := func(redelivery worlds.QueueHandlerResult) (int, recorded) {
 		t.Helper()
 		result = redelivery
-		request := deliveryRequest("msg_1", string(body))
+		request := deliveryRequest("msg_1", body)
 		request.Header.Set("Ce-Vqsdeliverycount", "5")
 		request.Header.Set("Ce-Vqsexperimentalhandoffcount", "2")
 		response := httptest.NewRecorder()
@@ -725,22 +727,22 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 		return response.Code, requests[len(requests)-1]
 	}
 
-	// The delivery carries Vercel Queues' message ID, its deliveries, and
-	// its attempts, which leave out handoffs.
-	status, settle := deliver(worlds.Redeliver(30 * time.Second))
-	if got.MessageID != "msg_1" || got.DeliveryCount != 5 || got.Attempt != 3 {
-		t.Fatalf("delivery = %+v", got)
+	// The meta carries the message's queue, Vercel Queues' message ID, its
+	// deliveries, and its attempts, which leave out handoffs.
+	status, settle := deliver(worlds.RedeliverAfter(30 * time.Second))
+	if got.QueueName != worlds.WorkflowQueueName("wf") || got.MessageID != "msg_1" || got.DeliveryCount != 5 || got.Attempt != 3 {
+		t.Fatalf("meta = %+v", got)
 	}
-	// A redelivery hides the message for its delay, unacknowledged.
+	// A Timeout hides the message for its delay, unacknowledged.
 	if status != http.StatusAccepted || settle.Method != http.MethodPatch || settle.Body != `{"visibilityTimeoutSeconds":30}` || settle.Header.Get("Vqs-Experimental-Handoff") != "" {
 		t.Fatalf("redelivery: status %d request %+v", status, settle)
 	}
 	// A longer one is cut to what Vercel Queues honors.
-	if status, settle = deliver(worlds.Redeliver(2 * time.Hour)); status != http.StatusAccepted || settle.Body != `{"visibilityTimeoutSeconds":900}` {
+	if status, settle = deliver(worlds.RedeliverAfter(2 * time.Hour)); status != http.StatusAccepted || settle.Body != `{"visibilityTimeoutSeconds":900}` {
 		t.Fatalf("long redelivery: status %d request %+v", status, settle)
 	}
-	// A redelivery of zero hands the message off.
-	if status, settle = deliver(worlds.Redeliver(0)); status != http.StatusAccepted || settle.Method != http.MethodPatch || settle.Body != `{"visibilityTimeoutSeconds":0}` || settle.Header.Get("Vqs-Experimental-Handoff") != "1" {
+	// A Timeout of zero hands the message off.
+	if status, settle = deliver(worlds.RedeliverAfter(0)); status != http.StatusAccepted || settle.Method != http.MethodPatch || settle.Body != `{"visibilityTimeoutSeconds":0}` || settle.Header.Get("Vqs-Experimental-Handoff") != "1" {
 		t.Fatalf("handoff: status %d request %+v", status, settle)
 	}
 	for _, request := range server.all() {
@@ -787,11 +789,11 @@ func TestQueueConsumerCoversCoalescedMessages(t *testing.T) {
 	world := newQueueWorld(t, server)
 	world.config.QueueURL = queue.URL + "/api/v3"
 	var deliveries []int
-	handler := &consumer{world: world, execute: func(_ context.Context, input worlds.QueueInput) error {
-		deliveries = append(deliveries, input.DeliveryCount)
-		return nil
+	handler := &consumer{world: world, execute: func(_ context.Context, _ worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		deliveries = append(deliveries, meta.DeliveryCount)
+		return worlds.QueueHandlerResult{}, nil
 	}}
-	body, _ := json.Marshal(queueMessage{ID: "01MSG", RunID: "wrun_1"})
+	body := flowBody(t, worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: worlds.SpecVersion})
 	createdAt := ""
 	deliver := func() int {
 		t.Helper()
@@ -800,7 +802,7 @@ func TestQueueConsumerCoversCoalescedMessages(t *testing.T) {
 		server.mu.Unlock()
 		deliveries = nil
 		response := httptest.NewRecorder()
-		request := deliveryRequest("msg_1", string(body))
+		request := deliveryRequest("msg_1", body)
 		if createdAt != "" {
 			request.Header.Set("Ce-Vqscreatedat", createdAt)
 		}
@@ -841,7 +843,7 @@ func TestQueueConsumerCoversCoalescedMessages(t *testing.T) {
 	requests = server.all()
 	published := -1
 	for index, request := range requests {
-		if request.Method == http.MethodPost && strings.Contains(request.Body, `"runId":"wrun_1"`) {
+		if request.Method == http.MethodPost && request.Header.Get("X-Vercel-Workflow-Run-Id") == "wrun_1" {
 			published = index
 		}
 	}
@@ -872,7 +874,7 @@ func TestVQSRoutesByRegion(t *testing.T) {
 	unknown, _ := ulid.ParseStrict(strings.TrimPrefix(string(tagged), runIDPrefix))
 	unknown[runIDRegionByte] |= runIDRegionMask
 	for _, runID := range []worlds.RunID{tagged, "wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV", "wrun_1", worlds.RunID(runIDPrefix + unknown.String())} {
-		if _, err := world.publishVQS(ctx, queueMessage{ID: "id", RunID: runID}, vqsSend{}); err != nil {
+		if _, err := world.publishVQS(ctx, vqsSend{Body: []byte("id"), RunID: runID}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -927,9 +929,8 @@ func TestQueueConsumerRetriesAThrottle(t *testing.T) {
 	}))
 	defer backend.Close()
 	world.api.baseURL = backend.URL
-	data, _ := json.Marshal(queueMessage{ID: "throttled", RunID: "wrun_1"})
 	response := httptest.NewRecorder()
-	Queue(world, nil).ServeHTTP(response, deliveryRequest("msg_1", string(data)))
+	Queue(world, nil).ServeHTTP(response, deliveryRequest("msg_1", flowBody(t, worlds.WorkflowInvokePayload{RunID: "wrun_1"})))
 	retry := server.all()[0]
 	if response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch || retry.Body != `{"visibilityTimeoutSeconds":5}` {
 		t.Fatalf("throttled delivery: status %d request %+v", response.Code, retry)
@@ -941,17 +942,16 @@ func TestRotationContinuesAMessageNearItsExpiryOrHandoffBound(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		delivery vqsDelivery
-		message  queueMessage
 		want     string
 	}{
-		{"fresh", vqsDelivery{CreatedAt: now.Add(-time.Hour)}, queueMessage{}, ""},
-		{"near its default retention", vqsDelivery{CreatedAt: now.Add(-21 * time.Hour)}, queueMessage{}, "expiry"},
-		{"far from a longer retention", vqsDelivery{CreatedAt: now.Add(-21 * time.Hour)}, queueMessage{RetentionMs: (48 * time.Hour).Milliseconds()}, ""},
-		{"near its reported expiry", vqsDelivery{CreatedAt: now, ExpiresAt: now.Add(time.Hour)}, queueMessage{}, "expiry"},
-		{"near the handoff bound", vqsDelivery{HandoffCount: vqsMaxHandoffs - vqsRotationHandoffMargin}, queueMessage{}, "handoff bound"},
-		{"nothing known", vqsDelivery{}, queueMessage{}, ""},
+		{"fresh", vqsDelivery{CreatedAt: now.Add(-time.Hour)}, ""},
+		{"near its default retention", vqsDelivery{CreatedAt: now.Add(-21 * time.Hour)}, "expiry"},
+		{"far from its reported expiry", vqsDelivery{CreatedAt: now.Add(-21 * time.Hour), ExpiresAt: now.Add(27 * time.Hour)}, ""},
+		{"near its reported expiry", vqsDelivery{CreatedAt: now, ExpiresAt: now.Add(time.Hour)}, "expiry"},
+		{"near the handoff bound", vqsDelivery{HandoffCount: vqsMaxHandoffs - vqsRotationHandoffMargin}, "handoff bound"},
+		{"nothing known", vqsDelivery{}, ""},
 	} {
-		if got := rotation(test.delivery, test.message, now); got != test.want {
+		if got := rotation(test.delivery, now); got != test.want {
 			t.Errorf("%s: rotation = %q, want %q", test.name, got, test.want)
 		}
 	}
@@ -960,35 +960,46 @@ func TestRotationContinuesAMessageNearItsExpiryOrHandoffBound(t *testing.T) {
 func TestHandoffNearExpiryContinuesTheFlowOnANewMessage(t *testing.T) {
 	server := newRecorder(t, func(recorded) (int, string) { return http.StatusOK, `{"success":true}` })
 	world := newQueueWorld(t, server)
-	handler := &consumer{world: world, execute: func(context.Context, worlds.QueueInput) error { return worlds.Redeliver(0) }}
-	deliver := func(message queueMessage) (int, []recorded) {
+	handler := &consumer{world: world, execute: func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		return worlds.RedeliverAfter(0), nil
+	}}
+	deliver := func(message worlds.WorkflowInvokePayload) (int, []recorded) {
 		t.Helper()
-		body, _ := json.Marshal(message)
 		before := len(server.all())
-		request := deliveryRequest("msg_1", string(body))
+		request := deliveryRequest("msg_1", flowBody(t, message))
 		request.Header.Set("Ce-Vqsdeliverycount", "3")
 		request.Header.Set("Ce-Vqscreatedat", time.Now().Add(-21*time.Hour).Format(time.RFC3339Nano))
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
 		return response.Code, server.all()[before:]
 	}
-	flow := queueMessage{ID: "01MSG", RunID: "wrun_1", WorkflowName: "wf", RunSpecVersion: worlds.SpecVersion, ReplayDivergenceCount: 2,
-		Recovery: true, CompleteWaits: []string{"wait_1"}}
+	hook := &worlds.HookResumeInput{ResumeID: "r", HookID: "hook_1", Token: "tok", Payload: []byte("p")}
+	flow := worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: worlds.SpecVersion, ReplayDivergence: &worlds.ReplayDivergence{Count: 2},
+		Recovery: true, CompleteWaits: []string{"wait_1"}, HookInput: hook}
 	status, requests := deliver(flow)
 	if status != http.StatusOK || len(requests) != 2 || requests[0].Method != http.MethodPost || requests[1].Method != http.MethodDelete {
 		t.Fatalf("status %d requests %+v, want a new message then an acknowledgment", status, requests)
 	}
-	// The new message is a continuation of the run, not a copy.
-	var sent queueMessage
-	if err := json.Unmarshal([]byte(requests[0].Body), &sent); err != nil {
-		t.Fatal(err)
-	}
-	if sent.ID == flow.ID || sent.RunID != "wrun_1" || sent.Recovery || sent.ReplayDivergenceCount != 0 || sent.RunSpecVersion != worlds.SpecVersion || len(sent.CompleteWaits) != 1 || sent.NotBefore == nil {
-		t.Fatalf("continuation = %+v", sent)
+	// The new message is a continuation of the run, not a copy, sent past
+	// the acknowledgment.
+	sent := readBody(t, []byte(requests[0].Body))
+	want := worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: worlds.SpecVersion, CompleteWaits: []string{"wait_1"}, HookInput: hook}
+	if !reflect.DeepEqual(*sent.Payload.WorkflowInvoke, want) || sent.QueueName != worlds.WorkflowQueueName("wf") || requests[0].Header.Get("Vqs-Delay-Seconds") != "1" {
+		t.Fatalf("continuation = %+v %v", sent.Payload.WorkflowInvoke, requests[0].Header)
 	}
 	// A step message is handed off: its key would drop a copy.
-	stepID := worlds.StepID("step_1")
-	if status, requests := deliver(queueMessage{ID: "01STEP", RunID: "wrun_1", StepID: &stepID}); status != http.StatusAccepted || len(requests) != 1 || requests[0].Header.Get("Vqs-Experimental-Handoff") != "1" {
+	if status, requests := deliver(worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: worlds.SpecVersion, StepID: "step_1"}); status != http.StatusAccepted || len(requests) != 1 || requests[0].Header.Get("Vqs-Experimental-Handoff") != "1" {
 		t.Fatalf("step message: status %d requests %+v", status, requests)
 	}
+}
+
+// flowPayload returns message as a queue message.
+func flowPayload(message worlds.WorkflowInvokePayload) worlds.QueuePayload {
+	return worlds.QueuePayload{WorkflowInvoke: &message}
+}
+
+// batchInput returns the input that queues items to the queue of
+// workflowName.
+func batchInput(workflowName string, items ...worlds.QueueBatchItem) worlds.QueueBatchInput {
+	return worlds.QueueBatchInput{QueueName: worlds.WorkflowQueueName(workflowName), Items: items}
 }

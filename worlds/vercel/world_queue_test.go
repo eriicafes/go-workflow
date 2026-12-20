@@ -22,11 +22,11 @@ func TestQueuePublishesRoutedWorkflowsToTheirTopic(t *testing.T) {
 	world.config.Topics = map[string]string{"backfill": "workflow-backfill"}
 	world.config.Routes = worlds.Routes(worlds.Route[routedWorkflow]("backfill"))
 
-	_, err := world.Queue(context.Background(), worlds.QueueInput{RunID: "wrun_1", WorkflowName: worlds.WorkflowName[routedWorkflow]()})
+	_, err := world.Queue(context.Background(), flowInput(worlds.WorkflowName[routedWorkflow](), worlds.WorkflowInvokePayload{RunID: "wrun_1"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.Queue(context.Background(), worlds.QueueInput{RunID: "wrun_2", WorkflowName: "example.com/other.Workflow"}); err != nil {
+	if _, err := world.Queue(context.Background(), flowInput("example.com/other.Workflow", worlds.WorkflowInvokePayload{RunID: "wrun_2"})); err != nil {
 		t.Fatal(err)
 	}
 
@@ -57,75 +57,76 @@ func TestQueueConsumerNamesTheStepsAFlowRan(t *testing.T) {
 	// The delivery runs step_a and step_b. It starts step_c too, and stops
 	// before it runs it: a start alone names no step.
 	var recorder worlds.StepExecutions = world
-	handler := &consumer{world: world, execute: func(ctx context.Context, _ worlds.QueueInput) error {
+	handler := &consumer{world: world, execute: func(ctx context.Context, _ worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_c", Data: started}}); err != nil {
-			return err
+			return worlds.QueueHandlerResult{}, err
 		}
 		recorder.RecordStepExecution(ctx, "step_a")
 		recorder.RecordStepExecution(ctx, "step_b")
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	}}
-	deliver := func(message queueMessage) *httptest.ResponseRecorder {
+	deliver := func(message worlds.WorkflowInvokePayload) *httptest.ResponseRecorder {
 		t.Helper()
-		body, _ := json.Marshal(message)
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, deliveryRequest("msg_1", string(body)))
+		handler.ServeHTTP(response, deliveryRequest("msg_1", flowBody(t, message)))
 		if response.Code != http.StatusOK {
 			t.Fatalf("delivery = %d %s", response.Code, response.Body)
 		}
 		return response
 	}
-	if got := deliver(queueMessage{ID: "flow", RunID: runID}).Header().Get(stepIDsHeader); got != `["step_a","step_b"]` {
+	if got := deliver(worlds.WorkflowInvokePayload{RunID: runID}).Header().Get(stepIDsHeader); got != `["step_a","step_b"]` {
 		t.Fatalf("flow delivery names steps %q, want the two it ran", got)
 	}
 	// A step's own delivery is linked to its step by its message.
-	stepID := worlds.StepID("step_a")
-	handler.execute = func(ctx context.Context, _ worlds.QueueInput) error {
+	handler.execute = func(ctx context.Context, _ worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		recorder.RecordStepExecution(ctx, "step_a")
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	}
-	if got := deliver(queueMessage{ID: "step", RunID: runID, StepID: &stepID}).Header().Get(stepIDsHeader); got != "" {
+	if got := deliver(worlds.WorkflowInvokePayload{RunID: runID, StepID: "step_a"}).Header().Get(stepIDsHeader); got != "" {
 		t.Fatalf("step delivery names steps %q, want none", got)
 	}
 	// No more than ten are named.
-	handler.execute = func(ctx context.Context, _ worlds.QueueInput) error {
+	handler.execute = func(ctx context.Context, _ worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		for index := range 2 * maxStepIDs {
 			recorder.RecordStepExecution(ctx, worlds.StepID("step_"+string(rune('a'+index))))
 			recorder.RecordStepExecution(ctx, "step_a")
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	}
 	var named []string
-	_ = json.Unmarshal([]byte(deliver(queueMessage{ID: "flow", RunID: runID}).Header().Get(stepIDsHeader)), &named)
+	_ = json.Unmarshal([]byte(deliver(worlds.WorkflowInvokePayload{RunID: runID}).Header().Get(stepIDsHeader)), &named)
 	if len(named) != maxStepIDs {
 		t.Fatalf("flow delivery names %d steps, want %d", len(named), maxStepIDs)
 	}
 }
 
-// A Workflow SDK message without a run, such as a health check queued
-// through world-remote, is delivered, and a message without one or the other is
-// dropped.
-func TestQueueConsumerDeliversAnSDKMessageWithoutARun(t *testing.T) {
+// A health check is delivered with its meta, and a body that is no message
+// of the SDK's transport is dropped.
+func TestQueueConsumerDeliversAHealthCheckAndDropsStrayMessages(t *testing.T) {
 	all, _, _ := newWorlds(t, 1)
 	world := all[0]
-	var delivered []worlds.QueueInput
-	handler := &consumer{world: world, execute: func(_ context.Context, input worlds.QueueInput) error {
-		delivered = append(delivered, input)
-		return nil
+	var delivered []worlds.QueuePayload
+	var metas []worlds.QueueMeta
+	handler := &consumer{world: world, execute: func(_ context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		delivered, metas = append(delivered, message), append(metas, meta)
+		return worlds.QueueHandlerResult{}, nil
 	}}
-	for _, message := range []queueMessage{
-		{ID: "health", SDKMessage: []byte(`{"queueName":"__wkf_workflow_health","message":{"__healthCheck":true}}`)},
-		{ID: "stray"},
-	} {
-		body, _ := json.Marshal(message)
+	check, err := queueEnvelope{Payload: worlds.QueuePayload{HealthCheck: &worlds.HealthCheckPayload{CorrelationID: "c1"}}, QueueName: "__wkf_workflow_health_check", DeploymentID: "dpl_1"}.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, body := range map[string]string{"health": string(check), "stray": `{"id":"stray"}`} {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, deliveryRequest("msg_"+message.ID, string(body)))
+		handler.ServeHTTP(response, deliveryRequest("msg_"+id, body))
 		if response.Code != http.StatusOK {
-			t.Fatalf("%s delivery = %d %s", message.ID, response.Code, response.Body)
+			t.Fatalf("%s delivery = %d %s", id, response.Code, response.Body)
 		}
 	}
-	if len(delivered) != 1 || delivered[0].RunID != "" || len(delivered[0].SDKMessage) == 0 {
-		t.Fatalf("delivered = %+v, want only the health check, with its SDK message", delivered)
+	if len(delivered) != 1 || delivered[0].HealthCheck == nil || delivered[0].HealthCheck.CorrelationID != "c1" {
+		t.Fatalf("delivered = %+v, want only the health check", delivered)
+	}
+	if meta := metas[0]; meta.QueueName != "__wkf_workflow_health_check" || meta.MessageID != "msg_health" || meta.DeploymentID != "dpl_1" {
+		t.Fatalf("meta = %+v", meta)
 	}
 }
 
@@ -171,19 +172,29 @@ func TestFlowDeliveryNamesTheInlineStepTheRuntimeRan(t *testing.T) {
 	}
 }
 
-func TestQueueMessageCarriesTheDeliverysTraceCarrier(t *testing.T) {
-	carrier := map[string]string{"traceparent": "00-0102030405060708090a0b0c0d0e0f10-0102030405060708-01"}
-	data, err := json.Marshal(newQueueMessage("message", worlds.QueueInput{RunID: "wrun_1", TraceCarrier: carrier}))
+// flowInput returns the input that queues message to the queue of
+// workflowName.
+func flowInput(workflowName string, message worlds.WorkflowInvokePayload) worlds.QueueInput {
+	return worlds.QueueInput{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &message}}
+}
+
+// flowBody returns the body of a Vercel Queues message that carries message
+// on the queue of workflow "wf".
+func flowBody(t *testing.T, message worlds.WorkflowInvokePayload) string {
+	t.Helper()
+	body, err := queueEnvelope{Payload: worlds.QueuePayload{WorkflowInvoke: &message}, QueueName: worlds.WorkflowQueueName("wf")}.encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var message queueMessage
-	if err := json.Unmarshal(data, &message); err != nil {
+	return string(body)
+}
+
+// readBody reads the message a Vercel Queues message body carries.
+func readBody(t *testing.T, body []byte) queueEnvelope {
+	t.Helper()
+	message, err := decodeQueueEnvelope(body)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var wire map[string]any
-	_ = json.Unmarshal(data, &wire)
-	if got := message.input().TraceCarrier["traceparent"]; got != carrier["traceparent"] || wire["traceCarrier"] == nil {
-		t.Fatalf("message = %s", data)
-	}
+	return message
 }

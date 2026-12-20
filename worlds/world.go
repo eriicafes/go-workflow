@@ -126,14 +126,6 @@ type Environments interface {
 	Environment() string
 }
 
-// EnvironmentOf returns world's environment, or "" when it has none.
-func EnvironmentOf(world World) string {
-	if environments, ok := world.(Environments); ok {
-		return environments.Environment()
-	}
-	return ""
-}
-
 // StepExecutions is an optional World interface the runtime tells that a
 // step's function is about to run, so the World can link the step to the
 // platform invocation running it.
@@ -332,7 +324,7 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 			return 0, err
 		}
 	}
-	queue.CompleteWaits = selected
+	queue.Message.WorkflowInvoke.CompleteWaits = selected
 	_, err = QueueMessage(ctx, world, queue)
 	if err != nil {
 		return 0, err
@@ -345,8 +337,25 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 // start queues it once, and carrying the run's creation and the environment
 // world writes it in.
 func StartQueueInput(world World, input EventsCreateRunInput) QueueInput {
-	run := input
-	return QueueInput{RunID: input.RunID, WorkflowName: input.WorkflowName, IdempotencyKey: string(input.RunID), DeploymentID: input.DeploymentID, RunSpecVersion: SpecVersion, RunInput: &run, RunEnvironment: EnvironmentOf(world)}
+	run := &RunInput{
+		Input:                   input.Input,
+		WorkflowName:            input.WorkflowName,
+		SpecVersion:             SpecVersion,
+		DeploymentID:            input.DeploymentID,
+		ExecutionContext:        input.ExecutionContext,
+		Attributes:              input.Attributes,
+		AllowReservedAttributes: input.AllowReservedAttributes,
+		EncryptionPublicKey:     input.EncryptionPublicKey,
+		StartHook:               input.StartHook,
+	}
+	if environments, ok := world.(Environments); ok {
+		run.Environment = environments.Environment()
+	}
+	return QueueInput{
+		QueueName: WorkflowQueueName(input.WorkflowName),
+		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: input.RunID, RunSpecVersion: SpecVersion, RunInput: run}},
+		Opts:      QueueOptions{IdempotencyKey: string(input.RunID), DeploymentID: input.DeploymentID, SpecVersion: SpecVersion},
+	}
 }
 
 // StartRun creates the run input describes and queues its first delivery at
@@ -519,9 +528,13 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 	// already ending.
 	// The wake continues the run's trace rather than the resumer's, as the
 	// Workflow SDK sends the run's trace with a resume.
-	queue := QueueInput{RunID: hook.RunID, WorkflowName: hook.ResumeContext.WorkflowName, RunSpecVersion: SpecVersion, TraceCarrier: continuousTraceCarrier(hook.ResumeContext.TraceCarrier)}
+	queue := QueueInput{
+		QueueName: WorkflowQueueName(hook.ResumeContext.WorkflowName),
+		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: hook.RunID, RunSpecVersion: SpecVersion, TraceCarrier: continuousTraceCarrier(hook.ResumeContext.TraceCarrier)}},
+		Opts:      QueueOptions{SpecVersion: SpecVersion},
+	}
 	if world.Capabilities().DeploymentAffinity {
-		queue.DeploymentID = hook.ResumeContext.DeploymentID
+		queue.Opts.DeploymentID = hook.ResumeContext.DeploymentID
 	}
 	_, queueErr := QueueMessage(ctx, world, queue)
 retry:
@@ -603,16 +616,18 @@ func StartDeploymentID(ctx context.Context, world World, deployment Deployment) 
 // trace the run was started in, so the run's deliveries stay in its trace
 // when the sender is outside it. It reads the run.
 func RunDelivery(ctx context.Context, world World, runID RunID) (QueueInput, error) {
-	input := QueueInput{RunID: runID}
 	run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
 	if err != nil {
-		return input, err
+		return QueueInput{}, err
+	}
+	input := QueueInput{
+		QueueName: WorkflowQueueName(run.WorkflowName),
+		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: runID, RunSpecVersion: run.SpecVersion, TraceCarrier: continuousTraceCarrier(ExecutionTraceCarrier(run.ExecutionContext))}},
+		Opts:      QueueOptions{SpecVersion: run.SpecVersion},
 	}
 	if world.Capabilities().DeploymentAffinity {
-		input.DeploymentID = run.DeploymentID
+		input.Opts.DeploymentID = run.DeploymentID
 	}
-	input.WorkflowName = run.WorkflowName
-	input.TraceCarrier = continuousTraceCarrier(ExecutionTraceCarrier(run.ExecutionContext))
 	return input, nil
 }
 

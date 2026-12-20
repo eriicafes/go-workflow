@@ -18,12 +18,15 @@ func TestRunnerSetAnswersAWorkflowSDKHealthCheck(t *testing.T) {
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	probe := worlds.QueueInput{SDKMessage: []byte(`{"queueName":"__wkf_workflow_health_check","message":{"__healthCheck":true,"correlationId":"probe_01"}}`)}
-	check, ok := worlds.ParseHealthCheck(probe)
-	if !ok || check.CorrelationID != "probe_01" || check.ProbeRunID != "" {
-		t.Fatalf("ParseHealthCheck = %+v, %t", check, ok)
+	var probe worlds.QueuePayload
+	if err := json.Unmarshal([]byte(`{"__healthCheck":true,"correlationId":"probe_01"}`), &probe); err != nil {
+		t.Fatal(err)
 	}
-	if err := worlds.Runners().Execute(ctx, core.NewRuntime(world), probe); err != nil {
+	if check := probe.HealthCheck; check == nil || check.CorrelationID != "probe_01" || check.ProbeRunID != "" {
+		t.Fatalf("health check = %+v", probe)
+	}
+	meta := worlds.QueueMeta{QueueName: "__wkf_workflow_health_check", MessageID: "msg_01"}
+	if _, err := worlds.Runners().Execute(ctx, core.NewRuntime(world), probe, meta); err != nil {
 		t.Fatal(err)
 	}
 	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.HealthCheckRunID("probe_01"), Name: worlds.HealthCheckStreamName("probe_01"), Wait: time.Second})
@@ -37,11 +40,9 @@ func TestRunnerSetAnswersAWorkflowSDKHealthCheck(t *testing.T) {
 	if answer["healthy"] != true || answer["correlationId"] != "probe_01" || answer["specVersion"] != float64(worlds.SpecVersion) || answer["timestamp"] == nil {
 		t.Fatalf("answer = %v", answer)
 	}
-	// Other deliveries without a run are acknowledged.
-	for _, message := range []string{"", `{"queueName":"__wkf_workflow_x","message":{"other":true}}`} {
-		if err := worlds.Runners().Execute(ctx, core.NewRuntime(world), worlds.QueueInput{SDKMessage: []byte(message)}); err != nil {
-			t.Fatalf("delivery %q = %v", message, err)
-		}
+	// A message that is no run's, health check or lock tick does not read.
+	if err := json.Unmarshal([]byte(`{"other":true}`), &probe); err == nil {
+		t.Fatalf("message = %+v, want an error", probe)
 	}
 }
 

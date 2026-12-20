@@ -10,46 +10,11 @@ import (
 	"github.com/eriicafes/go-workflow/internal/envelope"
 )
 
-// HealthCheck is a Workflow SDK health check: the probe the SDK's
-// healthCheck and `workflow health` queue, which the app answers on the
-// stream HealthCheckStreamName of the run HealthCheckRunID.
-type HealthCheck struct {
-	CorrelationID string `json:"correlationId"`
-	// ProbeRunID is the run the caller is about to create, whose public key
-	// the answer carries when the World encrypts it.
-	ProbeRunID string `json:"probeRunId,omitempty"`
-}
-
-// ParseHealthCheck returns the health check a delivery's SDKMessage holds,
-// and whether it holds one.
-func ParseHealthCheck(input QueueInput) (HealthCheck, bool) {
-	if input.RunID != "" || len(input.SDKMessage) == 0 {
-		return HealthCheck{}, false
-	}
-	var message struct {
-		Message struct {
-			HealthCheck   bool    `json:"__healthCheck"`
-			CorrelationID *string `json:"correlationId"`
-			ProbeRunID    string  `json:"probeRunId"`
-			// RunID is the legacy spelling of ProbeRunID.
-			RunID string `json:"runId"`
-		} `json:"message"`
-	}
-	if json.Unmarshal(input.SDKMessage, &message) != nil || !message.Message.HealthCheck || message.Message.CorrelationID == nil {
-		return HealthCheck{}, false
-	}
-	check := HealthCheck{CorrelationID: *message.Message.CorrelationID, ProbeRunID: message.Message.ProbeRunID}
-	if check.ProbeRunID == "" {
-		check.ProbeRunID = message.Message.RunID
-	}
-	return check, true
-}
-
 // AnswerHealthCheck writes the answer to check to world and closes its
 // stream, as the Workflow SDK's handleHealthCheckMessage does: a JSON object
 // with healthy, correlationId, specVersion, timestamp, and, for a ProbeRunID
 // of a World that encrypts runs, the run's encryptionPublicKey.
-func AnswerHealthCheck(ctx context.Context, world World, check HealthCheck) error {
+func AnswerHealthCheck(ctx context.Context, world World, check HealthCheckPayload) error {
 	answer := map[string]any{
 		"healthy":       true,
 		"correlationId": check.CorrelationID,
@@ -58,7 +23,7 @@ func AnswerHealthCheck(ctx context.Context, world World, check HealthCheck) erro
 	}
 	if check.ProbeRunID != "" {
 		// The key is best-effort: the caller falls back to a key lookup.
-		keys, err := RunKeysFor(ctx, world, RunID(check.ProbeRunID), world.DeploymentID())
+		keys, err := RunKeysFor(ctx, world, check.ProbeRunID, world.DeploymentID())
 		switch {
 		case err != nil:
 			log.Printf("workflow: health check %s could not derive a run public key; the caller will fall back to a key lookup: %v", check.CorrelationID, err)

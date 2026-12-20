@@ -265,7 +265,7 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 	if len(queued) != 1 {
 		t.Fatalf("queued messages = %#v", queued)
 	}
-	if err := (worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}).Execute(ctx, queued[0].Input); err != nil {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}, queued[0]); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)

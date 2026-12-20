@@ -90,17 +90,18 @@ func recoveryFlows(t *testing.T, world *World) map[worlds.RunID]worlds.QueueInpu
 	flows := map[worlds.RunID]worlds.QueueInput{}
 	for rows.Next() {
 		var payload []byte
-		var stored storedDelivery
+		var stored storedMessage
 		if err := rows.Scan(&payload); err != nil {
 			t.Fatal(err)
 		}
 		if err := json.Unmarshal(payload, &stored); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := flows[stored.RunID]; ok {
-			t.Fatalf("run %s has two recovery flows", stored.RunID)
+		runID := stored.Message.RunID()
+		if _, ok := flows[runID]; ok {
+			t.Fatalf("run %s has two recovery flows", runID)
 		}
-		flows[stored.RunID] = stored.QueueInput
+		flows[runID] = worlds.QueueInput{QueueName: stored.QueueName, Message: stored.Message, Opts: stored.Opts}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
@@ -129,7 +130,8 @@ func TestRecoverActiveRuns(t *testing.T) {
 	var got []worlds.RunID
 	for id, flow := range flows {
 		got = append(got, id)
-		if flow.IdempotencyKey != "startup-recovery:"+string(id) || flow.WorkflowName == "" || flow.DeploymentID != "dpl_1" || flow.RunSpecVersion == 0 || flow.Recovery || flow.StepID != nil {
+		invoke := flow.Message.WorkflowInvoke
+		if _, named := worlds.QueueWorkflowName(flow.QueueName); !named || invoke == nil || flow.Opts.IdempotencyKey != "startup-recovery:"+string(id) || flow.Opts.DeploymentID != "dpl_1" || invoke.RunSpecVersion == 0 || invoke.Recovery || invoke.StepID != "" {
 			t.Errorf("recovery flow of run %s = %#v", id, flow)
 		}
 	}

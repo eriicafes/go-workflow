@@ -553,7 +553,7 @@ func conformEventShapes(t *testing.T, world worlds.World) {
 	resumeAt := time.Now().Add(time.Hour).UTC().Truncate(time.Millisecond)
 	created := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_shape", worlds.DataWaitCreated{ResumeAt: resumeAt})
 	wait := created.Wait
-	if wait == nil || wait.WaitID != worlds.WaitIDOf(runID, "wait_shape") || wait.RunID != runID || wait.Status != worlds.WaitStatusWaiting || wait.ResumeAt == nil || !wait.ResumeAt.Equal(resumeAt) || wait.CompletedAt != nil || wait.SpecVersion != worlds.SpecVersion {
+	if wait == nil || wait.WaitID != string(runID)+"-wait_shape" || wait.RunID != runID || wait.Status != worlds.WaitStatusWaiting || wait.ResumeAt == nil || !wait.ResumeAt.Equal(resumeAt) || wait.CompletedAt != nil || wait.SpecVersion != worlds.SpecVersion {
 		t.Fatalf("wait_created wait = %+v", wait)
 	}
 	completed := conformAppend(t, world, runID, worlds.EventTypeWaitCompleted, "wait_shape", worlds.DataWaitCompleted{ResumeAt: &resumeAt})

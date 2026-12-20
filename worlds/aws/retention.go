@@ -3,7 +3,6 @@ package awsworld
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -39,26 +38,23 @@ func (w *World) scheduleExpiry(ctx context.Context, run worlds.Run) error {
 	return w.queueExpiry(ctx, run.RunID, run.WorkflowName, *run.ExpiredAt)
 }
 
-// queueExpiry stores the expiry delivery of runID, due at due, and publishes
-// it. Its ID is fixed per run, so queueing it again replaces the record, and a
-// schedule that already exists counts as published.
+// queueExpiry stores the expiry message of runID, due at due, and publishes
+// it. The message names the run as a flow of its workflow would, and is never
+// executed. Its ID is fixed per run, so queueing it again replaces the record,
+// and a schedule that already exists counts as published.
 func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowName string, due time.Time) error {
 	id := "expire-" + string(runID)
-	input := worlds.QueueInput{RunID: runID, WorkflowName: workflowName}
-	queue := w.target(w.config.Routes[workflowName])
+	input := worlds.QueueInput{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}
+	queue := w.target(w.route(input.QueueName))
 	delay := time.Until(due)
 	if scheduled(delay) && w.scheduler == nil {
 		return errors.New("workflow/aws: run retention over 15 minutes requires Config.Scheduler")
 	}
-	inputJSON, err := json.Marshal(input)
+	item, err := queueItem(id, input, time.Now())
 	if err != nil {
 		return err
 	}
-	item := merge(queueKey(id), map[string]ddb.AttributeValue{
-		"input":     avs(string(inputJSON)),
-		"createdAt": avs(stamp(time.Now())),
-		"expire":    avbool(true),
-	})
+	item["expire"] = avbool(true)
 	setTime(item, "notBefore", &due)
 	if scheduled(delay) {
 		item["schedule"] = avs(scheduleName(id))
@@ -69,7 +65,7 @@ func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowNam
 	if _, err := w.dynamo.PutItem(ctx, &dynamodb.PutItemInput{TableName: awsv2.String(w.config.TableName), Item: item}); err != nil {
 		return err
 	}
-	err = w.publish(ctx, queue, id, input, delay, scheduleName(id))
+	err = w.publish(ctx, queue, id, input.Message, delay, scheduleName(id))
 	var exists *sch.ConflictException
 	if errors.As(err, &exists) {
 		return nil
@@ -84,9 +80,9 @@ func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowNam
 // deletion cut short is finished by its expiry delivery or the next
 // RunsDeleteDataMany.
 
-// expireRun deletes the data of the run of an expiry delivery.
-func (w *World) expireRun(ctx context.Context, input worlds.QueueInput) error {
-	_, err := w.purgeRun(ctx, input.RunID)
+// expireRun deletes the data of the run of an expiry message.
+func (w *World) expireRun(ctx context.Context, record queueRecord) error {
+	_, err := w.purgeRun(ctx, record.message.RunID())
 	return err
 }
 

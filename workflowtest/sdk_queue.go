@@ -13,14 +13,12 @@ import (
 // SDK: packages/world-local/src/queue.test.ts > queue timeout re-enqueue > dedupes simultaneous sends under the same idempotency key
 func conformSDKQueueDedupesSimultaneousSends(t *testing.T, world worlds.World) {
 	runID := conformCreateRun(t, world, "sdk_queue_simultaneous")
-	later := time.Now().Add(time.Hour)
 	results := make([]worlds.QueueResult, 2)
 	errs := make([]error, 2)
-	stepID := worlds.StepID("step_01ABC")
 	var group sync.WaitGroup
 	for i := range results {
 		group.Go(func() {
-			results[i], errs[i] = world.Queue(context.Background(), worlds.QueueInput{RunID: runID, StepID: &stepID, NotBefore: &later, IdempotencyKey: "same-step"})
+			results[i], errs[i] = world.Queue(context.Background(), sdkMessage(worlds.WorkflowInvokePayload{RunID: runID, StepID: "step_01ABC"}, worlds.QueueOptions{Delay: time.Hour, IdempotencyKey: "same-step"}))
 		})
 	}
 	group.Wait()
@@ -41,60 +39,68 @@ func conformSDKQueueDedupesKeyedMessages(t *testing.T, world worlds.World) {
 	runID := conformCreateRun(t, world, "sdk_queue_keyed")
 	later := time.Now().Add(time.Hour)
 	resumeAt, hopAt := later.Add(time.Hour), later
-	queue := func(input worlds.QueueInput) string {
+	queue := func(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) string {
 		t.Helper()
-		input.RunID, input.RunSpecVersion = runID, worlds.SpecVersion
+		invoke.RunID = runID
+		input := sdkMessage(invoke, opts)
 		result, err := world.Queue(ctx, input)
 		if err != nil || result.MessageID == "" {
 			t.Fatalf("Queue(%+v) = %#v err=%v", input, result, err)
 		}
 		return result.MessageID
 	}
-	stepID := worlds.StepID("step_01ABC")
-	step := queue(worlds.QueueInput{StepID: &stepID, StepName: "retrying-step", NotBefore: &later, IdempotencyKey: "step_01ABC"})
+	step := queue(worlds.WorkflowInvokePayload{StepID: "step_01ABC", StepName: "retrying-step"}, worlds.QueueOptions{Delay: time.Hour, IdempotencyKey: "step_01ABC"})
 	// Sent again after a send that failed, without its delay.
-	if again := queue(worlds.QueueInput{StepID: &stepID, StepName: "retrying-step", IdempotencyKey: "step_01ABC"}); again != step {
+	if again := queue(worlds.WorkflowInvokePayload{StepID: "step_01ABC", StepName: "retrying-step"}, worlds.QueueOptions{IdempotencyKey: "step_01ABC"}); again != step {
 		t.Fatalf("step message sent again = %s, want %s", again, step)
 	}
-	timer := worlds.QueueInput{NotBefore: &later, IdempotencyKey: "wait:wait_01ABC:2000:2000", WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_01ABC"}}
-	if first, again := queue(timer), queue(timer); first != again {
+	timer := worlds.WorkflowInvokePayload{WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_01ABC"}}
+	timerOpts := worlds.QueueOptions{Delay: time.Hour, IdempotencyKey: "wait:wait_01ABC:2000:2000"}
+	if first, again := queue(timer, timerOpts), queue(timer, timerOpts); first != again {
 		t.Fatalf("wait timer sent twice = %s, %s", first, again)
 	}
-	hop := worlds.QueueInput{NotBefore: &later, IdempotencyKey: "wait:wait_01ABC:2000:1000", WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_01ABC", ResumeAt: &resumeAt, HopAt: &hopAt}}
-	if first, again := queue(hop), queue(hop); first != again {
+	hop := worlds.WorkflowInvokePayload{WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_01ABC", ResumeAt: &resumeAt, HopAt: &hopAt}}
+	hopOpts := worlds.QueueOptions{Delay: time.Hour, IdempotencyKey: "wait:wait_01ABC:2000:1000"}
+	if first, again := queue(hop, hopOpts), queue(hop, hopOpts); first != again {
 		t.Fatalf("wait hop sent twice = %s, %s", first, again)
 	}
-	wake := worlds.QueueInput{NotBefore: &later}
-	if first, again := queue(wake), queue(wake); first == again {
+	wake := worlds.QueueOptions{Delay: time.Hour}
+	if first, again := queue(worlds.WorkflowInvokePayload{}, wake), queue(worlds.WorkflowInvokePayload{}, wake); first == again {
 		t.Fatalf("two wakes were stored as one message %s", first)
 	}
 }
 
+// sdkDelivery is one delivery a World made: its message and meta.
+type sdkDelivery struct {
+	Message worlds.QueuePayload
+	worlds.QueueMeta
+}
+
 // sdkExecutor executes each delivery with a function, the way a test
 // watches a World's deliveries.
-type sdkExecutor func(context.Context, worlds.QueueInput) error
+type sdkExecutor func(context.Context, sdkDelivery) (worlds.QueueHandlerResult, error)
 
-func (f sdkExecutor) Execute(ctx context.Context, _ worlds.Runtime, input worlds.QueueInput) error {
-	return f(ctx, input)
+func (f sdkExecutor) Execute(ctx context.Context, _ worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	return f(ctx, sdkDelivery{Message: message, QueueMeta: meta})
 }
 
 // sdkOpen returns a World that delivers its messages to execute.
-type sdkOpen func(execute func(context.Context, worlds.QueueInput) error) worlds.World
+type sdkOpen func(execute func(context.Context, sdkDelivery) (worlds.QueueHandlerResult, error)) worlds.World
 
 // sdkReceive waits for the next delivery.
-func sdkReceive(t *testing.T, deliveries <-chan worlds.QueueInput, within time.Duration) worlds.QueueInput {
+func sdkReceive(t *testing.T, deliveries <-chan sdkDelivery, within time.Duration) sdkDelivery {
 	t.Helper()
 	select {
 	case input := <-deliveries:
 		return input
 	case <-time.After(within):
 		t.Fatalf("no delivery within %s", within)
-		return worlds.QueueInput{}
+		return sdkDelivery{}
 	}
 }
 
 // sdkExpectNoDelivery checks no delivery arrives within d.
-func sdkExpectNoDelivery(t *testing.T, deliveries <-chan worlds.QueueInput, d time.Duration) {
+func sdkExpectNoDelivery(t *testing.T, deliveries <-chan sdkDelivery, d time.Duration) {
 	t.Helper()
 	select {
 	case input := <-deliveries:
@@ -116,24 +122,34 @@ func sdkQueue(t *testing.T, world worlds.World, input worlds.QueueInput) string 
 // sdkFlow returns a flow of a spec 9 run, which a World delivers one at a
 // time.
 func sdkFlow(runID worlds.RunID) worlds.QueueInput {
-	return worlds.QueueInput{RunID: runID, RunSpecVersion: worlds.SpecVersion}
+	return sdkMessage(worlds.WorkflowInvokePayload{RunID: runID}, worlds.QueueOptions{})
+}
+
+// sdkMessage returns a message of the conformance workflow's queue, of the
+// current spec version unless invoke names one.
+func sdkMessage(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueInput {
+	if invoke.RunSpecVersion == 0 {
+		invoke.RunSpecVersion = worlds.SpecVersion
+	}
+	opts.SpecVersion = invoke.RunSpecVersion
+	return worlds.QueueInput{QueueName: worlds.WorkflowQueueName("conformance"), Message: worlds.QueuePayload{WorkflowInvoke: &invoke}, Opts: opts}
 }
 
 // SDK: packages/world-local/src/queue.test.ts > queue timeout re-enqueue > queue retries when handler returns timeoutSeconds > 0
 // SDK: packages/world-local/src/queue.test.ts > queue timeout re-enqueue > redelivers the SAME message on timeoutSeconds: one id, one createdAt, increasing deliveryCount
 func conformSDKDeliveryRedelivers(t *testing.T, open sdkOpen) {
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := open(func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan sdkDelivery, 10)
+	world := open(func(_ context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		if input.DeliveryCount < 3 {
-			return worlds.Redeliver(time.Second)
+			return worlds.RedeliverAfter(time.Second), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	flow := sdkFlow(worlds.NewRunID())
-	flow.IdempotencyKey, flow.Retention = "step_01ABC", time.Hour
+	flow.Opts.IdempotencyKey, flow.Opts.Retention = "step_01ABC", time.Hour
 	id := sdkQueue(t, world, flow)
-	var seen []worlds.QueueInput
+	var seen []sdkDelivery
 	for range 3 {
 		seen = append(seen, sdkReceive(t, deliveries, 20*time.Second))
 	}
@@ -153,19 +169,19 @@ func conformSDKDeliveryRedelivers(t *testing.T, open sdkOpen) {
 // SDK: packages/world-local/src/queue.test.ts > queue timeout re-enqueue > dedupes a second send under the same idempotency key while the first message is retrying
 func conformSDKDeliveryDedupesWhileRetrying(t *testing.T, open sdkOpen) {
 	release := make(chan struct{})
-	deliveries := make(chan worlds.QueueInput, 10)
+	deliveries := make(chan sdkDelivery, 10)
 	var calls atomic.Int32
-	world := open(func(_ context.Context, input worlds.QueueInput) error {
+	world := open(func(_ context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		if calls.Add(1) == 1 {
 			<-release
-			return worlds.Redeliver(time.Second)
+			return worlds.RedeliverAfter(time.Second), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	runID := worlds.NewRunID()
 	stepID := worlds.StepID("step_01ABC")
-	message := worlds.QueueInput{RunID: runID, StepID: &stepID, StepName: "test-step", RunSpecVersion: worlds.SpecVersion, IdempotencyKey: "step_01ABC"}
+	message := sdkMessage(worlds.WorkflowInvokePayload{RunID: runID, StepID: stepID, StepName: "test-step"}, worlds.QueueOptions{IdempotencyKey: "step_01ABC"})
 	first := sdkQueue(t, world, message)
 	sdkReceive(t, deliveries, 10*time.Second)
 	if second := sdkQueue(t, world, message); second != first {
@@ -181,10 +197,10 @@ func conformSDKDeliveryDedupesWhileRetrying(t *testing.T, open sdkOpen) {
 // SDK: packages/world-local/src/queue.test.ts > queue timeout re-enqueue > delivers a wake sent without an idempotency key every time
 // SDK: packages/world-postgres/src/queue.test.ts > postgres queue http execution > stamps createdAt on a new message and keeps an idempotency key off a wake
 func conformSDKDeliveryUnkeyedWakes(t *testing.T, open sdkOpen) {
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := open(func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan sdkDelivery, 10)
+	world := open(func(_ context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	runID := worlds.NewRunID()
 	queued := time.Now()
@@ -195,21 +211,21 @@ func conformSDKDeliveryUnkeyedWakes(t *testing.T, open sdkOpen) {
 	// Both are executed, though one may be covered by a re-run of the other.
 	for range 2 {
 		input := sdkReceive(t, deliveries, 10*time.Second)
-		if input.IdempotencyKey != "" || input.CreatedAt.Before(queued.Add(-time.Second)) || time.Since(input.CreatedAt) > time.Minute {
-			t.Fatalf("wake = key %q created %s", input.IdempotencyKey, input.CreatedAt)
+		if input.Message.RunID() != runID || input.CreatedAt.Before(queued.Add(-time.Second)) || time.Since(input.CreatedAt) > time.Minute {
+			t.Fatalf("wake = run %q created %s", input.Message.RunID(), input.CreatedAt)
 		}
 	}
 }
 
 // SDK: packages/world-local/src/queue.test.ts > queue timeout re-enqueue > queue retries when the handler rejects
 func conformSDKDeliveryRetriesFailures(t *testing.T, open sdkOpen) {
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := open(func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan sdkDelivery, 10)
+	world := open(func(_ context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		if input.DeliveryCount < 3 {
-			return context.DeadlineExceeded
+			return worlds.QueueHandlerResult{}, context.DeadlineExceeded
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	id := sdkQueue(t, world, sdkFlow(worlds.NewRunID()))
 	for count := 1; count <= 3; count++ {
@@ -224,18 +240,18 @@ func conformSDKDeliveryRetriesFailures(t *testing.T, open sdkOpen) {
 // SDK: packages/world-local/src/queue.test.ts > handoff > redelivers a spec 9 message at once without counting the handed-off deliveries as attempts
 // SDK: packages/world-postgres/src/queue.test.ts > keeps attempt across a { timeoutSeconds: 0 } handoff of a spec 9 orchestrator message
 func conformSDKDeliveryHandoff(t *testing.T, open sdkOpen) {
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := open(func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan sdkDelivery, 10)
+	world := open(func(_ context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		if input.DeliveryCount < 3 {
-			return worlds.Redeliver(0)
+			return worlds.RedeliverAfter(0), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	id := sdkQueue(t, world, sdkFlow(worlds.NewRunID()))
 	first := sdkReceive(t, deliveries, 10*time.Second)
 	started := time.Now()
-	seen := []worlds.QueueInput{first, sdkReceive(t, deliveries, 10*time.Second), sdkReceive(t, deliveries, 10*time.Second)}
+	seen := []sdkDelivery{first, sdkReceive(t, deliveries, 10*time.Second), sdkReceive(t, deliveries, 10*time.Second)}
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("handoffs took %s", elapsed)
 	}
@@ -248,14 +264,14 @@ func conformSDKDeliveryHandoff(t *testing.T, open sdkOpen) {
 
 // SDK: packages/world-local/src/queue.test.ts > queue delaySeconds > honors delaySeconds before delivering the message
 func conformSDKDeliveryHonorsDelay(t *testing.T, open sdkOpen) {
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := open(func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan sdkDelivery, 10)
+	world := open(func(_ context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	flow := sdkFlow(worlds.NewRunID())
 	due := time.Now().Add(2 * time.Second)
-	flow.NotBefore = &due
+	flow.Opts.Delay = 2 * time.Second
 	sdkQueue(t, world, flow)
 	sdkReceive(t, deliveries, 20*time.Second)
 	if early := time.Until(due); early > 50*time.Millisecond {
@@ -267,14 +283,13 @@ func conformSDKDeliveryHonorsDelay(t *testing.T, open sdkOpen) {
 // SDK: packages/world-local/src/queue.test.ts > queue delaySeconds > does not call setTimeout for delaySeconds: 0
 // SDK: packages/world-local/src/queue.test.ts > queue delaySeconds > does not call setTimeout when delaySeconds is omitted
 func conformSDKDeliveryWithoutDelay(t *testing.T, open sdkOpen) {
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := open(func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan sdkDelivery, 10)
+	world := open(func(_ context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
-	now := time.Now()
 	zero := sdkFlow(worlds.NewRunID())
-	zero.NotBefore = &now
+	zero.Opts.Delay = 0
 	for _, flow := range []worlds.QueueInput{zero, sdkFlow(worlds.NewRunID())} {
 		started := time.Now()
 		sdkQueue(t, world, flow)
@@ -290,7 +305,7 @@ func conformSDKDeliveryWithoutDelay(t *testing.T, open sdkOpen) {
 // overlap.
 type sdkHolder struct {
 	mu        sync.Mutex
-	started   []worlds.QueueInput
+	started   []sdkDelivery
 	releases  []chan struct{}
 	active    map[string]int
 	maxActive map[string]int
@@ -300,10 +315,10 @@ func newSDKHolder() *sdkHolder {
 	return &sdkHolder{active: map[string]int{}, maxActive: map[string]int{}}
 }
 
-func (h *sdkHolder) execute(ctx context.Context, input worlds.QueueInput) error {
-	key := string(input.RunID)
-	if input.StepID != nil {
-		key += "/" + string(*input.StepID)
+func (h *sdkHolder) execute(ctx context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
+	key := string(input.Message.RunID())
+	if invoke := input.Message.WorkflowInvoke; invoke != nil && invoke.StepID != "" {
+		key += "/" + string(invoke.StepID)
 	}
 	release := make(chan struct{})
 	h.mu.Lock()
@@ -319,7 +334,7 @@ func (h *sdkHolder) execute(ctx context.Context, input worlds.QueueInput) error 
 	h.mu.Lock()
 	h.active[key]--
 	h.mu.Unlock()
-	return nil
+	return worlds.QueueHandlerResult{}, nil
 }
 
 func (h *sdkHolder) count() int {
@@ -392,8 +407,8 @@ func conformSDKDeliveryRunsAndStepsInParallel(t *testing.T, open sdkOpen) {
 	stepA, stepB := worlds.StepID("step_1"), worlds.StepID("step_2")
 	sdkQueue(t, world, sdkFlow(runA))
 	sdkQueue(t, world, sdkFlow(runB))
-	sdkQueue(t, world, worlds.QueueInput{RunID: runA, StepID: &stepA, StepName: "add", RunSpecVersion: worlds.SpecVersion})
-	sdkQueue(t, world, worlds.QueueInput{RunID: runA, StepID: &stepB, StepName: "add", RunSpecVersion: worlds.SpecVersion})
+	sdkQueue(t, world, sdkMessage(worlds.WorkflowInvokePayload{RunID: runA, StepID: stepA, StepName: "add"}, worlds.QueueOptions{}))
+	sdkQueue(t, world, sdkMessage(worlds.WorkflowInvokePayload{RunID: runA, StepID: stepB, StepName: "add"}, worlds.QueueOptions{}))
 	holder.waitFor(t, 4)
 }
 
@@ -403,7 +418,7 @@ func conformSDKDeliveryFreesTheRunDuringARedeliveryDelay(t *testing.T, open sdkO
 	var order []string
 	firstID := make(chan string, 1)
 	var first string
-	world := open(func(_ context.Context, input worlds.QueueInput) error {
+	world := open(func(_ context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
 		mu.Lock()
 		if first == "" {
 			first = <-firstID
@@ -416,9 +431,9 @@ func conformSDKDeliveryFreesTheRunDuringARedeliveryDelay(t *testing.T, open sdkO
 		redeliver := tag == "first" && input.DeliveryCount == 1
 		mu.Unlock()
 		if redeliver {
-			return worlds.Redeliver(2 * time.Second)
+			return worlds.RedeliverAfter(2 * time.Second), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	runID := worlds.NewRunID()
 	firstID <- sdkQueue(t, world, sdkFlow(runID))
@@ -448,16 +463,15 @@ func conformSDKDeliveryFreesTheRunDuringARedeliveryDelay(t *testing.T, open sdkO
 
 // SDK: packages/world-postgres/src/queue.test.ts > postgres queue http execution > preserves the first schedule when an earlier run's other keyed message is published again
 func conformSDKDeliveryKeepsTheFirstSchedule(t *testing.T, open sdkOpen) {
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := open(func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan sdkDelivery, 10)
+	world := open(func(_ context.Context, input sdkDelivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	due := time.Now().Add(2 * time.Second)
-	timer := worlds.QueueInput{RunID: worlds.NewRunID(), RunSpecVersion: worlds.SpecVersion, IdempotencyKey: "wait_01ABC:1704067205", WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_01ABC"}}
-	timer.NotBefore = &due
+	timer := sdkMessage(worlds.WorkflowInvokePayload{RunID: worlds.NewRunID(), WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_01ABC"}}, worlds.QueueOptions{IdempotencyKey: "wait_01ABC:1704067205", Delay: 2 * time.Second})
 	first := sdkQueue(t, world, timer)
-	timer.NotBefore = nil
+	timer.Opts.Delay = 0
 	if again := sdkQueue(t, world, timer); again != first {
 		t.Fatalf("timer sent again = %s, want %s", again, first)
 	}

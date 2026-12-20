@@ -49,7 +49,7 @@ const (
 	// vqsMaxRetry is the longest backoff of a failed delivery.
 	vqsMaxRetry = 15 * time.Minute
 	// vqsMaxVisibility is the longest visibility timeout Vercel Queues
-	// honors for one redelivery. A longer Redelivery is cut to it, and the
+	// honors for one redelivery. A longer Timeout is cut to it, and the
 	// runtime asks again when the message arrives early.
 	vqsMaxVisibility = 15 * time.Minute
 	// vqsMaxCoalescedReruns is how often a delivery runs again because
@@ -71,6 +71,8 @@ const (
 	vqsLease          = 5 * time.Minute
 	vqsLeaseRenewal   = time.Minute
 	vqsPayloadMaxSize = 1 << 20
+	// vqsContentType is the content type of a message's envelope.
+	vqsContentType = "application/cbor"
 	// vqsRequestTimeout is the default deadline of one Vercel Queues
 	// request.
 	vqsRequestTimeout = 30 * time.Second
@@ -186,11 +188,17 @@ func (body cancelOnClose) Close() error {
 	return body.ReadCloser.Close()
 }
 
-// vqsSend is how one message is published: its topic, deployment, and the
-// Vercel Queues options of the delivery it carries.
+// vqsSend is one message ready to publish: its envelope, topic, deployment,
+// and the Vercel Queues options of its delivery.
 type vqsSend struct {
+	Body         []byte
 	Topic        string
 	DeploymentID string
+	// RunID and StepID name the run and step the message belongs to, by
+	// which Vercel links its invocation to them. RunID also picks the
+	// region the message is sent to.
+	RunID  worlds.RunID
+	StepID worlds.StepID
 	// IdempotencyKey is sent as Vqs-Idempotency-Key when it is set: Vercel
 	// Queues stores one message per key while it lives.
 	IdempotencyKey string
@@ -215,11 +223,11 @@ func messageLifetime(delay, retention time.Duration) (delaySecs, retentionSecs i
 	return min(delaySeconds(delay), int64(maxDelay/time.Second)), retentionSecs
 }
 
-// messageHeaders returns the headers that describe one message: its keys,
-// its lifetime, and the run and step it belongs to, by which Vercel links its
-// invocation to them.
-func messageHeaders(message queueMessage, send vqsSend) http.Header {
+// messageHeaders returns the headers that describe one message: its content
+// type, keys, lifetime, and the run and step it belongs to.
+func messageHeaders(send vqsSend) http.Header {
 	header := http.Header{}
+	header.Set("Content-Type", vqsContentType)
 	if send.IdempotencyKey != "" {
 		header.Set("Vqs-Idempotency-Key", send.IdempotencyKey)
 	}
@@ -233,9 +241,11 @@ func messageHeaders(message queueMessage, send vqsSend) http.Header {
 	if retention > 0 {
 		header.Set("Vqs-Retention-Seconds", strconv.FormatInt(retention, 10))
 	}
-	header.Set("X-Vercel-Workflow-Run-Id", string(message.RunID))
-	if message.StepID != nil {
-		header.Set("X-Vercel-Workflow-Step-Id", string(*message.StepID))
+	if send.RunID != "" {
+		header.Set("X-Vercel-Workflow-Run-Id", string(send.RunID))
+	}
+	if send.StepID != "" {
+		header.Set("X-Vercel-Workflow-Step-Id", string(send.StepID))
 	}
 	return header
 }
@@ -248,28 +258,24 @@ func (w *World) topicOf(send vqsSend) string {
 	return w.config.Topic
 }
 
-// publishVQS sends message to send.Topic, or to Config.Topic when it is
+// publishVQS sends a message to send.Topic, or to Config.Topic when it is
 // empty, addressed to send.DeploymentID when it is set, and returns the
 // message ID Vercel Queues gave it: empty when it answers 202, as it does when
 // it fails over to another region and cannot name the message. A send that
 // fails transiently is sent again. A send Vercel Queues refuses because it
 // cannot find the deployment's consumer returns an error wrapping
 // worlds.ErrDeploymentUnavailable once its retries run out.
-func (w *World) publishVQS(ctx context.Context, message queueMessage, send vqsSend) (string, error) {
+func (w *World) publishVQS(ctx context.Context, send vqsSend) (string, error) {
 	topic := w.topicOf(send)
-	body, err := json.Marshal(message)
-	if err != nil {
-		return "", err
-	}
-	header := messageHeaders(message, send)
+	header := messageHeaders(send)
 	if send.DeploymentID != "" {
 		header.Set("Vqs-Deployment-Id", send.DeploymentID)
 	}
-	region, path := messageRegion(message.RunID), "/topic/"+url.PathEscape(topic)
+	region, path := messageRegion(send.RunID), "/topic/"+url.PathEscape(topic)
 	var id string
-	err = retrySend(ctx, topic, func() error {
+	err := retrySend(ctx, topic, func() error {
 		var err error
-		id, err = w.sendVQS(ctx, region, path, body, header, send.DeploymentID)
+		id, err = w.sendVQS(ctx, region, path, send.Body, header, send.DeploymentID)
 		return err
 	})
 	return id, err

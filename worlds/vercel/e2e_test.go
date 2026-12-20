@@ -240,14 +240,13 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 	queue.mu.Lock()
 	keyed := 0
 	for _, message := range queue.messages {
-		var body queueMessage
-		_ = json.Unmarshal(message.body, &body)
+		body := readBody(t, message.body).Payload.WorkflowInvoke
 		switch {
-		case body.StepID != nil && message.concurrencyKey != "":
-			t.Errorf("step delivery %s has concurrency key %q", message.body, message.concurrencyKey)
-		case body.StepID == nil && message.concurrencyKey != run.ID():
-			t.Errorf("flow %s has concurrency key %q", message.body, message.concurrencyKey)
-		case body.StepID == nil:
+		case body.StepID != "" && message.concurrencyKey != "":
+			t.Errorf("step delivery %+v has concurrency key %q", body, message.concurrencyKey)
+		case body.StepID == "" && message.concurrencyKey != run.ID():
+			t.Errorf("flow %+v has concurrency key %q", body, message.concurrencyKey)
+		case body.StepID == "":
 			keyed++
 		}
 	}

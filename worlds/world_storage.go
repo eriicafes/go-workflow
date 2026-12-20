@@ -482,8 +482,8 @@ type Wait struct {
 	SpecVersion int
 }
 
-// WaitIDOf returns the ID of the wait correlationID of run runID.
-func WaitIDOf(runID RunID, correlationID string) string {
+// waitID returns the ID of the wait correlationID of run runID.
+func waitID(runID RunID, correlationID string) string {
 	return string(runID) + "-" + correlationID
 }
 
@@ -734,6 +734,13 @@ type (
 		AllocatedEventCount int
 		// InBandCount is the run's InBandCount after the call.
 		InBandCount int
+		// LockHandoffs holds the waiting lock calls a lock write handed a
+		// slot to. The writer wakes each one's run so it claims the slot.
+		LockHandoffs []LockHandoff
+		// LockTick is, on a lock write's answer from a World that runs lock
+		// ticks, the tick that serves the key's queue, which the writer
+		// arms.
+		LockTick *LockTickRef
 	}
 	// EventBatchResult is the result of EventsCreateBatch.
 	EventBatchResult struct {
@@ -917,7 +924,7 @@ func WaitFrom(runID RunID, correlationID string, created, completed *Event) *Wai
 	if created == nil && completed == nil {
 		return nil
 	}
-	wait := &Wait{WaitID: WaitIDOf(runID, correlationID), RunID: runID, Status: WaitStatusWaiting}
+	wait := &Wait{WaitID: waitID(runID, correlationID), RunID: runID, Status: WaitStatusWaiting}
 	if created != nil {
 		var data DataWaitCreated
 		if json.Unmarshal(created.Data, &data) == nil && !data.ResumeAt.IsZero() {

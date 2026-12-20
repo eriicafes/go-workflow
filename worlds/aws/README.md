@@ -73,10 +73,11 @@ world, err := awsworld.New(awsworld.Config{
 ```
 
 `worlds.Route[W]` names the workflow with `worlds.WorkflowName[W]()`, the name
-its runs are recorded under. Every delivery of a run, flow or step, goes to its
-workflow's queue: the Runtime sets `QueueInput.WorkflowName`, `ResumeHook`
-takes it from the hook's `ResumeContext`, and wake-ups and cancellation read the run for it. The record keeps the
-queue name, so a message that arrives early is sent again to the same queue.
+its runs are recorded under. Every message of a run, flow or step, is sent to
+its workflow's SDK queue, `worlds.WorkflowQueueName(name)`, and goes to the SQS
+queue routed for that workflow; messages of other queues, such as lock ticks,
+go to the default queue. The record keeps the SQS queue's name, so a message
+that arrives early is sent again to the same queue.
 The worker reads messages from every queue; give each its own event source
 mapping.
 
@@ -88,8 +89,8 @@ them.
 
 ### Queue delivery
 
-`Queue` writes a `QUEUE#<id>` record holding the delivery, every
-`QueueInput` field included, then publishes the message ID:
+`Queue` writes a `QUEUE#<id>` record holding the SDK queue name, the message
+as its JSON and its `QueueOptions`, then publishes the message ID:
 
 - due within 15 minutes: `SendMessage` with `DelaySeconds`;
 - due later: a one-time EventBridge schedule (`at(...)` in UTC, flexible time
@@ -130,13 +131,14 @@ receive count, so SQS redelivers only that message, and a redrive policy
 still moves one that keeps failing to the dead-letter queue. Malformed
 messages are dropped.
 
-**Redelivery.** When the runtime asks for its message again
-(`worlds.Redelivery`), the handler records it and sends the same message ID
+**Redelivery.** When the runtime asks for its message again (a
+`QueueHandlerResult` with a `Timeout`, as `worlds.RedeliverAfter` builds), the
+handler records it and sends the same message ID
 again as a new SQS message, then acknowledges the old one, so redeliveries
 never count toward the redrive policy and are not bound by SQS's 12-hour
 visibility limit:
 
-- a handoff (`After` zero) adds one to `handoffs`, so it does not count as an
+- a handoff (`Timeout` zero) adds one to `handoffs`, so it does not count as an
   attempt, and is sent again at once;
 - a redelivery after a delay sets the record's due time and is sent again
   after it: through SQS within 15 minutes, through Scheduler beyond that, or,
@@ -145,7 +147,7 @@ visibility limit:
 
 
 **One flow of a run at a time.** Before executing a serialized flow
-(`QueueInput.SerializedFlow`), the handler takes the run's flow lease, a
+(`QueuePayload.SerializedFlow`), the handler takes the run's flow lease, a
 `LEASE#<runID>` item put on condition that no lease exists or the one there
 has expired. The lease lasts two minutes and is renewed every 30 seconds
 while the flow executes, then deleted. A flow that finds the lease taken is

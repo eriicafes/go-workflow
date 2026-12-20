@@ -70,7 +70,7 @@ type Config struct {
 	// is prepared, rather than queueing each of them again.
 	SkipRecovery bool
 	// DeploymentAffinity declares that the World's executor delivers each
-	// delivery to the deployment its QueueInput.DeploymentID names, as a
+	// delivery to the deployment its QueueMeta.DeploymentID names, as a
 	// worlds.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
 	// the deployment they are pinned to. Leave it unset when the World's
 	// deliveries all execute in one place.
@@ -111,7 +111,7 @@ type World struct {
 	queue *queue
 	// execute executes a delivery with the World's executor, or a test's
 	// stand-in.
-	execute func(context.Context, worlds.QueueInput) error
+	execute func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 }
 
 // Open returns a World on config.Dir that executes deliveries with executor.

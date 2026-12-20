@@ -201,7 +201,7 @@ func TestStartBacksOffFailedDelivery(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
 	ctx := context.Background()
-	queued, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_missing"})
+	queued, err := world.Queue(ctx, flowInput("wrun_missing", worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,34 +231,6 @@ func TestStartBacksOffFailedDelivery(t *testing.T) {
 	stop()
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("Start returned %v", err)
-	}
-}
-
-func TestQueueKeepsReplayDivergenceCount(t *testing.T) {
-	t.Parallel()
-	world := newTestWorld(t)
-	ctx := context.Background()
-	stepID := worlds.StepID("step_a")
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runA, StepID: &stepID, ReplayDivergenceCount: 2}); err != nil {
-		t.Fatal(err)
-	}
-
-	claimed, err := world.claim(ctx, 10, nil)
-	if err != nil || len(claimed) != 1 || claimed[0].input.ReplayDivergenceCount != 2 || *claimed[0].input.StepID != stepID {
-		t.Fatalf("claimed = %#v err=%v", claimed, err)
-	}
-}
-
-func TestQueueKeepsDeploymentFields(t *testing.T) {
-	t.Parallel()
-	world := newTestWorld(t)
-	ctx := context.Background()
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runA, DeploymentID: "dpl_1", DeploymentMismatchRetryCount: 3}); err != nil {
-		t.Fatal(err)
-	}
-	claimed, err := world.claim(ctx, 10, nil)
-	if err != nil || len(claimed) != 1 || claimed[0].input.DeploymentID != "dpl_1" || claimed[0].input.DeploymentMismatchRetryCount != 3 {
-		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
 }
 

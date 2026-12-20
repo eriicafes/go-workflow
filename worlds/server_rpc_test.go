@@ -498,7 +498,10 @@ func TestRPCQueueBatchCarriesEachItemsOutcome(t *testing.T) {
 	manual := testworld.NewManual(nil)
 	defer manual.Close()
 	handler := worlds.HTTPHandler(refusingQueue{World: manual, refuse: "wrun_b", cause: &worlds.ThrottleError{}}, httpPrefix)
-	encoded, err := cbor.Marshal(worlds.QueueBatchInput{Items: []worlds.QueueInput{{RunID: "wrun_a"}, {RunID: "wrun_b"}}})
+	encoded, err := cbor.Marshal(worlds.QueueBatchInput{QueueName: worlds.WorkflowQueueName("w"), Items: []worlds.QueueBatchItem{
+		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_a"}}},
+		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_b"}}},
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

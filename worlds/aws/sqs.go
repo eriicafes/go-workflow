@@ -36,16 +36,19 @@ const (
 )
 
 // queueMessage is the SQS and Scheduler message body. The queue item stays
-// authoritative, and the body only identifies it.
+// authoritative, and the body only identifies it, with its message when it
+// fits.
 type queueMessage struct {
-	ID    string            `json:"id"`
-	Input worlds.QueueInput `json:"input"`
+	ID      string               `json:"id"`
+	Message *worlds.QueuePayload `json:"message,omitempty"`
 }
 
 // executor executes deliveries, as worlds.BoundExecutor does.
 type executor interface {
-	Execute(context.Context, worlds.QueueInput) error
+	Execute(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 }
+
+var _ executor = worlds.BoundExecutor{}
 
 // target is a queue deliveries are published to: the default queue, with an
 // empty name, or a queue in Config.Queues.
@@ -78,11 +81,11 @@ func (w *World) sourceURL(eventSourceARN string) string {
 	return w.config.QueueURL
 }
 
-// publish sends the delivery id to queue: through SQS when it is due within
-// 15 minutes, and otherwise through a one-time schedule named schedule.
-func (w *World) publish(ctx context.Context, queue target, id string, input worlds.QueueInput, delay time.Duration, schedule string) error {
+// publish sends message id to queue: through SQS when it is due within 15
+// minutes, and otherwise through a one-time schedule named schedule.
+func (w *World) publish(ctx context.Context, queue target, id string, message worlds.QueuePayload, delay time.Duration, schedule string) error {
 	if !scheduled(delay) {
-		body, err := json.Marshal(queueMessage{ID: id, Input: input})
+		body, err := json.Marshal(queueMessage{ID: id, Message: &message})
 		if err != nil {
 			return err
 		}
@@ -93,21 +96,19 @@ func (w *World) publish(ctx context.Context, queue target, id string, input worl
 		})
 		return err
 	}
-	return w.createSchedule(ctx, schedule, time.Now().Add(delay), scheduleBody(id, input), queue)
+	return w.createSchedule(ctx, schedule, time.Now().Add(delay), scheduleBody(id, message), queue)
 }
 
 // maxScheduleInput is the longest target input a schedule takes.
 const maxScheduleInput = 8192
 
-// scheduleBody is the body a schedule sends: the delivery with its input, or
-// only its ID when the input does not fit a schedule, since the queue record
-// holds it either way.
-func scheduleBody(id string, input worlds.QueueInput) string {
-	message := queueMessage{ID: id, Input: input}
-	body, err := json.Marshal(message)
+// scheduleBody is the body a schedule sends: message id with its message, or
+// only its ID when the message does not fit a schedule, since the queue
+// record holds it either way.
+func scheduleBody(id string, message worlds.QueuePayload) string {
+	body, err := json.Marshal(queueMessage{ID: id, Message: &message})
 	if err != nil || len(body) > maxScheduleInput {
-		message.Input = worlds.QueueInput{}
-		body, _ = json.Marshal(message)
+		body, _ = json.Marshal(queueMessage{ID: id})
 	}
 	return string(body)
 }
@@ -120,8 +121,8 @@ func scheduled(delay time.Duration) bool {
 
 // consume handles one SQS batch. Records whose queue item is gone were
 // cancelled or already completed, and records that are not queue messages,
-// are acknowledged. Records that arrive before NotBefore are sent again with
-// the remaining delay. A failed record is retried by SQS after a backoff that
+// are acknowledged. Records that arrive before their message is due are sent
+// again with the remaining delay. A failed record is retried by SQS after a backoff that
 // grows with its receive count, so a redrive policy still moves it to a
 // dead-letter queue.
 //
@@ -230,15 +231,14 @@ func (w *World) deliver(ctx context.Context, runtime executor, body string) erro
 		}
 	}
 	if record.expire {
-		if err := w.expireRun(ctx, record.input); err != nil {
+		if err := w.expireRun(ctx, record); err != nil {
 			return err
 		}
 		return w.deleteQueueRecord(ctx, message.ID)
 	}
-	input := record.input
 	var lease *flowLease
-	if input.SerializedFlow() {
-		lease, err = w.acquireLease(ctx, input.RunID)
+	if record.message.SerializedFlow() {
+		lease, err = w.acquireLease(ctx, record.message.RunID())
 		if err != nil {
 			return err
 		}
@@ -253,17 +253,25 @@ func (w *World) deliver(ctx context.Context, runtime executor, body string) erro
 	if err != nil || !found {
 		return err
 	}
-	input.MessageID, input.DeliveryCount, input.Attempt = message.ID, deliveryCount, attempt
-	err = runtime.Execute(ctx, input)
-	lease.release(ctx)
-	if redelivery, ok := worlds.RedeliveryOf(err); ok {
-		if found, err := w.markRedelivery(ctx, message.ID, redelivery.After); err != nil || !found {
-			return err
-		}
-		return w.resend(ctx, message.ID, record, redelivery.After)
+	meta := worlds.QueueMeta{
+		QueueName:     record.queueName,
+		MessageID:     message.ID,
+		Attempt:       attempt,
+		CreatedAt:     record.createdAt,
+		DeliveryCount: deliveryCount,
+		DeploymentID:  record.opts.DeploymentID,
 	}
+	result, err := runtime.Execute(ctx, record.message, meta)
+	lease.release(ctx)
 	if err != nil {
 		return err
+	}
+	if result.Timeout != nil {
+		after := *result.Timeout
+		if found, err := w.markRedelivery(ctx, message.ID, after); err != nil || !found {
+			return err
+		}
+		return w.resend(ctx, message.ID, record, after)
 	}
 	return w.deleteQueueRecord(ctx, message.ID)
 }
@@ -276,7 +284,7 @@ func (w *World) resend(ctx context.Context, id string, record queueRecord, delay
 	if w.scheduler == nil {
 		delay = min(delay, maxSQSDelay)
 	}
-	return w.publish(ctx, queue, id, record.input, max(delay, 0), scheduleName(ulid.Make().String()))
+	return w.publish(ctx, queue, id, record.message, max(delay, 0), scheduleName(ulid.Make().String()))
 }
 
 // delaySeconds rounds delay up to whole seconds within SQS's range.

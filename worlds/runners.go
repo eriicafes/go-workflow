@@ -55,27 +55,27 @@ func Runners(values ...Runner) RunnerSet {
 	return set
 }
 
-// Runtime executes a delivery by replaying the Runner of the delivery's run
+// Runtime executes a delivery by replaying the Runner of the message's run
 // from runners.
 type Runtime interface {
-	Execute(ctx context.Context, runners RunnerSet, input QueueInput) error
+	Execute(ctx context.Context, runners RunnerSet, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
 }
 
-// Executor executes each delivery a World's queue makes. A RunnerSet
-// executes it with Go workflows on runtime, and a RemoteExecutor sends it to
-// a Workflow SDK app instead.
+// Executor executes each delivery a World's queue makes, as the Workflow
+// SDK's queue handler does. A RunnerSet executes it with Go workflows on
+// runtime, and a RemoteExecutor sends it to a Workflow SDK app instead.
 //
-// Execute's result is the delivery's outcome: nil acknowledges the message, a
-// *Redelivery asks for it again, and any other error makes the World retry it
-// as its queue retries failures.
+// Execute's result is the delivery's outcome: a result without a Timeout
+// acknowledges the message, one with a Timeout asks for it again, and an
+// error makes the World retry it as its queue retries failures.
 type Executor interface {
-	Execute(ctx context.Context, runtime Runtime, input QueueInput) error
+	Execute(ctx context.Context, runtime Runtime, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
 }
 
-// Execute executes input with the runners in s on runtime. A run whose
+// Execute executes message with the runners in s on runtime. A run whose
 // workflow s does not hold fails with ErrWorkflowNotRegistered.
-func (s RunnerSet) Execute(ctx context.Context, runtime Runtime, input QueueInput) error {
-	return runtime.Execute(ctx, s, input)
+func (s RunnerSet) Execute(ctx context.Context, runtime Runtime, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error) {
+	return runtime.Execute(ctx, s, message, meta)
 }
 
 // BoundExecutor is an Executor with the Runtime it executes on. A nil
@@ -85,10 +85,10 @@ type BoundExecutor struct {
 	Runtime  Runtime
 }
 
-// Execute executes input with b.Executor on b.Runtime.
-func (b BoundExecutor) Execute(ctx context.Context, input QueueInput) error {
+// Execute executes message with b.Executor on b.Runtime.
+func (b BoundExecutor) Execute(ctx context.Context, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error) {
 	if b.Executor == nil {
-		return RunnerSet(nil).Execute(ctx, b.Runtime, input)
+		return RunnerSet(nil).Execute(ctx, b.Runtime, message, meta)
 	}
-	return b.Executor.Execute(ctx, b.Runtime, input)
+	return b.Executor.Execute(ctx, b.Runtime, message, meta)
 }

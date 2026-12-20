@@ -150,7 +150,7 @@ func TestRetentionDynamo(t *testing.T) {
 		t.Fatalf("run before its expiry = %+v, %v", run, err)
 	}
 
-	if err := world.expireRun(ctx, worlds.QueueInput{RunID: runID, WorkflowName: "retention"}); err != nil {
+	if err := world.expireRun(ctx, queueRecord{message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}); err != nil {
 		t.Fatal(err)
 	}
 	run, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})

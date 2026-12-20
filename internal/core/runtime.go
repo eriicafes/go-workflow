@@ -44,46 +44,41 @@ func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
 }
 
 // Execute executes one delivery with runners: the workflows it replays and
-// the steps it runs. A nil error acknowledges the delivery, a
-// *worlds.Redelivery asks for it again, and any other error retries it.
+// the steps it runs. A result without a Timeout acknowledges the message, one
+// with a Timeout asks for it again, and an error retries it.
 //
 // Execute removes any Client NewClientContext put in ctx, so a run never
 // uses a Client it inherited from the context its delivery runs in.
-func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input worlds.QueueInput) (err error) {
-	if input.RunID == "" {
-		// A delivery that names no run holds nothing for Go workflows,
-		// except a Workflow SDK health check, which is answered.
-		if check, ok := worlds.ParseHealthCheck(input); ok {
-			return worlds.AnswerHealthCheck(ctx, r.world, check)
-		}
-		return nil
+func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, message worlds.QueuePayload, meta worlds.QueueMeta) (_ worlds.QueueHandlerResult, err error) {
+	if check := message.HealthCheck; check != nil {
+		return worlds.QueueHandlerResult{}, worlds.AnswerHealthCheck(ctx, r.world, *check)
 	}
-	ctx, span := r.startDeliverySpan(ctx, input)
+	ctx, span := r.startDeliverySpan(ctx, message, meta)
 	defer func() { span.end(err) }()
 	ctx = worlds.NewClientContext(ctx, nil)
-	done, err := r.deliver(ctx, runners, input)
+	done, err := r.deliver(ctx, runners, message, meta)
 	if err != nil {
-		return err
+		return worlds.QueueHandlerResult{}, err
 	}
 	if done.NotifyParent != nil {
 		r.notifyParent(ctx, *done.NotifyParent)
 	}
 	if done.Refusal != nil {
-		slog.ErrorContext(ctx, *done.Refusal, "runId", input.RunID)
+		slog.ErrorContext(ctx, *done.Refusal, "runId", message.RunID())
 	}
 	switch outcome := done.Outcome; {
 	case outcome.Ack != nil:
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	case outcome.Redeliver != nil:
-		return worlds.Redeliver(time.Duration(outcome.Redeliver.After) * time.Millisecond)
+		return worlds.RedeliverAfter(time.Duration(outcome.Redeliver.After) * time.Millisecond), nil
 	case outcome.Retry != nil:
-		return errors.New(outcome.Retry.Message)
+		return worlds.QueueHandlerResult{}, errors.New(outcome.Retry.Message)
 	}
-	return errors.New("workflow: the core ended the delivery without an outcome")
+	return worlds.QueueHandlerResult{}, errors.New("workflow: the core ended the delivery without an outcome")
 }
 
 // deliver runs one delivery through the native core and returns how it ended.
-func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, input worlds.QueueInput) (_ protocol.NextDone, err error) {
+func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, message worlds.QueuePayload, meta worlds.QueueMeta) (_ protocol.NextDone, err error) {
 	instance, err := r.instance(ctx)
 	if err != nil {
 		return protocol.NextDone{}, err
@@ -97,20 +92,24 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, input w
 		}
 	}()
 
-	message, err := fromQueueInput(input)
+	payload, err := fromQueuePayload(message)
 	if err != nil {
 		return protocol.NextDone{}, err
 	}
 	start := protocol.DeliveryStart{
 		ProtocolVersion: protocol.Version,
-		Message:         &message,
+		Message:         payload,
+		Meta:            fromQueueMeta(meta),
 		Now:             r.now(),
 		Entropy:         make(protocol.Payload, 32),
 		DeploymentID:    r.world.DeploymentID(),
-		Environment:     worlds.EnvironmentOf(r.world),
 		Capabilities:    capabilities(r.world),
+		Features:        features(r.world),
 		Registry:        registry(runners),
 		Limits:          limits(ctx),
+	}
+	if environments, ok := r.world.(worlds.Environments); ok {
+		start.Environment = environments.Environment()
 	}
 	rand.Read(start.Entropy)
 	encoded, err := protocol.Marshal(start)
@@ -127,7 +126,8 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, input w
 	// fails first.
 	stepsCtx, stopSteps := context.WithCancel(ctx)
 	defer stopSteps()
-	d := &delivery{runtime: r, runners: runners, session: s, runID: input.RunID, flow: input.StepID == nil, known: map[worlds.EventID]struct{}{}}
+	invoke := message.WorkflowInvoke
+	d := &delivery{runtime: r, runners: runners, session: s, runID: message.RunID(), flow: invoke != nil && invoke.StepID == "", known: map[worlds.EventID]struct{}{}}
 	d.steps.signal = make(chan struct{}, 1)
 	defer d.close()
 	for {
@@ -486,22 +486,36 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 }
 
 // capabilities returns what the native core may rely on of world. Every
-// go-workflow World creates events in batches, fences in-band writes, keeps
-// retained tokens and takes forced claims.
+// go-workflow World fences in-band writes, keeps retained tokens and takes
+// forced claims.
 func capabilities(world worlds.World) *protocol.Capabilities {
 	capabilities := world.Capabilities()
-	declared := &protocol.Capabilities{
-		Batch:              true,
+	return &protocol.Capabilities{
+		AtomicStartHook:    &protocol.Active{Active: capabilities.StartHook},
 		InBandFence:        true,
 		DeploymentAffinity: capabilities.DeploymentAffinity,
-		HookRetention:      true,
+		HookRetention:      &protocol.Active{Active: true},
 		HookForceClaim:     true,
+		HookResumeDedup:    capabilities.HookResumeDedup,
+	}
+}
+
+// features returns the optional World members the native core may use.
+// Every go-workflow World creates events in batches.
+func features(world worlds.World) *protocol.Features {
+	capabilities := world.Capabilities()
+	features := &protocol.Features{
+		Analytics:      capabilities.Analytics,
+		CreateBatch:    true,
+		DeleteData:     capabilities.DeleteData,
+		RegionalRunIDs: capabilities.RegionalRunIDs,
+		SetAttributes:  capabilities.SetAttributes,
 	}
 	if capabilities.MaxQueueDelay > 0 {
-		delay := protocol.Millis(capabilities.MaxQueueDelay.Milliseconds())
-		declared.MaxQueueDelay = &delay
+		delay := uint64(capabilities.MaxQueueDelay.Milliseconds())
+		features.MaxQueueDelayMs = &delay
 	}
-	return declared
+	return features
 }
 
 // registry lists runners' workflows and steps.

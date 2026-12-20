@@ -19,7 +19,6 @@ package remote
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -30,10 +29,6 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
-
-// flowQueuePrefix is the queue name prefix of the deliveries the flow route
-// serves, as the Workflow SDK names its workflow queues.
-const flowQueuePrefix = "__wkf_workflow_"
 
 // Config is how Connect reaches the server.
 type Config struct {
@@ -184,35 +179,27 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 	return page, err
 }
 
-// Queue stores a delivery, which the server pushes back to the flow route
+// Queue stores a message, which the server pushes back to the flow route
 // of the deployment it is addressed to.
 func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
-	input, err := withMessage(input)
-	if err != nil {
-		return worlds.QueueResult{}, err
-	}
 	var result worlds.QueueResult
-	err = w.call(ctx, "queue.queue", input, &result)
+	err := w.call(ctx, "queue.queue", input, &result)
 	return result, err
 }
 
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueResult, error) {
-	items := make([]worlds.QueueInput, len(input.Items))
-	for index, item := range input.Items {
-		var err error
-		if items[index], err = withMessage(item); err != nil {
-			return nil, err
-		}
-	}
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
 	var answers []worlds.RPCQueueBatchResult
-	if err := w.call(ctx, "queue.queueBatch", worlds.QueueBatchInput{Items: items}, &answers); err != nil {
+	if err := w.call(ctx, "queue.queueBatch", input, &answers); err != nil {
 		return nil, err
 	}
-	results := make([]worlds.QueueResult, len(answers))
+	if len(answers) != len(input.Items) {
+		return nil, fmt.Errorf("workflow: queued %d messages and got %d results", len(input.Items), len(answers))
+	}
+	results := make([]worlds.QueueBatchResult, len(answers))
 	for index, answer := range answers {
-		results[index] = worlds.QueueResult{MessageID: answer.MessageID, Retryable: answer.Retryable}
+		results[index] = worlds.QueueBatchResult{MessageID: answer.MessageID}
 		if answer.Error != "" {
-			results[index].Err = errors.New(answer.Error)
+			results[index].Err, results[index].Retryable = errors.New(answer.Error), answer.Retryable
 		}
 	}
 	return results, nil
@@ -232,20 +219,6 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput
 
 func (w *World) call(ctx context.Context, method string, input, output any) error {
 	return worlds.CallRPC(ctx, w.http, w.endpoint, method, input, output)
-}
-
-// withMessage returns input with the Workflow SDK message the server
-// delivers back to a flow route.
-func withMessage(input worlds.QueueInput) (worlds.QueueInput, error) {
-	message, err := worlds.SDKMessage(input)
-	if err != nil {
-		return input, fmt.Errorf("workflow: encode the delivery of run %s: %w", input.RunID, err)
-	}
-	input.SDKMessage, err = json.Marshal(struct {
-		QueueName string          `json:"queueName"`
-		Message   json.RawMessage `json:"message"`
-	}{flowQueuePrefix + input.WorkflowName, message})
-	return input, err
 }
 
 // headerTransport sends header with every request.

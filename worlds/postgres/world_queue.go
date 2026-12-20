@@ -29,37 +29,39 @@ const (
 	specVersionSingleOrchestrator = 9
 )
 
-// storedDelivery is a queue row's payload: the delivery, and JobStart, the
-// row's deliveries when its current job began. deliveries - JobStart is the
-// job's attempts.
-type storedDelivery struct {
-	worlds.QueueInput
-	JobStart int `json:"jobStart,omitempty"`
+// storedMessage is a queue row's payload: the queue, message and options
+// Queue stored, when the message was created, and JobStart, the row's
+// deliveries when its current job began. deliveries - JobStart is the job's
+// attempts.
+type storedMessage struct {
+	QueueName string              `json:"queueName"`
+	Message   worlds.QueuePayload `json:"message"`
+	Opts      worlds.QueueOptions `json:"opts"`
+	CreatedAt time.Time           `json:"createdAt"`
+	JobStart  int                 `json:"jobStart,omitempty"`
 }
 
-// Queue stores a row holding the whole delivery. A delivery with an
-// IdempotencyKey is stored once while its message lives: a Queue with the key
-// of a run's message that is still queued or executing stores nothing and
-// returns that message's ID.
+// Queue stores a row holding the message. A message with an IdempotencyKey is
+// stored once while it lives: a Queue with the key of a run's message that is
+// still queued or executing stores nothing and returns that message's ID.
 //
 // A message does not expire: its row stays until a delivery succeeds or its
 // job runs out of attempts, since dropping it would leave its step or flow
-// with nothing to run it. QueueInput.Retention is a limit of queues that do
+// with nothing to run it. QueueOptions.Retention is a limit of queues that do
 // expire messages, which the runtime keeps a step's retries within.
 func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
-	input.MessageID, input.Attempt, input.DeliveryCount = "", 0, 0
-	// The message is created now, whatever the caller set.
-	input.CreatedAt = time.Now().UTC().Truncate(time.Millisecond)
-	payload, err := json.Marshal(storedDelivery{QueueInput: input})
+	// The message is created now.
+	createdAt := time.Now().UTC().Truncate(time.Millisecond)
+	payload, err := json.Marshal(storedMessage{QueueName: input.QueueName, Message: input.Message, Opts: input.Opts, CreatedAt: createdAt})
 	if err != nil {
 		return worlds.QueueResult{}, fmt.Errorf("workflow/postgres: queue: %w", err)
 	}
 	var stepID *string
-	if input.StepID != nil {
-		value := string(*input.StepID)
+	if invoke := input.Message.WorkflowInvoke; invoke != nil && invoke.StepID != "" {
+		value := string(invoke.StepID)
 		stepID = &value
 	}
 	for attempt := 1; ; attempt++ {
@@ -69,7 +71,7 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 			var inserted bool
 			err := tx.QueryRow(ctx, w.q(`WITH inserted AS (
 					INSERT INTO workflow.workflow_queue (id, queue_name, run_id, step_id, idempotency_key, not_before, payload, serialized)
-					VALUES ($1, $2, $3, $4, $5, coalesce($6, now()), $7, $8)
+					VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7, $8)
 					ON CONFLICT (run_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING
 					RETURNING id
 				)
@@ -77,7 +79,7 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 				UNION ALL
 				SELECT id, false FROM workflow.workflow_queue WHERE $5 <> '' AND run_id = $3 AND idempotency_key = $5
 				LIMIT 1`),
-				newMessageID(), w.queueName(input), input.RunID, stepID, input.IdempotencyKey, input.NotBefore, payload, input.SerializedFlow()).Scan(&id, &inserted)
+				newMessageID(), w.route(input.QueueName), input.Message.RunID(), stepID, input.Opts.IdempotencyKey, input.Opts.Delay.Seconds(), payload, input.Message.SerializedFlow()).Scan(&id, &inserted)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -103,13 +105,13 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 
 // QueueBatch queues the items one after another, and reports an item that
 // failed in its result.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueResult, error) {
-	return worlds.QueueEach(ctx, w.Queue, input.Items), nil
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
 // executor executes deliveries, as worlds.BoundExecutor does.
 type executor interface {
-	Execute(context.Context, worlds.QueueInput) error
+	Execute(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 }
 
 var _ executor = worlds.BoundExecutor{}
@@ -120,7 +122,8 @@ type delivery struct {
 	// jobStart is the deliveries when the row's current job began.
 	jobStart   int
 	serialized bool
-	input      worlds.QueueInput
+	stored     storedMessage
+	meta       worlds.QueueMeta
 }
 
 // jobAttempts is how many times the row's current job was delivered, this
@@ -159,7 +162,7 @@ func (w *World) dropExhausted(ctx context.Context, claimed []delivery) []deliver
 			kept = append(kept, item)
 			continue
 		}
-		log.Printf("workflow/postgres: delivery %s for run %s has no attempts left after %d deliveries, dropping it", item.id, item.input.RunID, item.deliveries)
+		log.Printf("workflow/postgres: delivery %s for run %s has no attempts left after %d deliveries, dropping it", item.id, item.stored.Message.RunID(), item.deliveries)
 		if err := w.dropDelivery(ctx, item); err != nil {
 			log.Printf("workflow/postgres: drop delivery %s: %v", item.id, err)
 		}
@@ -198,7 +201,7 @@ func (w *World) claimOnce(ctx context.Context, limit int, queues []string) ([]de
 		UPDATE workflow.workflow_queue q
 		SET lease_until = now() + make_interval(secs => $2), deliveries = q.deliveries + 1, running = q.serialized
 		FROM candidate WHERE q.id = candidate.id
-		RETURNING q.id, q.deliveries, q.handoffs, q.serialized, q.queue_name, q.payload`),
+		RETURNING q.id, q.deliveries, q.handoffs, q.serialized, q.payload`),
 		limit, w.lease.Seconds(), queuesArg(queues))
 	if err != nil {
 		return nil, err
@@ -206,21 +209,22 @@ func (w *World) claimOnce(ctx context.Context, limit int, queues []string) ([]de
 	return collect(rows, func(row pgx.Row) (delivery, error) {
 		var value delivery
 		var handoffs int
-		var queueName string
 		var payload []byte
-		if err := row.Scan(&value.id, &value.deliveries, &handoffs, &value.serialized, &queueName, &payload); err != nil {
+		if err := row.Scan(&value.id, &value.deliveries, &handoffs, &value.serialized, &payload); err != nil {
 			return delivery{}, err
 		}
-		var stored storedDelivery
-		if err := json.Unmarshal(payload, &stored); err != nil {
+		if err := json.Unmarshal(payload, &value.stored); err != nil {
 			return delivery{}, fmt.Errorf("delivery %s: %w", value.id, err)
 		}
-		value.input, value.jobStart = stored.QueueInput, stored.JobStart
-		// A delivery names the queue it was stored on, its route included.
-		value.input.QueueName = queueName
-		value.input.MessageID = value.id
-		value.input.DeliveryCount = value.deliveries
-		value.input.Attempt = value.deliveries - handoffs
+		value.jobStart = value.stored.JobStart
+		value.meta = worlds.QueueMeta{
+			QueueName:     value.stored.QueueName,
+			MessageID:     value.id,
+			Attempt:       value.deliveries - handoffs,
+			CreatedAt:     value.stored.CreatedAt,
+			DeliveryCount: value.deliveries,
+			DeploymentID:  value.stored.Opts.DeploymentID,
+		}
 		return value, nil
 	})
 }
@@ -280,8 +284,8 @@ func (w *World) work(ctx context.Context, runtime executor, options WorkerOption
 }
 
 // deliver executes one claimed row, renewing its lease meanwhile. Success
-// deletes the row. A Redelivery keeps it, due after its delay, and starts the
-// row's next job, counting Attempt as redeliveryHandoffs describes. Failure
+// deletes the row. A result with a Timeout keeps it, due after the timeout,
+// and starts the row's next job, counting Attempt as redeliveryHandoffs describes. Failure
 // schedules a retry after backoff, until the row's job has failed
 // maxJobAttempts deliveries, which deletes it. A shutdown releases the
 // lease so another worker takes it now. A lease lost to another worker, as
@@ -312,7 +316,7 @@ func (w *World) deliver(ctx context.Context, runtime executor, item delivery) {
 			}
 		}
 	}()
-	err := runtime.Execute(executeCtx, item.input)
+	result, err := runtime.Execute(executeCtx, item.stored.Message, item.meta)
 	stopRenew()
 	<-renewed
 
@@ -320,31 +324,34 @@ func (w *World) deliver(ctx context.Context, runtime executor, item delivery) {
 	defer cancel()
 	var updateErr error
 	notify := item.serialized
-	switch redelivery, redeliver := worlds.RedeliveryOf(err); {
-	case err == nil:
+	switch {
+	case err == nil && result.Timeout == nil:
 		_, updateErr = w.pool.Exec(finish, w.q(`DELETE FROM workflow.workflow_queue WHERE id = $1 AND deliveries = $2`), item.id, item.deliveries)
 	case ctx.Err() != nil:
 		_, updateErr = w.pool.Exec(finish, w.q(`UPDATE workflow.workflow_queue SET lease_until = NULL, running = false WHERE id = $1 AND deliveries = $2`), item.id, item.deliveries)
-	case redeliver:
-		// The same row is delivered again after the delay, as the next job
+	case err == nil:
+		// The same row is delivered again after the timeout, as the next job
 		// of its message.
-		if redelivery.After == 0 {
+		timeout := *result.Timeout
+		if timeout == 0 {
 			notify = true
 		}
-		payload, err := json.Marshal(storedDelivery{QueueInput: item.stored(), JobStart: item.deliveries})
+		stored := item.stored
+		stored.JobStart = item.deliveries
+		payload, err := json.Marshal(stored)
 		if err != nil {
 			updateErr = err
 			break
 		}
 		_, updateErr = w.pool.Exec(finish, w.q(`UPDATE workflow.workflow_queue SET lease_until = NULL, running = false, not_before = now() + make_interval(secs => $3), handoffs = handoffs + $4, payload = $5 WHERE id = $1 AND deliveries = $2`),
-			item.id, item.deliveries, redelivery.After.Seconds(), redeliveryHandoffs(item, redelivery.After), payload)
+			item.id, item.deliveries, timeout.Seconds(), redeliveryHandoffs(item, timeout), payload)
 	case item.jobAttempts() >= maxJobAttempts:
-		log.Printf("workflow/postgres: delivery %s for run %s failed (attempt %d), and has no attempts left, dropping it: %v", item.id, item.input.RunID, item.input.Attempt, err)
+		log.Printf("workflow/postgres: delivery %s for run %s failed (attempt %d), and has no attempts left, dropping it: %v", item.id, item.stored.Message.RunID(), item.meta.Attempt, err)
 		updateErr = w.dropDelivery(finish, item)
 		notify = false
 	default:
 		delay := worlds.DeliveryRetryDelay(err, backoff(item.jobAttempts()))
-		log.Printf("workflow/postgres: delivery %s for run %s failed (attempt %d, retry in %v): %v", item.id, item.input.RunID, item.input.Attempt, delay, err)
+		log.Printf("workflow/postgres: delivery %s for run %s failed (attempt %d, retry in %v): %v", item.id, item.stored.Message.RunID(), item.meta.Attempt, delay, err)
 		_, updateErr = w.pool.Exec(finish, w.q(`UPDATE workflow.workflow_queue SET lease_until = NULL, running = false, not_before = now() + make_interval(secs => $3) WHERE id = $1 AND deliveries = $2`),
 			item.id, item.deliveries, delay.Seconds())
 	}
@@ -360,29 +367,25 @@ func (w *World) deliver(ctx context.Context, runtime executor, item delivery) {
 
 // redeliveryHandoffs returns how many of a redelivered row's deliveries are
 // added to those not counted in Attempt, which sets its next delivery's
-// Attempt. A handoff, a zero Redelivery of a single-orchestrator run's
-// message, keeps Attempt, and such a run's flow redelivered after a delay is a
-// counted redelivery, which adds one to it. Any other Redelivery, as a step's
+// Attempt. A handoff, a zero Timeout of a single-orchestrator run's message,
+// keeps Attempt, and such a run's flow redelivered after a delay is a counted
+// redelivery, which adds one to it. Any other redelivery, as a step's
 // in-place retry, starts Attempt over from where the row's job started it, so
 // a step retried in place many times on one message is not failed by the
 // core's MaxDeliveries.
 func redeliveryHandoffs(item delivery, after time.Duration) int {
-	single := item.input.RunSpecVersion >= specVersionSingleOrchestrator
+	single := item.stored.Opts.SpecVersion >= specVersionSingleOrchestrator
+	if invoke := item.stored.Message.WorkflowInvoke; invoke != nil {
+		single = single || invoke.RunSpecVersion >= specVersionSingleOrchestrator
+	}
 	switch {
 	case after == 0 && single:
 		return 1
-	case single && item.input.SerializedFlow():
+	case single && item.stored.Message.SerializedFlow():
 		return 0
 	default:
 		return item.jobAttempts()
 	}
-}
-
-// stored returns the delivery as Queue stored it, without what claim set.
-func (d delivery) stored() worlds.QueueInput {
-	input := d.input
-	input.MessageID, input.Attempt, input.DeliveryCount = "", 0, 0
-	return input
 }
 
 // backoff returns the retry delay after a job's given number of failed
@@ -395,13 +398,15 @@ func backoff(attempts int) time.Duration {
 	return time.Duration(math.Exp(float64(attempts)) * float64(time.Second))
 }
 
-// queueName returns the queue a delivery is stored on: its workflow's route,
-// or the queue it names.
-func (w *World) queueName(input worlds.QueueInput) string {
-	if queue, ok := w.routes[input.WorkflowName]; ok {
-		return queue
+// route returns the worker queue a message of queueName is stored on: its
+// workflow's route, or DefaultQueue.
+func (w *World) route(queueName string) string {
+	if name, ok := worlds.QueueWorkflowName(queueName); ok {
+		if queue, ok := w.routes[name]; ok {
+			return queue
+		}
 	}
-	return input.QueueName
+	return DefaultQueue
 }
 
 // queuesArg returns the claim query's queue filter, nil for every queue.

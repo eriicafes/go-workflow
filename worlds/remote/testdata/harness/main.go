@@ -59,20 +59,23 @@ type remote struct {
 	url   atomic.Pointer[string]
 }
 
-func (r *remote) Execute(ctx context.Context, runtime worlds.Runtime, input worlds.QueueInput) error {
+func (r *remote) Execute(ctx context.Context, runtime worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 	url := r.url.Load()
 	if url == nil {
-		return errors.New("harness: the app's flow route is not known yet")
+		return worlds.QueueHandlerResult{}, errors.New("harness: the app's flow route is not known yet")
 	}
-	err := worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(*url), Token: r.token}.Execute(ctx, runtime, input)
+	result, err := worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(*url), Token: r.token}.Execute(ctx, runtime, message, meta)
 	if os.Getenv("HARNESS_DEBUG") != "" {
-		step := ""
-		if input.StepID != nil {
-			step = string(*input.StepID)
+		step, timeout := "", "none"
+		if invoke := message.WorkflowInvoke; invoke != nil {
+			step = string(invoke.StepID)
 		}
-		log.Printf("harness: delivered run=%s step=%s message=%s attempt=%d count=%d notBefore=%v: %v", input.RunID, step, input.MessageID, input.Attempt, input.DeliveryCount, input.NotBefore, err)
+		if result.Timeout != nil {
+			timeout = result.Timeout.String()
+		}
+		log.Printf("harness: delivered queue=%s run=%s step=%s message=%s attempt=%d count=%d timeout=%s: %v", meta.QueueName, message.RunID(), step, meta.MessageID, meta.Attempt, meta.DeliveryCount, timeout, err)
 	}
-	return err
+	return result, err
 }
 
 func main() {

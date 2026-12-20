@@ -40,7 +40,8 @@ func (w *scriptedStartWorld) Queue(_ context.Context, input QueueInput) (QueueRe
 	if w.queues <= len(w.queue) && w.queue[w.queues-1] != nil {
 		return QueueResult{}, w.queue[w.queues-1]
 	}
-	if input.RunInput == nil || input.RunInput.StartHook == nil || input.IdempotencyKey != string(input.RunID) {
+	invoke := input.Message.WorkflowInvoke
+	if invoke == nil || invoke.RunInput == nil || invoke.RunInput.StartHook == nil || input.Opts.IdempotencyKey != string(invoke.RunID) {
 		return QueueResult{}, errors.New("the delivery does not carry the candidate, keyed by its run")
 	}
 	w.queued++

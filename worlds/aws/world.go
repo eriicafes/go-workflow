@@ -59,7 +59,7 @@ type Config struct {
 	// unreadable.
 	EncryptionScope string
 	// DeploymentAffinity declares that the World's executor delivers each
-	// delivery to the deployment its QueueInput.DeploymentID names, as a
+	// delivery to the deployment its QueueOptions.DeploymentID names, as a
 	// worlds.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
 	// the deployment they are pinned to. Leave it unset when the World's
 	// deliveries all execute in one place.

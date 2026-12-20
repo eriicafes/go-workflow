@@ -350,17 +350,15 @@ func TestWriteGoPayloadVectors(t *testing.T) {
 		}
 		result["stream"][mode] = base64.StdEncoding.EncodeToString(encoded)
 	}
-	// The messages a RemoteExecutor builds for deliveries the Go World queued
-	// itself, which carry no SDK message.
-	stepID := StepID("step_01")
+	// The messages Go writes for a flow route, as a RemoteExecutor sends
+	// them.
 	result["queue"] = map[string]string{}
-	for name, input := range map[string]QueueInput{
+	for name, invoke := range map[string]WorkflowInvokePayload{
 		"flow":     {RunID: "wrun_01", RunSpecVersion: SpecVersion},
 		"recovery": {RunID: "wrun_01", RunSpecVersion: SpecVersion, Recovery: true, CompleteWaits: []string{"wait_01"}, DeploymentMismatchRetryCount: 1},
-		"step":     {RunID: "wrun_01", RunSpecVersion: SpecVersion, StepID: &stepID, StepName: "step//example.com/app//send", StepAttempt: 2, StepResent: true},
+		"step":     {RunID: "wrun_01", RunSpecVersion: SpecVersion, StepID: "step_01", StepName: "step//example.com/app//send", StepAttempt: 2, StepResent: true},
 	} {
-		input.WorkflowName = "workflow//example.com/app//Report"
-		_, body, err := remoteDelivery(input)
+		body, err := json.Marshal(QueuePayload{WorkflowInvoke: &invoke})
 		if err != nil {
 			t.Fatal(err)
 		}

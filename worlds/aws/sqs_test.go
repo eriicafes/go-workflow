@@ -41,26 +41,26 @@ func TestConsumer(t *testing.T) {
 	done := runView{Run: worlds.Run{RunID: "wrun_done", WorkflowName: "flow", Status: worlds.StatusCompleted, Attributes: map[string]string{}, CreatedAt: now, UpdatedAt: now, CompletedAt: &now}, eventCount: 2}
 	dynamo.items[itemID(runKey("wrun_done"))] = runItem(done)
 
-	succeeded, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_done"})
+	succeeded, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_done"}, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	failing, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_missing"})
+	failing, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_missing"}, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	later := time.Now().Add(10 * time.Minute)
-	early, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_done", NotBefore: &later})
+	early, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_done"}, worlds.QueueOptions{Delay: time.Until(later)}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	sentBefore := len(queue.sent())
 
 	response, err := handler(ctx, events.SQSEvent{Records: []events.SQSMessage{
-		sqsRecord(t, succeeded.MessageID, worlds.QueueInput{RunID: "wrun_done"}),
-		sqsRecord(t, "cancelled", worlds.QueueInput{RunID: "wrun_done"}),
-		sqsRecord(t, failing.MessageID, worlds.QueueInput{RunID: "wrun_missing"}),
-		sqsRecord(t, early.MessageID, worlds.QueueInput{RunID: "wrun_done", NotBefore: &later}),
+		sqsRecord(t, succeeded.MessageID, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_done"}, worlds.QueueOptions{})),
+		sqsRecord(t, "cancelled", testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_done"}, worlds.QueueOptions{})),
+		sqsRecord(t, failing.MessageID, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_missing"}, worlds.QueueOptions{})),
+		sqsRecord(t, early.MessageID, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_done"}, worlds.QueueOptions{Delay: time.Until(later)})),
 		{MessageId: "msg-garbage", Body: "not json"},
 	}})
 	if err != nil {
@@ -107,11 +107,11 @@ func TestConsumerLeavesRecordsToAnotherInvocationNearTheDeadline(t *testing.T) {
 		dynamo.items[itemID(runKey("wrun_done"))] = runItem(done)
 		var records []events.SQSMessage
 		for range 3 {
-			queued, err := world.Queue(t.Context(), worlds.QueueInput{RunID: "wrun_done"})
+			queued, err := world.Queue(t.Context(), testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_done"}, worlds.QueueOptions{}))
 			if err != nil {
 				t.Fatal(err)
 			}
-			records = append(records, sqsRecord(t, queued.MessageID, worlds.QueueInput{RunID: "wrun_done"}))
+			records = append(records, sqsRecord(t, queued.MessageID, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_done"}, worlds.QueueOptions{})))
 		}
 
 		// The first delivery passes halfway to the deadline.
@@ -141,7 +141,7 @@ func TestConsumerStoreError(t *testing.T) {
 	dynamo := newFakeDynamo()
 	dynamo.getErr = errors.New("throttled")
 	world := testWorld(t, dynamo, &fakeSQS{}, nil)
-	response, err := Queue(world, worlds.Runners())(context.Background(), events.SQSEvent{Records: []events.SQSMessage{sqsRecord(t, "id", worlds.QueueInput{RunID: "wrun"})}})
+	response, err := Queue(world, worlds.Runners())(context.Background(), events.SQSEvent{Records: []events.SQSMessage{sqsRecord(t, "id", testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun"}, worlds.QueueOptions{}))}})
 	if err != nil || len(response.BatchItemFailures) != 1 || response.BatchItemFailures[0].ItemIdentifier != "msg-id" {
 		t.Fatalf("response = %#v err=%v", response, err)
 	}
@@ -149,7 +149,7 @@ func TestConsumerStoreError(t *testing.T) {
 
 func sqsRecord(t *testing.T, id string, input worlds.QueueInput) events.SQSMessage {
 	t.Helper()
-	body, err := json.Marshal(queueMessage{ID: id, Input: input})
+	body, err := json.Marshal(queueMessage{ID: id, Message: &input.Message})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestConsumerWaitsForAThrottle(t *testing.T) {
 	dynamo, queue := newFakeDynamo(), &fakeSQS{}
 	dynamo.getErr = &worlds.ThrottleError{After: 2 * time.Minute}
 	world := testWorld(t, dynamo, queue, nil)
-	if _, err := Queue(world, worlds.Runners())(context.Background(), events.SQSEvent{Records: []events.SQSMessage{sqsRecord(t, "id", worlds.QueueInput{RunID: "wrun"})}}); err != nil {
+	if _, err := Queue(world, worlds.Runners())(context.Background(), events.SQSEvent{Records: []events.SQSMessage{sqsRecord(t, "id", testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun"}, worlds.QueueOptions{}))}}); err != nil {
 		t.Fatal(err)
 	}
 	// The third receive would back off 4s, but the throttle asked for 2m.
@@ -178,20 +178,36 @@ func TestConsumerWaitsForAThrottle(t *testing.T) {
 }
 
 // fakeExecutor records the deliveries it executes and returns its results in
-// turn, then nil.
+// turn, then an acknowledgement.
 type fakeExecutor struct {
-	inputs  []worlds.QueueInput
-	results []error
+	metas   []worlds.QueueMeta
+	results []fakeResult
 }
 
-func (f *fakeExecutor) Execute(_ context.Context, input worlds.QueueInput) error {
-	f.inputs = append(f.inputs, input)
+// fakeResult is a result of a fakeExecutor's delivery.
+type fakeResult struct {
+	result worlds.QueueHandlerResult
+	err    error
+}
+
+// redeliverAfter is the result of a delivery redelivered after timeout.
+func redeliverAfter(timeout time.Duration) fakeResult {
+	return fakeResult{result: worlds.RedeliverAfter(timeout)}
+}
+
+func (f *fakeExecutor) Execute(_ context.Context, _ worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	f.metas = append(f.metas, meta)
 	if len(f.results) == 0 {
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	}
-	err := f.results[0]
+	next := f.results[0]
 	f.results = f.results[1:]
-	return err
+	return next.result, next.err
+}
+
+// testInput returns the input of a message of workflowName's run.
+func testInput(workflowName string, message worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueInput {
+	return worlds.QueueInput{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &message}, Opts: opts}
 }
 
 // lastBody returns the body of the last message sent.
@@ -209,11 +225,11 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 	dynamo, queue := newFakeDynamo(), &fakeSQS{}
 	world := testWorld(t, dynamo, queue, nil)
 	stepID := worlds.StepID("step_1")
-	queued, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", StepID: &stepID})
+	queued, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a", StepID: stepID}, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := &fakeExecutor{results: []error{worlds.Redeliver(0), worlds.Redeliver(time.Minute), errors.New("failed")}}
+	runtime := &fakeExecutor{results: []fakeResult{redeliverAfter(0), redeliverAfter(time.Minute), {err: errors.New("failed")}}}
 
 	// A handoff is sent again at once.
 	if err := world.deliver(ctx, runtime, lastBody(t, queue)); err != nil {
@@ -234,8 +250,8 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 		t.Fatalf("record notBefore = %v, want a minute ahead", record.notBefore)
 	}
 	// Arriving early, it is sent again without executing.
-	if err := world.deliver(ctx, runtime, lastBody(t, queue)); err != nil || len(runtime.inputs) != 2 || len(queue.sent()) != 4 {
-		t.Fatalf("early arrival: err=%v, %d executions, %d sends", err, len(runtime.inputs), len(queue.sent()))
+	if err := world.deliver(ctx, runtime, lastBody(t, queue)); err != nil || len(runtime.metas) != 2 || len(queue.sent()) != 4 {
+		t.Fatalf("early arrival: err=%v, %d executions, %d sends", err, len(runtime.metas), len(queue.sent()))
 	}
 	dynamo.items[itemID(queueKey(queued.MessageID))]["notBefore"] = avs(stamp(time.Now().Add(-time.Second)))
 	// A failure stays with SQS, and the next delivery succeeds.
@@ -249,17 +265,17 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 		t.Fatal("the completed delivery kept its record")
 	}
 	want := [][2]int{{1, 1}, {2, 1}, {3, 2}, {4, 3}}
-	if len(runtime.inputs) != len(want) {
-		t.Fatalf("%d executions, want %d", len(runtime.inputs), len(want))
+	if len(runtime.metas) != len(want) {
+		t.Fatalf("%d executions, want %d", len(runtime.metas), len(want))
 	}
-	for i, input := range runtime.inputs {
-		if input.MessageID != queued.MessageID || input.DeliveryCount != want[i][0] || input.Attempt != want[i][1] {
-			t.Errorf("execution %d: message %s, DeliveryCount %d, Attempt %d; want %s, %v", i, input.MessageID, input.DeliveryCount, input.Attempt, queued.MessageID, want[i])
+	for i, meta := range runtime.metas {
+		if meta.MessageID != queued.MessageID || meta.DeliveryCount != want[i][0] || meta.Attempt != want[i][1] {
+			t.Errorf("execution %d: message %s, DeliveryCount %d, Attempt %d; want %s, %v", i, meta.MessageID, meta.DeliveryCount, meta.Attempt, queued.MessageID, want[i])
 		}
 	}
 	// A delivery whose record is gone is acknowledged without executing.
-	if err := world.deliver(ctx, runtime, lastBody(t, queue)); err != nil || len(runtime.inputs) != len(want) {
-		t.Fatalf("delivery after acknowledgement: err=%v, %d executions", err, len(runtime.inputs))
+	if err := world.deliver(ctx, runtime, lastBody(t, queue)); err != nil || len(runtime.metas) != len(want) {
+		t.Fatalf("delivery after acknowledgement: err=%v, %d executions", err, len(runtime.metas))
 	}
 }
 
@@ -268,11 +284,11 @@ func TestDeliverCapsALongRedeliveryWithoutScheduler(t *testing.T) {
 	dynamo, queue := newFakeDynamo(), &fakeSQS{}
 	world := testWorld(t, dynamo, queue, nil)
 	stepID := worlds.StepID("step_1")
-	queued, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", StepID: &stepID})
+	queued, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a", StepID: stepID}, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := world.deliver(ctx, &fakeExecutor{results: []error{worlds.Redeliver(48 * time.Hour)}}, lastBody(t, queue)); err != nil {
+	if err := world.deliver(ctx, &fakeExecutor{results: []fakeResult{redeliverAfter(48 * time.Hour)}}, lastBody(t, queue)); err != nil {
 		t.Fatal(err)
 	}
 	if sent := queue.sent(); sent[len(sent)-1].DelaySeconds != 900 {
@@ -288,11 +304,11 @@ func TestDeliverSchedulesALongRedelivery(t *testing.T) {
 	dynamo, queue, schedules := newFakeDynamo(), &fakeSQS{}, newFakeScheduler()
 	world := testWorld(t, dynamo, queue, schedules)
 	stepID := worlds.StepID("step_1")
-	queued, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", StepID: &stepID})
+	queued, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a", StepID: stepID}, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := world.deliver(ctx, &fakeExecutor{results: []error{worlds.Redeliver(48 * time.Hour)}}, lastBody(t, queue)); err != nil {
+	if err := world.deliver(ctx, &fakeExecutor{results: []fakeResult{redeliverAfter(48 * time.Hour)}}, lastBody(t, queue)); err != nil {
 		t.Fatal(err)
 	}
 	if len(schedules.schedules) != 1 || len(queue.sent()) != 1 {
@@ -310,14 +326,14 @@ func TestQueueDropsAMessagePastItsRetention(t *testing.T) {
 	dynamo, queue := newFakeDynamo(), &fakeSQS{}
 	world := testWorld(t, dynamo, queue, nil)
 	stepID := worlds.StepID("step_1")
-	queued, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", StepID: &stepID, Retention: time.Hour})
+	queued, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a", StepID: stepID}, worlds.QueueOptions{Retention: time.Hour}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	dynamo.items[itemID(queueKey(queued.MessageID))]["expiresAt"] = avs(stamp(time.Now().Add(-time.Second)))
 	runtime := &fakeExecutor{}
-	if err := world.deliver(ctx, runtime, lastBody(t, queue)); err != nil || len(runtime.inputs) != 0 || dynamo.has(queued.MessageID) {
-		t.Fatalf("err=%v, %d executions, record kept %v", err, len(runtime.inputs), dynamo.has(queued.MessageID))
+	if err := world.deliver(ctx, runtime, lastBody(t, queue)); err != nil || len(runtime.metas) != 0 || dynamo.has(queued.MessageID) {
+		t.Fatalf("err=%v, %d executions, record kept %v", err, len(runtime.metas), dynamo.has(queued.MessageID))
 	}
 }
 
@@ -326,14 +342,15 @@ func TestConsumerReportsNoFailureForARedelivery(t *testing.T) {
 	dynamo, queue := newFakeDynamo(), &fakeSQS{}
 	world := testWorld(t, dynamo, queue, nil)
 	stepID := worlds.StepID("step_1")
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", StepID: &stepID}); err != nil {
+	if _, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a", StepID: stepID}, worlds.QueueOptions{})); err != nil {
 		t.Fatal(err)
 	}
 	var message queueMessage
 	if err := json.Unmarshal([]byte(lastBody(t, queue)), &message); err != nil {
 		t.Fatal(err)
 	}
-	response := world.consume(ctx, &fakeExecutor{results: []error{worlds.Redeliver(time.Minute)}}, events.SQSEvent{Records: []events.SQSMessage{sqsRecord(t, message.ID, message.Input)}})
+	body := lastBody(t, queue)
+	response := world.consume(ctx, &fakeExecutor{results: []fakeResult{redeliverAfter(time.Minute)}}, events.SQSEvent{Records: []events.SQSMessage{{MessageId: "msg-" + message.ID, ReceiptHandle: "rh-" + message.ID, Body: body}}})
 	if len(response.BatchItemFailures) != 0 || len(queue.visibility) != 0 {
 		t.Fatalf("response = %+v, visibility changes %+v; want the message acknowledged and sent again", response, queue.visibility)
 	}
