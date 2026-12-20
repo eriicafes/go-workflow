@@ -805,6 +805,34 @@ type RPCQueueBatchResult struct {
 	Retryable bool   `cbor:",omitempty"`
 }
 
+// EventResult returns r as a World returns it.
+func (r RPCEventResult) EventResult() EventResult {
+	result := EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount, Events: r.Events}
+	if r.Event != nil {
+		result.EventID, result.EventType, result.CreatedAt, result.Data = r.Event.EventID, r.Event.EventType, r.Event.CreatedAt, r.Event.Data
+	}
+	if r.HasMore != nil {
+		result.MoreEvents = *r.HasMore
+	}
+	return result
+}
+
+// EventBatchResult returns r as a World returns it.
+func (r RPCEventBatchResult) EventBatchResult() EventBatchResult {
+	result := EventBatchResult{Results: make([]EventBatchItem, len(r.Results)), Events: r.Events, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount}
+	if r.HasMore != nil {
+		result.MoreEvents = *r.HasMore
+	}
+	for index, item := range r.Results {
+		if item.Error != "" {
+			result.Results[index].Err = newRPCClientError(RPCError{Code: item.Error, Message: item.Message})
+			continue
+		}
+		result.Results[index].EventResult = RPCEventResult{Event: item.Event, Run: item.Run, Step: item.Step, Wait: item.Wait}.EventResult()
+	}
+	return result
+}
+
 // rpcEventResult reads the committed event of result and the entity it
 // created or changed.
 func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID string, result EventResult) (RPCEventResult, error) {

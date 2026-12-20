@@ -300,6 +300,14 @@ type httpClient struct {
 }
 
 func (c *httpClient) call(ctx context.Context, method string, input, output any) error {
+	return CallRPC(ctx, c.client, c.endpoint, method, input, output)
+}
+
+// CallRPC calls method on the World that HTTPHandler serves at endpoint,
+// the server's URL followed by the handler's prefix, with client, and
+// decodes the result into output unless it is nil. A failed call returns
+// the error the server's World returned, such as a *HookNotFoundError.
+func CallRPC(ctx context.Context, client *http.Client, endpoint, method string, input, output any) error {
 	var raw cbor.RawMessage
 	if input != nil {
 		encoded, err := marshalRPC(input)
@@ -313,12 +321,12 @@ func (c *httpClient) call(ctx context.Context, method string, input, output any)
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint+"/rpc", bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/rpc", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Content-Type", RPCContentType)
-	response, err := c.client.Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return err
 	}
