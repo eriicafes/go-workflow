@@ -1,0 +1,125 @@
+---
+title: "Remote World"
+description: "A World another process serves over HTTP."
+icon: Plug
+sidebarTitle: "Remote"
+---
+
+```go
+import "github.com/eriicafes/go-workflow/worlds/remote"
+```
+
+A process plays one or more of three roles:
+
+- the **World**, which stores runs and queues their deliveries;
+- the **executor**, which runs the deliveries;
+- the **client**, which starts runs and reads them.
+
+In one process all three are in-process calls. The remote World splits them
+across processes: a server holds the World and serves it with
+`worlds.HTTPHandler`, and the app reaches it over HTTP. Use it when the app
+can't hold the World's credentials or libraries, such as a service that may
+start runs but not reach the database.
+
+## Client only
+
+The server holds the World and executes the deliveries with its runners. The
+app only starts and reads runs:
+
+```go
+world, err := remote.New(ctx, remote.Config{
+	URL:   "https://workflows.internal/v1/workflow",
+	Token: os.Getenv("WORKFLOW_REMOTE_TOKEN"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+ctx = workflow.NewContext(ctx, workflow.NewClient(world))
+run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "go"})
+```
+
+`workflow.NewHTTPClient` is a lighter client of the same server, without the
+handshake.
+
+## Client and executor
+
+The server holds only the World, and executes each delivery with a
+`worlds.RemoteExecutor`, which posts it to the app's flow route:
+
+```go
+world, err := localworld.Open(localworld.Config{Dir: ".workflow-data"}, worlds.RemoteExecutor{
+	FlowURL: worlds.FlowURLString("https://app.internal/.well-known/workflow/v1/flow"),
+	Token:   token,
+})
+if err != nil {
+	log.Fatal(err)
+}
+log.Fatal(http.ListenAndServe(":8080", worlds.HTTPHandler(world, "/v1/workflow", worlds.WithClientToken(token))))
+```
+
+The app runs the workflows. `remote.Queue` returns its flow route, which runs
+each delivery with an executor:
+
+```go
+world, err := remote.New(ctx, remote.Config{URL: "https://workflows.internal/v1/workflow", Token: token})
+if err != nil {
+	log.Fatal(err)
+}
+mux := http.NewServeMux()
+mux.Handle("POST /.well-known/workflow/v1/flow", remote.Queue(world, flows.Runners()))
+```
+
+The runs and messages the app's runtime writes go through the World's RPC. A
+JavaScript app does the same with [world-remote](/docs/tooling/world-remote),
+and a Rust app with the Rust SDK's `remote` feature.
+
+## Config
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `URL` | `WORKFLOW_REMOTE_URL` | The server's URL, including the handler's prefix. |
+| `Token` | `WORKFLOW_REMOTE_TOKEN` | Sent as `Authorization: Bearer <token>`, and required on deliveries to the flow route. |
+| `Header` | none | Sent with every request, such as a session cookie or a signature. |
+| `Client` | `http.DefaultClient` | Sends the requests, such as one with a client certificate. |
+| `DeploymentID` | `WORKFLOW_REMOTE_DEPLOYMENT_ID` | The deployment the runs the app starts record. Without one, the World reports the server's. |
+
+`New` makes the `world.spec` handshake before it returns, so it fails fast when
+the server is unreachable or refuses the app. The World's capabilities are the
+server's.
+
+## Authentication
+
+The server protects its client endpoints with `worlds.WithClientToken`,
+`worlds.WithClientMiddleware`, or both, as
+[Protecting the client endpoints](/docs/worlds#protecting-the-client-endpoints)
+describes. The app sends the token, its `Header`, and whatever its `Client`
+adds.
+
+The flow route serves only deliveries that carry the World's token, or every
+delivery when the World has none, and refuses the rest with 401. Middleware
+given to `Queue` decides in its place, such as by a signature or the caller's
+address:
+
+```go
+flow := remote.Queue(world, flows.Runners(), func(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !verifySignature(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+})
+```
+
+## Deployments
+
+Set `DeploymentID` to the app's image tag or commit, and give the server's
+executor a `worlds.FlowURLFunc` with `DeploymentAffinity` set on its World, so
+each run's deliveries reach the deployment that started it. See
+[Deployments](/docs/tooling/world-remote#deployments).
+
+## Limits
+
+The remote World serves no analytics, and has no HTTP handlers of its own:
+serve the World from the server that holds it.

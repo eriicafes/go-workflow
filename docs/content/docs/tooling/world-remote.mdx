@@ -64,6 +64,7 @@ const finished = await world.runs.waitForTerminalStatus(run.runId, { timeoutMs: 
 | `url` | `WORKFLOW_REMOTE_URL` | The handler's URL, including `/v1/workflow`. |
 | `token` | `WORKFLOW_REMOTE_TOKEN` | Sent as `Authorization: Bearer <token>`. An `Authorization` header in `headers` wins. |
 | `headers` | none | Headers sent with every RPC request, such as `Authorization`. |
+| `authorizeDelivery` | the token | Decides which deliveries the flow route serves, in place of the token. |
 | `fetch` | `globalThis.fetch` | A custom `fetch` implementation. |
 
 `createWorld` calls the `world.spec` RPC once before it returns, to read the
@@ -123,7 +124,8 @@ through world-remote, the Go World stores them and serializes each run's flow,
 and the `RemoteExecutor` posts each delivery to the flow route, which
 world-remote's `createQueueHandler` serves. Step deliveries go to the same route.
 
-The handler refuses a delivery without the token with 401, and declares
+The handler refuses a delivery without the token with 401, or one that the
+`authorizeDelivery` option refuses when it is given, and declares
 `queueAuthMode: "skip"`, so the SDK runtime does not check deliveries again.
 When `@opentelemetry/api` is installed, each refusal is counted in the SDK's
 `workflow.queue.delivery.refused` counter, with `workflow.queue.refusal_reason`
@@ -174,6 +176,8 @@ only on its own deployment and sends hook resumes and wakes there. A delivery
 with no deployment, such as one for a run started by a Go client of the World,
 asks `FlowURL` for `""`, which should be the latest deployment. Keep each
 deployment's app running until its runs have finished.
+
+A Go app does the same with the [remote World](/docs/worlds/remote).
 
 ## Limits
 

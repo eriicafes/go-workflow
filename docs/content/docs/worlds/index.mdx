@@ -5,7 +5,7 @@ icon: Globe
 sidebarTitle: "Overview"
 ---
 
-import { Cloud, Database, HardDrive, Puzzle, TestTube, Triangle } from 'lucide-react';
+import { Cloud, Database, HardDrive, Plug, Puzzle, TestTube, Triangle } from 'lucide-react';
 
 A **World** is the backend a run is recorded in. It provides three things:
 
@@ -24,6 +24,7 @@ Your workflow code is the same on every World. Choose one per environment.
 | [Vercel](/docs/worlds/vercel) | Vercel workflow storage, Vercel Queues | any number | `vercelworld.Queue` | Vercel Functions |
 | [AWS](/docs/worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | any number | `awsworld.Queue` | AWS Lambda |
 | [Postgres](/docs/worlds/postgres) | PostgreSQL, LISTEN/NOTIFY workers | any number | `postgresworld.Worker` | servers and containers |
+| [Remote](/docs/worlds/remote) | another process's World, over HTTP | any number | `remote.Queue` | apps that can't hold the World's credentials |
 | [Local](/docs/worlds/local) | JSON files, in-process delivery | one per directory | `World.Prepare` | development, single-process apps |
 | [Test](/docs/worlds/testworld) | memory | one | `testworld.New` | tests |
 
@@ -36,6 +37,9 @@ Your workflow code is the same on every World. Choose one per environment.
   </Card>
   <Card icon={<Database />} title="Postgres" href="/docs/worlds/postgres">
     PostgreSQL storage with LISTEN/NOTIFY workers, for servers and containers.
+  </Card>
+  <Card icon={<Plug />} title="Remote" href="/docs/worlds/remote">
+    Another process's World over HTTP, for apps that can't reach its storage.
   </Card>
   <Card icon={<HardDrive />} title="Local" href="/docs/worlds/local">
     One process on disk, for development and small apps.
@@ -50,7 +54,7 @@ Your workflow code is the same on every World. Choose one per environment.
 
 ## HTTP handlers
 
-Every World package except the test World exports the same handler constructors:
+Every World package except the test and remote Worlds exports the same handler constructors:
 
 | Function | Serves |
 | --- | --- |

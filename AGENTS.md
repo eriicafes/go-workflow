@@ -28,8 +28,9 @@ read them.
 - `internal/`: `devalue` and `envelope` (the SDK's payload formats),
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
   skipped).
-- `worlds/remote/`: tests that drive a Go World served by `worlds.HTTPHandler`
-  through `@workflow/world-remote`, the JS World of the world-remote protocol,
+- `worlds/remote/`: the remote World, a World another process serves with
+  `worlds.HTTPHandler`, and its flow route. It also holds the tests that drive
+  a Go World served by `worlds.HTTPHandler` through `@workflow/world-remote`, the JS World of the world-remote protocol,
   which lives in `../workflow-sdk-native/js/world-remote`. `testdata/` holds the
   Go server and the harness of the SDK's suites, `tests/` the vitest tests, the
   SDK's World test suite and the Go ports of the SDK's e2e fixtures.
