@@ -35,8 +35,8 @@ const (
 )
 
 type streamReadFrame struct {
-	Type  string    `cbor:"type"`
-	Error *RPCError `cbor:"error,omitempty"`
+	Type  string     `cbor:"type"`
+	Error *wireError `cbor:"error,omitempty"`
 }
 
 type streamReadChunks struct {

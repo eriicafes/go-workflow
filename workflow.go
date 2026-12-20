@@ -600,7 +600,7 @@ type StartOptions struct {
 	// holds the token, Start creates no run and returns a
 	// *worlds.HookConflictError naming it. The workflow opens the hook with
 	// CreateHook and the same token. It needs a World with
-	// Capabilities().StartHook.
+	// Capabilities().AtomicStartHook.On().
 	Hook *StartHook
 	// ReplayedFromRunID is the ID of the run this run replays, wrun_ and a
 	// ULID. It is recorded in the run's ExecutionContext, so tools such as
@@ -784,7 +784,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		return nil, err
 	}
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		if settings.HookToken != "" && !execution.World().Capabilities().StartHook {
+		if settings.HookToken != "" && !execution.World().Capabilities().AtomicStartHook.On() {
 			return nil, errNoStartHooks
 		}
 		text, err := devalue.Marshal(arguments(input))
@@ -805,14 +805,14 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	if err != nil {
 		return nil, err
 	}
-	if settings.HookToken != "" && !spec.Capabilities.StartHook {
+	if settings.HookToken != "" && !spec.Capabilities.AtomicStartHook.On() {
 		return nil, errNoStartHooks
 	}
 	// The input is encrypted with the run's key, so the run's ID and
 	// deployment are settled first. A World with regional run IDs mints the
 	// ID, tagged with the run's region.
 	runID := worlds.NewRunID()
-	if spec.Capabilities.RegionalRunIDs {
+	if spec.Features.RegionalRunIDs {
 		if runID, err = client.RunsNewID(ctx, worlds.ClientRunsNewIDInput{Region: settings.Region}); err != nil {
 			return nil, err
 		}
@@ -982,7 +982,7 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 	if err != nil {
 		return DeleteRunsResult{}, err
 	}
-	if !spec.Capabilities.DeleteData {
+	if !spec.Features.DeleteData {
 		return DeleteRunsResult{}, fatal(fmt.Errorf("workflow: the World does not delete run data: %w", errors.ErrUnsupported))
 	}
 	results, err := deleteRunData(ctx, client, ids)

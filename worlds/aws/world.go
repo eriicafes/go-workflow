@@ -161,12 +161,25 @@ func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }
 func (w *World) Capabilities() worlds.Capabilities {
-	capabilities := worlds.Capabilities{Analytics: true, SetAttributes: true, DeleteData: true, StartHook: true, HookResumeDedup: true, DeploymentAffinity: w.config.DeploymentAffinity}
+	return worlds.Capabilities{
+		HookRetention:      &worlds.Active{Active: true},
+		AtomicStartHook:    &worlds.Active{Active: true},
+		MaxConcurrency:     true,
+		InBandFence:        true,
+		HookResumeDedup:    true,
+		HookForceClaim:     true,
+		DeploymentAffinity: w.config.DeploymentAffinity,
+	}
+}
+
+// Features reports the optional members the World implements.
+func (w *World) Features() worlds.Features {
+	features := worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true}
 	if w.scheduler == nil {
 		// Without Scheduler a delivery is due within SQS's delay limit.
-		capabilities.MaxQueueDelay = maxSQSDelay
+		features.MaxQueueDelay = maxSQSDelay
 	}
-	return capabilities
+	return features
 }
 
 // HTTP returns a handler serving the client and webhook endpoints under

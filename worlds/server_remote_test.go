@@ -16,13 +16,13 @@ import (
 	"github.com/fxamacker/cbor/v2"
 )
 
-func TestRemoteSpecDescribesTheWorldAndTheServer(t *testing.T) {
+func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
 	world := testworld.New(nil)
 	defer world.Close()
 	manifest := worlds.RunnerManifest(worlds.Runners(worlds.NewRunner("workflow//example.com/app//Order", nil)))
 	handler := worlds.HTTPHandler(world, "", worlds.WithManifest(manifest))
 
-	var spec worlds.RemoteSpec
+	var spec worlds.Spec
 	if err := cbor.Unmarshal(rpcOutput(t, handler, "world.spec", nil), &spec); err != nil {
 		t.Fatal(err)
 	}
@@ -33,8 +33,8 @@ func TestRemoteSpecDescribesTheWorldAndTheServer(t *testing.T) {
 	if !spec.Features.Manifest || !spec.Features.StreamRead || !spec.Features.Usage {
 		t.Fatalf("features = %#v", spec.Features)
 	}
-	if got := spec.ClientSpec(); got != (worlds.ClientSpec{RPCVersion: worlds.RPCVersion, Capabilities: capabilities}) {
-		t.Fatalf("ClientSpec = %#v, want %#v", got, capabilities)
+	if !reflect.DeepEqual(spec.Capabilities, capabilities) {
+		t.Fatalf("capabilities = %#v, want %#v", spec.Capabilities, capabilities)
 	}
 
 	var served worlds.Manifest

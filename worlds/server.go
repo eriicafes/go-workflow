@@ -99,7 +99,7 @@ func HTTPHandler(world World, prefix string, options ...HTTPOption) *http.ServeM
 }
 
 // RPCHandler returns the RPC endpoint for world. It accepts POST requests
-// with RPCContentType bodies holding an RPCRequest and does no path routing,
+// with RPCContentType bodies holding an wireRequest and does no path routing,
 // so mount it at <prefix>/rpc to match the path HTTP clients use.
 func RPCHandler(world World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

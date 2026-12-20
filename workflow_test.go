@@ -699,10 +699,12 @@ func TestDeleteRunsInAStepRetriesFailures(t *testing.T) {
 	}
 }
 
-// noDeleteWorld is a World that does not delete run data.
+// noDeleteWorld is a World that declares nothing, so it neither deletes run
+// data nor creates start hooks.
 type noDeleteWorld struct{ *testworld.World }
 
 func (noDeleteWorld) Capabilities() worlds.Capabilities { return worlds.Capabilities{} }
+func (noDeleteWorld) Features() worlds.Features         { return worlds.Features{} }
 
 type optionsChildInput struct{ Data string }
 type optionsParentInput struct{}
@@ -825,10 +827,10 @@ func (w regionalWorld) RegionRunID(id worlds.RunID, region worlds.Region) worlds
 	return id
 }
 
-func (w regionalWorld) Capabilities() worlds.Capabilities {
-	capabilities := w.World.Capabilities()
-	capabilities.RegionalRunIDs = true
-	return capabilities
+func (w regionalWorld) Features() worlds.Features {
+	features := w.World.Features()
+	features.RegionalRunIDs = true
+	return features
 }
 
 func (w regionalWorld) RegionForRunID(id worlds.RunID) (worlds.Region, bool) {

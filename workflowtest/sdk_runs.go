@@ -244,7 +244,7 @@ func conformSDKRunUpdates(t *testing.T, world worlds.World) {
 		_, err := sdkTry(world, "wrun_nonexistent", worlds.EventTypeRunFailed, "", worlds.DataRunFailed{Error: []byte(`"Something went wrong"`)})
 		conformExpect(t, err, worlds.ErrRunNotFound, "run_failed of a missing run")
 	})
-	if !world.Capabilities().SetAttributes {
+	if !world.Features().SetAttributes {
 		return
 	}
 	t.Run("attr_set", func(t *testing.T) {
@@ -527,7 +527,7 @@ func conformSDKRunsWait(t *testing.T, world worlds.World) {
 // SDK: packages/world-local/src/storage/runs-storage.test.ts > runs.experimentalSetAttributes (world-local) > rejects when post-merge count exceeds limit
 // SDK: packages/world-local/src/storage/runs-storage.test.ts > runs.experimentalSetAttributes (world-local) > serializes concurrent writes to the same run (no lost writes)
 func conformSDKSetAttributes(t *testing.T, world worlds.World) {
-	if !world.Capabilities().SetAttributes {
+	if !world.Features().SetAttributes {
 		t.Skip("the World does not store attributes")
 	}
 	ctx := context.Background()
@@ -768,7 +768,7 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 		}
 	})
 	t.Run("start hook metadata", func(t *testing.T) {
-		if !world.Capabilities().StartHook {
+		if !world.Capabilities().AtomicStartHook.On() {
 			t.Skip("the World creates no start hooks")
 		}
 		token := "order:purge:" + worlds.NewHookToken()
@@ -930,7 +930,7 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 		noPayloads(t, runID)
 	})
 	t.Run("freshest attributes", func(t *testing.T) {
-		if !world.Capabilities().SetAttributes {
+		if !world.Features().SetAttributes {
 			t.Skip("the World does not store attributes")
 		}
 		runID := sdkRetentionRun(t, world, nil, nil)
@@ -1201,7 +1201,7 @@ func conformSDKRetentionKeeps(t *testing.T, world worlds.World) {
 // SDK: packages/world-local/src/storage/delete-data-many.test.ts > runs.deleteDataMany (world-local) > answers every run in request order, with not_found for unknown IDs
 // SDK: packages/world-local/src/storage/delete-data-many.test.ts > runs.deleteDataMany (world-local) > rejects an empty, duplicated or oversized request
 func conformSDKDeleteDataMany(t *testing.T, world worlds.World) {
-	if !world.Capabilities().DeleteData {
+	if !world.Features().DeleteData {
 		t.Skip("the World does not delete data on demand")
 	}
 	ctx := context.Background()
@@ -1391,7 +1391,7 @@ func conformSDKKeys(count int) []worlds.RunsAttributeChange {
 // SDK: packages/world/src/attributes.test.ts > validateAttributeChanges > rejects reserved-prefix keys in a batch by default
 // SDK: packages/world/src/attributes.test.ts > validateAttributeChanges > accepts reserved-prefix keys when allowReservedAttributes is set
 func conformSDKAttributeLimits(t *testing.T, world worlds.World) {
-	if !world.Capabilities().SetAttributes {
+	if !world.Features().SetAttributes {
 		t.Skip("the World does not store attribute writes")
 	}
 	full := map[string]string{}
@@ -1445,7 +1445,7 @@ func conformSDKAttributeLimits(t *testing.T, world worlds.World) {
 // SDK: packages/world/src/attributes.test.ts > applyAttributeChanges > applies set and unset in a single batch
 // SDK: packages/world/src/attributes.test.ts > applyAttributeChanges > treats undefined existing as the empty record
 func conformSDKAttributeChanges(t *testing.T, world worlds.World) {
-	if !world.Capabilities().SetAttributes {
+	if !world.Features().SetAttributes {
 		t.Skip("the World does not store attribute writes")
 	}
 	for _, test := range []struct {
@@ -1480,7 +1480,7 @@ func conformSDKAttributeChanges(t *testing.T, world worlds.World) {
 //
 // SDK: packages/world/src/attributes.test.ts > validateAttributeEventDataSize > counts %s at the JSON byte boundary
 func conformSDKAttributeEventDataSize(t *testing.T, world worlds.World) {
-	if !world.Capabilities().SetAttributes {
+	if !world.Features().SetAttributes {
 		t.Skip("the World does not store attribute writes")
 	}
 	type change struct {

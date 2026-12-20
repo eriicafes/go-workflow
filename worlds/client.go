@@ -101,8 +101,8 @@ type Client interface {
 	// input.Data, as ResumeHook does. It returns a *HookNotFoundError when no
 	// active hook has the token.
 	HooksResume(context.Context, ClientHooksResumeInput) error
-	// Spec returns the RPC protocol version and capabilities of the World.
-	Spec(context.Context) (ClientSpec, error)
+	// Spec returns the Spec of the World, as world.spec answers it.
+	Spec(context.Context) (Spec, error)
 	// RunKeys returns the keys of a run's payloads, or nil when they are not
 	// encrypted, as the World's EncryptionKeys resolves them.
 	RunKeys(context.Context, RunKeysInput) (*RunKeys, error)
@@ -114,14 +114,6 @@ type Client interface {
 	// StartDeploymentID does, so its payloads can be encrypted for it
 	// before it is created.
 	RunsStartDeployment(context.Context, ClientRunsStartDeploymentInput) (string, error)
-}
-
-// ClientSpec describes the World a Client calls.
-type ClientSpec struct {
-	// RPCVersion is the RPC protocol version of the server.
-	RPCVersion int
-	// Capabilities reports the optional behavior the World implements.
-	Capabilities Capabilities
 }
 
 // CreateRun creates a run and queues its first delivery, as StartRun does. It
@@ -248,8 +240,8 @@ func (c worldClient) HooksResume(ctx context.Context, input ClientHooksResumeInp
 	return err
 }
 
-func (c worldClient) Spec(context.Context) (ClientSpec, error) {
-	return ClientSpec{RPCVersion: RPCVersion, Capabilities: c.world.Capabilities()}, nil
+func (c worldClient) Spec(context.Context) (Spec, error) {
+	return spec(c.world, false, false), nil
 }
 
 func (c worldClient) RunKeys(ctx context.Context, input RunKeysInput) (*RunKeys, error) {
@@ -270,12 +262,12 @@ func (c worldClient) RunsStartDeployment(ctx context.Context, input ClientRunsSt
 // have what they wait for.
 const maxHTTPWait = 10 * time.Second
 
-// NewHTTPClient returns a Client that calls a World served by HTTPHandler.
-// endpoint is the server's absolute URL followed by the handler's prefix,
+// NewHTTPClient returns an HTTPClient that calls a World served by
+// HTTPHandler. endpoint is the server's absolute URL followed by the handler's prefix,
 // such as http://worker:8081/v1/workflow. It panics when endpoint is not an
 // absolute HTTP URL. Requests use the last of clients, or http.DefaultClient
 // when none is given.
-func NewHTTPClient(endpoint string, clients ...*http.Client) Client {
+func NewHTTPClient(endpoint string, clients ...*http.Client) *HTTPClient {
 	parsed, err := url.ParseRequestURI(endpoint)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		panic("workflow: client endpoint must be an absolute HTTP URL")
@@ -284,14 +276,18 @@ func NewHTTPClient(endpoint string, clients ...*http.Client) Client {
 	if len(clients) != 0 {
 		client = clients[len(clients)-1]
 	}
-	return &httpClient{endpoint: strings.TrimRight(endpoint, "/"), client: client}
+	return &HTTPClient{endpoint: strings.TrimRight(endpoint, "/"), client: client}
 }
 
-type httpClient struct {
+// HTTPClient calls a World served by HTTPHandler over its RPC. It is a
+// Client, and calls the World's storage, queue and stream methods, so a World
+// served by another process, such as worlds/remote's, is the HTTPClient and
+// what the World reports of itself.
+type HTTPClient struct {
 	endpoint string
 	client   *http.Client
 	mutex    sync.Mutex
-	spec     *ClientSpec
+	spec     *Spec
 	// socketDeclinedUntil is when the client next tries a stream socket
 	// after the server declined one.
 	socketDeclinedUntil time.Time
@@ -299,15 +295,15 @@ type httpClient struct {
 	runKeys sync.Map
 }
 
-func (c *httpClient) call(ctx context.Context, method string, input, output any) error {
-	return CallRPC(ctx, c.client, c.endpoint, method, input, output)
+func (c *HTTPClient) call(ctx context.Context, method string, input, output any) error {
+	return callRPC(ctx, c.client, c.endpoint, method, input, output)
 }
 
-// CallRPC calls method on the World that HTTPHandler serves at endpoint,
+// callRPC calls method on the World that HTTPHandler serves at endpoint,
 // the server's URL followed by the handler's prefix, with client, and
 // decodes the result into output unless it is nil. A failed call returns
 // the error the server's World returned, such as a *HookNotFoundError.
-func CallRPC(ctx context.Context, client *http.Client, endpoint, method string, input, output any) error {
+func callRPC(ctx context.Context, client *http.Client, endpoint, method string, input, output any) error {
 	var raw cbor.RawMessage
 	if input != nil {
 		encoded, err := marshalRPC(input)
@@ -317,7 +313,7 @@ func CallRPC(ctx context.Context, client *http.Client, endpoint, method string, 
 		raw = encoded
 	}
 	rpcVersion := RPCVersion
-	body, err := rpcEncoding.Marshal(RPCRequest{Method: method, Input: raw, RPCVersion: &rpcVersion})
+	body, err := rpcEncoding.Marshal(wireRequest{Method: method, Input: raw, RPCVersion: &rpcVersion})
 	if err != nil {
 		return err
 	}
@@ -334,7 +330,7 @@ func CallRPC(ctx context.Context, client *http.Client, endpoint, method string, 
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("workflow: RPC request failed with %s", response.Status)
 	}
-	var envelope RPCResponse
+	var envelope wireResponse
 	if err := cbor.NewDecoder(response.Body).Decode(&envelope); err != nil {
 		return fmt.Errorf("workflow: decode RPC response: %w", err)
 	}
@@ -351,61 +347,61 @@ func CallRPC(ctx context.Context, client *http.Client, endpoint, method string, 
 	return nil
 }
 
-func (c *httpClient) RunsGet(ctx context.Context, input RunsGetInput) (Run, error) {
+func (c *HTTPClient) RunsGet(ctx context.Context, input RunsGetInput) (Run, error) {
 	var output Run
 	err := c.call(ctx, "runs.get", input, &output)
 	return output, err
 }
 
-func (c *httpClient) RunsList(ctx context.Context, input RunsListInput) (Page[Run], error) {
+func (c *HTTPClient) RunsList(ctx context.Context, input RunsListInput) (Page[Run], error) {
 	var output Page[Run]
 	err := c.call(ctx, "runs.list", input, &output)
 	return output, err
 }
 
-func (c *httpClient) RunsWaitForTerminalStatus(ctx context.Context, input RunsWaitForTerminalStatusInput) (Run, error) {
+func (c *HTTPClient) RunsWaitForTerminalStatus(ctx context.Context, input RunsWaitForTerminalStatusInput) (Run, error) {
 	input.Timeout = min(input.Timeout, maxHTTPWait)
 	var output Run
 	err := c.call(ctx, "runs.waitForTerminalStatus", input, &output)
 	return output, err
 }
 
-func (c *httpClient) RunsSetAttributes(ctx context.Context, input RunsSetAttributesInput) error {
+func (c *HTTPClient) RunsSetAttributes(ctx context.Context, input RunsSetAttributesInput) error {
 	return c.call(ctx, "runs.setAttributes", input, nil)
 }
 
-func (c *httpClient) RunsDeleteDataMany(ctx context.Context, input RunsDeleteDataManyInput) (RunsDeleteDataManyResult, error) {
+func (c *HTTPClient) RunsDeleteDataMany(ctx context.Context, input RunsDeleteDataManyInput) (RunsDeleteDataManyResult, error) {
 	var output RunsDeleteDataManyResult
 	err := c.call(ctx, "runs.deleteDataMany", input, &output)
 	return output, err
 }
 
-func (c *httpClient) StepsGet(ctx context.Context, input StepsGetInput) (Step, error) {
+func (c *HTTPClient) StepsGet(ctx context.Context, input StepsGetInput) (Step, error) {
 	var output Step
 	err := c.call(ctx, "steps.get", input, &output)
 	return output, err
 }
 
-func (c *httpClient) StepsList(ctx context.Context, input StepsListInput) (Page[Step], error) {
+func (c *HTTPClient) StepsList(ctx context.Context, input StepsListInput) (Page[Step], error) {
 	var output Page[Step]
 	err := c.call(ctx, "steps.list", input, &output)
 	return output, err
 }
 
-func (c *httpClient) StreamsGetChunks(ctx context.Context, input StreamsGetChunksInput) (StreamChunksResult, error) {
+func (c *HTTPClient) StreamsGetChunks(ctx context.Context, input StreamsGetChunksInput) (StreamChunksResult, error) {
 	input.Wait = min(input.Wait, maxHTTPWait)
 	var output StreamChunksResult
 	err := c.call(ctx, "streams.getChunks", input, &output)
 	return output, err
 }
 
-func (c *httpClient) StreamsGetInfo(ctx context.Context, input StreamsGetInfoInput) (StreamInfo, error) {
+func (c *HTTPClient) StreamsGetInfo(ctx context.Context, input StreamsGetInfoInput) (StreamInfo, error) {
 	var output StreamInfo
 	err := c.call(ctx, "streams.getInfo", input, &output)
 	return output, err
 }
 
-func (c *httpClient) StreamsList(ctx context.Context, input StreamsListInput) ([]string, error) {
+func (c *HTTPClient) StreamsList(ctx context.Context, input StreamsListInput) ([]string, error) {
 	var output []string
 	err := c.call(ctx, "streams.list", input, &output)
 	return output, err
@@ -418,7 +414,7 @@ const streamSocketRetryAfter = 5 * time.Minute
 // StreamsOpenWriter returns a writer that writes through the server's stream
 // socket once it opens, and through RPC calls until then, or when the server
 // declines it.
-func (c *httpClient) StreamsOpenWriter(ctx context.Context, input StreamsOpenWriterInput) (StreamWriter, error) {
+func (c *HTTPClient) StreamsOpenWriter(ctx context.Context, input StreamsOpenWriterInput) (StreamWriter, error) {
 	direct := newDirectStreamWriter(c, input)
 	c.mutex.Lock()
 	declined := time.Now().Before(c.socketDeclinedUntil)
@@ -442,53 +438,53 @@ func (c *httpClient) StreamsOpenWriter(ctx context.Context, input StreamsOpenWri
 	}), nil
 }
 
-func (c *httpClient) HooksGet(ctx context.Context, input HooksGetInput) (Hook, error) {
+func (c *HTTPClient) HooksGet(ctx context.Context, input HooksGetInput) (Hook, error) {
 	var hook Hook
 	err := c.call(ctx, "hooks.get", input, &hook)
 	return hook, err
 }
 
-func (c *httpClient) HooksGetByToken(ctx context.Context, input HooksGetByTokenInput) (Hook, error) {
+func (c *HTTPClient) HooksGetByToken(ctx context.Context, input HooksGetByTokenInput) (Hook, error) {
 	var output Hook
 	err := c.call(ctx, "hooks.getByToken", input, &output)
 	return output, err
 }
 
-func (c *httpClient) Analytics() Analytics { return httpAnalytics{client: c} }
+func (c *HTTPClient) Analytics() Analytics { return httpAnalytics{client: c} }
 
-func (c *httpClient) RunsCreate(ctx context.Context, input ClientRunsCreateInput) (RunID, error) {
+func (c *HTTPClient) RunsCreate(ctx context.Context, input ClientRunsCreateInput) (RunID, error) {
 	var output RunID
 	err := c.call(ctx, "client.runs.create", input, &output)
 	return output, err
 }
 
-func (c *httpClient) RunsCancel(ctx context.Context, input ClientRunsCancelInput) error {
+func (c *HTTPClient) RunsCancel(ctx context.Context, input ClientRunsCancelInput) error {
 	return c.call(ctx, "client.runs.cancel", input, nil)
 }
 
-func (c *httpClient) RunsWake(ctx context.Context, input ClientRunsWakeInput) (int, error) {
+func (c *HTTPClient) RunsWake(ctx context.Context, input ClientRunsWakeInput) (int, error) {
 	var output int
 	err := c.call(ctx, "client.runs.wake", input, &output)
 	return output, err
 }
 
-func (c *httpClient) StreamsWrite(ctx context.Context, input StreamsWriteInput) error {
-	return c.call(ctx, "client.streams.write", input, nil)
+func (c *HTTPClient) StreamsWrite(ctx context.Context, input StreamsWriteInput) error {
+	return c.call(ctx, "streams.write", input, nil)
 }
 
-func (c *httpClient) StreamsWriteMulti(ctx context.Context, input StreamsWriteMultiInput) error {
-	return c.call(ctx, "client.streams.writeMulti", input, nil)
+func (c *HTTPClient) StreamsWriteMulti(ctx context.Context, input StreamsWriteMultiInput) error {
+	return c.call(ctx, "streams.writeMulti", input, nil)
 }
 
-func (c *httpClient) StreamsClose(ctx context.Context, input StreamsCloseInput) error {
-	return c.call(ctx, "client.streams.close", input, nil)
+func (c *HTTPClient) StreamsClose(ctx context.Context, input StreamsCloseInput) error {
+	return c.call(ctx, "streams.close", input, nil)
 }
 
-func (c *httpClient) HooksResume(ctx context.Context, input ClientHooksResumeInput) error {
+func (c *HTTPClient) HooksResume(ctx context.Context, input ClientHooksResumeInput) error {
 	return c.call(ctx, "client.hooks.resume", input, nil)
 }
 
-func (c *httpClient) RunKeys(ctx context.Context, input RunKeysInput) (*RunKeys, error) {
+func (c *HTTPClient) RunKeys(ctx context.Context, input RunKeysInput) (*RunKeys, error) {
 	if cached, ok := c.runKeys.Load(input.RunID); ok {
 		return cached.(*RunKeys), nil
 	}
@@ -507,13 +503,13 @@ func (c *httpClient) RunKeys(ctx context.Context, input RunKeysInput) (*RunKeys,
 	return keys, nil
 }
 
-func (c *httpClient) RunsNewID(ctx context.Context, input ClientRunsNewIDInput) (RunID, error) {
+func (c *HTTPClient) RunsNewID(ctx context.Context, input ClientRunsNewIDInput) (RunID, error) {
 	var id RunID
 	err := c.call(ctx, "client.runs.newId", input, &id)
 	return id, err
 }
 
-func (c *httpClient) RunsStartDeployment(ctx context.Context, input ClientRunsStartDeploymentInput) (string, error) {
+func (c *HTTPClient) RunsStartDeployment(ctx context.Context, input ClientRunsStartDeploymentInput) (string, error) {
 	var deploymentID string
 	err := c.call(ctx, "client.runs.startDeployment", input, &deploymentID)
 	return deploymentID, err
@@ -521,22 +517,95 @@ func (c *httpClient) RunsStartDeployment(ctx context.Context, input ClientRunsSt
 
 // Spec calls world.spec once and returns its result from then on, since a
 // World's spec does not change while it serves.
-func (c *httpClient) Spec(ctx context.Context) (ClientSpec, error) {
+func (c *HTTPClient) Spec(ctx context.Context) (Spec, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	if c.spec != nil {
 		return *c.spec, nil
 	}
-	var output RemoteSpec
+	var output Spec
 	if err := c.call(ctx, "world.spec", nil, &output); err != nil {
-		return ClientSpec{}, err
+		return Spec{}, err
 	}
-	spec := output.ClientSpec()
-	c.spec = &spec
-	return spec, nil
+	c.spec = &output
+	return output, nil
 }
 
-type httpAnalytics struct{ client *httpClient }
+// EncryptionKeyForRun returns the key of a run's payloads, which the
+// server's World resolves.
+func (c *HTTPClient) EncryptionKeyForRun(ctx context.Context, runID RunID, deploymentID string) ([]byte, error) {
+	var key []byte
+	err := c.call(ctx, "runs.encryptionKey", RunKeysInput{RunID: runID, DeploymentID: deploymentID}, &key)
+	return key, err
+}
+
+func (c *HTTPClient) EventsCreateRun(ctx context.Context, input EventsCreateRunInput) (EventResult, error) {
+	var result wireEventResult
+	err := c.call(ctx, "events.createRun", input, &result)
+	return result.EventResult(), err
+}
+
+func (c *HTTPClient) EventsCreate(ctx context.Context, input EventsCreateInput) (EventResult, error) {
+	var result wireEventResult
+	err := c.call(ctx, "events.create", input, &result)
+	return result.EventResult(), err
+}
+
+func (c *HTTPClient) EventsCreateBatch(ctx context.Context, input EventsCreateBatchInput) (EventBatchResult, error) {
+	var result wireEventBatchResult
+	err := c.call(ctx, "events.createBatch", input, &result)
+	return result.EventBatchResult(), err
+}
+
+func (c *HTTPClient) EventsGet(ctx context.Context, input EventsGetInput) (Event, error) {
+	var event Event
+	err := c.call(ctx, "events.get", input, &event)
+	return event, err
+}
+
+func (c *HTTPClient) EventsList(ctx context.Context, input EventsListInput) (EventsPage, error) {
+	var page EventsPage
+	err := c.call(ctx, "events.list", input, &page)
+	return page, err
+}
+
+func (c *HTTPClient) EventsListByCorrelationID(ctx context.Context, input EventsListByCorrelationIDInput) (Page[Event], error) {
+	var page Page[Event]
+	err := c.call(ctx, "events.listByCorrelationId", input, &page)
+	return page, err
+}
+
+func (c *HTTPClient) HooksList(ctx context.Context, input HooksListInput) (Page[Hook], error) {
+	var page Page[Hook]
+	err := c.call(ctx, "hooks.list", input, &page)
+	return page, err
+}
+
+func (c *HTTPClient) Queue(ctx context.Context, input QueueInput) (QueueResult, error) {
+	var result QueueResult
+	err := c.call(ctx, "queue.queue", input, &result)
+	return result, err
+}
+
+func (c *HTTPClient) QueueBatch(ctx context.Context, input QueueBatchInput) ([]QueueBatchResult, error) {
+	var answers []wireQueueBatchResult
+	if err := c.call(ctx, "queue.queueBatch", input, &answers); err != nil {
+		return nil, err
+	}
+	if len(answers) != len(input.Items) {
+		return nil, fmt.Errorf("workflow: queued %d messages and got %d results", len(input.Items), len(answers))
+	}
+	results := make([]QueueBatchResult, len(answers))
+	for index, answer := range answers {
+		results[index] = QueueBatchResult{MessageID: answer.MessageID}
+		if answer.Error != "" {
+			results[index].Err, results[index].Retryable = errors.New(answer.Error), answer.Retryable
+		}
+	}
+	return results, nil
+}
+
+type httpAnalytics struct{ client *HTTPClient }
 
 func (a httpAnalytics) RunsGet(ctx context.Context, input AnalyticsRunsGetInput) (AnalyticsRun, error) {
 	var output AnalyticsRun
@@ -619,12 +688,12 @@ func (a httpAnalytics) WaitsList(ctx context.Context, input AnalyticsWaitsListIn
 // rpcClientError is a server's RPC failure. It wraps the errors the server
 // named, so errors.Is and errors.As match them as they would in-process.
 type rpcClientError struct {
-	RPCError
+	wireError
 	named []error
 }
 
-func newRPCClientError(failure RPCError) error {
-	err := rpcClientError{RPCError: failure}
+func newRPCClientError(failure wireError) error {
+	err := rpcClientError{wireError: failure}
 	kinds := append([]RPCErrorKind{{Sentinel: failure.Sentinel, Details: failure.Details}}, failure.Also...)
 	for _, named := range kinds {
 		for _, kind := range rpcErrors {

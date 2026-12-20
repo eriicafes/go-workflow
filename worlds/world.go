@@ -36,8 +36,10 @@ type World interface {
 	// Analytics returns the Analytics interface when analytics are enabled,
 	// otherwise nil.
 	Analytics() Analytics
-	// Capabilities reports the optional behavior this World implements.
+	// Capabilities reports the World behavior the runtime adapts to.
 	Capabilities() Capabilities
+	// Features reports the optional members this World implements.
+	Features() Features
 	// DeploymentID returns the deployment whose code this World's deliveries
 	// execute, or "" when the World has no deployments. Runs created through
 	// the World's Client record it, and the Runtime enforces it only when
@@ -45,37 +47,92 @@ type World interface {
 	DeploymentID() string
 }
 
-// Capabilities reports optional World behavior. A capability being false does
-// not remove a method from World.
+// Capabilities is the World behavior the runtime adapts to, under the names
+// of the Workflow SDK's WorldCapabilities. Each is unsupported when unset, so
+// a World that declares nothing gets the conservative behavior.
 type Capabilities struct {
-	// Analytics reports that the World collects analytics, so Analytics
-	// returns them rather than nil.
-	Analytics bool `cbor:"analytics"`
-	// SetAttributes reports that the World stores attribute writes. Without
-	// it, they are successful no-ops.
-	SetAttributes bool `cbor:"setAttributes"`
+	// HookRetention reports that the World keeps a hook's token past the
+	// hook's end, until its TokenRetentionUntil.
+	HookRetention *Active `cbor:"hookRetention,omitempty"`
+	// AtomicStartHook reports that EventsCreateRun creates a run's
+	// StartHook with the run.
+	AtomicStartHook *Active `cbor:"atomicStartHook,omitempty"`
+	// MaxConcurrency reports that the World's queue delivers a run's flow
+	// messages one at a time.
+	MaxConcurrency bool `cbor:"maxConcurrency,omitempty"`
+	// InBandFence reports that the World fences in-band writes: EventsList
+	// reports the run's in-band count, and a stale in-band write is refused
+	// as in_band_superseded.
+	InBandFence bool `cbor:"inBandFence,omitempty"`
+	// ConsumedThrough reports that an in-band write's answer reports the
+	// slots it consumed.
+	ConsumedThrough bool `cbor:"consumedThrough,omitempty"`
+	// BatchOutcomeBarrier reports that EventsCreateBatch reports every
+	// item's outcome before any later write of the run is admitted.
+	BatchOutcomeBarrier bool `cbor:"batchOutcomeBarrier,omitempty"`
+	// RateLimits reports that the World admits rate limit events.
+	RateLimits bool `cbor:"rateLimits,omitempty"`
+	// RateEventsInBatch reports that rate limit events may be written with
+	// EventsCreateBatch.
+	RateEventsInBatch bool `cbor:"rateEventsInBatch,omitempty"`
+	// Locks reports that the World admits lock events.
+	Locks bool `cbor:"locks,omitempty"`
+	// LockTicks reports that the World implements Locks: it may answer a
+	// waiting lock call with a tick instead of a retry time.
+	LockTicks bool `cbor:"lockTicks,omitempty"`
+	// HookResumeDedup reports that the World writes a hook_received once
+	// for its EventsCreateOptions.ResumeID.
+	HookResumeDedup bool `cbor:"hookResumeDedup,omitempty"`
+	// ResolvedHookResume reports that a hook resume returns the hook it
+	// resolved.
+	ResolvedHookResume bool `cbor:"resolvedHookResume,omitempty"`
+	// HookForceClaim reports that a hook created with Force can take its
+	// token from the run that holds it.
+	HookForceClaim bool `cbor:"hookForceClaim,omitempty"`
 	// DeploymentAffinity reports that the World's deployments are atomic and
 	// its queue can address a delivery to one. Runs created through the
 	// World's Client are then pinned to World.DeploymentID, and the Runtime
 	// replays a run only on the deployment it is pinned to, re-routing other
 	// deliveries there.
-	DeploymentAffinity bool `cbor:"deploymentAffinity"`
-	// DeleteData reports that the World implements RunsDeleteDataMany, which
-	// is optional.
-	DeleteData bool `cbor:"deleteData"`
-	// StartHook reports that EventsCreateRun creates a run's StartHook with
-	// it.
-	StartHook bool `cbor:"startHook"`
+	DeploymentAffinity bool `cbor:"deploymentAffinity,omitempty"`
+}
+
+// Active is a capability that can be declared and turned off.
+type Active struct {
+	Active bool `cbor:"active"`
+}
+
+// On reports whether a is declared and active.
+func (a *Active) On() bool { return a != nil && a.Active }
+
+// Features names the optional World members that are not capabilities. Each
+// is off when unset.
+type Features struct {
+	// Analytics reports that Analytics returns the World's analytics rather
+	// than nil.
+	Analytics bool
+	// SetAttributes reports that the World stores attribute writes. Without
+	// it, they are successful no-ops.
+	SetAttributes bool
+	// DeleteData reports that the World implements RunsDeleteDataMany.
+	DeleteData bool
 	// RegionalRunIDs reports that the World implements RegionalRunIDs, so
 	// clients ask it for new run IDs.
-	RegionalRunIDs bool `cbor:"regionalRunIds"`
-	// MaxQueueDelay is the furthest NotBefore the World's queue accepts
-	// from now. The runtime reaches a later timer in hops. Zero means no
+	RegionalRunIDs bool
+	// CreateBatch reports that the World implements EventsCreateBatch.
+	// Without it, events are written one at a time with EventsCreate.
+	CreateBatch bool
+	// MaxQueueDelay is the furthest ahead the World's queue accepts a
+	// message. The runtime reaches a later timer in hops. Zero means no
 	// limit.
-	MaxQueueDelay time.Duration `cbor:"maxQueueDelay"`
-	// HookResumeDedup reports that the World deduplicates a hook_received
-	// by its EventsCreateOptions.ResumeID.
-	HookResumeDedup bool `cbor:"hookResumeDedup"`
+	MaxQueueDelay time.Duration
+	// Manifest reports that the server serves client.manifest.
+	Manifest bool
+	// StreamRead reports that the server serves stream reads at GET
+	// <prefix>/runs/{runId}/streams/{name}.
+	StreamRead bool
+	// Usage reports that the server serves analytics.usage.getRun.
+	Usage bool
 }
 
 // LatestDeployments is implemented by a World with deployment affinity that

@@ -323,10 +323,10 @@ func conformIdentity(t *testing.T, world worlds.World) {
 	if err != nil || normalized != world.BaseURL() {
 		t.Fatalf("BaseURL %q is not normalized: %v", world.BaseURL(), err)
 	}
-	if world.Capabilities().Analytics != (world.Analytics() != nil) {
-		t.Fatalf("Capabilities().Analytics = %v but Analytics() = %v", world.Capabilities().Analytics, world.Analytics())
+	if world.Features().Analytics != (world.Analytics() != nil) {
+		t.Fatalf("Features().Analytics = %v but Analytics() = %v", world.Features().Analytics, world.Analytics())
 	}
-	if _, regional := world.(worlds.RegionalRunIDs); world.Capabilities().RegionalRunIDs != regional {
-		t.Fatalf("Capabilities().RegionalRunIDs = %v but implements worlds.RegionalRunIDs = %v", world.Capabilities().RegionalRunIDs, regional)
+	if _, regional := world.(worlds.RegionalRunIDs); world.Features().RegionalRunIDs != regional {
+		t.Fatalf("Features().RegionalRunIDs = %v but implements worlds.RegionalRunIDs = %v", world.Features().RegionalRunIDs, regional)
 	}
 }

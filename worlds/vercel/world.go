@@ -249,7 +249,19 @@ func (w *World) DeploymentID() string { return w.config.DeploymentID }
 func (w *World) Environment() string         { return w.environment }
 func (w *World) Analytics() worlds.Analytics { return analytics{world: w} }
 func (w *World) Capabilities() worlds.Capabilities {
-	return worlds.Capabilities{Analytics: true, SetAttributes: true, DeploymentAffinity: w.config.DeploymentID != "", DeleteData: true, StartHook: true, RegionalRunIDs: true, MaxQueueDelay: maxQueueDelay()}
+	return worlds.Capabilities{
+		HookRetention:      &worlds.Active{Active: true},
+		AtomicStartHook:    &worlds.Active{Active: true},
+		MaxConcurrency:     true,
+		InBandFence:        true,
+		HookForceClaim:     true,
+		DeploymentAffinity: w.config.DeploymentID != "",
+	}
+}
+
+// Features reports the optional members the World implements.
+func (w *World) Features() worlds.Features {
+	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, RegionalRunIDs: true, CreateBatch: true, MaxQueueDelay: maxQueueDelay()}
 }
 
 // DefaultOIDCTokenEnv is the environment variable Vercel sets to the

@@ -221,13 +221,13 @@ func conformAttributes(t *testing.T, world worlds.World) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if world.Capabilities().SetAttributes {
+	if world.Features().SetAttributes {
 		if run.Attributes["zone"] != "eu" || len(run.Attributes) != 1 {
 			t.Fatalf("attributes = %#v", run.Attributes)
 		}
 	}
 	conformAppend(t, world, runID, worlds.EventTypeRunCancelled, "", nil)
-	if world.Capabilities().SetAttributes {
+	if world.Features().SetAttributes {
 		err = world.RunsSetAttributes(ctx, worlds.RunsSetAttributesInput{RunID: runID, Changes: []worlds.RunsAttributeChange{{Key: "zone", Value: &tier}}})
 		conformExpectType[*worlds.RunExpiredError](t, err, "attributes on terminal run")
 	}
@@ -241,7 +241,7 @@ func conformDeleteData(t *testing.T, world worlds.World) {
 	purged := conformRunID("retain_none")
 	attributes := map[string]string{worlds.RetentionAttribute: worlds.RetainNone.String(), "tier": "gold"}
 	create := worlds.EventsCreateRunInput{RunID: purged, WorkflowName: "conformance", Input: []byte(`"input"`), Attributes: attributes, AllowReservedAttributes: true}
-	if world.Capabilities().StartHook {
+	if world.Capabilities().AtomicStartHook.On() {
 		// A start hook's metadata is user data too.
 		create.StartHook = &worlds.StartHook{Token: fmt.Sprintf("conformance-delete-start-%s", purged), Metadata: []byte(`"start-metadata"`)}
 	}
@@ -287,7 +287,7 @@ func conformDeleteData(t *testing.T, world worlds.World) {
 	}
 
 	// RunsDeleteDataMany is optional.
-	if !world.Capabilities().DeleteData {
+	if !world.Features().DeleteData {
 		_, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{purged}})
 		conformExpect(t, err, errors.ErrUnsupported, "RunsDeleteDataMany without DeleteData")
 		return

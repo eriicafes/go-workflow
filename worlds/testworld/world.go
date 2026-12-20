@@ -58,7 +58,19 @@ func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }
 func (w *World) Capabilities() worlds.Capabilities {
-	return worlds.Capabilities{Analytics: true, SetAttributes: true, DeleteData: true, StartHook: true, HookResumeDedup: true}
+	return worlds.Capabilities{
+		HookRetention:   &worlds.Active{Active: true},
+		AtomicStartHook: &worlds.Active{Active: true},
+		MaxConcurrency:  true,
+		InBandFence:     true,
+		HookResumeDedup: true,
+		HookForceClaim:  true,
+	}
+}
+
+// Features reports the optional members the World implements.
+func (w *World) Features() worlds.Features {
+	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true}
 }
 
 // New returns a World that executes deliveries with executor in-process, each

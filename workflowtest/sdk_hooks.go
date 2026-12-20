@@ -371,7 +371,7 @@ func conformSDKRepeatedCreations(t *testing.T, world worlds.World) {
 		return count
 	}
 	t.Run("attr_set", func(t *testing.T) {
-		if !world.Capabilities().SetAttributes {
+		if !world.Features().SetAttributes {
 			t.Skip("the World does not store attributes")
 		}
 		runID := sdkStartedRun(t, world)
@@ -389,7 +389,7 @@ func conformSDKRepeatedCreations(t *testing.T, world worlds.World) {
 		}
 	})
 	t.Run("attr_set refused by validation", func(t *testing.T) {
-		if !world.Capabilities().SetAttributes {
+		if !world.Features().SetAttributes {
 			t.Skip("the World does not store attributes")
 		}
 		runID := sdkStartedRun(t, world)
@@ -630,7 +630,7 @@ func conformSDKResumeConvergence(t *testing.T, world worlds.World) {
 // SDK: packages/world-local/src/storage/atomic-start-hook.test.ts > atomic start Hook (world-local) > refuses a queued candidate older than the orphan bound with a permanent code
 // SDK: packages/world-local/src/storage/atomic-start-hook.test.ts > atomic start Hook (world-local) > refuses a candidate that already exists without the start Hook
 func conformSDKStartHookCandidates(t *testing.T, world worlds.World) {
-	if !world.Capabilities().StartHook {
+	if !world.Capabilities().AtomicStartHook.On() {
 		t.Skip("the World creates no start hooks")
 	}
 	ctx := context.Background()
@@ -670,7 +670,7 @@ func conformSDKStartHookCandidates(t *testing.T, world worlds.World) {
 // SDK: packages/world/src/start-hook.test.ts > start Hook schemas > parses the start Hook on run_created, with an absolute retention
 // SDK: packages/world/src/start-hook.test.ts > start Hook schemas > parses the start Hook on a resilient run_started
 func conformSDKStartHook(t *testing.T, world worlds.World) {
-	if !world.Capabilities().StartHook {
+	if !world.Capabilities().AtomicStartHook.On() {
 		t.Skip("the World does not create start hooks")
 	}
 	ctx := context.Background()

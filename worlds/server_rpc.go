@@ -21,8 +21,8 @@ const RPCVersion = 1
 // RPC endpoint.
 const RPCContentType = "application/cbor"
 
-// RPCRequest is the CBOR envelope sent to an HTTPHandler RPC endpoint.
-type RPCRequest struct {
+// wireRequest is the CBOR envelope sent to an HTTPHandler RPC endpoint.
+type wireRequest struct {
 	// Method names the operation, such as "runs.get".
 	Method string `cbor:"method"`
 	// Input is the CBOR-encoded input of the operation.
@@ -32,14 +32,14 @@ type RPCRequest struct {
 	RPCVersion *int `cbor:"rpcVersion,omitempty"`
 }
 
-// RPCResponse is the CBOR envelope returned by an HTTPHandler RPC endpoint.
-type RPCResponse struct {
+// wireResponse is the CBOR envelope returned by an HTTPHandler RPC endpoint.
+type wireResponse struct {
 	Output cbor.RawMessage `cbor:"output,omitempty"`
-	Error  *RPCError       `cbor:"error,omitempty"`
+	Error  *wireError      `cbor:"error,omitempty"`
 }
 
-// RPCError describes a failed RPC request.
-type RPCError struct {
+// wireError describes a failed RPC request.
+type wireError struct {
 	// Code classifies the error as not_found, invalid_argument, conflict,
 	// cancelled, deadline_exceeded, or internal.
 	Code    string `cbor:"code"`
@@ -186,26 +186,26 @@ func handleRPC(writer http.ResponseWriter, request *http.Request, server rpcServ
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, 8<<20))
 	if err != nil {
-		writeRPC(writer, RPCResponse{Error: newRPCError(fmt.Errorf("%w: %w", errRPCInvalidInput, err))})
+		writeRPC(writer, wireResponse{Error: newRPCError(fmt.Errorf("%w: %w", errRPCInvalidInput, err))})
 		return
 	}
-	var envelope RPCRequest
+	var envelope wireRequest
 	if err := cbor.Unmarshal(body, &envelope); err != nil || envelope.Method == "" {
 		if err == nil {
 			err = errors.New("missing method")
 		}
-		writeRPC(writer, RPCResponse{Error: newRPCError(fmt.Errorf("%w: %w", errRPCInvalidInput, err))})
+		writeRPC(writer, wireResponse{Error: newRPCError(fmt.Errorf("%w: %w", errRPCInvalidInput, err))})
 		return
 	}
 	output, err := dispatchRPC(request.Context(), server, envelope)
 	if err != nil {
-		writeRPC(writer, RPCResponse{Error: newRPCError(err)})
+		writeRPC(writer, wireResponse{Error: newRPCError(err)})
 		return
 	}
-	writeRPC(writer, RPCResponse{Output: output})
+	writeRPC(writer, wireResponse{Output: output})
 }
 
-func writeRPC(writer http.ResponseWriter, response RPCResponse) {
+func writeRPC(writer http.ResponseWriter, response wireResponse) {
 	body, err := rpcEncoding.Marshal(response)
 	if err != nil {
 		http.Error(writer, "workflow: could not encode RPC response", http.StatusInternalServerError)
@@ -216,14 +216,14 @@ func writeRPC(writer http.ResponseWriter, response RPCResponse) {
 	_, _ = writer.Write(body)
 }
 
-func dispatchRPC(ctx context.Context, server rpcServer, request RPCRequest) (cbor.RawMessage, error) {
+func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cbor.RawMessage, error) {
 	if request.RPCVersion != nil && *request.RPCVersion != RPCVersion {
 		return nil, rpcVersionMismatchError{client: *request.RPCVersion, server: RPCVersion}
 	}
 	world := server.world
 	switch request.Method {
 	case "world.spec":
-		return encodeRPC(RemoteSpecOf(world, server.manifest != nil, server.streamRead))
+		return encodeRPC(spec(world, server.manifest != nil, server.streamRead))
 	case "world.deploymentId":
 		return encodeRPC(world.DeploymentID())
 	case "runs.get":
@@ -420,9 +420,9 @@ func dispatchRPC(ctx context.Context, server rpcServer, request RPCRequest) (cbo
 		if err != nil {
 			return nil, err
 		}
-		results := make([]RPCQueueBatchResult, len(value))
+		results := make([]wireQueueBatchResult, len(value))
 		for index, result := range value {
-			results[index] = RPCQueueBatchResult{MessageID: result.MessageID, Retryable: result.Retryable}
+			results[index] = wireQueueBatchResult{MessageID: result.MessageID, Retryable: result.Retryable}
 			if result.Err != nil {
 				results[index].Error = result.Err.Error()
 			}
@@ -750,11 +750,11 @@ type (
 	}
 )
 
-// RPCEventResult is the output of the events.create and events.createRun RPC
+// wireEventResult is the output of the events.create and events.createRun RPC
 // methods: the committed Event and the run, step, or hook it created or
 // changed. Event is nil for an event accepted without appending, such as a
 // run_started of a running run.
-type RPCEventResult struct {
+type wireEventResult struct {
 	Event       *Event `cbor:",omitempty"`
 	Run         *Run   `cbor:",omitempty"`
 	Step        *Step  `cbor:",omitempty"`
@@ -770,10 +770,10 @@ type RPCEventResult struct {
 	HasMore *bool   `cbor:",omitempty"`
 }
 
-// RPCEventBatchResult is the output of the events.createBatch RPC method, with
+// wireEventBatchResult is the output of the events.createBatch RPC method, with
 // one outcome per event.
-type RPCEventBatchResult struct {
-	Results     []RPCBatchEventResult
+type wireEventBatchResult struct {
+	Results     []wireBatchEventResult
 	InBandCount int
 	// Allocated is the number of positions the batch allocated.
 	Allocated int
@@ -783,10 +783,10 @@ type RPCEventBatchResult struct {
 	HasMore *bool   `cbor:",omitempty"`
 }
 
-// RPCBatchEventResult is one event's outcome in an RPCEventBatchResult: Status
+// wireBatchEventResult is one event's outcome in a wireEventBatchResult: Status
 // 200 with the committed Event and the entity it changed, or the status and
 // error code a single events.create would have failed with.
-type RPCBatchEventResult struct {
+type wireBatchEventResult struct {
 	Status  int
 	Error   string `cbor:",omitempty"`
 	Message string `cbor:",omitempty"`
@@ -796,17 +796,17 @@ type RPCBatchEventResult struct {
 	Wait    *Wait  `cbor:",omitempty"`
 }
 
-// RPCQueueBatchResult is one item's outcome in the output of the
+// wireQueueBatchResult is one item's outcome in the output of the
 // queue.queueBatch RPC method: the stored message's ID, or the Error the item
 // was refused with, Retryable when sending the batch again may store it.
-type RPCQueueBatchResult struct {
+type wireQueueBatchResult struct {
 	MessageID string
 	Error     string `cbor:",omitempty"`
 	Retryable bool   `cbor:",omitempty"`
 }
 
 // EventResult returns r as a World returns it.
-func (r RPCEventResult) EventResult() EventResult {
+func (r wireEventResult) EventResult() EventResult {
 	result := EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount, Events: r.Events}
 	if r.Event != nil {
 		result.EventID, result.EventType, result.CreatedAt, result.Data = r.Event.EventID, r.Event.EventType, r.Event.CreatedAt, r.Event.Data
@@ -818,31 +818,31 @@ func (r RPCEventResult) EventResult() EventResult {
 }
 
 // EventBatchResult returns r as a World returns it.
-func (r RPCEventBatchResult) EventBatchResult() EventBatchResult {
+func (r wireEventBatchResult) EventBatchResult() EventBatchResult {
 	result := EventBatchResult{Results: make([]EventBatchItem, len(r.Results)), Events: r.Events, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount}
 	if r.HasMore != nil {
 		result.MoreEvents = *r.HasMore
 	}
 	for index, item := range r.Results {
 		if item.Error != "" {
-			result.Results[index].Err = newRPCClientError(RPCError{Code: item.Error, Message: item.Message})
+			result.Results[index].Err = newRPCClientError(wireError{Code: item.Error, Message: item.Message})
 			continue
 		}
-		result.Results[index].EventResult = RPCEventResult{Event: item.Event, Run: item.Run, Step: item.Step, Wait: item.Wait}.EventResult()
+		result.Results[index].EventResult = wireEventResult{Event: item.Event, Run: item.Run, Step: item.Step, Wait: item.Wait}.EventResult()
 	}
 	return result
 }
 
 // rpcEventResult reads the committed event of result and the entity it
 // created or changed.
-func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID string, result EventResult) (RPCEventResult, error) {
+func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID string, result EventResult) (wireEventResult, error) {
 	if result.EventID == "" {
 		// An event accepted without appending, such as a run_started of a
 		// running run, is answered with the run alone.
-		value := RPCEventResult{Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount}
+		value := wireEventResult{Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount}
 		run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID})
 		if err != nil {
-			return RPCEventResult{}, err
+			return wireEventResult{}, err
 		}
 		value.Run = &run
 		if result.Events != nil {
@@ -851,17 +851,17 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 		}
 		return value, nil
 	}
-	value := RPCEventResult{Event: result.Event, Run: result.Run, Step: result.Step, Hook: result.Hook, Wait: result.Wait, StepCreated: result.StepCreated, Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount}
+	value := wireEventResult{Event: result.Event, Run: result.Run, Step: result.Step, Hook: result.Hook, Wait: result.Wait, StepCreated: result.StepCreated, Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount}
 	if result.Event == nil {
 		// The World answered with the event's ID alone, so the event and the
 		// entity it changed are read.
 		event, err := world.EventsGet(ctx, EventsGetInput{RunID: runID, EventID: result.EventID})
 		if err != nil {
-			return RPCEventResult{}, err
+			return wireEventResult{}, err
 		}
 		value.Event = &event
 		if value.Run, value.Step, err = eventEntity(ctx, world, event, correlationID, result.Step); err != nil {
-			return RPCEventResult{}, err
+			return wireEventResult{}, err
 		}
 	}
 	if result.Events != nil {
@@ -897,12 +897,12 @@ func eventEntity(ctx context.Context, world World, event Event, correlationID st
 // rpcEventBatch appends a batch and reports each event's outcome: the
 // committed event and the entity it changed, or the status and error code a
 // single events.create would have failed with.
-func rpcEventBatch(ctx context.Context, world World, input EventsCreateBatchInput) (RPCEventBatchResult, error) {
+func rpcEventBatch(ctx context.Context, world World, input EventsCreateBatchInput) (wireEventBatchResult, error) {
 	batch, err := world.EventsCreateBatch(ctx, input)
 	if err != nil {
-		return RPCEventBatchResult{}, err
+		return wireEventBatchResult{}, err
 	}
-	value := RPCEventBatchResult{Results: make([]RPCBatchEventResult, len(batch.Results)), InBandCount: batch.InBandCount, Allocated: batch.AllocatedEventCount}
+	value := wireEventBatchResult{Results: make([]wireBatchEventResult, len(batch.Results)), InBandCount: batch.InBandCount, Allocated: batch.AllocatedEventCount}
 	if batch.Events != nil {
 		more := batch.MoreEvents
 		value.Events, value.HasMore = batch.Events, &more
@@ -910,14 +910,14 @@ func rpcEventBatch(ctx context.Context, world World, input EventsCreateBatchInpu
 	for index, item := range batch.Results {
 		if item.Err != nil {
 			failure := newRPCError(item.Err)
-			value.Results[index] = RPCBatchEventResult{Status: rpcErrorStatus(failure.Code), Error: failure.Code, Message: failure.Message}
+			value.Results[index] = wireBatchEventResult{Status: rpcErrorStatus(failure.Code), Error: failure.Code, Message: failure.Message}
 			continue
 		}
 		event, err := rpcEventResult(ctx, world, input.RunID, input.Events[index].CorrelationID, item.EventResult)
 		if err != nil {
-			return RPCEventBatchResult{}, err
+			return wireEventBatchResult{}, err
 		}
-		value.Results[index] = RPCBatchEventResult{Status: http.StatusOK, Event: event.Event, Run: event.Run, Step: event.Step, Wait: event.Wait}
+		value.Results[index] = wireBatchEventResult{Status: http.StatusOK, Event: event.Event, Run: event.Run, Step: event.Step, Wait: event.Wait}
 	}
 	return value, nil
 }
@@ -941,13 +941,13 @@ func rpcErrorStatus(code string) int {
 	return http.StatusInternalServerError
 }
 
-func newRPCError(err error) *RPCError {
+func newRPCError(err error) *wireError {
 	for index, kind := range rpcErrors {
 		details, ok := kind.find(err)
 		if !ok {
 			continue
 		}
-		failure := &RPCError{Code: kind.code, Message: err.Error(), Sentinel: kind.name, Details: details}
+		failure := &wireError{Code: kind.code, Message: err.Error(), Sentinel: kind.name, Details: details}
 		for _, other := range rpcErrors[index+1:] {
 			if details, ok := other.find(err); ok {
 				failure.Also = append(failure.Also, RPCErrorKind{Sentinel: other.name, Details: details})
@@ -966,9 +966,9 @@ func newRPCError(err error) *RPCError {
 	}
 	var rpcVersionMismatch rpcVersionMismatchError
 	if errors.Is(err, errRPCInvalidInput) || errors.As(err, &rpcVersionMismatch) {
-		return &RPCError{Code: "invalid_argument", Message: err.Error()}
+		return &wireError{Code: "invalid_argument", Message: err.Error()}
 	}
-	return &RPCError{Code: "internal", Message: err.Error()}
+	return &wireError{Code: "internal", Message: err.Error()}
 }
 
 func decodeRPC[T any](raw cbor.RawMessage) (T, error) {
