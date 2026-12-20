@@ -157,6 +157,68 @@ func init() {
 			recorded.Decode("claimedByHookId", &claimed.HookID)
 			*e = claimed
 		})
+	sdkerror.Register("RateLimitMaxWaitError",
+		func(e *RateLimitMaxWaitError) []sdkerror.Field {
+			fields := []sdkerror.Field{sdkerror.NewField("key", e.Key)}
+			if e.WouldAcquireAt != nil {
+				fields = append(fields, sdkerror.NewField("wouldAcquireAt", e.WouldAcquireAt))
+			}
+			return fields
+		},
+		func(e **RateLimitMaxWaitError, recorded *sdkerror.Error) {
+			failed := &RateLimitMaxWaitError{}
+			recorded.Decode("key", &failed.Key)
+			var at time.Time
+			if recorded.Decode("wouldAcquireAt", &at) {
+				failed.WouldAcquireAt = &at
+			}
+			*e = failed
+		})
+	sdkerror.Register("LockWaitlistFullError",
+		func(e *LockWaitlistFullError) []sdkerror.Field {
+			return []sdkerror.Field{sdkerror.NewField("key", e.Key)}
+		},
+		func(e **LockWaitlistFullError, recorded *sdkerror.Error) {
+			failed := &LockWaitlistFullError{}
+			recorded.Decode("key", &failed.Key)
+			*e = failed
+		})
+	sdkerror.Register("LockConcurrencyTooHighError",
+		func(e *LockConcurrencyTooHighError) []sdkerror.Field {
+			fields := []sdkerror.Field{sdkerror.NewField("key", e.Key), sdkerror.NewField("concurrency", e.Concurrency)}
+			if e.MaxConcurrency > 0 {
+				fields = append(fields, sdkerror.NewField("maxConcurrency", e.MaxConcurrency))
+			}
+			return fields
+		},
+		func(e **LockConcurrencyTooHighError, recorded *sdkerror.Error) {
+			failed := &LockConcurrencyTooHighError{}
+			recorded.Decode("key", &failed.Key)
+			recorded.Decode("concurrency", &failed.Concurrency)
+			recorded.Decode("maxConcurrency", &failed.MaxConcurrency)
+			*e = failed
+		})
+	sdkerror.Register("LockFailedError",
+		func(e *LockFailedError) []sdkerror.Field {
+			return []sdkerror.Field{sdkerror.NewField("key", e.Key), sdkerror.NewField("reason", e.Reason)}
+		},
+		func(e **LockFailedError, recorded *sdkerror.Error) {
+			failed := &LockFailedError{}
+			recorded.Decode("key", &failed.Key)
+			recorded.Decode("reason", &failed.Reason)
+			*e = failed
+		})
+	sdkerror.Register("LockLostError",
+		func(e *LockLostError) []sdkerror.Field {
+			return []sdkerror.Field{sdkerror.NewField("key", e.Key), sdkerror.NewField("fencingToken", e.FencingToken), sdkerror.NewField("leaseExpiresAt", e.LeaseExpiresAt)}
+		},
+		func(e **LockLostError, recorded *sdkerror.Error) {
+			lost := &LockLostError{}
+			recorded.Decode("key", &lost.Key)
+			recorded.Decode("fencingToken", &lost.FencingToken)
+			recorded.Decode("leaseExpiresAt", &lost.LeaseExpiresAt)
+			*e = lost
+		})
 	sdkerror.RegisterNamed("WorkflowStartError",
 		func(e *StartError) []sdkerror.Field {
 			return []sdkerror.Field{sdkerror.NewField("runId", e.RunID), sdkerror.NewField("stage", e.Stage)}
@@ -492,7 +554,7 @@ type StreamExpiredError struct {
 func (e *StreamExpiredError) Error() string { return "workflow: stream expired" }
 
 // RunNotSupportedError reports an event on a run created under a spec
-// version newer than SpecVersion.
+// version newer than SpecVersionLocks.
 type RunNotSupportedError struct {
 	RunSpecVersion   int
 	WorldSpecVersion int
@@ -519,15 +581,105 @@ func (e *ThrottleError) Error() string {
 
 func (e *ThrottleError) Unwrap() error { return e.Cause }
 
-// TooEarlyError reports a step_started refused before the step's retry is
-// due.
+// TooEarlyError reports a write refused before it is due: a step_started
+// before the step's retry is due, or a lock claim before the call's slot
+// is.
 type TooEarlyError struct {
-	// RetryAfter is how long until the retry is due.
+	// RetryAfter is how long until the write is due.
 	RetryAfter time.Duration
+	// RetryAt is when a refused lock claim asks again.
+	RetryAt *time.Time
+	// LockTick is the tick that wakes a refused lock claim.
+	LockTick *LockTickRef
+	// LockHandoffs are the slots the refused lock claim handed to waiting
+	// calls all the same.
+	LockHandoffs []LockHandoff
 }
 
 func (e *TooEarlyError) Error() string {
+	if e.RetryAt != nil || e.LockTick != nil {
+		return "workflow: lock slot is not free yet"
+	}
 	return fmt.Sprintf("workflow: step retry is not due yet: due in %s", e.RetryAfter.Round(time.Millisecond))
+}
+
+// RateLimitMaxWaitError is returned by a rate limit call whose slot would
+// come after its MaxWait. The call used up none of the key's capacity. It
+// is recorded as RateLimitMaxWaitError.
+type RateLimitMaxWaitError struct {
+	// Key is the rate limit's key.
+	Key string
+	// WouldAcquireAt is the slot the call would have had, when the World
+	// said.
+	WouldAcquireAt *time.Time
+}
+
+func (e *RateLimitMaxWaitError) Error() string {
+	if e.WouldAcquireAt != nil {
+		return fmt.Sprintf("workflow: rate limit %q has no slot within the call's max wait, next slot at %s", e.Key, e.WouldAcquireAt.Format(time.RFC3339Nano))
+	}
+	return fmt.Sprintf("workflow: rate limit %q has no slot within the call's max wait", e.Key)
+}
+
+// LockWaitlistFullError is returned by a lock call on a key that has too
+// many calls waiting already. It is recorded as LockWaitlistFullError.
+type LockWaitlistFullError struct {
+	// Key is the lock's key.
+	Key string
+}
+
+func (e *LockWaitlistFullError) Error() string {
+	return fmt.Sprintf("workflow: lock %q has too many calls waiting for it already", e.Key)
+}
+
+// LockConcurrencyTooHighError is returned by a lock call that asks for more
+// concurrency than the World accepts. It is recorded as
+// LockConcurrencyTooHighError.
+type LockConcurrencyTooHighError struct {
+	// Key is the lock's key.
+	Key string
+	// Concurrency is the concurrency the call asked for.
+	Concurrency int
+	// MaxConcurrency is the most the World accepts, or zero when it did
+	// not say.
+	MaxConcurrency int
+}
+
+func (e *LockConcurrencyTooHighError) Error() string {
+	if e.MaxConcurrency > 0 {
+		return fmt.Sprintf("workflow: lock %q asked for concurrency %d, but the World accepts at most %d", e.Key, e.Concurrency, e.MaxConcurrency)
+	}
+	return fmt.Sprintf("workflow: lock %q asked for concurrency %d, which is more than the World accepts", e.Key, e.Concurrency)
+}
+
+// LockFailedError is returned by a lock call that ended before it held a
+// slot for another reason. It is recorded as LockFailedError.
+type LockFailedError struct {
+	// Key is the lock's key.
+	Key string
+	// Reason is why, as the World recorded it.
+	Reason string
+}
+
+func (e *LockFailedError) Error() string {
+	return fmt.Sprintf("workflow: lock %q failed before it was held: %s", e.Key, e.Reason)
+}
+
+// LockLostError is returned by a step, sleep, hook, lock or rate limit call
+// made while the run holds a lock slot whose lease has run out. A step
+// already running may finish, but nothing more can run under the slot. It
+// is recorded as LockLostError.
+type LockLostError struct {
+	// Key is the lock's key.
+	Key string
+	// FencingToken is the lost slot's fencing token.
+	FencingToken uint64
+	// LeaseExpiresAt is when the slot's lease ran out.
+	LeaseExpiresAt time.Time
+}
+
+func (e *LockLostError) Error() string {
+	return fmt.Sprintf("workflow: lock %q lease expired at %s while held, so nothing more can run under it", e.Key, e.LeaseExpiresAt.Format(time.RFC3339Nano))
 }
 
 // DeliveryRetryDelay returns how long a World waits before retrying a

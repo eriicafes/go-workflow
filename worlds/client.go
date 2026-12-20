@@ -581,6 +581,12 @@ func (c *HTTPClient) HooksList(ctx context.Context, input HooksListInput) (Page[
 	return page, err
 }
 
+func (c *HTTPClient) LocksTick(ctx context.Context, input LocksTickInput) (LocksTickResult, error) {
+	var result LocksTickResult
+	err := c.call(ctx, "locks.tick", input, &result)
+	return result, err
+}
+
 func (c *HTTPClient) Queue(ctx context.Context, input QueueInput) (QueueResult, error) {
 	var result QueueResult
 	err := c.call(ctx, "queue.queue", input, &result)

@@ -38,7 +38,7 @@ func TestHookCreatedRefusesANewerRun(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		run.SpecVersion = worlds.SpecVersion + 1
+		run.SpecVersion = worlds.SpecVersionLocks + 1
 		return s.putRun(run)
 	}); err != nil {
 		t.Fatal(err)
