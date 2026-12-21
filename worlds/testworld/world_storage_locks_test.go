@@ -50,8 +50,8 @@ func write(w *World, runID worlds.RunID, event worlds.EventsCreateRequest) (worl
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	count := page.Snapshot.InBandCount
-	return w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event, InBandCount: &count})
+	count := page.Snapshot.SeqInBand
+	return w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event, InBand: true, ExpectedSeqInBand: count})
 }
 
 // commit writes event in band and fails the test unless it commits.

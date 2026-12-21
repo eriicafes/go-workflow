@@ -222,7 +222,7 @@ func conformSDKLazySteps(t *testing.T, world worlds.World) {
 	t.Run("created on the fly", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		result, err := lazy(runID, "lazy_step_1", []byte(`[7,8,9]`))
-		if err != nil || result.AllocatedEventCount != 1 {
+		if err != nil || result.Allocated != 1 {
 			t.Fatalf("lazy step_started = %+v err = %v", result, err)
 		}
 		if step := get(t, runID, "lazy_step_1"); step.StepName != "lazy-step" || step.Status != worlds.StatusRunning || step.Attempt != 1 || string(step.Input) != `[7,8,9]` {
@@ -259,7 +259,7 @@ func conformSDKLazySteps(t *testing.T, world worlds.World) {
 	})
 	t.Run("second lazy step_started", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
-		if first, err := lazy(runID, "lazy_step_3", []byte(`[1]`)); err != nil || first.AllocatedEventCount != 1 {
+		if first, err := lazy(runID, "lazy_step_3", []byte(`[1]`)); err != nil || first.Allocated != 1 {
 			t.Fatalf("first lazy step_started = %+v err = %v", first, err)
 		}
 		if step := get(t, runID, "lazy_step_3"); step.Attempt != 1 {
@@ -455,16 +455,12 @@ func conformSDKRaces(t *testing.T, world worlds.World) {
 		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_race_1", worlds.DataWaitCreated{ResumeAt: time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)})
 		// Only the run's orchestrator completes a wait, so the race is
 		// between two of its in-band writes: one is fenced out.
-		run, err := world.RunsGet(context.Background(), worlds.RunsGetParams{RunID: runID})
-		if err != nil {
-			t.Fatal(err)
-		}
+		count := conformSnapshot(t, world, runID).SeqInBand
 		complete := func() error {
-			count := run.InBandCount
-			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_race_1"}, InBandCount: &count})
+			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_race_1"}, InBand: true, ExpectedSeqInBand: count})
 			return err
 		}
-		err = loser(t, race(complete, complete))
+		err := loser(t, race(complete, complete))
 		if !errors.Is(err, worlds.ErrEntityConflict) && !is[*worlds.InBandSupersededError](err) {
 			t.Fatalf("the losing wait_completed = %v, want a conflict or InBandSupersededError", err)
 		}

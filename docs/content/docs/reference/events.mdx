@@ -161,8 +161,8 @@ flow writes is **in-band**: `run_started` on the run's first delivery,
 `run_completed`, `run_failed`, `step_created`, every event of a step it runs
 inline, `wait_created`, `wait_completed`, `hook_created`, `hook_disposed`,
 `attr_set` from workflow code, and its rate limit and lock calls. Each in-band write is fenced by the run's
-in-band count, which a flow reads from the snapshot of its log listing and
-which counts `run_created` too: the World refuses it with
+in-band position, `SeqInBand`, which a flow reads from the snapshot of its log
+listing and which counts `run_created` too: the World refuses it with
 `*InBandSupersededError` when another flow has written in-band since. Everything
 else is **out-of-band** and never refused by the fence: the events a step
 delivery writes, `hook_received` from `ResumeHook` and webhooks, cancellation,

@@ -22,6 +22,7 @@ import (
 type runView struct {
 	worlds.Run
 	eventCount       int
+	seqInBand        int
 	startedEventID   worlds.EventID
 	cancelledEventID worlds.EventID
 	resultEventID    worlds.EventID
@@ -154,7 +155,7 @@ func runItem(view runView) map[string]ddb.AttributeValue {
 		"createdAt":     avs(stamp(run.CreatedAt)),
 		"updatedAt":     avs(stamp(run.UpdatedAt)),
 		"eventCount":    avn(int64(view.eventCount)),
-		"inBandCount":   avn(int64(run.InBandCount)),
+		"inBandCount":   avn(int64(view.seqInBand)),
 		"specVersion":   avn(int64(run.SpecVersion)),
 		"list_pk":       avs("RUNS"),
 		"list_sk":       avs(indexSortKey(run.CreatedAt, string(run.RunID))),
@@ -208,7 +209,6 @@ func runFromItem(item map[string]ddb.AttributeValue) runView {
 			DeploymentID:        read(item, "deploymentId"),
 			EncryptionPublicKey: read(item, "encryptionPublicKey"),
 			ErrorCode:           read(item, "errorCode"),
-			InBandCount:         int(readInt(item, "inBandCount")),
 			SpecVersion:         int(readInt(item, "specVersion")),
 			CreatedAt:           readTime(item, "createdAt"),
 			UpdatedAt:           readTime(item, "updatedAt"),
@@ -217,6 +217,7 @@ func runFromItem(item map[string]ddb.AttributeValue) runView {
 			ExpiredAt:           readTimePtr(item, "expiredAt"),
 		},
 		eventCount:       int(readInt(item, "eventCount")),
+		seqInBand:        int(readInt(item, "inBandCount")),
 		startedEventID:   worlds.EventID(read(item, "startedEventId")),
 		cancelledEventID: worlds.EventID(read(item, "cancelledEventId")),
 		resultEventID:    worlds.EventID(read(item, "resultEventId")),

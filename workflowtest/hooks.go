@@ -35,7 +35,7 @@ func conformHookTokens(t *testing.T, world worlds.World) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claimed.EventID != worlds.EventIDForSlot(2) || claimed.EventType != worlds.EventTypeHookCreated || claimed.AllocatedEventCount != 1 || claimed.Hook == nil || claimed.Hook.ResumeContext.WorkflowName != "conformance" || claimed.Hook.ClaimedFrom != nil || len(claimed.Events) != 1 {
+	if claimed.EventID != worlds.EventIDForSlot(2) || claimed.EventType != worlds.EventTypeHookCreated || claimed.Allocated != 1 || claimed.Hook == nil || claimed.Hook.ResumeContext.WorkflowName != "conformance" || claimed.Hook.ClaimedFrom != nil || len(claimed.Events) != 1 {
 		t.Fatalf("claim = %#v", claimed)
 	}
 	hook, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_a"})
@@ -142,7 +142,7 @@ func conformHooksForce(t *testing.T, world worlds.World) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forced.Hook == nil || forced.Hook.ClaimedFrom == nil || forced.Hook.ClaimedFrom.RunID != owner || forced.EventType != worlds.EventTypeHookCreated || forced.AllocatedEventCount != 1 {
+	if forced.Hook == nil || forced.Hook.ClaimedFrom == nil || forced.Hook.ClaimedFrom.RunID != owner || forced.EventType != worlds.EventTypeHookCreated || forced.Allocated != 1 {
 		t.Fatalf("forced claim = %#v", forced)
 	}
 	// The claim names the run it took the token from by what wakes it.
@@ -163,8 +163,8 @@ func conformHooksForce(t *testing.T, world worlds.World) {
 	// A takeover within one run returns the induced disposal in the delta and
 	// counts both writes, so replay cannot omit a slot or reuse a stale fence.
 	seen, fence := 2, 1
-	self, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: claimant, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_self", worlds.DataHookCreated{Token: token, Force: true}), EventCount: &seen, InBandCount: &fence})
-	if err != nil || self.AllocatedEventCount != 2 || self.InBandCount != 3 || len(self.Events) != 1 || self.Events[0].EventType != worlds.EventTypeHookDisposed || self.Events[0].CorrelationID != "hook_claimant" {
+	self, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: claimant, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_self", worlds.DataHookCreated{Token: token, Force: true}), EventCount: &seen, InBand: true, ExpectedSeqInBand: fence})
+	if err != nil || self.Allocated != 2 || conformSnapshot(t, world, claimant).SeqInBand != 3 || len(self.Events) != 1 || self.Events[0].EventType != worlds.EventTypeHookDisposed || self.Events[0].CorrelationID != "hook_claimant" {
 		t.Fatalf("same-run takeover = %#v err=%v", self, err)
 	}
 
@@ -388,7 +388,7 @@ func conformResumeDedup(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_resume", conformHookData("resume:"+string(runID), false, 0))
 	if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "resume:" + string(runID)}); err != nil {
 		t.Fatal(err)
-	} else if !world.Capabilities().HookResumeDedup && !hook.ResumeDedup {
+	} else if !world.Capabilities().HookResumeDedup && (hook.ResumeCapabilities == nil || hook.ResumeCapabilities.HookResumeDedupVersion < worlds.HookResumeDedupVersion) {
 		t.Skip("the World does not deduplicate resumes")
 	}
 	resume := func(resumeID, payload string) (worlds.EventResult, error) {
@@ -396,11 +396,11 @@ func conformResumeDedup(t *testing.T, world worlds.World) {
 		return world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_resume", Data: data}, ResumeID: resumeID, ResumePayloadDigest: worlds.ResumeDigest([]byte(payload))})
 	}
 	first, err := resume("resume_a", `"one"`)
-	if err != nil || first.AllocatedEventCount != 1 {
+	if err != nil || first.Allocated != 1 {
 		t.Fatalf("resume = %+v err = %v", first, err)
 	}
 	repeat, err := resume("resume_a", `"one"`)
-	if err != nil || repeat.AllocatedEventCount != 0 || repeat.EventID != first.EventID {
+	if err != nil || repeat.Allocated != 0 || repeat.EventID != first.EventID {
 		t.Fatalf("repeated resume = %+v err = %v, want the first resume's event", repeat, err)
 	}
 	// A resume ID names one resume of one hook: the local World refuses

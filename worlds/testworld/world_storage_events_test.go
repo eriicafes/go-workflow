@@ -84,15 +84,15 @@ func TestInBandWritesKeepConsumedThrough(t *testing.T) {
 	}
 	through := func(slot uint64) *uint64 { return &slot }
 	count := 1
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, ConsumedThrough: through(1)}, InBandCount: &count}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, ConsumedThrough: through(1)}, InBand: true, ExpectedSeqInBand: count}); err != nil {
 		t.Fatal(err)
 	}
 	count = 2
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: []worlds.EventsCreateRequest{
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(2)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	}})
-	if err != nil || batch.AllocatedEventCount != 2 {
+	if err != nil || batch.Allocated != 2 {
 		t.Fatalf("batch = %+v, %v", batch, err)
 	}
 	// An out-of-band write keeps none.
@@ -120,7 +120,7 @@ func TestInBandBatchRefusesEverythingBehindARefusedOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := 1
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, InBandCount: &count}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, InBand: true, ExpectedSeqInBand: count}); err != nil {
 		t.Fatal(err)
 	}
 	events := []worlds.EventsCreateRequest{
@@ -132,11 +132,11 @@ func TestInBandBatchRefusesEverythingBehindARefusedOutcome(t *testing.T) {
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	}
 	count = 2
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: events})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: events})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if batch.Results[0].Err != nil || batch.Results[1].Err == nil || batch.AllocatedEventCount != 1 {
+	if batch.Results[0].Err != nil || batch.Results[1].Err == nil || batch.Allocated != 1 {
 		t.Fatalf("batch = %+v", batch)
 	}
 	for _, item := range batch.Results[2:] {

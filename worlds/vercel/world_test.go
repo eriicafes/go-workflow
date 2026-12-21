@@ -550,20 +550,8 @@ func TestCapabilitiesMintTheSpecVersionSent(t *testing.T) {
 	}
 }
 
-// outOfBandCount is why the World answers an out-of-band write otherwise
-// than the World vectors.
-const outOfBandCount = "the answer to an out-of-band write holds no inBandCount, which the backend does not report"
-
 // vectorDivergences lists the World vectors' calls the World answers
 // otherwise, as the backend does.
 var vectorDivergences = workflowtest.Divergences{
-	"in-band writes are fenced by the run's in-band count":                    {3: outOfBandCount},
-	"a hook is created, receives and is disposed":                             {4: outOfBandCount},
-	"a cancelled run accepts cancellation again and nothing else":             {2: outOfBandCount},
-	"a step running when its run ended may still finish":                      {4: outOfBandCount},
-	"a step is created, retried and completed":                                {4: outOfBandCount},
-	"before single orchestrators, any writer completes a wait":                {1: outOfBandCount},
-	"a run cancelled out of band gives back its calls":                        {6: outOfBandCount},
-	"a late rate_acquired on a cancelled run is refused and reserves nothing": {4: outOfBandCount},
-	"a lock_acquired that names no lock_created of its call is refused":       {9: "a lock_acquired names its lock_created to the backend by slot alone, so a key other than its call's is not sent and not refused"},
+	"a lock_acquired that names no lock_created of its call is refused": {9: "a lock_acquired names its lock_created to the backend by slot alone, so a key other than its call's is not sent and not refused"},
 }

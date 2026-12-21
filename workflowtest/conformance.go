@@ -233,15 +233,11 @@ func conformCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, c
 }
 
 // conformTryCompleteWait writes the wait_completed of the run's wait
-// correlationID in band, fenced at the run's current InBandCount.
+// correlationID in band, fenced at the run's current in-band position.
 func conformTryCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, correlationID string, data any) (worlds.EventResult, error) {
 	t.Helper()
-	ctx := context.Background()
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
-	if err != nil {
-		t.Fatalf("RunsGet: %v", err)
-	}
-	return world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCompleted, correlationID, data), InBandCount: &run.InBandCount})
+	seqInBand := conformSnapshot(t, world, runID).SeqInBand
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCompleted, correlationID, data), InBand: true, ExpectedSeqInBand: seqInBand})
 }
 
 // conformReceived returns hook_received Data carrying value as its payload.

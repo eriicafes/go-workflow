@@ -164,7 +164,7 @@ func claimHook(s *store, input worlds.EventsCreateParams, created worlds.DataHoo
 		return worlds.EventResult{}, err
 	}
 	// A superseded writer is refused before anything else is checked.
-	if err := claimant.fence(input.InBandCount); err != nil {
+	if err := claimant.fence(input.InBand, input.ExpectedSeqInBand); err != nil {
 		return worlds.EventResult{}, err
 	}
 	if err := worlds.CheckRunSpecVersion(claimant.run.RunID, claimant.run.SpecVersion); err != nil {
@@ -215,17 +215,17 @@ func claimHook(s *store, input worlds.EventsCreateParams, created worlds.DataHoo
 	if input.Event.Data, err = json.Marshal(created); err != nil {
 		return worlds.EventResult{}, err
 	}
-	event, err := claimant.append(input.Event, input.InBandCount, eventTime(input.Event, input.InBandCount, now))
+	event, err := claimant.append(input.Event, input.InBand, eventTime(input.Event, input.InBand, now))
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
 	delta = append(delta, claimant.appended[:len(claimant.appended)-1]...)
-	claimant.advance(input.InBandCount, len(claimant.appended))
+	claimant.advance(input.InBand, len(claimant.appended))
 	if err := claimant.commit(); err != nil {
 		return worlds.EventResult{}, err
 	}
 	result, err := claimant.result(event, delta)
-	result.AllocatedEventCount = len(claimant.appended)
+	result.Allocated = len(claimant.appended)
 	return result, err
 }
 
@@ -246,7 +246,7 @@ func forceRelease(claimant *txn, hook *hookRecord, token string, claimantHook wo
 	event := worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(hook.HookID), Data: data}
 	if hook.RunID == claimant.run.RunID {
 		from.WorkflowName, from.DeploymentID, from.RunSpecVersion = claimant.run.WorkflowName, claimant.run.DeploymentID, claimant.run.SpecVersion
-		_, err := claimant.append(event, nil, now)
+		_, err := claimant.append(event, false, now)
 		return from, err
 	}
 	run, err := claimant.s.getRunAnyTag(hook.RunID)
@@ -261,7 +261,7 @@ func forceRelease(claimant *txn, hook *hookRecord, token string, claimantHook wo
 	}
 	from.WorkflowName, from.DeploymentID, from.RunSpecVersion = run.WorkflowName, run.DeploymentID, run.SpecVersion
 	owner := newTxn(claimant.s, run)
-	if _, err := owner.append(event, nil, now); err != nil {
+	if _, err := owner.append(event, false, now); err != nil {
 		return nil, err
 	}
 	if err := owner.commit(); err != nil {

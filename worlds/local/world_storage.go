@@ -19,11 +19,12 @@ import (
 // with worlds.EventPayload. A slot of 0 means no such event.
 
 // runRecord is the materialized run, stored as its row's doc. EventCount and
-// InBandCount are the row's seq and seq_in_band columns. The run's input is
+// SeqInBand are the row's seq and seq_in_band columns. The run's input is
 // always in slot 1, its run_created event.
 type runRecord struct {
 	worlds.Run
 	EventCount       int            `json:"-"`
+	SeqInBand        int            `json:"-"`
 	StartedEventID   worlds.EventID `json:"startedEventId,omitempty"`
 	CancelledEventID worlds.EventID `json:"cancelledEventId,omitempty"`
 	// OutputSlot is the run_completed event and ErrorSlot the run_failed event.

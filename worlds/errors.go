@@ -728,18 +728,18 @@ func DeliveryRetryDelay(err error, backoff time.Duration) time.Duration {
 	return backoff
 }
 
-// InBandSupersededError is returned by an in-band write whose InBandCount no
-// longer matches the run's, because another orchestrator replaying the run
+// InBandSupersededError is returned by an in-band write whose
+// ExpectedSeqInBand no longer matches the run's in-band position, because another orchestrator replaying the run
 // has written since. It holds the run's counters as the World read them when
 // it refused the write.
 type InBandSupersededError struct {
-	EventCount  int
-	InBandCount int
-	Cause       error `cbor:"-"`
+	Seq       int
+	SeqInBand int
+	Cause     error `cbor:"-"`
 }
 
 func (e *InBandSupersededError) Error() string {
-	message := fmt.Sprintf("workflow: in-band write superseded: the run is at %d positions, %d in-band", e.EventCount, e.InBandCount)
+	message := fmt.Sprintf("workflow: in-band write superseded: the run is at %d positions, %d in-band", e.Seq, e.SeqInBand)
 	if e.Cause != nil {
 		message += ": " + e.Cause.Error()
 	}

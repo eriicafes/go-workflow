@@ -136,7 +136,7 @@ func TestTimesAreMilliseconds(t *testing.T) {
 	whole("run StartedAt", *run.StartedAt)
 	occurred := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
 	one := 1
-	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a"}`), OccurredAt: occurred.Add(400 * time.Microsecond)}, InBandCount: &one})
+	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a"}`), OccurredAt: occurred.Add(400 * time.Microsecond)}, InBand: true, ExpectedSeqInBand: one})
 	if err != nil || !written.CreatedAt.Equal(occurred) {
 		t.Fatalf("in-band CreatedAt = %v err=%v, want %v", written.CreatedAt, err, occurred)
 	}
@@ -285,7 +285,7 @@ func TestConsumedThroughIsKeptInBand(t *testing.T) {
 	outOfBand := single
 	outOfBand.CorrelationID = "wait_b"
 	unfenced := appendWith(t, world, runID, outOfBand)
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{}`), ConsumedThrough: &through}}})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{}`), ConsumedThrough: &through}}})
 	if err != nil || batch.Results[0].Err != nil {
 		t.Fatalf("batch = %+v err=%v", batch, err)
 	}
@@ -314,24 +314,24 @@ func TestInBandBatchStopsAtARefusedOutcome(t *testing.T) {
 		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: []byte(`{}`)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_after", Data: []byte(`{}`)},
 	}
-	fenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: events})
-	if err != nil || fenced.Results[0].Err != nil || fenced.Results[1].Err == nil || !errors.Is(fenced.Results[2].Err, worlds.ErrStepNotStartable) || fenced.AllocatedEventCount != 1 {
+	fenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: events})
+	if err != nil || fenced.Results[0].Err != nil || fenced.Results[1].Err == nil || !errors.Is(fenced.Results[2].Err, worlds.ErrStepNotStartable) || fenced.Allocated != 1 {
 		t.Fatalf("in-band batch = %+v err=%v", fenced, err)
 	}
 	for index := range events {
 		events[index].CorrelationID += "_unfenced"
 	}
 	unfenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: events})
-	if err != nil || unfenced.Results[1].Err == nil || unfenced.Results[2].Err != nil || unfenced.AllocatedEventCount != 2 {
+	if err != nil || unfenced.Results[1].Err == nil || unfenced.Results[2].Err != nil || unfenced.Allocated != 2 {
 		t.Fatalf("out-of-band batch = %+v err=%v", unfenced, err)
 	}
 }
 
 // writeInBand writes event to the run in band, fenced at the run's current
-// InBandCount.
+// in-band position.
 func writeInBand(t *testing.T, world *World, runID worlds.RunID, event worlds.EventsCreateRequest) (worlds.EventResult, error) {
 	t.Helper()
-	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event, InBandCount: inBandCount(t, world, runID)})
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)})
 }
 
 // appendWith writes event to the run out of band.
@@ -344,15 +344,14 @@ func appendWith(t *testing.T, world *World, runID worlds.RunID, event worlds.Eve
 	return result
 }
 
-// inBandCount returns the run's current InBandCount.
-func inBandCount(t *testing.T, world *World, runID worlds.RunID) *int {
+// seqInBand returns the run's current in-band position.
+func seqInBand(t *testing.T, world *World, runID worlds.RunID) int {
 	t.Helper()
 	page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := page.Snapshot.InBandCount
-	return &count
+	return page.Snapshot.SeqInBand
 }
 
 // callEvent returns an event of eventType whose Data is value in JSON.

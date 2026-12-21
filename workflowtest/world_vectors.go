@@ -99,9 +99,6 @@ var goWorldDivergences = Divergences{
 	"an in-band write is stamped with its occurredAt": {
 		1: "a run_started written in band with an occurredAt stamps its event with it, but the run's startedAt and updatedAt with the time the World wrote it",
 	},
-	"a log is read a page at a time": {
-		9: "events.get answers with the event alone, without its run's inBandCount, which would cost every read a second one",
-	},
 	"calls on a run that does not exist": {
 		1: "a run_started carrying no creation for a run that does not exist is refused with run_not_found, where the reference World appends it to a log without a run",
 	},
@@ -247,8 +244,9 @@ func withWorldCursors(value any, cursors map[string]string) any {
 
 // normalizeVectorValue returns value without what each World writes its own
 // way: error messages, page cursors, maxEvents, which some Worlds report on
-// more answers, a hook_received's resumeId, and the lockTick a World that
-// runs lock ticks names. Wait IDs are written as the
+// more answers, allocated, which the reference World leaves its callers to
+// infer, a hook_received's resumeId, and the lockTick a World that runs
+// lock ticks names. Wait IDs are written as the
 // reference World writes them, {runId}:{correlationId}, rather than
 // {runId}-{correlationId}.
 func normalizeVectorValue(value any) any {
@@ -257,7 +255,7 @@ func normalizeVectorValue(value any) any {
 		normalized := make(map[string]any, len(value))
 		for name, element := range value {
 			switch name {
-			case "message", "cursor", "maxEvents", "resumeId", "lockTick":
+			case "message", "cursor", "maxEvents", "allocated", "resumeId", "lockTick":
 				continue
 			}
 			normalized[name] = normalizeVectorValue(element)

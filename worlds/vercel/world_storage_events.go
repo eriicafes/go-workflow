@@ -109,12 +109,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	// run_created takes the first position, which counts as in-band. The
-	// backend's run view has no in-band count.
-	if run != nil {
-		run.InBandCount = 1
-	}
-	return worlds.EventResult{EventID: event.EventID, EventType: worlds.EventTypeRunCreated, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Run: run, AllocatedEventCount: 1, InBandCount: 1, MaxEvents: response.MaxEvents}, nil
+	return worlds.EventResult{EventID: event.EventID, EventType: worlds.EventTypeRunCreated, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Run: run, Allocated: 1, MaxEvents: response.MaxEvents}, nil
 }
 
 func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
@@ -157,15 +152,15 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		meta["maxSlot"] = held
 	}
 	// inBand is required on every write, false included.
-	meta["inBand"] = input.InBandCount != nil
-	if input.InBandCount != nil {
-		meta["expectedSeqInBand"] = *input.InBandCount
+	meta["inBand"] = input.InBand
+	if input.InBand {
+		meta["expectedSeqInBand"] = input.ExpectedSeqInBand
 		if !hasHeld {
 			// The backend refuses an in-band write without maxSlot. A writer
-			// that holds no count of the log is given its in-band count,
+			// that holds no count of the log is given its in-band position,
 			// which no current log is shorter than, and is not told what
 			// the backend reports.
-			meta["maxSlot"] = *input.InBandCount
+			meta["maxSlot"] = input.ExpectedSeqInBand
 		}
 	}
 	if created := input.StepCreatedAt; !created.IsZero() && input.Event.EventType == worlds.EventTypeStepStarted && meta["attempt"] == 1 && payload == nil {
@@ -173,7 +168,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		// on the first attempt's start of a step created before it.
 		meta["stepCreatedAt"] = created.UnixMilli()
 	}
-	eligible := retriesTransient(input.Event.EventType, input.InBandCount != nil, input.ResumeID != "")
+	eligible := retriesTransient(input.Event.EventType, input.InBand, input.ResumeID != "")
 	response, err := retryEventWrite(ctx, eligible, recordsStepOutcome(input.Event.EventType, input), func() (createResponse, error) {
 		return w.postEvent(ctx, input.RunID, input.Event.EventType, meta, payload)
 	})
@@ -199,14 +194,11 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	if response.Allocated != nil {
 		allocated = *response.Allocated
 	}
-	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, AllocatedEventCount: allocated}
+	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Allocated: allocated}
 	result.LockHandoffs, result.LockTick = decodeLockHandoffs(response.LockHandoffs), decodeLockTick(response.LockTick)
 	result.MaxEvents = response.MaxEvents
 	if result.Run, err = responseRun(response); err != nil {
 		return worlds.EventResult{}, err
-	}
-	if input.InBandCount != nil {
-		result.InBandCount = *input.InBandCount + allocated
 	}
 	if response.Step != nil {
 		step, err := toStep(response.Step, worlds.ResolveDataAll)
@@ -225,10 +217,10 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 			result.Hook = &hook
 		}
 	}
-	if input.InBandCount != nil && hasHeld && (response.Events != nil || response.ReportIncomplete) {
+	if input.InBand && hasHeld && (response.Events != nil || response.ReportIncomplete) {
 		// The skipped-slot report of an in-band write, which an incomplete
 		// one leaves for the writer to read from the log.
-		result.Events, result.MoreEvents = make([]worlds.Event, 0, len(response.Events)), response.HasMore || response.ReportIncomplete
+		result.Events, result.HasMore = make([]worlds.Event, 0, len(response.Events)), response.HasMore || response.ReportIncomplete
 		for _, wire := range response.Events {
 			event, err := toEvent(input.RunID, wireEventFromMap(wire), input.ResolveData)
 			if err != nil {
@@ -268,8 +260,8 @@ func heldCount(params worlds.EventsCreateParams) (int, bool) {
 
 // catchUp sets result.Events to the events after the ones the writer holds
 // that were in the log before the appended event, which the backend reports
-// only for an in-band write. For run_started it also reads the run's in-band
-// count, which the snapshot of that listing reports.
+// only for an in-band write. For run_started it also reads the run's event
+// ceiling when the write did not name it.
 func (w *World) catchUp(ctx context.Context, input worlds.EventsCreateParams, result *worlds.EventResult, held int, hasHeld bool) error {
 	if !hasHeld && input.Event.EventType != worlds.EventTypeRunStarted {
 		return nil
@@ -278,9 +270,6 @@ func (w *World) catchUp(ctx context.Context, input worlds.EventsCreateParams, re
 	page, err := w.listEvents(ctx, input.RunID, held, 0, input.ResolveData)
 	if err != nil {
 		return err
-	}
-	if input.Event.EventType == worlds.EventTypeRunStarted && page.SeqInBand != nil {
-		result.InBandCount = *page.SeqInBand
 	}
 	if result.MaxEvents == nil {
 		// The listing names the run's event ceiling when the write did not.
@@ -293,7 +282,7 @@ func (w *World) catchUp(ctx context.Context, input worlds.EventsCreateParams, re
 		// An appended event and the ones after it were not in the log before
 		// the call. A repeat appended nothing, and the event it returns was.
 		slot, err := worlds.EventSlot(event.EventID)
-		if err != nil || (result.AllocatedEventCount > 0 && appended > 0 && slot >= appended) {
+		if err != nil || (result.Allocated > 0 && appended > 0 && slot >= appended) {
 			continue
 		}
 		result.Events = append(result.Events, event)
@@ -318,23 +307,19 @@ type batchResponse struct {
 }
 
 // EventsCreateBatch appends the events in one request, as one fenced
-// allocation when InBandCount is set. The backend reports an outcome per
+// allocation when InBand is set. The backend reports an outcome per
 // event and keeps the ones it admitted, refusing an event behind a refused
 // one of the same correlation ID.
 func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
 	if len(input.Events) == 0 {
-		result := worlds.EventBatchResult{Results: []worlds.EventBatchItemResult{}}
-		if input.InBandCount != nil {
-			result.InBandCount = *input.InBandCount
-		}
-		return result, nil
+		return worlds.EventBatchResult{Results: []worlds.EventBatchItemResult{}}, nil
 	}
 	var body []byte
 	// A batch is sent again after a transient failure only when every event
 	// in it may be.
 	eligible := true
 	for _, event := range input.Events {
-		eligible = eligible && retriesTransient(event.EventType, input.InBandCount != nil, false)
+		eligible = eligible && retriesTransient(event.EventType, input.InBand, false)
 		// A batch decides rate limit events but not lock events, which go
 		// one at a time.
 		if !event.EventType.Creatable() || event.EventType == worlds.EventTypeHookReceived || event.EventType == worlds.EventTypeHookCreated || lockEvent(event.EventType) {
@@ -347,12 +332,12 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		setRequestID(ctx, meta)
 		meta["occurredAt"] = occurredAt(event)
 		meta["remoteRefBehavior"] = "resolve"
-		meta["inBand"] = input.InBandCount != nil
-		if input.InBandCount != nil {
-			meta["expectedSeqInBand"] = *input.InBandCount
+		meta["inBand"] = input.InBand
+		if input.InBand {
+			meta["expectedSeqInBand"] = input.ExpectedSeqInBand
 			// The backend refuses an in-band write without maxSlot, which is
-			// the writer's in-band count when it holds no count of the log.
-			meta["maxSlot"] = *input.InBandCount
+			// the writer's in-band position when it holds no count of the log.
+			meta["maxSlot"] = input.ExpectedSeqInBand
 			if input.EventCount != nil {
 				meta["maxSlot"] = *input.EventCount
 			}
@@ -404,12 +389,12 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		if err != nil {
 			return worlds.EventBatchResult{}, err
 		}
-		one := worlds.EventResult{EventID: appended.EventID, EventType: appended.EventType, CreatedAt: appended.CreatedAt, Data: appended.Data, Event: &appended, AllocatedEventCount: 1}
+		one := worlds.EventResult{EventID: appended.EventID, EventType: appended.EventType, CreatedAt: appended.CreatedAt, Data: appended.Data, Event: &appended, Allocated: 1}
 		one.LockHandoffs, one.LockTick = decodeLockHandoffs(item.LockHandoffs), decodeLockTick(item.LockTick)
 		if one.Run, err = responseRun(item.createResponse); err != nil {
 			return worlds.EventBatchResult{}, err
 		}
-		result.AllocatedEventCount++
+		result.Allocated++
 		if item.Step != nil {
 			step, err := toStep(item.Step, worlds.ResolveDataAll)
 			if err != nil {
@@ -423,15 +408,11 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		result.Results[index].EventResult = one
 	}
 	if decoded.Allocated != nil {
-		result.AllocatedEventCount = *decoded.Allocated
+		result.Allocated = *decoded.Allocated
 	}
-	if input.InBandCount != nil {
-		result.InBandCount = *input.InBandCount + result.AllocatedEventCount
-		for index := range result.Results {
-			result.Results[index].InBandCount = result.InBandCount
-		}
+	if input.InBand {
 		if input.EventCount != nil && (decoded.Events != nil || decoded.ReportIncomplete) {
-			result.Events, result.MoreEvents = make([]worlds.Event, 0, len(decoded.Events)), decoded.HasMore || decoded.ReportIncomplete
+			result.Events, result.HasMore = make([]worlds.Event, 0, len(decoded.Events)), decoded.HasMore || decoded.ReportIncomplete
 			for _, wire := range decoded.Events {
 				event, err := toEvent(input.RunID, wireEventFromMap(wire), worlds.EventsResolveDataAll)
 				if err != nil {
@@ -533,7 +514,7 @@ func (w *World) eventsPage(ctx context.Context, runID worlds.RunID, path string,
 	if list != nil {
 		list.MaxEvents = page.MaxEvents
 		if page.Seq != nil && page.SeqInBand != nil {
-			list.Snapshot = worlds.EventLogSnapshot{EventCount: *page.Seq, InBandCount: *page.SeqInBand}
+			list.Snapshot = worlds.EventLogSnapshot{Seq: *page.Seq, SeqInBand: *page.SeqInBand}
 		}
 	}
 	result := worlds.PaginatedResponse[worlds.Event]{Cursor: page.Cursor, HasMore: page.HasMore}

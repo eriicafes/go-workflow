@@ -168,7 +168,7 @@ func TestInBandRefusalCarriesTheCounters(t *testing.T) {
 	api := decodeAPIError(http.StatusPreconditionFailed, "application/json", []byte(`{"error":"in-band-superseded","message":"stale","seq":9,"seqInBand":4}`))
 	err := classify(api, worlds.EventTypeStepCreated)
 	var superseded *worlds.InBandSupersededError
-	if !errors.As(err, &superseded) || superseded.EventCount != 9 || superseded.InBandCount != 4 {
+	if !errors.As(err, &superseded) || superseded.Seq != 9 || superseded.SeqInBand != 4 {
 		t.Fatalf("classified 412 = %#v", err)
 	}
 }

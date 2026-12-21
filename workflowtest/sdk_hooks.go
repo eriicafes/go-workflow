@@ -26,7 +26,7 @@ func sdkRequireResumeDedup(t *testing.T, world worlds.World, token string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hook.ResumeDedup {
+	if hook.ResumeCapabilities == nil || hook.ResumeCapabilities.HookResumeDedupVersion < worlds.HookResumeDedupVersion {
 		t.Skip("the World does not deduplicate resumes")
 	}
 }
@@ -702,7 +702,7 @@ func conformSDKStartHook(t *testing.T, world worlds.World) {
 			t.Fatal(err)
 		}
 		one := 1
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBandCount: &one}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBand: true, ExpectedSeqInBand: one}); err != nil {
 			t.Fatal(err)
 		}
 		hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})

@@ -214,8 +214,8 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 		listed := sdkListedAfter(t, world, runID, cursor)
 		want := sdkIDs(listed)
 		got := append(sdkIDs(result.Events), result.EventID)
-		if !slices.Equal(got, want) || result.MoreEvents {
-			t.Fatalf("delta %v and event %s, more %v; listed after the cursor %v", sdkIDs(result.Events), result.EventID, result.MoreEvents, want)
+		if !slices.Equal(got, want) || result.HasMore {
+			t.Fatalf("delta %v and event %s, more %v; listed after the cursor %v", sdkIDs(result.Events), result.EventID, result.HasMore, want)
 		}
 	}
 	t.Run("step_completed", func(t *testing.T) {
@@ -248,7 +248,7 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 		sdkStep(t, world, runID, "corr_seq3", "seq-step", []byte(`[]`))
 		conformAppend(t, world, runID, worlds.EventTypeStepStarted, "corr_seq3", worlds.DataStepStarted{StepName: "seq-step"})
 		result := conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "corr_seq3", worlds.DataStepResult{StepName: "seq-step", Result: []byte(`1`)})
-		if len(result.Events) != 0 || result.MoreEvents {
+		if len(result.Events) != 0 || result.HasMore {
 			t.Fatalf("delta without SinceCursor = %+v", result.Events)
 		}
 	})
@@ -267,17 +267,13 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 		past := time.Now().Add(-time.Second).UTC()
 		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "corr_wait1", worlds.DataWaitCreated{ResumeAt: past})
 		cursor := sdkLastID(t, world, runID)
-		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
-		if err != nil {
-			t.Fatal(err)
-		}
 		// Only the run's orchestrator completes a wait, in band.
 		event := conformEvent(t, worlds.EventTypeWaitCompleted, "corr_wait1", worlds.DataWaitCompleted{ResumeAt: &past})
-		result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event, SinceCursor: string(cursor), InBandCount: &run.InBandCount})
+		result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event, SinceCursor: string(cursor), InBand: true, ExpectedSeqInBand: conformSnapshot(t, world, runID).SeqInBand})
 		if err != nil {
 			t.Fatalf("wait_completed with SinceCursor: %v", err)
 		}
-		if result.EventType != worlds.EventTypeWaitCompleted || result.Wait == nil || result.Wait.Status != worlds.WaitStatusCompleted || result.MoreEvents {
+		if result.EventType != worlds.EventTypeWaitCompleted || result.Wait == nil || result.Wait.Status != worlds.WaitStatusCompleted || result.HasMore {
 			t.Fatalf("wait_completed = %+v", result)
 		}
 		matches(t, runID, cursor, result)
@@ -658,7 +654,7 @@ func conformSDKSkippedSlotReport(t *testing.T, world worlds.World) {
 		runID := sdkStartedRun(t, world)
 		filled := fill(t, runID, 3)
 		result := wait(t, runID, worlds.EventsCreateParams{EventCount: &stale})
-		if result.EventID != worlds.EventIDForSlot(uint64(stale+len(filled)+1)) || !slices.Equal(sdkIDs(result.Events), filled) || result.MoreEvents {
+		if result.EventID != worlds.EventIDForSlot(uint64(stale+len(filled)+1)) || !slices.Equal(sdkIDs(result.Events), filled) || result.HasMore {
 			t.Fatalf("report = %+v, want %v", result, filled)
 		}
 	})
@@ -683,7 +679,7 @@ func conformSDKSkippedSlotReport(t *testing.T, world worlds.World) {
 		runID := sdkStartedRun(t, world)
 		filled := fill(t, runID, 3)
 		result := wait(t, runID, worlds.EventsCreateParams{EventCount: &stale, SinceCursor: string(worlds.EventIDForSlot(uint64(stale)))})
-		if result.EventID != worlds.EventIDForSlot(uint64(stale+len(filled)+1)) || !slices.Equal(sdkIDs(result.Events), filled) || result.MoreEvents {
+		if result.EventID != worlds.EventIDForSlot(uint64(stale+len(filled)+1)) || !slices.Equal(sdkIDs(result.Events), filled) || result.HasMore {
 			t.Fatalf("report = %+v, want %v", result, filled)
 		}
 	})
@@ -709,8 +705,8 @@ func conformSDKSkippedSlotReport(t *testing.T, world worlds.World) {
 				t.Fatal(err)
 			}
 			span := int(landed) - stale - 1
-			if len(result.Events) > span || result.MoreEvents != (len(result.Events) < span) {
-				t.Fatalf("writer at %d reported %d of %d, more %v", landed, len(result.Events), span, result.MoreEvents)
+			if len(result.Events) > span || result.HasMore != (len(result.Events) < span) {
+				t.Fatalf("writer at %d reported %d of %d, more %v", landed, len(result.Events), span, result.HasMore)
 			}
 			for _, slot := range sdkSlots(t, result.Events) {
 				if slot <= uint64(stale) || slot >= landed {
@@ -732,7 +728,7 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 		return conformSnapshot(t, world, runID), sdkSlots(t, conformAllEvents(t, world, runID))
 	}
 	inBand := func(runID worlds.RunID, event worlds.EventsCreateRequest, count int, params worlds.EventsCreateParams) (worlds.EventResult, error) {
-		params.RunID, params.Event, params.InBandCount = runID, event, &count
+		params.RunID, params.Event, params.InBand, params.ExpectedSeqInBand = runID, event, true, count
 		return world.EventsCreate(ctx, params)
 	}
 	t.Run("refused write", func(t *testing.T) {
@@ -742,7 +738,7 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 			t.Fatal(err)
 		}
 		snapshot, before := slots(t, runID)
-		_, err := inBand(runID, created, snapshot.InBandCount, worlds.EventsCreateParams{})
+		_, err := inBand(runID, created, snapshot.SeqInBand, worlds.EventsCreateParams{})
 		conformExpect(t, err, worlds.ErrEntityConflict, "repeated in-band step_created")
 		if is[*worlds.InBandSupersededError](err) {
 			t.Fatalf("repeated in-band step_created = %v, want no fence refusal", err)
@@ -754,11 +750,11 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 	t.Run("failed write", func(t *testing.T) {
 		runID := sdkRun(t, world, "fenceWorkflow", []byte(`[]`))
 		snapshot, before := slots(t, runID)
-		_, err := inBand(runID, conformEvent(t, worlds.EventTypeStepStarted, "step_missing", worlds.DataStepStarted{StepName: "add", Attempt: 1}), snapshot.InBandCount, worlds.EventsCreateParams{})
+		_, err := inBand(runID, conformEvent(t, worlds.EventTypeStepStarted, "step_missing", worlds.DataStepStarted{StepName: "add", Attempt: 1}), snapshot.SeqInBand, worlds.EventsCreateParams{})
 		if err == nil {
 			t.Fatal("step_started of a missing step was accepted")
 		}
-		if after, now := slots(t, runID); after.InBandCount != snapshot.InBandCount || !slices.Equal(now, before) {
+		if after, now := slots(t, runID); after.SeqInBand != snapshot.SeqInBand || !slices.Equal(now, before) {
 			t.Fatalf("after the failure: %+v %v, want %+v %v", after, now, snapshot, before)
 		}
 	})
@@ -773,7 +769,7 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 			t.Fatal(err)
 		}
 		second, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 2, Cursor: first.Cursor}})
-		if err != nil || first.Snapshot != second.Snapshot || first.Snapshot.EventCount != 4 {
+		if err != nil || first.Snapshot != second.Snapshot || first.Snapshot.Seq != 4 {
 			t.Fatalf("snapshots %+v and %+v err = %v, want equal with 4 events", first.Snapshot, second.Snapshot, err)
 		}
 	})
@@ -792,14 +788,14 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 		resume := worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_1", Data: data}
 		dedup := worlds.EventsCreateParams{ResumeID: "resume_1", ResumePayloadDigest: worlds.ResumeDigest(payload)}
 		first, err := inBand(runID, resume, 3, dedup)
-		if err != nil || first.AllocatedEventCount != 1 {
+		if err != nil || first.Allocated != 1 {
 			t.Fatalf("resume = %+v err = %v", first, err)
 		}
 		replay, err := inBand(runID, resume, 4, dedup)
-		if err != nil || replay.EventID != first.EventID || replay.AllocatedEventCount != 0 {
+		if err != nil || replay.EventID != first.EventID || replay.Allocated != 0 {
 			t.Fatalf("replayed resume = %+v err = %v, want the first resume's event", replay, err)
 		}
-		if snapshot := conformSnapshot(t, world, runID); snapshot != (worlds.EventLogSnapshot{EventCount: 4, InBandCount: 4}) {
+		if snapshot := conformSnapshot(t, world, runID); snapshot != (worlds.EventLogSnapshot{Seq: 4, SeqInBand: 4}) {
 			t.Fatalf("snapshot = %+v, want 4 events, 4 in-band", snapshot)
 		}
 	})

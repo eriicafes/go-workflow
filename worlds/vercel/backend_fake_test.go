@@ -647,7 +647,11 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		consumed := uint64(through)
 		create.ConsumedThrough = &consumed
 	}
-	result, err := f.store.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: create, InBandCount: fence, EventCount: report, ResumeID: str(in.Meta, "resumeId"), ResumePayloadDigest: str(in.Meta, "resumePayloadDigest")})
+	params := worlds.EventsCreateParams{RunID: runID, Event: create, EventCount: report, ResumeID: str(in.Meta, "resumeId"), ResumePayloadDigest: str(in.Meta, "resumePayloadDigest")}
+	if fence != nil {
+		params.InBand, params.ExpectedSeqInBand = true, *fence
+	}
+	result, err := f.store.EventsCreate(ctx, params)
 	if err != nil {
 		if _, ok := errors.AsType[*worlds.InBandSupersededError](err); ok {
 			seq, seqInBand := f.counters(ctx, runID)
@@ -664,7 +668,7 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 	if err != nil {
 		return refuse(err)
 	}
-	answer := map[string]any{"event": f.wireEvent(event, true), "allocated": result.AllocatedEventCount}
+	answer := map[string]any{"event": f.wireEvent(event, true), "allocated": result.Allocated}
 	if len(result.LockHandoffs) > 0 {
 		answer["lockHandoffs"] = wireLockHandoffs(result.LockHandoffs)
 	}
@@ -729,12 +733,11 @@ func (f *fakeBackend) listEvents(ctx context.Context, writer http.ResponseWriter
 	f.writeEvents(writer, events, cursor, hasMore, snapshot)
 }
 
-// counters returns the run's position counter, the number of events in its
-// log, and its in-band count.
+// counters returns the run's position counters, the number of events in its
+// log and its in-band position.
 func (f *fakeBackend) counters(ctx context.Context, runID worlds.RunID) (int, int) {
-	run, _ := f.store.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	page, _ := f.store.EventsList(ctx, worlds.EventsListParams{RunID: runID, ResolveData: worlds.EventsResolveDataNone})
-	return len(page.Data), run.InBandCount
+	return page.Snapshot.Seq, page.Snapshot.SeqInBand
 }
 
 // pageEvents applies a list's order, cursor, and limit to events. Cursors
@@ -963,7 +966,7 @@ func (f *fakeBackend) writeHook(ctx context.Context, writer http.ResponseWriter,
 }
 
 func (f *fakeBackend) wireHook(ctx context.Context, hook worlds.Hook) map[string]any {
-	wire := map[string]any{"runId": string(hook.RunID), "hookId": string(hook.HookID), "token": hook.Token, "ownerId": "team", "projectId": "project", "environment": "production", "createdAt": hook.CreatedAt, "specVersion": hook.SpecVersion, "resumeCapabilities": map[string]any{"hookResumeDedupVersion": hookResumeDedupVersion}, "resumeContext": map[string]any{"deploymentId": hook.ResumeContext.DeploymentID, "workflowName": hook.ResumeContext.WorkflowName, "encryptionPublicKey": hook.ResumeContext.EncryptionPublicKey, "runSpecVersion": f.runSpec(hook.RunID, hook.ResumeContext.RunSpecVersion)}}
+	wire := map[string]any{"runId": string(hook.RunID), "hookId": string(hook.HookID), "token": hook.Token, "ownerId": "team", "projectId": "project", "environment": "production", "createdAt": hook.CreatedAt, "specVersion": hook.SpecVersion, "resumeCapabilities": map[string]any{"hookResumeDedupVersion": worlds.HookResumeDedupVersion}, "resumeContext": map[string]any{"deploymentId": hook.ResumeContext.DeploymentID, "workflowName": hook.ResumeContext.WorkflowName, "encryptionPublicKey": hook.ResumeContext.EncryptionPublicKey, "runSpecVersion": f.runSpec(hook.RunID, hook.ResumeContext.RunSpecVersion)}}
 	if hook.ResumeContext.TraceCarrier != nil {
 		wire["resumeContext"].(map[string]any)["traceCarrier"] = hook.ResumeContext.TraceCarrier
 	}

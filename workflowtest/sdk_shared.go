@@ -122,14 +122,14 @@ func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 	ctx := context.Background()
 	attrSet := func(world worlds.World, runID worlds.RunID, value string, count int) error {
 		data, _ := json.Marshal(worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "k", Value: &value}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}, InBandCount: &count})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}, InBand: true, ExpectedSeqInBand: count})
 		return err
 	}
 	superseded := func(t *testing.T, err error, count int) {
 		t.Helper()
 		refusal, ok := errors.AsType[*worlds.InBandSupersededError](err)
-		if !ok || refusal.InBandCount != count {
-			t.Fatalf("stale write = %v, want a refusal reporting InBandCount %d", err, count)
+		if !ok || refusal.SeqInBand != count {
+			t.Fatalf("stale write = %v, want a refusal reporting SeqInBand %d", err, count)
 		}
 	}
 	t.Run("another instance reads the count", func(t *testing.T) {
@@ -137,20 +137,20 @@ func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 		if err := attrSet(a, runID, "one", 1); err != nil {
 			t.Fatal(err)
 		}
-		if page, err := b.EventsList(ctx, worlds.EventsListParams{RunID: runID}); err != nil || page.Snapshot.InBandCount != 2 {
+		if page, err := b.EventsList(ctx, worlds.EventsListParams{RunID: runID}); err != nil || page.Snapshot.SeqInBand != 2 {
 			t.Fatalf("snapshot from the other instance = %+v err = %v", page.Snapshot, err)
 		}
 		superseded(t, attrSet(b, runID, "stale", 1), 2)
 	})
 	t.Run("a stale writer", func(t *testing.T) {
 		runID := sdkRun(t, a, "fenceWorkflow", []byte(`[]`))
-		loaded := conformSnapshot(t, a, runID).InBandCount
+		loaded := conformSnapshot(t, a, runID).SeqInBand
 		if err := attrSet(b, runID, "there", loaded); err != nil {
 			t.Fatal(err)
 		}
 		superseded(t, attrSet(a, runID, "stale", loaded), loaded+1)
-		if snapshot := conformSnapshot(t, a, runID); snapshot.InBandCount != loaded+1 {
-			t.Fatalf("snapshot = %+v, want InBandCount %d", snapshot, loaded+1)
+		if snapshot := conformSnapshot(t, a, runID); snapshot.SeqInBand != loaded+1 {
+			t.Fatalf("snapshot = %+v, want SeqInBand %d", snapshot, loaded+1)
 		}
 		if slots := sdkSlots(t, conformAllEvents(t, a, runID)); !slices.Equal(slots, []uint64{1, 2}) {
 			t.Fatalf("slots = %v", slots)
@@ -158,7 +158,7 @@ func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 	})
 	t.Run("writers holding the same count", func(t *testing.T) {
 		runID := sdkRun(t, a, "fenceWorkflow", []byte(`[]`))
-		loaded := conformSnapshot(t, a, runID).InBandCount
+		loaded := conformSnapshot(t, a, runID).SeqInBand
 		const writers = 4
 		errs := make([]error, writers)
 		var group sync.WaitGroup
@@ -184,8 +184,8 @@ func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 		if accepted != 1 || refused != writers-1 {
 			t.Fatalf("accepted %d, refused %d: %v", accepted, refused, errs)
 		}
-		if snapshot := conformSnapshot(t, a, runID); snapshot.InBandCount != loaded+1 {
-			t.Fatalf("snapshot = %+v, want InBandCount %d", snapshot, loaded+1)
+		if snapshot := conformSnapshot(t, a, runID); snapshot.SeqInBand != loaded+1 {
+			t.Fatalf("snapshot = %+v, want SeqInBand %d", snapshot, loaded+1)
 		}
 		if slots := sdkSlots(t, conformAllEvents(t, a, runID)); !slices.Equal(slots, []uint64{1, 2}) {
 			t.Fatalf("slots = %v", slots)

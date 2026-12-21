@@ -793,7 +793,8 @@ type wireEventsCreateOptions struct {
 	EventCount          *int
 	SinceCursor         string
 	ResolveData         EventsResolveData
-	InBandCount         *int
+	InBand              bool `cbor:",omitempty"`
+	ExpectedSeqInBand   int  `cbor:",omitempty"`
 	ResumeID            string
 	ResumePayloadDigest string
 	AfterStepBody       bool
@@ -805,7 +806,7 @@ type wireEventsCreateOptions struct {
 func newWireEventsCreate(params EventsCreateParams) wireEventsCreate {
 	return wireEventsCreate{RunID: params.RunID, Event: params.Event, Options: wireEventsCreateOptions{
 		EventCount: params.EventCount, SinceCursor: params.SinceCursor, ResolveData: params.ResolveData,
-		InBandCount: params.InBandCount, ResumeID: params.ResumeID, ResumePayloadDigest: params.ResumePayloadDigest,
+		InBand: params.InBand, ExpectedSeqInBand: params.ExpectedSeqInBand, ResumeID: params.ResumeID, ResumePayloadDigest: params.ResumePayloadDigest,
 		AfterStepBody: params.AfterStepBody, StepCreatedAt: params.StepCreatedAt,
 	}}
 }
@@ -815,7 +816,7 @@ func (w wireEventsCreate) params() EventsCreateParams {
 	return EventsCreateParams{
 		RunID: w.RunID, Event: w.Event,
 		EventCount: w.Options.EventCount, SinceCursor: w.Options.SinceCursor, ResolveData: w.Options.ResolveData,
-		InBandCount: w.Options.InBandCount, ResumeID: w.Options.ResumeID, ResumePayloadDigest: w.Options.ResumePayloadDigest,
+		InBand: w.Options.InBand, ExpectedSeqInBand: w.Options.ExpectedSeqInBand, ResumeID: w.Options.ResumeID, ResumePayloadDigest: w.Options.ResumePayloadDigest,
 		AfterStepBody: w.Options.AfterStepBody, StepCreatedAt: w.Options.StepCreatedAt,
 	}
 }
@@ -832,8 +833,8 @@ type wireEventResult struct {
 	Wait        *Wait  `cbor:",omitempty"`
 	StepCreated bool   `cbor:",omitempty"`
 	// Allocated is the number of positions the write allocated in the log.
-	Allocated   int
-	InBandCount int
+	// A server that leaves it out lets the caller infer it.
+	Allocated *int `cbor:",omitempty"`
 	// Events holds the events EventsCreateParams selected. HasMore is set
 	// with them, since they are never paged.
 	Events       []Event       `cbor:",omitempty"`
@@ -846,10 +847,10 @@ type wireEventResult struct {
 // wireEventBatchResult is the output of the events.createBatch RPC method, with
 // one outcome per event.
 type wireEventBatchResult struct {
-	Results     []wireBatchEventResult
-	InBandCount int
-	// Allocated is the number of positions the batch allocated.
-	Allocated int
+	Results []wireBatchEventResult
+	// Allocated is the number of positions the batch allocated. A server
+	// that leaves it out lets the caller infer it.
+	Allocated *int `cbor:",omitempty"`
 	// Events is the skipped-slot report of an in-band batch, and HasMore
 	// reports that it is incomplete.
 	Events  []Event `cbor:",omitempty"`
@@ -880,21 +881,26 @@ type wireQueueBatchResult struct {
 
 // EventResult returns r as a World returns it.
 func (r wireEventResult) EventResult() EventResult {
-	result := EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount, Events: r.Events, LockHandoffs: r.LockHandoffs, LockTick: r.LockTick, MaxEvents: r.MaxEvents}
+	result := EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, Events: r.Events, LockHandoffs: r.LockHandoffs, LockTick: r.LockTick, MaxEvents: r.MaxEvents}
 	if r.Event != nil {
 		result.EventID, result.EventType, result.CreatedAt, result.Data = r.Event.EventID, r.Event.EventType, r.Event.CreatedAt, r.Event.Data
+		// Without an allocation, a committed event is taken as appended.
+		result.Allocated = 1
+	}
+	if r.Allocated != nil {
+		result.Allocated = *r.Allocated
 	}
 	if r.HasMore != nil {
-		result.MoreEvents = *r.HasMore
+		result.HasMore = *r.HasMore
 	}
 	return result
 }
 
 // EventBatchResult returns r as a World returns it.
 func (r wireEventBatchResult) EventBatchResult() EventBatchResult {
-	result := EventBatchResult{Results: make([]EventBatchItemResult, len(r.Results)), Events: r.Events, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount}
+	result := EventBatchResult{Results: make([]EventBatchItemResult, len(r.Results)), Events: r.Events}
 	if r.HasMore != nil {
-		result.MoreEvents = *r.HasMore
+		result.HasMore = *r.HasMore
 	}
 	for index, item := range r.Results {
 		if item.Error != "" {
@@ -902,6 +908,10 @@ func (r wireEventBatchResult) EventBatchResult() EventBatchResult {
 			continue
 		}
 		result.Results[index].EventResult = wireEventResult{Event: item.Event, Run: item.Run, Step: item.Step, Wait: item.Wait}.EventResult()
+		result.Allocated += result.Results[index].Allocated
+	}
+	if r.Allocated != nil {
+		result.Allocated = *r.Allocated
 	}
 	return result
 }
@@ -933,19 +943,19 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 	if result.EventID == "" {
 		// An event accepted without appending, such as a run_started of a
 		// running run, is answered with the run alone.
-		value := wireEventResult{Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick, MaxEvents: result.MaxEvents}
+		value := wireEventResult{Allocated: &result.Allocated, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick, MaxEvents: result.MaxEvents}
 		run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID})
 		if err != nil {
 			return wireEventResult{}, err
 		}
 		value.Run = &run
 		if result.Events != nil {
-			hasMore := result.MoreEvents
+			hasMore := result.HasMore
 			value.Events, value.HasMore = result.Events, &hasMore
 		}
 		return value, nil
 	}
-	value := wireEventResult{Event: result.Event, Run: result.Run, Step: result.Step, Hook: result.Hook, Wait: result.Wait, StepCreated: result.StepCreated, Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick, MaxEvents: result.MaxEvents}
+	value := wireEventResult{Event: result.Event, Run: result.Run, Step: result.Step, Hook: result.Hook, Wait: result.Wait, StepCreated: result.StepCreated, Allocated: &result.Allocated, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick, MaxEvents: result.MaxEvents}
 	if result.Event == nil {
 		// The World answered with the event's ID alone, so the event and the
 		// entity it changed are read.
@@ -959,7 +969,7 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 		}
 	}
 	if result.Events != nil {
-		hasMore := result.MoreEvents
+		hasMore := result.HasMore
 		value.Events, value.HasMore = result.Events, &hasMore
 	}
 	return value, nil
@@ -996,9 +1006,9 @@ func rpcEventBatch(ctx context.Context, world World, input EventsCreateBatchPara
 	if err != nil {
 		return wireEventBatchResult{}, err
 	}
-	value := wireEventBatchResult{Results: make([]wireBatchEventResult, len(batch.Results)), InBandCount: batch.InBandCount, Allocated: batch.AllocatedEventCount}
+	value := wireEventBatchResult{Results: make([]wireBatchEventResult, len(batch.Results)), Allocated: &batch.Allocated}
 	if batch.Events != nil {
-		more := batch.MoreEvents
+		more := batch.HasMore
 		value.Events, value.HasMore = batch.Events, &more
 	}
 	for index, item := range batch.Results {

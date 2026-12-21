@@ -14,7 +14,7 @@ func TestLowerCamelSplitsWordsAsJavaScriptDoes(t *testing.T) {
 		"CreatedAt":    "createdAt",
 		"SDKMessage":   "sdkMessage",
 		"BaseURL":      "baseUrl",
-		"InBandCount":  "inBandCount",
+		"SeqInBand":    "seqInBand",
 		"Base64Data":   "base64Data",
 		"RetryAfterMs": "retryAfterMs",
 	} {

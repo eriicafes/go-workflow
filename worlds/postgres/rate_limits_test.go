@@ -150,7 +150,7 @@ func TestRateEventsInBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Results[0].Err != nil || result.Results[0].EventType != worlds.EventTypeRateAcquired || result.Results[1].Err != nil || result.Results[1].EventType != worlds.EventTypeRateCreated || result.AllocatedEventCount != 2 {
+	if result.Results[0].Err != nil || result.Results[0].EventType != worlds.EventTypeRateAcquired || result.Results[1].Err != nil || result.Results[1].EventType != worlds.EventTypeRateCreated || result.Allocated != 2 {
 		t.Fatalf("batch = %+v", result)
 	}
 	tat := rateTat(t, world, "key")
@@ -162,7 +162,7 @@ func TestRateEventsInBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(result.Results[0].Err, worlds.ErrStepNotFound) || !errors.Is(result.Results[1].Err, worlds.ErrStepNotStartable) || result.AllocatedEventCount != 0 {
+	if !errors.Is(result.Results[0].Err, worlds.ErrStepNotFound) || !errors.Is(result.Results[1].Err, worlds.ErrStepNotStartable) || result.Allocated != 0 {
 		t.Fatalf("barred batch = %+v", result)
 	}
 	if got := rateTat(t, world, "key"); got != tat {
@@ -188,8 +188,8 @@ func rateTat(t *testing.T, world *World, key string) int64 {
 // batchInBand appends events as an in-band batch.
 func batchInBand(t *testing.T, world *World, runID worlds.RunID, events ...worlds.EventsCreateRequest) (worlds.EventBatchResult, error) {
 	t.Helper()
-	count := inBandCount(t, world, runID)
-	return world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: events})
+	count := seqInBand(t, world, runID)
+	return world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: events})
 }
 
 // batchEvent returns an event of data to append in a batch.
