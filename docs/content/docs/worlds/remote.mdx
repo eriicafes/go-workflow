@@ -9,17 +9,22 @@ sidebarTitle: "Remote"
 import "github.com/eriicafes/go-workflow/worlds/remote"
 ```
 
-A process plays one or more of three roles:
+A workflow app has three parts:
 
-- the **World**, which stores runs and queues their deliveries;
-- the **executor**, which runs the deliveries;
-- the **client**, which starts runs and reads them.
+- **Client**: starts runs and reads their results.
+- **World**: stores runs and queues their work.
+- **Executor**: runs the workflow and step code of each queued delivery.
 
-In one process all three are in-process calls. The remote World splits them
-across processes: a server holds the World and serves it with
-`worlds.HTTPHandler`, and the app reaches it over HTTP. Use it when the app
-can't hold the World's credentials or libraries, such as a service that may
-start runs but not reach the database.
+```text
+client ── starts a run ──▶ World ── queues a delivery ──▶ executor
+                             ▲                               │
+                             └──── records what happened ────┘
+```
+
+Usually all three run in one process. The remote World splits them: a server
+holds the World and serves it with `worlds.HTTPHandler`, and the app reaches
+it over HTTP. Use it when the app can't hold the World's credentials or
+libraries, such as a service that may start runs but not reach the database.
 
 ## Client only
 
