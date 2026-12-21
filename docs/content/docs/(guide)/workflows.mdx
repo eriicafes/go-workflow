@@ -38,7 +38,7 @@ The struct's package path and type name form the **workflow name**, in the
 Workflow SDK's form, such as
 `workflow//example.com/app/workflows//GenerateReport`. Runs record this name to
 select their runner. Steps are named the same way from their function, such as
-`step//example.com/app/flows//writeDraft`. Each value of the struct supplies a
+`step//example.com/app/workflows//writeDraft`. Each value of the struct supplies a
 run's input. Inputs and outputs use JSON, so give them exported fields and
 JSON-friendly types.
 
@@ -56,27 +56,28 @@ type Add struct {
 }
 ```
 
-Keep workflow types in a `workflows` package and their runners in a `flows`
-package inside it, `workflows/flows`. Request handlers import only
-`workflows`, so they can [start runs](/docs/runs) without importing runners
-or their dependencies.
-
 ## Runners
 
-A runner is a named function, or a method whose receiver holds the runner's
-dependencies, that executes a workflow, kept in `workflows/flows`. Its input and output types match the workflow declaration:
+A runner is a function that executes a workflow, kept in the workflow's
+package. Its input and output types match the workflow declaration. The input
+type already takes the workflow's name, so the runner is usually the same name
+unexported:
 
 ```go
-package flows
+package workflows
 
-func GenerateReport(ctx context.Context, input workflows.GenerateReport) (workflows.GenerateReportResult, error) {
+//workflow:workflow
+func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
 	sources, err := workflow.Step(ctx, findSources, input.Topic)
 	if err != nil {
-		return workflows.GenerateReportResult{}, err
+		return GenerateReportResult{}, err
 	}
 
-	return workflows.GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
+	return GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
 }
+
+//workflow:step
+func findSources(ctx context.Context, topic string) ([]string, error) { ... }
 ```
 
 The runner's code runs in **workflow context**. It replays on every delivery,
@@ -88,42 +89,61 @@ registered so far run first.
 
 ## Registering runners
 
-`workflow.Use` registers a runner for its workflow and returns a
-`worlds.Runner`, and `workflow.UseStep` registers each step the runners call.
-`worlds.Runners` collects them into a `worlds.RunnerSet`, which you pass to
-the World or worker that executes deliveries. Build the set in the `flows`
-package, where the steps are:
+The `//workflow:workflow` and `//workflow:step` directives mark the functions
+to register. [`workflowgen`](/docs/tooling/codegen), run with `go generate` or
+by [go-dev](/docs/tooling/dev) on every reload, writes a `workflow_gen.go`
+beside them whose `init` registers them:
 
 ```go
-func Runners() worlds.RunnerSet {
-	return worlds.Runners(
-		workflow.Use(GenerateReport),
-		workflow.Use(PublishReport),
-		workflow.UseStep(findSources),
-		workflow.UseStep(publish),
-	)
-}
+//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
 ```
 
-[Code generation](/docs/tooling/codegen) can write this function from
-directives on the runners and steps.
+`worlds.Linked()` returns every runner registered in the binary, as a
+`worlds.RunnerSet`. Pass it to the World or worker that executes deliveries:
 
-Only processes that execute deliveries need runners. An application that only
-starts and reads runs needs the workflow types and a [Client](/docs/runs#clients).
+```go
+world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, worlds.Linked())
+```
+
+Without directives, register runners by hand: `workflow.Use` registers a
+runner for its workflow and `workflow.UseStep` each step it calls. A runner
+can also be a method whose receiver holds its dependencies. Pass such runners
+to `Linked`, which adds them to the registered ones, or collect a set of only
+the runners you pass with `worlds.Runners`:
+
+```go
+runners := worlds.Linked(
+	workflow.Use(reports.publish),
+	workflow.UseStep(reports.upload),
+)
+```
 
 A run that names a workflow with no registered runner fails with
 `worlds.ErrWorkflowNotRegistered`, and a step with no registered runner fails
 as fatal.
+
+## Clients
+
+Code that starts and reads runs imports the workflow's package for its types,
+like any other package. A binary that never executes deliveries, such as an
+API that [starts runs](/docs/runs) on a [Client](/docs/runs#clients), can
+leave the runners' code out by building with the `workflow_client` tag:
+
+```sh
+go build -tags workflow_client ./cmd/app
+```
+
+The tag leaves out the generated files, so nothing is registered and the
+linker drops the runners and the code only they call.
 
 ## Suggested layout
 
 <Files>
   <Folder name="workflows" defaultOpen>
     <File name="reports.go" />
-    <Folder name="flows" defaultOpen>
-      <File name="generate_report.go" />
-      <File name="publish_report.go" />
-    </Folder>
+    <File name="generate_report.go" />
+    <File name="publish_report.go" />
+    <File name="workflow_gen.go" />
   </Folder>
   <Folder name="cmd" defaultOpen>
     <Folder name="app" />
@@ -131,10 +151,10 @@ as fatal.
   </Folder>
 </Files>
 
-`workflows` holds the workflow types and is imported by both the application and
-the flows. `workflows/flows` holds runners and their steps and is imported only
-by workers. `cmd/app` starts runs with a Client, and `cmd/worker` opens a World
-with the runners.
+`workflows` holds the workflow types, their runners and steps, and the
+generated registration. `cmd/worker` opens a World with `worlds.Linked()`, and
+`cmd/app` starts runs with a Client, built with `-tags workflow_client` when it
+runs apart from the worker.
 
 ## Workflow metadata
 

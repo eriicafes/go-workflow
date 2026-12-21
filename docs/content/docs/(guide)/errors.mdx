@@ -57,11 +57,13 @@ the recorded chain.
 ## Step retries
 
 A failed step gets three retries after its first attempt by default. Set
-`StepOptions.MaxRetries` where the step is
-[registered](/docs/steps#registering-steps) to change the limit:
+`maxRetries` on its `//workflow:step` directive, or `StepOptions.MaxRetries`
+where it is [registered](/docs/steps#registering-steps) by hand, to change the
+limit:
 
 ```go
-workflow.UseStep(chargeCard, workflow.StepOptions{MaxRetries: 10})
+//workflow:step maxRetries=10
+func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
 ```
 
 Omitting options allows three retries. Passing `StepOptions{}` allows none.

@@ -10,8 +10,8 @@ them in recorded order. Each token belongs to one active hook.
 
 ## Creating a hook
 
-Define reusable hooks beside workflow types so runners and payload producers
-can share the definition:
+Define reusable hooks beside workflow types and runners, so payload producers
+outside the package can share the definition:
 
 ```go
 package workflows
@@ -31,7 +31,7 @@ var Approvals = workflow.DefineHook[Approval](workflow.HookOptions{
 Create a handle in the runner and wait for a payload:
 
 ```go
-hook := workflows.Approvals.Create(ctx)
+hook := Approvals.Create(ctx)
 defer hook.Dispose(ctx)
 
 approval, err := hook.Next(ctx)
@@ -46,7 +46,7 @@ A fixed token allows one owner at a time. For a token tied to an order, create
 the hook directly:
 
 ```go
-hook := workflow.CreateHook[workflows.Approval](ctx, workflow.HookOptions{
+hook := workflow.CreateHook[Approval](ctx, workflow.HookOptions{
 	Token: "approve:" + input.OrderID,
 })
 defer hook.Dispose(ctx)

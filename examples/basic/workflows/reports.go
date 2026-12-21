@@ -1,4 +1,8 @@
+// Package workflows holds the example's report workflows and the steps and
+// compensations they call.
 package workflows
+
+//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
 
 import "github.com/eriicafes/go-workflow"
 

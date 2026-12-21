@@ -20,9 +20,8 @@ and [implementing World backends](skills/go-workflow-worlds/SKILL.md).
 
 A workflow is a struct type that embeds `workflow.Struct[Out]` to declare its
 output `Out`. Its package path and type name are the workflow name, and a value of it is the
-input of a run. Keep workflows in a `workflows` package and their runners in a
-`flows` package inside it, `workflows/flows`, so request handlers can start
-workflows without importing their runners.
+input of a run. Keep workflows, their runners and their steps in a `workflows`
+package.
 
 ```go
 package workflows
@@ -41,31 +40,40 @@ type GenerateReportResult struct {
 
 A runner executes a workflow. It is a plain function that takes the workflow as
 input and calls steps, which do the real work and side effects. Keep each runner
-in a file with the steps it calls, in `workflows/flows`.
+in a file with the steps it calls, and mark them with `//workflow:workflow` and
+`//workflow:step`.
 
 ```go
-package flows
+package workflows
 
-func GenerateReport(ctx context.Context, input workflows.GenerateReport) (workflows.GenerateReportResult, error) {
+//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
+
+//workflow:workflow
+func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
 	sources, err := workflow.Step(ctx, findSources, input.Topic)
 	if err != nil {
-		return workflows.GenerateReportResult{}, err
+		return GenerateReportResult{}, err
 	}
-	return workflows.GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
+	return GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
 }
 
+//workflow:step
 func findSources(ctx context.Context, topic string) ([]string, error) {
 	return search(ctx, topic)
 }
 ```
 
-Register runners with `workflow.Use` and collect them with `worlds.Runners`.
+`workflowgen` writes `workflow_gen.go`, whose `init` registers the marked
+functions with `workflow.Use` and `workflow.UseStep`. `worlds.Linked()` returns
+every runner registered in the binary, for the World that executes them.
 
 ```go
-runners := worlds.Runners(
-	workflow.Use(flows.GenerateReport),
-)
+runners := worlds.Linked()
 ```
+
+A binary that only starts and reads runs can be built with `-tags
+workflow_client`, which leaves the generated files, and so the runners' code,
+out.
 
 Each step's result is persisted once it completes, so a run continues from its
 last completed step and never repeats finished work. Waiting on a step, a
@@ -430,7 +438,7 @@ directly, or by starting it as a child run.
 Calling the other workflow's runner directly runs its steps in the current run.
 
 ```go
-report, err := GenerateReport(ctx, workflows.GenerateReport{Topic: input.Topic})
+report, err := generateReport(ctx, GenerateReport{Topic: input.Topic})
 ```
 
 `workflow.Start` in workflow context starts a child run, which carries the
@@ -439,13 +447,14 @@ the parent suspends on a system hook that the child resumes when it finishes,
 so a waiting parent holds no worker.
 
 ```go
-func Parent(ctx context.Context, input workflows.Parent) (workflows.ParentResult, error) {
-	child, err := workflow.Start(ctx, workflows.Child{Item: input.Item})
+//workflow:workflow
+func parent(ctx context.Context, input Parent) (ParentResult, error) {
+	child, err := workflow.Start(ctx, Child{Item: input.Item})
 	if err != nil {
-		return workflows.ParentResult{}, err
+		return ParentResult{}, err
 	}
 	result, err := child.Value(ctx)
-	return workflows.ParentResult{Value: result.Value}, err
+	return ParentResult{Value: result.Value}, err
 }
 ```
 
@@ -476,17 +485,18 @@ go vet -vettool=$(which workflowcheck) ./...
 ```
 
 The `workflowgen` command writes the registration of functions marked
-`//workflow:workflow` or `//workflow:step [maxRetries=N]`, the same
-`worlds.Runners(workflow.Use(...), workflow.UseStep(...))` you would write by
-hand. Run it with `go generate` from the package that registers them.
+`//workflow:workflow`, `//workflow:step [maxRetries=N]` or
+`//workflow:rollback [maxRetries=N]`, in a `workflow_gen.go` in their package.
+The analyzer reports a marked function the generated file does not register.
 
 ```go
-//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen ./flows
+//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
 ```
 
 The [`workflowdev`](workflowdev) package integrates with
-[go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Check` runs the
-analyzer before every start or reload, and `workflowdev.Web` runs the Workflow
+[go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Generate` runs
+`workflowgen` and `workflowdev.Check` runs the analyzer before every start or
+reload, and `workflowdev.Web` runs the Workflow
 SDK web UI against a World served by `HTTP`. The web UI needs the Workflow SDK
 CLI and `@workflow/world-remote`, installed in the directory go-dev runs from.
 
@@ -498,10 +508,17 @@ npm install --save-dev workflow @workflow/world-remote
 session := dev.New()
 task := session.NewTask(dev.Cmd{
 	Run:        dev.Package("./cmd/app"),
+	BuildEnv:   dev.Values("GOFLAGS=-tags=workflow_client"),
 	Watch:      dev.Values("cmd", "workflows"),
 	ServerAddr: ":8080",
 	Commands: dev.Commands(
-		dev.Cmd{Run: dev.Package("./cmd/worker/pg"), Prepare: dev.Hooks(workflowdev.Check("./...")), Watch: dev.Values("cmd", "workflows"), Phase: dev.Before},
+		dev.Cmd{
+			Run:          dev.Package("./cmd/worker/pg"),
+			Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check()),
+			Watch:        dev.Values("cmd", "workflows"),
+			WatchExclude: dev.Values("*workflow_gen.go"),
+			Phase:        dev.Before,
+		},
 		workflowdev.Web("http://localhost:8081/v1/workflow"),
 	),
 })

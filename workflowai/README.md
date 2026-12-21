@@ -71,8 +71,8 @@ the response to the run's default stream. A tool whose `Execute` is
 until the user approves the call.
 
 ```go
-// workflows/flows/chat.go
-package flows
+// workflows/agent.go
+package workflows
 
 import (
 	"context"
@@ -80,23 +80,22 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/providers/gateway"
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/workflowai"
-
-	"example.com/app/workflows"
 )
 
-func Chat(ctx context.Context, input workflows.Chat) (workflows.ChatResult, error) {
+//workflow:workflow
+func chat(ctx context.Context, input Chat) (ChatResult, error) {
 	// The AI Gateway provider reads its key from AI_GATEWAY_API_KEY.
 	gw, err := gateway.New(gateway.Config{})
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 	model, err := gw.LanguageModel("anthropic/claude-sonnet-5.5")
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 	messages, err := workflowai.ConvertToModelMessages(ctx, input.Messages)
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 
 	agent := workflowai.NewWorkflowAgent(workflowai.WorkflowAgentOptions{
@@ -118,7 +117,7 @@ func Chat(ctx context.Context, input workflows.Chat) (workflows.ChatResult, erro
 	result, err := agent.Stream(ctx, workflowai.CallOptions{
 		Messages: messages,
 	})
-	return workflows.ChatResult{Messages: result.Messages}, err
+	return ChatResult{Messages: result.Messages}, err
 }
 
 type flightSearch struct {
@@ -127,6 +126,7 @@ type flightSearch struct {
 	Date        string `json:"date"`
 }
 
+//workflow:step
 func searchFlights(ctx context.Context, search flightSearch) ([]Flight, error) {
 	return flightAPI.Search(ctx, search)
 }
@@ -136,6 +136,7 @@ type booking struct {
 	PassengerName string `json:"passengerName"`
 }
 
+//workflow:step
 func bookFlight(ctx context.Context, input booking) (Confirmation, error) {
 	// The step ID stays the same when the step is retried, so the booking
 	// API can use it to book only once.
@@ -146,9 +147,10 @@ func bookFlight(ctx context.Context, input booking) (Confirmation, error) {
 A tool's input schema comes from its step function's input type, derived when
 the agent first sends the tool to the model. `ExecuteStep` suits slow work,
 since steps past the inline limit run on other workers, and `ExecuteFunc`
-runs tools that combine several operations or wait durably. Register the
-runner like any other with `workflow.Use(flows.Chat)`, and each tool's step
-with `workflow.UseStep`; workflowai registers its own steps.
+runs tools that combine several operations or wait durably. Mark the runner
+like any other with `//workflow:workflow`, and each tool's step with
+`//workflow:step`, so `workflowgen` registers them and `worlds.Linked()` holds
+them; workflowai registers its own steps.
 
 Every replay and step delivery runs the runner again and builds a new model, so
 the model is never serialized or stored. Building clients and models in the

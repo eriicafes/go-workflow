@@ -24,17 +24,14 @@ go-workflow requires Go 1.26 or later.
 ### Define a workflow
 
 A workflow is a struct type that embeds `workflow.Struct[Out]` to declare its
-output `Out`. Keep
-workflows in a `workflows` package and their runners in a `flows` package
-inside it, so request handlers can start workflows without importing their
-runners.
+output `Out`. Keep workflows, their runners and their steps in a `workflows`
+package.
 
 <Files>
   <Folder name="workflows" defaultOpen>
     <File name="reports.go" />
-    <Folder name="flows" defaultOpen>
-      <File name="generate_report.go" />
-    </Folder>
+    <File name="generate_report.go" />
+    <File name="workflow_gen.go" />
   </Folder>
 </Files>
 
@@ -43,6 +40,8 @@ runners.
 package workflows
 
 import "github.com/eriicafes/go-workflow"
+
+//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
 
 type GenerateReport struct {
 	workflow.Struct[GenerateReportResult]
@@ -65,29 +64,31 @@ The workflow name is formed from the package path and type name, for example
 
 A runner executes the workflow. It is a plain function that takes the workflow
 as input and calls steps, which do the real work. Keep each runner in a file
-with the steps it calls, in `workflows/flows`.
+with the steps it calls, and mark them with `//workflow:workflow` and
+`//workflow:step`.
 
 ```go
-// workflows/flows/generate_report.go
-package flows
+// workflows/generate_report.go
+package workflows
 
 import (
 	"context"
 	"strings"
 
-	"example.com/app/workflows"
 	"github.com/eriicafes/go-workflow"
 )
 
-func GenerateReport(ctx context.Context, input workflows.GenerateReport) (workflows.GenerateReportResult, error) {
+//workflow:workflow
+func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
 	sources, err := workflow.Step(ctx, findSources, input.Topic)
 	if err != nil {
-		return workflows.GenerateReportResult{}, err
+		return GenerateReportResult{}, err
 	}
 
-	return workflows.GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
+	return GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
 }
 
+//workflow:step
 func findSources(ctx context.Context, topic string) ([]string, error) {
 	return []string{"source for " + topic}, nil
 }
@@ -99,27 +100,15 @@ func findSources(ctx context.Context, topic string) ([]string, error) {
 
 ### Register runners
 
-`workflow.Use` pairs a runner with its workflow, `workflow.UseStep` registers
-each step it calls, and `worlds.Runners` collects them into a set the runtime
-executes. Keep the set beside the runners, in `workflows/flows`, so it can
-name their unexported steps.
+[`workflowgen`](/docs/tooling/codegen) writes `workflow_gen.go`, whose `init`
+registers the marked functions. Run it with `go generate`:
 
-```go
-// workflows/flows/runners.go
-package flows
-
-import (
-	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
-)
-
-func Runners() worlds.RunnerSet {
-	return worlds.Runners(
-		workflow.Use(GenerateReport),
-		workflow.UseStep(findSources),
-	)
-}
+```sh
+go generate ./workflows
 ```
+
+`worlds.Linked()` returns every runner registered in the binary, the set the
+runtime executes.
 
 </Step>
 
@@ -136,16 +125,16 @@ import (
 	"log"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 
 	"example.com/app/workflows"
-	"example.com/app/workflows/flows"
 )
 
 func main() {
 	ctx := context.Background()
 
-	world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, flows.Runners())
+	world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, worlds.Linked())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -181,11 +170,13 @@ the run finishes.
 ### Check your runners
 
 The workflow analyzer reports code in runners that would break replay, such as
-goroutines, `time.Now`, or I/O outside steps.
+goroutines, `time.Now`, or I/O outside steps, and a `workflow_gen.go` that no
+longer matches its directives.
 
 The easiest way to run it is with [go-dev](https://github.com/eriicafes/go-dev),
-which checks your runners before every start or reload of your app. Add
-`workflowdev.Check` as a `Prepare` hook:
+which can generate the registration and check your runners before every start
+or reload of your app. Add `workflowdev.Generate` and `workflowdev.Check` as
+`Prepare` hooks:
 
 ```go
 // cmd/dev/main.go
@@ -199,9 +190,10 @@ import (
 func main() {
 	session := dev.New()
 	err := session.Run(dev.Cmd{
-		Run:     dev.Package("./cmd/app"),
-		Prepare: dev.Hooks(workflowdev.Check("./...")),
-		Watch:   dev.Values("cmd", "workflows"),
+		Run:          dev.Package("./cmd/app"),
+		Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check()),
+		Watch:        dev.Values("cmd", "workflows"),
+		WatchExclude: dev.Values("*workflow_gen.go"),
 	})
 	session.Catch(err)
 	session.Catch(session.Wait())

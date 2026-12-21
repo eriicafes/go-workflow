@@ -1,5 +1,4 @@
-// Package flows holds the example's workflow runners.
-package flows
+package workflows
 
 import (
 	"context"
@@ -9,21 +8,22 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/examples/durable-agent/workflows"
 	"github.com/eriicafes/go-workflow/workflowai"
 )
 
-// Chat answers one chat turn with a flight booking agent. Searching runs as a
+// chat answers one chat turn with a flight booking agent. Searching runs as a
 // durable step, and booking also waits for the user's approval, which arrives
 // as the next turn's messages.
-func Chat(ctx context.Context, input workflows.Chat) (workflows.ChatResult, error) {
+//
+//workflow:workflow
+func chat(ctx context.Context, input Chat) (ChatResult, error) {
 	model, err := LanguageModel()
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 	messages, err := workflowai.ConvertToModelMessages(ctx, input.Messages)
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 
 	agent := workflowai.NewWorkflowAgent(workflowai.WorkflowAgentOptions{
@@ -50,7 +50,7 @@ func Chat(ctx context.Context, input workflows.Chat) (workflows.ChatResult, erro
 	result, err := agent.Stream(ctx, workflowai.CallOptions{
 		Messages: messages,
 	})
-	return workflows.ChatResult{Messages: result.Messages}, err
+	return ChatResult{Messages: result.Messages}, err
 }
 
 type flightSearch struct {
@@ -71,6 +71,8 @@ var airlines = []string{"Skyward", "Blue Heron", "Northwind"}
 
 // searchFlights returns made-up flights that are the same for the same
 // search, after a delay like a real flight API's.
+//
+//workflow:step
 func searchFlights(ctx context.Context, search flightSearch) ([]flight, error) {
 	select {
 	case <-time.After(1500 * time.Millisecond):
@@ -108,6 +110,8 @@ type confirmation struct {
 // bookFlight books a flight. The confirmation code comes from the step ID,
 // which stays the same when the step is retried, so a real booking API could
 // use it as an idempotency key.
+//
+//workflow:step
 func bookFlight(ctx context.Context, input booking) (confirmation, error) {
 	stepID := workflow.StepID(ctx)
 	code := strings.ToUpper(stepID[len(stepID)-6:])

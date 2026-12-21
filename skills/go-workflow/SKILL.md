@@ -15,15 +15,24 @@ package symbol to confirm signatures against that version.
 - Define workflow input structs in a `workflows` package, embedding
   `workflow.Struct[Out]` to declare the output:
   `type GenerateReport struct { workflow.Struct[GenerateReportResult]; Topic string }`.
-  Put shared `workflow.DefineHook[T]` definitions there too. Clients should
-  not need to import runner implementations.
-- Implement a runner in a `flows` package inside it, `workflows/flows`, as a
-  named `func(context.Context, Input) (Output, error)`, and register it with
-  `workflow.Use(runner)` in `worlds.Runners(...)`. Register every step it
-  calls beside it with `workflow.UseStep(fn)`, passing
-  `workflow.StepOptions{MaxRetries: n}` to change its retries, and every
-  compensation with `workflow.UseRollback(fn)`. A step the runners don't
-  register fails as fatal.
+  Put shared `workflow.DefineHook[T]` definitions there too.
+- Implement a runner in the same package as a named
+  `func(context.Context, Input) (Output, error)`, usually the input type's
+  name unexported (`generateReport`), and mark it `//workflow:workflow` in its
+  doc comment. Mark every step it calls `//workflow:step` (with
+  `maxRetries=N` to change its retries) and every compensation
+  `//workflow:rollback`. `workflowgen`, run by the package's
+  `//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen` or
+  by `workflowdev.Generate`, writes `workflow_gen.go`, whose `init` registers
+  them. Run it after adding or removing a directive; the analyzer reports a
+  marked function the generated file does not register.
+- Executing processes pass `worlds.Linked()`, every runner registered in the
+  binary, to their World, and import the workflows package. Register runners
+  directives cannot mark, such as methods whose receiver holds dependencies,
+  by hand with `workflow.Use`, `workflow.UseStep` or `workflow.UseRollback`,
+  passed to `worlds.Linked(...)`. A step the runners don't register fails as
+  fatal. Binaries that only start and read runs import the same package and
+  can build with `-tags workflow_client` to leave the runners out.
 - Keep step inputs and outputs serializable. Pass business data explicitly
   instead of capturing it in closures. Prefer named step functions beside the
   runner that uses them.

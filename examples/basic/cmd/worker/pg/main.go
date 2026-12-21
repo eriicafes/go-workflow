@@ -4,11 +4,12 @@ package main
 import (
 	"cmp"
 	"context"
+	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
+	"github.com/eriicafes/go-workflow/worlds"
 	"log"
 	"net/http"
 	"os"
 
-	"github.com/eriicafes/go-workflow/examples/basic/workflows/flows"
 	postgresworld "github.com/eriicafes/go-workflow/worlds/postgres"
 )
 
@@ -26,7 +27,7 @@ func main() {
 	}
 	defer world.Close()
 
-	runners := flows.Runners()
+	runners := worlds.Linked()
 	go func() {
 		if err := postgresworld.Worker(ctx, world, runners); err != nil {
 			log.Printf("workflow worker stopped: %v", err)

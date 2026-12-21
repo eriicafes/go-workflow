@@ -20,7 +20,7 @@ which needs no cgo.
 ## Usage
 
 ```go
-runners := flows.Runners()
+runners := worlds.Linked()
 
 world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
 if err != nil {
