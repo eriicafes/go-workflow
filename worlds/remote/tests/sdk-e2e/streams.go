@@ -162,7 +162,7 @@ type distributedAbortControllerWorkflow struct {
 
 func distributedAbortControllerRun(ctx context.Context, input distributedAbortControllerWorkflow) (abortOutcome, error) {
 	startTime := workflow.Now(ctx)
-	hook := workflow.CreateHook[abortReason](ctx, workflow.HookOption{Token: "distributed-abort:" + input.ID})
+	hook := workflow.CreateHook[abortReason](ctx, workflow.HookOptions{Token: "distributed-abort:" + input.ID})
 	timer := workflow.Timer(ctx, time.Duration(input.TTLMs)*time.Millisecond)
 	winner, err := workflow.Select(ctx, hook, timer)
 	if err != nil {
@@ -208,7 +208,7 @@ type runWrite struct {
 }
 
 func writeStream(ctx context.Context, in streamWrite) (struct{}, error) {
-	writer, err := workflow.Writer(ctx, workflow.WriterOption{Name: in.Name})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: in.Name})
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -224,7 +224,7 @@ func writeStream(ctx context.Context, in streamWrite) (struct{}, error) {
 }
 
 func closeStream(ctx context.Context, name string) (struct{}, error) {
-	writer, err := workflow.Writer(ctx, workflow.WriterOption{Name: name})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: name})
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -232,7 +232,7 @@ func closeStream(ctx context.Context, name string) (struct{}, error) {
 }
 
 func writeBytesToRun(ctx context.Context, in runWrite) (struct{}, error) {
-	run, err := workflow.Get[any](ctx, in.RunID)
+	run, err := workflow.GetRun[any](ctx, in.RunID)
 	if err != nil {
 		return struct{}{}, err
 	}

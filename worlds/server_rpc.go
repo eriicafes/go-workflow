@@ -1130,5 +1130,5 @@ func (input ClientRunsStartDeploymentParams) deployment() Deployment {
 
 // newRunID returns the ID of a new run of world in input's region.
 func newRunID(world World, input ClientRunsNewIDParams) RunID {
-	return RegionRunID(world, NewRunID(), input.Region)
+	return CreateRunID(world, NewRunID(), input.Region)
 }

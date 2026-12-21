@@ -184,7 +184,7 @@ type abortViaHookWorkflow struct {
 }
 
 func abortViaHookRun(ctx context.Context, input abortViaHookWorkflow) (viaHookResult, error) {
-	hook := workflow.CreateHook[cancelPayload](ctx, workflow.HookOption{Token: input.HookToken})
+	hook := workflow.CreateHook[cancelPayload](ctx, workflow.HookOptions{Token: input.HookToken})
 	defer hook.Dispose(ctx)
 	cctx, cancel, err := workflow.WithCancelCause(ctx)
 	if err != nil {

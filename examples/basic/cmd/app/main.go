@@ -112,12 +112,12 @@ func routes() *http.ServeMux {
 			}
 			startIndex = index
 		}
-		run, err := workflow.Get[any](r.Context(), r.PathValue("id"))
+		run, err := workflow.GetRun[any](r.Context(), r.PathValue("id"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		reader, err := run.Reader(r.Context(), workflow.ReaderOption{Name: workflows.ProgressStream, StartIndex: startIndex})
+		reader, err := run.Reader(r.Context(), workflow.ReaderOptions{Name: workflows.ProgressStream, StartIndex: startIndex})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

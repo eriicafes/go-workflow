@@ -140,7 +140,7 @@ the server's handler:
 ```go
 result, err := agent.Stream(ctx, workflowai.CallOptions{
 	Messages: messages,
-	Writer:   &workflow.WriterOption{Name: "chat"},
+	Writer:   &workflow.WriterOptions{Name: "chat"},
 })
 ```
 
@@ -375,7 +375,7 @@ func routes(mux *http.ServeMux) {
 }
 
 func streamRun(w http.ResponseWriter, r *http.Request, runID string, uiStartIndex int) {
-	run, err := workflow.Get[workflows.ChatResult](r.Context(), runID)
+	run, err := workflow.GetRun[workflows.ChatResult](r.Context(), runID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

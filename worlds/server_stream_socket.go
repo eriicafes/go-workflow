@@ -387,7 +387,7 @@ func (w *socketStreamWriter) Release(ctx context.Context) error {
 	return w.fallback.Release(ctx)
 }
 
-func (w *socketStreamWriter) CloseStream(ctx context.Context) error {
+func (w *socketStreamWriter) Close(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.done {
@@ -416,7 +416,7 @@ func (w *socketStreamWriter) CloseStream(ctx context.Context) error {
 	w.cancelDial()
 	<-w.opened
 	w.giveUp(websocket.StatusNormalClosure, "closed")
-	if err := w.fallback.CloseStream(ctx); err != nil {
+	if err := w.fallback.Close(ctx); err != nil {
 		return err
 	}
 	w.done = true
@@ -535,7 +535,7 @@ func serveStreamSocketMessage(ctx context.Context, writer StreamWriteSession, da
 		reply, _ := encodeSocketFrame(streamSocketReply{Type: "write_ack", ReqID: request.ReqID}, nil)
 		return reply, false
 	case "close":
-		if err := writer.CloseStream(ctx); err != nil {
+		if err := writer.Close(ctx); err != nil {
 			return refuse(err), false
 		}
 		reply, _ := encodeSocketFrame(streamSocketReply{Type: "close_ack", ReqID: request.ReqID}, nil)

@@ -27,13 +27,13 @@ var (
 	_ worlds.StreamWriteSessionCreator = (*World)(nil)
 )
 
-// LatestDeploymentID returns the deployment the production domain serves, by
+// ResolveLatestDeploymentID returns the deployment the production domain serves, by
 // requesting the deployment route at Config.BaseURL, which Vercel routes to
 // the current production deployment and HTTP or Deployment must serve there.
 // It returns "" outside a production deployment, so preview and custom
 // environment runs stay on the deployment that starts them, and when the
 // request fails, which it logs. The result is reused for an hour.
-func (w *World) LatestDeploymentID(ctx context.Context) (string, error) {
+func (w *World) ResolveLatestDeploymentID(ctx context.Context) (string, error) {
 	if w.latestURL == "" {
 		return "", nil
 	}

@@ -211,7 +211,7 @@ func routes(mux *http.ServeMux) {
 }
 
 func streamRun(w http.ResponseWriter, r *http.Request, runID string, uiStartIndex int) {
-	run, err := workflow.Get[workflows.ChatResult](r.Context(), runID)
+	run, err := workflow.GetRun[workflows.ChatResult](r.Context(), runID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

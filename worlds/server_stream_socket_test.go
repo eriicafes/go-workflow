@@ -31,9 +31,9 @@ func (w *countingWriter) Write(ctx context.Context, chunks [][]byte) error {
 	return w.StreamWriteSession.Write(ctx, chunks)
 }
 
-func (w *countingWriter) CloseStream(ctx context.Context) error {
+func (w *countingWriter) Close(ctx context.Context) error {
 	w.closes.Add(1)
-	return w.StreamWriteSession.CloseStream(ctx)
+	return w.StreamWriteSession.Close(ctx)
 }
 
 // socketServer serves world's HTTP handler, counting socket upgrades.
@@ -112,7 +112,7 @@ func TestStreamSocketWritesAndCloses(t *testing.T) {
 			t.Fatal(err)
 		}
 		written = append(written, "y", "z")
-		if err := writer.CloseStream(ctx); err != nil {
+		if err := writer.Close(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if fallback.closes.Load() != 0 {
@@ -179,7 +179,7 @@ func TestStreamSocketFallsBack(t *testing.T) {
 		if err := writer.Write(ctx, [][]byte{[]byte("via fallback")}); err != nil {
 			t.Fatal(err)
 		}
-		if err := writer.CloseStream(ctx); err != nil {
+		if err := writer.Close(ctx); err != nil {
 			t.Fatal(err)
 		}
 		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: input.RunID, Name: input.Name})
@@ -283,7 +283,7 @@ func TestHTTPClientWritesStreamsOverTheSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer, err := run.Writer(ctx, workflow.WriterOption{Name: "remote"})
+	writer, err := run.Writer(ctx, workflow.WriterOptions{Name: "remote"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func TestStreamSocketWriterWaitsOutARateLimit(t *testing.T) {
 			}
 			return ack(kind)
 		})
-		if err := writer.CloseStream(ctx); err != nil || fallback.closes.Load() != 0 || closes.Load() != 2 {
+		if err := writer.Close(ctx); err != nil || fallback.closes.Load() != 0 || closes.Load() != 2 {
 			t.Fatalf("close = %v after %d requests and %d fallback closes, want it sent again on the socket", err, closes.Load(), fallback.closes.Load())
 		}
 	})
@@ -455,7 +455,7 @@ func TestStreamSocketWriterWaitsOutARateLimit(t *testing.T) {
 		if err := writer.Write(ctx, [][]byte{[]byte("after")}); err != nil || len(socket.seen()) != sent+refused || fallback.writes.Load() != before+2 {
 			t.Fatalf("write after the socket was given up = %v, with %d more sends", err, len(socket.seen())-sent-refused)
 		}
-		if err := writer.CloseStream(ctx); err != nil || fallback.closes.Load() != 1 {
+		if err := writer.Close(ctx); err != nil || fallback.closes.Load() != 1 {
 			t.Fatalf("close = %v with %d fallback closes, want it through the fallback", err, fallback.closes.Load())
 		}
 		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: "wrun_budget", Name: "out"})
@@ -494,7 +494,7 @@ func TestStreamSocketWriterWaitsOutARateLimit(t *testing.T) {
 			return ack(kind)
 		}}
 		writer, fallback := socket.open(t, world, "wrun_close")
-		if err := writer.CloseStream(ctx); err != nil || fallback.closes.Load() != 1 {
+		if err := writer.Close(ctx); err != nil || fallback.closes.Load() != 1 {
 			t.Fatalf("close = %v with %d fallback closes, want it closed through the fallback", err, fallback.closes.Load())
 		}
 	})

@@ -233,7 +233,7 @@ which also reads its fields.
 | `*workflow.HookNotFoundError` | Resuming a token that no active hook has. |
 | `workflow.ErrHookNotRegistered` | Receiving or selecting a hook from another execution or a lookup. |
 | `*workflow.HookConflictError` | Receiving or selecting a hook whose token another active hook already has. The token is claimed on first use, not at creation. |
-| `*workflow.HookForceClaimedError` | Receiving from a hook whose token another run took over with `HookOption.Force`. |
+| `*workflow.HookForceClaimedError` | Receiving from a hook whose token another run took over with `HookOptions.Force`. |
 | `*workflow.StartError` | `Start` with `StartOptions.Hook` could not confirm that the World admitted the run (`Stage` is `admission`) or queued its first delivery (`queue`), after sending again three times. The run may exist and run. Starting again with the same token is safe: it starts no second run while the first holds the token. It wraps `worlds.ErrStartHookDisabled` when the World's start hook admission is switched off. |
 | `worlds.ErrCorruptedEventLog` | `Run.Value` on a run whose replay kept diverging from its event log. See [Replay divergence](/docs/replay#replay-divergence). |
 | `worlds.ErrMaxEventsExceeded` | `Run.Value` on a run that reached its event limit. A run that failed for its replay time has the `ErrorCode` `REPLAY_TIMEOUT`. See [Failures the runtime records](#failures-the-runtime-records). |

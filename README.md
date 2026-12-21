@@ -121,7 +121,7 @@ result, err := run.Value(ctx)
 
 `workflow.Start` needs only the workflow type and a Client in ctx. A `Run`
 handle reads and controls the run with `Value`, `Status`, `Cancel`, and
-`WakeUp`, and `workflow.Get` returns the handle of an existing run by ID.
+`WakeUp`, and `workflow.GetRun` returns the handle of an existing run by ID.
 
 ## Worlds
 
@@ -372,13 +372,13 @@ func writeProgress(ctx context.Context, count int) (struct{}, error) {
 ```
 
 Outside a run, such as in a route handler, `run.Reader` reads a stream. Each
-write is one chunk, and `ReaderOption.StartIndex` picks the first chunk, where a
+write is one chunk, and `ReaderOptions.StartIndex` picks the first chunk, where a
 negative index counts from the end. Reads wait for new data until the stream
 closes.
 
 ```go
 // The last three writes onward.
-reader, err := run.Reader(ctx, workflow.ReaderOption{StartIndex: -3})
+reader, err := run.Reader(ctx, workflow.ReaderOptions{StartIndex: -3})
 ```
 
 ## Hooks and webhooks
@@ -387,7 +387,7 @@ A hook receives repeated typed payloads. Declare reusable hook definitions besid
 Pass a token when the caller must know it in advance.
 
 ```go
-hook := workflow.CreateHook[Approval](ctx, workflow.HookOption{Token: "approve:" + input.OrderID})
+hook := workflow.CreateHook[Approval](ctx, workflow.HookOptions{Token: "approve:" + input.OrderID})
 defer hook.Dispose(ctx)
 
 approval, err := hook.Next(ctx) // registers the hook and waits for a payload
@@ -399,7 +399,7 @@ Creation is local and returns only a handle. Receiving from or selecting that ho
 err := workflow.ResumeHook(ctx, "approve:"+orderID, Approval{Approved: true})
 ```
 
-A webhook is a hook resumed by each HTTP request to its URL. Each request's body is a stream of the run, so a step reads it with `JSON` or `Body`. `WebhookOption` can set a static response, or hold each request until a step calls `WebhookRequest.RespondWith`. The token in the URL is its only authorization, so verify provider signatures before trusting the payload.
+A webhook is a hook resumed by each HTTP request to its URL. Each request's body is a stream of the run, so a step reads it with `JSON` or `Body`. `WebhookOptions` can set a static response, or hold each request until a step calls `WebhookRequest.RespondWith`. The token in the URL is its only authorization, so verify provider signatures before trusting the payload.
 
 ```go
 webhook, err := workflow.CreateWebhook[Payment](ctx)

@@ -55,7 +55,7 @@ func TestCreateWebhookRequiresWorkflowExecution(t *testing.T) {
 
 func TestCreateWebhookRejectsLargeResponse(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
-		_, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOption{
+		_, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOptions{
 			Response: &http.Response{Body: io.NopCloser(bytes.NewReader(make([]byte, 128<<10+1)))},
 		})
 		return webhookOutput{}, err
@@ -124,7 +124,7 @@ func TestWebhookTakesEveryRequest(t *testing.T) {
 
 func TestStaticWebhookResponseAnswersEveryRequest(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
-		webhook, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOption{
+		webhook, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOptions{
 			Response: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"X-Static": {"yes"}}, Body: io.NopCloser(bytes.NewBufferString("thanks"))},
 		})
 		if err != nil {
@@ -182,7 +182,7 @@ func testManualWebhook(t *testing.T, encrypted bool) {
 		}))
 	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
-		webhook, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOption{Manual: true})
+		webhook, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOptions{Manual: true})
 		if err != nil {
 			return webhookOutput{}, err
 		}

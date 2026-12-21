@@ -25,7 +25,7 @@ type hookWorkflow struct {
 }
 
 func hookRun(ctx context.Context, input hookWorkflow) ([]hookPayload, error) {
-	hook := workflow.CreateHook[hookPayload](ctx, workflow.HookOption{Token: input.Token, Metadata: customData{input.CustomData}})
+	hook := workflow.CreateHook[hookPayload](ctx, workflow.HookOptions{Token: input.Token, Metadata: customData{input.CustomData}})
 	defer hook.Dispose(ctx)
 	payloads := []hookPayload{}
 	for payload, err := range hook.Values(ctx) {
@@ -58,7 +58,7 @@ type hookCleanupTestWorkflow struct {
 }
 
 func hookCleanupTestRun(ctx context.Context, input hookCleanupTestWorkflow) (cleanupResult, error) {
-	hook := workflow.CreateHook[messagePayload](ctx, workflow.HookOption{Token: input.Token, Metadata: customData{input.CustomData}})
+	hook := workflow.CreateHook[messagePayload](ctx, workflow.HookOptions{Token: input.Token, Metadata: customData{input.CustomData}})
 	defer hook.Dispose(ctx)
 	payload, err := hook.Next(ctx)
 	if err != nil {
@@ -81,7 +81,7 @@ type hookDisposeTestWorkflow struct {
 }
 
 func hookDisposeTestRun(ctx context.Context, input hookDisposeTestWorkflow) (disposeResult, error) {
-	hook := workflow.CreateHook[messagePayload](ctx, workflow.HookOption{Token: input.Token, Metadata: customData{input.CustomData}})
+	hook := workflow.CreateHook[messagePayload](ctx, workflow.HookOptions{Token: input.Token, Metadata: customData{input.CustomData}})
 	payload, err := hook.Next(ctx)
 	if err != nil {
 		return disposeResult{}, err
@@ -110,7 +110,7 @@ type hookGetConflictWorkflow struct {
 }
 
 func hookGetConflictRun(ctx context.Context, input hookGetConflictWorkflow) (conflictResult, error) {
-	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOption{Token: input.Token, Metadata: customData{input.CustomData}})
+	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOptions{Token: input.Token, Metadata: customData{input.CustomData}})
 	defer hook.Dispose(ctx)
 	conflict, err := hook.GetConflict(ctx)
 	if err != nil {
@@ -138,7 +138,7 @@ type hookGetConflictWithPriorStepWorkflow struct {
 }
 
 func hookGetConflictWithPriorStepRun(ctx context.Context, input hookGetConflictWithPriorStepWorkflow) (conflictResult, error) {
-	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOption{Token: input.Token, Metadata: customData{input.CustomData}})
+	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOptions{Token: input.Token, Metadata: customData{input.CustomData}})
 	defer hook.Dispose(ctx)
 	step := workflow.Background(ctx, hookGetConflictStep, input.CustomData)
 	conflict, err := hook.GetConflict(ctx)
@@ -165,7 +165,7 @@ type hookGetConflictWithParallelStepWorkflow struct {
 }
 
 func hookGetConflictWithParallelStepRun(ctx context.Context, input hookGetConflictWithParallelStepWorkflow) (conflictResult, error) {
-	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOption{Token: input.Token, Metadata: customData{input.CustomData}})
+	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOptions{Token: input.Token, Metadata: customData{input.CustomData}})
 	defer hook.Dispose(ctx)
 	// Go has no concurrent workflow branches, so the step starts first and
 	// the claim is awaited while it runs.
@@ -202,7 +202,7 @@ type hookGetConflictThenStepParallelWorkflow struct {
 }
 
 func hookGetConflictThenStepParallelRun(ctx context.Context, input hookGetConflictThenStepParallelWorkflow) (parallelConflictResult, error) {
-	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOption{Token: input.Token, Metadata: customData{input.CustomData}})
+	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOptions{Token: input.Token, Metadata: customData{input.CustomData}})
 	defer hook.Dispose(ctx)
 	// Step B follows the claim, which settles while step A runs.
 	if _, err := hook.GetConflict(ctx); err != nil {
@@ -240,7 +240,7 @@ type hookMinRetentionWorkflow struct {
 
 func hookMinRetentionRun(ctx context.Context, input hookMinRetentionWorkflow) (retentionResult, error) {
 	// Left undisposed, so the token stays reserved after the run ends.
-	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOption{Token: input.Token, MinRetention: time.Duration(input.MinRetentionMs) * time.Millisecond})
+	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOptions{Token: input.Token, MinRetention: time.Duration(input.MinRetentionMs) * time.Millisecond})
 	conflict, err := hook.GetConflict(ctx)
 	if err != nil {
 		return retentionResult{}, err
@@ -268,7 +268,7 @@ type hookClaimOnlyMutexWorkflow struct {
 }
 
 func hookClaimOnlyMutexRun(ctx context.Context, input hookClaimOnlyMutexWorkflow) (mutexResult, error) {
-	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[struct{}](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	conflict, err := hook.GetConflict(ctx)
 	if err != nil {
@@ -303,7 +303,7 @@ type hookAdoptOwnerResultWorkflow struct {
 }
 
 func hookAdoptOwnerResultRun(ctx context.Context, input hookAdoptOwnerResultWorkflow) (adoptResult, error) {
-	hook := workflow.CreateHook[valuePayload](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[valuePayload](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	conflict, err := hook.GetConflict(ctx)
 	if err != nil {
@@ -340,7 +340,7 @@ type hookSignalOwnerWorkflow struct {
 }
 
 func hookSignalOwnerRun(ctx context.Context, input hookSignalOwnerWorkflow) (signalResult, error) {
-	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	conflict, err := hook.GetConflict(ctx)
 	if err != nil {
@@ -373,7 +373,7 @@ type hookTokenReuseLoopWorkflow struct {
 func hookTokenReuseLoopRun(ctx context.Context, input hookTokenReuseLoopWorkflow) (reuseResult, error) {
 	received := []string{}
 	for round := range input.Rounds {
-		hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOption{Token: input.Token})
+		hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOptions{Token: input.Token})
 		conflict, err := hook.GetConflict(ctx)
 		if err != nil {
 			return reuseResult{}, err
@@ -403,7 +403,7 @@ type hookWithSleepWorkflow struct {
 }
 
 func hookWithSleepRun(ctx context.Context, input hookWithSleepWorkflow) ([]processed, error) {
-	hook := workflow.CreateHook[sleepHookPayload](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[sleepHookPayload](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	// A sleep that does not end during the test.
 	workflow.Timer(ctx, 24*time.Hour)
@@ -435,7 +435,7 @@ type hookWithSleepFinalStepWorkflow struct {
 }
 
 func hookWithSleepFinalStepRun(ctx context.Context, input hookWithSleepFinalStepWorkflow) (finalStepResult, error) {
-	hook := workflow.CreateHook[sleepHookPayload](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[sleepHookPayload](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	workflow.Timer(ctx, 24*time.Hour)
 	result := finalStepResult{Seen: []int{}}
@@ -510,7 +510,7 @@ func retainedInterleavingRun(ctx context.Context, input retainedInterleavingWork
 	if err := workflow.Sleep(ctx, time.Second); err != nil {
 		return out, err
 	}
-	hook := workflow.CreateHook[deltaPayload](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[deltaPayload](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	g := workflow.Background(ctx, add, pair{out.E + out.F, 100})
 	if err := workflow.Join(ctx, hook, g); err != nil {
@@ -540,7 +540,7 @@ type hookRaceAfterLostRaceWorkflow struct {
 }
 
 func hookRaceAfterLostRaceRun(ctx context.Context, input hookRaceAfterLostRaceWorkflow) (raceOutcome, error) {
-	hook := workflow.CreateHook[valuePayload](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[valuePayload](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	first, err := raceHook(ctx, hook, time.Second, "sleep")
 	if err != nil {
@@ -565,7 +565,7 @@ type hookRaceLoopAfterLostRacesWorkflow struct {
 }
 
 func hookRaceLoopAfterLostRacesRun(ctx context.Context, input hookRaceLoopAfterLostRacesWorkflow) (lostRaces, error) {
-	hook := workflow.CreateHook[valuePayload](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[valuePayload](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	var result lostRaces
 	for range 2 {
@@ -589,7 +589,7 @@ type hookRaceOncePromiseWorkflow struct {
 }
 
 func hookRaceOncePromiseRun(ctx context.Context, input hookRaceOncePromiseWorkflow) (raceOutcome, error) {
-	hook := workflow.CreateHook[valuePayload](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[valuePayload](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	first, err := raceHook(ctx, hook, time.Second, "timeout")
 	if err != nil {

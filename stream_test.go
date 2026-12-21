@@ -52,7 +52,7 @@ func TestRunStreamsReadFromAChunkIndex(t *testing.T) {
 	if err := writer.CloseStream(); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := run.Reader(ctx, workflow.ReaderOption{StartIndex: 1})
+	reader, err := run.Reader(ctx, workflow.ReaderOptions{StartIndex: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestNamedStreamReadsLastChunksAndClosedWritersRejectWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := "audit"
-	writer, err := run.Writer(ctx, workflow.WriterOption{Name: name})
+	writer, err := run.Writer(ctx, workflow.WriterOptions{Name: name})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestNamedStreamReadsLastChunksAndClosedWritersRejectWrites(t *testing.T) {
 	if _, err := writer.Write([]byte("later")); err == nil {
 		t.Fatal("closed writer accepted another write")
 	}
-	reader, err := run.Reader(ctx, workflow.ReaderOption{Name: name, StartIndex: -2})
+	reader, err := run.Reader(ctx, workflow.ReaderOptions{Name: name, StartIndex: -2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestWriterOfAMissingRunIsAFatalKeyLookupError(t *testing.T) {
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
-	run, err := workflow.Get[streamOutput](ctx, string(worlds.NewRunID()))
+	run, err := workflow.GetRun[streamOutput](ctx, string(worlds.NewRunID()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestStreamWritesAndReadsRecordClientSpans(t *testing.T) {
 	if err := writer.CloseStream(); err != nil {
 		t.Fatal(err)
 	}
-	reader, err := run.Reader(ctx, workflow.ReaderOption{StartIndex: 1})
+	reader, err := run.Reader(ctx, workflow.ReaderOptions{StartIndex: 1})
 	if err != nil {
 		t.Fatal(err)
 	}

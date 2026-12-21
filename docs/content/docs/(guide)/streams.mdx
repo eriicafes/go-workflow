@@ -18,7 +18,7 @@ Write to a stream from a **step** with `workflow.Writer`:
 
 ```go
 func writeProgress(ctx context.Context, count int) (struct{}, error) {
-	writer, err := workflow.Writer(ctx, workflow.WriterOption{Name: "progress"})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: "progress"})
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -49,7 +49,7 @@ write the same stream at once: each writer's chunks stay in order, and
 different writers' chunks interleave. Call `CloseStream` once the
 stream is complete, from the writer that finishes it.
 
-Omit `WriterOption` to write the run's default stream.
+Omit `WriterOptions` to write the run's default stream.
 
 <Callout type="info" title="Streams are I/O">
 Inside a run, streams can only be used in step context. `Writer` and `Reader` return
@@ -62,7 +62,7 @@ Inside a run, streams can only be used in step context. `Writer` and `Reader` re
 `workflow.Reader` reads a stream of the run the step belongs to:
 
 ```go
-reader, err := workflow.Reader(ctx, workflow.ReaderOption{Name: "progress"})
+reader, err := workflow.Reader(ctx, workflow.ReaderOptions{Name: "progress"})
 ```
 
 ## Reading outside a run
@@ -70,16 +70,16 @@ reader, err := workflow.Reader(ctx, workflow.ReaderOption{Name: "progress"})
 A `Run` handle reads its run's streams from anywhere a Client is available:
 
 ```go
-run, err := workflow.Get[workflows.GenerateReportResult](ctx, runID)
+run, err := workflow.GetRun[workflows.GenerateReportResult](ctx, runID)
 if err != nil {
 	return err
 }
 
 // From the beginning.
-reader, err := run.Reader(ctx, workflow.ReaderOption{Name: "progress"})
+reader, err := run.Reader(ctx, workflow.ReaderOptions{Name: "progress"})
 
 // The last three writes onward.
-reader, err = run.Reader(ctx, workflow.ReaderOption{Name: "progress", StartIndex: -3})
+reader, err = run.Reader(ctx, workflow.ReaderOptions{Name: "progress", StartIndex: -3})
 ```
 
 Each write is one **chunk**, numbered from zero. `StartIndex` picks the chunk
@@ -98,7 +98,7 @@ Streaming to an HTTP response:
 
 ```go
 mux.HandleFunc("GET /reports/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
-	run, err := workflow.Get[workflows.GenerateReportResult](r.Context(), r.PathValue("id"))
+	run, err := workflow.GetRun[workflows.GenerateReportResult](r.Context(), r.PathValue("id"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -106,7 +106,7 @@ mux.HandleFunc("GET /reports/{id}/progress", func(w http.ResponseWriter, r *http
 
 	// A reconnecting client passes the index after the last chunk it saw.
 	start, _ := strconv.Atoi(r.URL.Query().Get("startIndex"))
-	reader, err := run.Reader(r.Context(), workflow.ReaderOption{Name: "progress", StartIndex: start})
+	reader, err := run.Reader(r.Context(), workflow.ReaderOptions{Name: "progress", StartIndex: start})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

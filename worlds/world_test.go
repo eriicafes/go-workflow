@@ -143,7 +143,7 @@ func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
 	if err := first.Write(ctx, [][]byte{[]byte("x")}); err == nil {
 		t.Fatal("released writer accepted a write")
 	}
-	if err := second.CloseStream(ctx); err != nil {
+	if err := second.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
 	third, err := worlds.CreateStreamWriteSession(ctx, world, input)

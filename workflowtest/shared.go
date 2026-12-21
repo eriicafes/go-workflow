@@ -131,7 +131,7 @@ func conformSharedStreams(t *testing.T, a, b worlds.World) {
 	if err != nil || len(chunks.Data) != 1 || string(chunks.Data[0].Data) != "y" {
 		t.Fatalf("chunks of the second instance's writer = %#v err=%v", chunks, err)
 	}
-	if err := first.CloseStream(ctx); err != nil {
+	if err := first.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
 	conformExpectDropped(t, second.Write(ctx, [][]byte{[]byte("z")}), "write after another instance closed the stream")

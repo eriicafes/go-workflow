@@ -259,14 +259,14 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 
 ```go
 func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, options ...StartOptions) (*Run[Out], error)
-func Get[Out any](ctx context.Context, runID string) (*Run[Out], error)
+func GetRun[Out any](ctx context.Context, runID string) (*Run[Out], error)
 func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 ```
 
 | Function | Context | Description |
 | --- | --- | --- |
 | `Start` | W, S, O | Starts a run. In workflow context starts a child run. |
-| `Get` | W, S, O | Handle to an existing run. |
+| `GetRun` | W, S, O | Handle to an existing run. |
 | `DeleteRuns` | S, O | Deletes the data of 1 to 100 finished runs. See [Deleting run data](/docs/runs#deleting-run-data). |
 
 ```go
@@ -296,13 +296,13 @@ See [Start options](/docs/runs#start-options) for what each option does.
 func (r *Run[Out]) ID() string
 func (r *Run[Out]) Value(ctx context.Context) (Out, error)
 func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out]
-func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelOptions) error
+func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelRunOptions) error
 func (r *Run[Out]) Status(ctx context.Context) (Status, error)
 func (r *Run[Out]) Exists(ctx context.Context) (bool, error)
 func (r *Run[Out]) WorkflowName(ctx context.Context) (string, error)
-func (r *Run[Out]) WakeUp(ctx context.Context, options ...WakeOptions) (int, error)
-func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOption) (StreamReader, error)
-func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOption) (StreamWriter, error)
+func (r *Run[Out]) WakeUp(ctx context.Context, options ...StopSleepOptions) (StopSleepResult, error)
+func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error)
+func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
 ```
 
 | Method | Description |
@@ -310,7 +310,7 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOption) (StreamW
 | `ID` | Run ID. |
 | `Value` | Output once finished. Blocks in step context and outside a run. In workflow context, `ReturnValue` + `Value`. |
 | `ReturnValue` | Promise of the output (W). A child run is awaited on the parent's child-run completion hook; any other run in an inline step that waits for it. |
-| `Cancel` | Cancels the run, with `CancelOptions.Reason` recorded on its `run_cancelled`. Uses an inline step in workflow context. |
+| `Cancel` | Cancels the run, with `CancelRunOptions.CancelReason` recorded on its `run_cancelled`. Uses an inline step in workflow context. |
 | `Status` | Current status. |
 | `Exists` | Whether the run is recorded. |
 | `WorkflowName` | Workflow name. |
@@ -319,8 +319,12 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOption) (StreamW
 | `Writer` | Writes a stream (S, O). |
 
 ```go
-type WakeOptions struct {
+type StopSleepOptions struct {
 	CorrelationIDs []string // empty settles every pending wait
+}
+
+type StopSleepResult struct {
+	StoppedCount int // timers the wake completed
 }
 ```
 
@@ -339,8 +343,8 @@ type WakeOptions struct {
 ## Hooks
 
 ```go
-func CreateHook[T any](ctx context.Context, options ...HookOption) *Hook[T]
-func DefineHook[T any](options ...HookOption) HookDefinition[T]
+func CreateHook[T any](ctx context.Context, options ...HookOptions) *Hook[T]
+func DefineHook[T any](options ...HookOptions) HookDefinition[T]
 func (d HookDefinition[T]) Create(ctx context.Context) *Hook[T]
 func ResumeHook[T any](ctx context.Context, token string, value T) error
 func ResumeHookWithRetries[T any](ctx context.Context, token string, value T, attempts int, interval time.Duration) error
@@ -359,7 +363,7 @@ func NewHookToken() string
 | `NewHookToken` | — | Random 21-character token. |
 
 ```go
-type HookOption struct {
+type HookOptions struct {
 	Token        string        // empty generates a replay-stable token
 	MinRetention time.Duration // reserve until creation plus duration; Dispose releases immediately
 	Force        bool          // take the token over from another run
@@ -391,7 +395,7 @@ A hook's `ClaimedFrom` field identifies the previous token owner through `RunID`
 ## Webhooks
 
 ```go
-func CreateWebhook[T any](ctx context.Context, options ...WebhookOption) (*Webhook[T], error)
+func CreateWebhook[T any](ctx context.Context, options ...WebhookOptions) (*Webhook[T], error)
 ```
 
 | Function | Context | Description |
@@ -399,7 +403,7 @@ func CreateWebhook[T any](ctx context.Context, options ...WebhookOption) (*Webho
 | `CreateWebhook` | W | Creates a webhook with a token drawn from the run's seed. |
 
 ```go
-type WebhookOption struct {
+type WebhookOptions struct {
 	Response *http.Response // static response to every request, body up to 128 KiB
 	Manual   bool           // hold each request until a step calls RespondWith
 }
@@ -449,8 +453,8 @@ in a step; pass the request to the step as its input.
 ## Streams
 
 ```go
-func Writer(ctx context.Context, options ...WriterOption) (StreamWriter, error)
-func Reader(ctx context.Context, options ...ReaderOption) (StreamReader, error)
+func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
+func Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error)
 ```
 
 | Function | Context | Description |
@@ -459,7 +463,7 @@ func Reader(ctx context.Context, options ...ReaderOption) (StreamReader, error)
 | `Reader` | S | Reader from `StartIndex`. Negative indexes count from the end. |
 
 ```go
-type WriterOption struct{ Name string } // empty is the default stream
+type WriterOptions struct{ Name string } // empty is the default stream
 type StreamWriter interface {
 	io.Writer           // buffers one chunk per Write
 	WriteValue(v any) error // buffers v as one chunk, encoded as a payload
@@ -467,7 +471,7 @@ type StreamWriter interface {
 	Flush() error       // waits until buffered chunks are stored
 	CloseStream() error // stores what is buffered and closes the stream for every writer
 }
-type ReaderOption struct {
+type ReaderOptions struct {
 	Name       string // empty is the default stream
 	StartIndex int    // first chunk; negative counts back from the end
 }

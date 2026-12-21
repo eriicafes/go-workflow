@@ -31,14 +31,14 @@ func webhookRun(ctx context.Context, _ webhookWorkflow) ([]webhookPayload, error
 	if err != nil {
 		return nil, err
 	}
-	withStatic, err := workflow.CreateWebhook[any](ctx, workflow.WebhookOption{Response: &http.Response{
+	withStatic, err := workflow.CreateWebhook[any](ctx, workflow.WebhookOptions{Response: &http.Response{
 		StatusCode: http.StatusPaymentRequired,
 		Body:       io.NopCloser(strings.NewReader("Hello from static response!")),
 	}})
 	if err != nil {
 		return nil, err
 	}
-	withManual, err := workflow.CreateWebhook[any](ctx, workflow.WebhookOption{Manual: true})
+	withManual, err := workflow.CreateWebhook[any](ctx, workflow.WebhookOptions{Manual: true})
 	if err != nil {
 		return nil, err
 	}

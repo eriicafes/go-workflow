@@ -77,7 +77,7 @@ type modelCallInput struct {
 	ResponseFormat *provider.ResponseFormat `json:"responseFormat,omitempty"`
 	// Writer names the stream a streamed call writes its parts to. Nil
 	// writes nothing.
-	Writer *workflow.WriterOption `json:"writer,omitempty"`
+	Writer *workflow.WriterOptions `json:"writer,omitempty"`
 }
 
 // modelCallResult is the recorded result of a model call step.

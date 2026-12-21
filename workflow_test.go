@@ -253,7 +253,7 @@ func TestRunValueInWorkflowReadsFinishedAndCancelledRuns(t *testing.T) {
 		}
 		_, cancelErr := cancelled.Value(ctx)
 		// A handle from Get is not a child of this run: a step waits for it.
-		other, err := workflow.Get[gatedChildOutput](ctx, finished.ID())
+		other, err := workflow.GetRun[gatedChildOutput](ctx, finished.ID())
 		if err != nil {
 			return output, err
 		}
@@ -429,7 +429,7 @@ func TestRunMetadataReadsSkipPayloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx = workflow.NewContext(ctx, workflow.NewClient(payloadlessWorld{inner}))
-	run, err := workflow.Get[string](ctx, string(runTarget))
+	run, err := workflow.GetRun[string](ctx, string(runTarget))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,12 +504,12 @@ func TestRunWakeCompletesPendingDurableWaits(t *testing.T) {
 	t.Fatal("timer was not created")
 
 ready:
-	count, err := run.WakeUp(ctx)
+	woken, err := run.WakeUp(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 {
-		t.Fatalf("wake count = %d", count)
+	if woken.StoppedCount != 1 {
+		t.Fatalf("wake count = %d", woken.StoppedCount)
 	}
 	if _, err := run.Value(ctx); err != nil {
 		t.Fatal(err)
@@ -539,14 +539,14 @@ func TestStartAndGetCoverRunLifecycle(t *testing.T) {
 	if status, err := run.Status(ctx); err != nil || !status.Terminal() {
 		t.Fatalf("run status = %s, %v", status, err)
 	}
-	loaded, err := workflow.Get[pointerWorkflowOutput](ctx, run.ID())
+	loaded, err := workflow.GetRun[pointerWorkflowOutput](ctx, run.ID())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if output, err := loaded.Value(ctx); err != nil || output.Value != 42 {
 		t.Fatalf("loaded output = %#v, %v", output, err)
 	}
-	missing, err := workflow.Get[pointerWorkflowOutput](ctx, "wrun_missing")
+	missing, err := workflow.GetRun[pointerWorkflowOutput](ctx, "wrun_missing")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -821,7 +821,7 @@ type regionalWorld struct {
 	regions *sync.Map
 }
 
-func (w regionalWorld) RegionRunID(id worlds.RunID, region worlds.Region) worlds.RunID {
+func (w regionalWorld) CreateRunID(id worlds.RunID, region worlds.Region) worlds.RunID {
 	if region == "" {
 		region = "iad1"
 	}
@@ -914,7 +914,7 @@ func TestStartHook(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input startHookInput) (string, error) {
-		return workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token}).Next(ctx)
+		return workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
 	}))
 	server := httptest.NewServer(worlds.HTTPHandler(world, "/v1/workflow"))
 	defer server.Close()
@@ -962,7 +962,7 @@ func (startHookParentInput) Workflow(string) {}
 func TestStartInAWorkflowReadsAStartHookConflictOnItsFirstAttempt(t *testing.T) {
 	world := testworld.New(worlds.Runners(
 		workflow.Use(func(ctx context.Context, input startHookInput) (string, error) {
-			return workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token}).Next(ctx)
+			return workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
 		}),
 		// The parent starts a child whose start hook token is already held.
 		workflow.Use(func(ctx context.Context, input startHookParentInput) (string, error) {
@@ -1077,15 +1077,15 @@ func TestRunWakeUpFiltersWaitCorrelationIDs(t *testing.T) {
 	if len(waitIDs) != 2 {
 		t.Fatalf("wait IDs = %#v", waitIDs)
 	}
-	if count, err := run.WakeUp(ctx, workflow.WakeOptions{CorrelationIDs: waitIDs[:1]}); err != nil || count != 1 {
-		t.Fatalf("filtered wake count = %d, %v", count, err)
+	if woken, err := run.WakeUp(ctx, workflow.StopSleepOptions{CorrelationIDs: waitIDs[:1]}); err != nil || woken.StoppedCount != 1 {
+		t.Fatalf("filtered wake count = %d, %v", woken.StoppedCount, err)
 	}
 	if status, err := run.Status(ctx); err != nil || status.Terminal() {
 		t.Fatalf("run status after one wake = %s, %v", status, err)
 	}
 	// The first wake's flow may not have completed its wait yet.
-	if count, err := run.WakeUp(ctx); err != nil || count < 1 {
-		t.Fatalf("remaining wake count = %d, %v", count, err)
+	if woken, err := run.WakeUp(ctx); err != nil || woken.StoppedCount < 1 {
+		t.Fatalf("remaining wake count = %d, %v", woken.StoppedCount, err)
 	}
 	if _, err := run.Value(ctx); err != nil {
 		t.Fatal(err)
@@ -1098,11 +1098,11 @@ type streamAccessOutput struct{ WorkflowErr string }
 func (streamAccessInput) Workflow(streamAccessOutput) {}
 
 func writeOwnStream(ctx context.Context, runID string) (struct{}, error) {
-	run, err := workflow.Get[streamAccessOutput](ctx, runID)
+	run, err := workflow.GetRun[streamAccessOutput](ctx, runID)
 	if err != nil {
 		return struct{}{}, err
 	}
-	writer, err := run.Writer(ctx, workflow.WriterOption{Name: "side"})
+	writer, err := run.Writer(ctx, workflow.WriterOptions{Name: "side"})
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -1116,7 +1116,7 @@ func writeOwnStream(ctx context.Context, runID string) (struct{}, error) {
 func TestRunStreamsWorkInStepsNotWorkflowCode(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ streamAccessInput) (streamAccessOutput, error) {
 		runID := workflow.GetWorkflowMetadata(ctx).RunID
-		run, err := workflow.Get[streamAccessOutput](ctx, runID)
+		run, err := workflow.GetRun[streamAccessOutput](ctx, runID)
 		if err != nil {
 			return streamAccessOutput{}, err
 		}
@@ -1138,7 +1138,7 @@ func TestRunStreamsWorkInStepsNotWorkflowCode(t *testing.T) {
 	if output.WorkflowErr != workflow.ErrNotInStep.Error() {
 		t.Fatalf("Run.Writer in workflow code error = %q, want ErrNotInStep", output.WorkflowErr)
 	}
-	reader, err := run.Reader(ctx, workflow.ReaderOption{Name: "side"})
+	reader, err := run.Reader(ctx, workflow.ReaderOptions{Name: "side"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1335,8 +1335,8 @@ func TestRunWakeUpInWorkflowWakesAChildTimer(t *testing.T) {
 			// created its timer replays the same way.
 			for range 100 {
 				woken, err := child.WakeUp(ctx)
-				if err != nil || woken != 0 {
-					return wakeParentOutput{Woken: woken, Child: child.ID()}, err
+				if err != nil || woken.StoppedCount != 0 {
+					return wakeParentOutput{Woken: woken.StoppedCount, Child: child.ID()}, err
 				}
 				if err := workflow.Sleep(ctx, 10*time.Millisecond); err != nil {
 					return wakeParentOutput{}, err
@@ -1356,7 +1356,7 @@ func TestRunWakeUpInWorkflowWakesAChildTimer(t *testing.T) {
 	if err != nil || output.Woken != 1 {
 		t.Fatalf("output = %#v, err = %v, want one timer woken", output, err)
 	}
-	child, err := workflow.Get[wakeChildOutput](ctx, output.Child)
+	child, err := workflow.GetRun[wakeChildOutput](ctx, output.Child)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1448,7 +1448,7 @@ func TestRunCancellationLetsRunningStepFinish(t *testing.T) {
 
 func TestRunCanCancelItselfThroughAnInlineStep(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ timerInput) (timerOutput, error) {
-		run, err := workflow.Get[timerOutput](ctx, workflow.GetWorkflowMetadata(ctx).RunID)
+		run, err := workflow.GetRun[timerOutput](ctx, workflow.GetWorkflowMetadata(ctx).RunID)
 		if err != nil {
 			return timerOutput{}, err
 		}
@@ -1525,7 +1525,7 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 		if _, err := workflow.Step(ctx, writeSecret, secret); err != nil {
 			return encryptedOutput{}, err
 		}
-		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: "encrypted-" + workflow.GetWorkflowMetadata(ctx).RunID})
+		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: "encrypted-" + workflow.GetWorkflowMetadata(ctx).RunID})
 		resumed, err := hook.Next(ctx)
 		if err != nil {
 			return encryptedOutput{}, err
@@ -1662,7 +1662,7 @@ func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 		if err != nil {
 			return routedOutput{}, err
 		}
-		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: "routed"})
+		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: "routed"})
 		defer hook.Dispose(ctx)
 		resumed, err := hook.Next(ctx)
 		return routedOutput{Value: value + ":" + resumed}, err
@@ -1725,10 +1725,10 @@ func TestRunCancelRecordsItsReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A reason over the limit is refused, and cancels nothing.
-	if err := run.Cancel(ctx, workflow.CancelOptions{Reason: strings.Repeat("r", worlds.MaxCancelReasonLength+1)}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if err := run.Cancel(ctx, workflow.CancelRunOptions{CancelReason: strings.Repeat("r", worlds.MaxCancelReasonLength+1)}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("cancel with a long reason = %v, want ErrEventInvalid", err)
 	}
-	if err := run.Cancel(ctx, workflow.CancelOptions{Reason: "duplicate order"}); err != nil {
+	if err := run.Cancel(ctx, workflow.CancelRunOptions{CancelReason: "duplicate order"}); err != nil {
 		t.Fatal(err)
 	}
 	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})

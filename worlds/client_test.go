@@ -347,7 +347,7 @@ func TestHTTPClientReturnsWorldErrors(t *testing.T) {
 	if hook, ok, err := workflow.GetHook[string](ctx, "token-missing"); hook != nil || ok || err != nil {
 		t.Fatalf("GetHook = %v, %v, %v, want not found", hook, ok, err)
 	}
-	run, err := workflow.Get[clientOutput](ctx, "wrun_missing")
+	run, err := workflow.GetRun[clientOutput](ctx, "wrun_missing")
 	if err != nil {
 		t.Fatal(err)
 	}

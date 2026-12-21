@@ -15,15 +15,15 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// WriterOption holds the options to Writer and Run.Writer.
-type WriterOption struct {
+// WriterOptions holds the options to Writer and Run.Writer.
+type WriterOptions struct {
 	// Name is the stream name. The zero value names the run's default stream.
 	Name string
 }
 
-func writerOption(values []WriterOption) WriterOption {
+func writerOption(values []WriterOptions) WriterOptions {
 	if len(values) == 0 {
-		return WriterOption{}
+		return WriterOptions{}
 	}
 	return values[len(values)-1]
 }
@@ -60,7 +60,7 @@ type StreamWriter interface {
 // When the step function returns, the writer is closed if it is still open,
 // before the step's result is recorded, so a completed step's chunks are
 // stored. A failed store fails the step.
-func Writer(ctx context.Context, options ...WriterOption) (StreamWriter, error) {
+func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error) {
 	execution, ok := stepExecutionFromContext(ctx)
 	if !ok {
 		if _, ok := workflowExecutionFromContext(ctx); ok {
@@ -216,7 +216,7 @@ func (w *streamWriter) Close() error {
 func (w *streamWriter) CloseStream() error {
 	return w.finish(func(ctx context.Context) error {
 		started := time.Now()
-		if err := w.writer.CloseStream(ctx); err != nil {
+		if err := w.writer.Close(ctx); err != nil {
 			return err
 		}
 		recordStreamSpan(w.ctx, "workflow.stream.close", started, w.runID, w.name,
@@ -246,8 +246,8 @@ func (w *streamWriter) finish(end func(context.Context) error) error {
 	return end(ctx)
 }
 
-// ReaderOption holds the options to Reader and Run.Reader.
-type ReaderOption struct {
+// ReaderOptions holds the options to Reader and Run.Reader.
+type ReaderOptions struct {
 	// Name is the stream name. The zero value names the run's default stream.
 	Name string
 	// StartIndex is the index of the chunk to start reading at. Each write is
@@ -256,9 +256,9 @@ type ReaderOption struct {
 	StartIndex int
 }
 
-func readerOption(values []ReaderOption) ReaderOption {
+func readerOption(values []ReaderOptions) ReaderOptions {
 	if len(values) == 0 {
-		return ReaderOption{}
+		return ReaderOptions{}
 	}
 	return values[len(values)-1]
 }
@@ -268,10 +268,10 @@ func readerOption(values []ReaderOption) ReaderOption {
 type StreamChunk = worlds.StreamChunk
 
 // Reader returns a reader for a stream of the run ctx belongs to, from
-// ReaderOption.StartIndex. Reads block until data is written and return io.EOF
+// ReaderOptions.StartIndex. Reads block until data is written and return io.EOF
 // once the stream is closed. It must be called in step context. It returns
 // ErrNotInStep in workflow context and ErrNoWorkflow outside a run.
-func Reader(ctx context.Context, options ...ReaderOption) (StreamReader, error) {
+func Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error) {
 	execution, ok := stepExecutionFromContext(ctx)
 	if !ok {
 		if _, ok := workflowExecutionFromContext(ctx); ok {
@@ -321,7 +321,7 @@ type streamReader struct {
 	deliveredBytes int
 }
 
-func newStreamReader(ctx context.Context, client Client, runID worlds.RunID, options ReaderOption) *streamReader {
+func newStreamReader(ctx context.Context, client Client, runID worlds.RunID, options ReaderOptions) *streamReader {
 	return &streamReader{ctx: ctx, client: client, runID: runID, name: worlds.UserStreamName(runID, options.Name), startIndex: options.StartIndex}
 }
 

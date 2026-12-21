@@ -27,7 +27,7 @@ Use `workflow.Timer` when the runner needs to do other work during a wait.
 For example, race an approval hook against a reminder timer:
 
 ```go
-approved := workflow.CreateHook[struct{}](ctx, workflow.HookOption{Token: "approve:" + input.OrderID})
+approved := workflow.CreateHook[struct{}](ctx, workflow.HookOptions{Token: "approve:" + input.OrderID})
 defer approved.Dispose(ctx)
 
 reminder := workflow.Timer(ctx, 48*time.Hour)
@@ -88,15 +88,15 @@ operators who want to skip a wait. In tests, run the World under
 touching the run.
 
 ```go
-run, err := workflow.Get[Result](ctx, runID)
+run, err := workflow.GetRun[Result](ctx, runID)
 if err != nil {
 	return err
 }
 
-n, err := run.WakeUp(ctx)
+result, err := run.WakeUp(ctx) // result.StoppedCount timers stopped
 ```
 
-Set `WakeOptions.CorrelationIDs` to wake only specific waits. Waking a timer
+Set `StopSleepOptions.CorrelationIDs` to wake only specific waits. Waking a timer
 used by a [timeout or deadline](/docs/cancellation#timeouts-and-deadlines)
 also triggers its cancellation.
 

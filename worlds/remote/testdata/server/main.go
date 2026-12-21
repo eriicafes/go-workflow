@@ -43,7 +43,7 @@ type Nap struct {
 func main() {
 	runners := worlds.Runners(
 		workflow.Use(func(ctx context.Context, input Review) (Decision, error) {
-			return workflow.CreateHook[Decision](ctx, workflow.HookOption{Token: input.Token}).Next(ctx)
+			return workflow.CreateHook[Decision](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
 		}),
 		workflow.Use(func(ctx context.Context, _ Nap) (string, error) {
 			if err := workflow.Sleep(ctx, time.Hour); err != nil {

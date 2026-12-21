@@ -23,7 +23,7 @@ var (
 	// use, such as a ReplayedFromRunID that is not a run ID.
 	ErrInvalidStartOptions = errors.New("workflow: invalid start options")
 	// ErrStartHookOptions matches the error of a hook that opens its run's
-	// start hook with HookOption.Metadata, MinRetention or Force, which only
+	// start hook with HookOptions.Metadata, MinRetention or Force, which only
 	// StartOptions.Hook can set.
 	ErrStartHookOptions = worlds.ErrStartHookOptions
 	// ErrResumeNotQueued reports that a hook payload was recorded but its run was not queued.

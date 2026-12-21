@@ -56,7 +56,7 @@ type StreamWriteSessionCreator interface {
 }
 
 // StreamWriteSession appends to one stream on behalf of one writer, which other
-// writers of the stream do not wait for. After Release or CloseStream it
+// writers of the stream do not wait for. After Release or Close it
 // accepts no more writes.
 type StreamWriteSession interface {
 	// Write appends chunks in order. A closed stream drops them, or
@@ -65,9 +65,9 @@ type StreamWriteSession interface {
 	// Release gives up the writer and its transport, leaving the stream open
 	// for other writers.
 	Release(ctx context.Context) error
-	// CloseStream closes the stream for every writer and gives up the
+	// Close closes the stream for every writer and gives up the
 	// writer.
-	CloseStream(ctx context.Context) error
+	Close(ctx context.Context) error
 }
 
 // CreateStreamWriteSession returns a writer for a stream: streamer's own when it
@@ -118,7 +118,7 @@ func (w *directStreamWriter) Release(context.Context) error {
 	return nil
 }
 
-func (w *directStreamWriter) CloseStream(ctx context.Context) error {
+func (w *directStreamWriter) Close(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.streamer.StreamsClose(ctx, StreamsCloseParams{RunID: w.runID, Name: w.name}); err != nil {
@@ -129,7 +129,7 @@ func (w *directStreamWriter) CloseStream(ctx context.Context) error {
 }
 
 // errStreamWriterDone is returned by a StreamWriteSession used after Release or
-// CloseStream.
+// Close.
 var errStreamWriterDone = errors.New("workflow: stream writer is released")
 
 type (

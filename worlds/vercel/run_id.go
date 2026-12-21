@@ -82,10 +82,10 @@ func envRegion() worlds.Region {
 	return RegionIAD1
 }
 
-// RegionRunID returns id tagged with region, or with the region of
+// CreateRunID returns id tagged with region, or with the region of
 // VERCEL_REGION, else iad1, for the empty Region or one that is not a Vercel
 // region. An id that is not wrun_ and a ULID is returned unchanged.
-func (w *World) RegionRunID(id worlds.RunID, region worlds.Region) worlds.RunID {
+func (w *World) CreateRunID(id worlds.RunID, region worlds.Region) worlds.RunID {
 	return tagRunID(id, region)
 }
 

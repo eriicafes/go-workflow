@@ -157,7 +157,7 @@ Readers block until data arrives, which synctest treats as waiting, so a test
 can read a run's stream to the end while the run sleeps between writes:
 
 ```go
-reader, err := run.Reader(ctx, workflow.ReaderOption{Name: "progress"})
+reader, err := run.Reader(ctx, workflow.ReaderOptions{Name: "progress"})
 if err != nil {
 	t.Fatal(err)
 }

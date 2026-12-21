@@ -204,19 +204,25 @@ func runWorkflowName(ctx context.Context, runID worlds.RunID) (string, error) {
 	return run.WorkflowName, err
 }
 
-// WakeOptions holds the options to WakeUp.
-type WakeOptions struct {
+// StopSleepOptions holds the options to WakeUp.
+type StopSleepOptions struct {
 	// CorrelationIDs limits WakeUp to the waits with these IDs. When empty,
 	// WakeUp settles every pending wait in the run.
 	CorrelationIDs []string
 }
 
+// StopSleepResult is the result of WakeUp: StoppedCount is the number of
+// timers it completed.
+type StopSleepResult struct {
+	StoppedCount int
+}
+
 // WakeUp settles the run's pending timers early. It queues a delivery of the
-// run that completes them before it resumes the run, and returns the number
+// run that completes them before it resumes the run, and reports the number
 // of timers that delivery completes. Waking a deadline timer triggers its
 // cancellation continuation.
-func (r *Run[Out]) WakeUp(ctx context.Context, options ...WakeOptions) (int, error) {
-	option := WakeOptions{}
+func (r *Run[Out]) WakeUp(ctx context.Context, options ...StopSleepOptions) (StopSleepResult, error) {
+	option := StopSleepOptions{}
 	if len(options) != 0 {
 		option = options[len(options)-1]
 	}
@@ -225,11 +231,13 @@ func (r *Run[Out]) WakeUp(ctx context.Context, options ...WakeOptions) (int, err
 		// does not reach waits the run created since.
 		waitIDs, err := inlineStep(execution.Context(), runPendingWaits, worlds.ClientRunsWakeParams{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
 		if err != nil || len(waitIDs) == 0 {
-			return 0, err
+			return StopSleepResult{}, err
 		}
-		return inlineStep(execution.Context(), runWakeUp, worlds.ClientRunsWakeParams{RunID: r.id, CorrelationIDs: waitIDs})
+		stopped, err := inlineStep(execution.Context(), runWakeUp, worlds.ClientRunsWakeParams{RunID: r.id, CorrelationIDs: waitIDs})
+		return StopSleepResult{StoppedCount: stopped}, err
 	}
-	return runWakeUp(NewContext(ctx, r.client), worlds.ClientRunsWakeParams{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
+	stopped, err := runWakeUp(NewContext(ctx, r.client), worlds.ClientRunsWakeParams{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
+	return StopSleepResult{StoppedCount: stopped}, err
 }
 
 // runPendingWaits returns the pending waits of input.RunID that WakeUp would
@@ -430,20 +438,20 @@ func readFinishedRuns(ctx context.Context, runIDs []worlds.RunID) ([]worlds.RunI
 // readFinishedConcurrency is how many runs readFinishedRuns reads at once.
 const readFinishedConcurrency = 20
 
-// CancelOptions configures Run.Cancel.
-type CancelOptions struct {
-	// Reason is recorded on the run's run_cancelled event as its
+// CancelRunOptions configures Run.Cancel.
+type CancelRunOptions struct {
+	// CancelReason is recorded on the run's run_cancelled event as its
 	// cancelReason, in plain text, so tools can show why the run was
 	// cancelled. It holds at most worlds.MaxCancelReasonLength characters.
-	Reason string
+	CancelReason string
 }
 
 // Cancel cancels the run. Cancelling a run that has already finished is a
 // no-op. If multiple options are passed, the last one applies.
-func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelOptions) error {
+func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelRunOptions) error {
 	var reason string
 	if len(options) != 0 {
-		reason = options[len(options)-1].Reason
+		reason = options[len(options)-1].CancelReason
 	}
 	input := runCancelInput{RunID: r.id, Reason: reason}
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
@@ -475,11 +483,11 @@ func runCancel(ctx context.Context, input runCancelInput) (struct{}, error) {
 	return struct{}{}, err
 }
 
-// Reader returns a reader for the run's stream from ReaderOption.StartIndex,
+// Reader returns a reader for the run's stream from ReaderOptions.StartIndex,
 // for step context and for use outside a run, such as a route handler. Reads
 // block until data is written and return io.EOF once the stream is closed. It
 // returns ErrNotInStep in workflow context.
-func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOption) (StreamReader, error) {
+func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		return nil, ErrNotInStep
 	}
@@ -493,7 +501,7 @@ func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOption) (StreamR
 // ErrNotInStep in workflow context, and an *EncryptionKeyLookupError, which
 // is fatal, when the run's encryption key cannot be resolved for good, such
 // as for a run that does not exist.
-func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOption) (StreamWriter, error) {
+func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		return nil, ErrNotInStep
 	}
@@ -532,10 +540,10 @@ func Use[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, er
 	})
 }
 
-// Get returns a handle to the run with runID, using the Client in ctx. It does
+// GetRun returns a handle to the run with runID, using the Client in ctx. It does
 // not check that the run exists. It returns ErrNoClient when
 // ctx carries no Client and does not belong to a run.
-func Get[Out any](ctx context.Context, runID string) (*Run[Out], error) {
+func GetRun[Out any](ctx context.Context, runID string) (*Run[Out], error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
 		return nil, err
@@ -895,7 +903,7 @@ func startChild(ctx context.Context, input childStartInput) (_ worlds.RunID, err
 		root = string(parent.RunID)
 	}
 	// Tagging is deterministic, so a retried attempt keeps the same ID.
-	id := worlds.RegionRunID(execution.World(), worlds.NewChildRunID(worlds.StepID(StepID(ctx))), input.Settings.Region)
+	id := worlds.CreateRunID(execution.World(), worlds.NewChildRunID(worlds.StepID(StepID(ctx))), input.Settings.Region)
 	deploymentID, err := worlds.StartDeploymentID(ctx, execution.World(), input.Settings.deployment())
 	if err != nil {
 		return "", err

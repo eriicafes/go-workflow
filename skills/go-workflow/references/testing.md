@@ -29,7 +29,7 @@ mounting it.
 ## Streams
 
 Use `workflow.Writer` and `Reader` inside steps. Each write is one chunk;
-`ReaderOption.StartIndex` picks the first chunk, negative from the end, and
+`ReaderOptions.StartIndex` picks the first chunk, negative from the end, and
 `StreamReader.Next` and `TailIndex` support resuming by chunk index. Writers
 do not wait for each other and buffer their writes: `Flush` waits for them to
 be stored, `Close` gives up the writer leaving the stream open (a step closes

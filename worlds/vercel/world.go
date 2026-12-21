@@ -131,7 +131,7 @@ type World struct {
 	// environment is the environment the backend attributes the World's
 	// writes to, or "" when it is not known.
 	environment string
-	// latestURL is the deployment route LatestDeploymentID asks for the
+	// latestURL is the deployment route ResolveLatestDeploymentID asks for the
 	// latest deployment, or "" when it reports none. latest guards latestID,
 	// the deployment it last read, and latestAt, when it read it.
 	latestURL string

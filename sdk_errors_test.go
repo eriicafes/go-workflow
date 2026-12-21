@@ -162,7 +162,7 @@ func awaitChildInStep(t *testing.T, fail bool) awaitedChild {
 	var mutex sync.Mutex
 	var awaited awaitedChild
 	step := func(ctx context.Context, runID string) (struct{}, error) {
-		child, err := workflow.Get[sdkChildOutput](ctx, runID)
+		child, err := workflow.GetRun[sdkChildOutput](ctx, runID)
 		if err != nil {
 			return struct{}{}, err
 		}

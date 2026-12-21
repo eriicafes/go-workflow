@@ -277,7 +277,7 @@ type gatedChildWorkflow struct {
 }
 
 func gatedChildRun(ctx context.Context, input gatedChildWorkflow) (int, error) {
-	hook := workflow.CreateHook[map[string]any](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[map[string]any](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	if _, err := hook.Next(ctx); err != nil {
 		return 0, err

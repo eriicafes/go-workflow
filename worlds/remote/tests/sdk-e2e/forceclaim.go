@@ -33,7 +33,7 @@ func hookSupersedeOwnerRun(ctx context.Context, input hookSupersedeOwnerWorkflow
 // supersedeOwner claims token and waits for its payload, or cancels the run
 // that holds it.
 func supersedeOwner(ctx context.Context, token string, attempt int) (supersedeResult, bool, error) {
-	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOption{Token: token})
+	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOptions{Token: token})
 	defer hook.Dispose(ctx)
 	conflict, err := hook.GetConflict(ctx)
 	if err != nil {
@@ -60,7 +60,7 @@ type hookForceClaimVictimWorkflow struct {
 }
 
 func hookForceClaimVictimRun(ctx context.Context, input hookForceClaimVictimWorkflow) (forceClaimed, error) {
-	return awaitUnlessClaimed(ctx, workflow.HookOption{Token: input.Token})
+	return awaitUnlessClaimed(ctx, workflow.HookOptions{Token: input.Token})
 }
 
 type hookForceClaimVictimWorkflowForced struct {
@@ -69,7 +69,7 @@ type hookForceClaimVictimWorkflowForced struct {
 }
 
 func hookForceClaimVictimForcedRun(ctx context.Context, input hookForceClaimVictimWorkflowForced) (forceClaimed, error) {
-	return awaitUnlessClaimed(ctx, workflow.HookOption{Token: input.Token, Force: true})
+	return awaitUnlessClaimed(ctx, workflow.HookOptions{Token: input.Token, Force: true})
 }
 
 type claimerResult struct {
@@ -86,7 +86,7 @@ type hookForceClaimClaimerWorkflow struct {
 func hookForceClaimClaimerRun(ctx context.Context, input hookForceClaimClaimerWorkflow) (claimerResult, error) {
 	// Not disposed: the run's completion releases the token, and the test
 	// expects no hook_disposed in the claimer's log.
-	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOption{Token: input.Token, Force: true})
+	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOptions{Token: input.Token, Force: true})
 	conflict, err := hook.GetConflict(ctx)
 	if err != nil {
 		return claimerResult{}, err
@@ -113,7 +113,7 @@ type hookForceClaimIteratingVictimWorkflow struct {
 }
 
 func hookForceClaimIteratingVictimRun(ctx context.Context, input hookForceClaimIteratingVictimWorkflow) (iteratingResult, error) {
-	hook := workflow.CreateHook[numberPayload](ctx, workflow.HookOption{Token: input.Token})
+	hook := workflow.CreateHook[numberPayload](ctx, workflow.HookOptions{Token: input.Token})
 	defer hook.Dispose(ctx)
 	received := []int{}
 	for payload, err := range hook.Values(ctx) {
@@ -141,7 +141,7 @@ type hookForceClaimCollectorWorkflow struct {
 }
 
 func hookForceClaimCollectorRun(ctx context.Context, input hookForceClaimCollectorWorkflow) (collected, error) {
-	hook := workflow.CreateHook[numberPayload](ctx, workflow.HookOption{Token: input.Token, Force: true})
+	hook := workflow.CreateHook[numberPayload](ctx, workflow.HookOptions{Token: input.Token, Force: true})
 	defer hook.Dispose(ctx)
 	received := []int{}
 	for payload, err := range hook.Values(ctx) {
@@ -167,7 +167,7 @@ type hookForceClaimRetainedVictimWorkflow struct {
 
 func hookForceClaimRetainedVictimRun(ctx context.Context, input hookForceClaimRetainedVictimWorkflow) (receivedMessage, error) {
 	// Left undisposed, so the token outlives the run.
-	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOption{Token: input.Token, MinRetention: time.Hour})
+	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOptions{Token: input.Token, MinRetention: time.Hour})
 	payload, err := hook.Next(ctx)
 	return receivedMessage{Received: payload.Message}, err
 }
@@ -189,11 +189,11 @@ type hookForceClaimOwnHookWorkflow struct {
 }
 
 func hookForceClaimOwnHookRun(ctx context.Context, input hookForceClaimOwnHookWorkflow) (ownHookResult, error) {
-	first := workflow.CreateHook[signalPayload](ctx, workflow.HookOption{Token: input.Token})
+	first := workflow.CreateHook[signalPayload](ctx, workflow.HookOptions{Token: input.Token})
 	if _, err := first.GetConflict(ctx); err != nil {
 		return ownHookResult{}, err
 	}
-	second := workflow.CreateHook[signalPayload](ctx, workflow.HookOption{Token: input.Token, Force: true})
+	second := workflow.CreateHook[signalPayload](ctx, workflow.HookOptions{Token: input.Token, Force: true})
 	defer second.Dispose(ctx)
 	payload, err := second.Next(ctx)
 	if err != nil {
@@ -226,7 +226,7 @@ type hookForceClaimTolerantClaimerWorkflow struct {
 }
 
 func hookForceClaimTolerantClaimerRun(ctx context.Context, input hookForceClaimTolerantClaimerWorkflow) (tolerantResult, error) {
-	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOption{Token: input.Token, Force: true})
+	hook := workflow.CreateHook[signalPayload](ctx, workflow.HookOptions{Token: input.Token, Force: true})
 	defer hook.Dispose(ctx)
 	payload, err := hook.Next(ctx)
 	var conflict *workflow.HookConflictError
@@ -242,7 +242,7 @@ func hookForceClaimTolerantClaimerRun(ctx context.Context, input hookForceClaimT
 
 // awaitUnlessClaimed awaits one payload on a hook created with option, and
 // reports a takeover of its token instead of failing.
-func awaitUnlessClaimed(ctx context.Context, option workflow.HookOption) (forceClaimed, error) {
+func awaitUnlessClaimed(ctx context.Context, option workflow.HookOptions) (forceClaimed, error) {
 	hook := workflow.CreateHook[signalPayload](ctx, option)
 	defer hook.Dispose(ctx)
 	payload, err := hook.Next(ctx)

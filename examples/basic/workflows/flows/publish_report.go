@@ -32,7 +32,7 @@ func PublishReport(ctx context.Context, input workflows.PublishReport) (workflow
 		return workflows.PublishReportResult{}, err
 	}
 
-	reviews := workflow.CreateHook[workflows.Review](ctx, workflow.HookOption{
+	reviews := workflow.CreateHook[workflows.Review](ctx, workflow.HookOptions{
 		Token: workflows.ReviewToken(workflow.GetWorkflowMetadata(ctx).RunID),
 	})
 	defer reviews.Dispose(ctx)
@@ -120,7 +120,7 @@ func describeReview(review workflows.Review) string {
 // streamParagraphs writes paragraphs to the progress stream one at a time and
 // returns them joined as a draft.
 func streamParagraphs(ctx context.Context, paragraphs []string) (string, error) {
-	writer, err := workflow.Writer(ctx, workflow.WriterOption{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
 	if err != nil {
 		return "", err
 	}
@@ -138,7 +138,7 @@ func streamParagraphs(ctx context.Context, paragraphs []string) (string, error) 
 
 // announce writes a status line to the progress stream.
 func announce(ctx context.Context, line string) (struct{}, error) {
-	writer, err := workflow.Writer(ctx, workflow.WriterOption{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -154,7 +154,7 @@ func publishDraft(ctx context.Context, draft string) (string, error) {
 	}
 	location := "reports/" + workflow.StepID(ctx) + ".md"
 
-	writer, err := workflow.Writer(ctx, workflow.WriterOption{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
 	if err != nil {
 		return "", err
 	}
@@ -168,7 +168,7 @@ func publishDraft(ctx context.Context, draft string) (string, error) {
 // abandonDraft is the compensation that ends the progress stream of a run
 // that failed.
 func abandonDraft(ctx context.Context, line string) error {
-	writer, err := workflow.Writer(ctx, workflow.WriterOption{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
 	if err != nil {
 		return err
 	}
