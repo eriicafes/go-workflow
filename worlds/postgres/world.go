@@ -5,7 +5,6 @@
 package postgresworld
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -61,15 +60,20 @@ type Config struct {
 	// name, as worlds.Retentions builds it. Zero keeps that workflow's runs
 	// forever.
 	Retentions map[string]time.Duration
-	// EncryptionKey, 32 random bytes, encrypts every run's payloads with a
-	// key derived from it for the run. Empty leaves payloads unencrypted.
-	// Changing it leaves earlier runs' payloads unreadable.
-	EncryptionKey []byte
-	// EncryptionScope is the scope run keys are derived from EncryptionKey
-	// in. Worlds that share an EncryptionKey keep their runs' keys apart with
-	// different scopes. Changing it leaves earlier runs' payloads
-	// unreadable.
-	EncryptionScope string
+	// EncryptionKeys are the root keys run payloads are encrypted with, each
+	// from the run creation time its From names, so a key is rotated by
+	// adding an entry. A run uses the newest entry at or before its creation
+	// and a key derived from it for the run; runs created before the oldest
+	// entry, or under an entry without a Key, are stored unencrypted. Nil
+	// uses WORKFLOW_POSTGRES_ENCRYPTION_KEYS, a JSON array of
+	// {"id", "from", "key"} entries, or leaves payloads unencrypted. Removing
+	// an entry, or changing one, leaves its runs' payloads unreadable.
+	EncryptionKeys []EncryptionKeyEntry
+	// EncryptionKeyFunc resolves each run's key, for key schemes
+	// EncryptionKeys doesn't cover. Every process must return the same key
+	// for a run. It can't be combined with EncryptionKeys or
+	// WORKFLOW_POSTGRES_ENCRYPTION_KEYS.
+	EncryptionKeyFunc EncryptionKeyFunc
 	// SkipRecovery leaves the active runs alone when Worker starts, rather
 	// than queueing a flow for each of them again.
 	SkipRecovery bool
@@ -111,14 +115,13 @@ type World struct {
 	pool     *pgxpool.Pool
 	ownsPool bool
 	baseURL  string
-	// encryptionKey and encryptionScope are Config.EncryptionKey and
-	// Config.EncryptionScope.
-	encryptionKey   []byte
-	encryptionScope string
-	interval        time.Duration
-	concurrency     int
-	lease           time.Duration
-	notifier        *notifier
+	// encryptionKey resolves a run's key, or is nil when runs are stored
+	// unencrypted.
+	encryptionKey EncryptionKeyFunc
+	interval      time.Duration
+	concurrency   int
+	lease         time.Duration
+	notifier      *notifier
 	// announcing tracks the notifications sent after commits, which Close
 	// waits for.
 	announcing sync.WaitGroup
@@ -168,7 +171,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config) (*World, error)
 	if config.BaseURL == "" {
 		return nil, errors.New("workflow/postgres: base URL is required")
 	}
-	if err := worlds.CheckEncryptionKey(config.EncryptionKey); err != nil {
+	encryptionKey, err := encryptionKeyFunc(config)
+	if err != nil {
 		return nil, err
 	}
 	baseURL, err := worlds.NormalizeBaseURL(config.BaseURL)
@@ -200,8 +204,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config) (*World, error)
 		hookRetentionLimit: limit,
 		pool:               pool,
 		baseURL:            baseURL,
-		encryptionKey:      bytes.Clone(config.EncryptionKey),
-		encryptionScope:    config.EncryptionScope,
+		encryptionKey:      encryptionKey,
 		interval:           config.PollInterval,
 		concurrency:        config.Concurrency,
 		lease:              config.LeaseDuration,
@@ -349,14 +352,14 @@ func (w *World) recoverOnce(ctx context.Context) error {
 	return nil
 }
 
-// EncryptionKeyForRun returns the key of a run's payloads, derived from
-// Config.EncryptionKey in Config.EncryptionScope, or nil when the World has
-// no key.
-func (w *World) EncryptionKeyForRun(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
-	if len(w.encryptionKey) == 0 {
+// EncryptionKeyForRun returns the key of a run's payloads, as
+// Config.EncryptionKeys or Config.EncryptionKeyFunc resolve it, or nil when
+// the run is stored unencrypted.
+func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
+	if w.encryptionKey == nil {
 		return nil, nil
 	}
-	return worlds.DeriveRunKey(w.encryptionKey, w.encryptionScope, runID)
+	return w.encryptionKey(ctx, runID, deploymentID)
 }
 
 // hookRetentionLimit returns the cap on a hook's token retention:

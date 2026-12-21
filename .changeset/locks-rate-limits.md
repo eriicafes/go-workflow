@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Add `workflow.CreateLock` and `workflow.CreateRateLimit`, which the testworld, local, Postgres and AWS Worlds keep, creating runs at `worlds.MintedSpecVersion`.
+Add `workflow.CreateLock` and `workflow.CreateRateLimit`, which every World keeps, creating runs at `worlds.MintedSpecVersion`.
