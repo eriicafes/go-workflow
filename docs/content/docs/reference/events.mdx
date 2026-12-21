@@ -21,7 +21,7 @@ type Event struct {
 	OccurredAt *time.Time
 	// ResumeID is the resume a hook_received was deduplicated under, if any.
 	ResumeID string
-	// SpecVersion is the spec version of the event's writer.
+	// SpecVersion is the spec version the event was written at.
 	SpecVersion int
 	// ConsumedThrough is the highest slot the writer's log held when the
 	// workflow consumed the event, for a write it made running ahead.
@@ -87,7 +87,12 @@ and keeps the rest, such as a step's name.
 
 ## Event types
 
-Every event carries the `specVersion` of its writer.
+Every event carries a `specVersion`. `run_created` carries the run's, and so
+does a `run_started` that creates the run from its first message. The runtime
+writes its other events at 9, the spec version it implements, except the
+run-level writes a deployment other than the run's may make: `attr_set`, and a
+`run_failed` with `DEPLOYMENT_MISMATCH` or `REPLAY_TIMEOUT`, which carry the
+run's.
 
 ### Runs
 
