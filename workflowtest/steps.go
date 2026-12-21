@@ -162,7 +162,7 @@ func conformTerminalSteps(t *testing.T, world worlds.World) {
 			t.Fatalf("%s after the run finished: error = %v, want no conflict", expired.EventType, err)
 		}
 	}
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_a"}})
+	_, err = conformTryCompleteWait(t, world, runID, "wait_a", nil)
 	conformExpect(t, err, worlds.ErrEventNotFound, "wait_completed after the run finished")
 	// A step_completed and a step_retrying are not checked against the run,
 	// so they finish even a pending step.

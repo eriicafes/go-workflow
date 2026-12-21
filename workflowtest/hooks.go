@@ -413,11 +413,6 @@ func conformResumeDedup(t *testing.T, world worlds.World) {
 	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_other", Data: other},
 		Options: worlds.EventsCreateOptions{ResumeID: "resume_a", ResumePayloadDigest: worlds.ResumeDigest([]byte(`"one"`))}})
 	conformExpectRefusedResume(t, err, "a resume repeated for another hook")
-	// A resume's digest must be its payload's.
-	mismatched, _ := worlds.EncodeHookReceived([]byte(`"three"`), "conformance")
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_resume", Data: mismatched},
-		Options: worlds.EventsCreateOptions{ResumeID: "resume_c", ResumePayloadDigest: worlds.ResumeDigest([]byte(`"four"`))}})
-	conformExpect(t, err, worlds.ErrEventInvalid, "a resume whose digest is another payload's")
 	if _, err := resume("resume_b", `"one"`); err != nil {
 		t.Fatalf("another resume: %v", err)
 	}

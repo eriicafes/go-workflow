@@ -40,7 +40,7 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 		// The run's row lock orders the write against a purge of its data,
 		// and a deleted run's streams take no more data.
 		var expired bool
-		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= now(), false) FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), input.RunID).Scan(&expired)
+		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= $2, false) FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), input.RunID, w.now()).Scan(&expired)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -187,10 +187,10 @@ func (w *World) readChunks(ctx context.Context, name string, start, limit int) (
 		var count int64
 		// A run whose expired_at has passed reads as empty and closed, before
 		// Worker deletes its chunks.
-		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(bool_or(c.eof), false) OR coalesce(bool_or(r.expired_at <= now()), false),
-				CASE WHEN coalesce(bool_or(r.expired_at <= now()), false) THEN 0 ELSE count(*) FILTER (WHERE NOT c.eof) END
+		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(bool_or(c.eof), false) OR coalesce(bool_or(r.expired_at <= $2), false),
+				CASE WHEN coalesce(bool_or(r.expired_at <= $2), false) THEN 0 ELSE count(*) FILTER (WHERE NOT c.eof) END
 			FROM workflow.workflow_stream_chunks c LEFT JOIN workflow.workflow_runs r ON r.id = c.run_id
-			WHERE c.stream_id = $1`), name).Scan(&closed, &count)
+			WHERE c.stream_id = $1`), name, w.now()).Scan(&closed, &count)
 		if err != nil {
 			return err
 		}

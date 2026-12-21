@@ -53,6 +53,18 @@ func TestConformanceShared(t *testing.T) {
 	})
 }
 
+func TestWorldVectors(t *testing.T) {
+	t.Parallel()
+	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+		url, schema := testSchema(t)
+		return testWorld(t, testPool(t, url, schema), Config{Now: now})
+	}, workflowtest.Divergences{
+		// The vector's digest is a placeholder, which the SDK's Postgres World
+		// refuses as it does not match the payload.
+		"a hook is created, receives and is disposed": {4: "a resume digest that does not match its payload is refused"},
+	})
+}
+
 // TestOpenRequiresAURL clears the environment Open falls back to, so it
 // cannot run in parallel.
 func TestOpenRequiresAURL(t *testing.T) {

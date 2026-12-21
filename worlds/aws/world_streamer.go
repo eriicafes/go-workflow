@@ -99,7 +99,7 @@ func (w *World) appendChunks(ctx context.Context, runID worlds.RunID, name strin
 		TableName:                 table,
 		Key:                       runKey(string(runID)),
 		ConditionExpression:       awsv2.String("attribute_not_exists(pk) OR attribute_not_exists(expiredAt) OR expiredAt > :now"),
-		ExpressionAttributeValues: map[string]ddb.AttributeValue{":now": avs(stamp(time.Now()))},
+		ExpressionAttributeValues: map[string]ddb.AttributeValue{":now": avs(stamp(w.now()))},
 	}})
 	return w.transact(ctx, items)
 }
@@ -138,7 +138,7 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 		}
 		if item, found, err := w.item(ctx, runKey(string(input.RunID))); err != nil {
 			return err
-		} else if found && worlds.RunDataExpired(runFromItem(item).Run, time.Now()) {
+		} else if found && worlds.RunDataExpired(runFromItem(item).Run, w.now()) {
 			return w.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: input.RunID, Name: input.Name})
 		}
 		if attempt+1 >= maxAppendAttempts {

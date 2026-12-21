@@ -133,6 +133,21 @@ func TestConformanceShared(t *testing.T) {
 	})
 }
 
+func TestWorldVectors(t *testing.T) {
+	client := dynamoClient(t)
+	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+		world, err := newWorld(Config{BaseURL: testBaseURL, TableName: newTable(t, client), QueueURL: testQueueURL, Now: now}, client, &fakeSQS{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world
+	}, workflowtest.Divergences{
+		// The vector's digest is a placeholder, which the SDK's Postgres World
+		// refuses as it does not match the payload.
+		"a hook is created, receives and is disposed": {4: "a resume digest that does not match its payload is refused"},
+	})
+}
+
 func TestDynamoLimits(t *testing.T) {
 	client := dynamoClient(t)
 	testLimits(t, dynamoWorld(t, client, newTable(t, client)))

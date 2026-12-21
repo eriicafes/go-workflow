@@ -56,7 +56,7 @@ func (m *World) acquireRateLocked(runID worlds.RunID, requested worlds.EventsCre
 		return "", nil, fmt.Errorf("%w: %s was already acquired", worlds.ErrEntityConflict, requested.CorrelationID)
 	}
 	acquireAt := *recorded.AcquireAt
-	now := wholeMs(time.Now())
+	now := wholeMs(m.now())
 	if wait := acquireAt.Sub(now); wait > 0 {
 		return "", nil, &worlds.TooEarlyError{RetryAfter: ceilSeconds(wait)}
 	}
@@ -96,7 +96,7 @@ func (m *World) reserveRateLocked(data rateData, at time.Time, lateWakes uint32)
 	}
 	// The World's clock, not the orchestrator's occurredAt, and a deadline
 	// capped at the longest wait, and recorded capped.
-	now := wholeMs(time.Now())
+	now := wholeMs(m.now())
 	expiresAt := wholeMs(data.ExpiresAt)
 	if latest := now.Add(worlds.MaxRateWait); expiresAt.After(latest) {
 		expiresAt = latest

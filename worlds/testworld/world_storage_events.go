@@ -2,6 +2,7 @@ package testworld
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -22,14 +23,10 @@ func (m *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 	if !input.Event.EventType.Creatable() {
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	// A resume's digest must be its payload's.
-	if err := worlds.CheckResumeDigest(input.Event, input.Options.ResumePayloadDigest); err != nil {
-		return worlds.EventResult{}, err
-	}
 	if input.Event.EventType == worlds.EventTypeRunStarted {
 		// A first delivery's run_started creates a run whose run_created never
 		// landed, and is stored without the creation it carries.
-		if err := worlds.CreateRunForStart(ctx, m, input.RunID, input.Event.Data); err != nil {
+		if err := worlds.CreateRunForStart(ctx, m, input.RunID, input.Event); err != nil {
 			return worlds.EventResult{}, err
 		}
 		input.Event.Data = nil
@@ -61,7 +58,7 @@ func (m *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 			}
 		}
 	}
-	if result, duplicate, err := m.admitLocked(input.RunID, input.Event); err != nil || duplicate {
+	if result, duplicate, err := m.admitLocked(input.RunID, input.Event, input.Options.InBandCount != nil); err != nil || duplicate {
 		if duplicate {
 			result.Events = worlds.ResolveEvents(m.deltaLocked(input.RunID, input.Options.EventCount, input.Options.SinceCursor), input.Options.ResolveData)
 			result.InBandCount = m.runs[input.RunID].InBandCount
@@ -70,7 +67,7 @@ func (m *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 	}
 	// A rate limit or lock write commits what the World decided in its
 	// place.
-	at := createdAt(input.Event, input.Options.InBandCount)
+	at := m.createdAt(input.Event, input.Options.InBandCount)
 	var outcome lockOutcome
 	decided, err := m.decideLocked(input.RunID, input.Event, input.Options.InBandCount != nil, at, &outcome)
 	if err != nil {
@@ -172,11 +169,11 @@ func checkCallWrite(eventType worlds.EventType, runVersion, minVersion int, inBa
 
 // createdAt returns the creation time of event: its OccurredAt for an
 // in-band write that sets one, and now otherwise.
-func createdAt(event worlds.EventsCreateEvent, inBand *int) time.Time {
+func (m *World) createdAt(event worlds.EventsCreateEvent, inBand *int) time.Time {
 	if inBand != nil && !event.OccurredAt.IsZero() {
 		return event.OccurredAt.UTC()
 	}
-	return time.Now().UTC()
+	return m.now()
 }
 
 // fenceLocked returns an *InBandSupersededError when an in-band write's count is
@@ -214,7 +211,7 @@ func (m *World) createRunLocked(input worlds.EventsCreateRunInput) (worlds.Event
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
 	// The run ID and attributes are checked.
-	if err := worlds.CheckRunCreation(input, time.Now()); err != nil {
+	if err := worlds.CheckRunCreation(input, m.now()); err != nil {
 		return worlds.EventResult{}, err
 	}
 	if decision, ok := m.startDecisions[input.RunID]; ok && input.StartHook != nil {
@@ -228,7 +225,7 @@ func (m *World) createRunLocked(input worlds.EventsCreateRunInput) (worlds.Event
 		}
 		return worlds.EventResult{EventID: created.EventID, EventType: created.EventType, CreatedAt: created.CreatedAt, InBandCount: m.runs[input.RunID].InBandCount}, nil
 	}
-	now := time.Now().UTC()
+	now := m.now()
 	if input.StartHook != nil {
 		if input.StartHook.Token == "" {
 			return worlds.EventResult{}, worlds.ErrEventInvalid
@@ -250,7 +247,7 @@ func (m *World) createRunLocked(input worlds.EventsCreateRunInput) (worlds.Event
 		return worlds.EventResult{}, err
 	}
 	// run_created takes the first position, which counts as in-band.
-	run := worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: maps.Clone(input.Attributes), DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, InBandCount: 1, SpecVersion: worlds.MintedSpecVersion(m.Capabilities()), CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(payload)}
+	run := worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: maps.Clone(input.Attributes), DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, InBandCount: 1, SpecVersion: cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(m.Capabilities())), CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(payload)}
 	if run.Attributes == nil {
 		run.Attributes = make(map[string]string)
 	}
@@ -304,9 +301,9 @@ func (m *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			result.Results[index].Err = fmt.Errorf("%w: an earlier event of %s was refused", worlds.ErrStepNotStartable, value.CorrelationID)
 			continue
 		}
-		at := createdAt(value, input.InBandCount)
+		at := m.createdAt(value, input.InBandCount)
 		var outcome lockOutcome
-		_, duplicate, err := m.admitLocked(input.RunID, value)
+		_, duplicate, err := m.admitLocked(input.RunID, value, inBand)
 		if err == nil && duplicate {
 			err = fmt.Errorf("%w: batch repeats %s %s", worlds.ErrEntityConflict, value.EventType, value.CorrelationID)
 		}
@@ -383,7 +380,7 @@ func (m *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 	if _, disposed := m.disposals[worlds.HookID(input.Event.CorrelationID)]; disposed || m.hasEventLocked(input.RunID, worlds.EventTypeHookCreated, input.Event.CorrelationID) {
 		return worlds.EventResult{}, fmt.Errorf("%w: hook %s already created", worlds.ErrEntityConflict, input.Event.CorrelationID)
 	}
-	m.expireTokenLocked(created.Token, time.Now().UTC())
+	m.expireTokenLocked(created.Token, m.now())
 	before := len(m.events[input.RunID])
 	result := worlds.EventResult{Events: m.deltaLocked(input.RunID, input.Options.EventCount, input.Options.SinceCursor)}
 
@@ -404,7 +401,7 @@ func (m *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 			} else {
 				created.ForceClaimedFrom.WorkflowName, created.ForceClaimedFrom.DeploymentID, created.ForceClaimedFrom.RunSpecVersion = victim.WorkflowName, victim.DeploymentID, victim.SpecVersion
 				data, _ := json.Marshal(worlds.HookDisposedEventData{Token: created.Token, ForceClaimedBy: by})
-				forced := worlds.Event{RunID: owner.RunID, EventID: worlds.EventIDForSlot(uint64(len(m.events[owner.RunID]) + 1)), EventType: worlds.EventTypeHookDisposed, CorrelationID: string(ownerID), Data: data, CreatedAt: time.Now().UTC(), SpecVersion: worlds.SpecVersion}
+				forced := worlds.Event{RunID: owner.RunID, EventID: worlds.EventIDForSlot(uint64(len(m.events[owner.RunID]) + 1)), EventType: worlds.EventTypeHookDisposed, CorrelationID: string(ownerID), Data: data, CreatedAt: m.now(), SpecVersion: worlds.SpecVersion}
 				m.events[owner.RunID] = append(m.events[owner.RunID], forced)
 				m.materializeLocked(forced)
 			}
@@ -412,7 +409,7 @@ func (m *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 	}
 	input.Event.Data, _ = json.Marshal(created)
 
-	event := m.newEventLocked(input.RunID, input.Event, input.Options.InBandCount, time.Now().UTC())
+	event := m.newEventLocked(input.RunID, input.Event, input.Options.InBandCount, m.now())
 	m.events[input.RunID] = append(m.events[input.RunID], event)
 	m.materializeLocked(event)
 	result.Events = append(result.Events, m.events[input.RunID][before:len(m.events[input.RunID])-1]...)
@@ -424,8 +421,9 @@ func (m *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 
 // admitLocked implements the state-based queue fence. A duplicate start is
 // inert and returns the previously committed lifecycle event instead of
-// granting another execution.
-func (m *World) admitLocked(runID worlds.RunID, requested worlds.EventsCreateEvent) (worlds.EventResult, bool, error) {
+// granting another execution. inBand says whether the run's orchestrator
+// writes requested.
+func (m *World) admitLocked(runID worlds.RunID, requested worlds.EventsCreateEvent, inBand bool) (worlds.EventResult, bool, error) {
 	run := m.runs[runID]
 	// A run of a newer spec version is a newer release's, and is refused.
 	if err := worlds.CheckRunSpecVersion(runID, run.SpecVersion); err != nil {
@@ -437,6 +435,9 @@ func (m *World) admitLocked(runID worlds.RunID, requested worlds.EventsCreateEve
 			return worlds.EventResult{}, false, err
 		}
 	}
+	if err := worlds.CheckWaitCompletion(requested, inBand, run.SpecVersion); err != nil {
+		return worlds.EventResult{}, false, err
+	}
 	if requested.EventType == worlds.EventTypeRunStarted && run.Status == worlds.StatusRunning {
 		// The run started before: no second run_started is appended, and
 		// the answer holds no event.
@@ -444,7 +445,7 @@ func (m *World) admitLocked(runID worlds.RunID, requested worlds.EventsCreateEve
 	}
 	// A step is created once, and its other events need it unfinished. A
 	// started step may be started again: each start records a new attempt.
-	if err := worlds.CheckStepEvent(requested, stepExists, step.Status, step.RetryAfter, run.Status, time.Now()); err != nil {
+	if err := worlds.CheckStepEvent(requested, stepExists, step.Status, step.RetryAfter, run.Status, m.now()); err != nil {
 		return worlds.EventResult{}, false, err
 	}
 	if requested.EventType == worlds.EventTypeAttrSet {
@@ -492,7 +493,7 @@ func (m *World) admitLocked(runID worlds.RunID, requested worlds.EventsCreateEve
 	if requested.EventType == worlds.EventTypeHookCreated {
 		var created worlds.DataHookCreated
 		if json.Unmarshal(requested.Data, &created) == nil {
-			m.expireTokenLocked(created.Token, time.Now().UTC())
+			m.expireTokenLocked(created.Token, m.now())
 			if owner, exists := m.tokens[created.Token]; exists {
 				return worlds.EventResult{}, false, &worlds.HookConflictError{Token: created.Token, RunID: m.hooks[owner].RunID}
 			}

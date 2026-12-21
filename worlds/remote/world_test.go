@@ -9,6 +9,7 @@ import (
 	"time"
 
 	workflow "github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/remote"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
@@ -132,6 +133,21 @@ func TestRunsRecordTheAppsDeployment(t *testing.T) {
 	if err != nil || stored.DeploymentID != "dpl_a" {
 		t.Fatalf("deployment = %q, err = %v", stored.DeploymentID, err)
 	}
+}
+
+func TestWorldVectors(t *testing.T) {
+	t.Parallel()
+	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+		served := testworld.New(nil, testworld.WithClock(now))
+		t.Cleanup(served.Close)
+		server := httptest.NewServer(worlds.HTTPHandler(served, "/v1/workflow"))
+		t.Cleanup(server.Close)
+		world, err := remote.Connect(context.Background(), remote.Config{URL: server.URL + "/v1/workflow"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world
+	}, nil)
 }
 
 // serve starts the app, whose handler a test sets, and a server of a test

@@ -349,7 +349,7 @@ func conformEventsList(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
 	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)})
 	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_b", nil)
-	conformAppend(t, world, runID, worlds.EventTypeWaitCompleted, "wait_a", nil)
+	conformCompleteWait(t, world, runID, "wait_a", nil)
 
 	var ascending []worlds.EventID
 	cursor := ""
@@ -457,21 +457,24 @@ func conformWaits(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "waits")
 	// A wait completes once it was created.
-	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_a"}})
+	_, err := conformTryCompleteWait(t, world, runID, "wait_a", nil)
 	conformExpect(t, err, worlds.ErrEventNotFound, "wait_completed of a wait never created")
 	resumeAt := time.Now().Add(time.Hour).UTC()
 	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: resumeAt})
 	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_b", worlds.DataWaitCreated{ResumeAt: resumeAt})
-	conformAppend(t, world, runID, worlds.EventTypeWaitCompleted, "wait_a", nil)
+	conformCompleteWait(t, world, runID, "wait_a", nil)
 	// A wait completes once.
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_a"}})
+	_, err = conformTryCompleteWait(t, world, runID, "wait_a", nil)
 	conformExpect(t, err, worlds.ErrEntityConflict, "repeated wait_completed")
+	// Only the run's orchestrator completes a wait.
+	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_b"}})
+	conformExpect(t, err, worlds.ErrWaitCompletionOutOfBand, "out-of-band wait_completed")
 	if events := conformAllEvents(t, world, runID); len(events) != 4 {
 		t.Fatalf("events = %d, want 4", len(events))
 	}
 	// A run's waits end with it.
 	conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", nil)
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_b"}})
+	_, err = conformTryCompleteWait(t, world, runID, "wait_b", nil)
 	conformExpect(t, err, worlds.ErrEventNotFound, "wait_completed after the run finished")
 }
 
@@ -556,7 +559,7 @@ func conformEventShapes(t *testing.T, world worlds.World) {
 	if wait == nil || wait.WaitID != string(runID)+"-wait_shape" || wait.RunID != runID || wait.Status != worlds.WaitStatusWaiting || wait.ResumeAt == nil || !wait.ResumeAt.Equal(resumeAt) || wait.CompletedAt != nil || wait.SpecVersion != worlds.SpecVersion {
 		t.Fatalf("wait_created wait = %+v", wait)
 	}
-	completed := conformAppend(t, world, runID, worlds.EventTypeWaitCompleted, "wait_shape", worlds.DataWaitCompleted{ResumeAt: &resumeAt})
+	completed := conformCompleteWait(t, world, runID, "wait_shape", worlds.DataWaitCompleted{ResumeAt: &resumeAt})
 	wait = completed.Wait
 	if wait == nil || wait.Status != worlds.WaitStatusCompleted || wait.CompletedAt == nil || wait.ResumeAt == nil || !wait.ResumeAt.Equal(resumeAt) {
 		t.Fatalf("wait_completed wait = %+v", wait)

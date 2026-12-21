@@ -75,6 +75,10 @@ type Config struct {
 	// the deployment they are pinned to. Leave it unset when the World's
 	// deliveries all execute in one place.
 	DeploymentAffinity bool
+	// Now returns the time the World decides calls by, such as the time it
+	// records an event at or a lock's lease expires by. Nil uses time.Now.
+	// Deliveries and waiting reads keep to time.Now.
+	Now func() time.Time
 }
 
 // World is the local World. It stores events, run, step, wait, and hook
@@ -96,6 +100,8 @@ type World struct {
 	skipRecovery       bool
 	// deploymentAffinity is Config.DeploymentAffinity.
 	deploymentAffinity bool
+	// now is Config.Now.
+	now func() time.Time
 	// parent is Prepare's context, which ends delivery. ctx and cancel are
 	// the current deliveries' context, which Clear replaces, and workers
 	// counts them.
@@ -140,7 +146,10 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, encryptionKey: bytes.Clone(config.EncryptionKey), encryptionScope: config.EncryptionScope, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, encryptionKey: bytes.Clone(config.EncryptionKey), encryptionScope: config.EncryptionScope, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
+	if world.now == nil {
+		world.now = time.Now
+	}
 	world.runtime = core.NewRuntime(world)
 	world.execute = worlds.BoundExecutor{Executor: executor, Runtime: world.runtime}.Execute
 	world.queue = newQueue(world, queueConcurrency(config.Concurrency))
@@ -274,7 +283,7 @@ func (w *World) read(ctx context.Context, fn func(*store) error) error {
 	if err != nil {
 		return err
 	}
-	return db.view(ctx, func(tx *sqlTx) error { return fn(&store{ctx: ctx, q: tx, tag: w.tag}) })
+	return db.view(ctx, func(tx *sqlTx) error { return fn(&store{ctx: ctx, q: tx, tag: w.tag, now: w.now}) })
 }
 
 // write runs fn in a write transaction, which commits when fn returns nil,
@@ -287,7 +296,7 @@ func (w *World) write(ctx context.Context, fn func(*store) error) error {
 	if err != nil {
 		return err
 	}
-	if err := db.update(ctx, func(tx *sqlTx) error { return fn(&store{ctx: ctx, q: tx, tag: w.tag}) }); err != nil {
+	if err := db.update(ctx, func(tx *sqlTx) error { return fn(&store{ctx: ctx, q: tx, tag: w.tag, now: w.now}) }); err != nil {
 		return err
 	}
 	w.signal()

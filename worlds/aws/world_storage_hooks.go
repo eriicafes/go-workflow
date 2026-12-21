@@ -2,7 +2,6 @@ package awsworld
 
 import (
 	"context"
-	"time"
 
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -49,7 +48,7 @@ func (w *World) liveHooks(ctx context.Context, items []map[string]ddb.AttributeV
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
+	now := w.now()
 	live := make([]map[string]ddb.AttributeValue, 0, len(items))
 	for _, item := range items {
 		if isDisposal(item) {
@@ -83,7 +82,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: input.Token}
 	}
 	token := tokenFromItem(item)
-	if token.expired(time.Now()) {
+	if token.expired(w.now()) {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: input.Token}
 	}
 	item, found, err = w.item(ctx, hookKey(string(token.hookID)))

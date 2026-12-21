@@ -70,8 +70,16 @@ func TestWaitRowsAreKeyedByCorrelationID(t *testing.T) {
 	if !strings.Contains(doc, `"`+string(runID)+`-wait_a"`) {
 		t.Fatalf("wait doc = %s, want its wait ID", doc)
 	}
-	// Completing the wait updates the same row.
-	appendEvent(t, world, runID, worlds.EventTypeWaitCompleted, "wait_a", nil)
+	// Completing the wait, in band as the run's orchestrator does, updates
+	// the same row.
+	run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_a"}, Options: worlds.EventsCreateOptions{InBandCount: &run.InBandCount}}
+	if _, err := world.EventsCreate(context.Background(), completed); err != nil {
+		t.Fatal(err)
+	}
 	if count := scalar[int](t, world, "SELECT count(*) FROM waits WHERE run_id = ?", string(runID)); count != 1 {
 		t.Fatalf("wait rows = %d", count)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"sort"
-	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -13,7 +12,7 @@ func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (world
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	value, ok := w.hooks[input.HookID]
-	if !ok || w.lapsedLocked(value, time.Now()) {
+	if !ok || w.lapsedLocked(value, w.now()) {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: string(input.HookID)}
 	}
 	return w.hookPayloadLocked(cloneHook(value), input.ResolveData), nil
@@ -25,7 +24,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 	}
 	defer w.notify()
 	w.mu.Lock()
-	w.expireTokenLocked(input.Token, time.Now().UTC())
+	w.expireTokenLocked(input.Token, w.now())
 	id, ok := w.tokens[input.Token]
 	w.mu.Unlock()
 	if !ok {
@@ -39,7 +38,7 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	values := make([]worlds.Hook, 0, len(w.hooks))
-	now := time.Now()
+	now := w.now()
 	for _, hook := range w.hooks {
 		if input.RunID != "" && hook.RunID != input.RunID || w.lapsedLocked(hook, now) {
 			continue

@@ -35,7 +35,7 @@ func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickInput) (wor
 		if err != nil || tick == nil {
 			return err
 		}
-		now := clock()
+		now := w.clock()
 		state, err := s.getLockState(tick.key, tick.tag)
 		if err != nil {
 			return err

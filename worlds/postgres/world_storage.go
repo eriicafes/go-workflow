@@ -87,8 +87,9 @@ func retryable(err error) bool {
 	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
 }
 
-// now returns the current time at the microsecond precision Postgres stores.
-func now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
+// now returns the time the World decides calls by, Config.Now, at the
+// microsecond precision Postgres stores.
+func (w *World) now() time.Time { return w.clock().UTC().Truncate(time.Microsecond) }
 
 func utc(value *time.Time) *time.Time {
 	if value == nil {

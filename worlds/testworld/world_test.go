@@ -2,6 +2,7 @@ package testworld_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -33,4 +34,13 @@ func TestConformanceShared(t *testing.T) {
 		t.Cleanup(world.Close)
 		return world, world
 	})
+}
+
+func TestWorldVectors(t *testing.T) {
+	t.Parallel()
+	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+		world := testworld.New(nil, testworld.WithClock(now))
+		t.Cleanup(world.Close)
+		return world
+	}, nil)
 }

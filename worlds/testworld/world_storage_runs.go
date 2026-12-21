@@ -101,7 +101,7 @@ func (m *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 	defer m.notify()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	now := time.Now().UTC()
+	now := m.now()
 	results := make([]worlds.DeleteDataResult, len(input.RunIDs))
 	for index, id := range input.RunIDs {
 		results[index] = worlds.DeleteDataResult{RunID: id}

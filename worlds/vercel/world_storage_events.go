@@ -1,6 +1,7 @@
 package vercelworld
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,7 +41,7 @@ type createResponse struct {
 func (w *World) runCreationMeta(input worlds.EventsCreateRunInput, eventType worlds.EventType) map[string]any {
 	meta := map[string]any{
 		"eventType":   string(eventType),
-		"specVersion": specVersion,
+		"specVersion": cmp.Or(input.SpecVersion, specVersion),
 		// inBand is required on every write. A creation is out-of-band, and
 		// EventsCreate overwrites it for a first delivery's run_started.
 		"inBand":       false,
@@ -106,7 +107,11 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	// run_created takes the first position, which counts as in-band.
+	// run_created takes the first position, which counts as in-band. The
+	// backend's run view has no in-band count.
+	if run != nil {
+		run.InBandCount = 1
+	}
 	return worlds.EventResult{EventID: event.EventID, EventType: worlds.EventTypeRunCreated, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Run: run, AllocatedEventCount: 1, InBandCount: 1}, nil
 }
 
@@ -170,6 +175,16 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 	response, err := retryEventWrite(ctx, eligible, recordsStepOutcome(input.Event.EventType, input.Options), func() (createResponse, error) {
 		return w.postEvent(ctx, input.RunID, input.Event.EventType, meta, payload)
 	})
+	var api *apiError
+	if input.Event.EventType == worlds.EventTypeRunStarted && errors.As(err, &api) && api.Status == http.StatusConflict && api.Code == "run-already-started" {
+		// The run started before. It is not started again, and the answer
+		// holds no event.
+		var result worlds.EventResult
+		if err := w.catchUp(ctx, input, &result, held, hasHeld); err != nil {
+			return worlds.EventResult{}, err
+		}
+		return result, nil
+	}
 	if err != nil {
 		return worlds.EventResult{}, classify(err, input.Event.EventType)
 	}

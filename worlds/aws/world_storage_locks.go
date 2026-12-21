@@ -193,7 +193,7 @@ func (tx *appendTx) reserveRate(ctx context.Context, event *worlds.EventsCreateE
 	call.Burst = burst
 	// The World's clock, not the orchestrator's OccurredAt, and the deadline
 	// capped and recorded capped.
-	now := wholeMs(time.Now())
+	now := wholeMs(tx.world.now())
 	expiresAt := wholeMs(data.ExpiresAt)
 	if limit := now.Add(worlds.MaxRateWait); expiresAt.After(limit) {
 		expiresAt = limit
@@ -255,7 +255,7 @@ func (tx *appendTx) acquireRate(ctx context.Context, run *runEntry, event *world
 	} else if settled {
 		return callOutcome{}, fmt.Errorf("%w: %s was already acquired", worlds.ErrEntityConflict, event.CorrelationID)
 	}
-	now := time.Now()
+	now := tx.world.now()
 	acquireAt := *created.AcquireAt
 	if wait := acquireAt.Sub(now); wait > 0 {
 		return callOutcome{}, &worlds.TooEarlyError{RetryAfter: wait}

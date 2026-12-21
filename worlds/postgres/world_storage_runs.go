@@ -11,7 +11,7 @@ import (
 )
 
 func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
-	run, err := scanRun(w.pool.QueryRow(ctx, w.q(runSelect(input.ResolveData)+` WHERE r.id = $1`), input.RunID))
+	run, err := scanRun(w.pool.QueryRow(ctx, w.q(runSelect(input.ResolveData, "$2")+` WHERE r.id = $1`), input.RunID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Run{}, worlds.ErrRunNotFound
 	}
@@ -34,7 +34,7 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (world
 	}
 	descending := input.Pagination.SortOrder == worlds.SortOrderDescending
 	q.keyset(input.Pagination.Cursor, "r.id", descending)
-	sql := runSelect(input.ResolveData) + q.clause() + order("r.id", descending) + q.limit(input.Pagination.Limit)
+	sql := runSelect(input.ResolveData, q.arg(w.now())) + q.clause() + order("r.id", descending) + q.limit(input.Pagination.Limit)
 	rows, err := w.pool.Query(ctx, w.q(sql), q.args...)
 	if err != nil {
 		return worlds.Page[worlds.Run]{}, err
@@ -82,9 +82,10 @@ func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttri
 // runSelect selects runs as r with their payloads joined from the event log:
 // the input from run_created in slot 1 and the output or error from the
 // result slot. ResolveDataNone joins only a run_failed result, for the error.
-func runSelect(resolve worlds.ResolveData) string {
+// at is the parameter holding the current time.
+func runSelect(resolve worlds.ResolveData, at string) string {
 	// Payloads read as NULL once the run's expired_at has passed.
-	live := runLive("r.id")
+	live := runLive("r.id", at)
 	input, result, join := "ie.payload_cbor", "re.payload_cbor", " LEFT JOIN workflow.workflow_events ie ON ie.run_id = r.id AND ie.id = '"+string(worlds.EventIDForSlot(1))+"'"+live
 	if resolve == worlds.ResolveDataNone {
 		input, result, join = "NULL::bytea", "CASE WHEN re.type = '"+string(worlds.EventTypeRunFailed)+"' THEN re.payload_cbor END", ""
@@ -176,7 +177,7 @@ func (w *World) deleteRunData(ctx context.Context, id worlds.RunID) worlds.Delet
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
 		var status worlds.Status
 		var expired, purged bool
-		err := tx.QueryRow(ctx, w.q(`SELECT status::text, coalesce(expired_at <= now(), false), data_purged FROM workflow.workflow_runs WHERE id = $1 FOR UPDATE`), id).Scan(&status, &expired, &purged)
+		err := tx.QueryRow(ctx, w.q(`SELECT status::text, coalesce(expired_at <= $2, false), data_purged FROM workflow.workflow_runs WHERE id = $1 FOR UPDATE`), id, w.now()).Scan(&status, &expired, &purged)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			result.Outcome = worlds.DeleteDataNotFound

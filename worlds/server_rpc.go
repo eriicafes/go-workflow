@@ -95,6 +95,7 @@ var rpcErrors = []rpcErrorKind{
 	rpcLockRefusal(LockCallUnknown),
 	rpcSentinel("event_invalid", "invalid_argument", ErrEventInvalid),
 	rpcSentinel("entity_conflict", "conflict", ErrEntityConflict),
+	rpcSentinel("wait_completion_out_of_band", "conflict", ErrWaitCompletionOutOfBand),
 	rpcType[*RunNotSupportedError]("run_not_supported", "invalid_argument"),
 	rpcSentinel("attribute_invalid", "invalid_argument", ErrAttributeInvalid),
 	rpcType[*TooEarlyError]("too_early", "too_early"),
