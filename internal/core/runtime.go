@@ -138,10 +138,12 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, message
 		var answers []protocol.HostInput
 		switch {
 		case next.Done != nil:
+			r.reportRunEnds(ctx, meta, d.ends)
 			return *next.Done, nil
 		case next.Effects != nil:
 			answers = r.effects(ctx, next.Effects.Effects)
 			d.observe(answers)
+			d.ends = append(d.ends, runEnds(next.Effects.Effects, answers)...)
 		case next.Activate != nil:
 			result, err := r.activate(ctx, runners, s, *next.Activate)
 			if err != nil {
