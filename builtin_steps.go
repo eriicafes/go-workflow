@@ -7,6 +7,7 @@ func init() {
 	core.RegisterStep(UseStep(runStatus))
 	core.RegisterStep(UseStep(runExists))
 	core.RegisterStep(UseStep(runWorkflowName))
+	core.RegisterStep(UseStep(runTimes))
 	core.RegisterStep(UseStep(runPendingWaits))
 	core.RegisterStep(UseStep(runWakeUp))
 	core.RegisterStep(UseStep(waitForRun))
