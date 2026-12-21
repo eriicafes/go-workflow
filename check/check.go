@@ -5,12 +5,16 @@
 package check
 
 import (
+	"bytes"
 	"go/ast"
 	"go/types"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/eriicafes/go-workflow/internal/directive"
+	"github.com/eriicafes/go-workflow/internal/workflowgen"
 	"golang.org/x/tools/go/analysis"
 )
 
@@ -70,8 +74,9 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// checkDirectives reports malformed //workflow: directives and marked
-// functions that workflowgen cannot register.
+// checkDirectives reports malformed //workflow: directives, marked functions
+// that workflowgen cannot register, and a generated file that does not match
+// the package's directives.
 func checkDirectives(pass *analysis.Pass) {
 	for _, file := range pass.Files {
 		directives, errs := directive.File(file)
@@ -87,6 +92,57 @@ func checkDirectives(pass *analysis.Pass) {
 				pass.Reportf(marked.Pos, "%s", message)
 			}
 		}
+	}
+	entries, _ := workflowgen.Entries(pass.Fset, pass.Files, pass.TypesInfo)
+	checkGenerated(pass, entries)
+}
+
+// checkGenerated reports each marked function the package's generated file
+// does not register, or else a generated file whose content is not what
+// workflowgen writes for the package now.
+func checkGenerated(pass *analysis.Pass, entries []workflowgen.Entry) {
+	var generated *ast.File
+	var path string
+	for _, file := range pass.Files {
+		if name := pass.Fset.File(file.FileStart).Name(); filepath.Base(name) == workflowgen.FileName {
+			generated, path = file, name
+		}
+	}
+	if generated == nil && len(entries) == 0 {
+		return
+	}
+	var content []byte
+	if generated != nil {
+		read := pass.ReadFile
+		if read == nil {
+			read = os.ReadFile
+		}
+		var err error
+		if content, err = read(path); err != nil || !workflowgen.IsGenerated(content) {
+			return
+		}
+	}
+	registered := map[types.Object]bool{}
+	if generated != nil {
+		ast.Inspect(generated, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if ok && len(call.Args) > 0 && (isSDKCall(pass, call, "Use") || isSDKCall(pass, call, "UseStep") || isSDKCall(pass, call, "UseRollback")) {
+				if name, ok := call.Args[0].(*ast.Ident); ok {
+					registered[pass.TypesInfo.Uses[name]] = true
+				}
+			}
+			return true
+		})
+	}
+	missing := false
+	for _, entry := range entries {
+		if !registered[pass.Pkg.Scope().Lookup(entry.Name)] {
+			missing = true
+			pass.Reportf(entry.Pos, "%s is not registered in %s, run workflowgen", entry.Name, workflowgen.FileName)
+		}
+	}
+	if !missing && generated != nil && (len(entries) == 0 || !bytes.Equal(content, workflowgen.Source(pass.Pkg, entries))) {
+		pass.Reportf(generated.Package, "%s is out of date, run workflowgen", workflowgen.FileName)
 	}
 }
 

@@ -8,5 +8,5 @@ import (
 )
 
 func TestAnalyzer(t *testing.T) {
-	analysistest.Run(t, analysistest.TestData(), check.Analyzer, "flows")
+	analysistest.Run(t, analysistest.TestData(), check.Analyzer, "flows", "stale", "orphan", "current")
 }
