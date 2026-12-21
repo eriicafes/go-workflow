@@ -35,7 +35,7 @@ variable "message_retention_seconds" {
 }
 
 variable "max_receive_count" {
-  description = "Deliveries of one message before it moves to the dead-letter queue. It must exceed the runtime's 48 deliveries, so the runtime fails a run or step that keeps failing before SQS moves its message."
+  description = "Deliveries of one message before it moves to the dead-letter queue. It must exceed the runtime's 48 deliveries, so the runtime fails a step that keeps failing before SQS moves its message."
   type        = number
   default     = 50
 

@@ -7,7 +7,7 @@ import (
 )
 
 // Analytics answers reporting queries across runs. A World returns it from
-// its Analytics method only when its Capabilities report Analytics as true.
+// its Analytics method only when its Features report Analytics.
 type Analytics interface {
 	AnalyticsRuns
 	AnalyticsAttributes

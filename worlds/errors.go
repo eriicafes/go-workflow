@@ -40,15 +40,9 @@ var (
 	// World whose start hook admission is switched off. Nothing is recorded
 	// for the candidate, so a later copy can still be admitted.
 	ErrStartHookDisabled = errors.New("workflow: start hook admission is switched off")
-	// ErrMaxDeliveriesExceeded is the error of a run or step whose delivery
-	// was attempted more than MaxDeliveries times.
-	ErrMaxDeliveriesExceeded = errors.New("workflow: delivery exceeded the maximum attempts")
 	// ErrMaxEventsExceeded is the error a run fails with when its event log
 	// reaches the most events a run may hold.
 	ErrMaxEventsExceeded = errors.New("workflow: run exceeded the maximum events")
-	// ErrReplayTimeout is the error a run fails with when replaying it keeps
-	// taking longer than a delivery's replay budget.
-	ErrReplayTimeout = errors.New("workflow: replay exceeded the maximum duration")
 	// ErrStreamClosed reports a write to a closed stream.
 	ErrStreamClosed = errors.New("workflow: stream is closed")
 	// ErrEventInvalid is returned when an event, event ID, or event cursor is

@@ -28,8 +28,6 @@ var (
 	ErrStartHookOptions = worlds.ErrStartHookOptions
 	// ErrResumeNotQueued reports that a hook payload was recorded but its run was not queued.
 	ErrResumeNotQueued = worlds.ErrResumeNotQueued
-	// ErrRunNotFinished reports that a run is still waiting or running.
-	ErrRunNotFinished = errors.New("workflow: run has not finished")
 	// ErrHookNotActive reports that a hook can no longer receive payloads.
 	ErrHookNotActive = worlds.ErrHookNotActive
 	// ErrHookNotRegistered reports that a hook does not belong to the current

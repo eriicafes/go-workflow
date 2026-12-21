@@ -19,9 +19,9 @@ import (
 const (
 	// backoffCap is the most failed deliveries the retry delay grows over.
 	backoffCap = 10
-	// maxJobAttempts is the most deliveries of one job: the core's
-	// MAX_DELIVERIES_EXCEEDED delivery, the 49th, plus 24 retries of its
-	// terminal write. A row's job starts when it is queued and again on every
+	// maxJobAttempts is the most deliveries of one job: the delivery on
+	// which the core fails a step with MAX_DELIVERIES_EXCEEDED, the 49th,
+	// plus 24 retries of its terminal write. A row's job starts when it is queued and again on every
 	// Redelivery, and a row whose job failed this many deliveries is deleted.
 	maxJobAttempts = 49 + 24
 	// specVersionSingleOrchestrator is the first spec version whose runs
@@ -377,8 +377,8 @@ func (w *World) deliver(ctx context.Context, runtime executor, item delivery) {
 // keeps Attempt, and such a run's flow redelivered after a delay is a counted
 // redelivery, which adds one to it. Any other redelivery, as a step's
 // in-place retry, starts Attempt over from where the row's job started it, so
-// a step retried in place many times on one message is not failed by the
-// core's MaxDeliveries.
+// a step retried in place many times on one message is not failed for
+// exceeding its deliveries.
 func redeliveryHandoffs(item delivery, after time.Duration) int {
 	single := item.stored.Opts.SpecVersion >= specVersionSingleOrchestrator
 	if invoke := item.stored.Message.WorkflowInvoke; invoke != nil {
@@ -397,8 +397,8 @@ func redeliveryHandoffs(item delivery, after time.Duration) int {
 // backoff returns the retry delay after a job's given number of failed
 // deliveries: e^attempts seconds, growing over the first backoffCap, so 2.7s,
 // 7.4s, 20s, 55s, ... up to about 6 hours. The 24 deliveries a job has past
-// the runtime's MaxDeliveries failure then retry its terminal write for about
-// 6 days.
+// the core's MAX_DELIVERIES_EXCEEDED failure of a step then retry its
+// terminal write for about 6 days.
 func backoff(attempts int) time.Duration {
 	attempts = min(max(attempts, 1), backoffCap)
 	return time.Duration(math.Exp(float64(attempts)) * float64(time.Second))
