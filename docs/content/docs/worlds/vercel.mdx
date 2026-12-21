@@ -128,12 +128,12 @@ without a topic.
 
 ## Entry points
 
-- **`Queue(world, runners)`**: the Vercel Queues push consumer. It executes
-  workflows and steps.
+- **`Queue(world, executor)`**: the Vercel Queues push consumer. It executes
+  workflows and steps with `executor`, such as a `worlds.RunnerSet`.
 - **`HTTP(world, options...)`**: the RPC endpoint, token webhooks, and the
   [deployment route](#latest-deployment) `/v1/workflow/deployment`. Options
   such as `worlds.WithClientToken` protect the client endpoints.
-- **`HTTPPrefix(world, prefix)`**: the same routes under `prefix`.
+- **`HTTPPrefix(world, prefix, options...)`**: the same routes under `prefix`.
 - **`RPC(world)`**: the RPC endpoint alone. Mount it at
   `POST <Config.BaseURL>/rpc`.
 - **`Webhook(world)`**: the token webhooks alone. Mount it at
@@ -323,10 +323,10 @@ The request carries:
 
 | Header | Value |
 | --- | --- |
-| `Vqs-Idempotency-Key` | The delivery's `IdempotencyKey`, when it has one. Vercel Queues stores one message per key while it lives. |
+| `Vqs-Idempotency-Key` | The delivery's `QueueOptions.IdempotencyKey`, when it has one. Vercel Queues stores one message per key while it lives. |
 | `Vqs-Experimental-Concurrency-Key` | The run ID, on a flow other than an intermediate hop of a wait's timer. Vercel Queues delivers one message per key at a time and coalesces the key's other messages into that delivery. Step deliveries carry none. |
-| `Vqs-Retention-Seconds` | The delivery's `Retention`, clamped to 60 seconds through 7 days, when it is set. |
-| `Vqs-Delay-Seconds` | The time until `NotBefore`, rounded up, and capped as in [long timers](#long-timers). |
+| `Vqs-Retention-Seconds` | The delivery's `QueueOptions.Retention`, clamped to 60 seconds through 7 days, when it is set. |
+| `Vqs-Delay-Seconds` | The delivery's `QueueOptions.Delay`, rounded up to seconds, and capped as in [long timers](#long-timers). |
 | `Vqs-Deployment-Id` | The deployment the delivery is addressed to. |
 | `x-vercel-workflow-run-id`, `x-vercel-workflow-step-id` | The run, and the step of a step delivery, by which Vercel links the message's invocation to them. |
 | `Vqs-Client-Ts` | When the request was sent. |
@@ -349,7 +349,7 @@ The consumer handles each delivery as follows:
 2. If the delivery is not yet due, hides it until it is, for at most 15
    minutes at a time.
 3. Executes the delivery, renewing the lease every minute. The delivery's
-   `MessageID` is Vercel Queues' ID for the message, the same on every
+   `QueueMeta.MessageID` is Vercel Queues' ID for the message, the same on every
    redelivery. Its `DeliveryCount` is Vercel's delivery count, and its
    `Attempt` that count less the message's handoffs.
 4. On success acknowledges the message. When Vercel refuses because messages

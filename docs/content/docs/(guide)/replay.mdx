@@ -162,7 +162,7 @@ the runner, so a runner that handles step errors can't carry on with misaligned
 results. The runtime acknowledges the delivery and queues a **recovery
 delivery** of the same flow or step right away, which replays the run from a
 fresh read of its log, possibly on another worker. Each recovery delivery
-carries a count in `QueueInput.ReplayDivergenceCount`. After three recovery
+carries a count in its payload's `ReplayDivergence`. After three recovery
 deliveries diverge too, the runtime fails the run with an error matching
 `worlds.ErrCorruptedEventLog`, whose message names the operation's ID and
 the mismatch. A step that diverges records a new attempt on each recovery
@@ -269,7 +269,8 @@ which brings their pinned runs back.
 | World | Deployment ID | Affinity |
 | --- | --- | --- |
 | Vercel | `vercelworld.Config.DeploymentID`, defaulting to `VERCEL_DEPLOYMENT_ID` | yes, when the ID is set |
-| AWS, Postgres, local, test | none | no |
+| AWS, Postgres, local | none | when `Config.DeploymentAffinity` is set, for an executor that delivers to each delivery's deployment |
+| test | none | no |
 | Custom | `World.DeploymentID()` | when `Capabilities().DeploymentAffinity` is true |
 
 #### Moving chains to the latest deployment

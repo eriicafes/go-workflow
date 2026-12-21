@@ -59,9 +59,9 @@ lambdaurl.Start(awsworld.HTTP(world))
 
 | Function | Purpose |
 | --- | --- |
-| `Queue(world, runners)` | SQS Lambda handler that executes deliveries |
-| `HTTP(world)` | RPC and webhook endpoints under `/v1/workflow` |
-| `HTTPPrefix(world, prefix)` | the same endpoints under `prefix` |
+| `Queue(world, executor)` | SQS Lambda handler that executes deliveries with `executor`, such as a `worlds.RunnerSet` |
+| `HTTP(world, options...)` | RPC and webhook endpoints under `/v1/workflow` |
+| `HTTPPrefix(world, prefix, options...)` | the same endpoints under `prefix` |
 | `RPC(world)` | the RPC endpoint only |
 | `Webhook(world)` | the webhook endpoint only |
 | `CreateTable(ctx, client, name)` | creates the table and waits until it is active |
@@ -80,6 +80,7 @@ lambdaurl.Start(awsworld.HTTP(world))
 | `Scheduler` | Optional. Delivers work due more than 15 minutes ahead. |
 | `Retention`, `Retentions` | Optional. How long finished runs keep their data, by default and per workflow. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
 | `DeploymentAffinity` | Optional. Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `Now` | Optional. The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Defaults to `time.Now`; deliveries and waiting reads keep to `time.Now`. |
 
 `SchedulerConfig` requires `Client`, `TargetARN` (the queue's ARN), and
 `RoleARN` (the role Scheduler assumes to send to the queue). `Group` defaults to
@@ -134,8 +135,8 @@ world, err := awsworld.New(awsworld.Config{
 
 `worlds.Route[W]` names the workflow with `worlds.WorkflowName[W]()`, the name
 its runs are recorded under. Every delivery of a run, flow or step, goes to its
-workflow's queue: the Runtime sets `QueueInput.WorkflowName`, `ResumeHook`
-takes it from the hook's `ResumeContext`, and wake-ups and cancellation read the run for it. The record keeps the
+workflow's queue: the Runtime queues it on `worlds.WorkflowQueueName(name)`, `ResumeHook`
+takes the name from the hook's `ResumeContext`, and wake-ups and cancellation read the run for it. The record keeps the
 queue name, so a message that arrives early is sent again to the same queue.
 The worker reads messages from every queue; give each its own event source
 mapping.
@@ -148,8 +149,8 @@ them.
 
 ## Queue delivery
 
-`Queue` writes a `QUEUE#<id>` record holding the delivery, every `QueueInput`
-field included, then publishes the message ID:
+`Queue` writes a `QUEUE#<id>` record holding the delivery, its payload and
+options included, then publishes the message ID:
 
 - due within 15 minutes: `SendMessage` with `DelaySeconds`.
 - due later: a one-time EventBridge schedule named `go-workflow-<id>` that sends
@@ -160,7 +161,7 @@ field included, then publishes the message ID:
 
 If publishing fails the record is deleted and the error returned. Without
 `Config.Scheduler`, a delivery due more than 15 minutes ahead returns an
-error, and `Capabilities().MaxQueueDelay` reports 15 minutes, so the runtime
+error, and `Features().MaxQueueDelay` reports 15 minutes, so the runtime
 reaches a later timer in hops of at most 15 minutes. With `Scheduler`,
 `MaxQueueDelay` is zero and any delay is scheduled directly.
 
@@ -178,32 +179,33 @@ missing record (already done or cancelled) or a body that is not a queue
 message is acknowledged, and so is a record past its `Retention`, counted from
 when the message is first due, without executing it. A message that arrives
 early is sent again for the rest of the delay. Otherwise the handler counts the
-delivery on the record (`deliveries`) and executes it with a `MessageID` that
-stays the same across redeliveries, a `DeliveryCount` of `deliveries`, and an
-`Attempt` of `deliveries` minus the handoffs recorded on the record
+delivery on the record (`deliveries`) and executes it with a `QueueMeta` whose
+`MessageID` stays the same across redeliveries, whose `DeliveryCount` is
+`deliveries`, and whose `Attempt` is `deliveries` minus the handoffs recorded on the record
 (`handoffs`). It extends the message's visibility every 30 seconds while the
 delivery runs, and deletes the record on success. On failure it reports the
 message in `BatchItemFailures` so SQS redelivers only that message, after a
 backoff that doubles from one second with each receive up to 15 minutes, or the
 wait a `*worlds.ThrottleError` asks for when that is longer, up to 12 hours.
-After 48 attempts the runtime fails the run or step and the message is deleted.
-Give the dead-letter queue a `max_receive_count` above 48, as the Terraform
-module does, so it only collects messages the runtime could not settle.
+A step whose message is delivered more than 48 times without the step starting
+fails with `MAX_DELIVERIES_EXCEEDED`, and its message is deleted. Give the
+dead-letter queue a `max_receive_count` above 48, as the Terraform module does,
+so it only collects messages the runtime could not settle.
 
 **Redelivery.** When the runtime asks for its message again
-(`worlds.Redelivery`), the handler records it and sends the same message ID
+(`QueueHandlerResult.Timeout`), the handler records it and sends the same message ID
 again as a new SQS message, then acknowledges the old one, so redeliveries
 never count toward the redrive policy and are not bound by SQS's 12-hour
 visibility limit:
 
-- a handoff (`After` zero) adds one to `handoffs`, so it does not count as an
+- a handoff (`Timeout` zero) adds one to `handoffs`, so it does not count as an
   attempt, and is sent again at once.
 - a redelivery after a delay sets the record's due time and is sent again after
   it: through SQS within 15 minutes, through Scheduler beyond that, or, without
   Scheduler, after 15 minutes, arriving early and waiting again for the rest.
 
 **One flow of a run at a time.** Before executing a serialized flow
-(`QueueInput.SerializedFlow`), the handler takes the run's flow lease, a
+(`QueuePayload.SerializedFlow`), the handler takes the run's flow lease, a
 `LEASE#<runID>` item put on condition that no lease exists or the one there has
 expired. The lease lasts two minutes and is renewed every 30 seconds while the
 flow executes, then deleted. A flow that finds the lease taken is sent again
@@ -274,6 +276,9 @@ project only keys and `status`:
 | event | `RUN#<runID>` | `EVENT#<slot, 26 digits>` |
 | step | `RUN#<runID>` | `STEP#<stepID>` |
 | completed wait marker | `RUN#<runID>` | `WAIT#<correlationID>` |
+| deduplicated hook resume | `RUN#<runID>` | `RESUME#<resumeID>` |
+| start hook decision | `RUN#<runID>` | `STARTHOOK` |
+| lock call | `RUN#<runID>` | `LOCKCALL#<correlationID>` |
 | stream state | `RUN#<runID>` | `STREAM#<base64url(name)>` |
 | stream chunk | `RUN#<runID>` | `CHUNK#<base64url(name)>#<index, 10 digits>` |
 | hook, or its disposal once disposed | `HOOK#<hookID>` | `META` |
@@ -281,6 +286,9 @@ project only keys and `status`:
 | queue record | `QUEUE#<messageID>` | `META` |
 | idempotency-key claim | `DEDUPE#<runID>#<base64url(sha256(key))>` | `META` |
 | run's flow lease | `LEASE#<runID>` | `META` |
+| rate limit key | `RATE#<key>` | `META` |
+| lock key | `LOCK#<key>` | `META` |
+| lock tick | `LOCKTICK#<tickID>` | `META` |
 
 | Index | Partition key values | Sort key |
 | --- | --- | --- |
@@ -359,7 +367,7 @@ and, with the scheduler enabled, `WORKFLOW_QUEUE_ARN`, `WORKFLOW_SCHEDULER_GROUP
 | `deletion_protection` | `true` | Table deletion protection. |
 | `visibility_timeout_seconds` | `360` | Keep above the worker Lambda timeout. |
 | `message_retention_seconds` | `1209600` | Queue and dead-letter retention (14 days). |
-| `max_receive_count` | `50` | Deliveries before a message moves to the dead-letter queue. Must exceed the runtime's 48, so it fails the run first. |
+| `max_receive_count` | `50` | Deliveries before a message moves to the dead-letter queue. Must exceed the runtime's 48, so it fails a stalled step first. |
 | `enable_scheduler` | `true` | Create the schedule group and Scheduler role. |
 | `worker_function_name` | `null` | Worker Lambda. Setting it creates the event source mapping. |
 | `batch_size` | `10` | Messages per worker invocation. |
@@ -404,7 +412,8 @@ The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
 
 - `Queue` is an SQS event-source handler, not an HTTP handler. Attach it only
   through an event source mapping.
-- The HTTP handlers do not authenticate requests. Prefer an internal
+- The HTTP handlers do not authenticate requests unless options such as
+  `worlds.WithClientToken` protect their client endpoints. Prefer an internal
   Function URL with `AWS_IAM` auth or an API Gateway route with an IAM or JWT
   authorizer, and enforce workflow and run ownership there.
 - Webhooks at `/v1/workflow/webhooks/{token}` are authorized only by the token.

@@ -103,7 +103,7 @@ also triggers its cancellation.
 ## Delivery limits
 
 Each World reports how far ahead its queue can schedule a delivery
-(`Capabilities().MaxQueueDelay`). A timer further away is reached in hops
+(`Features().MaxQueueDelay`). A timer further away is reached in hops
 anchored on its deadline: the last hop is due with the timer, each earlier one
 the World's limit before the next, and a hop's delivery only queues the next
 one. A step retry that is further away than the limit asks for its message

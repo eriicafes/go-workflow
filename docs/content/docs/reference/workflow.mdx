@@ -198,6 +198,53 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}]
 | `Sleep` | W | Suspends the run for `duration`. |
 | `Timer` | W | Promise that settles after `duration`. |
 
+## Locks and rate limits
+
+```go
+func CreateLock(ctx context.Context, key string, options ...LockOptions) *Result[*LockSlot]
+func (s *LockSlot) Release(ctx context.Context) (LockRelease, error)
+func CreateRateLimit(ctx context.Context, options RateLimitOptions) *Result[struct{}]
+```
+
+| Function | Context | Description |
+| --- | --- | --- |
+| `CreateLock` | W | Holds one of at most `Concurrency` slots on `key`, shared by every run. A call that can't hold one at once waits its turn, first come first served, and the run suspends like `Sleep`. A slot the run never releases is freed when the run ends or its lease runs out. |
+| `LockSlot.Release` | W | Gives the slot back to the next waiting call. Calling it again returns the same result. |
+| `CreateRateLimit` | W | Waits for a slot under a rate shared by every run: calls with the same `Key` get at most `Limit` slots per `Period`. Fails with a `*RateLimitMaxWaitError`, using up nothing, when the slot would be later than `MaxWait`. |
+
+```go
+type LockOptions struct {
+	Concurrency      int           // calls that may hold a slot at once: 1 by default
+	Lease            time.Duration // longest a slot is held, a minute to a day: an hour by default
+	AllowReservedKey bool          // allow a key that starts with $
+}
+
+type LockSlot struct {
+	Key            string
+	Concurrency    int
+	FencingToken   uint64
+	LeaseExpiresAt time.Time
+}
+
+type LockRelease struct {
+	Released     bool
+	LeaseExpired bool
+}
+
+type RateLimitOptions struct {
+	Key              string
+	Limit            int           // calls per Period
+	Period           time.Duration // at most a day
+	MaxWait          time.Duration // at most and by default 30 days
+	Burst            int           // calls that may go ahead at once on an idle key: 1 by default
+	AllowReservedKey bool          // allow a key that starts with $
+}
+```
+
+Keys are from 1 character to 512 bytes, and keys that start with `$` are
+reserved. Locks need runs created at spec version 11, and rate limits at 10,
+which every built-in World creates. See [Locks and rate limits](/docs/concurrency#locks-and-rate-limits).
+
 ## Attributes
 
 ```go
@@ -211,14 +258,37 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 ## Runs
 
 ```go
-func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In) (*Run[Out], error)
+func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, options ...StartOptions) (*Run[Out], error)
 func Get[Out any](ctx context.Context, runID string) (*Run[Out], error)
+func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 ```
 
 | Function | Context | Description |
 | --- | --- | --- |
 | `Start` | W, S, O | Starts a run. In workflow context starts a child run. |
 | `Get` | W, S, O | Handle to an existing run. |
+| `DeleteRuns` | S, O | Deletes the data of 1 to 100 finished runs. See [Deleting run data](/docs/runs#deleting-run-data). |
+
+```go
+type StartOptions struct {
+	Deployment              Deployment        // the zero value is the deployment that starts the run
+	Retention               Retention         // RetainDefault or RetainNone
+	Attributes              map[string]string // the run's initial attributes
+	AllowReservedAttributes bool              // allow $ keys in Attributes
+	NoArgumentCompression   bool              // store the input uncompressed
+	Region                  Region            // used by a World that implements RegionalRunIDs
+	Hook                    *StartHook        // a hook created with the run
+	ReplayedFromRunID       string            // the run this run replays
+}
+
+type StartHook struct {
+	Token        string
+	MinRetention time.Duration
+	Metadata     any
+}
+```
+
+See [Start options](/docs/runs#start-options) for what each option does.
 
 ### Run
 
@@ -226,7 +296,7 @@ func Get[Out any](ctx context.Context, runID string) (*Run[Out], error)
 func (r *Run[Out]) ID() string
 func (r *Run[Out]) Value(ctx context.Context) (Out, error)
 func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out]
-func (r *Run[Out]) Cancel(ctx context.Context) error
+func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelOptions) error
 func (r *Run[Out]) Status(ctx context.Context) (Status, error)
 func (r *Run[Out]) Exists(ctx context.Context) (bool, error)
 func (r *Run[Out]) WorkflowName(ctx context.Context) (string, error)
@@ -240,7 +310,7 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOption) (StreamW
 | `ID` | Run ID. |
 | `Value` | Output once finished. Blocks in step context and outside a run. In workflow context, `ReturnValue` + `Value`. |
 | `ReturnValue` | Promise of the output (W). A child run is awaited on the parent's child-run completion hook; any other run in an inline step that waits for it. |
-| `Cancel` | Cancels the run. Uses an inline step in workflow context. |
+| `Cancel` | Cancels the run, with `CancelOptions.Reason` recorded on its `run_cancelled`. Uses an inline step in workflow context. |
 | `Status` | Current status. |
 | `Exists` | Whether the run is recorded. |
 | `WorkflowName` | Workflow name. |
@@ -293,6 +363,7 @@ type HookOption struct {
 	Token        string        // empty generates a replay-stable token
 	MinRetention time.Duration // reserve until creation plus duration; Dispose releases immediately
 	Force        bool          // take the token over from another run
+	Metadata     any           // recorded with the hook, for callers that look it up by token
 }
 ```
 
@@ -391,6 +462,7 @@ func Reader(ctx context.Context, options ...ReaderOption) (StreamReader, error)
 type WriterOption struct{ Name string } // empty is the default stream
 type StreamWriter interface {
 	io.Writer           // buffers one chunk per Write
+	WriteValue(v any) error // buffers v as one chunk, encoded as a payload
 	io.Closer           // stores what is buffered and gives up the writer
 	Flush() error       // waits until buffered chunks are stored
 	CloseStream() error // stores what is buffered and closes the stream for every writer
@@ -455,6 +527,15 @@ Match a variable with `errors.Is`, and a `*...Error` type with `errors.As`.
 | `*StartError` | `Start` with a `Hook` could not confirm the run's admission or its first delivery. |
 | `*RunExpiredError` | `Run.Value` on a run whose data was deleted, such as one started with `RetainNone`. |
 | `*StreamExpiredError` | Reading a stream whose data the World deleted. |
+| `ErrInvalidStartOptions` | `Start` with `StartOptions` it cannot use, such as a `ReplayedFromRunID` that is not a run ID. |
+| `ErrStartHookOptions` | A hook that opens its run's start hook with `Metadata`, `MinRetention`, or `Force`, which only `StartOptions.Hook` sets. |
+| `ErrResumeNotQueued` | `ResumeHook` recorded the payload but could not queue its run. |
+| `ErrNilResult` | A nil result where an operation's result was expected. |
+| `*LockWaitlistFullError` | `CreateLock` on a key with too many calls waiting. |
+| `*LockConcurrencyTooHighError` | `CreateLock` with more concurrency than the World accepts. |
+| `*LockFailedError` | A lock call ended before it held a slot for another reason. |
+| `*LockLostError` | A call made while the run holds a lock slot whose lease ran out. |
+| `*RateLimitMaxWaitError` | `CreateRateLimit` whose slot would be later than `MaxWait`. |
 
 `Error` (alias of `worlds.Error`) is the type of failed step and run errors.
 See [Errors and Retries](/docs/errors).

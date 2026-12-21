@@ -4,8 +4,8 @@ description: "The stream socket, RPC methods, and webhook routes."
 icon: Network
 ---
 
-`worlds.HTTPHandler(world, prefix)`, which every World package wraps as
-`HTTP(world)`, serves four endpoints under a prefix (default `/v1/workflow`).
+`worlds.HTTPHandler(world, prefix, options...)`, which every World package wraps as
+`HTTP(world, options...)`, serves four endpoints under a prefix (default `/v1/workflow`).
 It does not execute deliveries. Together they are the world-remote protocol,
 which [`@workflow/world-remote`](/docs/tooling/world-remote) speaks.
 
@@ -81,8 +81,9 @@ and [world-remote](/docs/tooling/world-remote) use it.
     also?: [{ sentinel: string, details?: <cbor> }] } }
   ```
 
-  Error codes are `not_found`, `invalid_argument`, `conflict`, `cancelled`,
-  `deadline_exceeded`, `unimplemented`, `resource_exhausted`, and `internal`.
+  Error codes are `not_found`, `invalid_argument`, `conflict`, `too_early`,
+  `cancelled`, `deadline_exceeded`, `unimplemented`, `resource_exhausted`, and
+  `internal`.
   `sentinel` names the `worlds` error the failure matches, such as
   `run_not_found`, with an error type's fields in `details`. `also` names the
   other `worlds` errors in the failure's chain, so `workflow.NewHTTPClient`
@@ -126,11 +127,11 @@ Most methods return the World's Go types. `analytics.usage.getRun` returns a
 run's usage, which `worlds.RunUsage` counts from its events and streams, and
 `client.manifest` the manifest given with `worlds.WithManifest`. The event writes return the Workflow
 SDK's result shapes instead: `events.create` and `events.createRun` return
-`worlds.RPCEventResult`, with the committed event and the run, step, or hook
-it changed, and `events.createBatch` returns `worlds.RPCEventBatchResult`,
-with one outcome per event. A batch the World refuses without an in-band
-fence is applied one event at a time, so each event reports its own status.
-Other batch failures are returned as the request's error. A run
+the committed event and the run, step, hook, or wait it changed, and
+`events.createBatch` returns one outcome per event, each with its own status:
+the committed event, or the status and error code a single `events.create`
+would have failed with. A batch the World refuses as a whole is returned as
+the request's error. A run
 created without an ID is given one.
 
 <Callout type="error" title="Unauthenticated">

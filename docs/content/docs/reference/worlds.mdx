@@ -29,10 +29,25 @@ func Runners(values ...Runner) RunnerSet
 func NewRunner(name string, run func(context.Context, []byte) ([]byte, error)) Runner
 func NewStepRunner(name string, maxRetries int, run func(context.Context, []byte) ([]byte, error)) Runner
 
+type Runtime interface {
+	Execute(ctx context.Context, runners RunnerSet, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
+}
+
+type Executor interface {
+	Execute(ctx context.Context, runtime Runtime, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
+}
+
+type BoundExecutor struct {
+	Executor Executor // nil executes as an empty RunnerSet
+	Runtime  Runtime
+}
+
+func (b BoundExecutor) Execute(ctx context.Context, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
+
 // package core
 func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime
 func WithConcurrency(n int) RuntimeOption
-func (*Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, input worlds.QueueInput) error
+func (*Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 ```
 
 `workflow.Use` builds a workflow's `Runner` from a typed runner function, and
@@ -42,29 +57,40 @@ written without the `workflow` package: a workflow's runner receives the
 run's argument list and returns its output, and a step's receives its
 recorded input and returns its output.
 
+A World executes each delivery its queue makes with an `Executor`. A
+`RunnerSet` is one: it executes the delivery on a `Runtime` with the
+workflows and steps it holds, and fails a run whose workflow it does not hold
+with `ErrWorkflowNotRegistered`. A `RemoteExecutor` sends the delivery to a
+Workflow SDK app instead (see [World Remote](/docs/tooling/world-remote)).
+`BoundExecutor` is an Executor with the Runtime it executes on, which a World
+builds from the executor it is given and `core.NewRuntime(world)`.
+
 A Runtime runs each delivery through the native core, which reads the run,
 decides, and records events, while the Runtime makes the World calls it asks
 for, replays the registered workflow, and runs registered steps.
 `WithConcurrency` sets how many instances of the core it keeps for reuse.
 
-`Runtime.Execute` handles one delivery. With a nil `StepID` it executes a
-flow. With `StepID` set it executes that step. A delivery for a terminal run
-returns nil without running code, and one for a terminal step queues the flow
-that consumes its result instead of running the step. A non-nil error means the delivery
-should be retried. `Execute` filters managed cancellation bindings and removes any Client put in the context with
-`NewClientContext`, so a run never uses a Client it inherited.
+`Runtime.Execute` handles one delivery of a `QueuePayload`, with the
+`QueueMeta` the World reports for it. A run's message whose `StepID` is empty
+executes a flow, and one with `StepID` set executes that step. A delivery for
+a terminal run is acknowledged without running code, and one for a terminal
+step queues the flow that consumes its result instead of running the step.
+The `QueueHandlerResult` is the delivery's outcome: one without a `Timeout`
+acknowledges the message, one with a `Timeout` asks for it again after it,
+and an error makes the World retry it as its queue retries failures.
+`Execute` removes any Client put in the context with `NewClientContext`, so a
+run never uses a Client it inherited.
 
-A delivery without a run ID holds nothing for Go workflows and returns nil,
-except a Workflow SDK health check queued through world-remote, the probe of the
-SDK's `healthCheck` and `workflow health`: `Execute` answers it as an SDK app
-does, writing `{"healthy": true, "correlationId": ..., "specVersion": ...}` to
-the stream `HealthCheckStreamName(id)` of `HealthCheckRunID(id)` and closing
-it. `ParseHealthCheck` reads one from a delivery and `AnswerHealthCheck`
-answers it.
+A health check message (`QueuePayload.HealthCheck`), the probe of the SDK's
+`healthCheck` and `workflow health`, belongs to no run: `Execute` answers it
+with `AnswerHealthCheck` as an SDK app does, writing `{"healthy": true,
+"correlationId": ..., "specVersion": ..., "timestamp": ...}`, with the
+probe run's `encryptionPublicKey` when the World encrypts runs, to the stream
+`HealthCheckStreamName(id)` of `HealthCheckRunID(id)` and closing it. A lock
+tick message (`QueuePayload.LockTick`) runs the World's `LocksTick`.
 
-Set `QueueInput.MessageID` to the ID `Queue` returned for the message before
-calling `Execute`, and keep it the same when the message is redelivered. A
-flow records it as the owner of each step it starts inline, so the
+`QueueMeta.MessageID` is the message's ID, the same on every delivery of it.
+A flow records it as the owner of each step it starts inline, so the
 redelivery of a flow that stopped runs those steps again at once.
 
 A replay that diverges from the event log stops the runner, and the delivery
@@ -90,10 +116,10 @@ runner code.
 A redelivered flow message queues the messages of the steps that may have
 lost theirs: steps queued in the last 23 hours that haven't started, and
 steps the flow ran inline whose retry was queued in the last 23 hours, as the
-Workflow SDK does. Local and Postgres drop the duplicate while the original
-delivery is still queued. AWS and Vercel don't deduplicate, so a step waiting
-to start may be delivered twice, which its at-least-once contract already
-allows.
+Workflow SDK does. Each is sent with its step's `IdempotencyKey`, so a World
+drops the duplicate while the original message lives. A World that does not
+deduplicate may deliver a step waiting to start twice, which its
+at-least-once contract already allows.
 
 A flow completes the timers that are due before it replays, as the SDK does:
 `WithTimeout` and `WithDeadline` use normal timers
@@ -110,42 +136,97 @@ type World interface {
 	BaseURL() string
 	Analytics() Analytics
 	Capabilities() Capabilities
+	Features() Features
 	DeploymentID() string
 }
 
+// Capabilities is the World behavior the runtime adapts to, under the names
+// of the Workflow SDK's WorldCapabilities. Each is off when unset.
 type Capabilities struct {
-	// Analytics: Analytics returns the World's analytics rather than nil.
-	Analytics bool
-	// SetAttributes: attribute writes are stored rather than no-ops.
-	SetAttributes bool
-	// DeploymentAffinity: runs are pinned to World.DeploymentID, and the
-	// Runtime replays a run only on the deployment it is pinned to.
-	DeploymentAffinity bool
-	// DeleteData: the optional RunsDeleteDataMany. Every World deletes a
-	// run's data as it finishes when its $retention attribute is "0".
-	DeleteData bool
-	// StartHook: EventsCreateRun creates EventsCreateRunInput.StartHook
-	// with the run, or returns a *HookConflictError and creates nothing.
-	StartHook bool
+	// HookRetention: a hook's token is kept past the hook's end, until its
+	// TokenRetentionUntil.
+	HookRetention *Active
+	// AtomicStartHook: EventsCreateRun creates the run's StartHook with the
+	// run, or returns a *HookConflictError and creates nothing.
+	AtomicStartHook *Active
+	// MaxConcurrency: the queue delivers a run's flow messages one at a time.
+	MaxConcurrency bool
+	// InBandFence: EventsList reports the run's in-band count, and a stale
+	// in-band write is refused with an *InBandSupersededError.
+	InBandFence bool
+	// ConsumedThrough: an in-band write's answer reports the slots it consumed.
+	ConsumedThrough bool
+	// BatchOutcomeBarrier: EventsCreateBatch reports every item's outcome
+	// before any later write of the run is admitted.
+	BatchOutcomeBarrier bool
+	// RateLimits: the World admits rate limit events.
+	RateLimits bool
+	// RateEventsInBatch: rate limit events may be written with EventsCreateBatch.
+	RateEventsInBatch bool
+	// Locks: the World admits lock events.
+	Locks bool
+	// LockTicks: the World implements Locks, and may answer a waiting lock
+	// call with a tick instead of a retry time.
+	LockTicks bool
 	// HookResumeDedup: a hook_received with EventsCreateOptions.ResumeID is
 	// appended once per run and resume ID. Hook.ResumeDedup attests it for
 	// one hook.
 	HookResumeDedup bool
-	// RegionalRunIDs: the World implements RegionalRunIDs, and clients ask
-	// it for new run IDs.
-	RegionalRunIDs bool
+	// ResolvedHookResume: a hook resume returns the hook it resolved.
+	ResolvedHookResume bool
+	// HookForceClaim: a hook created with Force can take its token from the
+	// run that holds it.
+	HookForceClaim bool
+	// DeploymentAffinity: runs are pinned to World.DeploymentID, and the
+	// Runtime replays a run only on the deployment it is pinned to.
+	DeploymentAffinity bool
+}
+
+type Active struct{ Active bool } // a capability that can be declared and turned off
+
+// Features names the optional World members that are not capabilities. Each
+// is off when unset.
+type Features struct {
+	Analytics      bool          // Analytics returns the World's analytics rather than nil
+	SetAttributes  bool          // attribute writes are stored rather than no-ops
+	DeleteData     bool          // the World implements RunsDeleteDataMany
+	RegionalRunIDs bool          // the World implements RegionalRunIDs, and clients ask it for new run IDs
+	CreateBatch    bool          // the World implements EventsCreateBatch
+	MaxQueueDelay  time.Duration // the furthest ahead the queue accepts a message; zero is no limit
+	Manifest       bool          // the server serves client.manifest
+	StreamRead     bool          // the server serves stream reads
+	Usage          bool          // the server serves analytics.usage.getRun
 }
 ```
 
-A capability being false does not remove a method. Unsupported attribute writes
-are successful no-ops, and `Analytics` returns nil.
+A capability or feature being off does not remove a method. Without
+`Features().SetAttributes`, attribute writes are successful no-ops, and
+without `Features().Analytics`, `Analytics` returns nil. Without
+`CreateBatch`, the runtime writes events one at a time with `EventsCreate`.
+`Manifest`, `StreamRead`, and `Usage` describe what `HTTPHandler` serves, and
+`Client.Spec` reports them.
+
+The capabilities a World declares choose the spec version of the runs it
+creates, as the Workflow SDK's `mintedSpecVersion` picks it
+(`MintedSpecVersion`): `SpecVersion` (9), `SpecVersionRateLimits` (10) once it
+admits rate limits, and `SpecVersionLocks` (11) once it also admits locks. A
+run of spec version 10 or later can call `workflow.CreateRateLimit`, and one of
+11 `workflow.CreateLock`. Every built-in World declares both. A World that
+reports `LockTicks` implements `Locks`, whose `LocksTick` runs a lock tick:
+it hands the free slots of a key to its waiting calls, and names the next
+tick while calls still wait. `DecideLockAcquire`, `DecideLockRelease`,
+`DecideLockClose`, and `DecideRateLimit` hold the SDK's lock and rate limit
+rules, for a World to apply in the write that records a call.
 
 `DeploymentID` returns the deployment whose code the World's deliveries
 execute, or `""`. Runs created through the World's Client record it on
 `Run.DeploymentID`. With `DeploymentAffinity`, the Runtime also enforces it:
 deliveries are addressed to the run's deployment through
-`QueueInput.DeploymentID`, and misdelivered ones are re-routed. Of the built-in Worlds, only Vercel reports
-affinity, and only when it has a deployment ID.
+`QueueOptions.DeploymentID`, which the World reports as
+`QueueMeta.DeploymentID`, and misdelivered ones are re-routed. The Vercel
+World reports affinity when it has a deployment ID, and the local, Postgres,
+and AWS Worlds when `Config.DeploymentAffinity` declares that their executor
+delivers each delivery to its deployment.
 
 A World with affinity can also implement `LatestDeployments`, whose
 `LatestDeploymentID(ctx)` returns its newest deployment, or `""` when it knows
@@ -159,17 +240,20 @@ A World whose writes are attributed to one of several environments, as
 Vercel's are to production, preview or a custom environment, implements
 `Environments`, whose `Environment()` returns it, or `""` when it does not
 know. A run's first delivery carries its creator's environment in
-`QueueInput.RunEnvironment`, beside `RunInput`, and the Runtime acknowledges
+`RunInput.Environment`, and the Runtime acknowledges
 without running, and logs, a first delivery its World places in another
 environment: the run exists only where its creator wrote it, and running it
 here would create a second copy. The check is skipped when either side has no
 environment.
 
-A World can choose a delivery's queue from `QueueInput.WorkflowName`, which the
-Runtime and Client set on every delivery. `ResumeHook` takes it from the hook's
-`ResumeContext`, and other code that queues for a run it hasn't loaded, such as
-wake-ups and cancellation, reads the run for it. `RunDelivery(ctx, world,
-runID)` returns a delivery addressed that way.
+Every message of a run goes to its workflow's queue, `QueueInput.QueueName`,
+named `WorkflowQueueName(workflow)` (`__wkf_workflow_<workflow>`) as the
+Workflow SDK names it, so a World can route deliveries by workflow;
+`QueueWorkflowName` reads the workflow back. `ResumeHook` takes the workflow
+from the hook's `ResumeContext`, and other code that queues for a run it
+hasn't loaded, such as wake-ups and cancellation, reads the run for it.
+`RunDelivery(ctx, world, runID)` returns a delivery addressed that way. Lock
+ticks go to the lock tick queue, `LockTickQueueName(queue)`.
 
 ## Storage
 
@@ -182,7 +266,7 @@ runID)` returns a delivery addressed that way.
 | `RunsList` | Runs filtered by `WorkflowName` and `Status`, paginated. |
 | `RunsWaitForTerminalStatus` | Blocks until the run is terminal, `Timeout` elapses, or `ctx` is done. |
 | `RunsSetAttributes` | Applies attribute changes as one `attr_set` event. |
-| `RunsDeleteDataMany` | Deletes the data of up to 100 finished runs: their payloads, the payloads in their events, their hooks' metadata, and their streams' chunks. Records stay, and the run's `ExpiredAt` is set. Without `Capabilities().DeleteData`, it returns an error wrapping `errors.ErrUnsupported`. |
+| `RunsDeleteDataMany` | Deletes the data of up to 100 finished runs: their payloads, the payloads in their events, their hooks' metadata, and their streams' chunks. Records stay, and the run's `ExpiredAt` is set. Without `Features().DeleteData`, it returns an error wrapping `errors.ErrUnsupported`. |
 | `StepsGet`, `StepsList` | Step views of a run. |
 | `EventsCreateRun` | Creates a run and its `run_created` event, recording `SpecVersion`. The run ID and attributes are checked as `CheckRunCreation` says. `ErrRunAlreadyExists` if it exists, except a repeat of a start whose start hook was accepted, which returns its `run_created`. A start hook's decision is permanent for the run ID: a refused candidate keeps returning the same `*HookConflictError`, and one older than `StartHookCandidateMaxAge` gets `ErrStartHookRejected`. |
 | `EventsCreate` | Appends one event, enforcing transition rules. Hook creation atomically claims or records conflict, returning committed event data and the created Hook. |
@@ -217,7 +301,9 @@ with `EventsCreateOptions.ResumeID` and `ResumePayloadDigest`
 (`Capabilities().HookResumeDedup` or `Hook.ResumeDedup`), so a retried resume
 records the payload once. `workflow.ResumeHook` sends a new ULID from
 `NewResumeID` per call, and `ResumeHookWithRetries` one ID for all its
-attempts. A repeat with a different payload is refused with `ErrEventInvalid`.
+attempts. A repeat with a different payload or hook is refused with
+`ErrEntityConflict` (`CheckResumeReplay`), and a digest that is not its
+payload's with `ErrEventInvalid` (`CheckResumeDigest`).
 
 Hook token ownership is acquired through `EventsCreate(hook_created)`, with conflict and takeover metadata in the same commit. There is no separate public claim operation. A hook's `TokenRetentionUntil` comes from its `hook_created` data. Explicit disposal releases immediately. Run, step, and hook views retain their timestamps. Step `StartedAt` is the first attempt. Step metadata describes the current attempt.
 
@@ -245,10 +331,13 @@ type Run struct {
 	DeploymentID string // the deployment the run is pinned to
 	EncryptionPublicKey string // base64, set when the run's payloads are encrypted
 	InBandCount  int    // events appended by the run's orchestrator, which fence its writes
+	SpecVersion  int    // the spec version the run was created under
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	StartedAt    *time.Time
 	CompletedAt  *time.Time
+	ExecutionContext map[string]any // plain-text metadata about how the run was started
+	ExpiredAt    *time.Time // when the run's data was or is deleted
 	StartHook    *StartHook // the run's start hook, with its HookID and without its metadata
 }
 
@@ -278,11 +367,12 @@ type Hook struct {
 	Token               string
 	Metadata            []byte // payload; a webhook's is its WebhookMetadata
 	IsWebhook           bool
-	CreatedAt           time.Time
+	IsSystem            bool // created by the framework for its own use, not the workflow's code
 	TokenRetentionUntil *time.Time
 	ClaimedFrom         *HookForceClaim // with the previous owner run's workflow, deployment, and spec version
 	SpecVersion         int // of the event that created it
 	ResumeDedup         bool // the World deduplicates this hook's resumes by ResumeID
+	CreatedAt           time.Time
 }
 
 type HookResumeContext struct {
@@ -292,6 +382,7 @@ type HookResumeContext struct {
 	RunSpecVersion      int
 	WorkflowCoreVersion string // from the run's ExecutionContext: the runtime that started it
 	NodeVersion         string // from the run's ExecutionContext
+	TraceCarrier        map[string]string // the trace the run was started in, which a resume's span links to
 }
 
 // Run.HookResumeContext and EventsCreateRunInput.HookResumeContext return the
@@ -328,44 +419,104 @@ Run attributes `$parentRunId` (`ParentRunIDAttribute`) and `$rootRunId`
 ```go
 type Queue interface {
 	Queue(context.Context, QueueInput) (QueueResult, error)
-	QueueBatch(context.Context, QueueBatchInput) ([]QueueResult, error)
+	QueueBatch(context.Context, QueueBatchInput) ([]QueueBatchResult, error)
 }
 
 type QueueInput struct {
-	QueueName      string // empty selects the default queue
-	WorkflowName   string // workflow of the run, for Worlds that route by it
-	RunID          RunID
-	StepID         *StepID    // nil makes the delivery a flow
-	NotBefore      *time.Time // nil allows immediate delivery
-	IdempotencyKey string     // for implementations that deduplicate
-	DeploymentID   string     // deployment to deliver to; empty uses the World's own
+	QueueName string // a workflow's queue, WorkflowQueueName, or the lock tick queue
+	Message   QueuePayload
+	Opts      QueueOptions
+}
 
-	DeploymentMismatchRetryCount int    // re-routes so far, set by the Runtime
-	ReplayDivergenceCount        int    // recovery deliveries after divergence, set by the Runtime
-	MessageID                    string // the delivered message's ID, stable across redeliveries; Queue ignores it
-	Attempt                      int    // 1-based attempt, excluding handoffs, set by the World before Execute
-	DeliveryCount                int    // 1-based delivery count, set by the World before Execute
+type QueueOptions struct {
+	DeploymentID   string        // deployment to deliver to; empty uses the World's own
+	IdempotencyKey string        // sends with one key store one message while it lives
+	Delay          time.Duration // how long the queue waits before it delivers the message
+	Retention      time.Duration // how long the message may live; zero is the World's default
+	SpecVersion    int           // the spec version of the message's run
+}
 
-	StepName, StepAttempt, StepResent            // a step delivery's step
-	StepCreatedAt                                // when that step was created, on its first attempt's message
-	RunSpecVersion                               // SpecVersion
-	RunInput                                     // a run's first delivery: the run's creation
-	CompleteWaits                                // waits a WakeUp's flow completes first
-	Recovery                                     // a flow queued after the World lost its messages
-	WaitContinuation                             // a wait's timer; an intermediate hop has ResumeAt and HopAt
-	Retention                                    // how long the message may live
+type QueueBatchInput struct {
+	QueueName string
+	Items     []QueueBatchItem // each a Message and its Opts
 }
 ```
 
+`QueuePayload` is the Workflow SDK's queue message. Exactly one of its fields
+is set:
+
+```go
+type QueuePayload struct {
+	WorkflowInvoke *WorkflowInvokePayload // a run's message: a flow's, or a step's when StepID is set
+	HealthCheck    *HealthCheckPayload    // a health check probe
+	LockTick       *LockTickPayload       // a lock tick, which belongs to no run
+}
+
+type WorkflowInvokePayload struct {
+	RunID                        RunID
+	RunSpecVersion               int
+	StepID                       StepID // empty makes the message a flow's
+	StepName, StepAttempt, StepResent  // a step message's step
+	StepCreatedEventID, StepCreatedAt  // where its input is, and when it was created
+	StepInput, RunContext              // a step's input and its run's identity, when the message carries them
+	RunInput                           // a run's first flow message: the run's creation
+	HookInput                          // a hook resume the flow appends when the log lacks it
+	CompleteWaits                      // waits a WakeUp's flow completes first
+	Recovery                           // a flow queued after the World lost its messages
+	WaitContinuation                   // a wait's timer; an intermediate hop has ResumeAt and HopAt
+	ReplayDivergence                   // recovery deliveries after divergence, set by the Runtime
+	DeploymentMismatchRetryCount       // re-routes so far, set by the Runtime
+	TraceCarrier                       // the trace context the message was sent in
+}
+```
+
+It encodes as the Workflow SDK writes the message: in JSON as a flow route
+receives it, and in CBOR as World Remote's RPC carries it.
+`QueuePayload.SerializedFlow` reports whether a message is a flow's that a
+World holds back while another flow of its run executes: every flow message
+except an intermediate hop of a wait's timer.
+
+A World delivers a message to its executor with the `QueueMeta` it keeps
+outside it, and the executor answers with a `QueueHandlerResult`:
+
+```go
+type QueueMeta struct {
+	QueueName     string
+	MessageID     string    // the same on every delivery of the message
+	Attempt       int       // 1-based, without handoffs; zero when the World does not count
+	CreatedAt     time.Time // when the message was queued, when the queue reports it
+	DeliveryCount int       // 1-based, rising on every redelivery, handoffs included
+	DeploymentID  string    // the deployment the message was addressed to
+}
+
+type QueueHandlerResult struct {
+	Timeout *time.Duration // ask for the message again after it; nil acknowledges it
+}
+
+func RedeliverAfter(timeout time.Duration) QueueHandlerResult
+func NewQueueHandler(prefix string, handler QueueHandler) http.Handler
+```
+
+A `Timeout` of zero is a handoff: the message is delivered again at once, and
+the redelivery does not count as an `Attempt`. `NewQueueHandler` serves the
+deliveries of the queues whose names start with `prefix` as the Workflow SDK's
+`createQueueHandler` does: a POST of the message as JSON with its meta in the
+`x-vqs-*` headers, which `RemoteExecutor` sends.
+
 ```go
 type QueueResult struct {
+	MessageID string
+}
+
+type QueueBatchResult struct {
 	MessageID string
 	Err       error // why QueueBatch did not store the item; nil for a stored one
 	Retryable bool  // with Err: sending the batch again may store it
 }
 
-func QueueAll(ctx context.Context, queue Queue, items []QueueInput) ([]QueueResult, error)
-func QueueEach(ctx context.Context, queue func(context.Context, QueueInput) (QueueResult, error), items []QueueInput) []QueueResult
+func QueueMessage(ctx context.Context, queue Queue, input QueueInput) (QueueResult, error)
+func QueueAll(ctx context.Context, queue Queue, input QueueBatchInput) ([]QueueBatchResult, error)
+func QueueEach(ctx context.Context, queue func(context.Context, QueueInput) (QueueResult, error), input QueueBatchInput) []QueueBatchResult
 ```
 
 `QueueBatch` returns one result per item, in order. An item the queue did not
@@ -380,17 +531,18 @@ fails the delivery when one is not stored, so its redelivery sends them again.
 Delivery is at least once, and a queued delivery cannot be cancelled: one that
 is no longer needed only replays its run. A message with an `IdempotencyKey` is
 stored once while it lives, for at least `MinDeduplicationWindow`.
-`Runtime.Execute` returns a `*Redelivery` to ask for the same message again
-after `After`: zero is a handoff, which does not count as an attempt. A World
-delivers one flow of a run at a time (`QueueInput.SerializedFlow`), and
-`Capabilities().MaxQueueDelay` is the furthest `NotBefore` its queue accepts:
+`Runtime.Execute` answers with a `Timeout` to ask for the same message again
+after it: zero is a handoff, which does not count as an attempt. A World
+delivers one flow of a run at a time (`QueuePayload.SerializedFlow`), and
+`Features().MaxQueueDelay` is the furthest `Delay` its queue accepts:
 the runtime reaches a later timer in hops anchored on its deadline, keyed
-`wait:<id>:<resumeAtMs>:<hopAtMs>`. A World sets `Attempt` from its backend's
-delivery count, and the Runtime gives up on a delivery past `MaxDeliveries` (48)
-attempts: a flow delivery fails its run, and a step delivery fails its step,
-both with `ErrMaxDeliveriesExceeded`. A World with deployment affinity returns
-an error wrapping `ErrDeploymentUnavailable` when the addressed deployment no
-longer exists.
+`wait:<id>:<resumeAtMs>:<hopAtMs>`. A World sets `QueueMeta.Attempt` from its
+backend's delivery count. A step whose message was delivered more than 48
+times without the step starting, and that nothing has started, retried, or
+scheduled for an hour, fails as `Step "..." failed with
+MAX_DELIVERIES_EXCEEDED`. A World with
+deployment affinity returns an error wrapping `ErrDeploymentUnavailable` when
+the addressed deployment no longer exists.
 
 ### Routing
 
@@ -484,7 +636,7 @@ own without their payloads:
 | `AnalyticsHooks` | `HooksGet`, `HooksList` | A run's hooks, read from their events, so a disposed hook is still reported, with its status and when it was received and disposed. |
 | `AnalyticsWaits` | `WaitsGet`, `WaitsList` | A run's waits, read from their events, so a finished run's waits are still reported, filtered by status. |
 
-A World returns it only when `Capabilities().Analytics` is true.
+A World returns it only when `Features().Analytics` is true.
 `worlds.LogAnalytics` implements the steps, events, hooks, and waits from a
 World's storage reads, for a World to embed. A time window takes both
 `StartTime` and `EndTime` or neither.
@@ -512,14 +664,18 @@ The rest are the Client's own:
 | `RunsWake` | Settles pending waits early. |
 | `StreamsWrite`, `StreamsWriteMulti`, `StreamsClose` | Write streams one call at a time. |
 | `HooksResume` | Resolves the token owner once, records a payload, and queues the run. Ownership races reach the caller. |
-| `Spec` | The World's protocol version and capabilities, as a `ClientSpec`. |
+| `Spec` | The World's `Spec`, as `world.spec` answers it. |
 | `RunKeys` | The keys of a run's payloads, or nil when they are not encrypted. |
+| `RunsNewID` | The ID of a new run in a region, tagged with it by a World that implements `RegionalRunIDs`. |
 | `RunsStartDeployment` | The deployment a new run starts on, so its input is encrypted for it. |
 
 ```go
-type ClientSpec struct {
-	RPCVersion   int
+type Spec struct {
+	RPCVersion   int    // the server's RPC protocol version
+	SpecVersion  int    // the spec version of the runs the World creates
+	DeploymentID string // the World's deployment when it answered
 	Capabilities Capabilities
+	Features     Features // the optional members the World and its server serve
 }
 ```
 
@@ -528,17 +684,26 @@ World for it over RPC. The HTTP client caches a successful result.
 
 ```go
 func NewClient(world World) Client
-func NewHTTPClient(endpoint string, clients ...*http.Client) Client
+func NewHTTPClient(endpoint string, clients ...*http.Client) *HTTPClient
 func NewClientContext(ctx context.Context, client Client) context.Context
 func ClientFromContext(ctx context.Context) (Client, bool)
 ```
 
+`*HTTPClient` is a Client that also calls the served World's storage, queue,
+and stream methods, so the [remote World](/docs/worlds/remote) is an
+`HTTPClient` with what the World reports of itself.
+
 ## HTTP
 
 ```go
-func HTTPHandler(world World, prefix string) http.Handler // empty prefix is /v1/workflow
+func HTTPHandler(world World, prefix string, options ...HTTPOption) *http.ServeMux // empty prefix is /v1/workflow
+func WithClientToken(token string) HTTPOption
+func WithClientMiddleware(middleware func(http.Handler) http.Handler) HTTPOption
+func WithManifest(manifest Manifest) HTTPOption
 func RPCHandler(world World) http.Handler
 func WebhookHandler(world World) http.Handler
+func StreamReadHandler(world World) http.Handler
+func StreamSocketHandler(world World) http.Handler
 func WithHealthCheck(handler http.Handler) http.Handler
 func NormalizeBaseURL(value string) (string, error)
 ```
@@ -547,6 +712,15 @@ func NormalizeBaseURL(value string) (string, error)
 to answer a request with a `__health` query parameter as a Workflow SDK app
 does: `{"healthy": true, "endpoint": <path>, "specVersion": ...}` with CORS
 headers. A nil handler answers other requests with 404.
+
+`HTTPHandler`'s client endpoints, the RPC, stream reads, and the stream
+socket, are unauthenticated unless an option protects them:
+`WithClientToken` answers 401 to a request without the token as a bearer
+token, and refuses every client request when the token is empty, and
+`WithClientMiddleware` wraps them in middleware. Webhooks stay reachable by
+their callers. `WithManifest` serves the app's workflows and steps, which
+`RunnerManifest(runners)` builds, at `client.manifest` for the web UI. A World
+can register its own routes on the returned mux.
 
 See [HTTP Endpoints](/docs/reference/http).
 
@@ -613,15 +787,25 @@ as `WebhookRequest`, `WebhookResponse`, and `WebhookMetadata` do to be the SDK's
 | `*HookConflictError` | Another active hook owns the token. |
 | `*HookForceClaimedError` | Another hook took the token with `Force`. |
 | `ErrStartHookRejected` | A start hook candidate the World will never admit, such as one whose run ID is older than `StartHookCandidateMaxAge`. |
+| `ErrStartHookDisabled` | A start hook candidate on a World whose start hook admission is switched off. Nothing is recorded, so a later copy can still be admitted. |
+| `ErrWaitCompletionOutOfBand` | A `wait_completed` written out of band to a run of spec version 9 or later, whose waits only its orchestrator completes (`CheckWaitCompletion`). Waking the run asks the orchestrator to complete the wait instead. |
 | `ErrResumeNotQueued` | A hook payload was recorded but its run could not be queued. |
 | `ErrStreamClosed` | Writing to a closed stream, on a World that refuses it. |
 | `*RunNotSupportedError` | An event on a run created under a newer spec version than this release supports. |
-| `ErrMaxDeliveriesExceeded` | A delivery went past `MaxDeliveries` attempts. |
+| `ErrMaxEventsExceeded` | The run's event log reached the most events a run may hold. |
 | `ErrCorruptedEventLog` | The run's replay kept diverging from its event log. |
 | `ErrDeploymentMismatch` | The run's deliveries kept reaching other deployments, or its deployment is gone. |
 | `ErrDeploymentUnavailable` | `Queue` addressed a deployment that no longer exists. |
 | `*InBandSupersededError` | An in-band write's count is stale because another flow wrote to the run first. |
 | `ErrWebhookRequestTooLarge` | Webhook body over 128 KiB (`413`). |
+| `ErrLockCallInvalid`, `ErrRateLimitCallInvalid` | A lock or rate limit call the World refuses, as `ValidateLockCall` and `ValidateRateLimitCall` check it. |
+| `*LockRefusedError` | A lock write the World refuses for good, with nothing committed. Its `Code` says why. Matches `ErrEventInvalid`. |
+
+A lock or rate limit call that does not get its slot fails with the error the
+Workflow SDK records under the same name: `*LockWaitlistFullError`,
+`*LockConcurrencyTooHighError`, `*LockFailedError`, or
+`*RateLimitMaxWaitError`. Once the lease of a slot a run holds runs out, the
+run's next call returns a `*LockLostError`.
 
 These are fatal, as the Workflow SDK's classes of the same names are, and
 are recorded as Errors named after them:
@@ -634,13 +818,10 @@ are recorded as Errors named after them:
 | `*EncryptionKeyLookupError` | A run's encryption key could not be resolved for good. | `EncryptionKeyLookupError` |
 
 ```go
-type Error struct {
-	// Error chain fields omitted.
-}
+type Error = sdkerror.Error // an error and its chain, as recorded
 
 func NewError(err error) *Error
-func DecodeError(data []byte) *Error
-func DeliveryError(cause error) error
+func DecodeErrorPayload(data []byte, keys *RunKeys) *Error
 func IsFatal(err error) bool
 ```
 
@@ -648,10 +829,6 @@ func IsFatal(err error) bool
 whether its chain holds a `FatalError` or an error whose `Fatal() bool`
 method returns true. Read back from a record, only a `FatalError` is still
 fatal, as the SDK revives errors.
-
-`DeliveryError` marks a World error that a step function hit while doing the
-runtime's own work, such as recording a hook's disposal. The delivery is
-retried, instead of the step recording a failed attempt.
 
 `Error` keeps the type, message, and JSON encoding of every error in the chain
 so `errors.Is` and `errors.As` work after replay.

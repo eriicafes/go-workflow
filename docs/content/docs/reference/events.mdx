@@ -16,6 +16,16 @@ type Event struct {
 	CorrelationID string // step, hook, or wait ID the event belongs to
 	Data          []byte
 	CreatedAt     time.Time
+	// OccurredAt is when the writer decided the event, where the World
+	// stores it apart from CreatedAt.
+	OccurredAt *time.Time
+	// ResumeID is the resume a hook_received was deduplicated under, if any.
+	ResumeID string
+	// SpecVersion is the spec version of the event's writer.
+	SpecVersion int
+	// ConsumedThrough is the highest slot the writer's log held when the
+	// workflow consumed the event, for a write it made running ahead.
+	ConsumedThrough *uint64
 }
 ```
 
@@ -41,6 +51,8 @@ JSON object, and each type keeps its payload in one named field:
 | `DataRunCancelled` | `run_cancelled` | |
 | `DataWaitCreated` | `wait_created` | |
 | `DataAttrSet` | `attr_set` | |
+| `DataRateCreated`, `DataRateAcquired`, `DataRateFailed` | `rate_created`, `rate_acquired`, `rate_failed` | |
+| `DataLockCreated`, `DataLockAcquired`, `DataLockReleased`, `DataLockFailed` | `lock_created`, `lock_acquired`, `lock_released`, `lock_failed` | |
 
 Metadata fields are the SDK's: every step event records `stepName`, a
 `step_created` whether the step is `inline` and the `creatorMessageId` of the
@@ -75,13 +87,13 @@ and keeps the rest, such as a step's name.
 
 ## Event types
 
-Every event carries the `specVersion` of its writer, 9.
+Every event carries the `specVersion` of its writer.
 
 ### Runs
 
 | Type | Records |
 | --- | --- |
-| `run_created` | A new run with its workflow name, input, attributes, and the `deploymentId` it is pinned to. Always the first event; its `specVersion`, 9, is the run's. |
+| `run_created` | A new run with its workflow name, input, attributes, and the `deploymentId` it is pinned to. Always the first event; its `specVersion` is the run's, which a World mints with `worlds.MintedSpecVersion`: 9, 10 when it admits rate limits, and 11 when it also admits locks. |
 | `run_started` | A flow started replaying the runner. |
 | `run_completed` | The run's output. |
 | `run_failed` | The run's error. |
@@ -114,6 +126,23 @@ Every event carries the `specVersion` of its writer, 9.
 | `wait_created` | A timer. |
 | `wait_completed` | The timer fired or was woken, with the `resumeAt` it was due at. |
 
+### Rate limits and locks
+
+| Type | Records |
+| --- | --- |
+| `rate_created` | A rate limit call with its key, limit, and period, and, as the World commits it, the slot it waits for (`acquireAt`). |
+| `rate_acquired` | The call took its slot. |
+| `rate_failed` | The call gave up: its slot comes after the call's maximum wait (`max_wait`). |
+| `lock_created` | A lock call with its key, concurrency, and lease, and, as the World commits it, when it asks again for a slot (`retryAt`). |
+| `lock_acquired` | The call took a slot, with its fencing token and when its lease expires. |
+| `lock_released` | The call gave its slot back, with whether its lease had run out. |
+| `lock_failed` | The call ended without a slot, with its `reason`: `waitlist_full`, `concurrency_too_high`, `expired`, `reclaimed`, `released`, or `withdrawn`. |
+
+The World decides each of these calls as it writes the event, from the key's
+state shared by every run, and commits its decision in place of the request.
+Only runs of spec version 10 or later write rate limit events, and of 11 or
+later lock events. See [Locks and rate limits](/docs/concurrency#locks-and-rate-limits).
+
 ### Other
 
 | Type | Records |
@@ -125,8 +154,8 @@ Every event carries the `specVersion` of its writer, 9.
 A run has one orchestrator, its flow, which makes every decision. What a
 flow writes is **in-band**: `run_started` on the run's first delivery,
 `run_completed`, `run_failed`, `step_created`, every event of a step it runs
-inline, `wait_created`, `wait_completed`, `hook_created`, `hook_disposed`, and
-`attr_set` from workflow code. Each in-band write is fenced by the run's
+inline, `wait_created`, `wait_completed`, `hook_created`, `hook_disposed`,
+`attr_set` from workflow code, and its rate limit and lock calls. Each in-band write is fenced by the run's
 in-band count, which a flow reads from the snapshot of its log listing and
 which counts `run_created` too: the World refuses it with
 `*InBandSupersededError` when another flow has written in-band since. Everything
@@ -162,6 +191,11 @@ when it occurred, which the World stores as its `CreatedAt`.
   within the attribute limits (`ErrAttributeInvalid`), with `$` keys only
   when `AllowReservedAttributes` is set.
 - A resume's `ResumePayloadDigest` must be its payload's (`ErrEventInvalid`).
+- A rate limit or lock event is written only in band, on a run whose spec
+  version has it, and `rate_failed` and `lock_failed` only by the World
+  (`ErrEventInvalid`). A lock write the World refuses for good returns a
+  `*worlds.LockRefusedError`, and a `rate_acquired` or `lock_acquired` that
+  comes before its slot a `*worlds.TooEarlyError`.
 - `hook_disposed` only targets a hook of the same run (`*HookNotFoundError`), so
   a repeated disposal is refused.
 - `hook_received` only targets an active hook of the same run that still owns

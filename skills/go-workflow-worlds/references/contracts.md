@@ -132,8 +132,8 @@ Each delivery calls the World's `worlds.Executor` with the payload and a
 `worlds.QueueMeta`: the `QueueName`, a `MessageID` stable across
 redeliveries, the 1-based `DeliveryCount` (every redelivery) and `Attempt`
 (every redelivery but a handoff), `CreatedAt`, and the `DeploymentID`. The
-runtime fails a run or step whose delivery passes its maximum attempts with
-`worlds.ErrMaxDeliveriesExceeded`. The `worlds.QueueHandlerResult` acknowledges
+runtime fails a step whose message is delivered more than 48 times without the
+step starting with a fatal `MAX_DELIVERIES_EXCEEDED` error. The `worlds.QueueHandlerResult` acknowledges
 the message without a `Timeout`, and asks for it again after one, a handoff
 when zero. An error is retried as the queue retries failures.
 `worlds.RemoteExecutor` sends deliveries to a Workflow SDK app's flow route,

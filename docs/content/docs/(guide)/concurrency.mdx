@@ -251,3 +251,53 @@ To stop other work, start it with a shared cancellation context and cancel it
 after the wait. See [Cancellation](/docs/cancellation#cancelling-work) for a
 complete race example. Steps must observe their context to stop
 cooperatively.
+
+## Locks and rate limits
+
+`workflow.CreateLock` holds one of a key's slots, shared by every run. A call
+that can't hold one at once waits its turn, first come first served, and the
+run suspends like `Sleep`. `LockOptions.Concurrency` sets how many calls hold
+the key at once, one by default, and `Lease` how long a slot is held at most,
+an hour by default. Release the slot with `Release`, usually deferred; a run
+that ends frees the slots it still holds. Pass `FencingToken` to steps whose
+resource must never see two holders at once.
+
+```go
+slot, err := workflow.CreateLock(ctx, "account:"+input.AccountID).Value(ctx)
+if err != nil {
+	return Result{}, err
+}
+defer slot.Release(ctx)
+
+_, err = workflow.Step(ctx, debit, Debit{AccountID: input.AccountID, FencingToken: slot.FencingToken})
+```
+
+A call keeps its place in the queue even when the workflow stops waiting for
+it, and takes its slot when its turn comes, so release a slot that comes too
+late rather than leaving it held.
+
+`workflow.CreateRateLimit` waits for a slot under a rate shared by every run:
+calls with the same key go ahead at most `Limit` per `Period`, and a run
+whose slot is later sleeps until it. `Burst` lets that many calls go ahead at
+once on an idle key. A call whose slot would come after `MaxWait` fails with a
+`*workflow.RateLimitMaxWaitError` instead, without using up a slot.
+
+```go
+limit := workflow.RateLimitOptions{Key: "email-api", Limit: 10, Period: time.Minute}
+if _, err := workflow.CreateRateLimit(ctx, limit).Value(ctx); err != nil {
+	return Result{}, err
+}
+```
+
+A lock call fails with a `*workflow.LockWaitlistFullError`, a
+`*workflow.LockConcurrencyTooHighError`, or a `*workflow.LockFailedError` when
+it ends without a slot. Once a held slot's lease runs out, the run's next step,
+sleep, hook, lock, or rate limit call returns a `*workflow.LockLostError`,
+while a step already running finishes. Keys are from 1 character to 512 bytes,
+and keys that start with `$` are reserved; keys are stored as they are in the
+run's events, so keep personal data out of them.
+
+Locks need a World that keeps them and runs created at spec version 11, and
+rate limits runs created at spec version 10. Every built-in World keeps both
+and creates spec version 11 runs. Both fail with `ErrNoWorkflow` outside
+workflow context.
