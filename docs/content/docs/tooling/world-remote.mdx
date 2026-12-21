@@ -13,7 +13,7 @@ reads streams from its stream route, and writes streams over its
 [stream socket](/docs/reference/http#stream-socket), falling back to RPC writes.
 Go runs' payloads are in the Workflow SDK's format, so it passes them through as
 they are stored, and its `getEncryptionKeyForRun` reads a run's key with the
-`runs.encryptionKey` RPC method, so SDK tools decrypt and hydrate Go runs as
+`runs.getEncryptionKey` RPC method, so SDK tools decrypt and hydrate Go runs as
 they do JS runs. See [Data Format and Encryption](/docs/data).
 
 Most projects never import it: the [web UI](/docs/tooling/web-ui) loads it

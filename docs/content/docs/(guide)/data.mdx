@@ -78,6 +78,6 @@ attributes, and statuses stay plaintext.
 
 `workflow.NewClient` reads a run's key from its World. `workflow.NewHTTPClient`
 and the [world-remote](/docs/tooling/world-remote) read it over the
-`runs.encryptionKey` RPC method, behind the
+`runs.getEncryptionKey` RPC method, behind the
 [client endpoints' protection](/docs/worlds#protecting-the-client-endpoints), so
 the [Workflow web UI](/docs/tooling/web-ui) decrypts Go runs as it does JS runs.

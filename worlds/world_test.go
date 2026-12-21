@@ -313,11 +313,15 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 func TestCBORRPCAndDefaultPrefix(t *testing.T) {
 	world := testworld.New(nil)
 	handler := worlds.HTTPHandler(world, "")
-	input, err := cbor.Marshal(worlds.EventRunCreatedRequest{RunID: runRpc, WorkflowName: "rpc"})
+	data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: runRpc, WorkflowName: "rpc"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := cbor.Marshal(rpcRequest{Method: "events.createRun", Input: input})
+	input, err := cbor.Marshal(map[string]any{"runId": runRpc, "event": worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := cbor.Marshal(rpcRequest{Method: "events.create", Input: input})
 	if err != nil {
 		t.Fatal(err)
 	}

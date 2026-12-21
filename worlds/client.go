@@ -3,6 +3,7 @@ package worlds
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -489,7 +490,7 @@ func (c *HTTPClient) RunKeys(ctx context.Context, input RunKeysParams) (*RunKeys
 		return cached.(*RunKeys), nil
 	}
 	var key []byte
-	if err := c.call(ctx, "runs.encryptionKey", input, &key); err != nil {
+	if err := c.call(ctx, "runs.getEncryptionKey", input, &key); err != nil {
 		return nil, err
 	}
 	var keys *RunKeys
@@ -535,13 +536,31 @@ func (c *HTTPClient) Spec(ctx context.Context) (Spec, error) {
 // server's World resolves.
 func (c *HTTPClient) EncryptionKeyForRun(ctx context.Context, runID RunID, deploymentID string) ([]byte, error) {
 	var key []byte
-	err := c.call(ctx, "runs.encryptionKey", RunKeysParams{RunID: runID, DeploymentID: deploymentID}, &key)
+	err := c.call(ctx, "runs.getEncryptionKey", RunKeysParams{RunID: runID, DeploymentID: deploymentID}, &key)
 	return key, err
 }
 
+// EventsCreateRun creates the run with an events.create of its run_created,
+// under a new ID when input names none. The server's World records the run's
+// start hook under the run's ID.
 func (c *HTTPClient) EventsCreateRun(ctx context.Context, input EventRunCreatedRequest) (EventResult, error) {
+	created := DataRunCreated{
+		WorkflowName: input.WorkflowName, Input: input.Input, Attributes: input.Attributes, DeploymentID: input.DeploymentID,
+		EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, StartHook: input.StartHook,
+		AllowReservedAttributes: input.AllowReservedAttributes,
+	}
+	if created.StartHook != nil {
+		hook := *created.StartHook
+		hook.HookID = ""
+		created.StartHook = &hook
+	}
+	data, err := json.Marshal(created)
+	if err != nil {
+		return EventResult{}, err
+	}
+	event := EventsCreateRequest{EventType: EventTypeRunCreated, Data: data, SpecVersion: input.SpecVersion}
 	var result wireEventResult
-	err := c.call(ctx, "events.createRun", input, &result)
+	err = c.call(ctx, "events.create", newWireEventsCreate(EventsCreateParams{RunID: input.RunID, Event: event}), &result)
 	return result.EventResult(), err
 }
 

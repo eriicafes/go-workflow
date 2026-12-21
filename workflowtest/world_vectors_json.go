@@ -144,8 +144,8 @@ func objectKinds(kind string, object map[string]any) (func(string) string, error
 	}, nil
 }
 
-// pascalCase returns a union tag such as events.createRun as the suffix of
-// its variant's type, EventsCreateRun.
+// pascalCase returns a union tag such as events.createBatch as the suffix of
+// its variant's type, EventsCreateBatch.
 func pascalCase(tag string) string {
 	var name strings.Builder
 	for part := range strings.SplitSeq(tag, ".") {

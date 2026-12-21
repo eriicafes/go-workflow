@@ -105,12 +105,6 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{EventBatch: &result}, nil
-	case request.EventsCreateRun != nil:
-		result, err := createRun(ctx, world, request.EventsCreateRun.Input)
-		if err != nil {
-			return protocol.WorldResult{}, err
-		}
-		return protocol.WorldResult{Event: &result}, nil
 	case request.QueueQueue != nil:
 		input := request.QueueQueue.Input
 		message, err := toQueuePayload(input.Message)
@@ -161,8 +155,8 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Done: true}, nil
-	case request.RunsEncryptionKey != nil:
-		input := request.RunsEncryptionKey.Input
+	case request.RunsGetEncryptionKey != nil:
+		input := request.RunsGetEncryptionKey.Input
 		var key []byte
 		if keys, ok := world.(worlds.EncryptionKeys); ok {
 			var err error
@@ -217,19 +211,11 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 // errRunAlreadyStarted is a run_started of a run that started.
 var errRunAlreadyStarted = errors.New("workflow: run already started")
 
-// createRunEvent creates run runID from a run_created event, as an
-// events.createRun call does.
+// createRunEvent creates run runID from a run_created event.
 func createRunEvent(ctx context.Context, world worlds.World, runID worlds.RunID, event worlds.EventsCreateRequest) (protocol.EventResult, error) {
-	var data worlds.DataRunCreated
-	if len(event.Data) > 0 {
-		if err := json.Unmarshal(event.Data, &data); err != nil {
-			return protocol.EventResult{}, fmt.Errorf("%w: run_created: %w", worlds.ErrEventInvalid, err)
-		}
-	}
-	run := worlds.EventRunCreatedRequest{
-		RunID: runID, WorkflowName: data.WorkflowName, Input: data.Input, Attributes: data.Attributes,
-		DeploymentID: data.DeploymentID, EncryptionPublicKey: data.EncryptionPublicKey, ExecutionContext: data.ExecutionContext,
-		StartHook: data.StartHook, AllowReservedAttributes: data.AllowReservedAttributes, SpecVersion: event.SpecVersion,
+	run, err := worlds.NewEventRunCreatedRequest(runID, event)
+	if err != nil {
+		return protocol.EventResult{}, err
 	}
 	created, err := world.EventsCreateRun(ctx, run)
 	if err != nil {
@@ -727,35 +713,6 @@ func fromExecutionContext(executionContext map[string]any) (map[string]protocol.
 		return nil, fmt.Errorf("workflow: execution context: %w", err)
 	}
 	return converted, nil
-}
-
-// createRun makes an events.createRun call.
-func createRun(ctx context.Context, world worlds.World, input protocol.EventsCreateRunInput) (protocol.EventResult, error) {
-	run := worlds.EventRunCreatedRequest{
-		RunID: worlds.RunID(input.RunID), WorkflowName: input.WorkflowName, Input: input.Input, Attributes: input.Attributes,
-		DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey,
-		AllowReservedAttributes: input.AllowReservedAttributes, FromRunStarted: input.FromRunStarted,
-	}
-	if input.ExecutionContext != nil {
-		encoded, err := protocol.Marshal(input.ExecutionContext)
-		if err != nil {
-			return protocol.EventResult{}, err
-		}
-		if err := protocol.Unmarshal(encoded, &run.ExecutionContext); err != nil {
-			return protocol.EventResult{}, err
-		}
-	}
-	if hook := input.StartHook; hook != nil {
-		run.StartHook = &worlds.StartHook{Token: hook.Token, Metadata: hook.Metadata, TokenRetentionUntil: optionalTime(hook.TokenRetentionUntil)}
-		if hook.HookID != nil {
-			run.StartHook.HookID = worlds.HookID(*hook.HookID)
-		}
-	}
-	created, err := world.EventsCreateRun(ctx, run)
-	if err != nil {
-		return protocol.EventResult{}, err
-	}
-	return fromEventResult(run.RunID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated}, created)
 }
 
 // lockTick makes a locks.tick call on a World that runs lock ticks.
