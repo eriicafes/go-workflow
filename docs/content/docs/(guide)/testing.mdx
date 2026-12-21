@@ -189,7 +189,8 @@ the fake clock can stall.
 
 To inspect each delivery the runtime would make, use `testworld.NewManual`. It
 records deliveries without executing them, so the test executes and
-acknowledges them one at a time:
+acknowledges them one at a time, putting back with `Redeliver` a delivery whose
+result asks for it again:
 
 ```go
 runners := flows.Runners()
@@ -198,9 +199,18 @@ runtime := core.NewRuntime(world)
 
 // ... start a run ...
 
-for _, message := range world.QueuedMessages() {
-	if err := runtime.Execute(ctx, runners, message.Input); err != nil {
+for len(world.QueuedMessages()) > 0 {
+	message := world.QueuedMessages()[0]
+	result, err := runtime.Execute(ctx, runners, message.Message, message.Meta)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if result.Timeout != nil {
+		// The runtime asks for the delivery again.
+		if err := world.Redeliver(ctx, message.ID, *result.Timeout); err != nil {
+			t.Fatal(err)
+		}
+		continue
 	}
 
 	// Acknowledge the delivery.

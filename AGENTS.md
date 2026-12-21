@@ -74,7 +74,7 @@ SDK_DIR=/path/to/vercel/workflow AI_SDK_DIR=/path/to/vercel/ai \
 CI pins both commits (`SDK_COMMIT`, `AI_SDK_COMMIT`).
 
 - A ported test goes in an `sdk_`-prefixed file beside the source it tests, in
-  the same package (`worlds/sdk_attributes_test.go` for `attributes.go`). Its
+  the same package (`worlds/sdk_rate_limits_test.go` for `rate_limits.go`). Its
   name starts with `TestSDK` (conformance cases with `SDK`), and it carries one
   comment line per upstream test it covers:
   `// SDK: <upstream file> > <describe> > <test name>` for the Workflow SDK, or

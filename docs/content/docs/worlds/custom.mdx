@@ -21,8 +21,10 @@ type World interface {
 	// Analytics returns the Analytics interface when analytics are enabled,
 	// otherwise nil.
 	Analytics() Analytics
-	// Capabilities reports the optional behavior this World implements.
+	// Capabilities reports the World behavior the runtime adapts to.
 	Capabilities() Capabilities
+	// Features reports the optional members this World implements.
+	Features() Features
 	// DeploymentID returns the deployment whose code this World's deliveries
 	// execute, or "" when the World has no deployments.
 	DeploymentID() string
@@ -32,7 +34,7 @@ type World interface {
 | Part | Responsibility |
 | --- | --- |
 | [`Storage`](/docs/reference/worlds#storage) | Append-only event logs and the run, step, and hook views derived from them. |
-| [`Queue`](/docs/reference/worlds#queue) | Durable deliveries with a not-before time. |
+| [`Queue`](/docs/reference/worlds#queue) | Durable deliveries with a delay. |
 | [`Streamer`](/docs/reference/worlds#streamer) | Named, ordered byte streams that any number of writers append to. |
 | [`Analytics`](/docs/reference/worlds#analytics) | Optional reporting queries across runs. |
 
@@ -78,7 +80,7 @@ type World interface {
   `HooksList` leaves it out, and a repeated `hook_disposed` returns a
   `*HookNotFoundError`. Remember a forced claim's disposal, so a `hook_received`
   for a force-claimed hook returns `*HookForceClaimedError`.
-- **Start hooks.** With `Capabilities().StartHook`, `EventsCreateRun`
+- **Start hooks.** With `Capabilities().AtomicStartHook` on, `EventsCreateRun`
   creates `EventsCreateRunInput.StartHook` with the run, as hook
   `worlds.StartHookID(runID)`, or creates nothing and returns a
   `*HookConflictError` naming the run that owns the token. Record the
@@ -114,32 +116,36 @@ type World interface {
   `EventCount` returns in `Events` every event between that count and its own
   position (`MoreEvents` when the list is incomplete), and is stored with its
   `OccurredAt` as `CreatedAt`.
-- **Specification version.** Record `worlds.SpecVersion` on every run you
-  create (`Run.SpecVersion`).
+- **Specification version.** Record a spec version on every run you create
+  (`Run.SpecVersion`): the one `EventsCreateRunInput.SpecVersion` names, or
+  `worlds.MintedSpecVersion(Capabilities())` when it names none. Refuse events
+  on a run of a newer spec version with `worlds.CheckRunSpecVersion`.
 - **Resilient start.** A run's first delivery carries its creation
-  (`QueueInput.RunInput`), and so does its `run_started`, since a start queues
+  (`WorkflowInvokePayload.RunInput`), and so does its `run_started`, since a start queues
   the flow and writes `run_created` at the same time. Call
   `worlds.CreateRunForStart` for every `run_started`, which creates a run
   whose `run_created` never landed, and store the event without its data.
-- **Deliveries.** `Queue` must not deliver before `NotBefore`, and must
-  redeliver failed deliveries. Store every `QueueInput` field and hand it back
-  unchanged, including `ReplayDivergenceCount` and
+- **Deliveries.** `Queue` must not deliver before `QueueOptions.Delay` has
+  passed, and must redeliver failed deliveries. Store the `QueuePayload` and
+  hand it back unchanged, including `ReplayDivergence` and
   `DeploymentMismatchRetryCount`: the runtime counts its recovery deliveries
-  in them. Deduplicate by `IdempotencyKey` while the first message with the
-  key lives, for at least `worlds.MinDeduplicationWindow`. Set `MessageID`,
-  `DeliveryCount`, and `Attempt` on each delivery. Report the furthest
-  `NotBefore` your queue accepts in `Capabilities().MaxQueueDelay`, and the
-  runtime reaches later timers in hops.
-- **Executing deliveries.** Take a `worlds.Executor` where you take runners
-  today, build one `core.NewRuntime(world)`, and have whatever consumes your
-  queue call `executor.Execute(ctx, runtime, input)` for each delivery
+  in them. Deduplicate by `QueueOptions.IdempotencyKey` while the first
+  message with the key lives, for at least `worlds.MinDeduplicationWindow`.
+  Pass a `QueueMeta` with each delivery, with its `MessageID`,
+  `DeliveryCount`, and `Attempt`. Report the furthest delay your queue
+  accepts in `Features().MaxQueueDelay`, and the runtime reaches later timers
+  in hops.
+- **Executing deliveries.** Take a `worlds.Executor`, build one
+  `core.NewRuntime(world)`, and have whatever consumes your queue call
+  `executor.Execute(ctx, runtime, message, meta)` for each delivery
   (`worlds.BoundExecutor` pairs the two). A `worlds.RunnerSet` executor runs
   Go workflows, and a `worlds.RemoteExecutor` sends the delivery to a Workflow
-  SDK app. Acknowledge the delivery when `Execute` returns nil. A `*worlds.Redelivery` asks for
-  the same message again after its `After`, with the next `DeliveryCount`,
-  counting an `Attempt` unless `After` is zero. Any other error retries it.
+  SDK app. Acknowledge the delivery when `Execute` returns a nil error and a
+  `QueueHandlerResult` without a `Timeout`. A `Timeout` asks for the same
+  message again after it, with the next `DeliveryCount`, counting an
+  `Attempt` unless it is zero. An error retries it.
 - **One flow at a time.** Deliver one flow of a run at a time
-  (`QueueInput.SerializedFlow`). The fence keeps overlapping flows safe,
+  (`QueuePayload.SerializedFlow`). The fence keeps overlapping flows safe,
   and this makes them rare.
 
 Pushing a run's events is optional. A World that implements
@@ -147,11 +153,7 @@ Pushing a run's events is optional. A World that implements
 as it commits. The flow still polls the log's tail, as a safety net every 10
 seconds or more while the push is up, and every 2 seconds or more without
 one, and takes an event only when it is the next one it expects.
-`worlds.FeedEvents` builds the push from a change notification. On such a
-World a flow delivery that suspends with nothing left to run lingers while
-the run waits on a background step or an open hook (`core.LingerDuration`,
-5 seconds), or until a wait due within 5 seconds, and runs another pass when
-another writer appends an event or the wait falls due.
+`worlds.FeedEvents` builds the push from a change notification.
 
 Supporting [retention](/docs/worlds#retention) is optional. A World that supports
 it takes `Retention` and `Retentions` in its configuration, resolves each run's
@@ -170,6 +172,11 @@ handler := worlds.HTTPHandler(world, "") // serves /v1/workflow/rpc and /v1/work
 rpc := worlds.RPCHandler(world)
 webhooks := worlds.WebhookHandler(world)
 ```
+
+`HTTPHandler` takes `worlds.HTTPOption`s after the prefix:
+`worlds.WithClientToken` and `worlds.WithClientMiddleware` protect the client
+endpoints, and `worlds.WithManifest` serves a manifest. Webhooks are
+authorized by the token in their URL.
 
 ## Conformance
 
@@ -208,10 +215,7 @@ func TestConformanceDelivery(t *testing.T) {
 
 - **`Conformance`** gives each subtest a fresh World from `newWorld`. Worlds
   backed by shared storage must isolate state per call, for example with a
-  unique table, prefix, schema, or directory. Its `RunAhead` cases run a flow
-  against your World with their own runtime and append another writer's
-  events while its writes are in flight, so they check the in-band fence,
-  skipped-slot reports, and stored write times end to end.
+  unique table, prefix, schema, or directory.
 - **`ConformanceShared`** covers behavior across instances: concurrent appends,
   hook claims, and stream writers. `newPair` returns two Worlds backed by the
   same storage, as two processes would be.
@@ -220,6 +224,12 @@ func TestConformanceDelivery(t *testing.T) {
   while a message lives, and one flow of a run at a time. `newWorld` returns
   a World whose queue delivers each message to `executor`, as it would in
   production.
+- **`WorldVectors`** plays the World vectors of workflow-sdk-native against a
+  fresh World per vector, built with the clock the vector names. Pass the
+  calls your World answers differently as `workflowtest.Divergences`. It reads
+  the vectors from the directory `WORLD_VECTORS` names, or a
+  workflow-sdk-native checkout beside the working directory, and skips when
+  there are none.
 
 ## Using it from JavaScript
 

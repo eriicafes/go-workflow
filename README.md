@@ -309,8 +309,8 @@ A lock call fails with a `*LockWaitlistFullError`, a
 `*LockConcurrencyTooHighError` or a `*LockFailedError` when it ends without a
 slot, and once a held slot's lease runs out, the run's next durable call
 returns a `*LockLostError`. Locks need a World that keeps them, and runs
-created at spec version 11 or later; rate limits need spec version 10. The
-`testworld`, local, Postgres and AWS Worlds keep both.
+created at spec version 11 or later; rate limits need spec version 10. Every
+built-in World keeps both.
 
 ## Errors
 

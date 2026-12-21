@@ -45,8 +45,8 @@ How matching works:
   error types exported fields for anything callers need.
 
 `worlds.NewError(err)` builds an `*Error` from any error, and
-`worlds.DecodeError(data)` decodes the JSON stored in a run's or step's
-`Error` field.
+`worlds.DecodeErrorPayload(data, keys)` decodes the error payload stored for a
+run or step, with the run's keys when its payloads are encrypted.
 
 `worlds.FatalError` and `worlds.RetryableError` are plain Go error wrappers.
 Durable steps inspect them before encoding the result and record the retry
@@ -168,37 +168,31 @@ and tools use to sort failures:
 | `WORKFLOW_NOT_REGISTERED` | The worker has no runner for the run's workflow. | `worlds.ErrWorkflowNotRegistered` |
 | `CORRUPTED_EVENT_LOG` | Its replay kept [diverging](/docs/replay#replay-divergence) from its event log. | `worlds.ErrCorruptedEventLog` |
 | `DEPLOYMENT_MISMATCH` | Its deliveries kept reaching a deployment other than the one it is [pinned to](/docs/replay#pinning-runs-to-a-deployment). | `worlds.ErrDeploymentMismatch` |
-| `MAX_DELIVERIES_EXCEEDED` | One message of its flow was delivered more than 48 times without the delivery succeeding. | `worlds.ErrMaxDeliveriesExceeded` |
 | `MAX_EVENTS_EXCEEDED` | Its event log reached the most events a run may hold. | `worlds.ErrMaxEventsExceeded` |
-| `REPLAY_TIMEOUT` | Replaying it kept taking longer than a delivery may replay for. | `worlds.ErrReplayTimeout` |
-| `RUNTIME_ERROR` | The runtime could not set up its replay at all, such as for a run ID it cannot read. | |
+| `REPLAY_TIMEOUT` | Replaying it kept taking longer than a delivery may replay for. | A `FatalError` |
 
 None of these run the run's [rollbacks](/docs/rollbacks), except a runner's
 own failure.
 
-A run may hold 25,000 events. A flow checks the count before it replays and
-each time a step it ran inline records its result, and fails a run at the
-limit, so split long-running work into [child runs](/docs/composition) well
-before it. `WORKFLOW_MAX_EVENTS` sets another limit where the World sets none
-for the run, and `WORKFLOW_MAX_EVENTS_OVERRIDE` lowers whichever applies. The
-runtime logs a warning when a run reaches half, 80% and 95% of its limit.
+A World may limit how many events a run holds, and report the limit with
+each page of the run's log (`EventsPage.MaxEvents`), as the Vercel World
+reports its backend's. A flow checks the count before it replays and each
+time a step it ran inline records its result, and fails a run at the limit,
+so split long-running work into [child runs](/docs/composition) well before
+it. The other built-in Worlds set no limit.
 
 A flow delivery may spend 240 seconds replaying: reading the log, running the
 runner between steps, and writing events. The time its inline steps'
 functions run and the time it waits for other work do not count. A delivery
 that passes the limit fails, so the queue delivers its message again, and the
-fourth delivery of a message to pass it fails the run.
-`WORKFLOW_REPLAY_TIMEOUT_MS` sets the limit, between 30,000 and 780,000, and
-`WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES` how many deliveries are retried. A
-World that does not count a message's deliveries retries without failing the
-run.
+fourth delivery of a message to pass it fails the run. A World that does not
+count a message's deliveries retries without failing the run.
 
 A step's message is delivered again on purpose while the step retries, so
 the limit of 48 deliveries does not fail a step by itself. Past it, a step
 that no delivery has started, retried, or scheduled for an hour fails with
-`Step "..." failed with MAX_DELIVERIES_EXCEEDED`, an error matching
-`worlds.ErrMaxDeliveriesExceeded` that the runner can handle like any step
-failure.
+`Step "..." failed with MAX_DELIVERIES_EXCEEDED`, a fatal error that the
+runner can handle like any step failure.
 
 A step whose arguments or return value cannot be encoded fails without
 retrying with a `*workflow.SerializationError`, whose message is
@@ -231,7 +225,7 @@ which also reads its fields.
 | `*workflow.HookForceClaimedError` | Receiving from a hook whose token another run took over with `HookOption.Force`. |
 | `*workflow.StartError` | `Start` with `StartOptions.Hook` could not confirm that the World admitted the run (`Stage` is `admission`) or queued its first delivery (`queue`), after sending again three times. The run may exist and run. Starting again with the same token is safe: it starts no second run while the first holds the token. It wraps `worlds.ErrStartHookDisabled` when the World's start hook admission is switched off. |
 | `worlds.ErrCorruptedEventLog` | `Run.Value` on a run whose replay kept diverging from its event log. See [Replay divergence](/docs/replay#replay-divergence). |
-| `worlds.ErrMaxEventsExceeded`, `worlds.ErrReplayTimeout`, `worlds.ErrMaxDeliveriesExceeded` | `Run.Value` on a run the runtime failed for a limit. See [Failures the runtime records](#failures-the-runtime-records). |
+| `worlds.ErrMaxEventsExceeded` | `Run.Value` on a run that reached its event limit. A run that failed for its replay time has the `ErrorCode` `REPLAY_TIMEOUT`. See [Failures the runtime records](#failures-the-runtime-records). |
 
 The [`worlds` reference](/docs/reference/worlds#errors) lists the errors Worlds
 return, such as `ErrRunNotFound` and `ErrHookNotActive`.

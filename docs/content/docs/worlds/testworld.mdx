@@ -38,6 +38,12 @@ a [`testing/synctest`](https://pkg.go.dev/testing/synctest) bubble and those
 timers run on the bubble's fake clock, so a run that sleeps for weeks finishes
 instantly. See [Testing](/docs/testing#sleeps-and-timers).
 
+## Clock
+
+`testworld.WithClock(now)` makes the World decide calls by the time `now`
+returns, such as the time it records an event at or a lock's lease expires by.
+Deliveries and waiting reads keep to `time.Now`.
+
 ## Encryption
 
 `testworld.WithEncryptionKeyFunc(keyFunc)` makes the World encrypt each run's
@@ -53,7 +59,8 @@ world := testworld.New(runners, testworld.WithEncryptionKeyFunc(func(_ context.C
 ## Manual delivery
 
 `testworld.NewManual` records deliveries without executing them. The test
-executes them with a `core.Runtime` and acknowledges each with `Acknowledge`.
+executes them with a `core.Runtime` and acknowledges each with `Acknowledge`,
+or puts it back with `Redeliver` when the result asks for it again.
 
 ```go
 runners := flows.Runners()
@@ -62,10 +69,16 @@ runtime := core.NewRuntime(world)
 
 for len(world.QueuedMessages()) > 0 {
 	message := world.QueuedMessages()[0]
-	if err := runtime.Execute(ctx, runners, message.Input); err != nil {
+	result, err := runtime.Execute(ctx, runners, message.Message, message.Meta)
+	if err != nil {
 		t.Fatal(err)
 	}
-
+	if result.Timeout != nil {
+		if err := world.Redeliver(ctx, message.ID, *result.Timeout); err != nil {
+			t.Fatal(err)
+		}
+		continue
+	}
 	if err := world.Acknowledge(ctx, message.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -74,8 +87,10 @@ for len(world.QueuedMessages()) > 0 {
 
 | Method | Description |
 | --- | --- |
-| `QueuedMessages()` | Deliveries not yet acknowledged, in queue order, with their IDs. Each `Input` carries its `MessageID`. |
+| `QueuedMessages()` | Deliveries not yet acknowledged, in queue order: each `QueueMessage` holds its `ID`, its `Message` (a `worlds.QueuePayload`), and its `Meta` (a `worlds.QueueMeta`). |
 | `Queued()` | Just the `QueueInput` of each pending delivery. |
+| `Acknowledge(ctx, id)` | Removes an executed delivery. Returns `ErrMessageNotFound` when none is queued. |
+| `Redeliver(ctx, id, timeout)` | Puts a delivery back, due after `timeout`, with its `DeliveryCount` raised and its `Attempt` raised unless `timeout` is zero. |
 | `Close()` | Stops delivering. Running deliveries see their context cancelled. State stays readable. |
 
 See [Testing](/docs/testing) for more patterns.

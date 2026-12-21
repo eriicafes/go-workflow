@@ -46,10 +46,12 @@ client := workflow.NewClient(world)
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `SkipRecovery` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to `time.Now`. |
 
 ## Lifecycle
 
-- **`Open(config, runners)`** returns a World. It reads no state.
+- **`Open(config, executor)`** returns a World that executes deliveries with
+  `executor`, such as the application's `worlds.RunnerSet`. It reads no state.
 - **`Prepare(ctx)`** opens the database, creating its schema in a new
   directory, begins delivering queued work, and queues the active runs of the
   World's tag again. Cancelling `ctx` stops delivery.
@@ -70,9 +72,11 @@ directory and tag.
 
 ## HTTP
 
-`localworld.HTTP(world)` serves the RPC and webhook endpoints under
-`/v1/workflow`, `HTTPPrefix(world, prefix)` serves them under `prefix`, and
-`RPC` and `Webhook` return each endpoint on its own. Serve
+`localworld.HTTP(world, options...)` serves the RPC and webhook endpoints under
+`/v1/workflow`, `HTTPPrefix(world, prefix, options...)` serves them under
+`prefix`, and `RPC` and `Webhook` return each endpoint on its own. The client
+endpoints are unauthenticated unless an option such as
+`worlds.WithClientToken` protects them. Serve
 `HTTP` to use the [web UI](/docs/tooling/web-ui) or a separate application process.
 
 ## Database
@@ -169,28 +173,29 @@ The queue is kept in memory.
 
 - **Messages.** IDs are `msg_<ULID>`, kept across redeliveries.
   `IdempotencyKey` deduplicates while the message with the key is in flight.
-- **Delays.** A message's `NotBefore` is slept before it takes a delivery
+- **Delays.** A message's `Opts.Delay` is slept before it takes a delivery
   slot, so a delayed message holds no slot.
 - **One flow per run.** One serialized flow of a run
-  (`QueueInput.SerializedFlow`) executes at a time, in the order they were
+  (`QueuePayload.SerializedFlow`) executes at a time, in the order they were
   queued. Step deliveries and intermediate hops of a wait's timer are never
   held.
 - **Coalescing.** A flow waiting behind its run's executing flow is coalesced
   into it: when the executing delivery succeeds, it runs again, up to 32
   times, to cover the flows it took, which reads the run's log. A run's first
-  flow, a wake that completes waits, and a recovery flow are never coalesced.
-- **Handoffs.** A redelivery of zero keeps the run's gate and is delivered at
+  flow, a flow carrying a hook resume, a wake that completes waits, and a
+  recovery flow are never coalesced.
+- **Handoffs.** A `Timeout` of zero keeps the run's gate and is delivered at
   once. It does not count as an attempt, up to 10,000 times.
-- **Retries.** A positive redelivery releases the gate and is delivered after
-  its delay. A failed delivery is retried after 5 seconds for its first 32
+- **Retries.** A positive `Timeout` releases the gate and is delivered after
+  it. A failed delivery is retried after 5 seconds for its first 32
   failures, then after a delay that doubles up to a minute, or after the wait
   a `*worlds.ThrottleError` asks for. A message is dropped after 256
-  deliveries, handoffs and re-runs aside. It does not expire: its `Retention`
-  is not applied.
-- **Counts.** `DeliveryCount` counts every delivery, and `Attempt` the same
-  without handoffs and re-runs.
+  deliveries, handoffs and re-runs aside. It does not expire: its
+  `Opts.Retention` is not applied.
+- **Counts.** `QueueMeta.DeliveryCount` counts every delivery, and `Attempt`
+  the same without handoffs and re-runs.
 
-`NotBefore` has no limit, so `Capabilities().MaxQueueDelay` is zero.
+`Opts.Delay` has no limit, so `Features().MaxQueueDelay` is zero.
 
 ## Restart recovery
 
@@ -201,7 +206,7 @@ The queue is in memory, so a restart loses every message a run had queued.
    `step_retrying`, which records the step's name and the error "The process
    running this step exited before it finished." A released step is sent as
    a step delivery.
-2. The run gets a flow with `QueueInput.Recovery`, which sends again the
+2. The run gets a flow with `Recovery` set, which sends again the
    messages of its steps and the timers of its waits.
 3. Each of its open waits due within about 24.8 days gets a backstop wake,
    keyed `recovery-wait:<run>:<wait>:<resumeAt ms>`.

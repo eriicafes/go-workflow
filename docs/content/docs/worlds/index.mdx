@@ -98,7 +98,7 @@ A run's data is deleted:
 - when the run finishes, if it was created with `$retention: "0"`
   (`worlds.RetainNone`), in every World;
 - on demand, with `workflow.DeleteRuns` or `RunsDeleteDataMany`, in a World
-  with `Capabilities().DeleteData`;
+  with `Features().DeleteData`;
 - after `Config.Retention`, in a World that supports it.
 
 `Config.Retention` keeps a finished run's data for that long, and

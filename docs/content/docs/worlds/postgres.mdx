@@ -54,6 +54,7 @@ context before calling `Close`.
 | `Retention`, `Retentions` | keep forever | How long finished runs keep their data, by default and per workflow. See [retention](#retention). |
 | `SkipRecovery` | false | Leaves active runs alone when `Worker` starts. See [recovery](#recovery). |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to the database's clock and `time.Now`. |
 
 ## Encryption
 
@@ -84,14 +85,17 @@ encrypted.
 
 ## Entry points
 
-- **`Worker(ctx, world, runners, options...)`**: the queue worker. It blocks
+- **`Worker(ctx, world, executor, options...)`**: the queue worker, which
+  executes deliveries with `executor`, such as the application's
+  `worlds.RunnerSet`. It blocks
   until `ctx` is cancelled, waits for in-flight deliveries, and returns
   `ctx.Err()`. `WorkerOptions.Queues` limits the queues it claims, and
   `WorkerOptions.Concurrency` overrides `Config.Concurrency`. The World's first
   `Worker` recovers active runs as it starts (see [recovery](#recovery)), and
   returns an error when it cannot list them.
-- **`HTTP(world)`**: RPC and webhook endpoints under `/v1/workflow`.
-- **`HTTPPrefix(world, prefix)`**: the same endpoints under `prefix`.
+- **`HTTP(world, options...)`**: RPC and webhook endpoints under
+  `/v1/workflow`, with the `worlds.HTTPOption`s that protect them.
+- **`HTTPPrefix(world, prefix, options...)`**: the same endpoints under `prefix`.
 - **`RPC(world)`** and **`Webhook(world)`**: each endpoint alone.
 
 When the application and worker share a process, pass the World to
@@ -120,6 +124,10 @@ The tables are world-postgres's, with its names and columns:
 | `workflow_start_hook_admissions` | Each start hook candidate's decision, kept for 25 hours. |
 | `workflow_stream_chunks` | Stream chunks, ordered by their `chnk_` ID. An `eof` chunk closes a stream. |
 | `workflow_queue` | Live messages: the whole delivery in `payload`, with `not_before`, `deliveries`, `handoffs`, `lease_until`, and `running`. |
+| `workflow_rate_limits` | Each rate limit key's next free slot. |
+| `workflow_lock_keys` | Each lock key's holders and queue, never deleted, so a key's fencing tokens only go up. |
+| `workflow_lock_calls` | Each lock call of a run, so the run's end closes them, kept while its run lives. |
+| `workflow_lock_ticks` | The lock ticks the World named: the key and deployment each serves. |
 
 They differ from world-postgres's where Go needs it:
 - Payloads are stored once, in the events. The run, step, and hook rows name
@@ -161,7 +169,10 @@ Every event append is one transaction. It locks the run's row and its
 `workflow_event_slots` row with `SELECT ... FOR UPDATE`, reads the next slot as
 the run's highest event ID plus one, checks the transition rules, inserts the
 events, and updates the views. Writers to one run are serialized across
-processes, slots are contiguous, and a batch is all-or-nothing.
+processes, and slots are contiguous. A batch is one transaction in which each
+event is admitted against the log as the batch's earlier events left it, so a
+refused event appends nothing and the others are still appended. A rate limit
+or lock write decides its key's state, locked in the same transaction.
 
 `EventsCreate(hook_created)` locks the hook claiming the token. A token is held
 while its hook's run is live or its retention lasts. A forced claim over a live owner also locks
@@ -195,37 +206,37 @@ deduplicated.
 
 A message does not expire. Its row stays until a delivery of it succeeds or
 its job runs out of attempts, since a dropped message would leave its step or
-flow with nothing to run it. `QueueInput.Retention` is a limit of queues that
+flow with nothing to run it. `QueueOptions.Retention` is a limit of queues that
 expire messages, and is stored with the delivery but not enforced.
 
 A message's ID is `msg_<ULID>`. `Worker` claims due rows with
 `FOR UPDATE SKIP LOCKED`, sets `lease_until`, and increments `deliveries`, which
 fences the lease. Every delivery of a message has the row's ID as its
-`MessageID`, `deliveries` as its `DeliveryCount`, and `deliveries - handoffs` as
-its `Attempt`. The worker executes each:
+`QueueMeta.MessageID`, `deliveries` as its `DeliveryCount`, and
+`deliveries - handoffs` as its `Attempt`. The worker executes each:
 
 - success deletes the row.
-- a `worlds.Redelivery` keeps the row and makes it due again after its delay, as
-  the next job of its message. A handoff (a delay of zero on a spec 9 run's
+- a result with a `Timeout` keeps the row and makes it due again after it, as
+  the next job of its message. A handoff (a `Timeout` of zero on a spec 9 run's
   message) keeps `Attempt`. A spec 9 run's flow redelivered after a delay is a
   counted redelivery, one more `Attempt`. Any other redelivery, such as a step's
   in-place retry, starts `Attempt` over from where the job started it, so a step
   retried in place many times on one message is not failed by the runtime's
-  `MaxDeliveries`.
+  limit of 48 deliveries.
 - failure keeps the row and sets `not_before` to now plus a backoff of
   e&lt;sup>n&lt;/sup> seconds after the job's nth failed delivery, growing over the
   first ten (2.7 s, 7.4 s, 20 s, 55 s, … up to about 6 hours), or the wait a
   `*worlds.ThrottleError` asks for when that is longer, and logs the error. Once
   the message's current job has been delivered 73 times (the runtime's
-  `MaxDeliveries` failure on delivery 49 plus 24 retries of its terminal write),
+  `MAX_DELIVERIES_EXCEEDED` failure on delivery 49 plus 24 retries of its terminal write),
   its last failure deletes the row. Those 24 retries span about 6 days. A row a
   crashed worker left with no attempts
-  is deleted when it is next claimed. Every `Redelivery` starts a new job with
+  is deleted when it is next claimed. Every redelivery starts a new job with
   all 73.
 - shutdown releases the lease so another worker picks the row up immediately.
 
 Flows of one run execute one at a time across every worker. A claimed
-serialized flow (`QueueInput.SerializedFlow`) is marked `running`, and the claim skips a
+serialized flow (`QueuePayload.SerializedFlow`) is marked `running`, and the claim skips a
 serialized flow while another of its run is running, taking at most one per
 run. A unique index on the run's running flow turns a race between two workers
 into a retried claim. A running flow whose worker crashed holds the run's other
@@ -321,9 +332,9 @@ World uses one extra connection for `LISTEN`.
 - Give the database role only the permissions it needs on the World's schema (plus `CREATE` on the schema for migrations, or migrate with a
   separate role), require TLS, and keep the database reachable only from your
   application and worker network.
-- `HTTP(world)` performs no authentication or per-run authorization. Prefer a
-  private route from the application to the worker, or wrap `RPC(world)` in
-  your own auth middleware.
+- `HTTP(world)` performs no authentication or per-run authorization unless
+  `worlds.WithClientToken` or `worlds.WithClientMiddleware` protects it.
+  Prefer a private route from the application to the worker as well.
 - The webhook route is authorized only by its token.
 
 ## Tests
