@@ -192,6 +192,72 @@ func (r *Run[Out]) WorkflowName(ctx context.Context) (string, error) {
 	return name, err
 }
 
+// CreatedAt returns when the run was created. It returns
+// worlds.ErrRunNotFound when the run does not exist.
+func (r *Run[Out]) CreatedAt(ctx context.Context) (time.Time, error) {
+	times, err := r.times(ctx)
+	return times.CreatedAt, err
+}
+
+// StartedAt returns when the run started, or nil before it starts. It
+// returns worlds.ErrRunNotFound when the run does not exist.
+func (r *Run[Out]) StartedAt(ctx context.Context) (*time.Time, error) {
+	times, err := r.times(ctx)
+	return times.StartedAt, err
+}
+
+// CompletedAt returns when the run finished, or nil before it finishes. It
+// returns worlds.ErrRunNotFound when the run does not exist.
+func (r *Run[Out]) CompletedAt(ctx context.Context) (*time.Time, error) {
+	times, err := r.times(ctx)
+	return times.CompletedAt, err
+}
+
+// Delete deletes the run's data as DeleteRuns does, and returns the run's
+// outcome.
+func (r *Run[Out]) Delete(ctx context.Context) (DeleteRunDataResult, error) {
+	result, err := DeleteRuns(NewContext(ctx, r.client), string(r.id))
+	if len(result.Results) == 0 {
+		return DeleteRunDataResult{}, err
+	}
+	return result.Results[0], err
+}
+
+// times reads the run's timestamps, in an inline step in workflow context.
+func (r *Run[Out]) times(ctx context.Context) (runTimesOutput, error) {
+	var times runTimesOutput
+	var err error
+	if execution, ok := workflowExecutionFromContext(ctx); ok {
+		times, err = inlineStep(execution.Context(), runTimes, r.id)
+	} else {
+		times, err = runTimes(NewContext(ctx, r.client), r.id)
+	}
+	if err == nil && times.CreatedAt.IsZero() {
+		return runTimesOutput{}, worlds.ErrRunNotFound
+	}
+	return times, err
+}
+
+// runTimesOutput holds a run's timestamps. A zero CreatedAt means the run
+// does not exist.
+type runTimesOutput struct {
+	CreatedAt   time.Time  `json:"createdAt"`
+	StartedAt   *time.Time `json:"startedAt,omitempty"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+}
+
+func runTimes(ctx context.Context, runID worlds.RunID) (runTimesOutput, error) {
+	client, err := clientFromContext(ctx)
+	if err != nil {
+		return runTimesOutput{}, err
+	}
+	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	if errors.Is(err, worlds.ErrRunNotFound) {
+		return runTimesOutput{}, nil
+	}
+	return runTimesOutput{CreatedAt: run.CreatedAt, StartedAt: run.StartedAt, CompletedAt: run.CompletedAt}, err
+}
+
 func runWorkflowName(ctx context.Context, runID worlds.RunID) (string, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
@@ -941,6 +1007,10 @@ func startChild(ctx context.Context, input childStartInput) (_ worlds.RunID, err
 // DeleteRunsResult is the result of DeleteRuns: one result per run, in the
 // order of the run IDs, and a count of each outcome.
 type DeleteRunsResult = worlds.RunsDeleteDataManyResult
+
+// DeleteRunDataResult is one run's outcome in a DeleteRunsResult, and the
+// result of Run.Delete.
+type DeleteRunDataResult = worlds.RunsDeleteDataResult
 
 // Delays DeleteRuns waits in a step before sending retryable failures again,
 // and before the step retries them.

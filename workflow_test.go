@@ -579,6 +579,47 @@ func TestRunValueReportsDeletedData(t *testing.T) {
 	}
 }
 
+func TestRunTimesAndDelete(t *testing.T) {
+	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
+		return pointerWorkflowOutput{Value: input.Value}, nil
+	})))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Value(ctx); err != nil {
+		t.Fatal(err)
+	}
+	created, err := run.CreatedAt(ctx)
+	if err != nil || created.IsZero() {
+		t.Fatalf("CreatedAt = %v, %v", created, err)
+	}
+	started, err := run.StartedAt(ctx)
+	// In-band events carry the runtime's millisecond time, so the run can
+	// start within the millisecond it was created in.
+	if err != nil || started == nil || started.Before(created.Truncate(time.Millisecond)) {
+		t.Fatalf("StartedAt = %v, %v", started, err)
+	}
+	completed, err := run.CompletedAt(ctx)
+	if err != nil || completed == nil || completed.Before(*started) {
+		t.Fatalf("CompletedAt = %v, %v", completed, err)
+	}
+	deleted, err := run.Delete(ctx)
+	if err != nil || deleted.RunID != worlds.RunID(run.ID()) || deleted.Outcome != worlds.DeleteDataDeleted {
+		t.Fatalf("Delete = %+v, %v", deleted, err)
+	}
+	missing, err := workflow.GetRun[pointerWorkflowOutput](ctx, "wrun_missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := missing.CreatedAt(ctx); !errors.Is(err, worlds.ErrRunNotFound) {
+		t.Fatalf("CreatedAt of a missing run error = %v", err)
+	}
+}
+
 func TestDeleteRuns(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
 		return pointerWorkflowOutput{Value: input.Value}, nil
