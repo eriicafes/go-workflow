@@ -42,8 +42,8 @@ context before calling `Close`.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `BaseURL` | required | Public URL of `HTTP(world)`, including `/v1/workflow`. |
-| `EncryptionKey` | none | 32 random bytes. Encrypts every run's payloads with a key derived from it. See [Data Format and Encryption](/docs/data). |
-| `EncryptionScope` | empty | The scope run keys are derived from `EncryptionKey` in. Changing it leaves earlier runs' payloads unreadable. |
+| `EncryptionKeys` | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, or none | Dated root keys that encrypt runs' payloads. See [encryption](#encryption). |
+| `EncryptionKeyFunc` | none | Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `URL` | `WORKFLOW_POSTGRES_URL`, or `DATABASE_URL` | Connection string, used by `Open`. |
 | `Schema` | `workflow` | The schema the World's tables live in, created when missing. |
 | `HookRetentionLimit` | `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
@@ -54,6 +54,33 @@ context before calling `Close`.
 | `Retention`, `Retentions` | keep forever | How long finished runs keep their data, by default and per workflow. See [retention](#retention). |
 | `SkipRecovery` | false | Leaves active runs alone when `Worker` starts. See [recovery](#recovery). |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+
+## Encryption
+
+`EncryptionKeys` lists root keys of 32 bytes, each with the run creation time
+it applies from. A run uses the newest entry at or before the time in its run
+ID, and a key derived from it with HKDF-SHA256 (zero salt,
+`workflow-postgres|<runId>` as info), as the SDK's Postgres World does, so Go
+and JS processes read each other's runs. To rotate, add an entry from a later
+time and keep the older ones: removing or changing an entry leaves its runs
+unreadable. Runs created before the oldest entry, or under an entry with no
+key, are stored unencrypted.
+
+```go
+world, err := postgresworld.Open(ctx, postgresworld.Config{
+	BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
+	EncryptionKeys: []postgresworld.EncryptionKeyEntry{
+		{ID: "2027-01", From: time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC), Key: key}, // openssl rand 32
+	},
+})
+```
+
+Without `EncryptionKeys` or `EncryptionKeyFunc`, the World reads the list from
+`WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, a JSON array of `{"id", "from", "key"}`
+entries: `from` is an ISO 8601 time with `Z` or an offset, a `YYYY-MM-DD` date,
+or epoch milliseconds, and `key` is base64 or `null`. A malformed list makes
+`Open` and `New` fail. See [Data Format and Encryption](/docs/data) for what is
+encrypted.
 
 ## Entry points
 

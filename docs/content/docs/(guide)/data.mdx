@@ -54,25 +54,27 @@ A World encrypts a run's payloads with a key it resolves for the run, through
 the optional `worlds.EncryptionKeys` interface. The runtime and the client encrypt and decrypt;
 Worlds store payloads as opaque bytes and never open them.
 
-The AWS, Postgres, local, and test Worlds take a 32-byte key:
+The AWS, local, and test Worlds take a 32-byte key:
 
 ```go
 key, err := base64.StdEncoding.DecodeString(os.Getenv("WORKFLOW_ENCRYPTION_KEY")) // openssl rand -base64 32
 if err != nil {
 	log.Fatal(err)
 }
-world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL:       os.Getenv("WORKFLOW_BASE_URL"),
-	URL:           os.Getenv("DATABASE_URL"),
+world, err := localworld.Open(localworld.Config{
+	Dir:             ".workflows",
 	EncryptionKey:   key,
 	EncryptionScope: "orders",
-})
+}, runners)
 ```
 
 Each run's key is derived from it with HKDF-SHA256 in `EncryptionScope`. Worlds
 that share a key keep their runs' keys apart with different scopes. Changing the key
 or the scope leaves earlier runs' payloads unreadable. The test World takes a
 key and scope with `SetEncryptionKey`.
+
+The [Postgres World](/docs/worlds/postgres#encryption) takes a list of dated
+root keys, as the SDK's Postgres World does, so keys can be rotated.
 
 The [Vercel World](/docs/worlds/vercel#encryption) resolves keys from the
 deployment's key on Vercel, so it needs no configuration.
