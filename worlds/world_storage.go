@@ -846,7 +846,7 @@ type Event struct {
 	OccurredAt *time.Time
 	// ResumeID is the resume a hook_received was deduplicated under, if any.
 	ResumeID string
-	// SpecVersion is the spec version of the event's writer.
+	// SpecVersion is the spec version the event was written at.
 	SpecVersion int
 	// ConsumedThrough is the highest slot the writer's log held when the
 	// workflow consumed the event, for a write it made running ahead. It

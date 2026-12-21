@@ -101,7 +101,7 @@ compensations.
 
 When the World reports `DeploymentAffinity`, a delivery for a run pinned to
 another deployment is re-routed to the run's deployment instead of replayed.
-It is re-queued after 1, 2, 4, then 8 seconds. After three re-routes, or when the World returns `ErrDeploymentUnavailable`,
+It is re-queued after 1, 2, then 4 seconds. After three re-routes, or when the World returns `ErrDeploymentUnavailable`,
 the run fails with an error matching `ErrDeploymentMismatch`. See
 [Pinning runs to a deployment](/docs/replay#pinning-runs-to-a-deployment).
 
