@@ -3,7 +3,6 @@ package workflow
 
 import (
 	"context"
-	"github.com/eriicafes/go-workflow/worlds"
 	"io"
 	"time"
 )
@@ -16,7 +15,13 @@ func (Struct[Out]) Workflow(Out) {}
 
 type Result[T any] struct{}
 
-func Use[In, Out any](func(context.Context, In) (Out, error)) worlds.Runner { return worlds.Runner{} }
+type Registry struct{}
+
+type Registration interface{ Register(r *Registry) }
+
+func Register[In, Out any](r *Registry, fn func(context.Context, In) (Out, error)) {}
+
+func RegisterLazy(r *Registry, registration Registration) {}
 
 func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error) {
 	var out Out
@@ -35,10 +40,8 @@ func Sleep(ctx context.Context, d time.Duration) error { return nil }
 
 type StepOptions struct{ MaxRetries int }
 
-func UseStep[In, Out any](func(context.Context, In) (Out, error), ...StepOptions) worlds.Runner {
-	return worlds.Runner{}
+func RegisterRollback[In any](r *Registry, fn func(context.Context, In) error, options ...StepOptions) {
 }
 
-func UseRollback[In any](func(context.Context, In) error, ...StepOptions) worlds.Runner {
-	return worlds.Runner{}
+func RegisterStep[In, Out any](r *Registry, fn func(context.Context, In) (Out, error), options ...StepOptions) {
 }

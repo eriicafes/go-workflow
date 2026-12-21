@@ -140,7 +140,7 @@ type World interface {
 - **Executing deliveries.** Take a `worlds.Executor`, build one
   `core.NewRuntime(world)`, and have whatever consumes your queue call
   `executor.Execute(ctx, runtime, message, meta)` for each delivery
-  (`worlds.BoundExecutor` pairs the two). A `worlds.RunnerSet` executor runs
+  (`worlds.BoundExecutor` pairs the two). A `workflow.Registry` executor runs
   Go workflows, and a `worlds.RemoteExecutor` sends the delivery to a Workflow
   SDK app. Acknowledge the delivery when `Execute` returns a nil error and a
   `QueueHandlerResult` without a `Timeout`. A `Timeout` asks for the same

@@ -210,7 +210,7 @@ a call whose entry does not match it fails before the first model call.
 Choose an executor by where the work should run:
 
 - `ExecuteStep(fn)` runs `fn` as a [step](/docs/steps). The flow runs the
-  first few calls inline, up to `workflow.SetMaxInlineSteps`, and queues the
+  first few calls inline, up to `WORKFLOW_MAX_INLINE_STEPS`, and queues the
   rest as step deliveries that other workers can run. Mark `fn` with
   `//workflow:step` like any step; the directive sets its retries.
 - `ExecuteFunc` adapts a plain function that takes the call's raw JSON input.

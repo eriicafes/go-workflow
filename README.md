@@ -63,17 +63,17 @@ func findSources(ctx context.Context, topic string) ([]string, error) {
 }
 ```
 
-`workflowgen` writes `workflow_gen.go`, whose `init` registers the marked
-functions with `workflow.Use` and `workflow.UseStep`. `worlds.Linked()` returns
-every runner registered in the binary, for the World that executes them.
+`workflowgen` writes `workflow_gen.go`, which registers the marked functions
+with `workflow.Register` and `workflow.RegisterStep` in the default registry.
+`workflow.Registered()` returns that registry, holding the workflows and steps
+of every package linked into the binary, for the World that executes them.
 
 ```go
-runners := worlds.Linked()
+registry := workflow.Registered()
 ```
 
-A binary that only starts and reads runs can be built with `-tags
-workflow_client`, which leaves the generated files, and so the runners' code,
-out.
+A binary that only starts and reads runs imports the same package, and since
+it never reads `workflow.Registered()`, the linker leaves the runners' code out.
 
 Each step's result is persisted once it completes, so a run continues from its
 last completed step and never repeats finished work. Waiting on a step, a
@@ -89,8 +89,8 @@ Runs can also be pinned to the deployment that started them using DeploymentID,
 so in-flight runs keep replaying the code that recorded them, while runs
 started with `workflow.LatestDeployment` start on the latest deployment.
 
-Register every step a workflow calls with `workflow.UseStep(fn)` beside the
-workflow's `workflow.Use`. Steps run at least once and retry on error, three
+Register every step a workflow calls with `workflow.RegisterStep` beside the
+workflow's `workflow.Register`. Steps run at least once and retry on error, three
 times by default. Register a step with `workflow.StepOptions{MaxRetries: n}`
 to change that, return
 `workflow.FatalError(err)` to fail without retrying, or return
@@ -474,10 +474,10 @@ depth.
 
 ## Development
 
-The analyzer checks that every runner passed to `Use` is a named function whose
-input is a workflow, and reports goroutines, `select`, map iteration,
-`time.Now`, I/O outside steps, and steps that capture variables instead of
-taking them as input. Run it as a vet tool.
+The analyzer checks that every runner passed to `workflow.Register` is a named
+function whose input is a workflow, and reports goroutines, `select`, map
+iteration, `time.Now`, I/O outside steps, and steps that capture variables
+instead of taking them as input. Run it as a vet tool.
 
 ```sh
 go install github.com/eriicafes/go-workflow/cmd/workflowcheck@latest
@@ -485,8 +485,8 @@ go vet -vettool=$(which workflowcheck) ./...
 ```
 
 The `workflowgen` command writes the registration of functions marked
-`//workflow:workflow`, `//workflow:step [maxRetries=N]` or
-`//workflow:rollback [maxRetries=N]`, in a `workflow_gen.go` in their package.
+`//workflow:workflow` or `//workflow:step [maxRetries=N]`, in a
+`workflow_gen.go` in their package.
 The analyzer reports a marked function the generated file does not register.
 
 ```go
@@ -508,7 +508,6 @@ npm install --save-dev workflow @workflow/world-remote
 session := dev.New()
 task := session.NewTask(dev.Cmd{
 	Run:        dev.Package("./cmd/app"),
-	BuildEnv:   dev.Values("GOFLAGS=-tags=workflow_client"),
 	Watch:      dev.Values("cmd", "workflows"),
 	ServerAddr: ":8080",
 	Commands: dev.Commands(

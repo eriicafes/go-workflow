@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/eriicafes/go-workflow/worlds"
 	"log"
 	"net/http"
 	"os"
@@ -41,7 +40,7 @@ func main() {
 	world, err := localworld.Open(localworld.Config{
 		Dir:     ".workflows",
 		BaseURL: cmp.Or(os.Getenv("WORKFLOW_BASE_URL"), "http://localhost:"+port+"/v1/workflow"),
-	}, worlds.Linked())
+	}, workflow.Registered())
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -27,7 +27,8 @@ func tagFromStep(ctx context.Context, value string) (struct{}, error) {
 }
 
 func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
 		if err := workflow.SetAttributes(ctx, map[string]*string{"phase": new("init"), "order": new("ord_1")}); err != nil {
 			return attributesOutput{}, err
 		}
@@ -43,7 +44,9 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 			Reserved: errors.Is(err, worlds.ErrAttributeInvalid) && strings.Contains(err.Error(), "allowReservedAttributes"),
 			Nil:      errors.As(nilErr, new(worlds.FatalError)) && nilErr.Error() == "SetAttributes requires a mapping, got nil",
 		}, nil
-	}), workflow.UseStep(tagFromStep)))
+	})
+	workflow.RegisterStep(registry, tagFromStep)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -120,7 +123,8 @@ func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
 		_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, CorrelationID: string(runID), Data: data}})
 		return struct{}{}, err
 	}
-	world = testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
 		_, err := workflow.Step(ctx, writeAsRun, struct{}{})
 		if err != nil {
 			return attributesOutput{}, err
@@ -128,7 +132,10 @@ func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
 		// A second step makes the run replay past the attribute write.
 		_, err = workflow.Step(ctx, tagFromStep, "after")
 		return attributesOutput{}, err
-	}), workflow.UseStep(writeAsRun), workflow.UseStep(tagFromStep)))
+	})
+	workflow.RegisterStep(registry, writeAsRun)
+	workflow.RegisterStep(registry, tagFromStep)
+	world = testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
@@ -149,14 +156,16 @@ func TestSetAttributesPastTheRunLimitFailsTheRun(t *testing.T) {
 		}
 		return attributes
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
 		if err := workflow.SetAttributes(ctx, batch("a")); err != nil {
 			return attributesOutput{}, err
 		}
 		// Each write is within the limit, and only the World can tell that
 		// together they pass it.
 		return attributesOutput{}, workflow.SetAttributes(ctx, batch("b"))
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()

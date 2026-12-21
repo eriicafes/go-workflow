@@ -92,31 +92,33 @@ registered so far run first.
 The `//workflow:workflow` and `//workflow:step` directives mark the functions
 to register. [`workflowgen`](/docs/tooling/codegen), run with `go generate` or
 by [go-dev](/docs/tooling/dev) on every reload, writes a `workflow_gen.go`
-beside them whose `init` registers them:
+beside them that registers them in the default registry:
 
 ```go
 //go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
 ```
 
-`worlds.Linked()` returns every runner registered in the binary, as a
-`worlds.RunnerSet`. Pass it to the World or worker that executes deliveries:
+`workflow.Registered()` returns the default registry, a `*workflow.Registry`
+holding the workflows and steps of every package linked into the binary. Pass
+it to the World or worker that executes deliveries:
 
 ```go
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, worlds.Linked())
+world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
 ```
 
-Without directives, register runners by hand: `workflow.Use` registers a
-runner for its workflow and `workflow.UseStep` each step it calls. A runner
-can also be a method whose receiver holds its dependencies. Pass such runners
-to `Linked`, which adds them to the registered ones, or collect a set of only
-the runners you pass with `worlds.Runners`:
+Without directives, register runners by hand: `workflow.Register` registers a
+runner for its workflow and `workflow.RegisterStep` each step it calls. A
+runner can also be a method whose receiver holds its dependencies. Register
+into the default registry by passing a nil `*Registry`, or into a registry of
+your own, whose zero value is ready to use, to execute only what it holds:
 
 ```go
-runners := worlds.Linked(
-	workflow.Use(reports.publish),
-	workflow.UseStep(reports.upload),
-)
+registry := new(workflow.Registry)
+workflow.Register(registry, reports.publish)
+workflow.RegisterStep(registry, reports.upload)
 ```
+
+Registering a name the registry already holds panics.
 
 A run that names a workflow with no registered runner fails with
 `worlds.ErrWorkflowNotRegistered`, and a step with no registered runner fails
@@ -126,15 +128,9 @@ as fatal.
 
 Code that starts and reads runs imports the workflow's package for its types,
 like any other package. A binary that never executes deliveries, such as an
-API that [starts runs](/docs/runs) on a [Client](/docs/runs#clients), can
-leave the runners' code out by building with the `workflow_client` tag:
-
-```sh
-go build -tags workflow_client ./cmd/app
-```
-
-The tag leaves out the generated files, so nothing is registered and the
-linker drops the runners and the code only they call.
+API that [starts runs](/docs/runs) on a [Client](/docs/runs#clients), never
+reads `workflow.Registered()`, and the linker leaves the runners and the code only they
+call out of it. [Codegen](/docs/tooling/codegen#clients) covers the exception.
 
 ## Suggested layout
 
@@ -152,9 +148,8 @@ linker drops the runners and the code only they call.
 </Files>
 
 `workflows` holds the workflow types, their runners and steps, and the
-generated registration. `cmd/worker` opens a World with `worlds.Linked()`, and
-`cmd/app` starts runs with a Client, built with `-tags workflow_client` when it
-runs apart from the worker.
+generated registration. `cmd/worker` opens a World with `workflow.Registered()`, and
+`cmd/app` starts runs with a Client.
 
 ## Workflow metadata
 

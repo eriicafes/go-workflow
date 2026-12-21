@@ -19,12 +19,12 @@ const Prefix = "//workflow:"
 type Kind int
 
 const (
-	// Workflow marks a workflow function, registered with workflow.Use.
+	// Workflow marks a workflow function, registered with workflow.Register.
 	Workflow Kind = iota
-	// Step marks a step function, registered with workflow.UseStep.
+	// Step marks a step function, registered with workflow.RegisterStep.
 	Step
 	// Rollback marks a compensation step, registered with
-	// workflow.UseRollback.
+	// workflow.RegisterRollback.
 	Rollback
 )
 

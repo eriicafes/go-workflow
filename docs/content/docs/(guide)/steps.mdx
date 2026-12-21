@@ -34,9 +34,9 @@ error. Its input and output must be JSON-encodable. Use `struct{}` when either i
 
 Mark every step a workflow calls with `//workflow:step` in its doc comment,
 with `maxRetries=N` to change how often it retries.
-[`workflowgen`](/docs/tooling/codegen) registers it with `workflow.UseStep`
-in the package's `workflow_gen.go`, and `worlds.Linked()` holds it in every
-World that executes the run:
+[`workflowgen`](/docs/tooling/codegen) registers it with `workflow.RegisterStep`
+in the package's `workflow_gen.go`, and `workflow.Registered()` holds it in
+every World that executes the run:
 
 ```go
 //workflow:step
@@ -46,12 +46,12 @@ func findSources(ctx context.Context, topic string) ([]string, error) { ... }
 func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
 ```
 
-A step is named by its function's name. A step the runners don't register
+A step is named by its function's name. A step the registry doesn't hold
 fails as fatal when it runs. A step that directives cannot mark, such as a
-method, is registered by hand:
+method, is registered by hand, here in the default registry:
 
 ```go
-runners := worlds.Linked(workflow.UseStep(payments.charge, workflow.StepOptions{MaxRetries: 0}))
+workflow.RegisterStep(nil, payments.charge, workflow.StepOptions{MaxRetries: 0})
 ```
 
 The first call suspends the runner. The flow delivery then runs the step
@@ -70,30 +70,29 @@ of steps that each need the previous result finishes in one delivery, with no
 queue round trip, and a `Select`, `All`, or group reacts to the first result
 as it would to a step delivery's.
 
-`workflow.SetMaxInlineSteps` sets how many steps run inline at once, from 1 to
-16, and zero turns it off. Set it on the ctx a World's handler executes
-deliveries with, where it applies to every delivery of that worker:
-
-```go
-ctx = workflow.SetMaxInlineSteps(ctx, 8)
-```
+The `WORKFLOW_MAX_INLINE_STEPS` environment variable sets how many steps run
+inline at once, up to 16, and zero turns it off. It applies to every delivery
+the process executes, as it does in the Workflow SDK.
 
 A step's mode is decided once, when the flow records it, and never changes. A
 step that runs inline is created by the `step_started` of its first attempt,
 with no `step_created`, so it takes two writes instead of three. A failed
 attempt that may retry is handed to a step delivery, due when the retry is.
 
-After two minutes, the delivery queues new steps instead of running them, so a
-long-running flow hands its work to other deliveries.
-`workflow.SetMaxInlineStepsDuration` sets that duration like
-`SetMaxInlineSteps` sets the limit, and zero turns inline steps off. When the
-ctx a delivery runs with has a deadline, such as a Lambda invocation's, the
-delivery also queues new steps once it is halfway to the deadline, so the
-steps it started can finish before it:
+A delivery runs steps inline within a window from its start, and stops
+starting them a margin before the window ends, so the steps it started can
+finish within it; after that it queues new steps, so a long-running flow hands
+its work to other deliveries. The window is two minutes, or, when the ctx a
+delivery runs with has a deadline such as a Lambda invocation's, five minutes
+for a deadline at least ten minutes away and ten minutes for one at least 25
+minutes away. The margin is one minute. The environment sets both, as in the
+Workflow SDK:
 
-```go
-ctx = workflow.SetMaxInlineStepsDuration(ctx, 30*time.Second)
-```
+| Variable | Sets |
+| --- | --- |
+| `WORKFLOW_MAX_INLINE_STEPS` | How many steps run inline at once: 3 by default, at most 16, 0 for none. |
+| `WORKFLOW_V2_TIMEOUT_MS` | The inline window, in milliseconds, in place of the one the deadline gives. |
+| `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS` | The margin, in milliseconds: 60000 by default. |
 
 If the flow dies before an inline step finishes, the next flow of the run
 finds its attempt without a result and runs another. Only one flow of a run

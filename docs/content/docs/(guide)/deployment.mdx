@@ -8,10 +8,11 @@ go-workflow separates the code that **starts and reads** runs from the code
 that **executes** them.
 
 - The **application** needs the workflow types and a Client. It imports the
-  `workflows` package for the types, and a build with `-tags workflow_client`
-  leaves the runners and their dependencies out of its binary.
+  `workflows` package for the types, and as it never reads
+  `workflow.Registered()`, the linker leaves the runners' code out of its
+  binary.
 - The **worker** imports the same package, opens a World with
-  `worlds.Linked()`, which holds every runner the package registers, and
+  `workflow.Registered()`, which holds every runner the package registers, and
   executes deliveries.
 
 They can live in one process or in many.
@@ -23,9 +24,9 @@ The simplest setup opens the World in the application and uses
 used, and it also works with Postgres.
 
 ```go
-runners := worlds.Linked()
+registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
+world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, registry)
 if err != nil {
 	log.Fatal(err)
 }
@@ -55,16 +56,14 @@ if err != nil {
 }
 defer world.Close()
 
-runners := worlds.Linked()
+registry := workflow.Registered()
 go func() {
-	if err := postgresworld.Worker(ctx, world, runners); err != nil {
+	if err := postgresworld.Worker(ctx, world, registry); err != nil {
 		log.Printf("workflow worker stopped: %v", err)
 	}
 }()
 log.Fatal(http.ListenAndServe(":8081", postgresworld.HTTP(world)))
 ```
-
-The application builds with `go build -tags workflow_client ./cmd/app`:
 
 ```go
 // cmd/app/main.go
@@ -122,8 +121,8 @@ a queue consumer function and the HTTP handler is a separate function:
 
 | | Queue consumer | Client-facing API |
 | --- | --- | --- |
-| Vercel | `vercelworld.Queue(world, runners)` | `vercelworld.HTTP(world)` |
-| AWS | `awsworld.Queue(world, runners)` (SQS Lambda) | `awsworld.HTTP(world)` (Function URL) |
+| Vercel | `vercelworld.Queue(world, registry)` | `vercelworld.HTTP(world)` |
+| AWS | `awsworld.Queue(world, registry)` (SQS Lambda) | `awsworld.HTTP(world)` (Function URL) |
 
 See [Vercel](/docs/worlds/vercel) and [AWS](/docs/worlds/aws).
 

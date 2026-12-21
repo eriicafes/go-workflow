@@ -3,7 +3,7 @@ package worlds
 import (
 	"context"
 	"fmt"
-	"maps"
+	"slices"
 	"sync"
 )
 
@@ -58,42 +58,55 @@ func Runners(values ...Runner) RunnerSet {
 	return set
 }
 
-// Register adds runners to the runners every Linked set holds. It is called
-// from package initialization, as the files workflowgen writes do, so a
-// package's runners are linked into every binary that imports it. Register
-// panics when a runner has the name of one already registered.
-func Register(runners ...Runner) {
-	registry.Lock()
-	defer registry.Unlock()
-	for _, runner := range runners {
-		if _, ok := registry.runners[runner.Name()]; ok {
-			panic(fmt.Sprintf("worlds: %s is registered twice", runner.Name()))
-		}
-		if runner.Name() != "" {
-			registry.runners[runner.Name()] = runner
-		}
-	}
+// Registration supplies runners to Linked. The files workflowgen writes
+// register one from package initialization. Its Runners method is only linked
+// into binaries that call Linked, so a binary that only starts and reads runs
+// does not link the runners' code, unless it looks up methods by name with
+// reflection, as text/template does.
+type Registration interface {
+	Runners() []Runner
 }
 
-// Linked returns a RunnerSet holding every registered runner and values, as
-// Runners does: a value replaces a registered runner with its name. Pass the
-// runners Register cannot hold, such as methods whose receiver holds their
-// dependencies.
+// Register adds registration to the registrations Linked holds. It is called
+// from package initialization, so a package's runners are linked into every
+// binary that imports it and calls Linked.
+func Register(registration Registration) {
+	registry.Lock()
+	defer registry.Unlock()
+	registry.registrations = append(registry.registrations, registration)
+}
+
+// Linked returns a RunnerSet holding the runners of every Registration and
+// values, as Runners does: a value replaces a registered runner with its name.
+// Pass the runners a Registration cannot hold, such as methods whose receiver
+// holds their dependencies. Linked panics when two registered runners have
+// one name.
 func Linked(values ...Runner) RunnerSet {
 	registry.Lock()
-	set := maps.Clone(registry.runners)
+	registrations := slices.Clone(registry.registrations)
 	registry.Unlock()
+	set := RunnerSet{}
+	for _, registration := range registrations {
+		for _, runner := range registration.Runners() {
+			if _, ok := set[runner.Name()]; ok {
+				panic(fmt.Sprintf("worlds: %s is registered twice", runner.Name()))
+			}
+			if runner.Name() != "" {
+				set[runner.Name()] = runner
+			}
+		}
+	}
 	for name, runner := range Runners(values...) {
 		set[name] = runner
 	}
 	return set
 }
 
-// registry holds the runners Register adds.
-var registry = struct {
+// registry holds the registrations Register adds.
+var registry struct {
 	sync.Mutex
-	runners RunnerSet
-}{runners: RunnerSet{}}
+	registrations []Registration
+}
 
 // Runtime executes a delivery by replaying the Runner of the message's run
 // from runners.

@@ -3,8 +3,6 @@ package main
 
 import (
 	"context"
-	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
-	"github.com/eriicafes/go-workflow/worlds"
 	"log"
 	"os"
 
@@ -13,6 +11,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/eriicafes/go-workflow"
+	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
 	awsworld "github.com/eriicafes/go-workflow/worlds/aws"
 )
 
@@ -42,7 +42,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	runners := worlds.Linked()
+	runners := workflow.Registered()
 
 	lambda.Start(awsworld.Queue(world, runners))
 }

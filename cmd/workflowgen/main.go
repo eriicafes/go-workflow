@@ -7,10 +7,11 @@
 // It scans the named packages, the current one by default, for functions
 // marked //workflow:workflow or //workflow:step [maxRetries=N], and writes
 // workflow_gen.go in each package that has them. The file's init registers
-// them with worlds.Register, so worlds.Linked holds them in every binary that
-// imports the package. A build with the workflow_client tag leaves the file
-// out. A file is rewritten only when its content changes, and removed from a
-// package that no longer marks any function.
+// them in workflow.Registered, so it holds them in every binary that imports
+// the package. A binary that never reads workflow.Registered does not link
+// their code. A file is
+// rewritten only when its content changes, and removed from a package that no
+// longer marks any function.
 package main
 
 import (

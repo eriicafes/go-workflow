@@ -54,12 +54,14 @@ func TestCreateWebhookRequiresWorkflowExecution(t *testing.T) {
 }
 
 func TestCreateWebhookRejectsLargeResponse(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
 		_, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOptions{
 			Response: &http.Response{Body: io.NopCloser(bytes.NewReader(make([]byte, 128<<10+1)))},
 		})
 		return webhookOutput{}, err
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -78,7 +80,8 @@ func readJSON(ctx context.Context, request *workflow.WebhookRequest[webhookOutpu
 }
 
 func TestWebhookTakesEveryRequest(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
 		webhook, err := workflow.CreateWebhook[webhookOutput](ctx)
 		if err != nil {
 			return webhookOutput{}, err
@@ -100,7 +103,9 @@ func TestWebhookTakesEveryRequest(t *testing.T) {
 			sum += value.Value
 		}
 		return webhookOutput{Value: sum}, nil
-	}), workflow.UseStep(readJSON)))
+	})
+	workflow.RegisterStep(registry, readJSON)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -123,7 +128,8 @@ func TestWebhookTakesEveryRequest(t *testing.T) {
 }
 
 func TestStaticWebhookResponseAnswersEveryRequest(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
 		webhook, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOptions{
 			Response: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"X-Static": {"yes"}}, Body: io.NopCloser(bytes.NewBufferString("thanks"))},
 		})
@@ -136,7 +142,8 @@ func TestStaticWebhookResponseAnswersEveryRequest(t *testing.T) {
 			}
 		}
 		return webhookOutput{Value: 2}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -181,7 +188,8 @@ func testManualWebhook(t *testing.T, encrypted bool) {
 			return worlds.DeriveRunKey(bytes.Repeat([]byte{5}, 32), "test", runID)
 		}))
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
 		webhook, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOptions{Manual: true})
 		if err != nil {
 			return webhookOutput{}, err
@@ -191,7 +199,9 @@ func testManualWebhook(t *testing.T, encrypted bool) {
 			return webhookOutput{}, err
 		}
 		return workflow.Step(ctx, respond, request)
-	}), workflow.UseStep(respond, workflow.StepOptions{MaxRetries: 1})), options...)
+	})
+	workflow.RegisterStep(registry, respond, workflow.StepOptions{MaxRetries: 1})
+	world := testworld.New(registry, options...)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 3*time.Second)
 	defer cancel()
@@ -215,7 +225,8 @@ func TestWebhookRequestKeepsMethodURLAndHeaders(t *testing.T) {
 		body, err := request.Body(ctx)
 		return webhookRequestOutput{Method: request.Method, Header: request.Header.Get("X-Test"), Body: string(body)}, err
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookRequestInput) (webhookRequestOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ webhookRequestInput) (webhookRequestOutput, error) {
 		webhook, err := workflow.CreateWebhook[webhookOutput](ctx)
 		if err != nil {
 			return webhookRequestOutput{}, err
@@ -225,7 +236,9 @@ func TestWebhookRequestKeepsMethodURLAndHeaders(t *testing.T) {
 			return webhookRequestOutput{}, err
 		}
 		return workflow.Step(ctx, read, request)
-	}), workflow.UseStep(read)))
+	})
+	workflow.RegisterStep(registry, read)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -244,15 +257,17 @@ func TestWebhookRequestKeepsMethodURLAndHeaders(t *testing.T) {
 }
 
 func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
-	runner := workflow.Use(func(ctx context.Context, _ webhookSerializationInput) (webhookSerializationOutput, error) {
+	runner := func(ctx context.Context, _ webhookSerializationInput) (webhookSerializationOutput, error) {
 		webhook, err := workflow.CreateWebhook[webhookOutput](ctx)
 		if err != nil {
 			return webhookSerializationOutput{}, err
 		}
 		return webhookSerializationOutput{Token: webhook.Token(), URL: webhook.URL()}, nil
-	})
+	}
+	registry := new(workflow.Registry)
+	workflow.Register(registry, runner)
 	world := &webhookWorld{
-		World:   testworld.NewManual(worlds.Runners(runner)),
+		World:   testworld.NewManual(registry),
 		baseURL: "https://webhooks.example.com/v1/workflow",
 	}
 	defer world.Close()
@@ -266,7 +281,9 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 	if len(queued) != 1 {
 		t.Fatalf("queued messages = %#v", queued)
 	}
-	if err := execute(ctx, worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}, queued[0]); err != nil {
+	registry2 := new(workflow.Registry)
+	workflow.Register(registry2, runner)
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry2, Runtime: core.NewRuntime(world)}, queued[0]); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)
@@ -276,10 +293,12 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 }
 
 func TestRespondWithRequiresStepContext(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookResponseInput) (webhookResponseOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ webhookResponseInput) (webhookResponseOutput, error) {
 		var request workflow.WebhookRequest[webhookOutput]
 		return webhookResponseOutput{Rejected: errors.Is(request.RespondWith(ctx, nil), workflow.ErrNotInStep)}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -297,9 +316,12 @@ func TestRespondWithRejectsAWebhookWithoutManualResponses(t *testing.T) {
 	respond := func(ctx context.Context, request *workflow.WebhookRequest[webhookOutput]) (webhookResponseOutput, error) {
 		return webhookResponseOutput{Rejected: request.RespondWith(ctx, nil) != nil}, nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookResponseInput) (webhookResponseOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ webhookResponseInput) (webhookResponseOutput, error) {
 		return workflow.Step(ctx, respond, &workflow.WebhookRequest[webhookOutput]{})
-	}), workflow.UseStep(respond)))
+	})
+	workflow.RegisterStep(registry, respond)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -314,7 +336,8 @@ func TestRespondWithRejectsAWebhookWithoutManualResponses(t *testing.T) {
 }
 
 func TestWebhookJSONRejectsMalformedPayload(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
 		webhook, err := workflow.CreateWebhook[webhookOutput](ctx)
 		if err != nil {
 			return webhookOutput{}, err
@@ -324,7 +347,9 @@ func TestWebhookJSONRejectsMalformedPayload(t *testing.T) {
 			return webhookOutput{}, err
 		}
 		return workflow.Step(ctx, readJSON, request)
-	}), workflow.UseStep(readJSON, workflow.StepOptions{MaxRetries: 0})))
+	})
+	workflow.RegisterStep(registry, readJSON, workflow.StepOptions{MaxRetries: 0})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()

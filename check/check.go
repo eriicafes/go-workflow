@@ -20,7 +20,7 @@ import (
 
 const workflowPackage = "github.com/eriicafes/go-workflow"
 
-// Analyzer checks that every function passed to workflow.Use is a named runner
+// Analyzer checks that every function passed to workflow.Register is a named runner
 // function or method whose input type is a workflow.
 //
 // In runners, it reports operations that break replay, such as goroutines,
@@ -53,21 +53,16 @@ func run(pass *analysis.Pass) (any, error) {
 	for _, file := range pass.Files {
 		ast.Inspect(file, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
-			if !ok || !isSDKCall(pass, call, "Use") {
+			if !ok || !isSDKCall(pass, call, "Register") || len(call.Args) != 2 {
 				return true
 			}
-			if len(call.Args) != 1 {
-				pass.Reportf(call.Pos(), "workflow.Use requires one workflow function")
+			argument := call.Args[1]
+			function := namedFunction(pass, argument)
+			if function == nil {
+				pass.Reportf(argument.Pos(), "workflow.Register requires a named workflow function or method")
 				return true
 			}
-			for _, argument := range call.Args {
-				function := namedFunction(pass, argument)
-				if function == nil {
-					pass.Reportf(argument.Pos(), "workflow.Use requires a named workflow function or method")
-					continue
-				}
-				validateWorkflow(pass, argument, function)
-			}
+			validateWorkflow(pass, argument, function)
 			return true
 		})
 	}
@@ -126,8 +121,8 @@ func checkGenerated(pass *analysis.Pass, entries []workflowgen.Entry) {
 	if generated != nil {
 		ast.Inspect(generated, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
-			if ok && len(call.Args) > 0 && (isSDKCall(pass, call, "Use") || isSDKCall(pass, call, "UseStep") || isSDKCall(pass, call, "UseRollback")) {
-				if name, ok := call.Args[0].(*ast.Ident); ok {
+			if ok && len(call.Args) > 1 && (isSDKCall(pass, call, "Register") || isSDKCall(pass, call, "RegisterStep") || isSDKCall(pass, call, "RegisterRollback")) {
+				if name, ok := call.Args[1].(*ast.Ident); ok {
 					registered[pass.TypesInfo.Uses[name]] = true
 				}
 			}
@@ -141,8 +136,17 @@ func checkGenerated(pass *analysis.Pass, entries []workflowgen.Entry) {
 			pass.Reportf(entry.Pos, "%s is not registered in %s, run workflowgen", entry.Name, workflowgen.FileName)
 		}
 	}
-	if !missing && generated != nil && (len(entries) == 0 || !bytes.Equal(content, workflowgen.Source(pass.Pkg, entries))) {
+	if !missing && generated != nil && (len(entries) == 0 || !bytes.Equal(content, workflowgen.Source(pass.Pkg.Name(), declaredOutside(pass, generated), entries))) {
 		pass.Reportf(generated.Package, "%s is out of date, run workflowgen", workflowgen.FileName)
+	}
+}
+
+// declaredOutside reports whether pass's package declares a name in a file
+// other than generated.
+func declaredOutside(pass *analysis.Pass, generated *ast.File) func(string) bool {
+	return func(name string) bool {
+		object := pass.Pkg.Scope().Lookup(name)
+		return object != nil && (object.Pos() < generated.FileStart || object.Pos() > generated.FileEnd)
 	}
 }
 

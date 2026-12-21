@@ -17,12 +17,14 @@ type lifecycleOutput struct{ Value int }
 func (lifecycleInput) Workflow(lifecycleOutput) {}
 
 func TestLifecycleHooks(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input lifecycleInput) (lifecycleOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input lifecycleInput) (lifecycleOutput, error) {
 		if input.Fail {
 			return lifecycleOutput{}, errors.New("lifecycle failure")
 		}
 		return lifecycleOutput{Value: 7}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()

@@ -94,7 +94,7 @@ func main() {
 	var executor worlds.Executor = remote
 	goApp := os.Getenv("HARNESS_APP") == "go"
 	if goApp {
-		executor = sdke2e.Runners()
+		executor = sdke2e.Registry()
 	}
 	world, closeWorld, err := open(ctx, os.Getenv("HARNESS_WORLD"), baseURL, executor)
 	if err != nil {

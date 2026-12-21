@@ -32,9 +32,6 @@ func main() {
 		)
 	} else {
 		dbURL := cmp.Or(os.Getenv("DATABASE_URL"), "postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable")
-		// The app only starts and reads runs, so it is built without the
-		// workflows' code, which the worker executes.
-		app.BuildEnv = dev.Values("GOFLAGS=-tags=workflow_client")
 		app.Commands = dev.Commands(
 			dev.Cmd{
 				Run: dev.Package("./cmd/worker/pg"),

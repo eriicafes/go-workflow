@@ -36,7 +36,7 @@ func (hookConflictInput) Workflow(hookConflictOutput) {}
 func (hookResumeInput) Workflow(hookResumeOutput)     {}
 
 func TestHookGetConflictClaimsWithoutWaitingForPayload(t *testing.T) {
-	runner := workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+	runner := func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 		defer hook.Dispose(ctx)
 		if hook.ID() == "" || hook.Token() != input.Token {
@@ -50,7 +50,7 @@ func TestHookGetConflictClaimsWithoutWaitingForPayload(t *testing.T) {
 			}
 		}
 		return hookResumeOutput{Value: hook.Token()}, nil
-	})
+	}
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
@@ -59,7 +59,9 @@ func TestHookGetConflictClaimsWithoutWaitingForPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := execute(ctx, worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}, world.QueuedMessages()[0]); err != nil {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, runner)
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}, world.QueuedMessages()[0]); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)
@@ -86,7 +88,8 @@ func TestHookCreatedOutsideWorkflowReportsErrorWhenUsed(t *testing.T) {
 	if _, err := hook.Next(context.Background()); !errors.Is(err, workflow.ErrNoWorkflow) {
 		t.Fatalf("Next error=%v", err)
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ hookResumeInput) (hookResumeOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ hookResumeInput) (hookResumeOutput, error) {
 		if _, err := workflow.Select(ctx, hook); !errors.Is(err, workflow.ErrNoWorkflow) {
 			return hookResumeOutput{}, errors.New("invalid hook selection did not report ErrNoWorkflow")
 		}
@@ -103,7 +106,8 @@ func TestHookCreatedOutsideWorkflowReportsErrorWhenUsed(t *testing.T) {
 			return hookResumeOutput{}, errors.New("invalid hook ownership check did not report ErrNoWorkflow")
 		}
 		return hookResumeOutput{}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -160,7 +164,7 @@ func TestHookRejectsOtherExecution(t *testing.T) {
 		for _, method := range methods {
 			t.Run(map[bool]string{false: "unregistered", true: "registered"}[registered]+"/"+method.name, func(t *testing.T) {
 				var foreign *workflow.Hook[string]
-				runner := workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+				runner := func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 					if input.Token == "owner" {
 						hook := workflow.CreateHook[string](ctx)
 						defer hook.Dispose(ctx)
@@ -173,12 +177,14 @@ func TestHookRejectsOtherExecution(t *testing.T) {
 						return hookResumeOutput{}, workflow.Sleep(ctx, time.Hour)
 					}
 					return hookResumeOutput{}, method.use(ctx, foreign)
-				})
+				}
 				world := testworld.NewManual(nil)
 				defer world.Close()
 				ctx, cancel := context.WithTimeout(workflow.NewContext(t.Context(), workflow.NewClient(world)), time.Second)
 				defer cancel()
-				runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}
+				registry := new(workflow.Registry)
+				workflow.Register(registry, runner)
+				runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 				owner, err := workflow.Start(ctx, hookResumeInput{Token: "owner"})
 				if err != nil {
 					t.Fatal(err)
@@ -209,7 +215,8 @@ func TestHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
 	world.failures.Store(2)
 	// The step after the disposal records it: a run that ends disposes its
 	// hooks without recording a disposal.
-	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+	runners := new(workflow.Registry)
+	workflow.Register(runners, func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 		if _, err := hook.GetConflict(ctx); err != nil {
 			return hookResumeOutput{}, err
@@ -217,7 +224,8 @@ func TestHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
 		hook.Dispose(ctx)
 		_, err := workflow.Step(ctx, nothing, struct{}{})
 		return hookResumeOutput{}, err
-	}), workflow.UseStep(nothing))
+	})
+	workflow.RegisterStep(runners, nothing)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, hookResumeInput{Token: "dispose-failure"})
@@ -247,7 +255,7 @@ func TestHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
 func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 	for _, operation := range []string{"Next", "Values", "Select", "SelectOk", "Join", "JoinOk"} {
 		t.Run(operation, func(t *testing.T) {
-			runner := workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+			runner := func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 				hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 				defer hook.Dispose(ctx)
 				var err error
@@ -276,7 +284,7 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 				}
 				value, err := hook.Next(ctx)
 				return hookResumeOutput{Value: value}, err
-			})
+			}
 			world := testworld.NewManual(nil)
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
@@ -285,7 +293,9 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner), Runtime: core.NewRuntime(world)}
+			registry := new(workflow.Registry)
+			workflow.Register(registry, runner)
+			runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 			delivery := world.QueuedMessages()[0]
 			if err := execute(ctx, runtime, delivery); err != nil {
 				t.Fatal(err)
@@ -309,7 +319,8 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 
 func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 	echoToken := func(_ context.Context, token string) (string, error) { return token, nil }
-	runners := worlds.Runners(workflow.Use(func(ctx context.Context, _ hookResumeInput) (hookResumeOutput, error) {
+	runners := new(workflow.Registry)
+	workflow.Register(runners, func(ctx context.Context, _ hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx)
 		defer hook.Dispose(ctx)
 		if len(hook.Token()) != 21 {
@@ -324,7 +335,8 @@ func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 		}
 		value, err := hook.Next(ctx)
 		return hookResumeOutput{Value: token + ":" + value}, err
-	}), workflow.UseStep(echoToken))
+	})
+	workflow.RegisterStep(runners, echoToken)
 	base := testworld.NewManual(nil)
 	defer base.Close()
 	commitErr := errors.New("registration unavailable")
@@ -383,12 +395,12 @@ func TestHookGetConflictPreventsWorkBeforeOwnership(t *testing.T) {
 			name = "claim-before-step"
 		}
 		t.Run(name, func(t *testing.T) {
-			ownerRunner := workflow.Use(func(ctx context.Context, input hookConflictInput) (hookConflictOutput, error) {
+			ownerRunner := func(ctx context.Context, input hookConflictInput) (hookConflictOutput, error) {
 				hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token, MinRetention: time.Hour})
 				_, err := hook.GetConflict(ctx)
 				return hookConflictOutput{}, err
-			})
-			duplicateRunner := workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+			}
+			duplicateRunner := func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 				hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 				defer hook.Dispose(ctx)
 				if checkFirst {
@@ -405,8 +417,12 @@ func TestHookGetConflictPreventsWorkBeforeOwnership(t *testing.T) {
 				}
 				_, err := hook.Next(ctx)
 				return hookResumeOutput{}, err
-			})
-			world := testworld.New(worlds.Runners(ownerRunner, duplicateRunner, workflow.UseStep(nothing)))
+			}
+			registry := new(workflow.Registry)
+			workflow.Register(registry, ownerRunner)
+			workflow.Register(registry, duplicateRunner)
+			workflow.RegisterStep(registry, nothing)
+			world := testworld.New(registry)
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 			defer cancel()
@@ -451,12 +467,12 @@ func TestHookGetConflictPreventsWorkBeforeOwnership(t *testing.T) {
 }
 
 func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
-	ownerRunner := workflow.Use(func(ctx context.Context, input hookConflictInput) (hookConflictOutput, error) {
+	ownerRunner := func(ctx context.Context, input hookConflictInput) (hookConflictOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token, MinRetention: time.Hour})
 		_, err := hook.GetConflict(ctx)
 		return hookConflictOutput{}, err
-	})
-	runner := workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+	}
+	runner := func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		step := workflow.Background(ctx, nothing, struct{}{})
 		// The flow records the step when the runner suspends here, before
 		// the hook is created.
@@ -475,17 +491,20 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 			return hookResumeOutput{}, errors.New("conflict overtook an earlier step settlement")
 		}
 		return hookResumeOutput{Value: "step"}, nil
-	})
+	}
 	base := testworld.NewManual(nil)
 	defer base.Close()
 	// The worker runs no step inline, so the step runs as its own delivery.
-	ctx, cancel := context.WithTimeout(workflow.NewContext(workflow.SetMaxInlineSteps(context.Background(), 0), workflow.NewClient(base)), time.Second)
+	t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), time.Second)
 	defer cancel()
 	if _, err := workflow.Start(ctx, hookConflictInput{Token: "ordered-conflict"}); err != nil {
 		t.Fatal(err)
 	}
 	ownerDelivery := base.QueuedMessages()[0]
-	if err := execute(ctx, worlds.BoundExecutor{Executor: worlds.Runners(ownerRunner), Runtime: core.NewRuntime(base)}, ownerDelivery); err != nil {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, ownerRunner)
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(base)}, ownerDelivery); err != nil {
 		t.Fatal(err)
 	}
 	run, err := workflow.Start(ctx, hookResumeInput{Token: "ordered-conflict"})
@@ -494,7 +513,10 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 	}
 	commitErr := errors.New("registration unavailable")
 	world := &flakyEventWorld{World: base, eventType: worlds.EventTypeHookCreated, err: commitErr}
-	runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner, workflow.UseStep(nothing)), Runtime: core.NewRuntime(world)}
+	registry2 := new(workflow.Registry)
+	workflow.Register(registry2, runner)
+	workflow.RegisterStep(registry2, nothing)
+	runtime := worlds.BoundExecutor{Executor: registry2, Runtime: core.NewRuntime(world)}
 	flow := base.QueuedMessages()[1]
 	if err := execute(ctx, runtime, flow); err != nil {
 		t.Fatal(err)
@@ -529,14 +551,16 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 }
 
 func TestHookGetConflictRecordsTheOwningRun(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookConflictInput) (hookConflictOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input hookConflictInput) (hookConflictOutput, error) {
 		hook := workflow.CreateHook[struct{}](ctx, workflow.HookOptions{Token: input.Token, MinRetention: time.Hour})
 		owner, err := hook.GetConflict(ctx)
 		if owner == nil {
 			return hookConflictOutput{}, err
 		}
 		return hookConflictOutput{RunID: owner.ID(), Conflicts: true}, err
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -575,11 +599,13 @@ func TestHookGetConflictRecordsTheOwningRun(t *testing.T) {
 }
 
 func TestGetHookAndResumeHookDeliverTheTypedValue(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 		value, err := hook.Next(ctx)
 		return hookResumeOutput{Value: value}, err
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -627,11 +653,13 @@ func TestResumeHookSpanLinksToTheTraceTheRunWasStartedIn(t *testing.T) {
 	starter := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, TraceFlags: trace.FlagsSampled, Remote: true})
 	resumer := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{3}, SpanID: trace.SpanID{4}, TraceFlags: trace.FlagsSampled, Remote: true})
 
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 		value, err := hook.Next(ctx)
 		return hookResumeOutput{Value: value}, err
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -696,11 +724,13 @@ func TestResumeHookSpanLinksToTheTraceTheRunWasStartedIn(t *testing.T) {
 }
 
 func TestHookRecordsItsMetadata(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token, Metadata: map[string]string{"customData": "data"}})
 		value, err := hook.Next(ctx)
 		return hookResumeOutput{Value: value}, err
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -759,7 +789,8 @@ func TestHookLookupAndResumeRequireStepOrExternalContext(t *testing.T) {
 		hook.Dispose(ctx)
 		return struct{}{}, nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 		workflowHook.Store(hook)
 		defer hook.Dispose(ctx)
@@ -782,7 +813,9 @@ func TestHookLookupAndResumeRequireStepOrExternalContext(t *testing.T) {
 		}
 		value, err := hook.Next(ctx)
 		return hookResumeOutput{Value: value}, err
-	}), workflow.UseStep(step)))
+	})
+	workflow.RegisterStep(registry, step)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -834,7 +867,8 @@ func TestResumeHookWithRetriesRejectsNonpositiveAttempts(t *testing.T) {
 }
 
 func TestHookValuesBreakAndNextShareTheReplayCursor(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input hookResumeInput) (hookResumeOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 		defer hook.Dispose(ctx)
 		var first string
@@ -847,7 +881,8 @@ func TestHookValuesBreakAndNextShareTheReplayCursor(t *testing.T) {
 		}
 		second, err := hook.Next(ctx)
 		return hookResumeOutput{Value: first + second}, err
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -879,7 +914,8 @@ type startHookBindingInput struct {
 func (startHookBindingInput) Workflow(string) {}
 
 func TestOnlyTheFirstHookOpensTheStartHook(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input startHookBindingInput) (string, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input startHookBindingInput) (string, error) {
 		if input.Retention {
 			// Only the start sets the start hook's retention.
 			_, err := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token, MinRetention: time.Hour}).Next(ctx)
@@ -897,7 +933,8 @@ func TestOnlyTheFirstHookOpensTheStartHook(t *testing.T) {
 		}
 		value, err := first.Next(ctx)
 		return value + ":" + owner.ID(), err
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()

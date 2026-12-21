@@ -31,7 +31,7 @@ chat turn is one workflow run:
 | Path | Contents |
 | --- | --- |
 | [`workflows`](workflows) | The `Chat` workflow: its type in `chat.go`, and in `agent.go` the `chat` runner, a flight booking agent with a `searchFlights` tool and a `bookFlight` tool that needs approval. `model.go` picks the model, and `workflow_gen.go` is generated from the runner's and steps' directives |
-| [`cmd/server`](cmd/server) | The chat API, with a local world in `.workflows` that runs every registered runner (`worlds.Linked()`) |
+| [`cmd/server`](cmd/server) | The chat API, with a local world in `.workflows` that runs every registered runner (`workflow.Registered()`) |
 | [`cmd/dev`](cmd/dev) | Runs the API and the client with [go-dev](https://github.com/eriicafes/go-dev) |
 | [`web`](web) | The React client, built with Vite and Tailwind |
 

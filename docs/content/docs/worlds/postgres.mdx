@@ -24,9 +24,9 @@ if err != nil {
 }
 defer world.Close()
 
-runners := worlds.Linked()
+registry := workflow.Registered()
 go func() {
-	if err := postgresworld.Worker(ctx, world, runners); err != nil && !errors.Is(err, context.Canceled) {
+	if err := postgresworld.Worker(ctx, world, registry); err != nil && !errors.Is(err, context.Canceled) {
 		log.Printf("workflow worker stopped: %v", err)
 	}
 }()
@@ -87,7 +87,7 @@ encrypted.
 
 - **`Worker(ctx, world, executor, options...)`**: the queue worker, which
   executes deliveries with `executor`, such as the application's
-  `worlds.RunnerSet`. It blocks
+  `workflow.Registry`. It blocks
   until `ctx` is cancelled, waits for in-flight deliveries, and returns
   `ctx.Err()`. `WorkerOptions.Queues` limits the queues it claims, and
   `WorkerOptions.Concurrency` overrides `Config.Concurrency`. The World's first

@@ -151,10 +151,12 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 	executeOnce.Lock()
 	executeOnce.counts = map[int]int{}
 	executeOnce.Unlock()
-	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input countInput) (countOutput, error) {
+	runners := new(workflow.Registry)
+	workflow.Register(runners, func(ctx context.Context, input countInput) (countOutput, error) {
 		value, err := workflow.Step(ctx, executeOnceStep, input.N)
 		return countOutput{N: value}, err
-	}), workflow.UseStep(executeOnceStep))
+	})
+	workflow.RegisterStep(runners, executeOnceStep)
 	workerCtx, stop := context.WithCancel(context.Background())
 	stopped := make(chan error, 2)
 	for _, world := range []*World{a, b} {

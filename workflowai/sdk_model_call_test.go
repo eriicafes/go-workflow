@@ -1687,7 +1687,7 @@ type sdkModelCallResult struct {
 // raw stream parts are read until the stream closes.
 func sdkModelCallRunAgent(t *testing.T, generate bool, messages []workflowai.ModelMessage) sdkModelCallResult {
 	t.Helper()
-	world := testworld.New(testRunners(workflow.Use(sdkModelCallRunner)))
+	world := testworld.New(testRunners(sdkModelCallRunner))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, sdkModelCallChat{Messages: messages, Generate: generate})

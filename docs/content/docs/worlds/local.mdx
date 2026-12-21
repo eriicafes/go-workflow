@@ -20,9 +20,9 @@ which needs no cgo.
 ## Usage
 
 ```go
-runners := worlds.Linked()
+registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
+world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, registry)
 if err != nil {
 	return err
 }
@@ -51,7 +51,7 @@ client := workflow.NewClient(world)
 ## Lifecycle
 
 - **`Open(config, executor)`** returns a World that executes deliveries with
-  `executor`, such as the application's `worlds.RunnerSet`. It reads no state.
+  `executor`, such as the application's `workflow.Registry`. It reads no state.
 - **`Prepare(ctx)`** opens the database, creating its schema in a new
   directory, begins delivering queued work, and queues the active runs of the
   World's tag again. Cancelling `ctx` stops delivery.

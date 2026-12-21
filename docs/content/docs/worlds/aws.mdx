@@ -46,8 +46,8 @@ Deploy two Lambda functions:
 
 ```go
 // Queue worker: SQS event source mapping, registers runners.
-runners := worlds.Linked()
-lambda.Start(awsworld.Queue(world, runners))
+registry := workflow.Registered()
+lambda.Start(awsworld.Queue(world, registry))
 ```
 
 ```go
@@ -59,7 +59,7 @@ lambdaurl.Start(awsworld.HTTP(world))
 
 | Function | Purpose |
 | --- | --- |
-| `Queue(world, executor)` | SQS Lambda handler that executes deliveries with `executor`, such as a `worlds.RunnerSet` |
+| `Queue(world, executor)` | SQS Lambda handler that executes deliveries with `executor`, such as a `workflow.Registry` |
 | `HTTP(world, options...)` | RPC and webhook endpoints under `/v1/workflow` |
 | `HTTPPrefix(world, prefix, options...)` | the same endpoints under `prefix` |
 | `RPC(world)` | the RPC endpoint only |

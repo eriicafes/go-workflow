@@ -10,8 +10,8 @@ read them.
 ## Layout
 
 - `*.go` at the root: the `workflow` package that workflow code calls
-  (`Start`, `Step`, `UseStep`, `Sleep`, hooks, webhooks, streams,
-  cancellation, `CreateLock`, `CreateRateLimit`).
+  (`Register`, `RegisterStep`, `RegisterRollback`, `Start`, `Step`, `Sleep`, hooks, webhooks,
+  streams, cancellation, `CreateLock`, `CreateRateLimit`).
 - `worlds/`: the `World` interface, client, RPC server and runtime pieces.
   - `worlds/core`: the Runtime that executes deliveries through the
     Workflow SDK's native core, which lives in `internal/core`.

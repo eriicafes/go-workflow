@@ -30,7 +30,9 @@ func Render(ctx context.Context, name string) (string, error) { return name, nil
 // Upload is a step with its own retries.
 //
 //workflow:step maxRetries=5
-func Upload(ctx context.Context, name string) (string, error) { return name, nil }
+func Upload(ctx context.Context, name string) (string, error) {
+	return "linked-runner-marker " + name, nil
+}
 
 // notify is an unexported step that is never retried.
 //

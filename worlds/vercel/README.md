@@ -27,8 +27,8 @@ Deploy two functions:
 
 ```go
 // The queue consumer function.
-runners := worlds.Linked()
-log.Fatal(http.ListenAndServe(":8081", vercelworld.Queue(world, runners)))
+registry := workflow.Registered()
+log.Fatal(http.ListenAndServe(":8081", vercelworld.Queue(world, registry)))
 ```
 
 ```go
@@ -112,14 +112,14 @@ world, err := vercelworld.New(vercelworld.Config{
 ```
 
 Every delivery of a routed workflow's runs is published to its queue's topic,
-and other workflows' to `Topic`. `Queue(world, runners)` consumes whichever topics its
+and other workflows' to `Topic`. `Queue(world, registry)` consumes whichever topics its
 function is triggered by, so give each topic its own trigger, with its own
 concurrency, or one function several triggers. `New` rejects a route to a queue
 without a topic.
 
 ## Entry points
 
-- **`Queue(world, runners)`**: the Vercel Queues push consumer. It executes
+- **`Queue(world, registry)`**: the Vercel Queues push consumer. It executes
   workflows and steps.
 - **`HTTP(world, options...)`**: the RPC endpoint, token webhooks, and the
   [deployment route](#latest-deployment) `/v1/workflow/deployment`. Options

@@ -32,7 +32,8 @@ func TestMapResultsPreservesHandlesAndOrder(t *testing.T) {
 
 func TestWaitGroupTracksMixedResultsHooksAndGroups(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			var group, nested workflow.WaitGroup
 			first := workflow.Go(ctx, &group, increment, 1)
 			text := workflow.Go(ctx, &group, exclaim, "hello")
@@ -58,7 +59,11 @@ func TestWaitGroupTracksMixedResultsHooksAndGroups(t *testing.T) {
 				return groupOutput{}, errors.New("wrong string result")
 			}
 			return groupOutput{Value: first.Unwrap(ctx) + results[0].Unwrap(ctx) + results[1].Unwrap(ctx) + value}, nil
-		}), workflow.UseStep(increment), workflow.UseStep(exclaim), workflow.UseStep(resumeWithFive)))
+		})
+		workflow.RegisterStep(registry, increment)
+		workflow.RegisterStep(registry, exclaim)
+		workflow.RegisterStep(registry, resumeWithFive)
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -84,7 +89,8 @@ func TestErrGroupWaitsForAllAndReturnsFirstRecordedFailure(t *testing.T) {
 			return "", workflow.FatalError(firstFailure)
 		}
 		// The steps run inline, at once.
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			var group workflow.ErrGroup
 			start := workflow.Now(ctx)
 			// Declaration order differs from failure order.
@@ -99,7 +105,10 @@ func TestErrGroupWaitsForAllAndReturnsFirstRecordedFailure(t *testing.T) {
 				return groupOutput{}, errors.New("group returned before every member settled")
 			}
 			return groupOutput{Value: 1}, nil
-		}), workflow.UseStep(failsLater), workflow.UseStep(failsFirst)))
+		})
+		workflow.RegisterStep(registry, failsLater)
+		workflow.RegisterStep(registry, failsFirst)
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -133,7 +142,8 @@ func TestErrGroupCancelsAfterObservationAndStillWaitsForAll(t *testing.T) {
 			return "", workflow.FatalError(failure)
 		}
 		// The steps run inline, at once.
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			group, groupCtx, err := workflow.ErrGroupWithContext(ctx)
 			if err != nil {
 				return groupOutput{}, err
@@ -167,7 +177,10 @@ func TestErrGroupCancelsAfterObservationAndStillWaitsForAll(t *testing.T) {
 				return groupOutput{}, err
 			}
 			return groupOutput{Value: 1}, nil
-		}), workflow.UseStep(block), workflow.UseStep(fail)))
+		})
+		workflow.RegisterStep(registry, block)
+		workflow.RegisterStep(registry, fail)
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -183,7 +196,8 @@ func TestErrGroupCancelsAfterObservationAndStillWaitsForAll(t *testing.T) {
 
 func TestGroupsSelectByFinalMemberSettlement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			var group workflow.WaitGroup
 			group.Add(workflow.Timer(ctx, 2*time.Hour), workflow.Timer(ctx, time.Hour))
 			timer := workflow.Timer(ctx, 90*time.Minute)
@@ -200,7 +214,8 @@ func TestGroupsSelectByFinalMemberSettlement(t *testing.T) {
 				return groupOutput{}, fmt.Errorf("recorded winner = %T, %v", winner, err)
 			}
 			return groupOutput{Value: 1}, nil
-		})))
+		})
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -216,7 +231,8 @@ func TestGroupsSelectByFinalMemberSettlement(t *testing.T) {
 
 func TestErrGroupWaitCancelsOnSuccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			group, groupCtx, err := workflow.ErrGroupWithContext(ctx)
 			if err != nil {
 				return groupOutput{}, err
@@ -229,7 +245,9 @@ func TestErrGroupWaitCancelsOnSuccess(t *testing.T) {
 				return groupOutput{}, fmt.Errorf("context cause = %v", context.Cause(groupCtx))
 			}
 			return groupOutput{Value: 1}, nil
-		}), workflow.UseStep(increment)))
+		})
+		workflow.RegisterStep(registry, increment)
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -246,7 +264,8 @@ func TestErrGroupWaitCancelsOnSuccess(t *testing.T) {
 func TestErrGroupSelectionWaitsForEveryMember(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		failure := errors.New("failed member")
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			var group workflow.ErrGroup
 			group.Add(workflow.NewResult(0, failure), workflow.Timer(ctx, 2*time.Hour))
 			timer := workflow.Timer(ctx, time.Hour)
@@ -263,7 +282,8 @@ func TestErrGroupSelectionWaitsForEveryMember(t *testing.T) {
 				return groupOutput{}, err
 			}
 			return groupOutput{Value: 1}, nil
-		})))
+		})
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -279,7 +299,8 @@ func TestErrGroupSelectionWaitsForEveryMember(t *testing.T) {
 
 func TestGroupIncludesWorkAddedByContinuation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			var group workflow.WaitGroup
 			start := workflow.Now(ctx)
 			chain := workflow.Then(ctx, workflow.Timer(ctx, time.Hour), func(_ struct{}, err error) *workflow.Result[int] {
@@ -295,7 +316,8 @@ func TestGroupIncludesWorkAddedByContinuation(t *testing.T) {
 				return groupOutput{}, errors.New("work added by continuation did not settle")
 			}
 			return groupOutput{Value: chain.Unwrap(ctx)}, nil
-		})))
+		})
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -312,7 +334,8 @@ func TestGroupIncludesWorkAddedByContinuation(t *testing.T) {
 func TestGroupObservesFailuresOnlyAfterFirstWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		failure := errors.New("unobserved failure")
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			group, groupCtx, err := workflow.ErrGroupWithContext(ctx)
 			if err != nil {
 				return groupOutput{}, err
@@ -328,7 +351,8 @@ func TestGroupObservesFailuresOnlyAfterFirstWait(t *testing.T) {
 				return groupOutput{}, fmt.Errorf("group error = %v", err)
 			}
 			return groupOutput{Value: 1}, nil
-		})))
+		})
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -345,7 +369,8 @@ func TestGroupObservesFailuresOnlyAfterFirstWait(t *testing.T) {
 func TestSettledGroupsIgnoreNewWorkWithoutCreatingSteps(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		failure := errors.New("failed group")
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			var wait workflow.WaitGroup
 			var group workflow.ErrGroup
 			if err := wait.Wait(ctx); err != nil {
@@ -375,7 +400,8 @@ func TestSettledGroupsIgnoreNewWorkWithoutCreatingSteps(t *testing.T) {
 				return groupOutput{}, fmt.Errorf("settled group error changed: %v", err)
 			}
 			return groupOutput{Value: 1}, nil
-		})))
+		})
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -404,7 +430,8 @@ func TestSettledGroupsIgnoreNewWorkWithoutCreatingSteps(t *testing.T) {
 
 func TestSettledErrGroupKeepsItsOutcomeAfterHookDisposal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ groupInput) (groupOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ groupInput) (groupOutput, error) {
 			group, groupCtx, err := workflow.ErrGroupWithContext(ctx)
 			if err != nil {
 				return groupOutput{}, err
@@ -428,7 +455,9 @@ func TestSettledErrGroupKeepsItsOutcomeAfterHookDisposal(t *testing.T) {
 				return groupOutput{}, err
 			}
 			return groupOutput{Value: value}, nil
-		}), workflow.UseStep(resumeWithSeven)))
+		})
+		workflow.RegisterStep(registry, resumeWithSeven)
+		world := testworld.New(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})

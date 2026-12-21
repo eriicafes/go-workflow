@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"github.com/eriicafes/go-workflow/worlds"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +16,7 @@ import (
 )
 
 func TestReportWorkflows(t *testing.T) {
-	world := testworld.New(worlds.Linked())
+	world := testworld.New(workflow.Registered())
 	defer world.Close()
 
 	handler := workflow.Middleware(routes(), workflow.NewClient(world))

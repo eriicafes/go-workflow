@@ -21,7 +21,7 @@ func TestGenerateWritesRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(source), "workflow.UseStep(Render)") {
+	if !strings.Contains(string(source), "workflow.RegisterStep(r, Render)") {
 		t.Fatalf("generated file does not register Render:\n%s", source)
 	}
 }

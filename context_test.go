@@ -2,7 +2,6 @@ package workflow_test
 
 import (
 	"context"
-	"github.com/eriicafes/go-workflow/worlds"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -43,14 +42,17 @@ func TestWorkflowAndStepMetadataAreAvailableDuringExecution(t *testing.T) {
 	metadata := func(ctx context.Context, _ struct{}) (metadataOutput, error) {
 		return metadataOutput{Step: workflow.GetStepMetadata(ctx), StepID: workflow.StepID(ctx)}, nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ metadataInput) (metadataOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ metadataInput) (metadataOutput, error) {
 		value, err := workflow.Step(ctx, metadata, struct{}{})
 		if err != nil {
 			return metadataOutput{}, err
 		}
 		value.Workflow = workflow.GetWorkflowMetadata(ctx)
 		return value, nil
-	}), workflow.UseStep(metadata)))
+	})
+	workflow.RegisterStep(registry, metadata)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()

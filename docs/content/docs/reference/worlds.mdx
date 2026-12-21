@@ -16,23 +16,19 @@ against a World through the Workflow SDK's native core. Full
 godoc is on
 [pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds).
 
-Most applications only touch `worlds.Linked`. This page is for operators,
+Most applications only pass a [`workflow.Registry`](/docs/reference/workflow#registration)
+to a World. This page is for operators,
 tool builders, and people [implementing a World](/docs/worlds/custom).
 
 ## Runners and runtime
 
-`Linked`, `Register`, `Runners` and `NewRunner` are in package `worlds`. The
+`Runner`, `RunnerSet`, `Runners` and `NewRunner` are in package `worlds`. The
 runtime is in package `core` (`github.com/eriicafes/go-workflow/worlds/core`).
 
-`Register` adds runners to the set `Linked` returns. The `workflow_gen.go` files
-[`workflowgen`](/docs/tooling/codegen) writes call it from `init`, and it
-panics on a name registered twice. `Linked` returns every registered runner
-plus the values passed to it, a value replacing a registered runner with its
-name. `Runners` returns a set of only its values.
+`Runners` returns a `RunnerSet` holding its values, a later value replacing an
+earlier one with its name.
 
 ```go
-func Register(runners ...Runner)
-func Linked(values ...Runner) RunnerSet
 func Runners(values ...Runner) RunnerSet
 func NewRunner(name string, run func(context.Context, []byte) ([]byte, error)) Runner
 func NewStepRunner(name string, maxRetries int, run func(context.Context, []byte) ([]byte, error)) Runner
@@ -58,16 +54,17 @@ func WithConcurrency(n int) RuntimeOption
 func (*Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 ```
 
-`workflow.Use` builds a workflow's `Runner` from a typed runner function, and
-`workflow.UseStep` and `workflow.UseRollback` build a step's. `NewRunner` and
+`workflow.Register` and `workflow.RegisterStep` build a workflow's and a
+step's `Runner` from a typed function, in a `workflow.Registry`, whose
+`Runners` method returns them as a `RunnerSet`. `NewRunner` and
 `NewStepRunner` build them from functions of devalue text, for runners
 written without the `workflow` package: a workflow's runner receives the
 run's argument list and returns its output, and a step's receives its
 recorded input and returns its output.
 
 A World executes each delivery its queue makes with an `Executor`. A
-`RunnerSet` is one: it executes the delivery on a `Runtime` with the
-workflows and steps it holds, and fails a run whose workflow it does not hold
+`workflow.Registry` is one, and so is a `RunnerSet`: it executes the delivery
+on a `Runtime` with the workflows and steps it holds, and fails a run whose workflow it does not hold
 with `ErrWorkflowNotRegistered`. A `RemoteExecutor` sends the delivery to a
 Workflow SDK app instead (see [World Remote](/docs/tooling/world-remote)).
 `BoundExecutor` is an Executor with the Runtime it executes on, which a World

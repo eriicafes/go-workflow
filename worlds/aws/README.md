@@ -33,7 +33,7 @@ Entrypoints:
 
 | Function | Purpose |
 |---|---|
-| `awsworld.Queue(world, runners)` | SQS Lambda handler that executes workflows |
+| `awsworld.Queue(world, registry)` | SQS Lambda handler that executes workflows |
 | `awsworld.HTTP(world)` | RPC and webhook endpoints under `/v1/workflow` |
 | `awsworld.HTTPPrefix(world, prefix)` | RPC and webhook endpoints under `prefix` |
 | `awsworld.RPC(world)` | the CBOR RPC endpoint only |
@@ -41,8 +41,8 @@ Entrypoints:
 
 ```go
 // Queue worker: runs every registered workflow implementation.
-runners := worlds.Linked()
-lambda.Start(awsworld.Queue(world, runners))
+registry := workflow.Registered()
+lambda.Start(awsworld.Queue(world, registry))
 
 // App-facing API: needs no workflow implementations.
 lambda.Start(lambdaurl.Wrap(awsworld.HTTP(world)))

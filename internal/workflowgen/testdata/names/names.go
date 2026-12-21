@@ -1,18 +1,18 @@
-// Package names declares the names of the generated file's imports.
+// Package names declares the names the generated file would use.
 package names
 
 import (
 	"context"
 
-	"github.com/eriicafes/go-workflow"
+	wf "github.com/eriicafes/go-workflow"
 )
 
-var worlds = 1
+var workflow, r = 1, 2
 
 // Job is a workflow's input.
-type Job struct{ workflow.Struct[int] }
+type Job struct{ wf.Struct[int] }
 
 // Run is a workflow.
 //
 //workflow:workflow
-func Run(ctx context.Context, input Job) (int, error) { return worlds, nil }
+func Run(ctx context.Context, input Job) (int, error) { return workflow + r, nil }

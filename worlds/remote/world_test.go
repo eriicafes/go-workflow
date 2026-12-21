@@ -25,12 +25,17 @@ func greet(_ context.Context, name string) (string, error) {
 	return "hello " + name, nil
 }
 
-var greeter = worlds.Runners(workflow.Use(func(ctx context.Context, input greetInput) (string, error) {
-	if err := workflow.Sleep(ctx, 10*time.Millisecond); err != nil {
-		return "", err
-	}
-	return workflow.Step(ctx, greet, input.Name)
-}), workflow.UseStep(greet))
+var greeter = func() *workflow.Registry {
+	r := new(workflow.Registry)
+	workflow.Register(r, func(ctx context.Context, input greetInput) (string, error) {
+		if err := workflow.Sleep(ctx, 10*time.Millisecond); err != nil {
+			return "", err
+		}
+		return workflow.Step(ctx, greet, input.Name)
+	})
+	workflow.RegisterStep(r, greet)
+	return r
+}()
 
 func TestAWorkflowRunsOnARemoteWorld(t *testing.T) {
 	app, served := serve(t, nil)

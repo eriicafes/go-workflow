@@ -20,15 +20,15 @@ goroutine once it is due. A failing delivery is tried at most three times and
 then left queued.
 
 ```go
-world := testworld.New(worlds.Linked())
+world := testworld.New(workflow.Registered())
 defer world.Close()
 
 ctx = workflow.NewContext(ctx, workflow.NewClient(world))
 run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "go"})
 ```
 
-`New` takes any `worlds.Executor`: a `worlds.RunnerSet` runs deliveries with Go
-workflows, and a `worlds.RemoteExecutor` sends them to a Workflow SDK app (see
+`New` takes any `worlds.Executor`: a `workflow.Registry` runs deliveries with
+Go workflows, and a `worlds.RemoteExecutor` sends them to a Workflow SDK app (see
 [world-remote](/docs/tooling/world-remote)). `New(nil)` fails every run as
 unregistered.
 
@@ -63,13 +63,13 @@ executes them with a `core.Runtime` and acknowledges each with `Acknowledge`,
 or puts it back with `Redeliver` when the result asks for it again.
 
 ```go
-runners := worlds.Linked()
-world := testworld.NewManual(runners)
+registry := workflow.Registered()
+world := testworld.NewManual(registry)
 runtime := core.NewRuntime(world)
 
 for len(world.QueuedMessages()) > 0 {
 	message := world.QueuedMessages()[0]
-	result, err := runtime.Execute(ctx, runners, message.Message, message.Meta)
+	result, err := runtime.Execute(ctx, registry.Runners(), message.Message, message.Meta)
 	if err != nil {
 		t.Fatal(err)
 	}

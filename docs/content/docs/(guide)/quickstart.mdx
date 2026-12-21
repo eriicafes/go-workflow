@@ -100,15 +100,15 @@ func findSources(ctx context.Context, topic string) ([]string, error) {
 
 ### Register runners
 
-[`workflowgen`](/docs/tooling/codegen) writes `workflow_gen.go`, whose `init`
-registers the marked functions. Run it with `go generate`:
+[`workflowgen`](/docs/tooling/codegen) writes `workflow_gen.go`, which
+registers the marked functions in the default registry. Run it with `go generate`:
 
 ```sh
 go generate ./workflows
 ```
 
-`worlds.Linked()` returns every runner registered in the binary, the set the
-runtime executes.
+`workflow.Registered()` returns the default registry, the workflows and steps
+of every package linked into the binary, which the runtime executes.
 
 </Step>
 
@@ -125,7 +125,6 @@ import (
 	"log"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 
 	"example.com/app/workflows"
@@ -134,7 +133,7 @@ import (
 func main() {
 	ctx := context.Background()
 
-	world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, worlds.Linked())
+	world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
 	if err != nil {
 		log.Fatal(err)
 	}

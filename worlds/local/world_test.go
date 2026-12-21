@@ -404,7 +404,10 @@ func (doubleInput) Workflow(doubleOutput) {}
 
 func TestRunsWorkflows(t *testing.T) {
 	t.Parallel()
-	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, worlds.Runners(workflow.Use(double), workflow.UseStep(doubleStep)))
+	registry := new(workflow.Registry)
+	workflow.Register(registry, double)
+	workflow.RegisterStep(registry, doubleStep)
+	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, registry)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, doubleInput{Value: 21})
@@ -424,7 +427,9 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	runners := worlds.Runners(workflow.Use(double), workflow.UseStep(doubleStep))
+	runners := new(workflow.Registry)
+	workflow.Register(runners, double)
+	workflow.RegisterStep(runners, doubleStep)
 	world := startWorld(t, localworld.Config{Dir: dir, Tag: "mine"}, runners)
 	input, err := worlds.EncodePayload([1]doubleInput{{Value: 4}}, worlds.PayloadOptions{})
 	if err != nil {
@@ -433,15 +438,15 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	// A run whose flow was queued in memory when the process stopped, and
 	// one of another tag, which this World leaves alone.
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: workflow.Use(double).Name(), Input: input}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: worlds.WorkflowName[doubleInput](), Input: input}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.Queue(ctx, queued(runID, workflow.Use(double).Name(), time.Hour)); err != nil {
+	if _, err := world.Queue(ctx, queued(runID, worlds.WorkflowName[doubleInput](), time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	other := startWorld(t, localworld.Config{Dir: dir, Tag: "theirs", SkipRecovery: true}, nil)
 	otherID := worlds.NewRunID()
-	if _, err := other.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: otherID, WorkflowName: workflow.Use(double).Name(), Input: input}); err != nil {
+	if _, err := other.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: otherID, WorkflowName: worlds.WorkflowName[doubleInput](), Input: input}); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.Close(); err != nil {
@@ -568,7 +573,7 @@ func TestHookRetentionIsCapped(t *testing.T) {
 	}
 }
 
-func startWorld(t *testing.T, config localworld.Config, runners worlds.RunnerSet) *localworld.World {
+func startWorld(t *testing.T, config localworld.Config, runners worlds.Executor) *localworld.World {
 	t.Helper()
 	world, err := localworld.Open(config, runners)
 	if err != nil {
