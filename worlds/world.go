@@ -7,6 +7,7 @@
 package worlds
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -392,12 +393,15 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 // StartQueueParams returns the QueueParams of the run input creates' first
 // delivery in world: pinned to its deployment, keyed by the run so a retried
 // start queues it once, and carrying the run's creation and the environment
-// world writes it in.
+// world writes it in. The run's creation carries the spec version its
+// run_created does, input's or the one world mints, so whichever reaches
+// world first creates the same run.
 func StartQueueParams(world World, input EventRunCreatedRequest) QueueParams {
+	specVersion := cmp.Or(input.SpecVersion, MintedSpecVersion(world.Capabilities()))
 	run := &RunInput{
 		Input:                   input.Input,
 		WorkflowName:            input.WorkflowName,
-		SpecVersion:             SpecVersion,
+		SpecVersion:             specVersion,
 		DeploymentID:            input.DeploymentID,
 		ExecutionContext:        input.ExecutionContext,
 		Attributes:              input.Attributes,
@@ -410,8 +414,8 @@ func StartQueueParams(world World, input EventRunCreatedRequest) QueueParams {
 	}
 	return QueueParams{
 		QueueName: WorkflowQueueName(input.WorkflowName),
-		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: input.RunID, RunSpecVersion: SpecVersion, RunInput: run}},
-		Opts:      QueueOptions{IdempotencyKey: string(input.RunID), DeploymentID: input.DeploymentID, SpecVersion: SpecVersion},
+		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: input.RunID, RunSpecVersion: specVersion, RunInput: run}},
+		Opts:      QueueOptions{IdempotencyKey: string(input.RunID), DeploymentID: input.DeploymentID, SpecVersion: specVersion},
 	}
 }
 
