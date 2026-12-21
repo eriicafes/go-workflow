@@ -17,14 +17,16 @@ func SetStartHookConfirmDelays(delays ...time.Duration) (restore func()) {
 }
 
 // scriptedStartWorld answers a start's EventsCreateRun and Queue calls with
-// the errors scripted for them, in order, and then accepts them. It
-// implements no other part of a World.
+// the errors scripted for them, in order, and then accepts them. Apart from
+// Capabilities, it implements no other part of a World.
 type scriptedStartWorld struct {
 	World
 	create, queue   []error
 	creates, queues int
 	created, queued int
 }
+
+func (w *scriptedStartWorld) Capabilities() Capabilities { return Capabilities{} }
 
 func (w *scriptedStartWorld) EventsCreateRun(context.Context, EventRunCreatedRequest) (EventResult, error) {
 	w.creates++

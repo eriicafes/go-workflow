@@ -471,3 +471,16 @@ func TestStartRunDecidesAStartHookCandidateBeforeItReturns(t *testing.T) {
 		t.Fatalf("start with a held token = %v after %d creations, want the conflict at once", err, world.creates)
 	}
 }
+
+func TestStartQueueParamsCarriesTheRunsSpecVersion(t *testing.T) {
+	world := testworld.NewManual(nil)
+	defer world.Close()
+	minted := worlds.MintedSpecVersion(world.Capabilities())
+	for _, test := range []struct{ given, want int }{{0, minted}, {worlds.SpecVersion, worlds.SpecVersion}} {
+		params := worlds.StartQueueParams(world, worlds.EventRunCreatedRequest{RunID: "wrun_1", WorkflowName: "w", SpecVersion: test.given})
+		invoke := params.Message.WorkflowInvoke
+		if invoke.RunSpecVersion != test.want || invoke.RunInput.SpecVersion != test.want || params.Opts.SpecVersion != test.want {
+			t.Errorf("given %d: run %d, input %d, options %d, want %d", test.given, invoke.RunSpecVersion, invoke.RunInput.SpecVersion, params.Opts.SpecVersion, test.want)
+		}
+	}
+}
