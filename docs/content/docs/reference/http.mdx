@@ -112,27 +112,28 @@ and [world-remote](/docs/tooling/world-remote) use it.
 
 | Group | Methods |
 | --- | --- |
-| World | `world.spec`, `world.deploymentId` |
+| World | `world.spec`, `world.getDeploymentId` |
 | Runs | `runs.get`, `runs.list`, `runs.waitForTerminalStatus`, `runs.setAttributes`, `runs.deleteDataMany` |
 | Steps | `steps.get`, `steps.list` |
-| Events | `events.create`, `events.createRun`, `events.createBatch`, `events.get`, `events.list`, `events.listByCorrelationId` |
+| Events | `events.create`, `events.createBatch`, `events.get`, `events.list`, `events.listByCorrelationId` |
 | Hooks | `hooks.get`, `hooks.getByToken`, `hooks.list` |
 | Queue | `queue.queue`, `queue.queueBatch` |
 | Streams | `streams.write`, `streams.writeMulti`, `streams.close`, `streams.getChunks`, `streams.getInfo`, `streams.list` |
 | Analytics | `analytics.runs.get`, `analytics.runs.list`, `analytics.attributes.list`, `analytics.steps.get`, `analytics.steps.list`, `analytics.events.get`, `analytics.events.getMany`, `analytics.events.list`, `analytics.events.listByCorrelationId`, `analytics.hooks.get`, `analytics.hooks.list`, `analytics.waits.get`, `analytics.waits.list`, `analytics.usage.getRun` |
-| Keys | `runs.encryptionKey` |
+| Keys | `runs.getEncryptionKey` |
 | Client | `client.manifest`, `client.runs.newId`, `client.runs.create`, `client.runs.startDeployment`, `client.runs.cancel`, `client.runs.wake`, `client.streams.write`, `client.streams.writeMulti`, `client.streams.close`, `client.hooks.resume` |
 
 Most methods return the World's Go types. `analytics.usage.getRun` returns a
 run's usage, which `worlds.RunUsage` counts from its events and streams, and
 `client.manifest` the manifest given with `worlds.WithManifest`. The event writes return the Workflow
-SDK's result shapes instead: `events.create` and `events.createRun` return
+SDK's result shapes instead: `events.create` returns
 the committed event and the run, step, hook, or wait it changed, and
 `events.createBatch` returns one outcome per event, each with its own status:
 the committed event, or the status and error code a single `events.create`
 would have failed with. A batch the World refuses as a whole is returned as
-the request's error. A run
-created without an ID is given one.
+the request's error. An `events.create` of a `run_created` creates the run
+its data describes, as the Workflow SDK's does, under a new ID when it names
+none.
 
 <Callout type="error" title="Unauthenticated">
 The client endpoints can start runs, append events, and read every payload.

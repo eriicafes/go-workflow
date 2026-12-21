@@ -253,7 +253,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 	switch request.Method {
 	case "world.spec":
 		return encodeRPC(spec(world, server.manifest != nil, server.streamRead))
-	case "world.deploymentId":
+	case "world.getDeploymentId":
 		return encodeRPC(world.DeploymentID())
 	case "runs.get":
 		input, err := decodeRPC[RunsGetParams](request.Input)
@@ -332,6 +332,9 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 			return nil, err
 		}
 		input := wire.params()
+		if input.Event.EventType == EventTypeRunCreated {
+			return rpcCreateRun(ctx, world, input)
+		}
 		value, err := world.EventsCreate(ctx, input)
 		if err != nil {
 			return nil, err
@@ -339,24 +342,6 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		// ResolveData selects the replay events only. The created event is
 		// always returned with its data.
 		result, err := rpcEventResult(ctx, world, input.RunID, input.Event.CorrelationID, value)
-		if err != nil {
-			return nil, err
-		}
-		return encodeRPC(result)
-	case "events.createRun":
-		input, err := decodeRPC[EventRunCreatedRequest](request.Input)
-		if err != nil {
-			return nil, err
-		}
-		// A run created without an ID gets one.
-		if input.RunID == "" {
-			input.RunID = NewRunID()
-		}
-		value, err := world.EventsCreateRun(ctx, input)
-		if err != nil {
-			return nil, err
-		}
-		result, err := rpcEventResult(ctx, world, input.RunID, "", value)
 		if err != nil {
 			return nil, err
 		}
@@ -625,7 +610,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 			return nil, fmt.Errorf("%w: %w", ErrUsageReadFailed, err)
 		}
 		return encodeRPC(usage)
-	case "runs.encryptionKey":
+	case "runs.getEncryptionKey":
 		input, err := decodeRPC[RunKeysParams](request.Input)
 		if err != nil {
 			return nil, err
@@ -748,7 +733,7 @@ type (
 		Latest bool
 	}
 	// RunKeysParams holds the arguments to Client.RunKeys and the
-	// runs.encryptionKey RPC method, which answers with the World's key for
+	// runs.getEncryptionKey RPC method, which answers with the World's key for
 	// the run.
 	RunKeysParams struct {
 		RunID        RunID
@@ -835,10 +820,10 @@ func (w wireEventsCreate) params() EventsCreateParams {
 	}
 }
 
-// wireEventResult is the output of the events.create and events.createRun RPC
-// methods: the committed Event and the run, step, or hook it created or
-// changed. Event is nil for an event accepted without appending, such as a
-// run_started of a running run.
+// wireEventResult is the output of the events.create RPC method: the
+// committed Event and the run, step, or hook it created or changed. Event is
+// nil for an event accepted without appending, such as a run_started of a
+// running run.
 type wireEventResult struct {
 	Event       *Event `cbor:",omitempty"`
 	Run         *Run   `cbor:",omitempty"`
@@ -919,6 +904,27 @@ func (r wireEventBatchResult) EventBatchResult() EventBatchResult {
 		result.Results[index].EventResult = wireEventResult{Event: item.Event, Run: item.Run, Step: item.Step, Wait: item.Wait}.EventResult()
 	}
 	return result
+}
+
+// rpcCreateRun answers an events.create of a run_created: it creates the run
+// the event's data describes, under a new ID when input names none.
+func rpcCreateRun(ctx context.Context, world World, input EventsCreateParams) ([]byte, error) {
+	run, err := NewEventRunCreatedRequest(input.RunID, input.Event)
+	if err != nil {
+		return nil, err
+	}
+	if run.RunID == "" {
+		run.RunID = NewRunID()
+	}
+	value, err := world.EventsCreateRun(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	result, err := rpcEventResult(ctx, world, run.RunID, "", value)
+	if err != nil {
+		return nil, err
+	}
+	return encodeRPC(result)
 }
 
 // rpcEventResult reads the committed event of result and the entity it

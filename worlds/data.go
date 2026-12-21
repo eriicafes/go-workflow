@@ -292,6 +292,23 @@ func RunCreatedData(input EventRunCreatedRequest) ([]byte, error) {
 	})
 }
 
+// NewEventRunCreatedRequest returns the run creation of run runID that
+// event, a run_created, carries in its Data. It returns an error wrapping
+// ErrEventInvalid when the Data is not a DataRunCreated.
+func NewEventRunCreatedRequest(runID RunID, event EventsCreateRequest) (EventRunCreatedRequest, error) {
+	var data DataRunCreated
+	if len(event.Data) > 0 {
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			return EventRunCreatedRequest{}, fmt.Errorf("%w: run_created: %w", ErrEventInvalid, err)
+		}
+	}
+	return EventRunCreatedRequest{
+		RunID: runID, WorkflowName: data.WorkflowName, Input: data.Input, Attributes: data.Attributes,
+		DeploymentID: data.DeploymentID, EncryptionPublicKey: data.EncryptionPublicKey, ExecutionContext: data.ExecutionContext,
+		StartHook: data.StartHook, AllowReservedAttributes: data.AllowReservedAttributes, SpecVersion: event.SpecVersion,
+	}, nil
+}
+
 // startHookOf returns the start hook of input as run_created records it,
 // with its ID.
 func startHookOf(input EventRunCreatedRequest) *StartHook {

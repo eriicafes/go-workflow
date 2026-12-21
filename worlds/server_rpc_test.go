@@ -222,18 +222,30 @@ func callRPC(t *testing.T, handler http.Handler, method string, input any) map[s
 	return output
 }
 
+// createRunRPC creates the run input describes with an events.create RPC
+// call of its run_created.
+func createRunRPC(t *testing.T, handler http.Handler, input worlds.EventRunCreatedRequest) map[string]cbor.RawMessage {
+	t.Helper()
+	data, err := worlds.RunCreatedData(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data}
+	return callRPC(t, handler, "events.create", map[string]any{"runId": input.RunID, "event": event})
+}
+
 func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 	handler := worlds.HTTPHandler(testworld.New(nil), "")
 
 	// A run created without an ID gets one, and the result carries the run.
-	created := callRPC(t, handler, "events.createRun", worlds.EventRunCreatedRequest{WorkflowName: "rpc", Input: []byte(`"in"`)})
+	created := createRunRPC(t, handler, worlds.EventRunCreatedRequest{WorkflowName: "rpc", Input: []byte(`"in"`)})
 	var run worlds.Run
 	if err := cbor.Unmarshal(created["run"], &run); err != nil || run.RunID == "" || run.WorkflowName != "rpc" {
-		t.Fatalf("createRun run = %#v err=%v", run, err)
+		t.Fatalf("run_created run = %#v err=%v", run, err)
 	}
 	var event worlds.Event
 	if err := cbor.Unmarshal(created["event"], &event); err != nil || event.EventType != worlds.EventTypeRunCreated || event.RunID != run.RunID {
-		t.Fatalf("createRun event = %#v err=%v", event, err)
+		t.Fatalf("run_created event = %#v err=%v", event, err)
 	}
 
 	// A step event carries the step it changed, and no run.
@@ -313,7 +325,7 @@ func TestRPCBatchDoesNotReappendAfterAnInternalError(t *testing.T) {
 
 func TestRPCCreatedEventKeepsItsDataWithoutResolveData(t *testing.T) {
 	handler := worlds.HTTPHandler(testworld.New(nil), "")
-	created := callRPC(t, handler, "events.createRun", worlds.EventRunCreatedRequest{WorkflowName: "rpc"})
+	created := createRunRPC(t, handler, worlds.EventRunCreatedRequest{WorkflowName: "rpc"})
 	var run worlds.Run
 	if err := cbor.Unmarshal(created["run"], &run); err != nil {
 		t.Fatal(err)
