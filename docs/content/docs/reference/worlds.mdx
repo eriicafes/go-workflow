@@ -627,7 +627,8 @@ type StreamsCreateWriteSessionOptions struct {
 
 type StreamWriteSession interface {
 	Write(ctx context.Context, chunks [][]byte) error
-	Release(ctx context.Context) error     // ends this writer, leaving the stream open
+	Release(ctx context.Context) error     // ends this writer once its writes are stored, leaving the stream open
+	Dispose(ctx context.Context) error     // ends this writer after a failed write, leaving the stream open
 	Close(ctx context.Context) error       // closes the stream for every writer
 }
 ```

@@ -387,6 +387,19 @@ func (w *socketStreamWriter) Release(ctx context.Context) error {
 	return w.fallback.Release(ctx)
 }
 
+func (w *socketStreamWriter) Dispose(ctx context.Context) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.done {
+		return nil
+	}
+	w.done = true
+	w.cancelDial()
+	<-w.opened
+	w.giveUp(websocket.StatusGoingAway, "disposed")
+	return w.fallback.Dispose(ctx)
+}
+
 func (w *socketStreamWriter) Close(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
