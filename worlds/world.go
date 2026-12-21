@@ -81,12 +81,12 @@ type Capabilities struct {
 	// waiting lock call with a tick instead of a retry time.
 	LockTicks bool `cbor:"lockTicks,omitempty"`
 	// HookResumeDedup reports that the World writes a hook_received once
-	// for its EventsCreateOptions.ResumeID.
+	// for its EventsCreateParams.ResumeID.
 	HookResumeDedup bool `cbor:"hookResumeDedup,omitempty"`
 	// ResolvedHookResume reports that a hook resume returns the hook it
 	// resolved.
 	ResolvedHookResume bool `cbor:"resolvedHookResume,omitempty"`
-	// HookForceClaim reports that a hook created with Force can take its
+	// HookClaimedFrom reports that a hook created with Force can take its
 	// token from the run that holds it.
 	HookForceClaim bool `cbor:"hookForceClaim,omitempty"`
 	// DeploymentAffinity reports that the World's deployments are atomic and
@@ -326,9 +326,9 @@ func NewHookToken() string {
 }
 
 type (
-	// Pagination selects one page of a list.
-	Pagination struct {
-		// Cursor is the Cursor of the previous Page. Empty starts at the
+	// PaginationOptions selects one page of a list.
+	PaginationOptions struct {
+		// Cursor is the Cursor of the previous page. Empty starts at the
 		// first item.
 		Cursor string
 		// Limit is the maximum number of items to return. Zero uses the
@@ -341,8 +341,8 @@ type (
 		// and events.
 		SortOrder SortOrder
 	}
-	// Page is one page of a list.
-	Page[T any] struct {
+	// PaginatedResponse is one page of a list.
+	PaginatedResponse[T any] struct {
 		Data []T
 		// Cursor continues the list after this page when passed back in
 		// Pagination. The last page has one too, so a reader that reached
@@ -376,7 +376,7 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 		return 0, err
 	}
 	if len(selected) == 0 {
-		run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
+		run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
 		if err != nil || run.Status.Terminal() {
 			return 0, err
 		}
@@ -389,11 +389,11 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 	return len(selected), nil
 }
 
-// StartQueueInput returns the QueueInput of the run input creates' first
+// StartQueueParams returns the QueueParams of the run input creates' first
 // delivery in world: pinned to its deployment, keyed by the run so a retried
 // start queues it once, and carrying the run's creation and the environment
 // world writes it in.
-func StartQueueInput(world World, input EventsCreateRunInput) QueueInput {
+func StartQueueParams(world World, input EventRunCreatedRequest) QueueParams {
 	run := &RunInput{
 		Input:                   input.Input,
 		WorkflowName:            input.WorkflowName,
@@ -408,7 +408,7 @@ func StartQueueInput(world World, input EventsCreateRunInput) QueueInput {
 	if environments, ok := world.(Environments); ok {
 		run.Environment = environments.Environment()
 	}
-	return QueueInput{
+	return QueueParams{
 		QueueName: WorkflowQueueName(input.WorkflowName),
 		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: input.RunID, RunSpecVersion: SpecVersion, RunInput: run}},
 		Opts:      QueueOptions{IdempotencyKey: string(input.RunID), DeploymentID: input.DeploymentID, SpecVersion: SpecVersion},
@@ -426,7 +426,7 @@ func StartQueueInput(world World, input EventsCreateRunInput) QueueInput {
 // ErrStartHookDisabled, is sent again after each of startHookConfirmDelays,
 // and so is the queueing of an admitted candidate that failed retryably. A
 // start that still has no answer returns a *StartError.
-func StartRun(ctx context.Context, world World, input EventsCreateRunInput) error {
+func StartRun(ctx context.Context, world World, input EventRunCreatedRequest) error {
 	if input.StartHook != nil {
 		return startCandidate(ctx, world, input)
 	}
@@ -435,7 +435,7 @@ func StartRun(ctx context.Context, world World, input EventsCreateRunInput) erro
 		_, err := world.EventsCreateRun(ctx, input)
 		created <- err
 	}()
-	_, queueErr := QueueMessage(ctx, world, StartQueueInput(world, input))
+	_, queueErr := QueueMessage(ctx, world, StartQueueParams(world, input))
 	createErr := <-created
 	if queueErr != nil {
 		return queueErr
@@ -467,7 +467,7 @@ func IsRetryableWorldError(err error) bool {
 // delivery of a start whose run_created never landed. The run takes the
 // run_started's spec version. A World that implements EventsCreate calls it
 // for every run_started and stores the event without its data.
-func CreateRunForStart(ctx context.Context, world World, runID RunID, started EventsCreateEvent) error {
+func CreateRunForStart(ctx context.Context, world World, runID RunID, started EventsCreateRequest) error {
 	if len(started.Data) == 0 {
 		return nil
 	}
@@ -475,10 +475,10 @@ func CreateRunForStart(ctx context.Context, world World, runID RunID, started Ev
 	if json.Unmarshal(started.Data, &created) != nil || created.WorkflowName == "" {
 		return nil
 	}
-	if _, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone}); !errors.Is(err, ErrRunNotFound) {
+	if _, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone}); !errors.Is(err, ErrRunNotFound) {
 		return nil
 	}
-	_, err := world.EventsCreateRun(ctx, EventsCreateRunInput{RunID: runID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, FromRunStarted: true, SpecVersion: started.SpecVersion})
+	_, err := world.EventsCreateRun(ctx, EventRunCreatedRequest{RunID: runID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, FromRunStarted: true, SpecVersion: started.SpecVersion})
 	if errors.Is(err, ErrRunAlreadyExists) {
 		return nil
 	}
@@ -490,9 +490,9 @@ func CreateRunForStart(ctx context.Context, world World, runID RunID, started Ev
 func PendingWaits(ctx context.Context, world World, runID RunID) ([]string, error) {
 	var created []string
 	completed := make(map[string]struct{})
-	var cursor Pagination
+	var cursor PaginationOptions
 	for {
-		page, err := world.EventsList(ctx, EventsListInput{
+		page, err := world.EventsList(ctx, EventsListParams{
 			RunID:      runID,
 			Pagination: cursor,
 		})
@@ -510,7 +510,7 @@ func PendingWaits(ctx context.Context, world World, runID RunID) ([]string, erro
 		if !page.HasMore {
 			break
 		}
-		cursor = Pagination{Cursor: page.Cursor}
+		cursor = PaginationOptions{Cursor: page.Cursor}
 	}
 	pending := created[:0]
 	for _, waitID := range created {
@@ -554,16 +554,16 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 	if err != nil {
 		return EventResult{}, err
 	}
-	input := EventsCreateInput{
+	input := EventsCreateParams{
 		RunID: hook.RunID,
-		Event: EventsCreateEvent{EventType: EventTypeHookReceived, CorrelationID: string(hook.HookID), Data: data},
+		Event: EventsCreateRequest{EventType: EventTypeHookReceived, CorrelationID: string(hook.HookID), Data: data},
 	}
 	dedup := world.Capabilities().HookResumeDedup || hook.ResumeDedup
 	if dedup {
 		if resumeID == "" {
 			resumeID = NewResumeID()
 		}
-		input.Options.ResumeID, input.Options.ResumePayloadDigest = resumeID, ResumeDigest(payload)
+		input.ResumeID, input.ResumePayloadDigest = resumeID, ResumeDigest(payload)
 	}
 	result, err := world.EventsCreate(ctx, input)
 	for attempt := 1; dedup && err != nil && IsRetryableWorldError(err) && attempt < resumeQueueAttempts; attempt++ {
@@ -586,7 +586,7 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 	// already ending.
 	// The wake continues the run's trace rather than the resumer's, as the
 	// Workflow SDK sends the run's trace with a resume.
-	queue := QueueInput{
+	queue := QueueParams{
 		QueueName: WorkflowQueueName(hook.ResumeContext.WorkflowName),
 		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: hook.RunID, RunSpecVersion: SpecVersion, TraceCarrier: continuousTraceCarrier(hook.ResumeContext.TraceCarrier)}},
 		Opts:      QueueOptions{SpecVersion: SpecVersion},
@@ -623,7 +623,7 @@ func RunDeploymentID(ctx context.Context, world World, runID RunID) (string, err
 	if !world.Capabilities().DeploymentAffinity {
 		return "", nil
 	}
-	run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
+	run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
 	return run.DeploymentID, err
 }
 
@@ -673,12 +673,12 @@ func StartDeploymentID(ctx context.Context, world World, deployment Deployment) 
 // World reports DeploymentAffinity. In continuous trace mode it carries the
 // trace the run was started in, so the run's deliveries stay in its trace
 // when the sender is outside it. It reads the run.
-func RunDelivery(ctx context.Context, world World, runID RunID) (QueueInput, error) {
-	run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
+func RunDelivery(ctx context.Context, world World, runID RunID) (QueueParams, error) {
+	run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
 	if err != nil {
-		return QueueInput{}, err
+		return QueueParams{}, err
 	}
-	input := QueueInput{
+	input := QueueParams{
 		QueueName: WorkflowQueueName(run.WorkflowName),
 		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: runID, RunSpecVersion: run.SpecVersion, TraceCarrier: continuousTraceCarrier(ExecutionTraceCarrier(run.ExecutionContext))}},
 		Opts:      QueueOptions{SpecVersion: run.SpecVersion},
@@ -697,7 +697,7 @@ func HookPayloadOptions(ctx context.Context, client Client, hook Hook) (PayloadO
 	if publicKey := envelope.DecodePublicKey(hook.ResumeContext.EncryptionPublicKey); publicKey != nil {
 		return PayloadOptions{SealTo: publicKey}, nil
 	}
-	keys, err := client.RunKeys(ctx, RunKeysInput{RunID: hook.RunID, DeploymentID: hook.ResumeContext.DeploymentID})
+	keys, err := client.RunKeys(ctx, RunKeysParams{RunID: hook.RunID, DeploymentID: hook.ResumeContext.DeploymentID})
 	if err != nil {
 		return PayloadOptions{}, err
 	}
@@ -726,7 +726,7 @@ const MaxEventsPerRun = 25_000
 
 // WithDefaults returns pagination with a list's defaults where it leaves
 // them unset: order for an empty SortOrder, and limit for a zero Limit.
-func (pagination Pagination) WithDefaults(order SortOrder, limit int) Pagination {
+func (pagination PaginationOptions) WithDefaults(order SortOrder, limit int) PaginationOptions {
 	if pagination.SortOrder == "" {
 		pagination.SortOrder = order
 	}

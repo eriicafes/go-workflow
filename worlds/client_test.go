@@ -28,12 +28,12 @@ type hookTakeoverWorld struct {
 	takeover atomic.Bool
 }
 
-func (w *hookTakeoverWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
+func (w *hookTakeoverWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if input.Event.EventType == worlds.EventTypeHookReceived && input.RunID == runOld && w.takeover.CompareAndSwap(true, false) {
-		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runNew, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: []byte(`{"token":"racing-token","force":true}`)}}); err != nil {
+		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runNew, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: []byte(`{"token":"racing-token","force":true}`)}}); err != nil {
 			return worlds.EventResult{}, err
 		}
-		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runOld, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCompleted}}); err != nil {
+		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted}}); err != nil {
 			return worlds.EventResult{}, err
 		}
 	}
@@ -48,7 +48,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 			defer base.Close()
 			world := &hookTakeoverWorld{World: base}
 			for _, id := range []worlds.RunID{runOld, runNew} {
-				if _, err := base.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: id, WorkflowName: "takeover"}); err != nil {
+				if _, err := base.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: id, WorkflowName: "takeover"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -56,7 +56,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 			if mode == "webhook" {
 				data = []byte(`{"token":"racing-token","isWebhook":true}`)
 			}
-			if _, err := base.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runOld, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_oldrun", Data: data}}); err != nil {
+			if _, err := base.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_oldrun", Data: data}}); err != nil {
 				t.Fatal(err)
 			}
 			world.takeover.Store(true)
@@ -71,12 +71,12 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 				if mode == "HTTP resume" {
 					client = worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
 				}
-				if err := client.HooksResume(ctx, worlds.ClientHooksResumeInput{Token: "racing-token", Data: []byte(`42`)}); err == nil || !strings.Contains(err.Error(), "hook token was force claimed") {
+				if err := client.HooksResume(ctx, worlds.ClientHooksResumeParams{Token: "racing-token", Data: []byte(`42`)}); err == nil || !strings.Contains(err.Error(), "hook token was force claimed") {
 					t.Fatalf("resume race error=%v", err)
 				}
 			}
 			for _, id := range []worlds.RunID{runOld, runNew} {
-				page, err := base.EventsList(ctx, worlds.EventsListInput{RunID: id})
+				page, err := base.EventsList(ctx, worlds.EventsListParams{RunID: id})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -284,13 +284,13 @@ func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 	ctx := context.Background()
 	world := testworld.NewManual(nil)
 	defer world.Close()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runResume, WorkflowName: "test"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runResume, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runResume, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_resumed", Data: []byte(`{"token":"resume-token"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runResume, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_resumed", Data: []byte(`{"token":"resume-token"}`)}}); err != nil {
 		t.Fatal(err)
 	}
-	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "resume-token"})
+	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "resume-token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 
 	// A resume of a disposed hook is refused, as when an earlier resume
 	// recorded its payload but stopped before queueing, and queues anyway.
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runResume, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_resumed"}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runResume, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_resumed"}}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = worlds.ResumeHook(ctx, world, hook, payload, "")
@@ -316,14 +316,14 @@ func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 func TestHTTPClientReadsStreamsFromAChunkIndex(t *testing.T) {
 	world := testworld.New(nil)
 	ctx := context.Background()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runStream, WorkflowName: "stream"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStream, WorkflowName: "stream"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runStream, Name: "s", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runStream, Name: "s", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}); err != nil {
 		t.Fatal(err)
 	}
 	client := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
-	chunks, err := client.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runStream, Name: "s", StartIndex: -2})
+	chunks, err := client.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runStream, Name: "s", StartIndex: -2})
 	if err != nil || len(chunks.Data) != 2 || chunks.Data[0].Index != 1 || string(chunks.Data[1].Data) != "c" {
 		t.Fatalf("last two chunks over HTTP = %#v err=%v", chunks, err)
 	}
@@ -336,7 +336,7 @@ func TestHTTPClientReturnsWorldErrors(t *testing.T) {
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), time.Second)
 	defer cancel()
 
-	if _, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_missing"}); !errors.Is(err, worlds.ErrRunNotFound) {
+	if _, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_missing"}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Fatalf("RunsGet error = %v, want ErrRunNotFound", err)
 	}
 	// An error type crosses with its fields.
@@ -360,7 +360,7 @@ func TestCreateRunQueuesAPendingRunAgain(t *testing.T) {
 	ctx := context.Background()
 	world := testworld.NewManual(nil)
 	defer world.Close()
-	input := worlds.ClientRunsCreateInput{EventsCreateRunInput: worlds.EventsCreateRunInput{RunID: runRetried, WorkflowName: "flow"}}
+	input := worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{RunID: runRetried, WorkflowName: "flow"}}
 	if _, err := worlds.CreateRun(ctx, queueOutage{world}, input); !errors.Is(err, errQueueUnavailable) {
 		t.Fatalf("first create error = %v, want the queue error", err)
 	}
@@ -385,7 +385,7 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 	defer server.Close()
 	client := worlds.NewHTTPClient(server.URL + httpPrefix)
 
-	result, err := client.LocksTick(ctx, worlds.LocksTickInput{ID: "tick_a", DeploymentID: "dpl_a"})
+	result, err := client.LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a", DeploymentID: "dpl_a"})
 	want := worlds.LocksTickResult{
 		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_a", CorrelationID: "lock_1", FencingToken: 3, WorkflowName: "w", DeploymentID: "dpl_a"}},
 		Next:         &worlds.LockTickRef{ID: "tick_a", At: next},
@@ -398,7 +398,7 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 	defer plain.Close()
 	unsupported := httptest.NewServer(worlds.HTTPHandler(untickedWorld{plain}, httpPrefix))
 	defer unsupported.Close()
-	if _, err := worlds.NewHTTPClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickInput{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
+	if _, err := worlds.NewHTTPClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("LocksTick of a World without ticks = %v, want errors.ErrUnsupported", err)
 	}
 }
@@ -416,7 +416,7 @@ func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
 	server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
 	defer server.Close()
 
-	_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_a"})
+	_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 	got, ok := errors.AsType[*worlds.TooEarlyError](err)
 	if !ok || !reflect.DeepEqual(got, early) {
 		t.Fatalf("EventsCreate = %#v, want %#v", err, early)
@@ -430,7 +430,7 @@ func TestHTTPClientReturnsALockRefusalByItsCode(t *testing.T) {
 	server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
 	defer server.Close()
 
-	_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_a"})
+	_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 	got, ok := errors.AsType[*worlds.LockRefusedError](err)
 	if !ok || *got != *refused || !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("EventsCreate = %#v, want %#v matching ErrEventInvalid", err, refused)
@@ -440,7 +440,7 @@ func TestHTTPClientReturnsALockRefusalByItsCode(t *testing.T) {
 // queueOutage fails every Queue call.
 type queueOutage struct{ *testworld.World }
 
-func (queueOutage) Queue(context.Context, worlds.QueueInput) (worlds.QueueResult, error) {
+func (queueOutage) Queue(context.Context, worlds.QueueParams) (worlds.QueueResult, error) {
 	return worlds.QueueResult{}, errQueueUnavailable
 }
 
@@ -471,7 +471,7 @@ type tickingWorld struct {
 	next time.Time
 }
 
-func (w tickingWorld) LocksTick(_ context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
+func (w tickingWorld) LocksTick(_ context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
 	return worlds.LocksTickResult{
 		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_a", CorrelationID: "lock_1", FencingToken: 3, WorkflowName: "w", DeploymentID: input.DeploymentID}},
 		Next:         &worlds.LockTickRef{ID: input.ID, At: w.next},
@@ -494,6 +494,6 @@ type earlyWorld struct {
 	err error
 }
 
-func (w earlyWorld) EventsCreate(context.Context, worlds.EventsCreateInput) (worlds.EventResult, error) {
+func (w earlyWorld) EventsCreate(context.Context, worlds.EventsCreateParams) (worlds.EventResult, error) {
 	return worlds.EventResult{}, w.err
 }

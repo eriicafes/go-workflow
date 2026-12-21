@@ -38,14 +38,14 @@ func TestResolveEventDataKeepsMetadataWithoutPayloads(t *testing.T) {
 
 func TestAttrSetDataUsesWorkflowSDKShape(t *testing.T) {
 	value := "eu"
-	data, err := worlds.EncodeAttrSet(worlds.RunsSetAttributesInput{RunID: "wrun_a", Changes: []worlds.RunsAttributeChange{{Key: "zone", Value: &value}, {Key: "tier"}}})
+	data, err := worlds.EncodeAttrSet(worlds.RunsSetAttributesParams{RunID: "wrun_a", Changes: []worlds.AttributeChange{{Key: "zone", Value: &value}, {Key: "tier"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := `{"changes":[{"key":"zone","value":"eu"},{"key":"tier","value":null}],"writer":{"type":"workflow"}}`; string(data) != want {
 		t.Fatalf("AttrSetData = %s, want %s", data, want)
 	}
-	data, err = worlds.EncodeAttrSet(worlds.RunsSetAttributesInput{Writer: &worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: "step_a", Attempt: 2}})
+	data, err = worlds.EncodeAttrSet(worlds.RunsSetAttributesParams{Writer: &worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: "step_a", Attempt: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestHookResumeContextCopiesTheRunsExecutionContext(t *testing.T) {
 	if got := run.HookResumeContext(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("run's resume context = %+v, want %+v", got, want)
 	}
-	input := worlds.EventsCreateRunInput{DeploymentID: "dpl_1", WorkflowName: "flow", EncryptionPublicKey: "key", ExecutionContext: execution}
+	input := worlds.EventRunCreatedRequest{DeploymentID: "dpl_1", WorkflowName: "flow", EncryptionPublicKey: "key", ExecutionContext: execution}
 	if got := input.HookResumeContext(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("start hook's resume context = %+v, want %+v", got, want)
 	}

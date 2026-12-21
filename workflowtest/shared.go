@@ -24,7 +24,7 @@ func conformConcurrentAppends(t *testing.T, a, b worlds.World) {
 		group.Go(func() {
 			for i := range perWriter {
 				correlation := fmt.Sprintf("wait_%d_%d", writer, i)
-				if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: correlation}}); err != nil {
+				if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: correlation}}); err != nil {
 					errs <- err
 				}
 			}
@@ -51,7 +51,7 @@ func conformConcurrentAppends(t *testing.T, a, b worlds.World) {
 			seen[event.CorrelationID] = true
 		}
 	}
-	run, err := b.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	run, err := b.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if err != nil || run.RunID != runID {
 		t.Fatalf("run from second instance = %#v err=%v", run, err)
 	}
@@ -87,7 +87,7 @@ func conformConcurrentHookClaims(t *testing.T, a, b worlds.World) {
 	if winners != 1 {
 		t.Fatalf("winners = %d, want 1", winners)
 	}
-	hook, err := b.HooksGetByToken(context.Background(), worlds.HooksGetByTokenInput{Token: token})
+	hook, err := b.HooksGetByToken(context.Background(), worlds.HooksGetByTokenParams{Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,13 +110,13 @@ func conformConcurrentHookClaims(t *testing.T, a, b worlds.World) {
 func conformSharedStreams(t *testing.T, a, b worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, a, "shared_stream")
-	input := worlds.StreamsOpenWriterInput{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()}
-	first, err := worlds.OpenStreamWriter(ctx, a, input)
+	input := worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()}
+	first, err := worlds.CreateStreamWriteSession(ctx, a, input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Writers on different instances do not wait for each other.
-	second, err := worlds.OpenStreamWriter(ctx, b, input)
+	second, err := worlds.CreateStreamWriteSession(ctx, b, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func conformSharedStreams(t *testing.T, a, b worlds.World) {
 		time.Sleep(100 * time.Millisecond)
 		_ = second.Write(context.Background(), [][]byte{[]byte("y")})
 	}()
-	chunks, err := a.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out", Cursor: "1", Wait: 10 * time.Second})
+	chunks, err := a.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out", Cursor: "1", Wait: 10 * time.Second})
 	if err != nil || len(chunks.Data) != 1 || string(chunks.Data[0].Data) != "y" {
 		t.Fatalf("chunks of the second instance's writer = %#v err=%v", chunks, err)
 	}
@@ -135,7 +135,7 @@ func conformSharedStreams(t *testing.T, a, b worlds.World) {
 		t.Fatal(err)
 	}
 	conformExpectDropped(t, second.Write(ctx, [][]byte{[]byte("z")}), "write after another instance closed the stream")
-	info, err := b.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: "out"})
+	info, err := b.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "out"})
 	if err != nil || !info.Done || info.TailIndex != 1 {
 		t.Fatalf("stream info from second instance = %#v err=%v", info, err)
 	}

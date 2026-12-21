@@ -34,7 +34,7 @@ func TestArgsAreTheWorkflowsArgumentList(t *testing.T) {
 	if sum, err := run.Value(ctx); err != nil || sum != 5 {
 		t.Fatalf("sum = %d, %v, want 5", sum, err)
 	}
-	stored, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())})
+	stored, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}

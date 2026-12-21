@@ -12,7 +12,7 @@ import (
 // returns once the native core has applied the write, and in step context it
 // makes the write at once. A change the native core refuses returns a
 // FatalError.
-func DurableSetAttributes(execution *Execution, inStep bool, changes []worlds.RunsAttributeChange, allowReserved bool) error {
+func DurableSetAttributes(execution *Execution, inStep bool, changes []worlds.AttributeChange, allowReserved bool) error {
 	command := &protocol.CommandSetAttributes{AllowReservedAttributes: allowReserved}
 	for _, change := range changes {
 		command.Changes = append(command.Changes, protocol.AttributeChange{Key: change.Key, Value: change.Value})

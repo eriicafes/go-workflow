@@ -143,7 +143,7 @@ func CancelContext(ctx context.Context, ref cancellationReference, cause error) 
 		if err != nil {
 			return cancellationData{}, err
 		}
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookReceived, CorrelationID: string(ref.HookID), Data: encoded}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: string(ref.HookID), Data: encoded}}); err != nil {
 			return cancellationData{}, err
 		}
 		// Concurrent requests may both append, but the earliest committed
@@ -161,13 +161,13 @@ func CancelContext(ctx context.Context, ref cancellationReference, cause error) 
 	if err != nil {
 		return cancellationData{}, err
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: run.RunID, Name: stream, Chunk: frame}); err != nil {
-		info, infoErr := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: run.RunID, Name: stream})
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: run.RunID, Name: stream, Chunk: frame}); err != nil {
+		info, infoErr := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: run.RunID, Name: stream})
 		if infoErr != nil || !info.Done {
 			return cancellationData{}, err
 		}
 	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: run.RunID, Name: stream}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: run.RunID, Name: stream}); err != nil {
 		return cancellationData{}, err
 	}
 	queue, err := worlds.RunDelivery(ctx, world, run.RunID)
@@ -234,7 +234,7 @@ func CombineCancelContexts(ctx context.Context, execution *Execution, sources ..
 func readCancellation(ctx context.Context, execution *Execution, keys *worlds.RunKeys, ref cancellationReference) (cancellationData, error) {
 	cursor := ""
 	for {
-		page, err := execution.World().EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: execution.Run().RunID, CorrelationID: string(ref.HookID), Pagination: worlds.Pagination{Cursor: cursor}})
+		page, err := execution.World().EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: execution.Run().RunID, CorrelationID: string(ref.HookID), Pagination: worlds.PaginationOptions{Cursor: cursor}})
 		if err != nil {
 			return cancellationData{}, err
 		}
@@ -286,7 +286,7 @@ func stepCancelContext(ctx context.Context, execution *Execution, refs []cancell
 	var wg sync.WaitGroup
 	for _, ref := range refs {
 		stream := ref.stream()
-		page, err := execution.World().StreamsGetChunks(readerCtx, worlds.StreamsGetChunksInput{RunID: runID, Name: stream})
+		page, err := execution.World().StreamsGetChunks(readerCtx, worlds.StreamsGetChunksOptions{RunID: runID, Name: stream})
 		if err != nil {
 			stop()
 			wg.Wait()
@@ -304,7 +304,7 @@ func stepCancelContext(ctx context.Context, execution *Execution, refs []cancell
 		cursor := page.Cursor
 		wg.Go(func() {
 			for readerCtx.Err() == nil {
-				page, err := execution.World().StreamsGetChunks(readerCtx, worlds.StreamsGetChunksInput{RunID: runID, Name: stream, Cursor: cursor, Wait: time.Second})
+				page, err := execution.World().StreamsGetChunks(readerCtx, worlds.StreamsGetChunksOptions{RunID: runID, Name: stream, Cursor: cursor, Wait: time.Second})
 				if err != nil {
 					if readerCtx.Err() != nil {
 						return

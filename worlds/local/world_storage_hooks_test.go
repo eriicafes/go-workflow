@@ -16,12 +16,12 @@ func TestHookCreatedIsFencedFirst(t *testing.T) {
 	runID := startedRun(t, world)
 	appendEvent(t, world, runID, worlds.EventTypeRunCancelled, "", nil)
 	stale, current := 7, 1
-	_, err := claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateOptions{InBandCount: &stale})
+	_, err := claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateParams{InBandCount: &stale})
 	superseded, ok := errors.AsType[*worlds.InBandSupersededError](err)
 	if !ok || superseded.InBandCount != 1 || superseded.EventCount != 3 {
 		t.Fatalf("stale hook_created on a finished run = %v", err)
 	}
-	_, err = claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateOptions{InBandCount: &current})
+	_, err = claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateParams{InBandCount: &current})
 	if !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("current hook_created on a finished run = %v, want ErrEntityConflict", err)
 	}
@@ -43,7 +43,7 @@ func TestHookCreatedRefusesANewerRun(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateOptions{})
+	_, err := claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateParams{})
 	if _, ok := errors.AsType[*worlds.RunNotSupportedError](err); !ok {
 		t.Fatalf("hook_created on a newer run = %v, want a RunNotSupportedError", err)
 	}

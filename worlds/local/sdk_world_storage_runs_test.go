@@ -34,23 +34,23 @@ func TestSDKDeleteDataFailureIsRetryable(t *testing.T) {
 	}
 	// An event the deletion cannot read fails it.
 	setDoc([]byte{0xff})
-	first, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runID}})
-	if err != nil || len(first.Results) != 1 || first.Results[0] != (worlds.DeleteDataResult{RunID: runID, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: true}) || first.Summary.Failed != 1 {
+	first, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runID}})
+	if err != nil || len(first.Results) != 1 || first.Results[0] != (worlds.RunsDeleteDataResult{RunID: runID, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: true}) || first.Summary.Failed != 1 {
 		t.Fatalf("first deletion = %+v err = %v", first, err)
 	}
 	// One transaction: the run was not marked deleted either.
-	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.ExpiredAt != nil || string(run.Output) != "456" {
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || run.ExpiredAt != nil || string(run.Output) != "456" {
 		t.Fatalf("run after the failure = %+v err = %v", run, err)
 	}
 	setDoc(doc)
-	retry, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runID}})
-	if err != nil || len(retry.Results) != 1 || retry.Results[0] != (worlds.DeleteDataResult{RunID: runID, Outcome: worlds.DeleteDataDeleted}) {
+	retry, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runID}})
+	if err != nil || len(retry.Results) != 1 || retry.Results[0] != (worlds.RunsDeleteDataResult{RunID: runID, Outcome: worlds.DeleteDataDeleted}) {
 		t.Fatalf("retry = %+v err = %v", retry, err)
 	}
-	if steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID}); err != nil || steps.Data[0].Output != nil {
+	if steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID}); err != nil || steps.Data[0].Output != nil {
 		t.Fatalf("steps = %+v err = %v", steps.Data, err)
 	}
-	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.Output != nil {
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || run.Output != nil {
 		t.Fatalf("run = %+v err = %v", run, err)
 	}
 }
@@ -83,7 +83,7 @@ func TestSDKZeroRetentionLeavesNoTraceOnDisk(t *testing.T) {
 	world := storageWorld(t, Config{Dir: dir})
 	marker := []byte(strings.Repeat("purge-marker-", 40))
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "retention-workflow", DeploymentID: "dpl_test", Input: marker, Attributes: map[string]string{worlds.RetentionAttribute: "0"}, AllowReservedAttributes: true}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention-workflow", DeploymentID: "dpl_test", Input: marker, Attributes: map[string]string{worlds.RetentionAttribute: "0"}, AllowReservedAttributes: true}); err != nil {
 		t.Fatal(err)
 	}
 	appendEvent(t, world, runID, worlds.EventTypeRunStarted, "", nil)
@@ -112,7 +112,7 @@ func TestSDKLateStepPayloadsLeaveNoTraceOnDisk(t *testing.T) {
 		dir := t.TempDir()
 		world := storageWorld(t, Config{Dir: dir})
 		runID := worlds.NewRunID()
-		if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "retention-workflow", Input: []byte("123"), Attributes: map[string]string{worlds.RetentionAttribute: "0"}, AllowReservedAttributes: true}); err != nil {
+		if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention-workflow", Input: []byte("123"), Attributes: map[string]string{worlds.RetentionAttribute: "0"}, AllowReservedAttributes: true}); err != nil {
 			t.Fatal(err)
 		}
 		appendEvent(t, world, runID, worlds.EventTypeRunStarted, "", nil)
@@ -122,12 +122,12 @@ func TestSDKLateStepPayloadsLeaveNoTraceOnDisk(t *testing.T) {
 		return world, dir, runID
 	}
 	cancel := func(world *World, runID worlds.RunID) error {
-		_, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled}})
+		_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
 		return err
 	}
 	settle := func(world *World, runID worlds.RunID, eventType worlds.EventType, payload worlds.DataStepResult) error {
 		data, _ := json.Marshal(payload)
-		_, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: eventType, CorrelationID: "step_late", Data: data}})
+		_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: "step_late", Data: data}})
 		return err
 	}
 	absent := func(t *testing.T, dir string, payloads ...[]byte) {
@@ -200,7 +200,7 @@ func TestSDKRetentionKeepsARunsExpiredAt(t *testing.T) {
 	ctx := context.Background()
 	world := storageWorld(t, Config{})
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "retention-workflow", Input: []byte("123")}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention-workflow", Input: []byte("123")}); err != nil {
 		t.Fatal(err)
 	}
 	appendEvent(t, world, runID, worlds.EventTypeRunStarted, "", nil)
@@ -212,11 +212,11 @@ func TestSDKRetentionKeepsARunsExpiredAt(t *testing.T) {
 		t.Fatal(err)
 	}
 	appendEvent(t, world, runID, worlds.EventTypeRunCompleted, "", []byte(`{"output":"NDU2"}`))
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if err != nil || run.ExpiredAt == nil || !run.ExpiredAt.Equal(deadline) || string(run.Input) != "123" || string(run.Output) != "456" {
 		t.Fatalf("run = %+v err = %v", run, err)
 	}
-	if steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID}); err != nil || string(steps.Data[0].Output) != "888" {
+	if steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID}); err != nil || string(steps.Data[0].Output) != "888" {
 		t.Fatalf("steps = %+v err = %v", steps.Data, err)
 	}
 }

@@ -152,7 +152,7 @@ type StreamSocketOptions struct {
 	HTTPClient *http.Client
 	// Fallback writes while the socket opens, when the server declines it
 	// or it fails, and after the server drains it. It is required.
-	Fallback StreamWriter
+	Fallback StreamWriteSession
 	// OnDecline is called when the server answers the upgrade with an
 	// ordinary HTTP response, so a caller can stop trying for a while.
 	OnDecline func()
@@ -162,7 +162,7 @@ type StreamSocketOptions struct {
 // background and writes through Fallback until it is open. A write whose
 // socket fails before the server acknowledges it is sent again through
 // Fallback, so a chunk may be stored twice but is never lost.
-func OpenStreamSocketWriter(ctx context.Context, options StreamSocketOptions) StreamWriter {
+func OpenStreamSocketWriter(ctx context.Context, options StreamSocketOptions) StreamWriteSession {
 	if options.HTTPClient == nil {
 		options.HTTPClient = http.DefaultClient
 	}
@@ -184,7 +184,7 @@ func OpenStreamSocketWriter(ctx context.Context, options StreamSocketOptions) St
 }
 
 type socketStreamWriter struct {
-	fallback   StreamWriter
+	fallback   StreamWriteSession
 	opened     chan struct{}
 	cancelDial context.CancelFunc
 	// mu serializes the writer's calls. conn is the open socket, set by the
@@ -435,7 +435,7 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 }
 
 // StreamSocketHandler returns the stream socket endpoint for world. Each
-// socket is one writer, which writes through world's own StreamWriterOpener
+// socket is one writer, which writes through world's own StreamWriteSessionCreator
 // when it has them.
 func StreamSocketHandler(world World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -450,8 +450,8 @@ func StreamSocketHandler(world World) http.Handler {
 		}
 		conn.SetReadLimit(streamSocketReadLimit)
 		ctx := r.Context()
-		input := StreamsOpenWriterInput{RunID: RunID(r.PathValue("runId")), Name: r.PathValue("name"), WriterID: writerID}
-		writer, err := OpenStreamWriter(ctx, world, input)
+		input := StreamsCreateWriteSessionOptions{RunID: RunID(r.PathValue("runId")), Name: r.PathValue("name"), WriterID: writerID}
+		writer, err := CreateStreamWriteSession(ctx, world, input)
 		if err != nil {
 			_ = conn.Close(websocket.StatusInternalError, "open stream writer")
 			return
@@ -484,7 +484,7 @@ func StreamSocketHandler(world World) http.Handler {
 
 // serveStreamSocketMessage applies one request and returns its reply, and
 // whether the stream was closed.
-func serveStreamSocketMessage(ctx context.Context, writer StreamWriter, data []byte) ([]byte, bool) {
+func serveStreamSocketMessage(ctx context.Context, writer StreamWriteSession, data []byte) ([]byte, bool) {
 	meta, body, err := decodeSocketFrame(data)
 	var request struct {
 		Type      string `cbor:"type"`

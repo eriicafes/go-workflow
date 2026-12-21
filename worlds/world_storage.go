@@ -23,25 +23,25 @@ type Storage interface {
 type StorageRuns interface {
 	// RunsGet returns the run identified by RunID. It returns ErrRunNotFound when
 	// the run does not exist. It applies ResolveData to the returned run.
-	RunsGet(context.Context, RunsGetInput) (Run, error)
+	RunsGet(context.Context, RunsGetParams) (Run, error)
 	// RunsList returns runs that match the input filters. It applies Pagination
 	// and ResolveData to the result.
-	RunsList(context.Context, RunsListInput) (Page[Run], error)
+	RunsList(context.Context, RunsListParams) (PaginatedResponse[Run], error)
 	// RunsWaitForTerminalStatus blocks until the run reaches a terminal status,
 	// Timeout elapses, or ctx is done. It returns the current run when Timeout
 	// elapses first, and ctx.Err() when ctx is done first.
-	RunsWaitForTerminalStatus(context.Context, RunsWaitForTerminalStatusInput) (Run, error)
+	RunsWaitForTerminalStatus(context.Context, RunsWaitForTerminalStatusParams) (Run, error)
 	// RunsSetAttributes applies Changes to the run as one attr_set event. A World
 	// whose Features don't report SetAttributes ignores the call and
 	// returns nil.
-	RunsSetAttributes(context.Context, RunsSetAttributesInput) error
+	RunsSetAttributes(context.Context, RunsSetAttributesParams) error
 	// RunsDeleteDataMany deletes the data of finished runs: their payloads,
 	// the payloads in their events, their hooks' metadata, and their streams'
 	// chunks, leaving each stream empty and closed. The run, step, event, and
 	// hook records stay, and the run's ExpiredAt is set. It returns one
 	// result per RunID, in order. A World whose Features don't report
 	// DeleteData returns an error wrapping errors.ErrUnsupported.
-	RunsDeleteDataMany(context.Context, RunsDeleteDataManyInput) (RunsDeleteDataManyResult, error)
+	RunsDeleteDataMany(context.Context, RunsDeleteDataManyRequest) (RunsDeleteDataManyResult, error)
 }
 
 // StorageSteps reads the steps of a run.
@@ -49,10 +49,10 @@ type StorageSteps interface {
 	// StepsGet returns the step identified by RunID and StepID. It returns
 	// ErrStepNotFound when the step does not exist. It applies ResolveData to the
 	// returned step.
-	StepsGet(context.Context, StepsGetInput) (Step, error)
+	StepsGet(context.Context, StepsGetParams) (Step, error)
 	// StepsList returns the steps in a run. It applies Pagination and ResolveData
 	// to the result.
-	StepsList(context.Context, StepsListInput) (Page[Step], error)
+	StepsList(context.Context, StepsListParams) (PaginatedResponse[Step], error)
 }
 
 // StorageEvents appends to and reads a run's event log. Appending an event
@@ -63,9 +63,9 @@ type StorageEvents interface {
 	// It returns ErrRunAlreadyExists when the run already exists. Its result
 	// has AllocatedEventCount and InBandCount set to one: run_created takes
 	// the first position and counts as in-band, without being fenced.
-	EventsCreateRun(context.Context, EventsCreateRunInput) (EventResult, error)
+	EventsCreateRun(context.Context, EventRunCreatedRequest) (EventResult, error)
 	// EventsCreate appends a lifecycle event to a run. Events in the result are
-	// selected by EventsCreateOptions. For a step_created event, Step holds the
+	// selected by EventsCreateParams. For a step_created event, Step holds the
 	// step and StepCreated reports whether this call created it.
 	//
 	// It returns ErrEventInvalid for a malformed event, a *RunExpiredError when
@@ -91,7 +91,7 @@ type StorageEvents interface {
 	// EventID, or is refused with ErrEntityConflict. A run_cancelled of a
 	// cancelled run is appended and leaves the run as it was. A step_started
 	// for a step already started is not a repeat. It appends a new attempt.
-	EventsCreate(context.Context, EventsCreateInput) (EventResult, error)
+	EventsCreate(context.Context, EventsCreateParams) (EventResult, error)
 	// EventsCreateBatch appends Events to a run in order, as one in-band
 	// write when InBandCount is set, fenced as one block. It appends none of
 	// them, and returns an error, when any event is invalid, the run does not
@@ -102,19 +102,19 @@ type StorageEvents interface {
 	// per correlation ID: once an event is refused, every later event of the
 	// batch with the same correlation ID is refused too, so a step's outcome
 	// never lands behind its refused creation.
-	EventsCreateBatch(context.Context, EventsCreateBatchInput) (EventBatchResult, error)
+	EventsCreateBatch(context.Context, EventsCreateBatchParams) (EventBatchResult, error)
 	// EventsGet returns the event identified by RunID and EventID. It returns
 	// ErrEventNotFound when the event does not exist. It applies ResolveData to
 	// the returned event.
-	EventsGet(context.Context, EventsGetInput) (Event, error)
+	EventsGet(context.Context, EventsGetParams) (Event, error)
 	// EventsList returns the events in a run. It applies Pagination and
 	// ResolveData to the result. Every page carries the run's Snapshot, read
 	// before the page, so a listing from the first page to the last covers
 	// every position the first page's Snapshot counts.
-	EventsList(context.Context, EventsListInput) (EventsPage, error)
+	EventsList(context.Context, EventsListParams) (EventsListResponse, error)
 	// EventsListByCorrelationID returns events in a run that match CorrelationID.
 	// It applies Pagination and ResolveData to the result.
-	EventsListByCorrelationID(context.Context, EventsListByCorrelationIDInput) (Page[Event], error)
+	EventsListByCorrelationID(context.Context, EventsListByCorrelationIDParams) (PaginatedResponse[Event], error)
 }
 
 // StorageHooks reads hooks and claims hook tokens.
@@ -123,59 +123,59 @@ type StorageHooks interface {
 	// when the hook does not exist, including once it is disposed or its
 	// run ended without retaining its token. It applies ResolveData to the
 	// returned hook.
-	HooksGet(context.Context, HooksGetInput) (Hook, error)
+	HooksGet(context.Context, HooksGetParams) (Hook, error)
 	// HooksGetByToken returns the hook that owns Token. It returns
 	// a *HookNotFoundError when no hook owns the token, including after its
 	// retention has ended. It applies ResolveData to the returned hook.
-	HooksGetByToken(context.Context, HooksGetByTokenInput) (Hook, error)
+	HooksGetByToken(context.Context, HooksGetByTokenParams) (Hook, error)
 	// HooksList returns hooks that match the input filters, which never
 	// include a disposed hook. It applies Pagination and ResolveData to the
 	// result.
-	HooksList(context.Context, HooksListInput) (Page[Hook], error)
+	HooksList(context.Context, HooksListParams) (PaginatedResponse[Hook], error)
 }
 
 type (
-	// RunsGetInput holds the arguments to RunsGet.
-	RunsGetInput struct {
+	// RunsGetParams holds the arguments to RunsGet.
+	RunsGetParams struct {
 		RunID       RunID
 		ResolveData ResolveData
 	}
-	// RunsListInput holds the arguments to RunsList.
-	RunsListInput struct {
+	// RunsListParams holds the arguments to RunsList.
+	RunsListParams struct {
 		// WorkflowName selects runs of one workflow. Empty selects every
 		// workflow.
 		WorkflowName string
 		// Status selects runs in any of the listed statuses. Nil selects
 		// every status, and an empty, non-nil Status selects none.
 		Status      []Status
-		Pagination  Pagination
+		Pagination  PaginationOptions
 		ResolveData ResolveData
 	}
-	// RunsWaitForTerminalStatusInput holds the arguments to
+	// RunsWaitForTerminalStatusParams holds the arguments to
 	// RunsWaitForTerminalStatus.
-	RunsWaitForTerminalStatusInput struct {
+	RunsWaitForTerminalStatusParams struct {
 		RunID RunID
 		// Timeout is the longest the call waits. Zero returns the current run
 		// without waiting.
 		Timeout     time.Duration
 		ResolveData ResolveData
 	}
-	// RunsAttributeChange sets or deletes one run attribute.
-	RunsAttributeChange struct {
+	// AttributeChange sets or deletes one run attribute.
+	AttributeChange struct {
 		Key string `json:"key" cbor:"key"`
 		// Value is the new value. Nil deletes the attribute.
 		Value *string `json:"value" cbor:"value"`
 	}
-	// RunsDeleteDataManyInput holds the arguments to RunsDeleteDataMany:
+	// RunsDeleteDataManyRequest holds the arguments to RunsDeleteDataMany:
 	// one to MaxDeleteDataRunIDs unique run IDs.
-	RunsDeleteDataManyInput struct {
+	RunsDeleteDataManyRequest struct {
 		RunIDs []RunID `cbor:"runIds"`
 	}
 	// RunsDeleteDataManyResult is the result of RunsDeleteDataMany: one
 	// result per requested run, in order, and a count of each outcome.
 	RunsDeleteDataManyResult struct {
 		Summary DeleteDataSummary
-		Results []DeleteDataResult
+		Results []RunsDeleteDataResult
 	}
 	// DeleteDataSummary counts the outcomes of RunsDeleteDataMany.
 	DeleteDataSummary struct {
@@ -187,10 +187,10 @@ type (
 		NotFound       int
 		Failed         int
 	}
-	// DeleteDataResult is the outcome of deleting one run's data. Reason and
+	// RunsDeleteDataResult is the outcome of deleting one run's data. Reason and
 	// Status are set for DeleteDataSkipped, and Code and Retryable for
 	// DeleteDataFailed.
-	DeleteDataResult struct {
+	RunsDeleteDataResult struct {
 		RunID     RunID
 		Outcome   DeleteDataOutcome
 		Reason    string `cbor:",omitempty"`
@@ -198,10 +198,10 @@ type (
 		Code      string `cbor:",omitempty"`
 		Retryable bool   `cbor:",omitempty"`
 	}
-	// RunsSetAttributesInput holds the arguments to RunsSetAttributes.
-	RunsSetAttributesInput struct {
+	// RunsSetAttributesParams holds the arguments to RunsSetAttributes.
+	RunsSetAttributesParams struct {
 		RunID   RunID
-		Changes []RunsAttributeChange
+		Changes []AttributeChange
 		// Writer names what set the attributes. Nil records a workflow
 		// writer.
 		Writer *AttributeWriter
@@ -247,7 +247,7 @@ type Run struct {
 	// are not encrypted.
 	EncryptionPublicKey string
 	// InBandCount counts the positions allocated to in-band writes, those
-	// the run's orchestrator fences with EventsCreateOptions.InBandCount,
+	// the run's orchestrator fences with EventsCreateParams.InBandCount,
 	// run_created's included. A flow fences its writes with the count an
 	// EventsList snapshot reports.
 	InBandCount int
@@ -270,17 +270,17 @@ type Run struct {
 }
 
 type (
-	// StepsGetInput holds the arguments to StepsGet.
-	StepsGetInput struct {
+	// StepsGetParams holds the arguments to StepsGet.
+	StepsGetParams struct {
 		RunID       RunID
 		StepID      StepID
 		ResolveData ResolveData
 	}
 
-	// StepsListInput holds the arguments to StepsList.
-	StepsListInput struct {
+	// StepsListParams holds the arguments to StepsList.
+	StepsListParams struct {
 		RunID       RunID
-		Pagination  Pagination
+		Pagination  PaginationOptions
 		ResolveData ResolveData
 	}
 )
@@ -314,25 +314,25 @@ type Step struct {
 }
 
 type (
-	// HooksGetInput holds the arguments to HooksGet.
-	HooksGetInput struct {
+	// HooksGetParams holds the arguments to HooksGet.
+	HooksGetParams struct {
 		HookID      HookID
 		ResolveData ResolveData
 	}
-	// HooksGetByTokenInput holds the arguments to HooksGetByToken.
-	HooksGetByTokenInput struct {
+	// HooksGetByTokenParams holds the arguments to HooksGetByToken.
+	HooksGetByTokenParams struct {
 		Token       string
 		ResolveData ResolveData
 	}
-	// HooksListInput holds the arguments to HooksList.
-	HooksListInput struct {
-		Pagination Pagination
+	// HooksListParams holds the arguments to HooksList.
+	HooksListParams struct {
+		Pagination PaginationOptions
 		// RunID selects the hooks of one run. Empty selects every run.
 		RunID       RunID
 		ResolveData ResolveData
 	}
-	// HookForceClaim names the hook that took a token with a forced claim.
-	HookForceClaim struct {
+	// HookClaimedFrom names the hook that took a token with a forced claim.
+	HookClaimedFrom struct {
 		RunID  RunID  `json:"runId" cbor:"runId"`
 		HookID HookID `json:"hookId" cbor:"hookId"`
 		// WorkflowName, DeploymentID, and RunSpecVersion address the run a
@@ -384,7 +384,7 @@ func (run Run) HookResumeContext() HookResumeContext {
 
 // HookResumeContext returns the resume context of the start hook created
 // with the run.
-func (input EventsCreateRunInput) HookResumeContext() HookResumeContext {
+func (input EventRunCreatedRequest) HookResumeContext() HookResumeContext {
 	return HookResumeContext{
 		DeploymentID:        input.DeploymentID,
 		WorkflowName:        input.WorkflowName,
@@ -449,7 +449,7 @@ type Hook struct {
 	// keep their tokens beyond it, and explicit disposal always releases them
 	// immediately.
 	TokenRetentionUntil *time.Time
-	ClaimedFrom         *HookForceClaim
+	ClaimedFrom         *HookClaimedFrom
 	// SpecVersion is the spec version of the event that created the hook.
 	SpecVersion int
 	// ResumeDedup reports, on a read by token, that the World deduplicates
@@ -577,8 +577,8 @@ func (t EventType) Creatable() bool {
 }
 
 type (
-	// EventsCreateRunInput holds the arguments to EventsCreateRun.
-	EventsCreateRunInput struct {
+	// EventRunCreatedRequest holds the arguments to EventsCreateRun.
+	EventRunCreatedRequest struct {
 		RunID        RunID
 		WorkflowName string
 		// Input is the run's argument list, [input], as a payload.
@@ -614,16 +614,13 @@ type (
 		// MintedSpecVersion.
 		SpecVersion int
 	}
-	// EventsCreateInput holds the arguments to EventsCreate.
-	EventsCreateInput struct {
-		RunID   RunID
-		Event   EventsCreateEvent
-		Options EventsCreateOptions
-	}
-	// EventsCreateOptions selects the events returned in EventResult.Events,
-	// letting a caller catch up on events appended since it last read the
-	// log, and fences an in-band write.
-	EventsCreateOptions struct {
+	// EventsCreateParams holds the arguments to EventsCreate. Its options
+	// select the events returned in EventResult.Events, letting a caller
+	// catch up on events appended since it last read the log, and fence an
+	// in-band write.
+	EventsCreateParams struct {
+		RunID RunID
+		Event EventsCreateRequest
 		// EventCount is the number of events the caller already holds, the
 		// position it decided the write from. When set, Events holds every
 		// event after that count that was in the log before this call, plus
@@ -671,26 +668,26 @@ type (
 		// store it in the event.
 		StepCreatedAt time.Time
 	}
-	// EventsCreateBatchInput holds the arguments to EventsCreateBatch.
-	EventsCreateBatchInput struct {
+	// EventsCreateBatchParams holds the arguments to EventsCreateBatch.
+	EventsCreateBatchParams struct {
 		RunID RunID
 		// InBandCount fences the whole batch as one in-band write, as
-		// EventsCreateOptions.InBandCount does.
+		// EventsCreateParams.InBandCount does.
 		InBandCount *int
 		// EventCount is the position the batch was decided from. For an
 		// in-band batch, EventBatchResult.Events is the skipped-slot report
-		// of the block, as for EventsCreateOptions.EventCount.
+		// of the block, as for EventsCreateParams.EventCount.
 		EventCount *int
-		Events     []EventsCreateEvent
+		Events     []EventsCreateRequest
 	}
-	// EventsGetInput holds the arguments to EventsGet.
-	EventsGetInput struct {
+	// EventsGetParams holds the arguments to EventsGet.
+	EventsGetParams struct {
 		RunID       RunID
 		EventID     EventID
 		ResolveData EventsResolveData
 	}
-	// EventsCreateEvent is an event to append.
-	EventsCreateEvent struct {
+	// EventsCreateRequest is an event to append.
+	EventsCreateRequest struct {
 		EventType EventType
 		// CorrelationID is the ID of the step, hook, or wait the event belongs
 		// to. It is empty for events about the run itself.
@@ -711,18 +708,18 @@ type (
 		// report ConsumedThrough stores it on the event.
 		ConsumedThrough *uint64
 	}
-	// EventsListInput holds the arguments to EventsList.
-	EventsListInput struct {
+	// EventsListParams holds the arguments to EventsList.
+	EventsListParams struct {
 		RunID       RunID
-		Pagination  Pagination
+		Pagination  PaginationOptions
 		ResolveData EventsResolveData
 	}
-	// EventsListByCorrelationIDInput holds the arguments to
+	// EventsListByCorrelationIDParams holds the arguments to
 	// EventsListByCorrelationID.
-	EventsListByCorrelationIDInput struct {
+	EventsListByCorrelationIDParams struct {
 		RunID         RunID
 		CorrelationID string
-		Pagination    Pagination
+		Pagination    PaginationOptions
 		ResolveData   EventsResolveData
 	}
 	// EventResult is the result of appending one event.
@@ -732,7 +729,7 @@ type (
 		EventID   EventID
 		EventType EventType
 		CreatedAt time.Time
-		// Events holds the events selected by EventsCreateOptions.
+		// Events holds the events selected by EventsCreateParams.
 		Events []Event
 		// MoreEvents reports that an in-band write's skipped-slot report in
 		// Events is incomplete. The write was appended, and the writer reads
@@ -771,7 +768,7 @@ type (
 	// EventBatchResult is the result of EventsCreateBatch.
 	EventBatchResult struct {
 		// Results holds one result per event, in order.
-		Results []EventBatchItem
+		Results []EventBatchItemResult
 		// Events is the skipped-slot report of an in-band batch with
 		// EventCount, and MoreEvents reports that it is incomplete, as in
 		// EventResult.
@@ -782,25 +779,25 @@ type (
 		// InBandCount is the run's InBandCount after the batch.
 		InBandCount int
 	}
-	// EventBatchItem is one event's outcome in an EventBatchResult: Err is
+	// EventBatchItemResult is one event's outcome in an EventBatchResult: Err is
 	// its refusal, or nil when it was appended.
-	EventBatchItem struct {
+	EventBatchItemResult struct {
 		EventResult
 		Err error
 	}
-	// EventsPage is one page of a run's events.
-	EventsPage struct {
-		Page[Event]
+	// EventsListResponse is one page of a run's events.
+	EventsListResponse struct {
+		PaginatedResponse[Event]
 		// Snapshot is the run's position counters, read before the page.
-		Snapshot EventsSnapshot
+		Snapshot EventLogSnapshot
 		// MaxEvents is the most events the run may hold, when the World
 		// sets one for the run. Zero leaves the limit to the Runtime.
 		MaxEvents int
 	}
-	// EventsSnapshot is a run's position counters: EventCount, the number of
+	// EventLogSnapshot is a run's position counters: EventCount, the number of
 	// positions in its log, and InBandCount, the positions in-band writes
 	// allocated, run_created's included.
-	EventsSnapshot struct {
+	EventLogSnapshot struct {
 		EventCount  int
 		InBandCount int
 	}
@@ -934,7 +931,7 @@ const DeleteDataRunNotTerminal = "run_not_terminal"
 
 // CheckDeleteDataInput returns ErrDeleteDataInvalid unless input names one
 // to MaxDeleteDataRunIDs unique run IDs.
-func CheckDeleteDataInput(input RunsDeleteDataManyInput) error {
+func CheckDeleteDataInput(input RunsDeleteDataManyRequest) error {
 	if len(input.RunIDs) == 0 || len(input.RunIDs) > MaxDeleteDataRunIDs {
 		return fmt.Errorf("%w: %d run IDs, want 1 to %d", ErrDeleteDataInvalid, len(input.RunIDs), MaxDeleteDataRunIDs)
 	}
@@ -950,7 +947,7 @@ func CheckDeleteDataInput(input RunsDeleteDataManyInput) error {
 
 // NewDeleteDataResult returns the result of RunsDeleteDataMany for results,
 // counting their outcomes.
-func NewDeleteDataResult(results []DeleteDataResult) RunsDeleteDataManyResult {
+func NewDeleteDataResult(results []RunsDeleteDataResult) RunsDeleteDataManyResult {
 	summary := DeleteDataSummary{Requested: len(results)}
 	for _, result := range results {
 		switch result.Outcome {

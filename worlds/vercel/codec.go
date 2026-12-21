@@ -98,7 +98,7 @@ func wireEventFromMap(value map[string]any) wireEvent {
 }
 
 // encodeEvent returns the frame meta and payload of a go-workflow event.
-func encodeEvent(event worlds.EventsCreateEvent) (map[string]any, []byte, error) {
+func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, error) {
 	meta := map[string]any{"eventType": string(event.EventType), "specVersion": worlds.EventSpecVersion(event.SpecVersion)}
 	if event.CorrelationID != "" {
 		meta["correlationId"] = event.CorrelationID
@@ -593,15 +593,15 @@ func stringMap(value any) map[string]string {
 	return result
 }
 
-func attributeChanges(value any) []worlds.RunsAttributeChange {
+func attributeChanges(value any) []worlds.AttributeChange {
 	items, _ := value.([]any)
-	changes := make([]worlds.RunsAttributeChange, 0, len(items))
+	changes := make([]worlds.AttributeChange, 0, len(items))
 	for _, item := range items {
 		values, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		change := worlds.RunsAttributeChange{Key: str(values, "key")}
+		change := worlds.AttributeChange{Key: str(values, "key")}
 		if text, ok := values["value"].(string); ok {
 			change.Value = &text
 		}
@@ -621,12 +621,12 @@ func attributeWriter(value any) worlds.AttributeWriter {
 	return writer
 }
 
-func hookClaim(value any) *worlds.HookForceClaim {
+func hookClaim(value any) *worlds.HookClaimedFrom {
 	values, ok := value.(map[string]any)
 	if !ok || str(values, "runId") == "" {
 		return nil
 	}
-	claim := &worlds.HookForceClaim{RunID: worlds.RunID(str(values, "runId")), HookID: worlds.HookID(str(values, "hookId")), WorkflowName: str(values, "workflowName"), DeploymentID: str(values, "deploymentId")}
+	claim := &worlds.HookClaimedFrom{RunID: worlds.RunID(str(values, "runId")), HookID: worlds.HookID(str(values, "hookId")), WorkflowName: str(values, "workflowName"), DeploymentID: str(values, "deploymentId")}
 	claim.RunSpecVersion, _ = asInt(values["runSpecVersion"])
 	return claim
 }

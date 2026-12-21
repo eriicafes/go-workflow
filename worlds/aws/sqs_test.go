@@ -147,7 +147,7 @@ func TestConsumerStoreError(t *testing.T) {
 	}
 }
 
-func sqsRecord(t *testing.T, id string, input worlds.QueueInput) events.SQSMessage {
+func sqsRecord(t *testing.T, id string, input worlds.QueueParams) events.SQSMessage {
 	t.Helper()
 	body, err := json.Marshal(queueMessage{ID: id, Message: &input.Message})
 	if err != nil {
@@ -206,8 +206,8 @@ func (f *fakeExecutor) Execute(_ context.Context, _ worlds.QueuePayload, meta wo
 }
 
 // testInput returns the input of a message of workflowName's run.
-func testInput(workflowName string, message worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueInput {
-	return worlds.QueueInput{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &message}, Opts: opts}
+func testInput(workflowName string, message worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueParams {
+	return worlds.QueueParams{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &message}, Opts: opts}
 }
 
 // lastBody returns the body of the last message sent.

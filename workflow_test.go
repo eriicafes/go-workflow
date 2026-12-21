@@ -115,7 +115,7 @@ func TestStartedChildRunResumesParentHook(t *testing.T) {
 	if !strings.HasPrefix(result.ChildID, "wrun_") || len(result.ChildID) != len(worlds.NewRunID()) {
 		t.Fatalf("child ID = %q, want a run ID", result.ChildID)
 	}
-	childRun, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(result.ChildID)})
+	childRun, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(result.ChildID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestRunValueWaitsForAChildThroughTheCompletionHook(t *testing.T) {
 			if fmt.Sprint(steps) != "[startChild readFinishedRuns waitForRun]" {
 				t.Fatalf("steps = %v", steps)
 			}
-			child, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(output.ChildIDs[0])})
+			child, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(output.ChildIDs[0])})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -332,7 +332,7 @@ func childRunWorld(gate chan struct{}, fail bool) *testworld.World {
 func openGateOnceWaiting(t *testing.T, ctx context.Context, world worlds.World, runID string, gate chan struct{}) {
 	t.Helper()
 	for {
-		events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(runID)})
+		events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(runID)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -354,7 +354,7 @@ func openGateOnceWaiting(t *testing.T, ctx context.Context, world worlds.World, 
 // the number of payloads it received, and the names of the run's steps.
 func completionHookEvents(t *testing.T, ctx context.Context, world worlds.World, runID string) (created []worlds.DataHookCreated, received int, steps []string) {
 	t.Helper()
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(runID)})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(runID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestRunMetadataReadsSkipPayloads(t *testing.T) {
 	ctx := context.Background()
 	inner := testworld.NewManual(nil)
 	defer inner.Close()
-	if _, err := inner.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runTarget, WorkflowName: "target"}); err != nil {
+	if _, err := inner.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runTarget, WorkflowName: "target"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx = workflow.NewContext(ctx, workflow.NewClient(payloadlessWorld{inner}))
@@ -445,7 +445,7 @@ func TestRunMetadataReadsSkipPayloads(t *testing.T) {
 // payloadlessWorld fails every run read that resolves the run's payloads.
 type payloadlessWorld struct{ *testworld.World }
 
-func (w payloadlessWorld) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
+func (w payloadlessWorld) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
 	if input.ResolveData != worlds.ResolveDataNone {
 		return worlds.Run{}, errors.New("payloads cannot be read")
 	}
@@ -489,7 +489,7 @@ func TestRunWakeCompletesPendingDurableWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+		events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -567,7 +567,7 @@ func TestRunValueReportsDeletedData(t *testing.T) {
 	if _, err := run.Value(ctx); err != nil {
 		t.Fatal(err)
 	}
-	result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{worlds.RunID(run.ID())}})
+	result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{worlds.RunID(run.ID())}})
 	if err != nil || result.Summary.Deleted != 1 {
 		t.Fatalf("delete = %+v, %v", result, err)
 	}
@@ -623,15 +623,15 @@ type flakyDeleteWorld struct {
 	throttle bool
 }
 
-func (w flakyDeleteWorld) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
+func (w flakyDeleteWorld) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
 	*w.calls++
 	if w.throttle {
 		return worlds.RunsDeleteDataManyResult{}, &worlds.ThrottleError{After: 7 * time.Second}
 	}
 	if *w.calls == 1 {
-		results := make([]worlds.DeleteDataResult, len(input.RunIDs))
+		results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
 		for index, id := range input.RunIDs {
-			results[index] = worlds.DeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "busy", Retryable: true}
+			results[index] = worlds.RunsDeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "busy", Retryable: true}
 		}
 		return worlds.NewDeleteDataResult(results), nil
 	}
@@ -655,10 +655,10 @@ func TestDeleteRunsInAStepRetriesFailures(t *testing.T) {
 		inner := testworld.NewManual(nil)
 		calls := 0
 		world := flakyDeleteWorld{World: inner, calls: &calls, throttle: throttle}
-		if _, err := inner.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runTarget, WorkflowName: "target"}); err != nil {
+		if _, err := inner.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runTarget, WorkflowName: "target"}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := inner.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runTarget, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled}}); err != nil {
+		if _, err := inner.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runTarget, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}}); err != nil {
 			t.Fatal(err)
 		}
 		clientCtx := workflow.NewContext(ctx, workflow.NewClient(world))
@@ -688,7 +688,7 @@ func TestDeleteRunsInAStepRetriesFailures(t *testing.T) {
 			continue
 		}
 		// A rate limit retries the step after the World's wait.
-		steps, err := inner.StepsList(ctx, worlds.StepsListInput{RunID: worlds.RunID(run.ID())})
+		steps, err := inner.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
 		if err != nil || len(steps.Data) != 1 || steps.Data[0].RetryAfter == nil {
 			t.Fatalf("throttled step = %+v, %v", steps.Data, err)
 		}
@@ -749,7 +749,7 @@ func TestStartOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())})
+	created, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -774,7 +774,7 @@ func TestStartOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	childRun, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: childID})
+	childRun, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: childID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -787,7 +787,7 @@ func TestStartOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replayed, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(replay.ID())})
+	replayed, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(replay.ID())})
 	if err != nil || replayed.ExecutionContext[worlds.ExecutionContextReplayedFromRunID] != run.ID() {
 		t.Fatalf("replay = %+v, %v", replayed.ExecutionContext, err)
 	}
@@ -1058,7 +1058,7 @@ func TestRunWakeUpFiltersWaitCorrelationIDs(t *testing.T) {
 	}
 	var waitIDs []string
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+		events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1204,11 +1204,11 @@ func TestStepsIgnoreInheritedClientsButUseExplicitOnes(t *testing.T) {
 			break
 		}
 	}
-	own, err := world.RunsList(context.Background(), worlds.RunsListInput{})
+	own, err := world.RunsList(context.Background(), worlds.RunsListParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := other.RunsList(context.Background(), worlds.RunsListInput{})
+	foreign, err := other.RunsList(context.Background(), worlds.RunsListParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1405,7 +1405,7 @@ func TestRunCancellationLetsRunningStepFinish(t *testing.T) {
 				// written, so the run is cancelled once the step is recorded
 				// as running.
 				for {
-					steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: worlds.RunID(run.ID())})
+					steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -1421,7 +1421,7 @@ func TestRunCancellationLetsRunningStepFinish(t *testing.T) {
 				time.Sleep(time.Second)
 				close(release)
 				for {
-					steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: worlds.RunID(run.ID())})
+					steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -1466,7 +1466,7 @@ func TestRunCanCancelItselfThroughAnInlineStep(t *testing.T) {
 	// lands, so its cancellation may land first and refuse the start. The
 	// run is cancelled by then, so a step not recorded now never will be.
 	for {
-		steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: worlds.RunID(run.ID())})
+		steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1564,11 +1564,11 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 		t.Fatalf("output = %#v err=%v", output, err)
 	}
 
-	stored, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())})
+	stored, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())})
 	if err != nil || envelope.DecodePublicKey(stored.EncryptionPublicKey) == nil {
 		t.Fatalf("run = %#v err=%v", stored, err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1602,7 +1602,7 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 
 	// The stream holds the step's frame, encrypted, and the outside writer's,
 	// sealed, and reads back as written.
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(run.ID()), Name: worlds.UserStreamName(worlds.RunID(run.ID()), "")})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: worlds.UserStreamName(worlds.RunID(run.ID()), "")})
 	if err != nil || len(chunks.Data) != 2 {
 		t.Fatalf("stream = %#v err=%v", chunks, err)
 	}
@@ -1729,7 +1729,7 @@ func TestRunCancelRecordsItsReason(t *testing.T) {
 	if err := run.Cancel(ctx, workflow.CancelOptions{Reason: "duplicate order"}); err != nil {
 		t.Fatal(err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1745,7 +1745,7 @@ func TestRunCancelRecordsItsReason(t *testing.T) {
 	if err := other.Cancel(ctx); err != nil {
 		t.Fatal(err)
 	}
-	events, err = world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(other.ID())})
+	events, err = world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(other.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1772,7 +1772,7 @@ func childErrorText(err error) string {
 // World whose run_created write never landed.
 type lostCreationWorld struct{ *testworld.World }
 
-func (w lostCreationWorld) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
+func (w lostCreationWorld) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	if !input.FromRunStarted {
 		return worlds.EventResult{}, &worlds.ThrottleError{Cause: errors.New("creation lost")}
 	}
@@ -1793,7 +1793,7 @@ func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := inner.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())}); !errors.Is(err, worlds.ErrRunNotFound) {
+	if _, err := inner.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Fatalf("run before its first delivery: %v, want not found", err)
 	}
 	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
@@ -1850,7 +1850,7 @@ func TestFirstDeliveryInAnotherEnvironmentIsRefused(t *testing.T) {
 				}
 				_ = inner.Acknowledge(ctx, message.ID)
 			}
-			_, err = inner.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())})
+			_, err = inner.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())})
 			if !test.runs {
 				if !errors.Is(err, worlds.ErrRunNotFound) {
 					t.Fatalf("run after a refused delivery: %v, want not found", err)

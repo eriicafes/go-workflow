@@ -38,7 +38,7 @@ type createResponse struct {
 
 // runCreationMeta returns the frame meta of a run's creation, which
 // run_created carries, and a first delivery's run_started too.
-func (w *World) runCreationMeta(input worlds.EventsCreateRunInput, eventType worlds.EventType) map[string]any {
+func (w *World) runCreationMeta(input worlds.EventRunCreatedRequest, eventType worlds.EventType) map[string]any {
 	meta := map[string]any{
 		"eventType":   string(eventType),
 		"specVersion": cmp.Or(input.SpecVersion, specVersion),
@@ -87,7 +87,7 @@ func (w *World) runCreationMeta(input worlds.EventsCreateRunInput, eventType wor
 	return meta
 }
 
-func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
+func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	// A start hook without a token is refused before it is sent.
 	if input.StartHook != nil && input.StartHook.Token == "" {
 		return worlds.EventResult{}, fmt.Errorf("%w: start hook without a token", worlds.ErrEventInvalid)
@@ -115,7 +115,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 	return worlds.EventResult{EventID: event.EventID, EventType: worlds.EventTypeRunCreated, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Run: run, AllocatedEventCount: 1, InBandCount: 1}, nil
 }
 
-func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
+func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -136,43 +136,43 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 		// backend creates the run from when run_created never landed.
 		var created worlds.DataRunCreated
 		if json.Unmarshal(input.Event.Data, &created) == nil && created.WorkflowName != "" {
-			meta = w.runCreationMeta(worlds.EventsCreateRunInput{RunID: input.RunID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes}, worlds.EventTypeRunStarted)
+			meta = w.runCreationMeta(worlds.EventRunCreatedRequest{RunID: input.RunID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes}, worlds.EventTypeRunStarted)
 			meta["specVersion"], meta["executorSpecVersion"] = worlds.EventSpecVersion(input.Event.SpecVersion), specVersion
 			payload = created.Input
 		}
 	}
 	setRequestID(ctx, meta)
-	if input.Options.ResumeID != "" && input.Event.EventType == worlds.EventTypeHookReceived {
-		meta["resumeId"], meta["resumePayloadDigest"] = input.Options.ResumeID, input.Options.ResumePayloadDigest
+	if input.ResumeID != "" && input.Event.EventType == worlds.EventTypeHookReceived {
+		meta["resumeId"], meta["resumePayloadDigest"] = input.ResumeID, input.ResumePayloadDigest
 	}
 	meta["occurredAt"] = occurredAt(input.Event)
 	meta["remoteRefBehavior"] = "resolve"
 	if input.Event.EventType == worlds.EventTypeRunStarted {
 		meta["skipPreload"] = true
 	}
-	held, hasHeld := heldCount(input.Options)
+	held, hasHeld := heldCount(input)
 	if hasHeld {
 		meta["maxSlot"] = held
 	}
 	// inBand is required on every write, false included.
-	meta["inBand"] = input.Options.InBandCount != nil
-	if input.Options.InBandCount != nil {
-		meta["expectedSeqInBand"] = *input.Options.InBandCount
+	meta["inBand"] = input.InBandCount != nil
+	if input.InBandCount != nil {
+		meta["expectedSeqInBand"] = *input.InBandCount
 		if !hasHeld {
 			// The backend refuses an in-band write without maxSlot. A writer
 			// that holds no count of the log is given its in-band count,
 			// which no current log is shorter than, and is not told what
 			// the backend reports.
-			meta["maxSlot"] = *input.Options.InBandCount
+			meta["maxSlot"] = *input.InBandCount
 		}
 	}
-	if created := input.Options.StepCreatedAt; !created.IsZero() && input.Event.EventType == worlds.EventTypeStepStarted && meta["attempt"] == 1 && payload == nil {
+	if created := input.StepCreatedAt; !created.IsZero() && input.Event.EventType == worlds.EventTypeStepStarted && meta["attempt"] == 1 && payload == nil {
 		// The backend reads the step's creation time, in milliseconds, only
 		// on the first attempt's start of a step created before it.
 		meta["stepCreatedAt"] = created.UnixMilli()
 	}
-	eligible := retriesTransient(input.Event.EventType, input.Options.InBandCount != nil, input.Options.ResumeID != "")
-	response, err := retryEventWrite(ctx, eligible, recordsStepOutcome(input.Event.EventType, input.Options), func() (createResponse, error) {
+	eligible := retriesTransient(input.Event.EventType, input.InBandCount != nil, input.ResumeID != "")
+	response, err := retryEventWrite(ctx, eligible, recordsStepOutcome(input.Event.EventType, input), func() (createResponse, error) {
 		return w.postEvent(ctx, input.RunID, input.Event.EventType, meta, payload)
 	})
 	var api *apiError
@@ -202,8 +202,8 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 	if result.Run, err = responseRun(response); err != nil {
 		return worlds.EventResult{}, err
 	}
-	if input.Options.InBandCount != nil {
-		result.InBandCount = *input.Options.InBandCount + allocated
+	if input.InBandCount != nil {
+		result.InBandCount = *input.InBandCount + allocated
 	}
 	if response.Step != nil {
 		step, err := toStep(response.Step, worlds.ResolveDataAll)
@@ -222,12 +222,12 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 			result.Hook = &hook
 		}
 	}
-	if input.Options.InBandCount != nil && hasHeld && (response.Events != nil || response.ReportIncomplete) {
+	if input.InBandCount != nil && hasHeld && (response.Events != nil || response.ReportIncomplete) {
 		// The skipped-slot report of an in-band write, which an incomplete
 		// one leaves for the writer to read from the log.
 		result.Events, result.MoreEvents = make([]worlds.Event, 0, len(response.Events)), response.HasMore || response.ReportIncomplete
 		for _, wire := range response.Events {
-			event, err := toEvent(input.RunID, wireEventFromMap(wire), input.Options.ResolveData)
+			event, err := toEvent(input.RunID, wireEventFromMap(wire), input.ResolveData)
 			if err != nil {
 				return worlds.EventResult{}, err
 			}
@@ -242,7 +242,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 }
 
 // occurredAt is when event occurred: its OccurredAt, or now.
-func occurredAt(event worlds.EventsCreateEvent) time.Time {
+func occurredAt(event worlds.EventsCreateRequest) time.Time {
 	if !event.OccurredAt.IsZero() {
 		return event.OccurredAt.UTC()
 	}
@@ -251,12 +251,12 @@ func occurredAt(event worlds.EventsCreateEvent) time.Time {
 
 // heldCount returns the number of events the writer holds, from
 // Options.EventCount or the slot of Options.SinceCursor.
-func heldCount(options worlds.EventsCreateOptions) (int, bool) {
-	if options.EventCount != nil {
-		return *options.EventCount, true
+func heldCount(params worlds.EventsCreateParams) (int, bool) {
+	if params.EventCount != nil {
+		return *params.EventCount, true
 	}
-	if options.SinceCursor != "" {
-		if slot, err := worlds.EventSlot(worlds.EventID(options.SinceCursor)); err == nil {
+	if params.SinceCursor != "" {
+		if slot, err := worlds.EventSlot(worlds.EventID(params.SinceCursor)); err == nil {
 			return int(slot), true
 		}
 	}
@@ -267,12 +267,12 @@ func heldCount(options worlds.EventsCreateOptions) (int, bool) {
 // that were in the log before the appended event, which the backend reports
 // only for an in-band write. For run_started it also reads the run's in-band
 // count, which the snapshot of that listing reports.
-func (w *World) catchUp(ctx context.Context, input worlds.EventsCreateInput, result *worlds.EventResult, held int, hasHeld bool) error {
+func (w *World) catchUp(ctx context.Context, input worlds.EventsCreateParams, result *worlds.EventResult, held int, hasHeld bool) error {
 	if !hasHeld && input.Event.EventType != worlds.EventTypeRunStarted {
 		return nil
 	}
 	appended, _ := worlds.EventSlot(result.EventID)
-	page, err := w.listEvents(ctx, input.RunID, held, 0, input.Options.ResolveData)
+	page, err := w.listEvents(ctx, input.RunID, held, 0, input.ResolveData)
 	if err != nil {
 		return err
 	}
@@ -314,9 +314,9 @@ type batchResponse struct {
 // allocation when InBandCount is set. The backend reports an outcome per
 // event and keeps the ones it admitted, refusing an event behind a refused
 // one of the same correlation ID.
-func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
+func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
 	if len(input.Events) == 0 {
-		result := worlds.EventBatchResult{Results: []worlds.EventBatchItem{}}
+		result := worlds.EventBatchResult{Results: []worlds.EventBatchItemResult{}}
 		if input.InBandCount != nil {
 			result.InBandCount = *input.InBandCount
 		}
@@ -378,7 +378,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	if len(decoded.Results) != len(input.Events) {
 		return worlds.EventBatchResult{}, fmt.Errorf("workflow/vercel: batch answer has %d results for %d events", len(decoded.Results), len(input.Events))
 	}
-	result := worlds.EventBatchResult{Results: make([]worlds.EventBatchItem, len(input.Events))}
+	result := worlds.EventBatchResult{Results: make([]worlds.EventBatchItemResult, len(input.Events))}
 	for index, item := range decoded.Results {
 		event := input.Events[index]
 		if item.Status != 0 && item.Status != http.StatusOK {
@@ -464,7 +464,7 @@ func (w *World) postEvent(ctx context.Context, runID worlds.RunID, eventType wor
 	return decoded, nil
 }
 
-func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetInput) (worlds.Event, error) {
+func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
 	query := url.Values{"remoteRefBehavior": {"resolve"}}
 	response, err := w.api.request(ctx, eventsRequest, http.MethodGet, eventsRoute+"/runs/"+pathEscape(string(input.RunID))+"/events/"+pathEscape(string(input.EventID)), query, nil, nil)
 	if statusOf(err) == http.StatusNotFound {
@@ -484,20 +484,20 @@ func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetInput) (wor
 	return toEvent(input.RunID, wire, input.ResolveData)
 }
 
-func (w *World) EventsList(ctx context.Context, input worlds.EventsListInput) (worlds.EventsPage, error) {
+func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
 	query := listQuery(input.Pagination)
 	if input.Pagination.Limit <= 0 {
 		// No limit reads the whole log.
 		query.Set("returnAll", "true")
 	}
 	query.Set("remoteRefBehavior", refBehavior(input.ResolveData))
-	var list worlds.EventsPage
+	var list worlds.EventsListResponse
 	page, err := w.eventsPage(ctx, input.RunID, eventsRoute+"/runs/"+pathEscape(string(input.RunID))+"/events", query, input.ResolveData, "", &list)
-	list.Page = page
+	list.PaginatedResponse = page
 	return list, err
 }
 
-func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDInput) (worlds.Page[worlds.Event], error) {
+func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
 	// The correlation route takes a cursor, a limit and an order, and no
 	// returnAll.
 	query := listQuery(input.Pagination)
@@ -510,32 +510,32 @@ func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.Even
 // eventsPage reads one list answer, and its counters and the run's event
 // limit into list when it is not nil. A correlation listing keeps only the
 // run's events, since correlation IDs are unique only within a run.
-func (w *World) eventsPage(ctx context.Context, runID worlds.RunID, path string, query url.Values, resolve worlds.EventsResolveData, correlationID string, list *worlds.EventsPage) (worlds.Page[worlds.Event], error) {
+func (w *World) eventsPage(ctx context.Context, runID worlds.RunID, path string, query url.Values, resolve worlds.EventsResolveData, correlationID string, list *worlds.EventsListResponse) (worlds.PaginatedResponse[worlds.Event], error) {
 	page, err := w.readEventLog(ctx, path, query, correlationID == "")
 	if statusOf(err) == http.StatusNotFound {
 		// The run is missing, or it has no such events.
 		if _, runErr := w.getRun(ctx, runID, worlds.ResolveDataNone, "", 0); runErr != nil {
-			return worlds.Page[worlds.Event]{}, runErr
+			return worlds.PaginatedResponse[worlds.Event]{}, runErr
 		}
-		return worlds.Page[worlds.Event]{}, nil
+		return worlds.PaginatedResponse[worlds.Event]{}, nil
 	}
 	if err != nil {
-		return worlds.Page[worlds.Event]{}, err
+		return worlds.PaginatedResponse[worlds.Event]{}, err
 	}
 	if list != nil {
 		list.MaxEvents = page.MaxEvents
 		if page.Seq != nil && page.SeqInBand != nil {
-			list.Snapshot = worlds.EventsSnapshot{EventCount: *page.Seq, InBandCount: *page.SeqInBand}
+			list.Snapshot = worlds.EventLogSnapshot{EventCount: *page.Seq, InBandCount: *page.SeqInBand}
 		}
 	}
-	result := worlds.Page[worlds.Event]{Cursor: page.Cursor, HasMore: page.HasMore}
+	result := worlds.PaginatedResponse[worlds.Event]{Cursor: page.Cursor, HasMore: page.HasMore}
 	for _, wire := range page.Events {
 		if correlationID != "" && wire.RunID != "" && wire.RunID != string(runID) {
 			continue
 		}
 		event, err := toEvent(runID, wire, resolve)
 		if err != nil {
-			return worlds.Page[worlds.Event]{}, err
+			return worlds.PaginatedResponse[worlds.Event]{}, err
 		}
 		result.Data = append(result.Data, event)
 	}
@@ -638,8 +638,8 @@ func (w *World) listEvents(ctx context.Context, runID worlds.RunID, after, limit
 	}
 }
 
-// listQuery maps a Pagination to list parameters.
-func listQuery(pagination worlds.Pagination) url.Values {
+// listQuery maps PaginationOptions to list parameters.
+func listQuery(pagination worlds.PaginationOptions) url.Values {
 	query := url.Values{}
 	if pagination.Limit > 0 {
 		query.Set("limit", itoa(pagination.Limit))

@@ -318,7 +318,7 @@ func (a *appender) reclaimLocks(ctx context.Context) ([]worlds.LockHandoff, erro
 // free slots to the queue's heads. It names the next tick while the tick's
 // deployment still has calls waiting on the key. An ID the World did not
 // name is refused with worlds.ErrEventInvalid.
-func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
+func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.LocksTickResult{}, err
 	}

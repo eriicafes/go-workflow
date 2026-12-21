@@ -41,16 +41,16 @@ func TestQueueConsumerNamesTheStepsAFlowRan(t *testing.T) {
 	world := all[0]
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "flow", Input: []byte(`devl[[1],null]`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "flow", Input: []byte(`devl[[1],null]`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
 		t.Fatal(err)
 	}
 	created, _ := json.Marshal(worlds.DataStepCreated{StepName: "step", Input: []byte(`"x"`)})
 	started, _ := json.Marshal(worlds.DataStepStarted{StepName: "step", Attempt: 1})
 	for _, stepID := range []string{"step_a", "step_b", "step_c"} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: stepID, Data: created}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: stepID, Data: created}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -58,7 +58,7 @@ func TestQueueConsumerNamesTheStepsAFlowRan(t *testing.T) {
 	// before it runs it: a start alone names no step.
 	var recorder worlds.StepExecutions = world
 	handler := &consumer{world: world, execute: func(ctx context.Context, _ worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_c", Data: started}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_c", Data: started}}); err != nil {
 			return worlds.QueueHandlerResult{}, err
 		}
 		recorder.RecordStepExecution(ctx, "step_a")
@@ -163,7 +163,7 @@ func TestFlowDeliveryNamesTheInlineStepTheRuntimeRan(t *testing.T) {
 		queue.pushed(message)
 		named = response.Header().Get(stepIDsHeader)
 	}
-	steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: worlds.RunID(run.ID())})
+	steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil || len(steps.Data) != 1 {
 		t.Fatalf("steps = %+v, %v", steps, err)
 	}
@@ -174,8 +174,8 @@ func TestFlowDeliveryNamesTheInlineStepTheRuntimeRan(t *testing.T) {
 
 // flowInput returns the input that queues message to the queue of
 // workflowName.
-func flowInput(workflowName string, message worlds.WorkflowInvokePayload) worlds.QueueInput {
-	return worlds.QueueInput{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &message}}
+func flowInput(workflowName string, message worlds.WorkflowInvokePayload) worlds.QueueParams {
+	return worlds.QueueParams{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &message}}
 }
 
 // flowBody returns the body of a Vercel Queues message that carries message

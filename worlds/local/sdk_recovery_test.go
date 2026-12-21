@@ -105,7 +105,7 @@ func sdkAppend(t *testing.T, world *World, runID worlds.RunID, eventType worlds.
 			t.Fatal(err)
 		}
 	}
-	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID, Data: encoded}}); err != nil {
+	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}}); err != nil {
 		t.Fatalf("%s %s: %v", eventType, correlationID, err)
 	}
 }
@@ -114,7 +114,7 @@ func sdkAppend(t *testing.T, world *World, runID worlds.RunID, eventType worlds.
 func createRun(t *testing.T, world *World, workflowName string) worlds.RunID {
 	t.Helper()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: workflowName, DeploymentID: "dpl_1", Input: []byte{1}}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: workflowName, DeploymentID: "dpl_1", Input: []byte{1}}); err != nil {
 		t.Fatal(err)
 	}
 	return runID
@@ -148,9 +148,9 @@ func stepEventTypes(t *testing.T, world *World, runID worlds.RunID, stepID strin
 func stepEvents(t *testing.T, world *World, runID worlds.RunID, stepID string) []worlds.Event {
 	t.Helper()
 	var events []worlds.Event
-	var cursor worlds.Pagination
+	var cursor worlds.PaginationOptions
 	for {
-		page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID, Pagination: cursor})
+		page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID, Pagination: cursor})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,7 +162,7 @@ func stepEvents(t *testing.T, world *World, runID worlds.RunID, stepID string) [
 		if !page.HasMore {
 			return events
 		}
-		cursor = worlds.Pagination{Cursor: page.Cursor}
+		cursor = worlds.PaginationOptions{Cursor: page.Cursor}
 	}
 }
 
@@ -205,7 +205,7 @@ func TestSDKRecoveryReleasesAnInlineStepBeforeQueueingItsRun(t *testing.T) {
 	if err := json.Unmarshal(events[len(events)-1].Data, &retrying); err != nil || retrying.StepName != "myStep" {
 		t.Fatalf("step_retrying data = %s err=%v", events[len(events)-1].Data, err)
 	}
-	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"})
 	// The dead attempt counts: the next start makes it attempt 2.
 	if err != nil || step.Status != worlds.StatusPending || step.Attempt != 1 {
 		t.Fatalf("released step = %#v err=%v", step, err)
@@ -337,7 +337,7 @@ func TestSDKRecoveryLeavesTheStepsOfAFinishedRunAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectTypes(t, "step", stepEventTypes(t, world, runID, "step_inline"), worlds.EventTypeStepStarted)
-	if step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"}); err != nil || step.Status != worlds.StatusRunning {
+	if step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"}); err != nil || step.Status != worlds.StatusRunning {
 		t.Fatalf("step = %#v err=%v", step, err)
 	}
 }

@@ -40,13 +40,13 @@ func payload(invoke worlds.WorkflowInvokePayload) worlds.QueuePayload {
 	return worlds.QueuePayload{WorkflowInvoke: &invoke}
 }
 
-// flow returns the QueueInput of invoke on the tests' workflow queue.
-func flow(invoke worlds.WorkflowInvokePayload) worlds.QueueInput {
-	return worlds.QueueInput{QueueName: testQueue, Message: payload(invoke)}
+// flow returns the QueueParams of invoke on the tests' workflow queue.
+func flow(invoke worlds.WorkflowInvokePayload) worlds.QueueParams {
+	return worlds.QueueParams{QueueName: testQueue, Message: payload(invoke)}
 }
 
-// flowWith returns the QueueInput of invoke with opts.
-func flowWith(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueInput {
+// flowWith returns the QueueParams of invoke with opts.
+func flowWith(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueParams {
 	input := flow(invoke)
 	input.Opts = opts
 	return input
@@ -266,7 +266,7 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_a"})},
 		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_b"})},
 	}
-	results, err := world.QueueBatch(context.Background(), worlds.QueueBatchInput{QueueName: testQueue, Items: items})
+	results, err := world.QueueBatch(context.Background(), worlds.QueueBatchParams{QueueName: testQueue, Items: items})
 	if err != nil {
 		t.Fatal(err)
 	}

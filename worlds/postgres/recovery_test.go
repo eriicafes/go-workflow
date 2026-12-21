@@ -80,14 +80,14 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 }
 
 // recoveryFlows returns the startup recovery flows queued, by run.
-func recoveryFlows(t *testing.T, world *World) map[worlds.RunID]worlds.QueueInput {
+func recoveryFlows(t *testing.T, world *World) map[worlds.RunID]worlds.QueueParams {
 	t.Helper()
 	rows, err := world.pool.Query(context.Background(), `SELECT payload FROM workflow_queue WHERE idempotency_key LIKE 'startup-recovery:%'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	flows := map[worlds.RunID]worlds.QueueInput{}
+	flows := map[worlds.RunID]worlds.QueueParams{}
 	for rows.Next() {
 		var payload []byte
 		var stored storedMessage
@@ -101,7 +101,7 @@ func recoveryFlows(t *testing.T, world *World) map[worlds.RunID]worlds.QueueInpu
 		if _, ok := flows[runID]; ok {
 			t.Fatalf("run %s has two recovery flows", runID)
 		}
-		flows[runID] = worlds.QueueInput{QueueName: stored.QueueName, Message: stored.Message, Opts: stored.Opts}
+		flows[runID] = worlds.QueueParams{QueueName: stored.QueueName, Message: stored.Message, Opts: stored.Opts}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)

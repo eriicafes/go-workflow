@@ -42,7 +42,7 @@ func (r *Runtime) notifyParent(ctx context.Context, notice protocol.ParentNotice
 
 // resumeParent resumes the parent's hook with the notice's payload.
 func (r *Runtime) resumeParent(ctx context.Context, notice protocol.ParentNotice, resumeID string) error {
-	hook, err := r.world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: notice.Token})
+	hook, err := r.world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: notice.Token})
 	if err != nil {
 		return err
 	}

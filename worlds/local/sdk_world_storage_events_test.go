@@ -34,19 +34,19 @@ func TestSDKTraversalIDsAreRefused(t *testing.T) {
 		}
 	}
 	for _, id := range []worlds.RunID{"../../../package", "../runs/wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV", "../nonexistent/wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV", "a/b", `a\b`, ".hidden", ".locks"} {
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: id, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: id, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}})
 		refused(t, fmt.Sprintf("run_started of %q", id), err)
-		_, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: id})
+		_, err = world.RunsGet(ctx, worlds.RunsGetParams{RunID: id})
 		refused(t, fmt.Sprintf("RunsGet %q", id), err)
-		_, err = world.StepsList(ctx, worlds.StepsListInput{RunID: id})
+		_, err = world.StepsList(ctx, worlds.StepsListParams{RunID: id})
 		refused(t, fmt.Sprintf("StepsList %q", id), err)
-		_, err = world.EventsList(ctx, worlds.EventsListInput{RunID: id})
+		_, err = world.EventsList(ctx, worlds.EventsListParams{RunID: id})
 		refused(t, fmt.Sprintf("EventsList %q", id), err)
 	}
 	runID := startedRun(t, world)
-	_, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "../escape"})
+	_, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "../escape"})
 	refused(t, "StepsGet ../escape", err)
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepStarted, CorrelationID: "../escape"}})
+	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "../escape"}})
 	refused(t, "step_started of ../escape", err)
 	resumeAt, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Second)})
 	for eventType, data := range map[worlds.EventType][]byte{
@@ -54,10 +54,10 @@ func TestSDKTraversalIDsAreRefused(t *testing.T) {
 		worlds.EventTypeHookCreated: []byte(`{"token":"tok"}`),
 		worlds.EventTypeWaitCreated: resumeAt,
 	} {
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: eventType, Data: data}})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, Data: data}})
 		refused(t, string(eventType)+" without a correlation ID", err)
 	}
-	_, err = world.HooksGet(ctx, worlds.HooksGetInput{HookID: "../escape"})
+	_, err = world.HooksGet(ctx, worlds.HooksGetParams{HookID: "../escape"})
 	refused(t, "HooksGet ../escape", err)
 }
 
@@ -77,7 +77,7 @@ func TestSDKLargeEventPagesEndEarly(t *testing.T) {
 	ctx := context.Background()
 	world := storageWorld(t, Config{})
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "wf", DeploymentID: "dep-1"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", DeploymentID: "dep-1"}); err != nil {
 		t.Fatal(err)
 	}
 	sdkLargeSteps(t, world, runID, 300, 64<<10)
@@ -85,7 +85,7 @@ func TestSDKLargeEventPagesEndEarly(t *testing.T) {
 	var seen []worlds.EventID
 	cursor := ""
 	for {
-		page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 1000, Cursor: cursor}})
+		page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 1000, Cursor: cursor}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,11 +114,11 @@ func TestSDKSmallEventsListInOnePage(t *testing.T) {
 	ctx := context.Background()
 	world := storageWorld(t, Config{})
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "wf", DeploymentID: "dep-1"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", DeploymentID: "dep-1"}); err != nil {
 		t.Fatal(err)
 	}
 	sdkLargeSteps(t, world, runID, 200, 8)
-	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 1000}})
+	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 1000}})
 	if err != nil || len(page.Data) != 201 || page.HasMore {
 		t.Fatalf("page of %d events, more %v, err = %v", len(page.Data), page.HasMore, err)
 	}

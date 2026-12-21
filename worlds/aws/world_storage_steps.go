@@ -10,7 +10,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
+func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Step{}, err
 	}
@@ -28,12 +28,12 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (world
 	return steps[0], nil
 }
 
-func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.Page[worlds.Step], error) {
+func (w *World) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	// Read the run's STEP# items, order them by creation time, and read the
 	// payloads of the requested page only.
 	if err := ctx.Err(); err != nil {
-		return worlds.Page[worlds.Step]{}, err
+		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
 	var views []stepView
 	err := w.query(ctx, &dynamodb.QueryInput{
@@ -45,17 +45,17 @@ func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (wor
 		return true
 	})
 	if err != nil {
-		return worlds.Page[worlds.Step]{}, err
+		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
 	sortKey := func(view stepView) string { return indexSortKey(view.CreatedAt, string(view.StepID)) }
 	sort.Slice(views, func(i, j int) bool { return sortKey(views[i]) < sortKey(views[j]) })
 	page, err := sortedPage(views, sortKey, input.Pagination)
 	if err != nil {
-		return worlds.Page[worlds.Step]{}, err
+		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
 	steps, err := w.resolveSteps(ctx, page.Data, input.ResolveData)
 	if err != nil {
-		return worlds.Page[worlds.Step]{}, err
+		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
-	return worlds.Page[worlds.Step]{Data: steps, Cursor: page.Cursor, HasMore: page.HasMore}, nil
+	return worlds.PaginatedResponse[worlds.Step]{Data: steps, Cursor: page.Cursor, HasMore: page.HasMore}, nil
 }

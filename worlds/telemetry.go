@@ -87,7 +87,7 @@ func TraceCarrierLink(carrier map[string]string) (trace.Link, bool) {
 
 // QueueMessage queues input with queue in a queue.publish producer span, as
 // the Workflow SDK's runtime records each message it sends.
-func QueueMessage(ctx context.Context, queue Queue, input QueueInput) (result QueueResult, err error) {
+func QueueMessage(ctx context.Context, queue Queue, input QueueParams) (result QueueResult, err error) {
 	input.Message = withTraceCarriers(ctx, []QueueBatchItem{{Message: input.Message}})[0].Message
 	ctx, span := startPublishSpan(ctx, input.QueueName)
 	defer func() {

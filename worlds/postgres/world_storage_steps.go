@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
+func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
 	step, err := scanStep(w.pool.QueryRow(ctx, w.q(stepSelect(input.ResolveData, "$3")+` WHERE s.run_id = $1 AND s.step_id = $2`), input.RunID, input.StepID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Step{}, worlds.ErrStepNotFound
@@ -16,7 +16,7 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (world
 	return step, err
 }
 
-func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.Page[worlds.Step], error) {
+func (w *World) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	var q query
 	at := q.arg(w.now())
@@ -25,11 +25,11 @@ func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (wor
 	q.keyset(input.Pagination.Cursor, "s.step_id", descending)
 	rows, err := w.pool.Query(ctx, w.q(stepSelect(input.ResolveData, at)+q.clause()+order("s.step_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
 	if err != nil {
-		return worlds.Page[worlds.Step]{}, err
+		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
 	steps, err := collect(rows, scanStep)
 	if err != nil {
-		return worlds.Page[worlds.Step]{}, err
+		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
 	return keysetPage(steps, input.Pagination.Limit, func(step worlds.Step) string { return string(step.StepID) }), nil
 }

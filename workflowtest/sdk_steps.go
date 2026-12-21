@@ -23,7 +23,7 @@ func conformSDKSteps(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	get := func(t *testing.T, runID worlds.RunID, stepID worlds.StepID) worlds.Step {
 		t.Helper()
-		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: stepID})
+		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: stepID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ func conformSDKSteps(t *testing.T, world worlds.World) {
 	}
 	t.Run("missing step", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
-		_, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "nonexistent_step"})
+		_, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "nonexistent_step"})
 		conformExpect(t, err, worlds.ErrStepNotFound, "missing step")
 	})
 	t.Run("step_started", func(t *testing.T) {
@@ -89,9 +89,9 @@ func conformSDKSteps(t *testing.T, world worlds.World) {
 // SDK: packages/world-local/src/storage.test.ts > Storage > steps > list > should reproduce GitHub issue #298: pagination after reaching the end and creating new items
 func conformSDKStepsList(t *testing.T, world worlds.World) {
 	ctx := context.Background()
-	list := func(t *testing.T, runID worlds.RunID, pagination worlds.Pagination) worlds.Page[worlds.Step] {
+	list := func(t *testing.T, runID worlds.RunID, pagination worlds.PaginationOptions) worlds.PaginatedResponse[worlds.Step] {
 		t.Helper()
-		page, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID, Pagination: pagination})
+		page, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID, Pagination: pagination})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +116,7 @@ func conformSDKStepsList(t *testing.T, world worlds.World) {
 	t.Run("newest first", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		create(t, runID, 1, 3)
-		page := list(t, runID, worlds.Pagination{})
+		page := list(t, runID, worlds.PaginationOptions{})
 		if !slices.Equal(ids(page.Data), []worlds.StepID{"step_2", "step_1"}) || page.Data[0].CreatedAt.Before(page.Data[1].CreatedAt) {
 			t.Fatalf("steps = %+v", page.Data)
 		}
@@ -124,11 +124,11 @@ func conformSDKStepsList(t *testing.T, world worlds.World) {
 	t.Run("pagination", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		create(t, runID, 0, 5)
-		first := list(t, runID, worlds.Pagination{Limit: 2})
+		first := list(t, runID, worlds.PaginationOptions{Limit: 2})
 		if len(first.Data) != 2 || first.Cursor == "" {
 			t.Fatalf("first page = %+v", first)
 		}
-		second := list(t, runID, worlds.Pagination{Limit: 2, Cursor: first.Cursor})
+		second := list(t, runID, worlds.PaginationOptions{Limit: 2, Cursor: first.Cursor})
 		if len(second.Data) != 2 || second.Data[0].StepID == first.Data[0].StepID {
 			t.Fatalf("second page = %+v", second)
 		}
@@ -136,16 +136,16 @@ func conformSDKStepsList(t *testing.T, world worlds.World) {
 	t.Run("new items after a cursor", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		create(t, runID, 0, 4)
-		first := list(t, runID, worlds.Pagination{Limit: 4})
+		first := list(t, runID, worlds.PaginationOptions{Limit: 4})
 		if len(first.Data) != 4 || first.HasMore || first.Cursor == "" {
 			t.Fatalf("first page = %+v", first)
 		}
 		create(t, runID, 4, 8)
-		newest := list(t, runID, worlds.Pagination{Limit: 4})
+		newest := list(t, runID, worlds.PaginationOptions{Limit: 4})
 		if len(newest.Data) != 4 || !newest.HasMore {
 			t.Fatalf("newest page = %+v", newest)
 		}
-		older := list(t, runID, worlds.Pagination{Limit: 4, Cursor: newest.Cursor})
+		older := list(t, runID, worlds.PaginationOptions{Limit: 4, Cursor: newest.Cursor})
 		if len(older.Data) != 4 || older.HasMore {
 			t.Fatalf("older page = %+v", older)
 		}
@@ -158,38 +158,38 @@ func conformSDKStepsList(t *testing.T, world worlds.World) {
 	t.Run("new items mid-pagination", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		create(t, runID, 0, 4)
-		first := list(t, runID, worlds.Pagination{Limit: 2})
+		first := list(t, runID, worlds.PaginationOptions{Limit: 2})
 		if len(first.Data) != 2 || !first.HasMore {
 			t.Fatalf("first page = %+v", first)
 		}
-		second := list(t, runID, worlds.Pagination{Limit: 2, Cursor: first.Cursor})
+		second := list(t, runID, worlds.PaginationOptions{Limit: 2, Cursor: first.Cursor})
 		if len(second.Data) != 2 || second.HasMore || second.Cursor == "" {
 			t.Fatalf("second page = %+v", second)
 		}
 		create(t, runID, 4, 8)
-		if third := list(t, runID, worlds.Pagination{Limit: 2, Cursor: second.Cursor}); len(third.Data) != 0 || third.HasMore {
+		if third := list(t, runID, worlds.PaginationOptions{Limit: 2, Cursor: second.Cursor}); len(third.Data) != 0 || third.HasMore {
 			t.Fatalf("page after the end = %+v", third)
 		}
-		if retry := list(t, runID, worlds.Pagination{Limit: 2, Cursor: first.Cursor}); !slices.Equal(ids(retry.Data), ids(second.Data)) {
+		if retry := list(t, runID, worlds.PaginationOptions{Limit: 2, Cursor: first.Cursor}); !slices.Equal(ids(retry.Data), ids(second.Data)) {
 			t.Fatalf("second page again = %v, want %v", ids(retry.Data), ids(second.Data))
 		}
 	})
 	t.Run("issue 298", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		create(t, runID, 0, 4)
-		first := list(t, runID, worlds.Pagination{Limit: 4})
+		first := list(t, runID, worlds.PaginationOptions{Limit: 4})
 		if len(first.Data) != 4 || first.HasMore || first.Cursor == "" {
 			t.Fatalf("first page = %+v", first)
 		}
 		create(t, runID, 4, 8)
-		if next := list(t, runID, worlds.Pagination{Limit: 4, Cursor: first.Cursor}); len(next.Data) != 0 || next.HasMore {
+		if next := list(t, runID, worlds.PaginationOptions{Limit: 4, Cursor: first.Cursor}); len(next.Data) != 0 || next.HasMore {
 			t.Fatalf("page after the end = %+v", next)
 		}
-		fresh := list(t, runID, worlds.Pagination{Limit: 4})
+		fresh := list(t, runID, worlds.PaginationOptions{Limit: 4})
 		if !fresh.HasMore || !slices.Equal(ids(fresh.Data), []worlds.StepID{"step_7", "step_6", "step_5", "step_4"}) {
 			t.Fatalf("fresh page = %+v", fresh)
 		}
-		if second := list(t, runID, worlds.Pagination{Limit: 4, Cursor: fresh.Cursor}); !slices.Equal(ids(second.Data), []worlds.StepID{"step_3", "step_2", "step_1", "step_0"}) {
+		if second := list(t, runID, worlds.PaginationOptions{Limit: 4, Cursor: fresh.Cursor}); !slices.Equal(ids(second.Data), []worlds.StepID{"step_3", "step_2", "step_1", "step_0"}) {
 			t.Fatalf("second page = %v", ids(second.Data))
 		}
 	})
@@ -213,7 +213,7 @@ func conformSDKLazySteps(t *testing.T, world worlds.World) {
 	}
 	get := func(t *testing.T, runID worlds.RunID, stepID worlds.StepID) worlds.Step {
 		t.Helper()
-		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: stepID})
+		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: stepID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -234,7 +234,7 @@ func conformSDKLazySteps(t *testing.T, world worlds.World) {
 		if _, err := lazy(runID, "lazy_step_2", []byte(`[1]`)); err != nil {
 			t.Fatal(err)
 		}
-		page, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "lazy_step_2", ResolveData: worlds.EventsResolveDataAll})
+		page, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runID, CorrelationID: "lazy_step_2", ResolveData: worlds.EventsResolveDataAll})
 		if err != nil || !slices.Equal(sdkTypes(page.Data), []worlds.EventType{worlds.EventTypeStepStarted}) {
 			t.Fatalf("events = %+v err = %v", page.Data, err)
 		}
@@ -337,7 +337,7 @@ func conformSDKStepOrdering(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	get := func(t *testing.T, runID worlds.RunID, stepID worlds.StepID) worlds.Step {
 		t.Helper()
-		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: stepID})
+		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: stepID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -455,13 +455,13 @@ func conformSDKRaces(t *testing.T, world worlds.World) {
 		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_race_1", worlds.DataWaitCreated{ResumeAt: time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)})
 		// Only the run's orchestrator completes a wait, so the race is
 		// between two of its in-band writes: one is fenced out.
-		run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: runID})
+		run, err := world.RunsGet(context.Background(), worlds.RunsGetParams{RunID: runID})
 		if err != nil {
 			t.Fatal(err)
 		}
 		complete := func() error {
 			count := run.InBandCount
-			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_race_1"}, Options: worlds.EventsCreateOptions{InBandCount: &count}})
+			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_race_1"}, InBandCount: &count})
 			return err
 		}
 		err = loser(t, race(complete, complete))
@@ -533,7 +533,7 @@ func conformSDKFinishedRunSteps(t *testing.T, world worlds.World) {
 	endings := []worlds.EventType{worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled}
 	getStep := func(t *testing.T, runID worlds.RunID, stepID worlds.StepID) worlds.Step {
 		t.Helper()
-		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: stepID})
+		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: stepID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -557,7 +557,7 @@ func conformSDKFinishedRunSteps(t *testing.T, world worlds.World) {
 					t.Fatalf("started step = %+v", started)
 				}
 				conformAppend(t, world, runID, end, "", ends[end])
-				ended, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+				ended, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -574,7 +574,7 @@ func conformSDKFinishedRunSteps(t *testing.T, world worlds.World) {
 				if step := getStep(t, runID, "step_in_progress"); step.Status != settle.status || step.Attempt != started.Attempt {
 					t.Fatalf("settled step = %+v", step)
 				}
-				if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.Status != ended.Status || !run.UpdatedAt.Equal(ended.UpdatedAt) {
+				if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || run.Status != ended.Status || !run.UpdatedAt.Equal(ended.UpdatedAt) {
 					t.Fatalf("run after the step settled = %+v, want %+v (err %v)", run, ended, err)
 				}
 				after := conformAllEvents(t, world, runID)
@@ -606,11 +606,11 @@ func conformSDKFinishedRunSteps(t *testing.T, world worlds.World) {
 	t.Run("hooks end with the run", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_auto_delete", worlds.DataHookCreated{Token: "test-token-auto-delete:" + string(runID)})
-		if _, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_auto_delete"}); err != nil {
+		if _, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_auto_delete"}); err != nil {
 			t.Fatal(err)
 		}
 		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", ends[worlds.EventTypeRunCompleted])
-		_, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_auto_delete"})
+		_, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_auto_delete"})
 		conformExpectType[*worlds.HookNotFoundError](t, err, "hook of a completed run")
 	})
 	for _, end := range endings {
@@ -625,7 +625,7 @@ func conformSDKFinishedRunSteps(t *testing.T, world worlds.World) {
 			_, err = sdkTry(world, runID, worlds.EventTypeStepStarted, "pending_step", nil)
 			conformExpectType[*worlds.RunExpiredError](t, err, "step_started of a pending step after "+string(end))
 			phase := "too-late"
-			_, err = sdkTry(world, runID, worlds.EventTypeAttrSet, "attr_after_complete", worlds.DataAttrSet{Changes: []worlds.RunsAttributeChange{{Key: "phase", Value: &phase}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
+			_, err = sdkTry(world, runID, worlds.EventTypeAttrSet, "attr_after_complete", worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "phase", Value: &phase}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
 			conformExpectType[*worlds.RunExpiredError](t, err, "attr_set after "+string(end))
 		})
 	}

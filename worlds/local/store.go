@@ -181,7 +181,7 @@ type eventDoc struct {
 	SpecVersion int             `cbor:"specVersion,omitempty"`
 	ResumeID    string          `cbor:"resumeId,omitempty"`
 	// ConsumedThrough is an in-band write's, see
-	// worlds.EventsCreateEvent.ConsumedThrough.
+	// worlds.EventsCreateRequest.ConsumedThrough.
 	ConsumedThrough *uint64 `cbor:"consumedThrough,omitempty"`
 }
 

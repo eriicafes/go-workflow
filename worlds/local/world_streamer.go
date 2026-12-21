@@ -53,11 +53,11 @@ func (s *store) endPurgedStream(runID worlds.RunID, name string) (bool, error) {
 	return true, s.exec("INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof) VALUES (?, 0, ?, ?, NULL, 1)", name, string(runID), s.tagValue())
 }
 
-func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
-	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
+func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
+	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
 
-func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
 	return w.write(ctx, func(s *store) error {
 		count, closed, err := s.streamState(input.Name)
 		if err != nil {
@@ -86,7 +86,7 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 	})
 }
 
-func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
+func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
 	return w.write(ctx, func(s *store) error {
 		count, closed, err := s.streamState(input.Name)
 		if err != nil || closed {
@@ -103,14 +103,14 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput
 	})
 }
 
-func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResult, error) {
+func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
 	// Sleep on this process's commits, polling for other processes', until a
 	// chunk past the cursor exists, the stream is done, or Wait elapses.
 	start := parseChunkCursor(input.Cursor)
 	if input.Cursor == "" {
 		var err error
 		if start, err = worlds.StreamsStartIndex(ctx, w, input); err != nil {
-			return worlds.StreamChunksResult{}, err
+			return worlds.StreamChunksResponse{}, err
 		}
 	}
 	limit := input.Limit
@@ -122,7 +122,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 	defer timer.Stop()
 	for {
 		changed := w.changed()
-		var result worlds.StreamChunksResult
+		var result worlds.StreamChunksResponse
 		ready := false
 		err := w.read(ctx, func(s *store) error {
 			var err error
@@ -133,29 +133,29 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 			return result, err
 		}
 		if err := waitChange(ctx, changed, timer.C); err != nil {
-			return worlds.StreamChunksResult{}, err
+			return worlds.StreamChunksResponse{}, err
 		}
 	}
 }
 
-func (s *store) readChunks(name string, start, limit int) (worlds.StreamChunksResult, bool, error) {
+func (s *store) readChunks(name string, start, limit int) (worlds.StreamChunksResponse, bool, error) {
 	count, closed, err := s.streamState(name)
 	if err != nil {
-		return worlds.StreamChunksResult{}, false, err
+		return worlds.StreamChunksResponse{}, false, err
 	}
 	end := max(start, min(start+limit, count))
-	result := worlds.StreamChunksResult{Data: []worlds.StreamChunk{}, Cursor: chunkCursor(end), HasMore: end < count, Done: closed, RetryAfter: streamRetryAfter}
+	result := worlds.StreamChunksResponse{Data: []worlds.StreamChunk{}, Cursor: chunkCursor(end), HasMore: end < count, Done: closed, RetryAfter: streamRetryAfter}
 	if end > start {
 		rows, err := s.q.QueryContext(s.ctx, "SELECT idx, data FROM stream_chunks WHERE name = ? AND eof = 0 AND idx > ? AND idx <= ? ORDER BY idx", name, start, end)
 		if err != nil {
-			return worlds.StreamChunksResult{}, false, err
+			return worlds.StreamChunksResponse{}, false, err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var idx int
 			var data []byte
 			if err := rows.Scan(&idx, &data); err != nil {
-				return worlds.StreamChunksResult{}, false, err
+				return worlds.StreamChunksResponse{}, false, err
 			}
 			if data == nil {
 				data = []byte{}
@@ -163,23 +163,23 @@ func (s *store) readChunks(name string, start, limit int) (worlds.StreamChunksRe
 			result.Data = append(result.Data, worlds.StreamChunk{Index: idx - 1, Data: data})
 		}
 		if err := rows.Err(); err != nil {
-			return worlds.StreamChunksResult{}, false, err
+			return worlds.StreamChunksResponse{}, false, err
 		}
 	}
 	return result, len(result.Data) > 0 || closed, nil
 }
 
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfo, error) {
-	var info worlds.StreamInfo
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+	var info worlds.StreamInfoResponse
 	err := w.read(ctx, func(s *store) error {
 		count, closed, err := s.streamState(input.Name)
-		info = worlds.StreamInfo{TailIndex: count - 1, Done: closed}
+		info = worlds.StreamInfoResponse{TailIndex: count - 1, Done: closed}
 		return err
 	})
 	return info, err
 }
 
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
 	names := []string{}
 	err := w.read(ctx, func(s *store) error {
 		// A run's streams are listed whatever their tag.

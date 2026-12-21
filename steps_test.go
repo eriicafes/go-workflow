@@ -108,7 +108,7 @@ func TestStepRetriesThroughEngine(t *testing.T) {
 	if got := attempts.Load(); got != 2 {
 		t.Fatalf("attempts = %d, want 2", got)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestHandledStepPanicsDoNotRunRollbacks(t *testing.T) {
 			if calls.Load() != 0 {
 				t.Fatal("handled step panic ran compensation")
 			}
-			steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: worlds.RunID(run.ID())})
+			steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
 			if err != nil || len(steps.Data) != 1 || steps.Data[0].Status != worlds.StatusFailed {
 				t.Fatalf("panic step=%#v error=%v", steps, err)
 			}
@@ -443,7 +443,7 @@ func TestRollbackFailureIsRecordedAsStepFailure(t *testing.T) {
 			if _, err := run.Value(ctx); err == nil || errors.Unwrap(err).Error() != "primary failure" {
 				t.Fatalf("failure = %v", err)
 			}
-			events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+			events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -533,7 +533,7 @@ func TestNowReadsTheReplayClock(t *testing.T) {
 	if created := ulid.MustParseStrict(strings.TrimPrefix(run.ID(), "wrun_")).Time(); output.Before.UnixMilli() != int64(created) {
 		t.Fatalf("Now before the step = %v, want the run ID's time %d", output.Before, created)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -744,7 +744,7 @@ type flakyEventWorld struct {
 	err       error
 }
 
-func (w *flakyEventWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
+func (w *flakyEventWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if input.Event.EventType == w.eventType && w.failures.Add(-1) >= 0 {
 		return worlds.EventResult{}, w.err
 	}
@@ -758,7 +758,7 @@ func retriedFor(err, cause error) bool {
 	return err != nil && !redelivery && strings.Contains(err.Error(), cause.Error())
 }
 
-func (w *flakyEventWorld) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
+func (w *flakyEventWorld) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
 	for _, event := range input.Events {
 		if event.EventType == w.eventType && w.failures.Add(-1) >= 0 {
 			return worlds.EventBatchResult{}, w.err
@@ -800,7 +800,7 @@ func TestInlineStepRecordsItsResultOnce(t *testing.T) {
 	if calls := inlineCounter.Load() - before; calls != 1 || output.First != before+1 {
 		t.Fatalf("fn calls = %d, output = %#v", calls, output)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -847,7 +847,7 @@ func TestInlineStepStorageErrorRetriesDeliveryAndCompletesStep(t *testing.T) {
 	if calls := inlineCounter.Load() - before; calls != 2 {
 		t.Fatalf("fn calls = %d, want 2", calls)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,7 +902,7 @@ func TestInlineStepRetriesAFailedAttemptAndThenFails(t *testing.T) {
 	if _, err := run.Value(ctx); !errors.Is(err, errFlakyInline) {
 		t.Fatalf("error = %v, want the step's error once retries run out", err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -929,7 +929,7 @@ func TestInlineStepStorageErrorBeforeItIsCreatedRecordsNothing(t *testing.T) {
 	if err := execute(ctx, worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}, world.QueuedMessages()[0]); !retriedFor(err, storageErr) {
 		t.Fatalf("delivery error = %v, want the storage error", err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1080,7 +1080,7 @@ func TestJoinOkReturnsLaterFailureWithoutWaitingForEarlierTimer(t *testing.T) {
 	if _, err := run.Value(ctx); err != nil {
 		t.Fatal(err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}

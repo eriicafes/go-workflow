@@ -89,7 +89,7 @@ type Hook[T any] struct {
 	err            error
 	// ClaimedFrom identifies the previous owner of a force-claimed token,
 	// when the World reported it.
-	ClaimedFrom *worlds.HookForceClaim
+	ClaimedFrom *worlds.HookClaimedFrom
 }
 
 func (h *Hook[T]) create(options core.DurableHookOptions) {
@@ -259,7 +259,7 @@ func GetHook[T any](ctx context.Context, token string) (*Hook[T], bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	hook, err := client.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
+	hook, err := client.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
 	if err != nil {
 		if _, ok := errors.AsType[*worlds.HookNotFoundError](err); ok {
 			return nil, false, nil
@@ -293,7 +293,7 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 	ctx, span := worlds.StartHookResumeSpan(ctx, token)
 	defer func() { worlds.EndHookResumeSpan(span, err) }()
 	span.SetAttributes(attribute.String("workflow.hook.resume_id", resumeID))
-	hook, err := client.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
+	hook, err := client.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
 	if err != nil {
 		return err
 	}
@@ -306,7 +306,7 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 	if err != nil {
 		return fmt.Errorf("workflow: encode hook payload: %w", err)
 	}
-	return client.HooksResume(ctx, worlds.ClientHooksResumeInput{Token: token, Data: payload, ResumeID: resumeID})
+	return client.HooksResume(ctx, worlds.ClientHooksResumeParams{Token: token, Data: payload, ResumeID: resumeID})
 }
 
 // ResumeHookWithRetries attempts ResumeHook up to attempts times, waiting

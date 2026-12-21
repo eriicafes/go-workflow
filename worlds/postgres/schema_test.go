@@ -50,19 +50,19 @@ func TestSchemaQualifiesEveryTable(t *testing.T) {
 	world := testWorld(t, pool, Config{Schema: schema})
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "qualified", Input: []byte(`"in"`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "qualified", Input: []byte(`"in"`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_q", Data: []byte(`{"token":"qualified"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_q", Data: []byte(`{"token":"qualified"}`)}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("x")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
-	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || string(run.Input) != `"in"` {
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || string(run.Input) != `"in"` {
 		t.Fatalf("run = %+v err=%v", run, err)
 	}
-	if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "qualified"}); err != nil {
+	if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "qualified"}); err != nil {
 		t.Fatal(err)
 	}
 	var tables int

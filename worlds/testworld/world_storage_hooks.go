@@ -8,7 +8,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
+func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	value, ok := w.hooks[input.HookID]
@@ -18,7 +18,7 @@ func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (world
 	return w.hookPayloadLocked(cloneHook(value), input.ResolveData), nil
 }
 
-func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenInput) (worlds.Hook, error) {
+func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Hook{}, err
 	}
@@ -30,10 +30,10 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 	if !ok {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: input.Token}
 	}
-	return w.HooksGet(ctx, worlds.HooksGetInput{HookID: id, ResolveData: input.ResolveData})
+	return w.HooksGet(ctx, worlds.HooksGetParams{HookID: id, ResolveData: input.ResolveData})
 }
 
-func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.Page[worlds.Hook], error) {
+func (w *World) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 20)
 	w.mu.RLock()
 	defer w.mu.RUnlock()

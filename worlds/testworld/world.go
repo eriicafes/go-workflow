@@ -187,5 +187,5 @@ type resumeClaim struct {
 // hookDisposal records a disposed hook.
 type hookDisposal struct {
 	runID          worlds.RunID
-	forceClaimedBy *worlds.HookForceClaim
+	forceClaimedBy *worlds.HookClaimedFrom
 }

@@ -35,36 +35,36 @@ type lockCall struct {
 // lock_created with RetryAt when it waits, or lock_failed when the waitlist
 // is full or the call already ended. The call is recorded under its run, so
 // the run's end reclaims it.
-func (t *txn) decideLockCreated(event worlds.EventsCreateEvent, data worlds.DataLockCreated, now time.Time) (worlds.EventsCreateEvent, error) {
+func (t *txn) decideLockCreated(event worlds.EventsCreateRequest, data worlds.DataLockCreated, now time.Time) (worlds.EventsCreateRequest, error) {
 	call := worlds.LockCall{Key: data.Key, Concurrency: data.Concurrency, LeaseTTL: msDuration(data.LeaseTTLMs, worlds.MaxLockLease)}
 	// The reserved key opt-in is checked on the request only: it never
 	// reaches the committed event.
 	if err := worlds.ValidateLockCall(call, data.AllowReservedKey); err != nil {
-		return worlds.EventsCreateEvent{}, invalidCall{err}
+		return worlds.EventsCreateRequest{}, invalidCall{err}
 	}
 	// A call already recorded must be the call this one repeats.
 	recorded, err := t.s.getLockCall(t.run.RunID, event.CorrelationID)
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	tag := t.s.tag
 	var closed *worlds.LockClosedCall
 	if recorded != nil {
 		if err := checkLockRequest(event.CorrelationID, recorded.call, &call.Key, &call.Concurrency, &call.LeaseTTL); err != nil {
-			return worlds.EventsCreateEvent{}, err
+			return worlds.EventsCreateRequest{}, err
 		}
 		tag, closed = recorded.tag, recorded.closed
 	} else if err := t.s.recordLockCall(t.run.RunID, event.CorrelationID, call); err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	state, result, err := onLockKey(t, call.Key, tag, func(state worlds.LockKeyState) worlds.LockDecision[worlds.LockCallState] {
 		return worlds.DecideLockAcquire(state, t.lockAcquireRequest(event.CorrelationID, call, closed), now)
 	})
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	if err := t.nameLockTick(call.Key, tag, state, now); err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	eventType, value := worlds.LockStateEventData(call, result)
 	if created, ok := value.(worlds.DataLockCreated); ok {
@@ -80,13 +80,13 @@ func (t *txn) decideLockCreated(event worlds.EventsCreateEvent, data worlds.Data
 // It returns lock_acquired once the call holds, or lock_failed when the call
 // ended. While the call still waits, the key's state is kept and the write is
 // refused with a *worlds.TooEarlyError in a *refused, committing no event.
-func (t *txn) acquireLock(event worlds.EventsCreateEvent, data worlds.DataLockAcquired, now time.Time) (worlds.EventsCreateEvent, error) {
+func (t *txn) acquireLock(event worlds.EventsCreateRequest, data worlds.DataLockAcquired, now time.Time) (worlds.EventsCreateRequest, error) {
 	recorded, err := t.s.getLockCall(t.run.RunID, event.CorrelationID)
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	if recorded == nil {
-		return worlds.EventsCreateEvent{}, &worlds.LockRefusedError{Code: worlds.LockCallUnknown, Message: fmt.Sprintf("lock call %q has no lock_created in run %q", event.CorrelationID, t.run.RunID)}
+		return worlds.EventsCreateRequest{}, &worlds.LockRefusedError{Code: worlds.LockCallUnknown, Message: fmt.Sprintf("lock call %q has no lock_created in run %q", event.CorrelationID, t.run.RunID)}
 	}
 	slot := 0
 	var created worlds.DataLockCreated
@@ -95,12 +95,12 @@ func (t *txn) acquireLock(event worlds.EventsCreateEvent, data worlds.DataLockAc
 		slot = int(*data.CreatedSlot)
 		var stored worlds.Event
 		if stored, ok, err = t.load(slot); err != nil {
-			return worlds.EventsCreateEvent{}, err
+			return worlds.EventsCreateRequest{}, err
 		}
 		ok = ok && stored.EventType == worlds.EventTypeLockCreated && stored.CorrelationID == event.CorrelationID && json.Unmarshal(stored.Data, &created) == nil && created.RetryAt != nil
 	}
 	if !ok {
-		return worlds.EventsCreateEvent{}, &worlds.LockRefusedError{Code: worlds.LockAcquiredWithoutCreated, Message: fmt.Sprintf("slot %d does not hold the lock_created of %s", slot, event.CorrelationID)}
+		return worlds.EventsCreateRequest{}, &worlds.LockRefusedError{Code: worlds.LockAcquiredWithoutCreated, Message: fmt.Sprintf("slot %d does not hold the lock_created of %s", slot, event.CorrelationID)}
 	}
 	call := worlds.LockCall{Key: created.Key, Concurrency: created.Concurrency, LeaseTTL: time.Duration(created.LeaseTTLMs) * time.Millisecond}
 	var leaseTTL *time.Duration
@@ -109,29 +109,29 @@ func (t *txn) acquireLock(event worlds.EventsCreateEvent, data worlds.DataLockAc
 		leaseTTL = &lease
 	}
 	if err := checkLockRequest(event.CorrelationID, call, data.Key, data.Concurrency, leaseTTL); err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	// Settled: acquired or failed.
 	if after, err := t.hasEventAfter(event.CorrelationID, slot); err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	} else if after {
-		return worlds.EventsCreateEvent{}, fmt.Errorf("%w: %s was already acquired", worlds.ErrEntityConflict, event.CorrelationID)
+		return worlds.EventsCreateRequest{}, fmt.Errorf("%w: %s was already acquired", worlds.ErrEntityConflict, event.CorrelationID)
 	}
 	state, result, err := onLockKey(t, recorded.call.Key, recorded.tag, func(state worlds.LockKeyState) worlds.LockDecision[worlds.LockCallState] {
 		return worlds.DecideLockAcquire(state, t.lockAcquireRequest(event.CorrelationID, call, recorded.closed), now)
 	})
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	if err := t.nameLockTick(recorded.call.Key, recorded.tag, state, now); err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	if result.Status == worlds.LockCallQueued {
 		// The key's state is committed, its housekeeping may have handed
 		// slots to others, but no event.
 		retryAt := result.RetryAt
 		handoffs, tick := t.takeLockAnswer()
-		return worlds.EventsCreateEvent{}, &refused{&worlds.TooEarlyError{RetryAfter: max(time.Second, ceilSeconds(retryAt.Sub(now))), RetryAt: &retryAt, LockTick: tick, LockHandoffs: handoffs}}
+		return worlds.EventsCreateRequest{}, &refused{&worlds.TooEarlyError{RetryAfter: max(time.Second, ceilSeconds(retryAt.Sub(now))), RetryAt: &retryAt, LockTick: tick, LockHandoffs: handoffs}}
 	}
 	eventType, value := worlds.LockStateEventData(call, result)
 	if acquired, ok := value.(worlds.DataLockAcquired); ok {
@@ -146,28 +146,28 @@ func (t *txn) acquireLock(event worlds.EventsCreateEvent, data worlds.DataLockAc
 // fencing token, and commits whether the slot was still held and whether its
 // lease had run out. A token the call never held is refused, and the
 // transaction rolls the key back.
-func (t *txn) releaseLock(event worlds.EventsCreateEvent, data worlds.DataLockReleased, now time.Time) (worlds.EventsCreateEvent, error) {
+func (t *txn) releaseLock(event worlds.EventsCreateRequest, data worlds.DataLockReleased, now time.Time) (worlds.EventsCreateRequest, error) {
 	if data.FencingToken < 1 || data.FencingToken > maxSlot {
-		return worlds.EventsCreateEvent{}, fmt.Errorf("%w: lock_released requires fencingToken as a positive integer", worlds.ErrEventInvalid)
+		return worlds.EventsCreateRequest{}, fmt.Errorf("%w: lock_released requires fencingToken as a positive integer", worlds.ErrEventInvalid)
 	}
 	recorded, err := t.s.getLockCall(t.run.RunID, event.CorrelationID)
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	if recorded == nil {
-		return worlds.EventsCreateEvent{}, &worlds.LockRefusedError{Code: worlds.LockCallUnknown, Message: fmt.Sprintf("lock call %q has no lock_created in run %q", event.CorrelationID, t.run.RunID)}
+		return worlds.EventsCreateRequest{}, &worlds.LockRefusedError{Code: worlds.LockCallUnknown, Message: fmt.Sprintf("lock call %q has no lock_created in run %q", event.CorrelationID, t.run.RunID)}
 	}
 	state, result, err := onLockKey(t, recorded.call.Key, recorded.tag, func(state worlds.LockKeyState) worlds.LockDecision[worlds.LockReleaseResult] {
 		return worlds.DecideLockRelease(state, worlds.LockCallRef{RunID: t.run.RunID, CorrelationID: event.CorrelationID, Closed: recorded.closed}, data.FencingToken, now)
 	})
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	if result.NotHeld {
-		return worlds.EventsCreateEvent{}, &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: fmt.Sprintf("lock call %q does not hold fencing token %d", event.CorrelationID, data.FencingToken)}
+		return worlds.EventsCreateRequest{}, &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: fmt.Sprintf("lock call %q does not hold fencing token %d", event.CorrelationID, data.FencingToken)}
 	}
 	if err := t.nameLockTick(recorded.call.Key, recorded.tag, state, now); err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	released, expired := result.Released, result.LeaseExpired
 	return withData(event, event.EventType, worlds.DataLockReleased{FencingToken: data.FencingToken, Released: &released, LeaseExpired: &expired})

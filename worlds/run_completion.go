@@ -60,7 +60,7 @@ var notifyRetryDelays = []time.Duration{250 * time.Millisecond, time.Second, 3 *
 // check.
 func NotifyRunEnd(ctx context.Context, world World, runID RunID, executionContext map[string]any, status Status) {
 	if executionContext == nil {
-		run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
+		run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
 		if err != nil {
 			log.Printf("workflow: read run %s to notify its parent: %v", runID, err)
 			return
@@ -92,7 +92,7 @@ func NotifyRunEnd(ctx context.Context, world World, runID RunID, executionContex
 }
 
 func resumeRunCompletion(ctx context.Context, world World, parent RunID, payload ChildRunCompletion, resumeID string) error {
-	hook, err := world.HooksGetByToken(ctx, HooksGetByTokenInput{Token: ChildRunCompletionToken(parent)})
+	hook, err := world.HooksGetByToken(ctx, HooksGetByTokenParams{Token: ChildRunCompletionToken(parent)})
 	if err != nil {
 		return err
 	}

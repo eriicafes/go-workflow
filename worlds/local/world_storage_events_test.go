@@ -19,7 +19,7 @@ func TestEventsListCursor(t *testing.T) {
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
 	appendEvent(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", nil)
-	first, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 1}})
+	first, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 1}})
 	if err != nil || len(first.Data) != 1 || !first.HasMore {
 		t.Fatalf("first page = %#v err=%v", first, err)
 	}
@@ -28,21 +28,21 @@ func TestEventsListCursor(t *testing.T) {
 		t.Fatalf("cursor = %q, want key:%s", first.Cursor, id)
 	}
 	for _, cursor := range []string{first.Cursor, id, "2026-01-02T03:04:05.006Z|" + id} {
-		page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 1, Cursor: cursor}})
+		page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 1, Cursor: cursor}})
 		if err != nil || len(page.Data) != 1 || page.Data[0].EventID != worlds.EventIDForSlot(2) {
 			t.Fatalf("page after %q = %#v err=%v", cursor, page, err)
 		}
-		correlated, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "wait_a", Pagination: worlds.Pagination{Cursor: cursor}})
+		correlated, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runID, CorrelationID: "wait_a", Pagination: worlds.PaginationOptions{Cursor: cursor}})
 		if err != nil || len(correlated.Data) != 1 || correlated.Cursor != "key:"+string(worlds.EventIDForSlot(3)) {
 			t.Fatalf("correlated page after %q = %#v err=%v", cursor, correlated, err)
 		}
 	}
-	restarted, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 1, Cursor: "not-a-cursor"}})
+	restarted, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 1, Cursor: "not-a-cursor"}})
 	if err != nil || len(restarted.Data) != 1 || restarted.Data[0].EventID != worlds.EventIDForSlot(1) {
 		t.Fatalf("page after an invalid cursor = %#v err=%v", restarted, err)
 	}
 	// A write's SinceCursor takes a page's cursor too.
-	since, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b"}, Options: worlds.EventsCreateOptions{SinceCursor: "key:" + string(worlds.EventIDForSlot(2))}})
+	since, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b"}, SinceCursor: "key:" + string(worlds.EventIDForSlot(2))})
 	if err != nil || len(since.Events) != 1 || since.Events[0].CorrelationID != "wait_a" {
 		t.Fatalf("SinceCursor delta = %#v err=%v", since.Events, err)
 	}
@@ -57,51 +57,51 @@ func TestUnsafeIDsAreRefused(t *testing.T) {
 	runID := startedRun(t, world)
 	calls := map[string]func() error{
 		"create run": func() error {
-			_, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: "wrun_a.b", WorkflowName: "storage"})
+			_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: "wrun_a.b", WorkflowName: "storage"})
 			return err
 		},
 		"append to run": func() error {
-			_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: "wrun/a", Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}})
+			_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: "wrun/a", Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}})
 			return err
 		},
 		"append correlation": func() error {
-			_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: `wait\a`}})
+			_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: `wait\a`}})
 			return err
 		},
 		"create hook": func() error {
-			_, err := claimToken(world, runID, "hook.a", "token", worlds.DataHookCreated{}, worlds.EventsCreateOptions{})
+			_, err := claimToken(world, runID, "hook.a", "token", worlds.DataHookCreated{}, worlds.EventsCreateParams{})
 			return err
 		},
 		"batch correlation": func() error {
-			_, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateEvent{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait\x00a"}}})
+			_, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait\x00a"}}})
 			return err
 		},
 		"get run": func() error {
-			_, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: "../wrun"})
+			_, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: "../wrun"})
 			return err
 		},
 		"get step": func() error {
-			_, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step/a"})
+			_, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step/a"})
 			return err
 		},
 		"list steps": func() error {
-			_, err := world.StepsList(ctx, worlds.StepsListInput{RunID: "wrun.a"})
+			_, err := world.StepsList(ctx, worlds.StepsListParams{RunID: "wrun.a"})
 			return err
 		},
 		"get hook": func() error {
-			_, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook/a"})
+			_, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook/a"})
 			return err
 		},
 		"get event": func() error {
-			_, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: "evnt.1"})
+			_, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: "evnt.1"})
 			return err
 		},
 		"list events": func() error {
-			_, err := world.EventsList(ctx, worlds.EventsListInput{RunID: "wrun.a"})
+			_, err := world.EventsList(ctx, worlds.EventsListParams{RunID: "wrun.a"})
 			return err
 		},
 		"list correlated events": func() error {
-			_, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "a.b"})
+			_, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runID, CorrelationID: "a.b"})
 			return err
 		},
 	}
@@ -110,7 +110,7 @@ func TestUnsafeIDsAreRefused(t *testing.T) {
 			t.Errorf("%s = %v, want ErrEventInvalid", name, err)
 		}
 	}
-	if page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID}); err != nil || len(page.Data) != 2 {
+	if page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID}); err != nil || len(page.Data) != 2 {
 		t.Fatalf("refused writes left %d events err=%v", len(page.Data), err)
 	}
 }
@@ -128,7 +128,7 @@ func TestTimesAreMilliseconds(t *testing.T) {
 			t.Fatalf("%s = %s, want a whole millisecond", name, at.Format(time.RFC3339Nano))
 		}
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,15 +136,15 @@ func TestTimesAreMilliseconds(t *testing.T) {
 	whole("run StartedAt", *run.StartedAt)
 	occurred := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
 	one := 1
-	written, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a"}`), OccurredAt: occurred.Add(400 * time.Microsecond)}, Options: worlds.EventsCreateOptions{InBandCount: &one}})
+	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a"}`), OccurredAt: occurred.Add(400 * time.Microsecond)}, InBandCount: &one})
 	if err != nil || !written.CreatedAt.Equal(occurred) {
 		t.Fatalf("in-band CreatedAt = %v err=%v, want %v", written.CreatedAt, err, occurred)
 	}
-	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
 	if err != nil || !step.CreatedAt.Equal(occurred) {
 		t.Fatalf("step CreatedAt = %v err=%v, want %v", step.CreatedAt, err, occurred)
 	}
-	steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID})
+	steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID})
 	if err != nil || steps.Cursor != occurred.Format("2006-01-02T15:04:05.000Z")+"|step_a" {
 		t.Fatalf("steps cursor = %q err=%v", steps.Cursor, err)
 	}
@@ -158,22 +158,22 @@ func TestForceClaimedDeliveryNamesTheTokensOwner(t *testing.T) {
 	ctx := context.Background()
 	world := storageWorld(t, Config{})
 	first, second, third := startedRun(t, world), startedRun(t, world), startedRun(t, world)
-	if _, err := claimToken(world, first, "hook_first", "shared-token", worlds.DataHookCreated{}, worlds.EventsCreateOptions{}); err != nil {
+	if _, err := claimToken(world, first, "hook_first", "shared-token", worlds.DataHookCreated{}, worlds.EventsCreateParams{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := claimToken(world, second, "hook_second", "shared-token", worlds.DataHookCreated{Force: true}, worlds.EventsCreateOptions{}); err != nil {
+	if _, err := claimToken(world, second, "hook_second", "shared-token", worlds.DataHookCreated{Force: true}, worlds.EventsCreateParams{}); err != nil {
 		t.Fatal(err)
 	}
 	deliver := func(runID worlds.RunID, hookID string) error {
 		data, _ := worlds.EncodeHookReceived([]byte("payload"), "storage")
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookReceived, CorrelationID: hookID, Data: data}})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: hookID, Data: data}})
 		return err
 	}
 	redirect, ok := errors.AsType[*worlds.HookForceClaimedError](deliver(first, "hook_first"))
 	if !ok || redirect.Token != "shared-token" || redirect.RunID != second || redirect.HookID != "hook_second" {
 		t.Fatalf("delivery to the first hook = %#v", redirect)
 	}
-	if _, err := claimToken(world, third, "hook_third", "shared-token", worlds.DataHookCreated{Force: true}, worlds.EventsCreateOptions{}); err != nil {
+	if _, err := claimToken(world, third, "hook_third", "shared-token", worlds.DataHookCreated{Force: true}, worlds.EventsCreateParams{}); err != nil {
 		t.Fatal(err)
 	}
 	for runID, hookID := range map[worlds.RunID]string{first: "hook_first", second: "hook_second"} {
@@ -199,7 +199,7 @@ func TestTokenKeepsItsRetentionFromTheClaim(t *testing.T) {
 	world := storageWorld(t, Config{})
 	retained, lapsed, other := startedRun(t, world), startedRun(t, world), startedRun(t, world)
 	until := time.Now().Add(time.Hour).UTC().Truncate(time.Millisecond)
-	if _, err := claimToken(world, retained, "hook_retained", "retained-token", worlds.DataHookCreated{TokenRetentionUntil: &until}, worlds.EventsCreateOptions{}); err != nil {
+	if _, err := claimToken(world, retained, "hook_retained", "retained-token", worlds.DataHookCreated{TokenRetentionUntil: &until}, worlds.EventsCreateParams{}); err != nil {
 		t.Fatal(err)
 	}
 	if stored := scalar[int64](t, world, "SELECT retention_until FROM hook_tokens WHERE token = 'retained-token'"); stored != until.UnixMilli() {
@@ -207,20 +207,20 @@ func TestTokenKeepsItsRetentionFromTheClaim(t *testing.T) {
 	}
 	// A retention that passes while the run is unfinished releases nothing.
 	soon := time.Now().Add(20 * time.Millisecond).UTC()
-	if _, err := claimToken(world, lapsed, "hook_lapsed", "lapsed-token", worlds.DataHookCreated{TokenRetentionUntil: &soon}, worlds.EventsCreateOptions{}); err != nil {
+	if _, err := claimToken(world, lapsed, "hook_lapsed", "lapsed-token", worlds.DataHookCreated{TokenRetentionUntil: &soon}, worlds.EventsCreateParams{}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(40 * time.Millisecond)
-	conflict, err := claimToken(world, other, "hook_other_a", "lapsed-token", worlds.DataHookCreated{}, worlds.EventsCreateOptions{})
+	conflict, err := claimToken(world, other, "hook_other_a", "lapsed-token", worlds.DataHookCreated{}, worlds.EventsCreateParams{})
 	if err != nil || conflict.EventType != worlds.EventTypeHookConflict {
 		t.Fatalf("claim of an unfinished run's token = %#v err=%v", conflict, err)
 	}
-	if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "lapsed-token"}); err != nil || hook.HookID != "hook_lapsed" {
+	if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "lapsed-token"}); err != nil || hook.HookID != "hook_lapsed" {
 		t.Fatalf("unfinished run's hook by token = %#v err=%v", hook, err)
 	}
 	// A start hook's token row holds its retention too.
 	started := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: started, WorkflowName: "storage", StartHook: &worlds.StartHook{Token: "start-token", TokenRetentionUntil: &until}}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: started, WorkflowName: "storage", StartHook: &worlds.StartHook{Token: "start-token", TokenRetentionUntil: &until}}); err != nil {
 		t.Fatal(err)
 	}
 	if stored := scalar[int64](t, world, "SELECT retention_until FROM hook_tokens WHERE token = 'start-token'"); stored != until.UnixMilli() {
@@ -229,13 +229,13 @@ func TestTokenKeepsItsRetentionFromTheClaim(t *testing.T) {
 	// Once the runs finish, a lapsed token is free and a retained one held.
 	appendEvent(t, world, retained, worlds.EventTypeRunCancelled, "", nil)
 	appendEvent(t, world, lapsed, worlds.EventTypeRunCancelled, "", nil)
-	if claimed, err := claimToken(world, other, "hook_other_b", "lapsed-token", worlds.DataHookCreated{}, worlds.EventsCreateOptions{}); err != nil || claimed.EventType != worlds.EventTypeHookCreated {
+	if claimed, err := claimToken(world, other, "hook_other_b", "lapsed-token", worlds.DataHookCreated{}, worlds.EventsCreateParams{}); err != nil || claimed.EventType != worlds.EventTypeHookCreated {
 		t.Fatalf("claim of a finished run's lapsed token = %#v err=%v", claimed, err)
 	}
-	if conflict, err := claimToken(world, other, "hook_other_c", "retained-token", worlds.DataHookCreated{}, worlds.EventsCreateOptions{}); err != nil || conflict.EventType != worlds.EventTypeHookConflict {
+	if conflict, err := claimToken(world, other, "hook_other_c", "retained-token", worlds.DataHookCreated{}, worlds.EventsCreateParams{}); err != nil || conflict.EventType != worlds.EventTypeHookConflict {
 		t.Fatalf("claim of a retained token = %#v err=%v", conflict, err)
 	}
-	if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "retained-token"}); err != nil || hook.HookID != "hook_retained" {
+	if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "retained-token"}); err != nil || hook.HookID != "hook_retained" {
 		t.Fatalf("retained hook by token = %#v err=%v", hook, err)
 	}
 }
@@ -253,15 +253,15 @@ func TestNewRunsAreMintedAtTheirCapabilities(t *testing.T) {
 	created := startedRun(t, world)
 	started := worlds.NewRunID()
 	data, _ := json.Marshal(worlds.DataRunCreated{WorkflowName: "storage", Input: []byte(`[]`)})
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: started, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted, Data: data}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: started, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, runID := range []worlds.RunID{created, started} {
-		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 		if err != nil || run.SpecVersion != worlds.SpecVersionLocks {
 			t.Fatalf("run spec version = %d err=%v, want %d", run.SpecVersion, err, worlds.SpecVersionLocks)
 		}
-		first, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: worlds.EventIDForSlot(1)})
+		first, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: worlds.EventIDForSlot(1)})
 		if err != nil || first.SpecVersion != worlds.SpecVersionLocks {
 			t.Fatalf("run_created spec version = %d err=%v", first.SpecVersion, err)
 		}
@@ -277,7 +277,7 @@ func TestConsumedThroughIsKeptInBand(t *testing.T) {
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
 	through := uint64(2)
-	single := worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{}`), ConsumedThrough: &through}
+	single := worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{}`), ConsumedThrough: &through}
 	written, err := writeInBand(t, world, runID, single)
 	if err != nil {
 		t.Fatal(err)
@@ -285,17 +285,17 @@ func TestConsumedThroughIsKeptInBand(t *testing.T) {
 	outOfBand := single
 	outOfBand.CorrelationID = "wait_b"
 	unfenced := appendWith(t, world, runID, outOfBand)
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: []worlds.EventsCreateEvent{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{}`), ConsumedThrough: &through}}})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{}`), ConsumedThrough: &through}}})
 	if err != nil || batch.Results[0].Err != nil {
 		t.Fatalf("batch = %+v err=%v", batch, err)
 	}
 	for eventID, want := range map[worlds.EventID]*uint64{written.EventID: &through, unfenced.EventID: nil, batch.Results[0].EventID: &through} {
-		event, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: eventID})
+		event, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: eventID})
 		if err != nil || (event.ConsumedThrough == nil) != (want == nil) || want != nil && *event.ConsumedThrough != *want {
 			t.Fatalf("event %s ConsumedThrough = %v err=%v, want %v", eventID, event.ConsumedThrough, err, want)
 		}
 	}
-	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
 	if err != nil || page.Data[2].ConsumedThrough == nil || *page.Data[2].ConsumedThrough != through {
 		t.Fatalf("listed event = %+v err=%v", page.Data[2], err)
 	}
@@ -309,19 +309,19 @@ func TestInBandBatchStopsAtARefusedOutcome(t *testing.T) {
 	ctx := context.Background()
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
-	events := []worlds.EventsCreateEvent{
+	events := []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_before", Data: []byte(`{}`)},
 		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: []byte(`{}`)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_after", Data: []byte(`{}`)},
 	}
-	fenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: events})
+	fenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: events})
 	if err != nil || fenced.Results[0].Err != nil || fenced.Results[1].Err == nil || !errors.Is(fenced.Results[2].Err, worlds.ErrStepNotStartable) || fenced.AllocatedEventCount != 1 {
 		t.Fatalf("in-band batch = %+v err=%v", fenced, err)
 	}
 	for index := range events {
 		events[index].CorrelationID += "_unfenced"
 	}
-	unfenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: events})
+	unfenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: events})
 	if err != nil || unfenced.Results[1].Err == nil || unfenced.Results[2].Err != nil || unfenced.AllocatedEventCount != 2 {
 		t.Fatalf("out-of-band batch = %+v err=%v", unfenced, err)
 	}
@@ -329,15 +329,15 @@ func TestInBandBatchStopsAtARefusedOutcome(t *testing.T) {
 
 // writeInBand writes event to the run in band, fenced at the run's current
 // InBandCount.
-func writeInBand(t *testing.T, world *World, runID worlds.RunID, event worlds.EventsCreateEvent) (worlds.EventResult, error) {
+func writeInBand(t *testing.T, world *World, runID worlds.RunID, event worlds.EventsCreateRequest) (worlds.EventResult, error) {
 	t.Helper()
-	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: event, Options: worlds.EventsCreateOptions{InBandCount: inBandCount(t, world, runID)}})
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event, InBandCount: inBandCount(t, world, runID)})
 }
 
 // appendWith writes event to the run out of band.
-func appendWith(t *testing.T, world *World, runID worlds.RunID, event worlds.EventsCreateEvent) worlds.EventResult {
+func appendWith(t *testing.T, world *World, runID worlds.RunID, event worlds.EventsCreateRequest) worlds.EventResult {
 	t.Helper()
-	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: event})
+	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event})
 	if err != nil {
 		t.Fatalf("%s %s: %v", event.EventType, event.CorrelationID, err)
 	}
@@ -347,7 +347,7 @@ func appendWith(t *testing.T, world *World, runID worlds.RunID, event worlds.Eve
 // inBandCount returns the run's current InBandCount.
 func inBandCount(t *testing.T, world *World, runID worlds.RunID) *int {
 	t.Helper()
-	page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 1}})
+	page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,11 +356,11 @@ func inBandCount(t *testing.T, world *World, runID worlds.RunID) *int {
 }
 
 // callEvent returns an event of eventType whose Data is value in JSON.
-func callEvent(t *testing.T, eventType worlds.EventType, correlationID string, value any) worlds.EventsCreateEvent {
+func callEvent(t *testing.T, eventType worlds.EventType, correlationID string, value any) worlds.EventsCreateRequest {
 	t.Helper()
 	data, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID, Data: data}
+	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: data}
 }

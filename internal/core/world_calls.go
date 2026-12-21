@@ -43,7 +43,7 @@ func CallWorld(ctx context.Context, world worlds.World, request protocol.WorldCa
 func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCall) (protocol.WorldResult, error) {
 	switch {
 	case request.RunsGet != nil:
-		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(request.RunsGet.Input.RunID), ResolveData: worlds.ResolveDataAll})
+		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(request.RunsGet.Input.RunID), ResolveData: worlds.ResolveDataAll})
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
@@ -52,7 +52,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		return protocol.WorldResult{Run: &converted}, nil
 	case request.EventsList != nil:
 		input := request.EventsList.Input
-		list := worlds.EventsListInput{RunID: worlds.RunID(input.RunID), ResolveData: worlds.EventsResolveDataAll}
+		list := worlds.EventsListParams{RunID: worlds.RunID(input.RunID), ResolveData: worlds.EventsResolveDataAll}
 		if pagination := input.Pagination; pagination != nil {
 			if pagination.Cursor != nil {
 				list.Pagination.Cursor = *pagination.Cursor
@@ -87,7 +87,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		return protocol.WorldResult{Events: &result}, nil
 	case request.EventsGet != nil:
 		input := request.EventsGet.Input
-		event, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: worlds.RunID(input.RunID), EventID: worlds.EventID(input.EventID), ResolveData: worlds.EventsResolveDataAll})
+		event, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: worlds.RunID(input.RunID), EventID: worlds.EventID(input.EventID), ResolveData: worlds.EventsResolveDataAll})
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
@@ -120,14 +120,14 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
-		queued, err := queue(ctx, world, worlds.QueueInput{QueueName: input.QueueName, Message: message, Opts: toQueueOptions(input.Opts)})
+		queued, err := queue(ctx, world, worlds.QueueParams{QueueName: input.QueueName, Message: message, Opts: toQueueOptions(input.Opts)})
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Queued: &protocol.QueueResult{MessageID: queued.MessageID}}, nil
 	case request.QueueQueueBatch != nil:
 		input := request.QueueQueueBatch.Input
-		batch := worlds.QueueBatchInput{QueueName: input.QueueName, Items: make([]worlds.QueueBatchItem, len(input.Items))}
+		batch := worlds.QueueBatchParams{QueueName: input.QueueName, Items: make([]worlds.QueueBatchItem, len(input.Items))}
 		for i, item := range input.Items {
 			message, err := toQueuePayload(item.Message)
 			if err != nil {
@@ -160,7 +160,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		for i, chunk := range input.Chunks {
 			chunks[i] = chunk
 		}
-		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: worlds.RunID(input.RunID), Name: input.Name, Chunks: chunks}); err != nil {
+		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: worlds.RunID(input.RunID), Name: input.Name, Chunks: chunks}); err != nil {
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Done: true}, nil
@@ -189,23 +189,23 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 	if event.EventType == worlds.EventTypeRunCreated {
 		return createRunEvent(ctx, world, worlds.RunID(input.RunID), event)
 	}
-	options := worlds.EventsCreateOptions{ResolveData: worlds.EventsResolveDataAll}
+	runID := worlds.RunID(input.RunID)
+	params := worlds.EventsCreateParams{RunID: runID, Event: event, ResolveData: worlds.EventsResolveDataAll}
 	if given := input.Options; given != nil {
-		options.EventCount = optionalInt(given.EventCount)
-		options.InBandCount = optionalInt(given.InBandCount)
-		options.AfterStepBody = given.AfterStepBody
+		params.EventCount = optionalInt(given.EventCount)
+		params.InBandCount = optionalInt(given.InBandCount)
+		params.AfterStepBody = given.AfterStepBody
 		if given.ResumeID != nil {
-			options.ResumeID = *given.ResumeID
+			params.ResumeID = *given.ResumeID
 		}
 		if given.ResumePayloadDigest != nil {
-			options.ResumePayloadDigest = *given.ResumePayloadDigest
+			params.ResumePayloadDigest = *given.ResumePayloadDigest
 		}
 		if given.StepCreatedAt != nil {
-			options.StepCreatedAt = time.UnixMilli(int64(*given.StepCreatedAt)).UTC()
+			params.StepCreatedAt = time.UnixMilli(int64(*given.StepCreatedAt)).UTC()
 		}
 	}
-	runID := worlds.RunID(input.RunID)
-	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event, Options: options})
+	created, err := world.EventsCreate(ctx, params)
 	if err != nil {
 		return protocol.EventResult{}, err
 	}
@@ -222,14 +222,14 @@ var errRunAlreadyStarted = errors.New("workflow: run already started")
 
 // createRunEvent creates run runID from a run_created event, as an
 // events.createRun call does.
-func createRunEvent(ctx context.Context, world worlds.World, runID worlds.RunID, event worlds.EventsCreateEvent) (protocol.EventResult, error) {
+func createRunEvent(ctx context.Context, world worlds.World, runID worlds.RunID, event worlds.EventsCreateRequest) (protocol.EventResult, error) {
 	var data worlds.DataRunCreated
 	if len(event.Data) > 0 {
 		if err := json.Unmarshal(event.Data, &data); err != nil {
 			return protocol.EventResult{}, fmt.Errorf("%w: run_created: %w", worlds.ErrEventInvalid, err)
 		}
 	}
-	run := worlds.EventsCreateRunInput{
+	run := worlds.EventRunCreatedRequest{
 		RunID: runID, WorkflowName: data.WorkflowName, Input: data.Input, Attributes: data.Attributes,
 		DeploymentID: data.DeploymentID, EncryptionPublicKey: data.EncryptionPublicKey, ExecutionContext: data.ExecutionContext,
 		StartHook: data.StartHook, AllowReservedAttributes: data.AllowReservedAttributes, SpecVersion: event.SpecVersion,
@@ -260,7 +260,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 		if result.Run != nil {
 			return nil
 		}
-		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(event.RunID), ResolveData: worlds.ResolveDataAll})
+		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(event.RunID), ResolveData: worlds.ResolveDataAll})
 		if err != nil {
 			return err
 		}
@@ -270,7 +270,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 		if result.Step != nil {
 			return nil
 		}
-		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: worlds.RunID(event.RunID), StepID: worlds.StepID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
+		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: worlds.RunID(event.RunID), StepID: worlds.StepID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
 		if err != nil {
 			return err
 		}
@@ -280,7 +280,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 		if result.Hook != nil {
 			return nil
 		}
-		hook, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: worlds.HookID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
+		hook, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: worlds.HookID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
 		if err != nil {
 			return err
 		}
@@ -294,7 +294,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 // refusal, in order.
 func createEventBatch(ctx context.Context, world worlds.World, input protocol.EventsCreateBatchInput) (protocol.EventBatchResult, error) {
 	runID := worlds.RunID(input.RunID)
-	batch := worlds.EventsCreateBatchInput{RunID: runID, InBandCount: optionalInt(input.InBandCount), EventCount: optionalInt(input.EventCount)}
+	batch := worlds.EventsCreateBatchParams{RunID: runID, InBandCount: optionalInt(input.InBandCount), EventCount: optionalInt(input.EventCount)}
 	for _, given := range input.Events {
 		event, err := toNewEvent(given)
 		if err != nil {
@@ -312,7 +312,7 @@ func createEventBatch(ctx context.Context, world worlds.World, input protocol.Ev
 			result.Results[i].Err = worldError(item.Err)
 			continue
 		}
-		var event worlds.EventsCreateEvent
+		var event worlds.EventsCreateRequest
 		if i < len(batch.Events) {
 			event = batch.Events[i]
 		}
@@ -333,12 +333,12 @@ func createEventBatch(ctx context.Context, world worlds.World, input protocol.Ev
 }
 
 // toNewEvent returns the World's form of an event to append.
-func toNewEvent(given protocol.NewEvent) (worlds.EventsCreateEvent, error) {
+func toNewEvent(given protocol.NewEvent) (worlds.EventsCreateRequest, error) {
 	data, err := toEventData("NewEvent", given.EventType, given.Data)
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
-	event := worlds.EventsCreateEvent{
+	event := worlds.EventsCreateRequest{
 		EventType:     worlds.EventType(given.EventType),
 		CorrelationID: given.CorrelationID,
 		Data:          data,
@@ -356,7 +356,7 @@ func toNewEvent(given protocol.NewEvent) (worlds.EventsCreateEvent, error) {
 
 // fromEventResult returns the protocol's form of the result of appending
 // event to run runID.
-func fromEventResult(runID worlds.RunID, event worlds.EventsCreateEvent, created worlds.EventResult) (protocol.EventResult, error) {
+func fromEventResult(runID worlds.RunID, event worlds.EventsCreateRequest, created worlds.EventResult) (protocol.EventResult, error) {
 	written := worlds.Event{RunID: runID, EventID: created.EventID, EventType: created.EventType, CorrelationID: event.CorrelationID, Data: created.Data, CreatedAt: created.CreatedAt, SpecVersion: event.SpecVersion}
 	if created.Event != nil {
 		written = *created.Event
@@ -556,7 +556,7 @@ func fromEvent(event worlds.Event) (protocol.Event, error) {
 // queue queues input in a queue.publish span. In continuous trace mode the
 // message carries the trace context of the delivery that sends it, so the
 // run's deliveries chain into one trace, as the Workflow SDK sends them.
-func queue(ctx context.Context, world worlds.World, input worlds.QueueInput) (worlds.QueueResult, error) {
+func queue(ctx context.Context, world worlds.World, input worlds.QueueParams) (worlds.QueueResult, error) {
 	if invoke := input.Message.WorkflowInvoke; invoke != nil && continuousTrace(ctx) {
 		invoke.TraceCarrier = nil
 	}
@@ -565,7 +565,7 @@ func queue(ctx context.Context, world worlds.World, input worlds.QueueInput) (wo
 
 // queueBatch queues input with one QueueBatch in a queue.publish span, with
 // each message's trace context as queue sets it.
-func queueBatch(ctx context.Context, world worlds.World, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+func queueBatch(ctx context.Context, world worlds.World, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
 	for _, item := range input.Items {
 		if invoke := item.Message.WorkflowInvoke; invoke != nil && continuousTrace(ctx) {
 			invoke.TraceCarrier = nil
@@ -734,7 +734,7 @@ func fromExecutionContext(executionContext map[string]any) (map[string]protocol.
 
 // createRun makes an events.createRun call.
 func createRun(ctx context.Context, world worlds.World, input protocol.EventsCreateRunInput) (protocol.EventResult, error) {
-	run := worlds.EventsCreateRunInput{
+	run := worlds.EventRunCreatedRequest{
 		RunID: worlds.RunID(input.RunID), WorkflowName: input.WorkflowName, Input: input.Input, Attributes: input.Attributes,
 		DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey,
 		AllowReservedAttributes: input.AllowReservedAttributes, FromRunStarted: input.FromRunStarted,
@@ -758,7 +758,7 @@ func createRun(ctx context.Context, world worlds.World, input protocol.EventsCre
 	if err != nil {
 		return protocol.EventResult{}, err
 	}
-	return fromEventResult(run.RunID, worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCreated}, created)
+	return fromEventResult(run.RunID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated}, created)
 }
 
 // lockTick makes a locks.tick call on a World that runs lock ticks.
@@ -767,7 +767,7 @@ func lockTick(ctx context.Context, world worlds.World, input protocol.LockTickPa
 	if !ok {
 		return protocol.LockTickResult{}, fmt.Errorf("%w: the World does not run lock ticks", errors.ErrUnsupported)
 	}
-	tick, err := locks.LocksTick(ctx, worlds.LocksTickInput{ID: input.ID, DeploymentID: input.DeploymentID})
+	tick, err := locks.LocksTick(ctx, worlds.LocksTickParams{ID: input.ID, DeploymentID: input.DeploymentID})
 	if err != nil {
 		return protocol.LockTickResult{}, err
 	}

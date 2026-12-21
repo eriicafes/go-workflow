@@ -21,36 +21,36 @@ type Analytics interface {
 type AnalyticsRuns interface {
 	// RunsGet returns the summary of the run identified by RunID. It returns
 	// ErrRunNotFound when the run does not exist.
-	RunsGet(context.Context, AnalyticsRunsGetInput) (AnalyticsRun, error)
+	RunsGet(context.Context, AnalyticsRunsGetParams) (AnalyticsRun, error)
 	// RunsList returns the summaries of runs that match the input filters. It
 	// applies Pagination to the result.
-	RunsList(context.Context, AnalyticsRunsListInput) (Page[AnalyticsRun], error)
+	RunsList(context.Context, AnalyticsRunsListParams) (PaginatedResponse[AnalyticsRun], error)
 }
 
 // AnalyticsAttributes aggregates run attributes.
 type AnalyticsAttributes interface {
 	// AttributesList returns one aggregate per attribute key across the runs
 	// that match the input filters. It applies Pagination to the result.
-	AttributesList(context.Context, AnalyticsAttributesListInput) (Page[AnalyticsAttribute], error)
+	AttributesList(context.Context, AnalyticsAttributesListParams) (PaginatedResponse[AnalyticsAttribute], error)
 }
 
 // AnalyticsWaits reads the waits of a run.
 type AnalyticsWaits interface {
 	// WaitsGet returns the wait identified by RunID and WaitID. It returns
 	// ErrEventNotFound when the wait does not exist.
-	WaitsGet(context.Context, AnalyticsWaitsGetInput) (AnalyticsWait, error)
+	WaitsGet(context.Context, AnalyticsWaitsGetParams) (AnalyticsWait, error)
 	// WaitsList returns the waits in a run. It applies Pagination to the result.
-	WaitsList(context.Context, AnalyticsWaitsListInput) (Page[AnalyticsWait], error)
+	WaitsList(context.Context, AnalyticsWaitsListParams) (PaginatedResponse[AnalyticsWait], error)
 }
 
 type (
-	// AnalyticsRunsGetInput holds the arguments to AnalyticsRuns.RunsGet.
-	AnalyticsRunsGetInput struct {
+	// AnalyticsRunsGetParams holds the arguments to AnalyticsRuns.RunsGet.
+	AnalyticsRunsGetParams struct {
 		RunID RunID
 	}
-	// AnalyticsRunsListInput holds the arguments to AnalyticsRuns.RunsList.
+	// AnalyticsRunsListParams holds the arguments to AnalyticsRuns.RunsList.
 	// Unset filters match every run.
-	AnalyticsRunsListInput struct {
+	AnalyticsRunsListParams struct {
 		WorkflowName string
 		// Status selects runs in any of the listed statuses.
 		Status []Status
@@ -60,28 +60,28 @@ type (
 		// Attributes selects runs that have every listed key with the
 		// listed value.
 		Attributes map[string]string
-		Pagination Pagination
+		Pagination PaginationOptions
 	}
-	// AnalyticsAttributesListInput holds the arguments to AttributesList.
+	// AnalyticsAttributesListParams holds the arguments to AttributesList.
 	// Unset filters match every run.
-	AnalyticsAttributesListInput struct {
+	AnalyticsAttributesListParams struct {
 		WorkflowName string
 		// StartTime and EndTime bound the run creation time, inclusive.
 		StartTime  *time.Time
 		EndTime    *time.Time
-		Pagination Pagination
+		Pagination PaginationOptions
 	}
-	// AnalyticsWaitsGetInput holds the arguments to WaitsGet.
-	AnalyticsWaitsGetInput struct {
+	// AnalyticsWaitsGetParams holds the arguments to WaitsGet.
+	AnalyticsWaitsGetParams struct {
 		RunID  RunID
 		WaitID WaitID
 	}
-	// AnalyticsWaitsListInput holds the arguments to WaitsList. An empty
+	// AnalyticsWaitsListParams holds the arguments to WaitsList. An empty
 	// Status matches every wait.
-	AnalyticsWaitsListInput struct {
+	AnalyticsWaitsListParams struct {
 		RunID      RunID
 		Status     WaitStatus
-		Pagination Pagination
+		Pagination PaginationOptions
 	}
 )
 

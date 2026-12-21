@@ -41,7 +41,7 @@ type (
 		// Payloads are the payloads the hook received, in order.
 		Payloads [][]byte
 		// ClaimedBy is the hook that took the token, once applied.
-		ClaimedBy *worlds.HookForceClaim
+		ClaimedBy *worlds.HookClaimedFrom
 	}
 )
 
@@ -87,7 +87,7 @@ func (e *Execution) Hook(hookID worlds.HookID) HookState {
 	id := string(hookID)
 	state := HookState{Created: e.Settled(hookCreationID(id)), Conflict: e.conflicts[id], Payloads: e.received[id]}
 	if claim, ok := e.claims[id]; ok {
-		state.ClaimedBy = &worlds.HookForceClaim{RunID: worlds.RunID(claim.RunID), HookID: worlds.HookID(claim.HookID)}
+		state.ClaimedBy = &worlds.HookClaimedFrom{RunID: worlds.RunID(claim.RunID), HookID: worlds.HookID(claim.HookID)}
 	}
 	return state
 }

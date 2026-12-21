@@ -15,12 +15,12 @@ type Locks interface {
 	// LocksTick runs the tick a LockTickPayload names: it hands free slots
 	// of the tick's queue to waiting calls, and names the next tick while
 	// calls still wait.
-	LocksTick(context.Context, LocksTickInput) (LocksTickResult, error)
+	LocksTick(context.Context, LocksTickParams) (LocksTickResult, error)
 }
 
 type (
-	// LocksTickInput holds the arguments to LocksTick.
-	LocksTickInput struct {
+	// LocksTickParams holds the arguments to LocksTick.
+	LocksTickParams struct {
 		// ID is the tick, as the World named it.
 		ID string
 		// DeploymentID is the deployment the tick runs on.

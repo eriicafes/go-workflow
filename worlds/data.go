@@ -199,7 +199,7 @@ func (d StartHookDecision) Err() error {
 // a start hook candidate, with once the World recorded rejection for its run
 // ID: the rejection's *HookConflictError, or ErrStartHookRejected when input
 // carries another token.
-func StartHookRejectionRefusal(input EventsCreateRunInput, rejection StartHookDecision) error {
+func StartHookRejectionRefusal(input EventRunCreatedRequest, rejection StartHookDecision) error {
 	if input.StartHook != nil && rejection.Token != input.StartHook.Token {
 		return fmt.Errorf("%w: run %s was already decided for a different start hook token", ErrStartHookRejected, input.RunID)
 	}
@@ -211,7 +211,7 @@ func StartHookRejectionRefusal(input EventsCreateRunInput, rejection StartHookDe
 // runCreated, or nil when input repeats its accepted start. A start hook
 // candidate is refused with ErrStartHookRejected, and another creation with
 // ErrRunAlreadyExists.
-func ExistingRunRefusal(runCreated []byte, input EventsCreateRunInput) error {
+func ExistingRunRefusal(runCreated []byte, input EventRunCreatedRequest) error {
 	switch {
 	case RepeatsAcceptedStart(runCreated, input):
 		return nil
@@ -233,7 +233,7 @@ func StartHookCandidateExpired(runID RunID, now time.Time) bool {
 // candidate whose run_created recorded runCreated: both carry a start hook
 // with the same token. A World returns that run_created for it, never
 // ErrRunAlreadyExists.
-func RepeatsAcceptedStart(runCreated []byte, input EventsCreateRunInput) bool {
+func RepeatsAcceptedStart(runCreated []byte, input EventRunCreatedRequest) bool {
 	start := RunStartHook(runCreated)
 	return input.StartHook != nil && start != nil && start.Token == input.StartHook.Token
 }
@@ -279,7 +279,7 @@ const (
 )
 
 // RunCreatedData returns the Data of the run_created event of input.
-func RunCreatedData(input EventsCreateRunInput) ([]byte, error) {
+func RunCreatedData(input EventRunCreatedRequest) ([]byte, error) {
 	return json.Marshal(DataRunCreated{
 		WorkflowName:            input.WorkflowName,
 		Input:                   input.Input,
@@ -294,7 +294,7 @@ func RunCreatedData(input EventsCreateRunInput) ([]byte, error) {
 
 // startHookOf returns the start hook of input as run_created records it,
 // with its ID.
-func startHookOf(input EventsCreateRunInput) *StartHook {
+func startHookOf(input EventRunCreatedRequest) *StartHook {
 	if input.StartHook == nil {
 		return nil
 	}
@@ -525,10 +525,10 @@ type DataHookCreated struct {
 	IsSystem  bool   `json:"isSystem,omitempty" cbor:"isSystem,omitempty"`
 	// TokenRetentionUntil reserves the token until this time, including
 	// after the run ends.
-	TokenRetentionUntil *time.Time      `json:"tokenRetentionUntil,omitempty" cbor:"tokenRetentionUntil,omitempty"`
-	Force               bool            `json:"force,omitempty" cbor:"force,omitempty"`
-	ForceClaimedFrom    *HookForceClaim `json:"forceClaimedFrom,omitempty" cbor:"forceClaimedFrom,omitempty"`
-	ConflictingRunID    RunID           `json:"conflictingRunId,omitempty" cbor:"conflictingRunId,omitempty"`
+	TokenRetentionUntil *time.Time       `json:"tokenRetentionUntil,omitempty" cbor:"tokenRetentionUntil,omitempty"`
+	Force               bool             `json:"force,omitempty" cbor:"force,omitempty"`
+	ForceClaimedFrom    *HookClaimedFrom `json:"forceClaimedFrom,omitempty" cbor:"forceClaimedFrom,omitempty"`
+	ConflictingRunID    RunID            `json:"conflictingRunId,omitempty" cbor:"conflictingRunId,omitempty"`
 }
 
 // MarshalJSON records a conflict as its token and the run holding it.
@@ -585,16 +585,16 @@ func DecodeHookReceived(data []byte) []byte {
 // token the hook released. ForceClaimedBy is set when another hook took the
 // token with a forced claim.
 type HookDisposedEventData struct {
-	Token          string          `json:"token,omitempty" cbor:"token,omitempty"`
-	ForceClaimedBy *HookForceClaim `json:"forceClaimedBy,omitempty" cbor:"forceClaimedBy,omitempty"`
+	Token          string           `json:"token,omitempty" cbor:"token,omitempty"`
+	ForceClaimedBy *HookClaimedFrom `json:"forceClaimedBy,omitempty" cbor:"forceClaimedBy,omitempty"`
 }
 
 // DataAttrSet is the Data of an attr_set event. AllowReservedAttributes
 // records that the writer permitted keys with the reserved prefix.
 type DataAttrSet struct {
-	Changes                 []RunsAttributeChange `json:"changes" cbor:"changes"`
-	Writer                  AttributeWriter       `json:"writer" cbor:"writer"`
-	AllowReservedAttributes bool                  `json:"allowReservedAttributes,omitempty" cbor:"allowReservedAttributes,omitempty"`
+	Changes                 []AttributeChange `json:"changes" cbor:"changes"`
+	Writer                  AttributeWriter   `json:"writer" cbor:"writer"`
+	AllowReservedAttributes bool              `json:"allowReservedAttributes,omitempty" cbor:"allowReservedAttributes,omitempty"`
 }
 
 // WorkflowAttrSet reports whether an attr_set's Data was written by the
@@ -605,7 +605,7 @@ func WorkflowAttrSet(data []byte) bool {
 }
 
 // EncodeAttrSet returns the Data of the attr_set event that applies input.
-func EncodeAttrSet(input RunsSetAttributesInput) ([]byte, error) {
+func EncodeAttrSet(input RunsSetAttributesParams) ([]byte, error) {
 	data := DataAttrSet{Changes: input.Changes, Writer: AttributeWriter{Type: AttributeWriterWorkflow}, AllowReservedAttributes: input.AllowReservedAttributes}
 	if input.Writer != nil {
 		data.Writer = *input.Writer
@@ -635,10 +635,10 @@ const (
 // key order.
 func CheckAttributes(attributes map[string]string, allowReserved bool) error {
 	keys := slices.Sorted(maps.Keys(attributes))
-	changes := make([]RunsAttributeChange, len(keys))
+	changes := make([]AttributeChange, len(keys))
 	for index, key := range keys {
 		value := attributes[key]
-		changes[index] = RunsAttributeChange{Key: key, Value: &value}
+		changes[index] = AttributeChange{Key: key, Value: &value}
 	}
 	return CheckAttributeChanges(nil, changes, allowReserved)
 }
@@ -672,7 +672,7 @@ const (
 //     end with it.
 //   - Another step event is checked as CheckStepEvent says, and a
 //     hook_received and a hook_disposed against their hook first: nil.
-func FinishedRunRefusal(status Status, event EventsCreateEvent) error {
+func FinishedRunRefusal(status Status, event EventsCreateRequest) error {
 	switch event.EventType {
 	case EventTypeRunCancelled:
 		if status == StatusCancelled {
@@ -698,7 +698,7 @@ func FinishedRunRefusal(status Status, event EventsCreateEvent) error {
 
 // FinishedRunHookRefusal returns a *RunExpiredError for a hook_received on
 // a run in status that has finished, once its hook was found, or nil.
-func FinishedRunHookRefusal(status Status, event EventsCreateEvent) error {
+func FinishedRunHookRefusal(status Status, event EventsCreateRequest) error {
 	if event.EventType == EventTypeHookReceived && status.Terminal() {
 		return &RunExpiredError{RunStatus: status}
 	}
@@ -708,7 +708,7 @@ func FinishedRunHookRefusal(status Status, event EventsCreateEvent) error {
 // CheckResumeDigest returns ErrEventInvalid unless a hook_received's
 // ResumePayloadDigest is the digest of its payload, as the SDK's Postgres
 // World checks it. An empty digest is not checked.
-func CheckResumeDigest(event EventsCreateEvent, digest string) error {
+func CheckResumeDigest(event EventsCreateRequest, digest string) error {
 	if digest == "" || event.EventType != EventTypeHookReceived {
 		return nil
 	}
@@ -724,7 +724,7 @@ func CheckResumeDigest(event EventsCreateEvent, digest string) error {
 // hook and payload digest. A resume ID names one resume of one hook, and its
 // payload, when both resumes carry a digest: another is refused with
 // ErrEntityConflict.
-func CheckResumeReplay(event EventsCreateEvent, resumeDigest string, hookID HookID, digest string) error {
+func CheckResumeReplay(event EventsCreateRequest, resumeDigest string, hookID HookID, digest string) error {
 	if string(hookID) != event.CorrelationID {
 		return fmt.Errorf("%w: resume ID already recorded for hook %s", ErrEntityConflict, hookID)
 	}
@@ -748,7 +748,7 @@ const (
 // created FromRunStarted: otherwise ErrEventInvalid, or ErrStartHookRejected
 // for a run with a start hook. Its attributes must be within the limits of
 // CheckAttributes, or it returns ErrAttributeInvalid.
-func CheckRunCreation(input EventsCreateRunInput, now time.Time) error {
+func CheckRunCreation(input EventRunCreatedRequest, now time.Time) error {
 	if !input.FromRunStarted {
 		refused := ErrEventInvalid
 		if input.StartHook != nil {
@@ -771,7 +771,7 @@ func CheckRunCreation(input EventsCreateRunInput, now time.Time) error {
 // unless an attr_set's changes may apply to a run's attributes: each key and
 // value within the limits of CheckAttributes, each key changed once, and at
 // most MaxAttributesPerRun attributes after the changes.
-func CheckAttributeChanges(attributes map[string]string, changes []RunsAttributeChange, allowReserved bool) error {
+func CheckAttributeChanges(attributes map[string]string, changes []AttributeChange, allowReserved bool) error {
 	for _, change := range changes {
 		if err := checkAttributeKey(change.Key, allowReserved); err != nil {
 			return err
@@ -858,7 +858,7 @@ func CheckStepStart(retryAfter *time.Time, now time.Time) error {
 //     and a step_retrying are not checked against the run.
 //   - A step_started before the step's retry is due is refused with a
 //     *TooEarlyError.
-func CheckStepEvent(event EventsCreateEvent, exists bool, status Status, retryAfter *time.Time, runStatus Status, now time.Time) error {
+func CheckStepEvent(event EventsCreateRequest, exists bool, status Status, retryAfter *time.Time, runStatus Status, now time.Time) error {
 	switch event.EventType {
 	case EventTypeStepCreated:
 		if exists {
@@ -890,7 +890,7 @@ func CheckStepEvent(event EventsCreateEvent, exists bool, status Status, retryAf
 // CheckWaitCompletion returns ErrWaitCompletionOutOfBand for a
 // wait_completed written out of band to a run of spec version SpecVersion or
 // later.
-func CheckWaitCompletion(event EventsCreateEvent, inBand bool, runSpecVersion int) error {
+func CheckWaitCompletion(event EventsCreateRequest, inBand bool, runSpecVersion int) error {
 	if event.EventType == EventTypeWaitCompleted && !inBand && runSpecVersion >= SpecVersion {
 		return ErrWaitCompletionOutOfBand
 	}

@@ -116,7 +116,7 @@ func TestLockCallsAreReclaimedWhenTheirRunEnds(t *testing.T) {
 	if _, err := writeInBand(t, world, waiter, worlds.EventTypeLockCreated, "lock", lockCreated("key", 1)); err != nil {
 		t.Fatal(err)
 	}
-	ended, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: holder, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled}})
+	ended, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestLockWritesAreRefused(t *testing.T) {
 	ctx := context.Background()
 	runID := startRun(t, world, "")
 	data, _ := json.Marshal(lockCreated("key", 1))
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeLockCreated, CorrelationID: "lock", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: "lock", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band lock_created = %v", err)
 	}
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockFailed, "lock", worlds.DataLockFailed{Reason: "expired"}); !errors.Is(err, worlds.ErrEventInvalid) {
@@ -163,7 +163,7 @@ func TestLockWritesAreRefused(t *testing.T) {
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockCreated, "lock", lockCreated("key", 1)); !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("second lock_created = %v", err)
 	}
-	if _, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateEvent{{EventType: worlds.EventTypeLockReleased, CorrelationID: "lock", Data: []byte(`{"fencingToken":1}`)}}}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeLockReleased, CorrelationID: "lock", Data: []byte(`{"fencingToken":1}`)}}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("batched lock write = %v", err)
 	}
 	older := startRun(t, world, "")
@@ -208,13 +208,13 @@ func TestLocksTickHandsOnASlotWhoseLeaseRanOut(t *testing.T) {
 		t.Fatalf("other deployment's tick = %+v err=%v", elsewhere.LockTick, err)
 	}
 
-	tick, err := world.LocksTick(ctx, worlds.LocksTickInput{ID: queued.LockTick.ID, DeploymentID: "dpl_1"})
+	tick, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: queued.LockTick.ID, DeploymentID: "dpl_1"})
 	if err != nil || len(tick.LockHandoffs) != 0 || tick.Next == nil {
 		t.Fatalf("tick before the lease ran out = %+v err=%v", tick, err)
 	}
 	state.Entries[0].LeaseExpiresAt = time.Now().Add(-time.Second)
 	setLockState(t, world, "key", state)
-	tick, err = world.LocksTick(ctx, worlds.LocksTickInput{ID: queued.LockTick.ID, DeploymentID: "dpl_1"})
+	tick, err = world.LocksTick(ctx, worlds.LocksTickParams{ID: queued.LockTick.ID, DeploymentID: "dpl_1"})
 	if err != nil || len(tick.LockHandoffs) != 1 || tick.LockHandoffs[0].RunID != waiter || tick.Next == nil {
 		t.Fatalf("tick after the lease ran out = %+v err=%v", tick, err)
 	}
@@ -226,12 +226,12 @@ func TestLocksTickHandsOnASlotWhoseLeaseRanOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No call of dpl_1 waits any more, so its tick names no next.
-	tick, err = world.LocksTick(ctx, worlds.LocksTickInput{ID: queued.LockTick.ID, DeploymentID: "dpl_1"})
+	tick, err = world.LocksTick(ctx, worlds.LocksTickParams{ID: queued.LockTick.ID, DeploymentID: "dpl_1"})
 	if err != nil || len(tick.LockHandoffs) != 0 || tick.Next != nil {
 		t.Fatalf("tick with no waiter = %+v err=%v", tick, err)
 	}
 	for _, id := range []string{"lk:unknown", "not a tick"} {
-		if _, err := world.LocksTick(ctx, worlds.LocksTickInput{ID: id}); !errors.Is(err, worlds.ErrEventInvalid) {
+		if _, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: id}); !errors.Is(err, worlds.ErrEventInvalid) {
 			t.Fatalf("tick %q = %v", id, err)
 		}
 	}
@@ -241,7 +241,7 @@ func TestLocksTickHandsOnASlotWhoseLeaseRanOut(t *testing.T) {
 func startRun(t *testing.T, world *World, deploymentID string) worlds.RunID {
 	t.Helper()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w", DeploymentID: deploymentID, Input: []byte(`"in"`)}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w", DeploymentID: deploymentID, Input: []byte(`"in"`)}); err != nil {
 		t.Fatal(err)
 	}
 	return runID
@@ -256,13 +256,13 @@ func writeInBand(t *testing.T, world *World, runID worlds.RunID, eventType world
 		t.Fatal(err)
 	}
 	count := inBandCount(t, world, runID)
-	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID, Data: encoded}, Options: worlds.EventsCreateOptions{InBandCount: &count}})
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}, InBandCount: &count})
 }
 
 // inBandCount returns the run's in-band count.
 func inBandCount(t *testing.T, world *World, runID worlds.RunID) int {
 	t.Helper()
-	page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID})
+	page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}

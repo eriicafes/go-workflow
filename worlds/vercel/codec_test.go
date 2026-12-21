@@ -12,7 +12,7 @@ import (
 
 func TestStepStartedNamesTheInstance(t *testing.T) {
 	data, _ := json.Marshal(worlds.DataStepStarted{StepName: "step", Attempt: 1})
-	meta, _, err := encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_1", Data: data})
+	meta, _, err := encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_1", Data: data})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,13 +26,13 @@ func TestStepStartedNamesTheInstance(t *testing.T) {
 
 func TestHookEventsCarryTheirToken(t *testing.T) {
 	data, _ := json.Marshal(worlds.HookDisposedEventData{Token: "tok"})
-	meta, _, err := encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_1", Data: data})
+	meta, _, err := encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_1", Data: data})
 	if err != nil || meta["hookToken"] != "tok" {
 		t.Fatalf("hook_disposed meta = %v, %v, want its token as hookToken", meta, err)
 	}
 	// A payload names the token it was sent to the same way.
 	received, _ := json.Marshal(worlds.DataHookReceived{Payload: []byte(`"x"`), Token: "tok"})
-	meta, _, err = encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_1", Data: received})
+	meta, _, err = encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_1", Data: received})
 	if err != nil || meta["hookToken"] != "tok" {
 		t.Fatalf("hook_received meta = %v, %v, want its token as hookToken", meta, err)
 	}
@@ -42,7 +42,7 @@ func TestHookEventsCarryTheirToken(t *testing.T) {
 		t.Fatalf("stored hook_received = %s, %v", back, err)
 	}
 	// One written without data names none.
-	meta, _, err = encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_1"})
+	meta, _, err = encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_1"})
 	if _, named := meta["hookToken"]; err != nil || named {
 		t.Fatalf("hook_disposed without data = %v, %v", meta, err)
 	}
@@ -57,7 +57,7 @@ func TestHookEventsCarryTheirToken(t *testing.T) {
 func TestStepResultCarriesItsLatencies(t *testing.T) {
 	ttfs, stso := 12.5, 3.0
 	data, _ := json.Marshal(worlds.DataStepResult{StepName: "step", Attempt: 1, TTFS: &ttfs, STSO: &stso, StepCount: 2, EventCount: 9, Optimizations: []string{"turbo"}})
-	meta, _, err := encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_1", Data: data})
+	meta, _, err := encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_1", Data: data})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestStepResultCarriesItsLatencies(t *testing.T) {
 	}
 	// One without them names none.
 	plain, _ := json.Marshal(worlds.DataStepResult{StepName: "step", Attempt: 1})
-	meta, _, _ = encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_1", Data: plain})
+	meta, _, _ = encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_1", Data: plain})
 	for _, key := range []string{"ttfs", "stso", "rsfs", "stepCount", "eventCount", "finalSchedulingReplay", "optimizations"} {
 		if _, set := meta[key]; set {
 			t.Errorf("step_completed without latencies has %s", key)
@@ -85,7 +85,7 @@ func TestRunCancelledCarriesItsReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta, _, err := encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled, Data: data})
+	meta, _, err := encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled, Data: data})
 	if err != nil || meta["cancelReason"] != "superseded" {
 		t.Fatalf("run_cancelled meta = %v, %v, want its reason", meta, err)
 	}
@@ -94,7 +94,7 @@ func TestRunCancelledCarriesItsReason(t *testing.T) {
 		t.Fatalf("stored run_cancelled = %s, %v", stored, err)
 	}
 	// A cancellation without a reason has no data either way.
-	meta, _, _ = encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled})
+	meta, _, _ = encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled})
 	stored, _ = eventData(wireEvent{EventType: string(worlds.EventTypeRunCancelled), Data: map[string]any{}})
 	if _, set := meta["cancelReason"]; set || stored != nil {
 		t.Fatalf("run_cancelled without a reason = %v, %s", meta, stored)
@@ -128,7 +128,7 @@ func TestRateAndLockEventsCarryTheirMeta(t *testing.T) {
 			map[string]any{"lockFencingToken": uint64(2), "lockAcquiredSlot": uint64(4)}, nil},
 	} {
 		data, _ := json.Marshal(test.data)
-		meta, _, err := encodeEvent(worlds.EventsCreateEvent{EventType: test.event, CorrelationID: "call_1", Data: data})
+		meta, _, err := encodeEvent(worlds.EventsCreateRequest{EventType: test.event, CorrelationID: "call_1", Data: data})
 		if err != nil {
 			t.Fatalf("%s: %v", test.event, err)
 		}
@@ -171,11 +171,11 @@ func TestDecidedRateAndLockEventsReadTheirTimes(t *testing.T) {
 
 func TestConsumedThroughIsSentAndRead(t *testing.T) {
 	through := uint64(7)
-	meta, _, err := encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled, ConsumedThrough: &through})
+	meta, _, err := encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled, ConsumedThrough: &through})
 	if err != nil || meta["consumedThrough"] != through {
 		t.Fatalf("meta = %v, %v, want consumedThrough 7", meta, err)
 	}
-	if meta, _, _ := encodeEvent(worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled}); meta["consumedThrough"] != nil {
+	if meta, _, _ := encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}); meta["consumedThrough"] != nil {
 		t.Fatalf("meta = %v, want no consumedThrough", meta)
 	}
 	for name, value := range map[string]map[string]any{

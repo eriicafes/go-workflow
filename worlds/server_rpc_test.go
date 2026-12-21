@@ -43,7 +43,7 @@ func TestRPCRejectsUnsupportedContentAndReportsEnvelopeErrors(t *testing.T) {
 }
 
 func TestRPCClassifiesMissingWorldRecordsAsNotFound(t *testing.T) {
-	input, err := cbor.Marshal(worlds.RunsGetInput{RunID: "wrun_missing"})
+	input, err := cbor.Marshal(worlds.RunsGetParams{RunID: "wrun_missing"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 	world := testworld.New(nil)
 	defer world.Close()
 	ctx := context.Background()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runRpcInterfaces, WorkflowName: "test"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runRpcInterfaces, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	dueAt := time.Now().Add(time.Minute).UTC()
@@ -83,7 +83,7 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runRpcInterfaces, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_rpc", Data: payload}})
+	created, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runRpcInterfaces, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_rpc", Data: payload}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,12 +119,12 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 	}
 
 	var event worlds.Event
-	call("events.get", worlds.EventsGetInput{RunID: runRpcInterfaces, EventID: created.EventID}, &event)
+	call("events.get", worlds.EventsGetParams{RunID: runRpcInterfaces, EventID: created.EventID}, &event)
 	if event.EventID != created.EventID {
 		t.Fatalf("event = %#v", event)
 	}
-	var waits worlds.Page[worlds.AnalyticsWait]
-	call("analytics.waits.list", worlds.AnalyticsWaitsListInput{RunID: runRpcInterfaces}, &waits)
+	var waits worlds.PaginatedResponse[worlds.AnalyticsWait]
+	call("analytics.waits.list", worlds.AnalyticsWaitsListParams{RunID: runRpcInterfaces}, &waits)
 	if len(waits.Data) != 1 || waits.Data[0].WaitID != "wait_rpc" {
 		t.Fatalf("waits = %#v", waits)
 	}
@@ -147,15 +147,15 @@ func assertRPCError(t *testing.T, response *httptest.ResponseRecorder, code stri
 func TestRPCEncodesTimesAsTaggedRFC3339(t *testing.T) {
 	ctx := context.Background()
 	world := testworld.New(nil)
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runTime, WorkflowName: "time"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runTime, WorkflowName: "time"}); err != nil {
 		t.Fatal(err)
 	}
-	want, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runTime})
+	want, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runTime})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	input, err := cbor.Marshal(worlds.RunsGetInput{RunID: runTime})
+	input, err := cbor.Marshal(worlds.RunsGetParams{RunID: runTime})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 	handler := worlds.HTTPHandler(testworld.New(nil), "")
 
 	// A run created without an ID gets one, and the result carries the run.
-	created := callRPC(t, handler, "events.createRun", worlds.EventsCreateRunInput{WorkflowName: "rpc", Input: []byte(`"in"`)})
+	created := callRPC(t, handler, "events.createRun", worlds.EventRunCreatedRequest{WorkflowName: "rpc", Input: []byte(`"in"`)})
 	var run worlds.Run
 	if err := cbor.Unmarshal(created["run"], &run); err != nil || run.RunID == "" || run.WorkflowName != "rpc" {
 		t.Fatalf("createRun run = %#v err=%v", run, err)
@@ -238,7 +238,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 
 	// A step event carries the step it changed, and no run.
 	stepData, _ := json.Marshal(worlds.DataStepCreated{StepName: "pkg.step", Input: json.RawMessage(`1`)})
-	step := callRPC(t, handler, "events.create", worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}})
+	step := callRPC(t, handler, "events.create", worlds.EventsCreateParams{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}})
 	if _, ok := step["run"]; ok {
 		t.Fatalf("step event result has a run: %v", step)
 	}
@@ -254,7 +254,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 	// A batch reports each event's own outcome: a repeated run_started is
 	// refused, while the wait is committed.
 	waitData, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)})
-	batch := callRPC(t, handler, "events.createBatch", worlds.EventsCreateBatchInput{RunID: run.RunID, Events: []worlds.EventsCreateEvent{
+	batch := callRPC(t, handler, "events.createBatch", worlds.EventsCreateBatchParams{RunID: run.RunID, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_rpc", Data: waitData},
@@ -283,7 +283,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 // World whose connection drops after the commit would.
 type failingBatchWorld struct{ *testworld.World }
 
-func (w failingBatchWorld) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
+func (w failingBatchWorld) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
 	if _, err := w.World.EventsCreateBatch(ctx, input); err != nil {
 		return worlds.EventBatchResult{}, err
 	}
@@ -294,18 +294,18 @@ func TestRPCBatchDoesNotReappendAfterAnInternalError(t *testing.T) {
 	world := testworld.New(nil)
 	defer world.Close()
 	ctx := context.Background()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runBatch, WorkflowName: "rpc"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runBatch, WorkflowName: "rpc"}); err != nil {
 		t.Fatal(err)
 	}
 	handler := worlds.HTTPHandler(failingBatchWorld{world}, "")
-	encoded, _ := cbor.Marshal(worlds.EventsCreateBatchInput{RunID: runBatch, Events: []worlds.EventsCreateEvent{{EventType: worlds.EventTypeAttrSet, Data: []byte(`{"changes":[]}`)}}})
+	encoded, _ := cbor.Marshal(worlds.EventsCreateBatchParams{RunID: runBatch, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeAttrSet, Data: []byte(`{"changes":[]}`)}}})
 	body, _ := cbor.Marshal(rpcRequest{Method: "events.createBatch", Input: encoded})
 	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
 	request.Header.Set("Content-Type", worlds.RPCContentType)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	assertRPCError(t, response, "internal")
-	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runBatch})
+	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runBatch})
 	if err != nil || len(page.Data) != 2 {
 		t.Fatalf("events = %d, err = %v, want run_created and one attr_set", len(page.Data), err)
 	}
@@ -313,13 +313,13 @@ func TestRPCBatchDoesNotReappendAfterAnInternalError(t *testing.T) {
 
 func TestRPCCreatedEventKeepsItsDataWithoutResolveData(t *testing.T) {
 	handler := worlds.HTTPHandler(testworld.New(nil), "")
-	created := callRPC(t, handler, "events.createRun", worlds.EventsCreateRunInput{WorkflowName: "rpc"})
+	created := callRPC(t, handler, "events.createRun", worlds.EventRunCreatedRequest{WorkflowName: "rpc"})
 	var run worlds.Run
 	if err := cbor.Unmarshal(created["run"], &run); err != nil {
 		t.Fatal(err)
 	}
 	stepData, _ := json.Marshal(worlds.DataStepCreated{StepName: "pkg.step", Input: json.RawMessage(`"in"`)})
-	step := callRPC(t, handler, "events.create", worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}, Options: worlds.EventsCreateOptions{ResolveData: worlds.EventsResolveDataNone}})
+	step := callRPC(t, handler, "events.create", worlds.EventsCreateParams{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}, ResolveData: worlds.EventsResolveDataNone})
 	var event worlds.Event
 	if err := cbor.Unmarshal(step["event"], &event); err != nil || string(event.Data) != string(stepData) {
 		t.Fatalf("created event data = %s, err = %v, want %s", event.Data, err, stepData)
@@ -332,12 +332,12 @@ type recordingWaitWorld struct {
 	timeout, wait time.Duration
 }
 
-func (w *recordingWaitWorld) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
+func (w *recordingWaitWorld) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
 	w.timeout = input.Timeout
-	return w.World.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID})
+	return w.World.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID})
 }
 
-func (w *recordingWaitWorld) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResult, error) {
+func (w *recordingWaitWorld) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
 	w.wait = input.Wait
 	input.Wait = 0
 	return w.World.StreamsGetChunks(ctx, input)
@@ -346,12 +346,12 @@ func (w *recordingWaitWorld) StreamsGetChunks(ctx context.Context, input worlds.
 func TestRPCCapsWaits(t *testing.T) {
 	world := &recordingWaitWorld{World: testworld.New(nil)}
 	defer world.Close()
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runWait, WorkflowName: "rpc"}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runWait, WorkflowName: "rpc"}); err != nil {
 		t.Fatal(err)
 	}
 	handler := worlds.HTTPHandler(world, "")
-	callRPC(t, handler, "runs.waitForTerminalStatus", worlds.RunsWaitForTerminalStatusInput{RunID: runWait, Timeout: time.Hour})
-	callRPC(t, handler, "streams.getChunks", worlds.StreamsGetChunksInput{RunID: runWait, Name: "s", Wait: time.Hour})
+	callRPC(t, handler, "runs.waitForTerminalStatus", worlds.RunsWaitForTerminalStatusParams{RunID: runWait, Timeout: time.Hour})
+	callRPC(t, handler, "streams.getChunks", worlds.StreamsGetChunksOptions{RunID: runWait, Name: "s", Wait: time.Hour})
 	if world.timeout != 30*time.Second || world.wait != 30*time.Second {
 		t.Fatalf("timeout = %s, wait = %s, want 30s each", world.timeout, world.wait)
 	}
@@ -421,7 +421,7 @@ func TestHTTPHandlerWithClientMiddlewareWrapsInOrder(t *testing.T) {
 // noDeleteWorld is a World that does not delete run data.
 type noDeleteWorld struct{ *testworld.World }
 
-func (noDeleteWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
+func (noDeleteWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
 	return worlds.RunsDeleteDataManyResult{}, errors.ErrUnsupported
 }
 
@@ -429,31 +429,31 @@ func TestRPCDeletesRunData(t *testing.T) {
 	ctx := context.Background()
 	world := testworld.NewManual(nil)
 	client := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runDelete, WorkflowName: "wf", Input: []byte(`"input"`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runDelete, WorkflowName: "wf", Input: []byte(`"input"`)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, eventType := range []worlds.EventType{worlds.EventTypeRunStarted, worlds.EventTypeRunCancelled} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runDelete, Event: worlds.EventsCreateEvent{EventType: eventType}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runDelete, Event: worlds.EventsCreateRequest{EventType: eventType}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	result, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runDelete, "wrun_missing"}})
+	result, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runDelete, "wrun_missing"}})
 	want := worlds.RunsDeleteDataManyResult{
 		Summary: worlds.DeleteDataSummary{Requested: 2, Deleted: 1, NotFound: 1},
-		Results: []worlds.DeleteDataResult{{RunID: runDelete, Outcome: worlds.DeleteDataDeleted}, {RunID: "wrun_missing", Outcome: worlds.DeleteDataNotFound}},
+		Results: []worlds.RunsDeleteDataResult{{RunID: runDelete, Outcome: worlds.DeleteDataDeleted}, {RunID: "wrun_missing", Outcome: worlds.DeleteDataNotFound}},
 	}
 	if err != nil || result.Summary != want.Summary || len(result.Results) != 2 || result.Results[0] != want.Results[0] || result.Results[1] != want.Results[1] {
 		t.Fatalf("delete = %+v, %v", result, err)
 	}
-	run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runDelete})
+	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: runDelete})
 	if err != nil || run.ExpiredAt == nil || run.Input != nil {
 		t.Fatalf("deleted run = %+v, %v", run, err)
 	}
-	if _, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
+	if _, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
 		t.Fatalf("empty delete error = %v", err)
 	}
 	unsupported := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(noDeleteWorld{world}, "")))
-	if _, err := unsupported.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runDelete}}); !errors.Is(err, errors.ErrUnsupported) {
+	if _, err := unsupported.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runDelete}}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("unsupported delete error = %v", err)
 	}
 }
@@ -461,13 +461,13 @@ func TestRPCDeletesRunData(t *testing.T) {
 // throttledWorld is a World that refuses deletions for its rate limit.
 type throttledWorld struct{ *testworld.World }
 
-func (throttledWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
+func (throttledWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
 	return worlds.RunsDeleteDataManyResult{}, &worlds.ThrottleError{Cause: errors.New("busy"), After: 3 * time.Second}
 }
 
 func TestRPCCarriesThrottling(t *testing.T) {
 	client := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(throttledWorld{testworld.NewManual(nil)}, "")))
-	_, err := client.RunsDeleteDataMany(context.Background(), worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{"wrun_1"}})
+	_, err := client.RunsDeleteDataMany(context.Background(), worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{"wrun_1"}})
 	var throttle *worlds.ThrottleError
 	if !errors.As(err, &throttle) || throttle.After != 3*time.Second {
 		t.Fatalf("throttled error = %v", err)
@@ -498,7 +498,7 @@ func TestRPCQueueBatchCarriesEachItemsOutcome(t *testing.T) {
 	manual := testworld.NewManual(nil)
 	defer manual.Close()
 	handler := worlds.HTTPHandler(refusingQueue{World: manual, refuse: "wrun_b", cause: &worlds.ThrottleError{}}, httpPrefix)
-	encoded, err := cbor.Marshal(worlds.QueueBatchInput{QueueName: worlds.WorkflowQueueName("w"), Items: []worlds.QueueBatchItem{
+	encoded, err := cbor.Marshal(worlds.QueueBatchParams{QueueName: worlds.WorkflowQueueName("w"), Items: []worlds.QueueBatchItem{
 		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_a"}}},
 		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_b"}}},
 	}})
@@ -527,7 +527,7 @@ func TestRPCQueueBatchCarriesEachItemsOutcome(t *testing.T) {
 // undecidedStartWorld is a World whose start hook admission is switched off.
 type undecidedStartWorld struct{ *testworld.World }
 
-func (undecidedStartWorld) EventsCreateRun(context.Context, worlds.EventsCreateRunInput) (worlds.EventResult, error) {
+func (undecidedStartWorld) EventsCreateRun(context.Context, worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	return worlds.EventResult{}, fmt.Errorf("%w: off", worlds.ErrStartHookDisabled)
 }
 
@@ -537,7 +537,7 @@ func TestRPCCarriesAnUnconfirmedStart(t *testing.T) {
 	defer manual.Close()
 	client := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(undecidedStartWorld{manual}, "")))
 	runID := worlds.NewRunID()
-	_, err := client.RunsCreate(context.Background(), worlds.ClientRunsCreateInput{EventsCreateRunInput: worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token"}}})
+	_, err := client.RunsCreate(context.Background(), worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token"}}})
 	var unconfirmed *worlds.StartError
 	if !errors.As(err, &unconfirmed) || unconfirmed.RunID != runID || unconfirmed.Stage != worlds.StartStageAdmission {
 		t.Fatalf("start error = %v, want a *StartError for the run's admission", err)
@@ -550,7 +550,7 @@ type refusingWorld struct {
 	err error
 }
 
-func (w refusingWorld) EventsCreate(context.Context, worlds.EventsCreateInput) (worlds.EventResult, error) {
+func (w refusingWorld) EventsCreate(context.Context, worlds.EventsCreateParams) (worlds.EventResult, error) {
 	return worlds.EventResult{}, w.err
 }
 
@@ -560,10 +560,10 @@ func TestRPCFailuresCarryEveryErrorOfTheirChain(t *testing.T) {
 	cancel := func(refusal error) error {
 		handler := worlds.HTTPHandler(refusingWorld{World: world, err: refusal}, "")
 		client := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(handler))
-		return client.RunsCancel(context.Background(), worlds.ClientRunsCancelInput{RunID: "wrun_x"})
+		return client.RunsCancel(context.Background(), worlds.ClientRunsCancelParams{RunID: "wrun_x"})
 	}
 
-	err := cancel(worlds.FinishedRunRefusal(worlds.StatusCompleted, worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled}))
+	err := cancel(worlds.FinishedRunRefusal(worlds.StatusCompleted, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}))
 	if expired, ok := errors.AsType[*worlds.RunExpiredError](err); !ok || expired.RunStatus != worlds.StatusCompleted || !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("finished run refusal = %v, want ErrEntityConflict and a *RunExpiredError", err)
 	}

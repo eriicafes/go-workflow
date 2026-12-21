@@ -35,19 +35,19 @@ func TestCheckAttributesMatchesTheSDKLimits(t *testing.T) {
 
 func TestCheckAttributeChangesUsesTheSDKMessages(t *testing.T) {
 	value := func(s string) *string { return &s }
-	overCap := make([]RunsAttributeChange, MaxAttributesPerRun+1)
+	overCap := make([]AttributeChange, MaxAttributesPerRun+1)
 	for index := range overCap {
-		overCap[index] = RunsAttributeChange{Key: fmt.Sprint("k", index), Value: value("v")}
+		overCap[index] = AttributeChange{Key: fmt.Sprint("k", index), Value: value("v")}
 	}
 	for _, test := range []struct {
-		changes []RunsAttributeChange
+		changes []AttributeChange
 		message string
 	}{
-		{[]RunsAttributeChange{{Key: "$system", Value: value("x")}}, `Attribute key "$system" starts with reserved prefix "$" — that namespace is reserved for framework/library code. Set { allowReservedAttributes: true } only if your caller is framework-level.`},
-		{[]RunsAttributeChange{{Key: "", Value: value("v")}}, "Attribute key must not be empty"},
-		{[]RunsAttributeChange{{Key: strings.Repeat("<", 257), Value: value("v")}}, `Attribute key length 257 exceeds limit 256: "` + strings.Repeat("<", 32) + "\"\u2026"},
-		{[]RunsAttributeChange{{Key: "note", Value: value(strings.Repeat("é", 200))}}, "Attribute value byte length 400 exceeds limit 256"},
-		{[]RunsAttributeChange{{Key: "a", Value: value("1")}, {Key: "a", Value: nil}}, `Attribute key "a" appears more than once in the same batch`},
+		{[]AttributeChange{{Key: "$system", Value: value("x")}}, `Attribute key "$system" starts with reserved prefix "$" — that namespace is reserved for framework/library code. Set { allowReservedAttributes: true } only if your caller is framework-level.`},
+		{[]AttributeChange{{Key: "", Value: value("v")}}, "Attribute key must not be empty"},
+		{[]AttributeChange{{Key: strings.Repeat("<", 257), Value: value("v")}}, `Attribute key length 257 exceeds limit 256: "` + strings.Repeat("<", 32) + "\"\u2026"},
+		{[]AttributeChange{{Key: "note", Value: value(strings.Repeat("é", 200))}}, "Attribute value byte length 400 exceeds limit 256"},
+		{[]AttributeChange{{Key: "a", Value: value("1")}, {Key: "a", Value: nil}}, `Attribute key "a" appears more than once in the same batch`},
 		{overCap, "Run attribute count would exceed limit 64 (post-merge 65)"},
 	} {
 		err := CheckAttributeChanges(nil, test.changes, false)
@@ -98,10 +98,10 @@ func TestHookConflictRecordsOnlyItsTokenAndHolder(t *testing.T) {
 }
 
 func TestCheckAttrSetRefusesDataOverTheLimit(t *testing.T) {
-	var changes []RunsAttributeChange
+	var changes []AttributeChange
 	for index := range 40 {
 		value := strings.Repeat("v", MaxAttributeValueBytes)
-		changes = append(changes, RunsAttributeChange{Key: fmt.Sprintf("key-%d", index), Value: &value})
+		changes = append(changes, AttributeChange{Key: fmt.Sprintf("key-%d", index), Value: &value})
 	}
 	data, err := json.Marshal(DataAttrSet{Changes: changes})
 	if err != nil || len(data) <= MaxAttrSetDataBytes {
@@ -117,7 +117,7 @@ func TestCheckAttrSetRefusesDataOverTheLimit(t *testing.T) {
 
 func TestAttrSetDataSizeCountsMarkupAsWritten(t *testing.T) {
 	value := "<a&b>"
-	data, err := json.Marshal(DataAttrSet{Changes: []RunsAttributeChange{{Key: "k", Value: &value}}})
+	data, err := json.Marshal(DataAttrSet{Changes: []AttributeChange{{Key: "k", Value: &value}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,9 +128,9 @@ func TestAttrSetDataSizeCountsMarkupAsWritten(t *testing.T) {
 }
 
 func TestCheckAttributeChangesCountsOnlySets(t *testing.T) {
-	var removals []RunsAttributeChange
+	var removals []AttributeChange
 	for index := range MaxAttributesPerRun + 1 {
-		removals = append(removals, RunsAttributeChange{Key: fmt.Sprintf("key-%d", index)})
+		removals = append(removals, AttributeChange{Key: fmt.Sprintf("key-%d", index)})
 	}
 	if err := CheckAttributeChanges(nil, removals, false); err != nil {
 		t.Fatalf("removals of unknown keys = %v", err)

@@ -240,13 +240,13 @@ func (b *bodyRecorder) Write(data []byte) (int, error) {
 // dumpEvents logs every run's events, for HARNESS_DEBUG.
 func dumpEvents(world worlds.World) {
 	ctx := context.Background()
-	runs, err := world.RunsList(ctx, worlds.RunsListInput{ResolveData: worlds.ResolveDataNone})
+	runs, err := world.RunsList(ctx, worlds.RunsListParams{ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		log.Printf("harness: list runs: %v", err)
 		return
 	}
 	for _, run := range runs.Data {
-		page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: run.RunID})
+		page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: run.RunID})
 		if err != nil {
 			log.Printf("harness: list events of %s: %v", run.RunID, err)
 			continue

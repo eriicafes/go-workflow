@@ -34,7 +34,7 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 		return err
 	}
 	for _, run := range runs {
-		flow := worlds.QueueInput{
+		flow := worlds.QueueParams{
 			QueueName: worlds.WorkflowQueueName(run.workflowName),
 			Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.runID, RunSpecVersion: run.specVersion}},
 			Opts:      worlds.QueueOptions{DeploymentID: run.deploymentID, IdempotencyKey: "startup-recovery:" + string(run.runID), SpecVersion: run.specVersion},

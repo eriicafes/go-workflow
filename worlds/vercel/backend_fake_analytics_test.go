@@ -34,10 +34,10 @@ func (f *fakeBackend) analytics(ctx context.Context, writer http.ResponseWriter,
 	switch {
 	case len(parts) == 2 && parts[0] == "runs":
 		var run worlds.AnalyticsRun
-		run, err = store.RunsGet(ctx, worlds.AnalyticsRunsGetInput{RunID: worlds.RunID(parts[1])})
+		run, err = store.RunsGet(ctx, worlds.AnalyticsRunsGetParams{RunID: worlds.RunID(parts[1])})
 		value = wireAnalyticsRun(run)
 	case len(parts) == 1 && parts[0] == "runs":
-		input := worlds.AnalyticsRunsListInput{WorkflowName: first("workflowName"), Pagination: pagination(query)}
+		input := worlds.AnalyticsRunsListParams{WorkflowName: first("workflowName"), Pagination: pagination(query)}
 		input.StartTime, input.EndTime = window()
 		if status := first("status"); status != "" {
 			input.Status = []worlds.Status{worlds.Status(status)}
@@ -45,24 +45,24 @@ func (f *fakeBackend) analytics(ctx context.Context, writer http.ResponseWriter,
 		if attributes := first("attributes"); attributes != "" {
 			_ = json.Unmarshal([]byte(attributes), &input.Attributes)
 		}
-		var page worlds.Page[worlds.AnalyticsRun]
+		var page worlds.PaginatedResponse[worlds.AnalyticsRun]
 		page, err = store.RunsList(ctx, input)
 		value = wirePage(page, wireAnalyticsRun)
 	case len(parts) == 1 && parts[0] == "attributes":
-		input := worlds.AnalyticsAttributesListInput{WorkflowName: first("workflowName"), Pagination: pagination(query)}
+		input := worlds.AnalyticsAttributesListParams{WorkflowName: first("workflowName"), Pagination: pagination(query)}
 		input.StartTime, input.EndTime = window()
-		var page worlds.Page[worlds.AnalyticsAttribute]
+		var page worlds.PaginatedResponse[worlds.AnalyticsAttribute]
 		page, err = store.AttributesList(ctx, input)
 		value = wirePage(page, func(attribute worlds.AnalyticsAttribute) map[string]any {
 			return map[string]any{"key": attribute.Key, "runCount": attribute.RunCount, "firstSeenAt": naive(attribute.FirstSeenAt), "lastSeenAt": naive(attribute.LastSeenAt)}
 		})
 	case len(parts) == 4 && parts[0] == "runs" && parts[2] == "steps":
 		var step worlds.AnalyticsStep
-		step, err = store.StepsGet(ctx, worlds.AnalyticsStepsGetInput{RunID: worlds.RunID(parts[1]), StepID: worlds.StepID(parts[3])})
+		step, err = store.StepsGet(ctx, worlds.AnalyticsStepsGetParams{RunID: worlds.RunID(parts[1]), StepID: worlds.StepID(parts[3])})
 		value = wireAnalyticsStep(step)
 	case len(parts) == 3 && parts[0] == "runs" && parts[2] == "steps":
-		var page worlds.Page[worlds.AnalyticsStep]
-		page, err = store.StepsList(ctx, worlds.AnalyticsStepsListInput{RunID: worlds.RunID(parts[1]), Pagination: pagination(query)})
+		var page worlds.PaginatedResponse[worlds.AnalyticsStep]
+		page, err = store.StepsList(ctx, worlds.AnalyticsStepsListParams{RunID: worlds.RunID(parts[1]), Pagination: pagination(query)})
 		value = wirePage(page, wireAnalyticsStep)
 	case len(parts) == 4 && parts[0] == "runs" && parts[2] == "events" && parts[3] == "get-many" && request.Method == http.MethodPost:
 		var body struct {
@@ -71,7 +71,7 @@ func (f *fakeBackend) analytics(ctx context.Context, writer http.ResponseWriter,
 		data, _ := io.ReadAll(request.Body)
 		if err = cborDecode.Unmarshal(data, &body); err == nil {
 			var events []worlds.AnalyticsEvent
-			events, err = store.EventsGetMany(ctx, worlds.AnalyticsEventsGetManyInput{RunID: worlds.RunID(parts[1]), EventIDs: body.EventIDs})
+			events, err = store.EventsGetMany(ctx, worlds.AnalyticsEventsGetManyParams{RunID: worlds.RunID(parts[1]), EventIDs: body.EventIDs})
 			wire := make([]map[string]any, len(events))
 			for i, event := range events {
 				wire[i] = wireAnalyticsEvent(event)
@@ -80,27 +80,27 @@ func (f *fakeBackend) analytics(ctx context.Context, writer http.ResponseWriter,
 		}
 	case len(parts) == 4 && parts[0] == "runs" && parts[2] == "events":
 		var event worlds.AnalyticsEvent
-		event, err = store.EventsGet(ctx, worlds.AnalyticsEventsGetInput{RunID: worlds.RunID(parts[1]), EventID: worlds.EventID(parts[3])})
+		event, err = store.EventsGet(ctx, worlds.AnalyticsEventsGetParams{RunID: worlds.RunID(parts[1]), EventID: worlds.EventID(parts[3])})
 		value = wireAnalyticsEvent(event)
 	case len(parts) == 3 && parts[0] == "runs" && parts[2] == "events":
-		var page worlds.Page[worlds.AnalyticsEvent]
-		page, err = store.EventsList(ctx, worlds.AnalyticsEventsListInput{RunID: worlds.RunID(parts[1]), EventType: worlds.EventType(first("eventType")), CorrelationID: first("correlationId"), Pagination: pagination(query)})
+		var page worlds.PaginatedResponse[worlds.AnalyticsEvent]
+		page, err = store.EventsList(ctx, worlds.AnalyticsEventsListParams{RunID: worlds.RunID(parts[1]), EventType: worlds.EventType(first("eventType")), CorrelationID: first("correlationId"), Pagination: pagination(query)})
 		value = wirePage(page, wireAnalyticsEvent)
 	case len(parts) == 2 && parts[0] == "hooks":
 		var hook worlds.AnalyticsHook
-		hook, err = store.HooksGet(ctx, worlds.AnalyticsHooksGetInput{HookID: worlds.HookID(parts[1]), RunID: worlds.RunID(first("runId"))})
+		hook, err = store.HooksGet(ctx, worlds.AnalyticsHooksGetParams{HookID: worlds.HookID(parts[1]), RunID: worlds.RunID(first("runId"))})
 		value = wireAnalyticsHook(hook)
 	case len(parts) == 1 && parts[0] == "hooks":
-		var page worlds.Page[worlds.AnalyticsHook]
-		page, err = store.HooksList(ctx, worlds.AnalyticsHooksListInput{RunID: worlds.RunID(first("runId")), Pagination: pagination(query)})
+		var page worlds.PaginatedResponse[worlds.AnalyticsHook]
+		page, err = store.HooksList(ctx, worlds.AnalyticsHooksListParams{RunID: worlds.RunID(first("runId")), Pagination: pagination(query)})
 		value = wirePage(page, wireAnalyticsHook)
 	case len(parts) == 4 && parts[0] == "runs" && parts[2] == "waits":
 		var wait worlds.AnalyticsWait
-		wait, err = store.WaitsGet(ctx, worlds.AnalyticsWaitsGetInput{RunID: worlds.RunID(parts[1]), WaitID: worlds.WaitID(parts[3])})
+		wait, err = store.WaitsGet(ctx, worlds.AnalyticsWaitsGetParams{RunID: worlds.RunID(parts[1]), WaitID: worlds.WaitID(parts[3])})
 		value = wireAnalyticsWait(wait)
 	case len(parts) == 3 && parts[0] == "runs" && parts[2] == "waits":
-		var page worlds.Page[worlds.AnalyticsWait]
-		page, err = store.WaitsList(ctx, worlds.AnalyticsWaitsListInput{RunID: worlds.RunID(parts[1]), Status: worlds.WaitStatus(first("status")), Pagination: pagination(query)})
+		var page worlds.PaginatedResponse[worlds.AnalyticsWait]
+		page, err = store.WaitsList(ctx, worlds.AnalyticsWaitsListParams{RunID: worlds.RunID(parts[1]), Status: worlds.WaitStatus(first("status")), Pagination: pagination(query)})
 		value = wirePage(page, wireAnalyticsWait)
 	default:
 		writeError(writer, http.StatusNotFound, "", "no analytics route "+request.URL.Path)
@@ -113,7 +113,7 @@ func (f *fakeBackend) analytics(ctx context.Context, writer http.ResponseWriter,
 	writeCBOR(writer, value)
 }
 
-func wirePage[T any](page worlds.Page[T], wire func(T) map[string]any) map[string]any {
+func wirePage[T any](page worlds.PaginatedResponse[T], wire func(T) map[string]any) map[string]any {
 	data := make([]map[string]any, len(page.Data))
 	for i, item := range page.Data {
 		data[i] = wire(item)

@@ -65,7 +65,7 @@ func TestEncryptionKeysMatchWorldVercel(t *testing.T) {
 	// the deployment the run is pinned to.
 	t.Setenv("VERCEL", "")
 	pinned := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: pinned, WorkflowName: "flow", Input: []byte(`[1]`), DeploymentID: "dpl_other"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: pinned, WorkflowName: "flow", Input: []byte(`[1]`), DeploymentID: "dpl_other"}); err != nil {
 		t.Fatal(err)
 	}
 	calls = 1

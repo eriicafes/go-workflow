@@ -30,13 +30,13 @@ func TestRateEventsInABatch(t *testing.T) {
 			t.Fatalf("duplicate = %+v, allocated %d", result.Results[2], result.AllocatedEventCount)
 		}
 		// An out-of-band batch reserves nothing.
-		out, err := w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateEvent{rateCreated(nil)}})
+		out, err := w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{rateCreated(nil)}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		expectRefusal(t, out.Results[0].Err, worlds.ErrEventInvalid, "in band")
 		// Lock writes are not batched.
-		_, err = w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateEvent{lockCreated("db", 1, time.Hour)}})
+		_, err = w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{lockCreated("db", 1, time.Hour)}})
 		expectRefusal(t, err, worlds.ErrEventInvalid, "cannot be batched")
 	})
 }
@@ -61,17 +61,17 @@ func lateTwice(t *testing.T, w *World, expiresAt time.Time) (worlds.RunID, world
 
 // rateCreated returns a new rate limit call's rate_created: one per minute
 // on the key openai, waiting up to 10 minutes, with fields set in its Data.
-func rateCreated(fields map[string]any) worlds.EventsCreateEvent {
+func rateCreated(fields map[string]any) worlds.EventsCreateRequest {
 	data, _ := json.Marshal(merge(map[string]any{"key": "openai", "limit": 1, "periodMs": 60_000, "expiresAt": time.Now().Add(10 * time.Minute), "creatorMessageId": "msg_1"}, fields))
-	return worlds.EventsCreateEvent{EventType: worlds.EventTypeRateCreated, CorrelationID: nextCall("rate"), Data: data, SpecVersion: worlds.SpecVersionRateLimits}
+	return worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: nextCall("rate"), Data: data, SpecVersion: worlds.SpecVersionRateLimits}
 }
 
 // rateAcquired returns the rate_acquired a waiting call writes once woken.
-func rateAcquired(t *testing.T, w *World, runID worlds.RunID, waiting worlds.EventResult) worlds.EventsCreateEvent {
+func rateAcquired(t *testing.T, w *World, runID worlds.RunID, waiting worlds.EventResult) worlds.EventsCreateRequest {
 	t.Helper()
 	slot := slotOf(t, waiting)
 	data, _ := json.Marshal(worlds.DataRateAcquired{CreatedSlot: &slot})
-	return worlds.EventsCreateEvent{EventType: worlds.EventTypeRateAcquired, CorrelationID: correlationOf(t, w, runID, waiting), Data: data, SpecVersion: worlds.SpecVersionRateLimits}
+	return worlds.EventsCreateRequest{EventType: worlds.EventTypeRateAcquired, CorrelationID: correlationOf(t, w, runID, waiting), Data: data, SpecVersion: worlds.SpecVersionRateLimits}
 }
 
 // acquireAtOf returns the slot a committed rate event records.
@@ -85,14 +85,14 @@ func acquireAtOf(t *testing.T, result worlds.EventResult) time.Time {
 }
 
 // writeBatch writes events to the run as one in-band batch.
-func writeBatch(t *testing.T, w *World, runID worlds.RunID, events ...worlds.EventsCreateEvent) worlds.EventBatchResult {
+func writeBatch(t *testing.T, w *World, runID worlds.RunID, events ...worlds.EventsCreateRequest) worlds.EventBatchResult {
 	t.Helper()
-	page, err := w.EventsList(context.Background(), worlds.EventsListInput{RunID: runID})
+	page, err := w.EventsList(context.Background(), worlds.EventsListParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	count := page.Snapshot.InBandCount
-	result, err := w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: events})
+	result, err := w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: events})
 	if err != nil {
 		t.Fatal(err)
 	}

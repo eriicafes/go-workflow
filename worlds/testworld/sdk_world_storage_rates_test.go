@@ -330,9 +330,9 @@ func TestSDKRateEventsTheWorldMayNotDecide(t *testing.T) {
 		expectRefusal(t, err, worlds.ErrEventInvalid, "spec version")
 
 		runID := newCallRun(t, w)
-		_, err = w.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: rateCreated(nil)})
+		_, err = w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: rateCreated(nil)})
 		expectRefusal(t, err, worlds.ErrEventInvalid, "in band")
-		_, err = write(w, runID, worlds.EventsCreateEvent{EventType: worlds.EventTypeRateFailed, CorrelationID: "rate_x", Data: []byte(`{}`)})
+		_, err = write(w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRateFailed, CorrelationID: "rate_x", Data: []byte(`{}`)})
 		expectRefusal(t, err, worlds.ErrEventInvalid, "only by the world")
 		_, err = write(w, runID, rateCreated(map[string]any{"key": ""}))
 		expectRefusal(t, err, worlds.ErrRateLimitCallInvalid, "non-empty")
@@ -389,7 +389,7 @@ func TestSDKRateAcquiredOnACancelledRunReservesNothing(t *testing.T) {
 		slot := acquireAtOf(t, waiting)
 		// Cancelled out of band, so the in-band fence does not stop the
 		// wake.
-		if _, err := w.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled}}); err != nil {
+		if _, err := w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(time.Until(slot.Add(worlds.RateGrace(time.Minute, 0) + time.Millisecond)))

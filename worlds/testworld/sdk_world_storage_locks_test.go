@@ -399,7 +399,7 @@ func TestSDKLockCallsAreReclaimedWhenTheRunIsCancelledOutOfBand(t *testing.T) {
 	a, b := newCallRun(t, w), newCallRun(t, w)
 	commit(t, w, a, lockCreated("db", 1, time.Hour))
 	waiting := commit(t, w, b, lockCreated("db", 1, time.Hour))
-	cancelled, err := w.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: a, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCancelled}})
+	cancelled, err := w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: a, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,9 +422,9 @@ func TestSDKLockEventsTheWorldMayNotDecide(t *testing.T) {
 	expectRefusal(t, err, worlds.ErrEventInvalid, "spec version 11")
 
 	runID := newCallRun(t, w)
-	_, err = w.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: lockCreated("db", 1, time.Hour)})
+	_, err = w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: lockCreated("db", 1, time.Hour)})
 	expectRefusal(t, err, worlds.ErrEventInvalid, "in band")
-	_, err = write(w, runID, worlds.EventsCreateEvent{EventType: worlds.EventTypeLockFailed, CorrelationID: "lock_x", Data: []byte(`{"reason":"waitlist_full"}`)})
+	_, err = write(w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeLockFailed, CorrelationID: "lock_x", Data: []byte(`{"reason":"waitlist_full"}`)})
 	expectRefusal(t, err, worlds.ErrEventInvalid, "only by the world")
 	for _, bad := range []map[string]any{{"key": ""}, {"concurrency": 0}, {"leaseTtlMs": 1000}} {
 		_, err := write(w, runID, withData(t, lockCreated("db", 1, time.Hour), bad))

@@ -29,7 +29,7 @@ func TestRunnerSetAnswersAWorkflowSDKHealthCheck(t *testing.T) {
 	if _, err := worlds.Runners().Execute(ctx, core.NewRuntime(world), probe, meta); err != nil {
 		t.Fatal(err)
 	}
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.HealthCheckRunID("probe_01"), Name: worlds.HealthCheckStreamName("probe_01"), Wait: time.Second})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.HealthCheckRunID("probe_01"), Name: worlds.HealthCheckStreamName("probe_01"), Wait: time.Second})
 	if err != nil || len(chunks.Data) != 1 || !chunks.Done {
 		t.Fatalf("answer = %+v, %v, want one chunk, done", chunks, err)
 	}

@@ -17,7 +17,7 @@ type analytics struct {
 	world *World
 }
 
-func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInput) (worlds.AnalyticsRun, error) {
+func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
 	// An analytics run has no payloads, so its events are not read.
 	if err := ctx.Err(); err != nil {
 		return worlds.AnalyticsRun{}, err
@@ -35,9 +35,9 @@ func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInp
 // RunsList reads a global secondary index, which is eventually consistent. A
 // run created a moment ago may be missing from the result. The runs it returns
 // are read consistently.
-func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListInput) (worlds.Page[worlds.AnalyticsRun], error) {
+func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListParams) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
 	if err := ctx.Err(); err != nil {
-		return worlds.Page[worlds.AnalyticsRun]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
 	}
 	match := func(item map[string]ddb.AttributeValue) bool {
 		attributes := runFromItem(item).Attributes
@@ -48,25 +48,25 @@ func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListI
 		}
 		return true
 	}
-	pagination := worlds.Pagination{Cursor: input.Pagination.Cursor, Limit: input.Pagination.Limit}
+	pagination := worlds.PaginationOptions{Cursor: input.Pagination.Cursor, Limit: input.Pagination.Limit}
 	items, cursor, more, err := a.world.indexPage(ctx, timeBounded(runsIndex(input.WorkflowName, input.Status), input.StartTime, input.EndTime), pagination, match)
 	if err != nil {
-		return worlds.Page[worlds.AnalyticsRun]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
 	}
 	runs := make([]worlds.AnalyticsRun, len(items))
 	for index, item := range items {
 		runs[index] = worlds.NewAnalyticsRun(runFromItem(item).Run)
 	}
-	return worlds.Page[worlds.AnalyticsRun]{Data: runs, Cursor: cursor, HasMore: more}, nil
+	return worlds.PaginatedResponse[worlds.AnalyticsRun]{Data: runs, Cursor: cursor, HasMore: more}, nil
 }
 
-func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListInput) (worlds.Page[worlds.AnalyticsAttribute], error) {
+func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListParams) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
 	if err := ctx.Err(); err != nil {
-		return worlds.Page[worlds.AnalyticsAttribute]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsAttribute]{}, err
 	}
-	items, _, _, err := a.world.indexPage(ctx, timeBounded(runsIndex(input.WorkflowName, nil), input.StartTime, input.EndTime), worlds.Pagination{}, nil)
+	items, _, _, err := a.world.indexPage(ctx, timeBounded(runsIndex(input.WorkflowName, nil), input.StartTime, input.EndTime), worlds.PaginationOptions{}, nil)
 	if err != nil {
-		return worlds.Page[worlds.AnalyticsAttribute]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsAttribute]{}, err
 	}
 	aggregates := map[string]worlds.AnalyticsAttribute{}
 	for _, item := range items {
@@ -91,7 +91,7 @@ func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAtt
 		values = append(values, aggregate)
 	}
 	sort.Slice(values, func(i, j int) bool { return values[i].Key < values[j].Key })
-	return sortedPage(values, func(value worlds.AnalyticsAttribute) string { return value.Key }, worlds.Pagination{Cursor: input.Pagination.Cursor, Limit: input.Pagination.Limit})
+	return sortedPage(values, func(value worlds.AnalyticsAttribute) string { return value.Key }, worlds.PaginationOptions{Cursor: input.Pagination.Cursor, Limit: input.Pagination.Limit})
 }
 
 // timeBounded limits an index query to creation times in [start, end]. The

@@ -61,7 +61,7 @@ type indexQuery struct {
 // keys and status, so matching keys are read back from the table with
 // consistent reads, and status is checked again on the fresh item. Pages are
 // filled across DynamoDB pages until Limit matches are found.
-func (w *World) indexPage(ctx context.Context, query indexQuery, pagination worlds.Pagination, match func(map[string]ddb.AttributeValue) bool) ([]map[string]ddb.AttributeValue, string, bool, error) {
+func (w *World) indexPage(ctx context.Context, query indexQuery, pagination worlds.PaginationOptions, match func(map[string]ddb.AttributeValue) bool) ([]map[string]ddb.AttributeValue, string, bool, error) {
 	start, err := cursorKey(pagination.Cursor)
 	if err != nil {
 		return nil, "", false, err
@@ -345,7 +345,7 @@ func isDisposal(item map[string]ddb.AttributeValue) bool {
 func disposalFromItem(item map[string]ddb.AttributeValue) *hookDisposal {
 	disposal := &hookDisposal{runID: worlds.RunID(read(item, "runId")), eventID: worlds.EventID(read(item, "disposedEventId"))}
 	if value, ok := item["forceClaimed"].(*ddb.AttributeValueMemberBOOL); ok && value.Value {
-		disposal.forcedBy = &worlds.HookForceClaim{RunID: worlds.RunID(read(item, "forceClaimedByRunId")), HookID: worlds.HookID(read(item, "forceClaimedByHookId"))}
+		disposal.forcedBy = &worlds.HookClaimedFrom{RunID: worlds.RunID(read(item, "forceClaimedByRunId")), HookID: worlds.HookID(read(item, "forceClaimedByHookId"))}
 	}
 	return disposal
 }
@@ -486,14 +486,14 @@ func cursorKey(cursor string) (map[string]ddb.AttributeValue, error) {
 // sortedPage pages values already sorted ascending by sortKey. The cursor is
 // the sort key of the last returned value, so pages stay stable while values
 // are added.
-func sortedPage[T any](values []T, sortKey func(T) string, pagination worlds.Pagination) (worlds.Page[T], error) {
+func sortedPage[T any](values []T, sortKey func(T) string, pagination worlds.PaginationOptions) (worlds.PaginatedResponse[T], error) {
 	if pagination.SortOrder == worlds.SortOrderDescending {
 		slices.Reverse(values)
 	}
 	if pagination.Cursor != "" {
 		position, err := decodeCursor(pagination.Cursor)
 		if err != nil {
-			return worlds.Page[T]{}, err
+			return worlds.PaginatedResponse[T]{}, err
 		}
 		after := position["after"]
 		start := len(values)
@@ -506,7 +506,7 @@ func sortedPage[T any](values []T, sortKey func(T) string, pagination worlds.Pag
 		}
 		values = values[start:]
 	}
-	result := worlds.Page[T]{Data: values}
+	result := worlds.PaginatedResponse[T]{Data: values}
 	if pagination.Limit > 0 && len(values) > pagination.Limit {
 		result.Data, result.HasMore = values[:pagination.Limit], true
 	}

@@ -48,7 +48,7 @@ type rpcResponse struct {
 func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
 	world := testworld.New(nil)
 	ctx := context.Background()
-	created, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{
+	created, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{
 		RunID:        runTest,
 		WorkflowName: "test",
 	})
@@ -58,39 +58,39 @@ func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
 	if created.EventID != worlds.EventIDForSlot(1) || created.EventType != worlds.EventTypeRunCreated || len(created.Events) != 0 {
 		t.Fatalf("unexpected creation result: %#v", created)
 	}
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runTest, WorkflowName: "test"}); !errors.Is(err, worlds.ErrRunAlreadyExists) {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runTest, WorkflowName: "test"}); !errors.Is(err, worlds.ErrRunAlreadyExists) {
 		t.Fatalf("duplicate run error = %v, want ErrRunAlreadyExists", err)
 	}
-	started, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runTest, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}, Options: worlds.EventsCreateOptions{EventCount: new(0)}})
+	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runTest, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, EventCount: new(0)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if started.EventID != worlds.EventIDForSlot(2) || len(started.Events) != 1 || started.Events[0].EventType != worlds.EventTypeRunCreated {
 		t.Fatalf("unexpected stale writer result: %#v", started)
 	}
-	firstPage, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runTest, Pagination: worlds.Pagination{Limit: 1}})
+	firstPage, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runTest, Pagination: worlds.PaginationOptions{Limit: 1}})
 	if err != nil || firstPage.Cursor != string(worlds.EventIDForSlot(1)) || !firstPage.HasMore {
 		t.Fatalf("first event page: %#v err=%v", firstPage, err)
 	}
-	secondPage, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runTest, Pagination: worlds.Pagination{Cursor: firstPage.Cursor}})
+	secondPage, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runTest, Pagination: worlds.PaginationOptions{Cursor: firstPage.Cursor}})
 	if err != nil || len(secondPage.Data) != 1 || secondPage.Data[0].EventID != worlds.EventIDForSlot(2) {
 		t.Fatalf("second event page: %#v err=%v", secondPage, err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runTest, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCreated}}); err == nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runTest, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated}}); err == nil {
 		t.Fatal("expected EventsCreate to reject run_created")
 	}
 
 	value := "region"
-	err = world.RunsSetAttributes(ctx, worlds.RunsSetAttributesInput{RunID: runTest, Changes: []worlds.RunsAttributeChange{{Key: "zone", Value: &value}}})
+	err = world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runTest, Changes: []worlds.AttributeChange{{Key: "zone", Value: &value}}})
 	if err != nil {
 		t.Fatalf("attributes: %v", err)
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runTest})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runTest})
 	if err != nil || run.Attributes["zone"] != "region" {
 		t.Fatalf("run: %#v err=%v", run, err)
 	}
 	analytics := world.Analytics()
-	page, err := analytics.RunsList(ctx, worlds.AnalyticsRunsListInput{Attributes: map[string]string{"zone": "region"}})
+	page, err := analytics.RunsList(ctx, worlds.AnalyticsRunsListParams{Attributes: map[string]string{"zone": "region"}})
 	if err != nil || len(page.Data) != 1 {
 		t.Fatalf("analytics: %#v err=%v", page, err)
 	}
@@ -99,18 +99,18 @@ func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
 func TestStreamsDoNotConsumeEventSlots(t *testing.T) {
 	world := testworld.New(nil)
 	ctx := context.Background()
-	_, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runStream, WorkflowName: "test"})
+	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStream, WorkflowName: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runStream, Name: "output", Chunk: []byte("one")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runStream, Name: "output", Chunk: []byte("one")}); err != nil {
 		t.Fatal(err)
 	}
-	result, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runStream, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}})
+	result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runStream, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}})
 	if err != nil || result.EventID != worlds.EventIDForSlot(2) {
 		t.Fatalf("event result=%#v err=%v", result, err)
 	}
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runStream, Name: "output"})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runStream, Name: "output"})
 	if err != nil || len(chunks.Data) != 1 || string(chunks.Data[0].Data) != "one" {
 		t.Fatalf("chunks=%#v err=%v", chunks, err)
 	}
@@ -119,15 +119,15 @@ func TestStreamsDoNotConsumeEventSlots(t *testing.T) {
 func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
 	world := testworld.New(nil)
 	ctx := context.Background()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runStreamWriter, WorkflowName: "test"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStreamWriter, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	input := worlds.StreamsOpenWriterInput{RunID: runStreamWriter, Name: "audit", WriterID: worlds.NewWriterID()}
-	first, err := worlds.OpenStreamWriter(ctx, world, input)
+	input := worlds.StreamsCreateWriteSessionOptions{RunID: runStreamWriter, Name: "audit", WriterID: worlds.NewWriterID()}
+	first, err := worlds.CreateStreamWriteSession(ctx, world, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := worlds.OpenStreamWriter(ctx, world, input)
+	second, err := worlds.CreateStreamWriteSession(ctx, world, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
 	if err := second.CloseStream(ctx); err != nil {
 		t.Fatal(err)
 	}
-	third, err := worlds.OpenStreamWriter(ctx, world, input)
+	third, err := worlds.CreateStreamWriteSession(ctx, world, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
 	if err := third.Write(ctx, [][]byte{[]byte("late")}); err != nil {
 		t.Fatalf("write to a closed stream = %v", err)
 	}
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: input.RunID, Name: input.Name})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: input.RunID, Name: input.Name})
 	if err != nil || len(chunks.Data) != 3 || !chunks.Done || string(chunks.Data[2].Data) != "c" {
 		t.Fatalf("chunks = %#v err=%v", chunks, err)
 	}
@@ -166,13 +166,13 @@ func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
 func TestEventResultReportsMaterializedStep(t *testing.T) {
 	world := testworld.New(nil)
 	ctx := context.Background()
-	_, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runStepResult, WorkflowName: "test"})
+	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStepResult, WorkflowName: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{
+	created, err := world.EventsCreate(ctx, worlds.EventsCreateParams{
 		RunID: runStepResult,
-		Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_result", Data: []byte(`{"stepName":"result"}`)},
+		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_result", Data: []byte(`{"stepName":"result"}`)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestEventResultReportsMaterializedStep(t *testing.T) {
 func TestEventsGetAndAnalyticsWaitsUseDedicatedInterfaces(t *testing.T) {
 	world := testworld.New(nil)
 	ctx := context.Background()
-	_, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runWaitAnalytics, WorkflowName: "test"})
+	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runWaitAnalytics, WorkflowName: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,20 +194,20 @@ func TestEventsGetAndAnalyticsWaitsUseDedicatedInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runWaitAnalytics, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_1", Data: payload}})
+	created, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runWaitAnalytics, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_1", Data: payload}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	event, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runWaitAnalytics, EventID: created.EventID})
+	event, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runWaitAnalytics, EventID: created.EventID})
 	if err != nil || event.CorrelationID != "wait_1" {
 		t.Fatalf("event = %#v, %v", event, err)
 	}
 	analytics := world.Analytics()
-	wait, err := analytics.WaitsGet(ctx, worlds.AnalyticsWaitsGetInput{RunID: runWaitAnalytics, WaitID: "wait_1"})
+	wait, err := analytics.WaitsGet(ctx, worlds.AnalyticsWaitsGetParams{RunID: runWaitAnalytics, WaitID: "wait_1"})
 	if err != nil || wait.ResumeAt == nil || !wait.ResumeAt.Equal(dueAt) || wait.Status != worlds.WaitStatusWaiting {
 		t.Fatalf("wait = %#v, %v", wait, err)
 	}
-	page, err := analytics.WaitsList(ctx, worlds.AnalyticsWaitsListInput{RunID: runWaitAnalytics})
+	page, err := analytics.WaitsList(ctx, worlds.AnalyticsWaitsListParams{RunID: runWaitAnalytics})
 	if err != nil || len(page.Data) != 1 || page.Data[0].WaitID != "wait_1" {
 		t.Fatalf("wait page = %#v, %v", page, err)
 	}
@@ -216,10 +216,10 @@ func TestEventsGetAndAnalyticsWaitsUseDedicatedInterfaces(t *testing.T) {
 func TestRemovedStepCancelledEventIsRejected(t *testing.T) {
 	world := testworld.New(nil)
 	ctx := context.Background()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runStepCancel, WorkflowName: "test"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStepCancel, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runStepCancel, Event: worlds.EventsCreateEvent{EventType: "step_cancelled", CorrelationID: "step_target"}})
+	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runStepCancel, Event: worlds.EventsCreateRequest{EventType: "step_cancelled", CorrelationID: "step_target"}})
 	if !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("removed event = %v", err)
 	}
@@ -229,7 +229,7 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	ctx := context.Background()
-	_, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runWebhook, WorkflowName: "webhook"})
+	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runWebhook, WorkflowName: "webhook"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,9 +244,9 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{
+		_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{
 			RunID: runWebhook,
-			Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: id, Data: data},
+			Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: id, Data: data},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -285,7 +285,7 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 
 	// Each request resumed the hook with a Request, its body written to a
 	// byte stream of the run.
-	events, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runWebhook, CorrelationID: "hook_public"})
+	events, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runWebhook, CorrelationID: "hook_public"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 func TestCBORRPCAndDefaultPrefix(t *testing.T) {
 	world := testworld.New(nil)
 	handler := worlds.HTTPHandler(world, "")
-	input, err := cbor.Marshal(worlds.EventsCreateRunInput{RunID: runRpc, WorkflowName: "rpc"})
+	input, err := cbor.Marshal(worlds.EventRunCreatedRequest{RunID: runRpc, WorkflowName: "rpc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ type scriptedStartWorld struct {
 	creates, queues int
 }
 
-func (w *scriptedStartWorld) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
+func (w *scriptedStartWorld) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	w.creates++
 	if w.creates <= len(w.create) && w.create[w.creates-1] != nil {
 		return worlds.EventResult{}, w.create[w.creates-1]
@@ -433,7 +433,7 @@ func (w *scriptedStartWorld) EventsCreateRun(ctx context.Context, input worlds.E
 	return w.World.EventsCreateRun(ctx, input)
 }
 
-func (w *scriptedStartWorld) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
+func (w *scriptedStartWorld) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
 	w.queues++
 	if w.queues <= len(w.queue) && w.queue[w.queues-1] != nil {
 		return worlds.QueueResult{}, w.queue[w.queues-1]
@@ -451,7 +451,7 @@ func TestStartRunDecidesAStartHookCandidateBeforeItReturns(t *testing.T) {
 		t.Cleanup(manual.Close)
 		world := &scriptedStartWorld{World: manual, create: create, queue: queue}
 		runID := worlds.NewRunID()
-		return world, runID, worlds.StartRun(ctx, world, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token-" + string(runID)}})
+		return world, runID, worlds.StartRun(ctx, world, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token-" + string(runID)}})
 	}
 	// An admission that is switched off, or fails retryably, is asked for
 	// again: the World answers every copy of a candidate the same.
@@ -459,13 +459,13 @@ func TestStartRunDecidesAStartHookCandidateBeforeItReturns(t *testing.T) {
 	if err != nil || world.creates != 3 || world.queues != 1 {
 		t.Fatalf("start = %v after %d creations and %d sends, want it admitted on the third", err, world.creates, world.queues)
 	}
-	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.StartHook == nil {
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || run.StartHook == nil {
 		t.Fatalf("run = %+v, %v, want the admitted candidate", run, err)
 	}
 	// A candidate another run's token refuses is refused at once, with the
 	// run that holds the token, and its delivery stays queued to be refused.
 	taken := worlds.NewRunID()
-	err = worlds.StartRun(ctx, world, worlds.EventsCreateRunInput{RunID: taken, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token-" + string(runID)}})
+	err = worlds.StartRun(ctx, world, worlds.EventRunCreatedRequest{RunID: taken, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token-" + string(runID)}})
 	var conflict *worlds.HookConflictError
 	if !errors.As(err, &conflict) || conflict.RunID != runID || world.creates != 4 {
 		t.Fatalf("start with a held token = %v after %d creations, want the conflict at once", err, world.creates)

@@ -206,7 +206,7 @@ func conformRunID(string) worlds.RunID {
 func conformCreateRun(t *testing.T, world worlds.World, prefix string) worlds.RunID {
 	t.Helper()
 	runID := conformRunID(prefix)
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "conformance", Input: []byte(`"input"`)}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "conformance", Input: []byte(`"input"`)}); err != nil {
 		t.Fatalf("EventsCreateRun: %v", err)
 	}
 	return runID
@@ -214,7 +214,7 @@ func conformCreateRun(t *testing.T, world worlds.World, prefix string) worlds.Ru
 
 func conformAppend(t *testing.T, world worlds.World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) worlds.EventResult {
 	t.Helper()
-	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, eventType, correlationID, data)})
+	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, eventType, correlationID, data)})
 	if err != nil {
 		t.Fatalf("EventsCreate(%s %s): %v", eventType, correlationID, err)
 	}
@@ -237,11 +237,11 @@ func conformCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, c
 func conformTryCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, correlationID string, data any) (worlds.EventResult, error) {
 	t.Helper()
 	ctx := context.Background()
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if err != nil {
 		t.Fatalf("RunsGet: %v", err)
 	}
-	return world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCompleted, correlationID, data), Options: worlds.EventsCreateOptions{InBandCount: &run.InBandCount}})
+	return world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCompleted, correlationID, data), InBandCount: &run.InBandCount})
 }
 
 // conformReceived returns hook_received Data carrying value as its payload.
@@ -258,9 +258,9 @@ func conformReceived(t *testing.T, value any) worlds.DataHookReceived {
 	return worlds.DataHookReceived{Payload: payload}
 }
 
-func conformEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateEvent {
+func conformEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateRequest {
 	t.Helper()
-	event := worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID}
+	event := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID}
 	switch value := data.(type) {
 	case nil:
 	case []byte:
@@ -310,9 +310,9 @@ func conformExpectDropped(t *testing.T, err error, label string) {
 func conformAllEvents(t *testing.T, world worlds.World, runID worlds.RunID) []worlds.Event {
 	t.Helper()
 	var events []worlds.Event
-	var cursor worlds.Pagination
+	var cursor worlds.PaginationOptions
 	for {
-		page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID, Pagination: cursor})
+		page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID, Pagination: cursor})
 		if err != nil {
 			t.Fatalf("EventsList: %v", err)
 		}
@@ -320,7 +320,7 @@ func conformAllEvents(t *testing.T, world worlds.World, runID worlds.RunID) []wo
 		if !page.HasMore {
 			return events
 		}
-		cursor = worlds.Pagination{Cursor: page.Cursor}
+		cursor = worlds.PaginationOptions{Cursor: page.Cursor}
 	}
 }
 
@@ -335,9 +335,9 @@ func conformHookData(token string, webhook bool, retention time.Duration) worlds
 
 func conformClaim(world worlds.World, runID worlds.RunID, hookID worlds.HookID, token string, force bool) (worlds.EventResult, error) {
 	data, _ := json.Marshal(worlds.DataHookCreated{Token: token, Force: force, Metadata: []byte("meta")})
-	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{
 		RunID: runID,
-		Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hookID), Data: data},
+		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hookID), Data: data},
 	})
 }
 

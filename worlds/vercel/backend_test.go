@@ -542,7 +542,7 @@ func TestBackendDoesNotFollowRedirects(t *testing.T) {
 	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
 		http.Redirect(writer, request, other.URL+"/elsewhere", http.StatusTemporaryRedirect)
 	})
-	if _, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: "wrun_1"}); statusOf(err) != http.StatusTemporaryRedirect {
+	if _, err := world.RunsGet(context.Background(), worlds.RunsGetParams{RunID: "wrun_1"}); statusOf(err) != http.StatusTemporaryRedirect {
 		t.Fatalf("redirected read = %v, want the backend's 307", err)
 	}
 	if followed.Load() != 0 {
@@ -847,23 +847,23 @@ func TestRetryEventWrite(t *testing.T) {
 }
 
 func TestRecordsStepOutcome(t *testing.T) {
-	marked := worlds.EventsCreateOptions{AfterStepBody: true}
+	marked := worlds.EventsCreateParams{AfterStepBody: true}
 	for _, test := range []struct {
 		eventType worlds.EventType
-		options   worlds.EventsCreateOptions
+		params    worlds.EventsCreateParams
 		want      bool
 	}{
-		{worlds.EventTypeStepCompleted, worlds.EventsCreateOptions{}, true},
-		{worlds.EventTypeStepRetrying, worlds.EventsCreateOptions{}, true},
+		{worlds.EventTypeStepCompleted, worlds.EventsCreateParams{}, true},
+		{worlds.EventTypeStepRetrying, worlds.EventsCreateParams{}, true},
 		// A step_failed is also written for a step that never ran, so only
 		// one its writer marks gets the long budget.
-		{worlds.EventTypeStepFailed, worlds.EventsCreateOptions{}, false},
+		{worlds.EventTypeStepFailed, worlds.EventsCreateParams{}, false},
 		{worlds.EventTypeStepFailed, marked, true},
 		{worlds.EventTypeStepStarted, marked, false},
 		{worlds.EventTypeRunFailed, marked, false},
 	} {
-		if got := recordsStepOutcome(test.eventType, test.options); got != test.want {
-			t.Errorf("%s with AfterStepBody %t: %t, want %t", test.eventType, test.options.AfterStepBody, got, test.want)
+		if got := recordsStepOutcome(test.eventType, test.params); got != test.want {
+			t.Errorf("%s with AfterStepBody %t: %t, want %t", test.eventType, test.params.AfterStepBody, got, test.want)
 		}
 	}
 }

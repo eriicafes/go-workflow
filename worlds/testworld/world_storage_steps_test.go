@@ -17,18 +17,18 @@ func TestListsPageStablyWithEqualTimestamps(t *testing.T) {
 		defer world.Close()
 		// Minted in the bubble, whose clock the World checks it against.
 		runID := worlds.NewRunID()
-		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 			t.Fatal(err)
 		}
 		for i := range 20 {
-			if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: fmt.Sprintf("step_%02d", i), Data: []byte(`{}`)}}); err != nil {
+			if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: fmt.Sprintf("step_%02d", i), Data: []byte(`{}`)}}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		seen := map[worlds.StepID]bool{}
-		pagination := worlds.Pagination{Limit: 5}
+		pagination := worlds.PaginationOptions{Limit: 5}
 		for {
-			page, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID, Pagination: pagination})
+			page, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID, Pagination: pagination})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -67,14 +67,14 @@ type RunUsageCalls struct {
 // RunUsage counts run runID's events and stream bytes in world, reading its
 // whole event log and its streams.
 func RunUsage(ctx context.Context, world World, runID RunID) (RunUsageAggregates, error) {
-	run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
+	run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
 	if err != nil {
 		return RunUsageAggregates{}, err
 	}
 	counts := newUsageCounts()
-	var cursor Pagination
+	var cursor PaginationOptions
 	for {
-		page, err := world.EventsList(ctx, EventsListInput{RunID: runID, Pagination: cursor})
+		page, err := world.EventsList(ctx, EventsListParams{RunID: runID, Pagination: cursor})
 		if err != nil {
 			return RunUsageAggregates{}, err
 		}
@@ -84,7 +84,7 @@ func RunUsage(ctx context.Context, world World, runID RunID) (RunUsageAggregates
 		if !page.HasMore {
 			break
 		}
-		cursor = Pagination{Cursor: page.Cursor}
+		cursor = PaginationOptions{Cursor: page.Cursor}
 	}
 	streamBytes, err := usageStreamBytes(ctx, world, runID)
 	if err != nil {
@@ -260,13 +260,13 @@ func (c *usageCounts) hookGroups(runID RunID) []RunUsageHookGroup {
 }
 
 func usageStreamBytes(ctx context.Context, world World, runID RunID) (int64, error) {
-	names, err := world.StreamsList(ctx, StreamsListInput{RunID: runID})
+	names, err := world.StreamsList(ctx, StreamsListParams{RunID: runID})
 	if err != nil {
 		return 0, err
 	}
 	var total int64
 	for _, name := range names {
-		input := StreamsGetChunksInput{RunID: runID, Name: name}
+		input := StreamsGetChunksOptions{RunID: runID, Name: name}
 		for {
 			page, err := world.StreamsGetChunks(ctx, input)
 			if err != nil {

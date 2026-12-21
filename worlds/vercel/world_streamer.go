@@ -150,11 +150,11 @@ func (w *World) putStreamRetrying(ctx context.Context, runID worlds.RunID, name 
 	return response.Body.Close()
 }
 
-func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
+func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
 	return w.putStream(ctx, input.RunID, input.Name, input.Chunk, nil)
 }
 
-func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
 	for start := 0; start < len(input.Chunks); start += streamChunksPerWrite {
 		chunks := input.Chunks[start:min(start+streamChunksPerWrite, len(input.Chunks))]
 		var body []byte
@@ -174,7 +174,7 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 // StreamsClose closes a stream, sending the close again after a transient
 // failure: a close is idempotent, and the backend answers a 503 while it
 // reconciles a closing stream, expecting the writer to close it again.
-func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
+func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
 	header := http.Header{}
 	header.Set("X-Stream-Done", "true")
 	return w.putStreamRetrying(ctx, input.RunID, input.Name, nil, header, streamCloseMaxRetries)
@@ -232,21 +232,21 @@ func streamReadError(err error) error {
 // backend declines a stream socket.
 const streamSocketRetryAfter = 5 * time.Minute
 
-// directStreamer hides StreamsOpenWriter, so worlds.OpenStreamWriter returns
+// directStreamer hides StreamsCreateWriteSession, so worlds.CreateStreamWriteSession returns
 // a writer of the World's HTTP stream writes.
 type directStreamer struct{ worlds.Streamer }
 
-// StreamsOpenWriter returns a writer that sends a stream's writes over the
+// StreamsCreateWriteSession returns a writer that sends a stream's writes over the
 // backend's stream socket, writing through HTTP while the socket opens and
 // when it is declined or fails. The socket is reachable with a deployment's
 // OIDC token only, so through the API proxy, or with
 // WORKFLOW_STREAMS_TRANSPORT set to http, writes go through HTTP. A writer
 // without a writer ID is given one.
-func (w *World) StreamsOpenWriter(ctx context.Context, input worlds.StreamsOpenWriterInput) (worlds.StreamWriter, error) {
+func (w *World) StreamsCreateWriteSession(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
 	if input.WriterID == "" {
 		input.WriterID = worlds.NewWriterID()
 	}
-	direct, err := worlds.OpenStreamWriter(ctx, directStreamer{w}, input)
+	direct, err := worlds.CreateStreamWriteSession(ctx, directStreamer{w}, input)
 	if err != nil {
 		return nil, err
 	}
@@ -291,10 +291,10 @@ type chunksResponse struct {
 	Done    bool    `cbor:"done" json:"done"`
 }
 
-func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResult, error) {
+func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
 	start, err := worlds.StreamsStartIndex(ctx, w, input)
 	if err != nil {
-		return worlds.StreamChunksResult{}, err
+		return worlds.StreamChunksResponse{}, err
 	}
 	if input.Cursor != "" {
 		// A cursor that is not a chunk index reads from the beginning.
@@ -320,7 +320,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return worlds.StreamChunksResult{}, ctx.Err()
+			return worlds.StreamChunksResponse{}, ctx.Err()
 		case <-timer.C:
 		}
 		delay = min(2*delay, streamPollMax)
@@ -330,8 +330,8 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 // readChunks returns up to limit chunks from index start. The backend pages
 // by its own cursor, so a read starts from the cursor the World remembers for
 // the closest index at or before start, and skips the chunks before start.
-func (w *World) readChunks(ctx context.Context, runID worlds.RunID, name string, start, limit int) (worlds.StreamChunksResult, error) {
-	result := worlds.StreamChunksResult{Cursor: strconv.Itoa(start), RetryAfter: streamPollMax}
+func (w *World) readChunks(ctx context.Context, runID worlds.RunID, name string, start, limit int) (worlds.StreamChunksResponse, error) {
+	result := worlds.StreamChunksResponse{Cursor: strconv.Itoa(start), RetryAfter: streamPollMax}
 	index, cursor := w.cursors.near(runID, name, start)
 	for {
 		query := url.Values{"limit": {itoa(max(limit, streamPageSize))}}
@@ -344,7 +344,7 @@ func (w *World) readChunks(ctx context.Context, runID worlds.RunID, name string,
 			return result, nil
 		}
 		if err != nil {
-			return worlds.StreamChunksResult{}, streamReadError(err)
+			return worlds.StreamChunksResponse{}, streamReadError(err)
 		}
 		for _, chunk := range page.Data {
 			index = chunk.Index + 1
@@ -391,8 +391,8 @@ func backendRunID(runID worlds.RunID) bool {
 // stream route, which answers with the stream's bytes from start once it is
 // closed. They are one chunk, and the stream is done. A stream not closed
 // within wait, or for a second when wait is zero, has nothing to read yet.
-func (w *World) readWhole(ctx context.Context, runID worlds.RunID, name string, start int, wait time.Duration) (worlds.StreamChunksResult, error) {
-	result := worlds.StreamChunksResult{Cursor: strconv.Itoa(start), RetryAfter: streamPollMax}
+func (w *World) readWhole(ctx context.Context, runID worlds.RunID, name string, start int, wait time.Duration) (worlds.StreamChunksResponse, error) {
+	result := worlds.StreamChunksResponse{Cursor: strconv.Itoa(start), RetryAfter: streamPollMax}
 	ctx, cancel := context.WithTimeout(ctx, max(wait, time.Second))
 	defer cancel()
 	header := http.Header{}
@@ -413,29 +413,29 @@ func (w *World) readWhole(ctx context.Context, runID worlds.RunID, name string, 
 	if statusOf(err) == http.StatusNotFound || errors.Is(err, context.DeadlineExceeded) {
 		return result, nil
 	}
-	return worlds.StreamChunksResult{}, streamReadError(err)
+	return worlds.StreamChunksResponse{}, streamReadError(err)
 }
 
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfo, error) {
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
 	var info struct {
 		TailIndex *int `cbor:"tailIndex" json:"tailIndex"`
 		Done      bool `cbor:"done" json:"done"`
 	}
 	err := w.api.do(ctx, http.MethodGet, w.streamsPath(input.RunID, input.Name, "/info"), nil, nil, &info)
 	if statusOf(err) == http.StatusNotFound {
-		return worlds.StreamInfo{TailIndex: -1}, nil
+		return worlds.StreamInfoResponse{TailIndex: -1}, nil
 	}
 	if err != nil {
-		return worlds.StreamInfo{}, streamReadError(err)
+		return worlds.StreamInfoResponse{}, streamReadError(err)
 	}
-	result := worlds.StreamInfo{TailIndex: -1, Done: info.Done}
+	result := worlds.StreamInfoResponse{TailIndex: -1, Done: info.Done}
 	if info.TailIndex != nil {
 		result.TailIndex = *info.TailIndex
 	}
 	return result, nil
 }
 
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
 	header := http.Header{}
 	header.Set("Accept", "application/json")
 	response, err := w.api.request(ctx, streamRequest, http.MethodGet, "/v2/runs/"+pathEscape(string(input.RunID))+"/streams", nil, nil, header)

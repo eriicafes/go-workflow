@@ -81,7 +81,7 @@ type World interface {
   `*HookNotFoundError`. Remember a forced claim's disposal, so a `hook_received`
   for a force-claimed hook returns `*HookForceClaimedError`.
 - **Start hooks.** With `Capabilities().AtomicStartHook` on, `EventsCreateRun`
-  creates `EventsCreateRunInput.StartHook` with the run, as hook
+  creates `EventRunCreatedRequest.StartHook` with the run, as hook
   `worlds.StartHookID(runID)`, or creates nothing and returns a
   `*HookConflictError` naming the run that owns the token. Record the
   decision for the run ID and keep it: a repeat of an accepted start returns
@@ -94,7 +94,7 @@ type World interface {
   with `ErrEventInvalid`, and echo the hook on `Run.StartHook` without its
   metadata.
 - **Resume deduplication.** With `Capabilities().HookResumeDedup`, a
-  `hook_received` carrying `EventsCreateOptions.ResumeID` is appended once
+  `hook_received` carrying `EventsCreateParams.ResumeID` is appended once
   per run and resume ID. A repeat with the same `ResumePayloadDigest`
   returns the first event with `AllocatedEventCount` zero, and one with a
   different digest is refused with `ErrEventInvalid`. Store the resume ID on
@@ -106,8 +106,8 @@ type World interface {
   append.
 - **The in-band fence.** Keep a per-run `InBandCount` of the positions
   in-band writes take, starting at 1 for `run_created`. An append that
-  carries `InBandCount` (in `EventsCreateOptions`, or on
-  `EventsCreateBatchInput` for the whole block) is accepted only when it
+  carries `InBandCount` (in `EventsCreateParams`, or on
+  `EventsCreateBatchParams` for the whole block) is accepted only when it
   equals the run's count, in the same atomic step as the append, and advances
   it by the positions it allocates. A mismatch returns an `*InBandSupersededError`
   and appends nothing. Out-of-band writes never move it.
@@ -117,7 +117,7 @@ type World interface {
   position (`MoreEvents` when the list is incomplete), and is stored with its
   `OccurredAt` as `CreatedAt`.
 - **Specification version.** Record a spec version on every run you create
-  (`Run.SpecVersion`): the one `EventsCreateRunInput.SpecVersion` names, or
+  (`Run.SpecVersion`): the one `EventRunCreatedRequest.SpecVersion` names, or
   `worlds.MintedSpecVersion(Capabilities())` when it names none. Refuse events
   on a run of a newer spec version with `worlds.CheckRunSpecVersion`.
 - **Resilient start.** A run's first delivery carries its creation

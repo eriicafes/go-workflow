@@ -24,7 +24,7 @@ var _ worlds.Locks = (*World)(nil)
 // back grants nobody claimed, and names the next tick while the tick's
 // deployment still has calls waiting on the key. A tick the World does not
 // know ends.
-func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
+func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
 	if !worlds.IsLockTickID(input.ID) {
 		return worlds.LocksTickResult{}, fmt.Errorf("%w: malformed lock tick ID %q", worlds.ErrEventInvalid, input.ID)
 	}

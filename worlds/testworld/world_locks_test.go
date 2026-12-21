@@ -27,19 +27,19 @@ func TestLocksTickHandsAFreedSlotToTheWaiter(t *testing.T) {
 		}
 
 		// Before then, the tick hands nothing on and names itself again.
-		result, err := w.LocksTick(context.Background(), worlds.LocksTickInput{ID: tick.ID, DeploymentID: "dpl_lock"})
+		result, err := w.LocksTick(context.Background(), worlds.LocksTickParams{ID: tick.ID, DeploymentID: "dpl_lock"})
 		if err != nil || len(result.LockHandoffs) != 0 || result.Next == nil || result.Next.ID != tick.ID {
 			t.Fatalf("early tick = %+v, %v", result, err)
 		}
 
 		time.Sleep(time.Until(tick.At))
-		result, err = w.LocksTick(context.Background(), worlds.LocksTickInput{ID: tick.ID, DeploymentID: "dpl_lock"})
+		result, err = w.LocksTick(context.Background(), worlds.LocksTickParams{ID: tick.ID, DeploymentID: "dpl_lock"})
 		want := worlds.LockHandoff{RunID: b, CorrelationID: correlationOf(t, w, b, waiting), FencingToken: 2, DeploymentID: "dpl_lock", WorkflowName: "lockWorkflow"}
 		if err != nil || len(result.LockHandoffs) != 1 || result.LockHandoffs[0] != want || result.Next != nil {
 			t.Fatalf("tick = %+v, %v, want the handoff %+v and no next tick", result, err, want)
 		}
 		// A wake that was lost is sent again while the slot is unclaimed.
-		result, err = w.LocksTick(context.Background(), worlds.LocksTickInput{ID: tick.ID, DeploymentID: "dpl_lock"})
+		result, err = w.LocksTick(context.Background(), worlds.LocksTickParams{ID: tick.ID, DeploymentID: "dpl_lock"})
 		if err != nil || len(result.LockHandoffs) != 1 || result.LockHandoffs[0] != want {
 			t.Fatalf("tick again = %+v, %v", result, err)
 		}
@@ -47,7 +47,7 @@ func TestLocksTickHandsAFreedSlotToTheWaiter(t *testing.T) {
 			t.Fatalf("token = %d, want 2", token)
 		}
 		// Once claimed, nothing is owed.
-		result, err = w.LocksTick(context.Background(), worlds.LocksTickInput{ID: tick.ID, DeploymentID: "dpl_lock"})
+		result, err = w.LocksTick(context.Background(), worlds.LocksTickParams{ID: tick.ID, DeploymentID: "dpl_lock"})
 		if err != nil || len(result.LockHandoffs) != 0 || result.Next != nil {
 			t.Fatalf("tick after the claim = %+v, %v", result, err)
 		}
@@ -78,7 +78,7 @@ func TestLocksTickRefusesATickItNeverNamed(t *testing.T) {
 	w := NewManual(nil)
 	defer w.Close()
 	for _, id := range []string{"lock:unknown", "not a tick"} {
-		if _, err := w.LocksTick(context.Background(), worlds.LocksTickInput{ID: id}); !errors.Is(err, worlds.ErrEventInvalid) {
+		if _, err := w.LocksTick(context.Background(), worlds.LocksTickParams{ID: id}); !errors.Is(err, worlds.ErrEventInvalid) {
 			t.Fatalf("tick %q = %v, want ErrEventInvalid", id, err)
 		}
 	}
@@ -92,7 +92,7 @@ func TestLockTicksRunOnTheWorldsQueue(t *testing.T) {
 	waiting := commit(t, w, runID, lockCreated("db", 1, time.Hour))
 	tick := waiting.LockTick
 	idempotencyKey, _ := worlds.LockTickMessageKeys(tick.ID, worlds.LockTickGridTime(tick.At))
-	message := worlds.QueueInput{QueueName: worlds.LockTickQueueName(worlds.WorkflowQueueName("lockWorkflow")), Message: worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: tick.ID, DeploymentID: "dpl_lock"}}, Opts: worlds.QueueOptions{IdempotencyKey: idempotencyKey}}
+	message := worlds.QueueParams{QueueName: worlds.LockTickQueueName(worlds.WorkflowQueueName("lockWorkflow")), Message: worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: tick.ID, DeploymentID: "dpl_lock"}}, Opts: worlds.QueueOptions{IdempotencyKey: idempotencyKey}}
 	// Waiters that arm one tick within a grid step send one message.
 	for range 2 {
 		if _, err := w.Queue(context.Background(), message); err != nil {

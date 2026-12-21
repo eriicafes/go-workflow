@@ -32,7 +32,7 @@ func runPath(runID worlds.RunID) string { return "/runs/" + pathEscape(string(ru
 
 // analyticsQuery returns the pagination parameters of a listing whose page
 // is at most limit items.
-func analyticsQuery(pagination worlds.Pagination, limit int) url.Values {
+func analyticsQuery(pagination worlds.PaginationOptions, limit int) url.Values {
 	query := url.Values{}
 	if pagination.Limit > 0 {
 		query.Set("limit", strconv.Itoa(min(pagination.Limit, limit)))
@@ -63,15 +63,15 @@ func setWindow(query url.Values, start, end *time.Time) error {
 }
 
 // analyticsPage converts a page of the backend's analytics with convert.
-func analyticsPage[T any](page listResponse, convert func(map[string]any) T) worlds.Page[T] {
-	result := worlds.Page[T]{Data: make([]T, len(page.Data)), Cursor: page.cursor(), HasMore: page.HasMore}
+func analyticsPage[T any](page listResponse, convert func(map[string]any) T) worlds.PaginatedResponse[T] {
+	result := worlds.PaginatedResponse[T]{Data: make([]T, len(page.Data)), Cursor: page.cursor(), HasMore: page.HasMore}
 	for i, values := range page.Data {
 		result.Data[i] = convert(values)
 	}
 	return result
 }
 
-func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInput) (worlds.AnalyticsRun, error) {
+func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
 	var values map[string]any
 	if err := a.get(ctx, runPath(input.RunID), nil, &values); err != nil {
 		return worlds.AnalyticsRun{}, notFound(err, worlds.ErrRunNotFound)
@@ -79,7 +79,7 @@ func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInp
 	return toAnalyticsRun(values), nil
 }
 
-func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListInput) (worlds.Page[worlds.AnalyticsRun], error) {
+func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListParams) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
 	query := analyticsQuery(input.Pagination, analyticsPageLimit)
 	if input.WorkflowName != "" {
 		query.Set("workflowName", input.WorkflowName)
@@ -89,36 +89,36 @@ func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListI
 	case 1:
 		query.Set("status", string(input.Status[0]))
 	default:
-		return worlds.Page[worlds.AnalyticsRun]{}, fmt.Errorf("%w: the Vercel backend filters analytics runs by one status", worlds.ErrEventInvalid)
+		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, fmt.Errorf("%w: the Vercel backend filters analytics runs by one status", worlds.ErrEventInvalid)
 	}
 	if err := setWindow(query, input.StartTime, input.EndTime); err != nil {
-		return worlds.Page[worlds.AnalyticsRun]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
 	}
 	if len(input.Attributes) > 0 {
 		attributes, err := json.Marshal(input.Attributes)
 		if err != nil {
-			return worlds.Page[worlds.AnalyticsRun]{}, err
+			return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
 		}
 		query.Set("attributes", string(attributes))
 	}
 	var page listResponse
 	if err := a.get(ctx, "/runs", query, &page); err != nil {
-		return worlds.Page[worlds.AnalyticsRun]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
 	}
 	return analyticsPage(page, toAnalyticsRun), nil
 }
 
-func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListInput) (worlds.Page[worlds.AnalyticsAttribute], error) {
+func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListParams) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
 	query := analyticsQuery(input.Pagination, analyticsPageLimit)
 	if input.WorkflowName != "" {
 		query.Set("workflowName", input.WorkflowName)
 	}
 	if err := setWindow(query, input.StartTime, input.EndTime); err != nil {
-		return worlds.Page[worlds.AnalyticsAttribute]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsAttribute]{}, err
 	}
 	var page listResponse
 	if err := a.get(ctx, "/attributes", query, &page); err != nil {
-		return worlds.Page[worlds.AnalyticsAttribute]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsAttribute]{}, err
 	}
 	return analyticsPage(page, func(values map[string]any) worlds.AnalyticsAttribute {
 		count, _ := asInt(values["runCount"])
@@ -126,7 +126,7 @@ func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAtt
 	}), nil
 }
 
-func (a analytics) StepsGet(ctx context.Context, input worlds.AnalyticsStepsGetInput) (worlds.AnalyticsStep, error) {
+func (a analytics) StepsGet(ctx context.Context, input worlds.AnalyticsStepsGetParams) (worlds.AnalyticsStep, error) {
 	var values map[string]any
 	if err := a.get(ctx, runPath(input.RunID)+"/steps/"+pathEscape(string(input.StepID)), nil, &values); err != nil {
 		return worlds.AnalyticsStep{}, notFound(err, worlds.ErrStepNotFound)
@@ -134,15 +134,15 @@ func (a analytics) StepsGet(ctx context.Context, input worlds.AnalyticsStepsGetI
 	return toAnalyticsStep(values), nil
 }
 
-func (a analytics) StepsList(ctx context.Context, input worlds.AnalyticsStepsListInput) (worlds.Page[worlds.AnalyticsStep], error) {
+func (a analytics) StepsList(ctx context.Context, input worlds.AnalyticsStepsListParams) (worlds.PaginatedResponse[worlds.AnalyticsStep], error) {
 	var page listResponse
 	if err := a.get(ctx, runPath(input.RunID)+"/steps", analyticsQuery(input.Pagination, analyticsRunScopedPageLimit), &page); err != nil {
-		return worlds.Page[worlds.AnalyticsStep]{}, notFound(err, worlds.ErrRunNotFound)
+		return worlds.PaginatedResponse[worlds.AnalyticsStep]{}, notFound(err, worlds.ErrRunNotFound)
 	}
 	return analyticsPage(page, toAnalyticsStep), nil
 }
 
-func (a analytics) EventsGet(ctx context.Context, input worlds.AnalyticsEventsGetInput) (worlds.AnalyticsEvent, error) {
+func (a analytics) EventsGet(ctx context.Context, input worlds.AnalyticsEventsGetParams) (worlds.AnalyticsEvent, error) {
 	var values map[string]any
 	if err := a.get(ctx, runPath(input.RunID)+"/events/"+pathEscape(string(input.EventID)), nil, &values); err != nil {
 		return worlds.AnalyticsEvent{}, notFound(err, worlds.ErrEventNotFound)
@@ -152,7 +152,7 @@ func (a analytics) EventsGet(ctx context.Context, input worlds.AnalyticsEventsGe
 
 // EventsGetMany asks for at most analyticsGetManyLimit distinct IDs at a
 // time, the backend's limit.
-func (a analytics) EventsGetMany(ctx context.Context, input worlds.AnalyticsEventsGetManyInput) ([]worlds.AnalyticsEvent, error) {
+func (a analytics) EventsGetMany(ctx context.Context, input worlds.AnalyticsEventsGetManyParams) ([]worlds.AnalyticsEvent, error) {
 	var ids []worlds.EventID
 	for _, id := range input.EventIDs {
 		if !slices.Contains(ids, id) {
@@ -172,7 +172,7 @@ func (a analytics) EventsGetMany(ctx context.Context, input worlds.AnalyticsEven
 	return events, nil
 }
 
-func (a analytics) EventsList(ctx context.Context, input worlds.AnalyticsEventsListInput) (worlds.Page[worlds.AnalyticsEvent], error) {
+func (a analytics) EventsList(ctx context.Context, input worlds.AnalyticsEventsListParams) (worlds.PaginatedResponse[worlds.AnalyticsEvent], error) {
 	query := analyticsQuery(input.Pagination, analyticsRunScopedPageLimit)
 	if input.EventType != "" {
 		query.Set("eventType", string(input.EventType))
@@ -182,16 +182,16 @@ func (a analytics) EventsList(ctx context.Context, input worlds.AnalyticsEventsL
 	}
 	var page listResponse
 	if err := a.get(ctx, runPath(input.RunID)+"/events", query, &page); err != nil {
-		return worlds.Page[worlds.AnalyticsEvent]{}, notFound(err, worlds.ErrRunNotFound)
+		return worlds.PaginatedResponse[worlds.AnalyticsEvent]{}, notFound(err, worlds.ErrRunNotFound)
 	}
 	return analyticsPage(page, toAnalyticsEvent), nil
 }
 
-func (a analytics) EventsListByCorrelationID(ctx context.Context, input worlds.AnalyticsEventsListByCorrelationIDInput) (worlds.Page[worlds.AnalyticsEvent], error) {
-	return a.EventsList(ctx, worlds.AnalyticsEventsListInput{RunID: input.RunID, CorrelationID: input.CorrelationID, Pagination: input.Pagination})
+func (a analytics) EventsListByCorrelationID(ctx context.Context, input worlds.AnalyticsEventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.AnalyticsEvent], error) {
+	return a.EventsList(ctx, worlds.AnalyticsEventsListParams{RunID: input.RunID, CorrelationID: input.CorrelationID, Pagination: input.Pagination})
 }
 
-func (a analytics) HooksGet(ctx context.Context, input worlds.AnalyticsHooksGetInput) (worlds.AnalyticsHook, error) {
+func (a analytics) HooksGet(ctx context.Context, input worlds.AnalyticsHooksGetParams) (worlds.AnalyticsHook, error) {
 	query := url.Values{}
 	if input.RunID != "" {
 		query.Set("runId", string(input.RunID))
@@ -203,17 +203,17 @@ func (a analytics) HooksGet(ctx context.Context, input worlds.AnalyticsHooksGetI
 	return toAnalyticsHook(values), nil
 }
 
-func (a analytics) HooksList(ctx context.Context, input worlds.AnalyticsHooksListInput) (worlds.Page[worlds.AnalyticsHook], error) {
+func (a analytics) HooksList(ctx context.Context, input worlds.AnalyticsHooksListParams) (worlds.PaginatedResponse[worlds.AnalyticsHook], error) {
 	query := analyticsQuery(input.Pagination, analyticsPageLimit)
 	query.Set("runId", string(input.RunID))
 	var page listResponse
 	if err := a.get(ctx, "/hooks", query, &page); err != nil {
-		return worlds.Page[worlds.AnalyticsHook]{}, notFound(err, worlds.ErrRunNotFound)
+		return worlds.PaginatedResponse[worlds.AnalyticsHook]{}, notFound(err, worlds.ErrRunNotFound)
 	}
 	return analyticsPage(page, toAnalyticsHook), nil
 }
 
-func (a analytics) WaitsGet(ctx context.Context, input worlds.AnalyticsWaitsGetInput) (worlds.AnalyticsWait, error) {
+func (a analytics) WaitsGet(ctx context.Context, input worlds.AnalyticsWaitsGetParams) (worlds.AnalyticsWait, error) {
 	var values map[string]any
 	if err := a.get(ctx, runPath(input.RunID)+"/waits/"+pathEscape(string(input.WaitID)), nil, &values); err != nil {
 		return worlds.AnalyticsWait{}, notFound(err, worlds.ErrEventNotFound)
@@ -221,14 +221,14 @@ func (a analytics) WaitsGet(ctx context.Context, input worlds.AnalyticsWaitsGetI
 	return toAnalyticsWait(values), nil
 }
 
-func (a analytics) WaitsList(ctx context.Context, input worlds.AnalyticsWaitsListInput) (worlds.Page[worlds.AnalyticsWait], error) {
+func (a analytics) WaitsList(ctx context.Context, input worlds.AnalyticsWaitsListParams) (worlds.PaginatedResponse[worlds.AnalyticsWait], error) {
 	query := analyticsQuery(input.Pagination, analyticsRunScopedPageLimit)
 	if input.Status != "" {
 		query.Set("status", string(input.Status))
 	}
 	var page listResponse
 	if err := a.get(ctx, runPath(input.RunID)+"/waits", query, &page); err != nil {
-		return worlds.Page[worlds.AnalyticsWait]{}, notFound(err, worlds.ErrRunNotFound)
+		return worlds.PaginatedResponse[worlds.AnalyticsWait]{}, notFound(err, worlds.ErrRunNotFound)
 	}
 	return analyticsPage(page, toAnalyticsWait), nil
 }

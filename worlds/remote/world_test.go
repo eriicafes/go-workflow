@@ -129,7 +129,7 @@ func TestRunsRecordTheAppsDeployment(t *testing.T) {
 	if _, err := run.Value(ctx); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())})
+	stored, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())})
 	if err != nil || stored.DeploymentID != "dpl_a" {
 		t.Fatalf("deployment = %q, err = %v", stored.DeploymentID, err)
 	}

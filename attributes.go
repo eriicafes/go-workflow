@@ -47,9 +47,9 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 		return nil
 	}
 	slices.Sort(keys)
-	changes := make([]worlds.RunsAttributeChange, len(keys))
+	changes := make([]worlds.AttributeChange, len(keys))
 	for index, key := range keys {
-		changes[index] = worlds.RunsAttributeChange{Key: key, Value: attributes[key]}
+		changes[index] = worlds.AttributeChange{Key: key, Value: attributes[key]}
 	}
 	// The run's attributes are not known here, so only the attributes set
 	// count towards the limit: a removal adds none.

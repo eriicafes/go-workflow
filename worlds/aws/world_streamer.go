@@ -104,11 +104,11 @@ func (w *World) appendChunks(ctx context.Context, runID worlds.RunID, name strin
 	return w.transact(ctx, items)
 }
 
-func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
-	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
+func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
+	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
 
-func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
 	// Concurrent writers race on count and retry. The write's transaction
 	// also requires the run's data not to be deleted, so a deleted run's
 	// streams, including new ones, take no more data: a new one is closed.
@@ -139,7 +139,7 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 		if item, found, err := w.item(ctx, runKey(string(input.RunID))); err != nil {
 			return err
 		} else if found && worlds.RunDataExpired(runFromItem(item).Run, w.now()) {
-			return w.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: input.RunID, Name: input.Name})
+			return w.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: input.RunID, Name: input.Name})
 		}
 		if attempt+1 >= maxAppendAttempts {
 			return fmt.Errorf("workflow/aws: stream write still contended after %d attempts: %w", maxAppendAttempts, err)
@@ -150,7 +150,7 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 	}
 }
 
-func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
+func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -158,12 +158,12 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput
 	return err
 }
 
-func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResult, error) {
+func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
 	// Poll the stream with backoff from 50ms to 500ms while waiting for chunks
 	// past the cursor.
 	start, err := worlds.StreamsStartIndex(ctx, w, input)
 	if err != nil {
-		return worlds.StreamChunksResult{}, err
+		return worlds.StreamChunksResponse{}, err
 	}
 	if input.Cursor != "" {
 		// A cursor that is not one of this World's reads from the start.
@@ -180,26 +180,26 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 	delay := streamPollMin
 	for {
 		if err := ctx.Err(); err != nil {
-			return worlds.StreamChunksResult{}, err
+			return worlds.StreamChunksResponse{}, err
 		}
 		meta, err := w.streamMeta(ctx, input.RunID, input.Name)
 		if err != nil {
-			return worlds.StreamChunksResult{}, err
+			return worlds.StreamChunksResponse{}, err
 		}
 		remaining := time.Until(deadline)
 		if start < meta.count || meta.closed || input.Wait <= 0 || remaining <= 0 {
 			return w.chunks(ctx, input.RunID, input.Name, start, limit, meta)
 		}
 		if err := sleep(ctx, min(delay, remaining)); err != nil {
-			return worlds.StreamChunksResult{}, err
+			return worlds.StreamChunksResponse{}, err
 		}
 		delay = min(delay*2, streamPollMax)
 	}
 }
 
-func (w *World) chunks(ctx context.Context, runID worlds.RunID, name string, start, limit int, meta streamMeta) (worlds.StreamChunksResult, error) {
+func (w *World) chunks(ctx context.Context, runID worlds.RunID, name string, start, limit int, meta streamMeta) (worlds.StreamChunksResponse, error) {
 	end := max(min(start+limit, meta.count), start)
-	result := worlds.StreamChunksResult{Done: meta.closed, HasMore: end < meta.count, RetryAfter: streamPollMin, Cursor: strconv.Itoa(end)}
+	result := worlds.StreamChunksResponse{Done: meta.closed, HasMore: end < meta.count, RetryAfter: streamPollMin, Cursor: strconv.Itoa(end)}
 	if end == start {
 		return result, nil
 	}
@@ -217,15 +217,15 @@ func (w *World) chunks(ctx context.Context, runID worlds.RunID, name string, sta
 	return result, err
 }
 
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfo, error) {
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
 	meta, err := w.streamMeta(ctx, input.RunID, input.Name)
 	if err != nil {
-		return worlds.StreamInfo{}, err
+		return worlds.StreamInfoResponse{}, err
 	}
-	return worlds.StreamInfo{TailIndex: meta.count - 1, Done: meta.closed}, nil
+	return worlds.StreamInfoResponse{TailIndex: meta.count - 1, Done: meta.closed}, nil
 }
 
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
 	names := []string{}
 	err := w.query(ctx, &dynamodb.QueryInput{
 		KeyConditionExpression:    awsv2.String("pk = :pk AND begins_with(sk, :prefix)"),

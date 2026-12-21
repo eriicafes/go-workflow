@@ -16,7 +16,7 @@ var _ worlds.Locks = (*World)(nil)
 // also name the calls of the deployment handed a slot earlier that have not
 // claimed it yet, so a lost wake is sent again. A tick ID the World never
 // named is refused with an error matching worlds.ErrEventInvalid.
-func (m *World) LocksTick(ctx context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
+func (m *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.LocksTickResult{}, err
 	}

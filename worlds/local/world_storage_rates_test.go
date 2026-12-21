@@ -86,7 +86,7 @@ func TestRateWritesAreRefused(t *testing.T) {
 	appendEvent(t, world, finished, worlds.EventTypeRunCancelled, "", nil)
 	for name, refusal := range map[string]struct {
 		runID   worlds.RunID
-		event   worlds.EventsCreateEvent
+		event   worlds.EventsCreateRequest
 		inBand  bool
 		matches error
 	}{
@@ -102,7 +102,7 @@ func TestRateWritesAreRefused(t *testing.T) {
 		if refusal.inBand {
 			_, err = writeInBand(t, world, refusal.runID, refusal.event)
 		} else {
-			_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: refusal.runID, Event: refusal.event})
+			_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: refusal.runID, Event: refusal.event})
 		}
 		if !errors.Is(err, refusal.matches) || !errors.Is(err, worlds.ErrEventInvalid) && !errors.Is(err, worlds.ErrEntityConflict) {
 			t.Errorf("%s = %v, want %v", name, err, refusal.matches)
@@ -194,13 +194,13 @@ func TestRateEventsInBatch(t *testing.T) {
 	ctx := context.Background()
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
-	events := []worlds.EventsCreateEvent{rateCreated(t, "rate_a", "key", time.Hour), rateCreated(t, "rate_b", "key", time.Hour)}
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: events})
+	events := []worlds.EventsCreateRequest{rateCreated(t, "rate_a", "key", time.Hour), rateCreated(t, "rate_b", "key", time.Hour)}
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: events})
 	if err != nil || batch.AllocatedEventCount != 2 || batch.Results[0].EventType != worlds.EventTypeRateAcquired || batch.Results[1].EventType != worlds.EventTypeRateCreated {
 		t.Fatalf("in-band batch = %+v err=%v", batch, err)
 	}
-	events = []worlds.EventsCreateEvent{rateCreated(t, "rate_c", "key", time.Hour)}
-	unfenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: events})
+	events = []worlds.EventsCreateRequest{rateCreated(t, "rate_c", "key", time.Hour)}
+	unfenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: events})
 	if err != nil || !errors.Is(unfenced.Results[0].Err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band batch = %+v err=%v", unfenced, err)
 	}
@@ -213,7 +213,7 @@ func rateCall(key string, period time.Duration) worlds.DataRateCreated {
 }
 
 // rateCreated returns the rate_created of rateCall.
-func rateCreated(t *testing.T, correlationID, key string, period time.Duration) worlds.EventsCreateEvent {
+func rateCreated(t *testing.T, correlationID, key string, period time.Duration) worlds.EventsCreateRequest {
 	t.Helper()
 	return callEvent(t, worlds.EventTypeRateCreated, correlationID, rateCall(key, period))
 }

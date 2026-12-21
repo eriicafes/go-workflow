@@ -12,7 +12,7 @@ import (
 
 type queuedMessage struct {
 	id        string
-	input     worlds.QueueInput
+	input     worlds.QueueParams
 	meta      worlds.QueueMeta
 	notBefore time.Time
 }
@@ -25,7 +25,7 @@ type QueueMessage struct {
 	Meta    worlds.QueueMeta
 }
 
-func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
+func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
@@ -222,16 +222,16 @@ func (w *World) Acknowledge(ctx context.Context, id string) error {
 
 // QueueBatch queues the items one after another, and reports an item that
 // failed in its result.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
 // Queued returns the inputs of the deliveries not yet acknowledged, in the
 // order they were queued.
-func (w *World) Queued() []worlds.QueueInput {
+func (w *World) Queued() []worlds.QueueParams {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	values := make([]worlds.QueueInput, len(w.queued))
+	values := make([]worlds.QueueParams, len(w.queued))
 	for index, message := range w.queued {
 		values[index] = message.input
 	}

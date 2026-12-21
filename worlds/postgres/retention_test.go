@@ -21,14 +21,14 @@ func TestExpireRuns(t *testing.T) {
 	// The hook's retained token keeps its row past the run's end.
 	retained := time.Now().Add(time.Hour)
 	writeEvent(t, world, done, worlds.EventTypeHookCreated, "hook_done", worlds.DataHookCreated{Token: "token_done", Metadata: []byte(`"metadata"`), TokenRetentionUntil: &retained})
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
 	complete(t, world, done)
 	alive := retentionRun(t, world, "alive")
 
 	// A finished run's data is kept for the hour.
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: done})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: done})
 	if err != nil || run.ExpiredAt == nil || run.ExpiredAt.Sub(*run.CompletedAt) != time.Hour || string(run.Output) != `"ok"` {
 		t.Fatalf("finished run = %+v, %v", run, err)
 	}
@@ -41,7 +41,7 @@ func TestExpireRuns(t *testing.T) {
 	if _, err := world.pool.Exec(ctx, `UPDATE workflow_runs SET expired_at = now() - interval '1 second' WHERE id = $1`, done); err != nil {
 		t.Fatal(err)
 	}
-	run, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: done})
+	run, err = world.RunsGet(ctx, worlds.RunsGetParams{RunID: done})
 	if err != nil || run.Input != nil || run.Output != nil {
 		t.Fatalf("expired run before purge = %+v, %v", run, err)
 	}
@@ -85,7 +85,7 @@ func TestExpireRunsByWorkflow(t *testing.T) {
 	for workflow, want := range map[string]time.Duration{"short": time.Minute, "kept": 0, "other": time.Hour} {
 		runID := retentionRunOf(t, world, workflow+"_run", workflow)
 		complete(t, world, runID)
-		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +143,7 @@ func retentionRun(t *testing.T, world *World, name string) worlds.RunID {
 func retentionRunOf(t *testing.T, world *World, name, workflow string) worlds.RunID {
 	t.Helper()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: workflow, Input: []byte(`"input"`)}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: workflow, Input: []byte(`"input"`)}); err != nil {
 		t.Fatal(err)
 	}
 	writeEvent(t, world, runID, worlds.EventTypeRunStarted, "", nil)
@@ -160,7 +160,7 @@ func complete(t *testing.T, world *World, runID worlds.RunID) {
 
 func writeEvent(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) {
 	t.Helper()
-	event := worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID}
+	event := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID}
 	if data != nil {
 		encoded, err := json.Marshal(data)
 		if err != nil {
@@ -168,7 +168,7 @@ func writeEvent(t *testing.T, world *World, runID worlds.RunID, eventType worlds
 		}
 		event.Data = encoded
 	}
-	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
+	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 		t.Fatalf("EventsCreate(%s %s): %v", eventType, correlationID, err)
 	}
 }
@@ -196,7 +196,7 @@ func TestPurgeDeletesStartHookMetadata(t *testing.T) {
 	world := testWorld(t, testPool(t, url, schema), Config{})
 	ctx := context.Background()
 	runID := runRetentionStartHook
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "retention", StartHook: &worlds.StartHook{Token: "purged-start", Metadata: []byte(`"metadata"`)}, Attributes: map[string]string{worlds.RetentionAttribute: worlds.RetainNone.String()}, AllowReservedAttributes: true}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention", StartHook: &worlds.StartHook{Token: "purged-start", Metadata: []byte(`"metadata"`)}, Attributes: map[string]string{worlds.RetentionAttribute: worlds.RetainNone.String()}, AllowReservedAttributes: true}); err != nil {
 		t.Fatal(err)
 	}
 	writeEvent(t, world, runID, worlds.EventTypeRunCancelled, "", nil)

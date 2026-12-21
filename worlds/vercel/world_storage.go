@@ -35,9 +35,9 @@ func (page listResponse) cursor() string {
 	return *page.Cursor
 }
 
-// entityQuery maps a Pagination and ResolveData to entity list parameters.
+// entityQuery maps PaginationOptions and ResolveData to entity list parameters.
 // An unset limit or order is left to the backend's defaults.
-func entityQuery(pagination worlds.Pagination, resolve worlds.ResolveData) url.Values {
+func entityQuery(pagination worlds.PaginationOptions, resolve worlds.ResolveData) url.Values {
 	query := url.Values{}
 	if pagination.Limit > 0 {
 		query.Set("limit", itoa(pagination.Limit))
@@ -267,7 +267,7 @@ func toHook(values map[string]any) (worlds.Hook, error) {
 	return hook, nil
 }
 
-func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
+func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
 	run, err := w.getRun(ctx, input.RunID, input.ResolveData, "", 0)
 	if err != nil {
 		return worlds.Run{}, err
@@ -297,15 +297,15 @@ func (w *World) getRun(ctx context.Context, runID worlds.RunID, resolve worlds.R
 	return toRun(values, resolve)
 }
 
-func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (worlds.Page[worlds.Run], error) {
+func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
 	// An empty status filter matches no runs. A nil one matches every
 	// status.
 	if input.Status != nil && len(input.Status) == 0 {
-		return worlds.Page[worlds.Run]{Data: []worlds.Run{}}, nil
+		return worlds.PaginatedResponse[worlds.Run]{Data: []worlds.Run{}}, nil
 	}
 	if len(input.Status) > 1 {
 		// The backend filters by one status, so more are refused.
-		return worlds.Page[worlds.Run]{}, fmt.Errorf("%w: the Vercel backend filters runs by one status", worlds.ErrEventInvalid)
+		return worlds.PaginatedResponse[worlds.Run]{}, fmt.Errorf("%w: the Vercel backend filters runs by one status", worlds.ErrEventInvalid)
 	}
 	var status worlds.Status
 	if len(input.Status) == 1 {
@@ -313,20 +313,20 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (world
 	}
 	page, err := w.runsPage(ctx, input, status, input.Pagination)
 	if err != nil {
-		return worlds.Page[worlds.Run]{}, err
+		return worlds.PaginatedResponse[worlds.Run]{}, err
 	}
-	result := worlds.Page[worlds.Run]{Cursor: page.cursor(), HasMore: page.HasMore}
+	result := worlds.PaginatedResponse[worlds.Run]{Cursor: page.cursor(), HasMore: page.HasMore}
 	for _, values := range page.Data {
 		run, err := toRun(values, input.ResolveData)
 		if err != nil {
-			return worlds.Page[worlds.Run]{}, err
+			return worlds.PaginatedResponse[worlds.Run]{}, err
 		}
 		result.Data = append(result.Data, run)
 	}
 	return result, nil
 }
 
-func (w *World) runsPage(ctx context.Context, input worlds.RunsListInput, status worlds.Status, pagination worlds.Pagination) (listResponse, error) {
+func (w *World) runsPage(ctx context.Context, input worlds.RunsListParams, status worlds.Status, pagination worlds.PaginationOptions) (listResponse, error) {
 	query := entityQuery(pagination, input.ResolveData)
 	if input.WorkflowName != "" {
 		query.Set("workflowName", input.WorkflowName)
@@ -372,7 +372,7 @@ func longPollUnusable(err error) bool {
 	return false
 }
 
-func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
+func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
 	deadline := time.Now().Add(input.Timeout)
 	delay := 50 * time.Millisecond
 	// The backend holds a status request until the run finishes or the wait
@@ -412,7 +412,7 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
-func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) error {
+func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) error {
 	if len(input.Changes) == 0 {
 		_, err := w.getRun(ctx, input.RunID, worlds.ResolveDataNone, "", 0)
 		return err
@@ -421,11 +421,11 @@ func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttri
 	if err != nil {
 		return err
 	}
-	_, err = w.EventsCreate(ctx, worlds.EventsCreateInput{RunID: input.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeAttrSet, Data: data}})
+	_, err = w.EventsCreate(ctx, worlds.EventsCreateParams{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
 	return err
 }
 
-func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
+func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
 	query := url.Values{"remoteRefBehavior": {entityRefs(input.ResolveData)}}
 	var values map[string]any
 	if err := w.api.do(ctx, http.MethodGet, "/v2/runs/"+pathEscape(string(input.RunID))+"/steps/"+pathEscape(string(input.StepID)), query, nil, &values); err != nil {
@@ -434,24 +434,24 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (world
 	return toStep(values, input.ResolveData)
 }
 
-func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.Page[worlds.Step], error) {
+func (w *World) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
 	var page listResponse
 	// A 404 is returned as it is.
 	if err := w.api.do(ctx, http.MethodGet, "/v2/runs/"+pathEscape(string(input.RunID))+"/steps", entityQuery(input.Pagination, input.ResolveData), nil, &page); err != nil {
-		return worlds.Page[worlds.Step]{}, err
+		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
-	result := worlds.Page[worlds.Step]{Cursor: page.cursor(), HasMore: page.HasMore}
+	result := worlds.PaginatedResponse[worlds.Step]{Cursor: page.cursor(), HasMore: page.HasMore}
 	for _, values := range page.Data {
 		step, err := toStep(values, input.ResolveData)
 		if err != nil {
-			return worlds.Page[worlds.Step]{}, err
+			return worlds.PaginatedResponse[worlds.Step]{}, err
 		}
 		result.Data = append(result.Data, step)
 	}
 	return result, nil
 }
 
-func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
+func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
 	var values map[string]any
 	if err := w.api.do(ctx, http.MethodGet, "/v2/hooks/"+pathEscape(string(input.HookID)), nil, nil, &values); err != nil {
 		return worlds.Hook{}, notFound(err, &worlds.HookNotFoundError{Token: string(input.HookID)})
@@ -459,7 +459,7 @@ func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (world
 	return w.hookView(ctx, values, input.ResolveData)
 }
 
-func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenInput) (worlds.Hook, error) {
+func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
 	var values map[string]any
 	if err := w.api.do(ctx, http.MethodGet, "/v2/hooks/by-token", url.Values{"token": {input.Token}}, nil, &values); err != nil {
 		return worlds.Hook{}, notFound(err, &worlds.HookNotFoundError{Token: input.Token})
@@ -467,20 +467,20 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 	return w.hookView(ctx, values, input.ResolveData)
 }
 
-func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.Page[worlds.Hook], error) {
+func (w *World) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
 	query := entityQuery(input.Pagination, input.ResolveData)
 	if input.RunID != "" {
 		query.Set("runId", string(input.RunID))
 	}
 	var page listResponse
 	if err := w.api.do(ctx, http.MethodGet, "/v2/hooks", query, nil, &page); err != nil {
-		return worlds.Page[worlds.Hook]{}, err
+		return worlds.PaginatedResponse[worlds.Hook]{}, err
 	}
-	result := worlds.Page[worlds.Hook]{Cursor: page.cursor(), HasMore: page.HasMore}
+	result := worlds.PaginatedResponse[worlds.Hook]{Cursor: page.cursor(), HasMore: page.HasMore}
 	for _, values := range page.Data {
 		hook, err := w.hookView(ctx, values, input.ResolveData)
 		if err != nil {
-			return worlds.Page[worlds.Hook]{}, err
+			return worlds.PaginatedResponse[worlds.Hook]{}, err
 		}
 		result.Data = append(result.Data, hook)
 	}
@@ -496,7 +496,7 @@ func (w *World) hookView(ctx context.Context, values map[string]any, resolve wor
 		return worlds.Hook{}, err
 	}
 	// The hook's first event is its hook_created.
-	events, err := w.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: hook.RunID, CorrelationID: string(hook.HookID), Pagination: worlds.Pagination{Limit: 1, SortOrder: worlds.SortOrderAscending}})
+	events, err := w.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: hook.RunID, CorrelationID: string(hook.HookID), Pagination: worlds.PaginationOptions{Limit: 1, SortOrder: worlds.SortOrderAscending}})
 	if err != nil {
 		return worlds.Hook{}, err
 	}
@@ -546,7 +546,7 @@ type purgeResult struct {
 
 // RunsDeleteDataMany deletes the data of finished runs through the backend,
 // which keeps their metadata.
-func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
+func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
 	if err := worlds.CheckDeleteDataInput(input); err != nil {
 		return worlds.RunsDeleteDataManyResult{}, err
 	}
@@ -558,7 +558,7 @@ func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 	if err := w.api.do(ctx, http.MethodPost, "/v4/runs/purge", nil, map[string]any{"runIds": ids}, &response); err != nil {
 		return worlds.RunsDeleteDataManyResult{}, err
 	}
-	byID := make(map[string]worlds.DeleteDataResult, len(response.Results))
+	byID := make(map[string]worlds.RunsDeleteDataResult, len(response.Results))
 	for _, wire := range response.Results {
 		outcome := worlds.DeleteDataOutcome(wire.Outcome)
 		switch wire.Outcome {
@@ -567,10 +567,10 @@ func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 		case "already_purged":
 			outcome = worlds.DeleteDataAlreadyDeleted
 		}
-		byID[wire.RunID] = worlds.DeleteDataResult{RunID: worlds.RunID(wire.RunID), Outcome: outcome, Reason: wire.Reason, Status: worlds.Status(wire.Status), Code: wire.Code, Retryable: wire.Retryable}
+		byID[wire.RunID] = worlds.RunsDeleteDataResult{RunID: worlds.RunID(wire.RunID), Outcome: outcome, Reason: wire.Reason, Status: worlds.Status(wire.Status), Code: wire.Code, Retryable: wire.Retryable}
 	}
 	// Exactly one result per requested run, reordered to the request.
-	results := make([]worlds.DeleteDataResult, len(input.RunIDs))
+	results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
 	for index, id := range input.RunIDs {
 		result, ok := byID[string(id)]
 		if !ok || len(byID) != len(input.RunIDs) {

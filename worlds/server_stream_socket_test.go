@@ -22,18 +22,18 @@ import (
 
 // countingWriter records the writes that reach the fallback.
 type countingWriter struct {
-	worlds.StreamWriter
+	worlds.StreamWriteSession
 	writes, closes atomic.Int32
 }
 
 func (w *countingWriter) Write(ctx context.Context, chunks [][]byte) error {
 	w.writes.Add(1)
-	return w.StreamWriter.Write(ctx, chunks)
+	return w.StreamWriteSession.Write(ctx, chunks)
 }
 
 func (w *countingWriter) CloseStream(ctx context.Context) error {
 	w.closes.Add(1)
-	return w.StreamWriter.CloseStream(ctx)
+	return w.StreamWriteSession.CloseStream(ctx)
 }
 
 // socketServer serves world's HTTP handler, counting socket upgrades.
@@ -53,15 +53,15 @@ func socketServer(t *testing.T, world worlds.World, options ...worlds.HTTPOption
 
 // openSocketWriter opens a socket writer for the stream name of runID and
 // waits until its writes go through the socket.
-func openSocketWriter(t *testing.T, world worlds.World, server *httptest.Server, runID worlds.RunID, name string, header http.Header) (worlds.StreamWriter, *countingWriter) {
+func openSocketWriter(t *testing.T, world worlds.World, server *httptest.Server, runID worlds.RunID, name string, header http.Header) (worlds.StreamWriteSession, *countingWriter) {
 	t.Helper()
 	ctx := context.Background()
-	input := worlds.StreamsOpenWriterInput{RunID: runID, Name: name, WriterID: worlds.NewWriterID()}
-	direct, err := worlds.OpenStreamWriter(ctx, world, input)
+	input := worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: name, WriterID: worlds.NewWriterID()}
+	direct, err := worlds.CreateStreamWriteSession(ctx, world, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fallback := &countingWriter{StreamWriter: direct}
+	fallback := &countingWriter{StreamWriteSession: direct}
 	target, err := worlds.StreamSocketURL(server.URL+"/v1/workflow", runID, name, input.WriterID)
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func TestStreamSocketWritesAndCloses(t *testing.T) {
 		if fallback.closes.Load() != 0 {
 			t.Fatal("close went through the fallback")
 		}
-		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: "wrun_socket", Name: name})
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: "wrun_socket", Name: name})
 		if err != nil || !chunks.Done || len(chunks.Data) != len(written) {
 			t.Fatalf("stream %q = %#v err=%v, want %v", name, chunks, err, written)
 		}
@@ -141,7 +141,7 @@ func TestStreamSocketReportsAClosedStream(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	server, _ := socketServer(t, world)
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: "wrun_closed", Name: "out"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: "wrun_closed", Name: "out"}); err != nil {
 		t.Fatal(err)
 	}
 	writer, fallback := openSocketWriter(t, world, server, "wrun_closed", "out", nil)
@@ -171,8 +171,8 @@ func TestStreamSocketFallsBack(t *testing.T) {
 		server, upgrades := socketServer(t, world, worlds.WithClientToken("secret"))
 		var declined sync.WaitGroup
 		declined.Add(1)
-		input := worlds.StreamsOpenWriterInput{RunID: "wrun_declined", Name: "out", WriterID: worlds.NewWriterID()}
-		direct, _ := worlds.OpenStreamWriter(ctx, world, input)
+		input := worlds.StreamsCreateWriteSessionOptions{RunID: "wrun_declined", Name: "out", WriterID: worlds.NewWriterID()}
+		direct, _ := worlds.CreateStreamWriteSession(ctx, world, input)
 		target, _ := worlds.StreamSocketURL(server.URL+"/v1/workflow", input.RunID, input.Name, input.WriterID)
 		writer := worlds.OpenStreamSocketWriter(ctx, worlds.StreamSocketOptions{URL: target, Fallback: direct, OnDecline: declined.Done})
 		declined.Wait()
@@ -182,7 +182,7 @@ func TestStreamSocketFallsBack(t *testing.T) {
 		if err := writer.CloseStream(ctx); err != nil {
 			t.Fatal(err)
 		}
-		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: input.RunID, Name: input.Name})
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: input.RunID, Name: input.Name})
 		if err != nil || len(chunks.Data) != 1 || !chunks.Done || upgrades.Load() != 1 {
 			t.Fatalf("declined stream = %#v err=%v upgrades=%d", chunks, err, upgrades.Load())
 		}
@@ -224,9 +224,9 @@ func TestStreamSocketFallsBack(t *testing.T) {
 			}
 		}))
 		t.Cleanup(server.Close)
-		input := worlds.StreamsOpenWriterInput{RunID: "wrun_failed", Name: "out", WriterID: worlds.NewWriterID()}
-		direct, _ := worlds.OpenStreamWriter(ctx, world, input)
-		fallback := &countingWriter{StreamWriter: direct}
+		input := worlds.StreamsCreateWriteSessionOptions{RunID: "wrun_failed", Name: "out", WriterID: worlds.NewWriterID()}
+		direct, _ := worlds.CreateStreamWriteSession(ctx, world, input)
+		fallback := &countingWriter{StreamWriteSession: direct}
 		target, _ := worlds.StreamSocketURL(server.URL, input.RunID, input.Name, input.WriterID)
 		writer := worlds.OpenStreamSocketWriter(ctx, worlds.StreamSocketOptions{URL: target, Fallback: fallback})
 		for deadline := time.Now().Add(5 * time.Second); messages.Load() == 0; time.Sleep(10 * time.Millisecond) {
@@ -245,7 +245,7 @@ func TestStreamSocketFallsBack(t *testing.T) {
 		if fallback.writes.Load() != before+1 {
 			t.Fatal("write on a failed socket did not reach the fallback")
 		}
-		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: input.RunID, Name: input.Name})
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: input.RunID, Name: input.Name})
 		if err != nil || len(chunks.Data) == 0 || string(chunks.Data[len(chunks.Data)-1].Data) != "after" {
 			t.Fatalf("stream after a failed socket = %#v err=%v", chunks, err)
 		}
@@ -300,7 +300,7 @@ func TestHTTPClientWritesStreamsOverTheSocket(t *testing.T) {
 	if err := writer.CloseStream(); err != nil {
 		t.Fatal(err)
 	}
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(run.ID()), Name: worlds.UserStreamName(worlds.RunID(run.ID()), "remote")})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: worlds.UserStreamName(worlds.RunID(run.ID()), "remote")})
 	var last [][]byte
 	if err == nil && len(chunks.Data) == 3 {
 		last, err = worlds.DecodeStreamFrames(chunks.Data[2].Data, nil)
@@ -333,7 +333,7 @@ func (s *scriptedSocket) script(answer func(kind string, reqID int, seen int) ma
 
 // open serves the socket and returns a writer on it, once its writes go
 // through the socket, with the fallback it writes through otherwise.
-func (s *scriptedSocket) open(t *testing.T, world worlds.World, runID worlds.RunID) (worlds.StreamWriter, *countingWriter) {
+func (s *scriptedSocket) open(t *testing.T, world worlds.World, runID worlds.RunID) (worlds.StreamWriteSession, *countingWriter) {
 	t.Helper()
 	ctx := context.Background()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -367,12 +367,12 @@ func (s *scriptedSocket) open(t *testing.T, world worlds.World, runID worlds.Run
 		}
 	}))
 	t.Cleanup(server.Close)
-	input := worlds.StreamsOpenWriterInput{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()}
-	direct, err := worlds.OpenStreamWriter(ctx, world, input)
+	input := worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()}
+	direct, err := worlds.CreateStreamWriteSession(ctx, world, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fallback := &countingWriter{StreamWriter: direct}
+	fallback := &countingWriter{StreamWriteSession: direct}
 	target, _ := worlds.StreamSocketURL(server.URL, input.RunID, input.Name, input.WriterID)
 	writer := worlds.OpenStreamSocketWriter(ctx, worlds.StreamSocketOptions{URL: target, Fallback: fallback})
 	for deadline := time.Now().Add(5 * time.Second); len(s.seen()) == 0; time.Sleep(5 * time.Millisecond) {
@@ -458,7 +458,7 @@ func TestStreamSocketWriterWaitsOutARateLimit(t *testing.T) {
 		if err := writer.CloseStream(ctx); err != nil || fallback.closes.Load() != 1 {
 			t.Fatalf("close = %v with %d fallback closes, want it through the fallback", err, fallback.closes.Load())
 		}
-		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: "wrun_budget", Name: "out"})
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: "wrun_budget", Name: "out"})
 		if err != nil || !chunks.Done || len(chunks.Data) < 2 || string(chunks.Data[len(chunks.Data)-2].Data) != "kept" || string(chunks.Data[len(chunks.Data)-1].Data) != "after" {
 			t.Fatalf("stream = %#v err=%v, want both writes stored once, in order", chunks, err)
 		}
@@ -506,7 +506,7 @@ type throttledStreamWorld struct {
 	refused atomic.Int32
 }
 
-func (w *throttledStreamWorld) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+func (w *throttledStreamWorld) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
 	if string(input.Chunks[0]) == "limited" && w.refused.Add(1) == 1 {
 		return &worlds.ThrottleError{After: 1500 * time.Millisecond}
 	}
@@ -556,7 +556,7 @@ func TestStreamSocketServerRefusesAThrottledWriteAsRetryable(t *testing.T) {
 	if _, data, err = conn.Read(ctx); err != nil || cbor.Unmarshal(data[4:4+binary.BigEndian.Uint32(data)], &reply) != nil || reply.Type != "write_ack" {
 		t.Fatalf("second write = %+v, %v, want it acknowledged", reply, err)
 	}
-	chunks, err := manual.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: "wrun_limited", Name: "out"})
+	chunks, err := manual.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: "wrun_limited", Name: "out"})
 	if err != nil || len(chunks.Data) != 1 || string(chunks.Data[0].Data) != "limited" {
 		t.Fatalf("stream = %#v err=%v, want the write stored once", chunks, err)
 	}

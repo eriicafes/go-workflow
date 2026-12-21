@@ -175,7 +175,7 @@ None of these run the run's [rollbacks](/docs/rollbacks), except a runner's
 own failure.
 
 A World may limit how many events a run holds, and report the limit with
-each page of the run's log (`EventsPage.MaxEvents`), as the Vercel World
+each page of the run's log (`EventsListResponse.MaxEvents`), as the Vercel World
 reports its backend's. A flow checks the count before it replays and each
 time a step it ran inline records its result, and fails a run at the limit,
 so split long-running work into [child runs](/docs/composition) well before

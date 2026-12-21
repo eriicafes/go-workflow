@@ -7,7 +7,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
+func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Hook{}, err
 	}
@@ -68,7 +68,7 @@ func (w *World) liveHooks(ctx context.Context, items []map[string]ddb.AttributeV
 	return live, nil
 }
 
-func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenInput) (worlds.Hook, error) {
+func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
 	// A token whose retention has lapsed is unclaimed. The item itself is
 	// replaced by the next claim.
 	if err := ctx.Err(); err != nil {
@@ -109,10 +109,10 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 // HooksList reads a global secondary index, which is eventually consistent. A
 // hook created a moment ago may be missing from the result. The hooks it
 // returns are read consistently.
-func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.Page[worlds.Hook], error) {
+func (w *World) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 20)
 	if err := ctx.Err(); err != nil {
-		return worlds.Page[worlds.Hook]{}, err
+		return worlds.PaginatedResponse[worlds.Hook]{}, err
 	}
 	query := indexQuery{index: listIndex, partition: "HOOKS"}
 	if input.RunID != "" {
@@ -120,14 +120,14 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 	}
 	items, cursor, more, err := w.indexPage(ctx, query, input.Pagination, nil)
 	if err != nil {
-		return worlds.Page[worlds.Hook]{}, err
+		return worlds.PaginatedResponse[worlds.Hook]{}, err
 	}
 	if items, err = w.liveHooks(ctx, items); err != nil {
-		return worlds.Page[worlds.Hook]{}, err
+		return worlds.PaginatedResponse[worlds.Hook]{}, err
 	}
 	hooks, err := w.resolveHooks(ctx, items, input.ResolveData)
 	if err != nil {
-		return worlds.Page[worlds.Hook]{}, err
+		return worlds.PaginatedResponse[worlds.Hook]{}, err
 	}
-	return worlds.Page[worlds.Hook]{Data: hooks, Cursor: cursor, HasMore: more}, nil
+	return worlds.PaginatedResponse[worlds.Hook]{Data: hooks, Cursor: cursor, HasMore: more}, nil
 }

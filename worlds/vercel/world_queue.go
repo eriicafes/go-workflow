@@ -93,7 +93,7 @@ const specVersionSingleOrchestrator = 9
 // consumer. Its result carries the message ID Vercel Queues gave the
 // message, which is empty when Vercel Queues failed over to another region
 // that cannot name it.
-func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
+func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
@@ -141,7 +141,7 @@ func (w *World) prepareSend(queueName string, message worlds.QueuePayload, opts 
 // result's Err set, and Retryable as Vercel Queues says whether sending it
 // again may succeed. When a request fails, the outcome of its messages is not
 // known and QueueBatch returns the failure as its error.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -436,7 +436,7 @@ func (c *consumer) rotate(ctx context.Context, delivery vqsDelivery, message que
 		return false, nil
 	}
 	opts := worlds.QueueOptions{DeploymentID: message.DeploymentID, Delay: vqsRotationDelay, SpecVersion: next.RunSpecVersion}
-	if _, err := c.world.Queue(context.WithoutCancel(ctx), worlds.QueueInput{QueueName: message.QueueName, Message: worlds.QueuePayload{WorkflowInvoke: next}, Opts: opts}); err != nil {
+	if _, err := c.world.Queue(context.WithoutCancel(ctx), worlds.QueueParams{QueueName: message.QueueName, Message: worlds.QueuePayload{WorkflowInvoke: next}, Opts: opts}); err != nil {
 		return false, err
 	}
 	log.Printf("workflow/vercel: continuing run %s on a new message instead of handing off queue message %s (%s; handoffs: %d)", next.RunID, delivery.MessageID, why, delivery.HandoffCount)

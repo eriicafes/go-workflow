@@ -386,7 +386,7 @@ func TestSettledGroupsIgnoreNewWorkWithoutCreatingSteps(t *testing.T) {
 		if err != nil || out.Value != 1 {
 			t.Fatalf("result = %+v, %v", out, err)
 		}
-		events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+		events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 		if err != nil {
 			t.Fatal(err)
 		}

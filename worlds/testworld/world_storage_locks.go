@@ -35,7 +35,7 @@ type lockOutcome struct {
 // in its place: lock_acquired when it holds a slot now, lock_created with
 // retryAt when it waits, or lock_failed when the waitlist is full or the
 // call already ended. The call is recorded with its run.
-func (m *World) createLockLocked(run worlds.Run, requested worlds.EventsCreateEvent, outcome *lockOutcome) (worlds.EventType, []byte, error) {
+func (m *World) createLockLocked(run worlds.Run, requested worlds.EventsCreateRequest, outcome *lockOutcome) (worlds.EventType, []byte, error) {
 	correlationID := requested.CorrelationID
 	// One call is one lock_created request: a second for the same ID would
 	// ask for another slot for a call already decided.
@@ -92,7 +92,7 @@ func (m *World) createLockLocked(run worlds.Run, requested worlds.EventsCreateEv
 // once its entry ended. While the call still waits, the key's state is kept,
 // handoffs included, but no event: the write is refused with a
 // *worlds.TooEarlyError.
-func (m *World) acquireLockLocked(run worlds.Run, requested worlds.EventsCreateEvent, outcome *lockOutcome) (worlds.EventType, []byte, error) {
+func (m *World) acquireLockLocked(run worlds.Run, requested worlds.EventsCreateRequest, outcome *lockOutcome) (worlds.EventType, []byte, error) {
 	correlationID := requested.CorrelationID
 	recorded := m.lockCalls[run.RunID][correlationID]
 	if recorded == nil {
@@ -145,7 +145,7 @@ func (m *World) acquireLockLocked(run worlds.Run, requested worlds.EventsCreateE
 // releaseLockLocked decides a lock_released: it gives the call's slot back
 // by fencing token, and commits whether the slot was still held. A token the
 // call never held is refused, and changes nothing.
-func (m *World) releaseLockLocked(run worlds.Run, requested worlds.EventsCreateEvent, outcome *lockOutcome) (worlds.EventType, []byte, error) {
+func (m *World) releaseLockLocked(run worlds.Run, requested worlds.EventsCreateRequest, outcome *lockOutcome) (worlds.EventType, []byte, error) {
 	correlationID := requested.CorrelationID
 	var request worlds.DataLockReleased
 	if err := json.Unmarshal(requested.Data, &request); err != nil || request.FencingToken < 1 {

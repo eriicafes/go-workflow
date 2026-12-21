@@ -22,7 +22,7 @@ func storageWorld(t *testing.T, config Config) *World {
 func startedRun(t *testing.T, world *World) worlds.RunID {
 	t.Helper()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "storage"}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "storage"}); err != nil {
 		t.Fatal(err)
 	}
 	appendEvent(t, world, runID, worlds.EventTypeRunStarted, "", nil)
@@ -31,7 +31,7 @@ func startedRun(t *testing.T, world *World) worlds.RunID {
 
 func appendEvent(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data []byte) worlds.EventResult {
 	t.Helper()
-	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID, Data: data}})
+	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: data}})
 	if err != nil {
 		t.Fatalf("%s %s: %v", eventType, correlationID, err)
 	}
@@ -39,10 +39,11 @@ func appendEvent(t *testing.T, world *World, runID worlds.RunID, eventType world
 }
 
 // claimToken appends a hook_created for token to the run.
-func claimToken(world *World, runID worlds.RunID, hookID, token string, created worlds.DataHookCreated, options worlds.EventsCreateOptions) (worlds.EventResult, error) {
+func claimToken(world *World, runID worlds.RunID, hookID, token string, created worlds.DataHookCreated, params worlds.EventsCreateParams) (worlds.EventResult, error) {
 	created.Token = token
 	data, _ := json.Marshal(created)
-	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: hookID, Data: data}, Options: options})
+	params.RunID, params.Event = runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hookID, Data: data}
+	return world.EventsCreate(context.Background(), params)
 }
 
 // scalar returns the single value query selects from the World's database.
@@ -72,11 +73,11 @@ func TestWaitRowsAreKeyedByCorrelationID(t *testing.T) {
 	}
 	// Completing the wait, in band as the run's orchestrator does, updates
 	// the same row.
-	run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(context.Background(), worlds.RunsGetParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	completed := worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_a"}, Options: worlds.EventsCreateOptions{InBandCount: &run.InBandCount}}
+	completed := worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_a"}, InBandCount: &run.InBandCount}
 	if _, err := world.EventsCreate(context.Background(), completed); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +112,7 @@ func TestEventPagesEndAtTheByteCap(t *testing.T) {
 		var sizes []int
 		cursor := ""
 		for {
-			page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Cursor: cursor, SortOrder: order}})
+			page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Cursor: cursor, SortOrder: order}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -148,17 +149,17 @@ func TestEventPagesEndAtTheByteCap(t *testing.T) {
 	}
 	// A correlation ID's events are capped the same way.
 	maxEventPageBytes = 1
-	page, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "step_large"})
+	page, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runID, CorrelationID: "step_large"})
 	if err != nil || len(page.Data) != 1 || !page.HasMore || page.Data[0].EventType != worlds.EventTypeStepCreated {
 		t.Fatalf("capped correlated page = %#v err=%v", page, err)
 	}
-	next, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "step_large", Pagination: worlds.Pagination{Cursor: page.Cursor}})
+	next, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runID, CorrelationID: "step_large", Pagination: worlds.PaginationOptions{Cursor: page.Cursor}})
 	if err != nil || len(next.Data) != 1 || next.HasMore || next.Data[0].EventType != worlds.EventTypeStepStarted {
 		t.Fatalf("second correlated page = %#v err=%v", next, err)
 	}
 	// Under the cap the log is one page.
 	maxEventPageBytes = previous
-	whole, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	whole, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
 	if err != nil || len(whole.Data) != 9 || whole.HasMore {
 		t.Fatalf("uncapped page = %d events more=%v err=%v", len(whole.Data), whole.HasMore, err)
 	}

@@ -168,7 +168,7 @@ type Capabilities struct {
 	// LockTicks: the World implements Locks, and may answer a waiting lock
 	// call with a tick instead of a retry time.
 	LockTicks bool
-	// HookResumeDedup: a hook_received with EventsCreateOptions.ResumeID is
+	// HookResumeDedup: a hook_received with EventsCreateParams.ResumeID is
 	// appended once per run and resume ID. Hook.ResumeDedup attests it for
 	// one hook.
 	HookResumeDedup bool
@@ -246,7 +246,7 @@ environment: the run exists only where its creator wrote it, and running it
 here would create a second copy. The check is skipped when either side has no
 environment.
 
-Every message of a run goes to its workflow's queue, `QueueInput.QueueName`,
+Every message of a run goes to its workflow's queue, `QueueParams.QueueName`,
 named `WorkflowQueueName(workflow)` (`__wkf_workflow_<workflow>`) as the
 Workflow SDK names it, so a World can route deliveries by workflow;
 `QueueWorkflowName` reads the workflow back. `ResumeHook` takes the workflow
@@ -275,8 +275,8 @@ ticks go to the lock tick queue, `LockTickQueueName(queue)`.
 | `EventsGet`, `EventsListByCorrelationID` | Read the event log. |
 | `HooksGet`, `HooksGetByToken`, `HooksList` | Hook views. |
 
-**In-band fence.** An append whose `EventsCreateOptions.InBandCount` (or
-`EventsCreateBatchInput.InBandCount`) is set is an in-band write by the run's
+**In-band fence.** An append whose `EventsCreateParams.InBandCount` (or
+`EventsCreateBatchParams.InBandCount`) is set is an in-band write by the run's
 orchestrator. The World appends it only when `Run.InBandCount`, which counts
 `run_created` too, still equals that count, advances the count by the
 positions it allocates, and returns it as `EventResult.InBandCount`. Otherwise
@@ -286,7 +286,7 @@ write with `EventCount` returns the events between that count and its own
 position in `Events`, and is stored with its `OccurredAt` as `CreatedAt`. See
 [Concurrent flows](/docs/replay#concurrent-flows).
 
-`EventsCreateOptions` also carries two hints from the runtime, which a World
+`EventsCreateParams` also carries two hints from the runtime, which a World
 may ignore. `AfterStepBody` marks a `step_failed` that records the failure of a
 step function that ran, as every `step_completed` and `step_retrying` does:
 losing the write to a redelivery runs the function again, so a World may keep
@@ -296,7 +296,7 @@ created by a `step_created`, for a World that reports the time from a step's
 creation to its start. It is not stored in the event.
 
 `ResumeHook(ctx, world, hook, payload, resumeID)` appends a hook's payload
-with `EventsCreateOptions.ResumeID` and `ResumePayloadDigest`
+with `EventsCreateParams.ResumeID` and `ResumePayloadDigest`
 (`ResumeDigest(payload)`) when the World deduplicates resumes
 (`Capabilities().HookResumeDedup` or `Hook.ResumeDedup`), so a retried resume
 records the payload once. `workflow.ResumeHook` sends a new ULID from
@@ -307,8 +307,8 @@ payload's with `ErrEventInvalid` (`CheckResumeDigest`).
 
 Hook token ownership is acquired through `EventsCreate(hook_created)`, with conflict and takeover metadata in the same commit. There is no separate public claim operation. A hook's `TokenRetentionUntil` comes from its `hook_created` data. Explicit disposal releases immediately. Run, step, and hook views retain their timestamps. Step `StartedAt` is the first attempt. Step metadata describes the current attempt.
 
-Lists take a `Pagination` with `Cursor`, `Limit`, and `SortOrder`, and return a
-`Page` with `Data`, `Cursor`, and `HasMore`. Unset fields take the list's
+Lists take `PaginationOptions` with `Cursor`, `Limit`, and `SortOrder`, and return a
+`PaginatedResponse` with `Data`, `Cursor`, and `HasMore`. Unset fields take the list's
 defaults: runs and steps list newest first, hooks and events oldest first, and a
 zero `Limit` is the World's default page size (200 runs and 20 steps or hooks in
 the AWS, local, and test Worlds, and 20 runs and steps and 100 hooks in the
@@ -369,7 +369,7 @@ type Hook struct {
 	IsWebhook           bool
 	IsSystem            bool // created by the framework for its own use, not the workflow's code
 	TokenRetentionUntil *time.Time
-	ClaimedFrom         *HookForceClaim // with the previous owner run's workflow, deployment, and spec version
+	ClaimedFrom         *HookClaimedFrom // with the previous owner run's workflow, deployment, and spec version
 	SpecVersion         int // of the event that created it
 	ResumeDedup         bool // the World deduplicates this hook's resumes by ResumeID
 	CreatedAt           time.Time
@@ -385,7 +385,7 @@ type HookResumeContext struct {
 	TraceCarrier        map[string]string // the trace the run was started in, which a resume's span links to
 }
 
-// Run.HookResumeContext and EventsCreateRunInput.HookResumeContext return the
+// Run.HookResumeContext and EventRunCreatedRequest.HookResumeContext return the
 // resume context a hook copies from its run.
 
 // Wait is returned by a wait_created or wait_completed write.
@@ -401,7 +401,7 @@ type Wait struct {
 }
 ```
 
-Every event records the `SpecVersion` of its writer (`EventsCreateEvent.SpecVersion`,
+Every event records the `SpecVersion` of its writer (`EventsCreateRequest.SpecVersion`,
 `worlds.SpecVersion` when zero), and a World that stores the time an event
 occurred apart from its creation returns it as `Event.OccurredAt`. A
 `wait_created` or `wait_completed` write returns the wait in
@@ -418,11 +418,11 @@ Run attributes `$parentRunId` (`ParentRunIDAttribute`) and `$rootRunId`
 
 ```go
 type Queue interface {
-	Queue(context.Context, QueueInput) (QueueResult, error)
-	QueueBatch(context.Context, QueueBatchInput) ([]QueueBatchResult, error)
+	Queue(context.Context, QueueParams) (QueueResult, error)
+	QueueBatch(context.Context, QueueBatchParams) ([]QueueBatchResult, error)
 }
 
-type QueueInput struct {
+type QueueParams struct {
 	QueueName string // a workflow's queue, WorkflowQueueName, or the lock tick queue
 	Message   QueuePayload
 	Opts      QueueOptions
@@ -436,7 +436,7 @@ type QueueOptions struct {
 	SpecVersion    int           // the spec version of the message's run
 }
 
-type QueueBatchInput struct {
+type QueueBatchParams struct {
 	QueueName string
 	Items     []QueueBatchItem // each a Message and its Opts
 }
@@ -514,9 +514,9 @@ type QueueBatchResult struct {
 	Retryable bool  // with Err: sending the batch again may store it
 }
 
-func QueueMessage(ctx context.Context, queue Queue, input QueueInput) (QueueResult, error)
-func QueueAll(ctx context.Context, queue Queue, input QueueBatchInput) ([]QueueBatchResult, error)
-func QueueEach(ctx context.Context, queue func(context.Context, QueueInput) (QueueResult, error), input QueueBatchInput) []QueueBatchResult
+func QueueMessage(ctx context.Context, queue Queue, input QueueParams) (QueueResult, error)
+func QueueAll(ctx context.Context, queue Queue, input QueueBatchParams) ([]QueueBatchResult, error)
+func QueueEach(ctx context.Context, queue func(context.Context, QueueParams) (QueueResult, error), input QueueBatchParams) []QueueBatchResult
 ```
 
 `QueueBatch` returns one result per item, in order. An item the queue did not
@@ -591,30 +591,30 @@ is negative, for validating a configuration.
 | `StreamsList` | Stream names of a run. |
 
 Streams have no exclusive writers: any number of writers append to a stream at
-once and their chunks interleave. `OpenStreamWriter` returns a `StreamWriter`
-for one writer, through the optional `StreamWriterOpener` interface when the
+once and their chunks interleave. `CreateStreamWriteSession` returns a `StreamWriteSession`
+for one writer, through the optional `StreamWriteSessionCreator` interface when the
 World implements it, and otherwise through `StreamsWriteMulti` and
 `StreamsClose`:
 
 ```go
-type StreamWriterOpener interface {
-	StreamsOpenWriter(context.Context, StreamsOpenWriterInput) (StreamWriter, error)
+type StreamWriteSessionCreator interface {
+	StreamsCreateWriteSession(context.Context, StreamsCreateWriteSessionOptions) (StreamWriteSession, error)
 }
 
-type StreamsOpenWriterInput struct {
+type StreamsCreateWriteSessionOptions struct {
 	RunID    RunID
 	Name     string
 	WriterID string // from NewWriterID, "wrtr_" and a ULID
 }
 
-type StreamWriter interface {
+type StreamWriteSession interface {
 	Write(ctx context.Context, chunks [][]byte) error
 	Release(ctx context.Context) error     // ends this writer, leaving the stream open
 	CloseStream(ctx context.Context) error // closes the stream for every writer
 }
 ```
 
-A World implements `StreamWriterOpener` to hold a connection for a writer's
+A World implements `StreamWriteSessionCreator` to hold a connection for a writer's
 lifetime. `HTTPHandler` serves the Workflow SDK's stream socket protocol at
 `<prefix>/websockets/v1/runs/{runId}/streams/{name}?writerId=`, behind the same
 RPC protection, and `NewHTTPClient` writes over it, falling back to RPC writes
@@ -651,7 +651,7 @@ methods are shared with the World:
 | `RunsGet`, `RunsList`, `RunsWaitForTerminalStatus`, `RunsSetAttributes`, `RunsDeleteDataMany` | Read runs, change their attributes, and delete their data. |
 | `StepsGet`, `StepsList` | Read steps. |
 | `StreamsGetChunks`, `StreamsGetInfo`, `StreamsList` | Read streams. |
-| `StreamsOpenWriter` | Open a stream writer. |
+| `StreamsCreateWriteSession` | Open a stream writer. |
 | `HooksGet`, `HooksGetByToken` | Look up hook metadata by ID, or by the token of an active or retained hook. |
 | `Analytics` | As on World. |
 

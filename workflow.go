@@ -149,7 +149,7 @@ func runStatus(ctx context.Context, runID worlds.RunID) (Status, error) {
 	if err != nil {
 		return "", err
 	}
-	run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return "", nil
 	}
@@ -169,7 +169,7 @@ func runExists(ctx context.Context, runID worlds.RunID) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, err = client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	_, err = client.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return false, nil
 	}
@@ -197,7 +197,7 @@ func runWorkflowName(ctx context.Context, runID worlds.RunID) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return "", nil
 	}
@@ -223,18 +223,18 @@ func (r *Run[Out]) WakeUp(ctx context.Context, options ...WakeOptions) (int, err
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
 		// Record which waits to wake before waking them, so a retried wake
 		// does not reach waits the run created since.
-		waitIDs, err := inlineStep(execution.Context(), runPendingWaits, worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
+		waitIDs, err := inlineStep(execution.Context(), runPendingWaits, worlds.ClientRunsWakeParams{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
 		if err != nil || len(waitIDs) == 0 {
 			return 0, err
 		}
-		return inlineStep(execution.Context(), runWakeUp, worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: waitIDs})
+		return inlineStep(execution.Context(), runWakeUp, worlds.ClientRunsWakeParams{RunID: r.id, CorrelationIDs: waitIDs})
 	}
-	return runWakeUp(NewContext(ctx, r.client), worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
+	return runWakeUp(NewContext(ctx, r.client), worlds.ClientRunsWakeParams{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
 }
 
 // runPendingWaits returns the pending waits of input.RunID that WakeUp would
 // wake, in workflow context, where the run is in the execution's World.
-func runPendingWaits(ctx context.Context, input worlds.ClientRunsWakeInput) ([]string, error) {
+func runPendingWaits(ctx context.Context, input worlds.ClientRunsWakeParams) ([]string, error) {
 	execution, ok := core.ExecutionFromContext(ctx)
 	if !ok {
 		return nil, ErrNoWorkflow
@@ -252,7 +252,7 @@ func runPendingWaits(ctx context.Context, input worlds.ClientRunsWakeInput) ([]s
 	return selected, nil
 }
 
-func runWakeUp(ctx context.Context, input worlds.ClientRunsWakeInput) (int, error) {
+func runWakeUp(ctx context.Context, input worlds.ClientRunsWakeParams) (int, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
 		return 0, err
@@ -338,7 +338,7 @@ func (r *Run[Out]) output(ctx context.Context, run worlds.Run, err error) (Out, 
 	case run.Status != worlds.StatusCancelled && worlds.RunDataExpired(run, time.Now()):
 		return zero, &RunExpiredError{RunID: run.RunID, RunStatus: run.Status, ExpiredAt: *run.ExpiredAt}
 	}
-	keys, err := r.client.RunKeys(ctx, worlds.RunKeysInput{RunID: run.RunID, DeploymentID: run.DeploymentID})
+	keys, err := r.client.RunKeys(ctx, worlds.RunKeysParams{RunID: run.RunID, DeploymentID: run.DeploymentID})
 	if err != nil {
 		return zero, err
 	}
@@ -364,7 +364,7 @@ func waitForRun(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
 		return worlds.Run{}, err
 	}
 	for {
-		run, err := client.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: clientWait})
+		run, err := client.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: runID, Timeout: clientWait})
 		switch {
 		case errors.Is(err, worlds.ErrRunNotFound):
 			return worlds.Run{}, nil
@@ -403,7 +403,7 @@ func readFinishedRuns(ctx context.Context, runIDs []worlds.RunID) ([]worlds.RunI
 		wg.Go(func() {
 			limit <- struct{}{}
 			defer func() { <-limit }()
-			run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+			run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
 			switch {
 			case errors.Is(err, worlds.ErrRunNotFound):
 				finished[i] = true
@@ -468,7 +468,7 @@ func runCancel(ctx context.Context, input runCancelInput) (struct{}, error) {
 	if err != nil {
 		return struct{}{}, err
 	}
-	err = client.RunsCancel(ctx, worlds.ClientRunsCancelInput{RunID: input.RunID, Reason: input.Reason})
+	err = client.RunsCancel(ctx, worlds.ClientRunsCancelParams{RunID: input.RunID, Reason: input.Reason})
 	if _, ok := errors.AsType[*worlds.RunExpiredError](err); ok {
 		return struct{}{}, nil
 	}
@@ -813,15 +813,15 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	// ID, tagged with the run's region.
 	runID := worlds.NewRunID()
 	if spec.Features.RegionalRunIDs {
-		if runID, err = client.RunsNewID(ctx, worlds.ClientRunsNewIDInput{Region: settings.Region}); err != nil {
+		if runID, err = client.RunsNewID(ctx, worlds.ClientRunsNewIDParams{Region: settings.Region}); err != nil {
 			return nil, err
 		}
 	}
-	deploymentID, err := client.RunsStartDeployment(ctx, worlds.NewClientRunsStartDeploymentInput(settings.deployment()))
+	deploymentID, err := client.RunsStartDeployment(ctx, worlds.NewClientRunsStartDeploymentParams(settings.deployment()))
 	if err != nil {
 		return nil, err
 	}
-	keys, err := client.RunKeys(ctx, worlds.RunKeysInput{RunID: runID, DeploymentID: deploymentID})
+	keys, err := client.RunKeys(ctx, worlds.RunKeysParams{RunID: runID, DeploymentID: deploymentID})
 	if err != nil {
 		return nil, err
 	}
@@ -836,7 +836,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	if create.StartHook, err = settings.startHook(keys); err != nil {
 		return nil, err
 	}
-	id, err := client.RunsCreate(ctx, worlds.ClientRunsCreateInput{EventsCreateRunInput: create})
+	id, err := client.RunsCreate(ctx, worlds.ClientRunsCreateParams{EventRunCreatedRequest: create})
 	if err != nil {
 		return nil, err
 	}
@@ -846,22 +846,22 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 
 // runCreateInput returns the run_created input of a run of input, its
 // argument list encrypted with keys when they are set.
-func runCreateInput[In any](runID worlds.RunID, deploymentID, name string, input In, keys *worlds.RunKeys, settings startSettings) (worlds.EventsCreateRunInput, error) {
+func runCreateInput[In any](runID worlds.RunID, deploymentID, name string, input In, keys *worlds.RunKeys, settings startSettings) (worlds.EventRunCreatedRequest, error) {
 	text, err := devalue.Marshal(arguments(input))
 	if err != nil {
-		return worlds.EventsCreateRunInput{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
+		return worlds.EventRunCreatedRequest{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
 	}
 	return runCreateInputText(runID, deploymentID, name, text, keys, settings)
 }
 
 // runCreateInputText is runCreateInput with the run's arguments already
 // encoded as devalue text.
-func runCreateInputText(runID worlds.RunID, deploymentID, name string, text []byte, keys *worlds.RunKeys, settings startSettings) (worlds.EventsCreateRunInput, error) {
+func runCreateInputText(runID worlds.RunID, deploymentID, name string, text []byte, keys *worlds.RunKeys, settings startSettings) (worlds.EventRunCreatedRequest, error) {
 	encoded, err := worlds.EncodeDevaluePayload(text, worlds.PayloadOptions{Keys: keys, NoCompression: settings.NoCompression})
 	if err != nil {
-		return worlds.EventsCreateRunInput{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
+		return worlds.EventRunCreatedRequest{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
 	}
-	create := worlds.EventsCreateRunInput{RunID: runID, WorkflowName: name, Input: encoded, DeploymentID: deploymentID}
+	create := worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: name, Input: encoded, DeploymentID: deploymentID}
 	if keys != nil {
 		create.EncryptionPublicKey = envelope.EncodePublicKey(keys.PublicKey)
 	}
@@ -975,7 +975,7 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 	for index, id := range runIDs {
 		ids[index] = worlds.RunID(id)
 	}
-	if err := worlds.CheckDeleteDataInput(worlds.RunsDeleteDataManyInput{RunIDs: ids}); err != nil {
+	if err := worlds.CheckDeleteDataInput(worlds.RunsDeleteDataManyRequest{RunIDs: ids}); err != nil {
 		return DeleteRunsResult{}, fatal(err)
 	}
 	spec, err := client.Spec(ctx)
@@ -988,7 +988,7 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 	results, err := deleteRunData(ctx, client, ids)
 	failed := 0
 	if err == nil && inStep {
-		retryable := func(result worlds.DeleteDataResult) bool {
+		retryable := func(result worlds.RunsDeleteDataResult) bool {
 			return result.Outcome == worlds.DeleteDataFailed && result.Retryable
 		}
 		var retry []int
@@ -1011,7 +1011,7 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 			for position, index := range retry {
 				again[position] = results[index].RunID
 			}
-			var resent []worlds.DeleteDataResult
+			var resent []worlds.RunsDeleteDataResult
 			if resent, err = deleteRunData(ctx, client, again); err == nil {
 				for position, index := range retry {
 					// deleteRunData answers in the order it was asked.
@@ -1039,8 +1039,8 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 
 // deleteRunData deletes the data of ids and checks the World answered each
 // one, in order.
-func deleteRunData(ctx context.Context, client Client, ids []worlds.RunID) ([]worlds.DeleteDataResult, error) {
-	result, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: ids})
+func deleteRunData(ctx context.Context, client Client, ids []worlds.RunID) ([]worlds.RunsDeleteDataResult, error) {
+	result, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: ids})
 	if err != nil {
 		return nil, err
 	}

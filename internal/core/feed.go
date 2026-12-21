@@ -179,7 +179,7 @@ func (f *liveFeed) poll() {
 	f.mu.Unlock()
 	failed, delivered := false, 0
 	for {
-		page, err := f.world.EventsList(f.ctx, worlds.EventsListInput{RunID: f.runID, Pagination: worlds.Pagination{Cursor: cursor}})
+		page, err := f.world.EventsList(f.ctx, worlds.EventsListParams{RunID: f.runID, Pagination: worlds.PaginationOptions{Cursor: cursor}})
 		if err != nil {
 			clean, failed = false, true
 			break

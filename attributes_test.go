@@ -61,14 +61,14 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 	if !output.Nil {
 		t.Fatal("a nil attribute map did not return a FatalError")
 	}
-	stored, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())})
+	stored, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(stored.Attributes) != 2 || stored.Attributes["phase"] != "done" || stored.Attributes["step"] != "tagged" {
 		t.Fatalf("attributes = %v", stored.Attributes)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,11 +113,11 @@ func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
 	writeAsRun := func(ctx context.Context, _ struct{}) (struct{}, error) {
 		step := workflow.GetStepMetadata(ctx)
 		runID := worlds.RunID(workflow.GetWorkflowMetadata(ctx).RunID)
-		data, err := json.Marshal(worlds.DataAttrSet{Changes: []worlds.RunsAttributeChange{{Key: "phase", Value: new("step")}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: worlds.StepID(step.ID), Attempt: step.Attempt}})
+		data, err := json.Marshal(worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "phase", Value: new("step")}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: worlds.StepID(step.ID), Attempt: step.Attempt}})
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeAttrSet, CorrelationID: string(runID), Data: data}})
+		_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, CorrelationID: string(runID), Data: data}})
 		return struct{}{}, err
 	}
 	world = testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
@@ -167,7 +167,7 @@ func TestSetAttributesPastTheRunLimitFailsTheRun(t *testing.T) {
 	if _, err := run.Value(ctx); err == nil || !strings.Contains(err.Error(), "failed World validation") {
 		t.Fatalf("run = %v, want it failed by the World's refusal", err)
 	}
-	stored, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())})
+	stored, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())})
 	if err != nil || stored.Status != worlds.StatusFailed || stored.ErrorCode != "USER_ERROR" {
 		t.Fatalf("run = %+v, %v, want a failed run with USER_ERROR", stored, err)
 	}

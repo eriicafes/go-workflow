@@ -53,7 +53,7 @@ type hookRecord struct {
 // when a forced claim disposed it.
 type disposalRecord struct {
 	RunID          worlds.RunID
-	ForceClaimedBy *worlds.HookForceClaim
+	ForceClaimedBy *worlds.HookClaimedFrom
 }
 
 // tokenRecord is a token's owner, with the retention its hook asked for.
@@ -178,7 +178,7 @@ func parseEntityCursor(cursor string) (int64, string, bool) {
 // entityPage sorts values by creation time in milliseconds, then ID, in the
 // requested order, and returns the page after the cursor. A cursor that does
 // not parse starts from the first page.
-func entityPage[T any](values []T, pagination worlds.Pagination, key func(T) (time.Time, string)) worlds.Page[T] {
+func entityPage[T any](values []T, pagination worlds.PaginationOptions, key func(T) (time.Time, string)) worlds.PaginatedResponse[T] {
 	descending := pagination.SortOrder == worlds.SortOrderDescending
 	compare := func(at int64, id string, value T) int {
 		valueAt, valueID := key(value)
@@ -210,7 +210,7 @@ func entityPage[T any](values []T, pagination worlds.Pagination, key func(T) (ti
 	if pagination.Limit > 0 {
 		end = min(start+pagination.Limit, len(values))
 	}
-	page := worlds.Page[T]{Data: values[start:end], HasMore: end < len(values)}
+	page := worlds.PaginatedResponse[T]{Data: values[start:end], HasMore: end < len(values)}
 	if page.Data == nil {
 		page.Data = []T{}
 	}

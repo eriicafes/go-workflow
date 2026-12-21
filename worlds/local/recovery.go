@@ -77,9 +77,9 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 
 // runMessage returns an orchestrator message of run, addressed to its
 // deployment, with opts.
-func runMessage(run runRecord, opts worlds.QueueOptions) worlds.QueueInput {
+func runMessage(run runRecord, opts worlds.QueueOptions) worlds.QueueParams {
 	opts.DeploymentID, opts.SpecVersion = run.DeploymentID, run.SpecVersion
-	return worlds.QueueInput{
+	return worlds.QueueParams{
 		QueueName: worlds.WorkflowQueueName(run.WorkflowName),
 		Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.RunID, RunSpecVersion: run.SpecVersion}},
 		Opts:      opts,
@@ -184,7 +184,7 @@ func (w *World) releaseOrphanedSteps(ctx context.Context, runID worlds.RunID) er
 		if err != nil {
 			return err
 		}
-		_, err = w.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepRetrying, CorrelationID: string(id), Data: data, SpecVersion: run.SpecVersion}})
+		_, err = w.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepRetrying, CorrelationID: string(id), Data: data, SpecVersion: run.SpecVersion}})
 		// The step finished between the read and this write: nothing to
 		// release.
 		if err != nil && !errors.Is(err, worlds.ErrEntityConflict) && !errors.Is(err, worlds.ErrStepNotFound) && !is[*worlds.RunExpiredError](err) {

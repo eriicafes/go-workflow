@@ -23,8 +23,8 @@ const (
 )
 
 var (
-	_ worlds.LatestDeployments  = (*World)(nil)
-	_ worlds.StreamWriterOpener = (*World)(nil)
+	_ worlds.LatestDeployments         = (*World)(nil)
+	_ worlds.StreamWriteSessionCreator = (*World)(nil)
 )
 
 // LatestDeploymentID returns the deployment the production domain serves, by

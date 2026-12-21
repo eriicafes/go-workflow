@@ -24,7 +24,7 @@ type tokenHolder struct {
 	runID  worlds.RunID
 }
 
-func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
+func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
 	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData, "$2")+` WHERE h.hook_id = $1 AND `+hookAvailable("$2")), input.HookID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: string(input.HookID)}
@@ -39,7 +39,7 @@ func hookAvailable(at string) string {
 	return "(h.token_retention_until > " + at + " OR EXISTS (SELECT 1 FROM workflow.workflow_runs ar WHERE ar.id = h.run_id AND ar.status IN ('pending', 'running')))"
 }
 
-func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenInput) (worlds.Hook, error) {
+func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
 	// An expired retention counts as released without writing. The row itself
 	// is removed by the next claim of the token.
 	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h
@@ -50,7 +50,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 	return hook, err
 }
 
-func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.Page[worlds.Hook], error) {
+func (w *World) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 100)
 	var q query
 	at := q.arg(w.now())
@@ -62,16 +62,16 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 	q.keyset(input.Pagination.Cursor, "h.hook_id", descending)
 	rows, err := w.pool.Query(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData, at)+q.clause()+order("h.hook_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
 	if err != nil {
-		return worlds.Page[worlds.Hook]{}, err
+		return worlds.PaginatedResponse[worlds.Hook]{}, err
 	}
 	hooks, err := collect(rows, scanHook)
 	if err != nil {
-		return worlds.Page[worlds.Hook]{}, err
+		return worlds.PaginatedResponse[worlds.Hook]{}, err
 	}
 	return keysetPage(hooks, input.Pagination.Limit, func(hook worlds.Hook) string { return string(hook.HookID) }), nil
 }
 
-func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
+func (w *World) createHook(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	// Lock the claimant run and, for a forced claim, the current owner's run,
 	// in run ID order to avoid deadlocks. Then lock the token row, and append
 	// hook_disposed, naming the claimant in ForceClaimedBy, to a live owner
@@ -98,7 +98,7 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 	}
 }
 
-func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateInput, token string) (worlds.EventResult, error) {
+func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateParams, token string) (worlds.EventResult, error) {
 	original := input.Event
 	var result worlds.EventResult
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
@@ -134,7 +134,7 @@ func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateInput, 
 		if claimant.run.Status.Terminal() {
 			return worlds.FinishedRunRefusal(claimant.run.Status, input.Event)
 		}
-		if err := claimant.fence(input.Options.InBandCount); err != nil {
+		if err := claimant.fence(input.InBandCount); err != nil {
 			return err
 		}
 		// A hook is created once.
@@ -147,7 +147,7 @@ func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateInput, 
 		if err != nil {
 			return err
 		}
-		delta, err := claimant.delta(ctx, input.Options)
+		delta, err := claimant.delta(ctx, input)
 		if err != nil {
 			return err
 		}
@@ -164,7 +164,7 @@ func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateInput, 
 				// The claim names a live owner's workflow, which the runtime
 				// wakes to read its disposal. A finished owner has nothing to
 				// read or wake.
-				created.ForceClaimedFrom = &worlds.HookForceClaim{RunID: holder.runID, HookID: holder.hookID}
+				created.ForceClaimedFrom = &worlds.HookClaimedFrom{RunID: holder.runID, HookID: holder.hookID}
 				if owner.run.Status.Terminal() {
 					// A finished owner's hook goes with its token.
 					if _, err := tx.Exec(ctx, w.q(`DELETE FROM workflow.workflow_hooks WHERE hook_id = $1`), holder.hookID); err != nil {
@@ -173,8 +173,8 @@ func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateInput, 
 				} else {
 					claim := created.ForceClaimedFrom
 					claim.WorkflowName, claim.DeploymentID, claim.RunSpecVersion = owner.run.WorkflowName, owner.run.DeploymentID, owner.run.SpecVersion
-					data, _ := json.Marshal(worlds.HookDisposedEventData{Token: token, ForceClaimedBy: &worlds.HookForceClaim{RunID: input.RunID, HookID: worlds.HookID(input.Event.CorrelationID)}})
-					forced, err := owner.append(ctx, worlds.EventsCreateEvent{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(holder.hookID), Data: data})
+					data, _ := json.Marshal(worlds.HookDisposedEventData{Token: token, ForceClaimedBy: &worlds.HookClaimedFrom{RunID: input.RunID, HookID: worlds.HookID(input.Event.CorrelationID)}})
+					forced, err := owner.append(ctx, worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(holder.hookID), Data: data})
 					if err != nil {
 						return err
 					}
@@ -195,7 +195,7 @@ func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateInput, 
 			return err
 		}
 		allocated := int(claimant.count - before)
-		claimant.advance(input.Options.InBandCount, allocated)
+		claimant.advance(input.InBandCount, allocated)
 		if result, err = claimant.result(ctx, event, true); err != nil {
 			return err
 		}

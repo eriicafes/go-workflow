@@ -248,7 +248,7 @@ func WebhookHandler(world World) http.Handler {
 		ctx, span := StartHookResumeSpan(r.Context(), token)
 		var err error
 		defer func() { EndHookResumeSpan(span, err) }()
-		hook, err := world.HooksGetByToken(ctx, HooksGetByTokenInput{Token: token})
+		hook, err := world.HooksGetByToken(ctx, HooksGetByTokenParams{Token: token})
 		if is[*HookNotFoundError](err) || err == nil && !hook.IsWebhook {
 			err = &HookNotFoundError{Token: token}
 			http.Error(w, (&HookNotFoundError{}).Error(), http.StatusNotFound)
@@ -312,7 +312,7 @@ func WebhookHandler(world World) http.Handler {
 				// Another run that took the token over is served by its own
 				// requests, so this one is refused rather than redirected.
 				status, err = http.StatusNotFound, &HookNotFoundError{Token: token}
-				owner, lookupErr := world.HooksGetByToken(ctx, HooksGetByTokenInput{Token: token})
+				owner, lookupErr := world.HooksGetByToken(ctx, HooksGetByTokenParams{Token: token})
 				switch {
 				case lookupErr == nil && owner.HookID != hook.HookID:
 					status, err = http.StatusServiceUnavailable, &HookForceClaimedError{Token: token, RunID: owner.RunID, HookID: owner.HookID}
@@ -366,10 +366,10 @@ func requestURL(r *http.Request) string {
 // chunk, and closes it.
 func writeByteStream(ctx context.Context, world World, runID RunID, name string, data []byte) error {
 	frame := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(data)), uint32(len(data)))
-	if err := world.StreamsWrite(ctx, StreamsWriteInput{RunID: runID, Name: name, Chunk: append(frame, data...)}); err != nil {
+	if err := world.StreamsWrite(ctx, StreamsWriteParams{RunID: runID, Name: name, Chunk: append(frame, data...)}); err != nil {
 		return err
 	}
-	return world.StreamsClose(ctx, StreamsCloseInput{RunID: runID, Name: name})
+	return world.StreamsClose(ctx, StreamsCloseParams{RunID: runID, Name: name})
 }
 
 // WriteWebhookResponse writes response as the response to a manual
@@ -386,14 +386,14 @@ func WriteWebhookResponse(ctx context.Context, world World, runID RunID, request
 		return err
 	}
 	name := request.ResponseWritable.Name
-	if err := world.StreamsWrite(ctx, StreamsWriteInput{RunID: runID, Name: name, Chunk: frame}); err != nil {
+	if err := world.StreamsWrite(ctx, StreamsWriteParams{RunID: runID, Name: name, Chunk: frame}); err != nil {
 		if errors.Is(err, ErrStreamClosed) {
 			// An earlier attempt responded.
 			return nil
 		}
 		return err
 	}
-	return world.StreamsClose(ctx, StreamsCloseInput{RunID: runID, Name: name})
+	return world.StreamsClose(ctx, StreamsCloseParams{RunID: runID, Name: name})
 }
 
 // readWebhookResponse waits for the first response written to a manual
@@ -401,7 +401,7 @@ func WriteWebhookResponse(ctx context.Context, world World, runID RunID, request
 func readWebhookResponse(ctx context.Context, world World, runID RunID, name string, keys *RunKeys) (WebhookResponse, error) {
 	cursor := ""
 	for {
-		page, err := world.StreamsGetChunks(ctx, StreamsGetChunksInput{RunID: runID, Name: name, Cursor: cursor, Wait: webhookStreamPollWait})
+		page, err := world.StreamsGetChunks(ctx, StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, Wait: webhookStreamPollWait})
 		if err != nil {
 			return WebhookResponse{}, err
 		}
@@ -467,7 +467,7 @@ func writeWebhookResponse(ctx context.Context, w http.ResponseWriter, world Worl
 // closed, unframing a framed one, or the body of a ReadableStream made from
 // one in memory.
 func ReadByteStream(ctx context.Context, reader interface {
-	StreamsGetChunks(context.Context, StreamsGetChunksInput) (StreamChunksResult, error)
+	StreamsGetChunks(context.Context, StreamsGetChunksOptions) (StreamChunksResponse, error)
 }, runID RunID, ref StreamRef) ([]byte, error) {
 	if ref.Name == "" {
 		return bytes.Clone(ref.BodyInit), nil
@@ -475,7 +475,7 @@ func ReadByteStream(ctx context.Context, reader interface {
 	var out []byte
 	cursor := ""
 	for {
-		page, err := reader.StreamsGetChunks(ctx, StreamsGetChunksInput{RunID: runID, Name: ref.Name, Cursor: cursor, Wait: webhookStreamPollWait})
+		page, err := reader.StreamsGetChunks(ctx, StreamsGetChunksOptions{RunID: runID, Name: ref.Name, Cursor: cursor, Wait: webhookStreamPollWait})
 		if err != nil {
 			return nil, err
 		}

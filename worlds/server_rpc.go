@@ -256,7 +256,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 	case "world.deploymentId":
 		return encodeRPC(world.DeploymentID())
 	case "runs.get":
-		input, err := decodeRPC[RunsGetInput](request.Input)
+		input, err := decodeRPC[RunsGetParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -266,7 +266,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "runs.list":
-		input, err := decodeRPC[RunsListInput](request.Input)
+		input, err := decodeRPC[RunsListParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -276,7 +276,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "runs.waitForTerminalStatus":
-		input, err := decodeRPC[RunsWaitForTerminalStatusInput](request.Input)
+		input, err := decodeRPC[RunsWaitForTerminalStatusParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -287,7 +287,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "runs.setAttributes":
-		input, err := decodeRPC[RunsSetAttributesInput](request.Input)
+		input, err := decodeRPC[RunsSetAttributesParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -297,7 +297,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(struct{}{})
 	case "runs.deleteDataMany":
-		input, err := decodeRPC[RunsDeleteDataManyInput](request.Input)
+		input, err := decodeRPC[RunsDeleteDataManyRequest](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -307,7 +307,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "steps.get":
-		input, err := decodeRPC[StepsGetInput](request.Input)
+		input, err := decodeRPC[StepsGetParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -317,7 +317,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "steps.list":
-		input, err := decodeRPC[StepsListInput](request.Input)
+		input, err := decodeRPC[StepsListParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -327,10 +327,11 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "events.create":
-		input, err := decodeRPC[EventsCreateInput](request.Input)
+		wire, err := decodeRPC[wireEventsCreate](request.Input)
 		if err != nil {
 			return nil, err
 		}
+		input := wire.params()
 		value, err := world.EventsCreate(ctx, input)
 		if err != nil {
 			return nil, err
@@ -343,7 +344,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(result)
 	case "events.createRun":
-		input, err := decodeRPC[EventsCreateRunInput](request.Input)
+		input, err := decodeRPC[EventRunCreatedRequest](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -361,7 +362,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(result)
 	case "events.createBatch":
-		input, err := decodeRPC[EventsCreateBatchInput](request.Input)
+		input, err := decodeRPC[EventsCreateBatchParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -371,7 +372,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(result)
 	case "events.get":
-		input, err := decodeRPC[EventsGetInput](request.Input)
+		input, err := decodeRPC[EventsGetParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -381,7 +382,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "events.list":
-		input, err := decodeRPC[EventsListInput](request.Input)
+		input, err := decodeRPC[EventsListParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -391,7 +392,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "events.listByCorrelationId":
-		input, err := decodeRPC[EventsListByCorrelationIDInput](request.Input)
+		input, err := decodeRPC[EventsListByCorrelationIDParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -401,7 +402,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "hooks.get":
-		input, err := decodeRPC[HooksGetInput](request.Input)
+		input, err := decodeRPC[HooksGetParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -411,7 +412,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "hooks.getByToken":
-		input, err := decodeRPC[HooksGetByTokenInput](request.Input)
+		input, err := decodeRPC[HooksGetByTokenParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -421,7 +422,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "hooks.list":
-		input, err := decodeRPC[HooksListInput](request.Input)
+		input, err := decodeRPC[HooksListParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -431,7 +432,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "locks.tick":
-		input, err := decodeRPC[LocksTickInput](request.Input)
+		input, err := decodeRPC[LocksTickParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -445,7 +446,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "queue.queue":
-		input, err := decodeRPC[QueueInput](request.Input)
+		input, err := decodeRPC[QueueParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -455,7 +456,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "queue.queueBatch":
-		input, err := decodeRPC[QueueBatchInput](request.Input)
+		input, err := decodeRPC[QueueBatchParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -472,7 +473,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(results)
 	case "streams.write":
-		input, err := decodeRPC[StreamsWriteInput](request.Input)
+		input, err := decodeRPC[StreamsWriteParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -482,7 +483,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(struct{}{})
 	case "streams.writeMulti":
-		input, err := decodeRPC[StreamsWriteMultiInput](request.Input)
+		input, err := decodeRPC[StreamsWriteMultiParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -492,7 +493,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(struct{}{})
 	case "streams.close":
-		input, err := decodeRPC[StreamsCloseInput](request.Input)
+		input, err := decodeRPC[StreamsCloseParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -502,7 +503,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(struct{}{})
 	case "streams.getChunks":
-		input, err := decodeRPC[StreamsGetChunksInput](request.Input)
+		input, err := decodeRPC[StreamsGetChunksOptions](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -513,7 +514,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "streams.getInfo":
-		input, err := decodeRPC[StreamsGetInfoInput](request.Input)
+		input, err := decodeRPC[StreamsGetInfoParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -523,7 +524,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "streams.list":
-		input, err := decodeRPC[StreamsListInput](request.Input)
+		input, err := decodeRPC[StreamsListParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -543,7 +544,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		switch request.Method {
 		case "analytics.runs.get":
-			input, err := decodeRPC[AnalyticsRunsGetInput](request.Input)
+			input, err := decodeRPC[AnalyticsRunsGetParams](request.Input)
 			if err != nil {
 				return nil, err
 			}
@@ -553,7 +554,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 			}
 			return encodeRPC(value)
 		case "analytics.runs.list":
-			input, err := decodeRPC[AnalyticsRunsListInput](request.Input)
+			input, err := decodeRPC[AnalyticsRunsListParams](request.Input)
 			if err != nil {
 				return nil, err
 			}
@@ -563,7 +564,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 			}
 			return encodeRPC(value)
 		case "analytics.attributes.list":
-			input, err := decodeRPC[AnalyticsAttributesListInput](request.Input)
+			input, err := decodeRPC[AnalyticsAttributesListParams](request.Input)
 			if err != nil {
 				return nil, err
 			}
@@ -589,7 +590,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		case "analytics.hooks.list":
 			return analyticsRPC(ctx, request.Input, analytics.HooksList)
 		case "analytics.waits.get":
-			input, err := decodeRPC[AnalyticsWaitsGetInput](request.Input)
+			input, err := decodeRPC[AnalyticsWaitsGetParams](request.Input)
 			if err != nil {
 				return nil, err
 			}
@@ -599,7 +600,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 			}
 			return encodeRPC(value)
 		case "analytics.waits.list":
-			input, err := decodeRPC[AnalyticsWaitsListInput](request.Input)
+			input, err := decodeRPC[AnalyticsWaitsListParams](request.Input)
 			if err != nil {
 				return nil, err
 			}
@@ -612,7 +613,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 			return nil, fmt.Errorf("%w: unknown analytics method %q", errRPCInvalidInput, request.Method)
 		}
 	case "analytics.usage.getRun":
-		input, err := decodeRPC[AnalyticsRunsGetInput](request.Input)
+		input, err := decodeRPC[AnalyticsRunsGetParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -625,7 +626,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(usage)
 	case "runs.encryptionKey":
-		input, err := decodeRPC[RunKeysInput](request.Input)
+		input, err := decodeRPC[RunKeysParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -637,13 +638,13 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(key)
 	case "client.runs.newId":
-		input, err := decodeRPC[ClientRunsNewIDInput](request.Input)
+		input, err := decodeRPC[ClientRunsNewIDParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
 		return encodeRPC(newRunID(world, input))
 	case "client.runs.startDeployment":
-		input, err := decodeRPC[ClientRunsStartDeploymentInput](request.Input)
+		input, err := decodeRPC[ClientRunsStartDeploymentParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -658,7 +659,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(server.manifest)
 	case "client.runs.create":
-		input, err := decodeRPC[ClientRunsCreateInput](request.Input)
+		input, err := decodeRPC[ClientRunsCreateParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -668,7 +669,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(runID)
 	case "client.runs.cancel":
-		input, err := decodeRPC[ClientRunsCancelInput](request.Input)
+		input, err := decodeRPC[ClientRunsCancelParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -676,13 +677,13 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		if err != nil {
 			return nil, err
 		}
-		if _, err := world.EventsCreate(ctx, EventsCreateInput{RunID: input.RunID, Event: EventsCreateEvent{EventType: EventTypeRunCancelled, Data: data}}); err != nil {
+		if _, err := world.EventsCreate(ctx, EventsCreateParams{RunID: input.RunID, Event: EventsCreateRequest{EventType: EventTypeRunCancelled, Data: data}}); err != nil {
 			return nil, err
 		}
 		NotifyRunEnd(ctx, world, input.RunID, nil, StatusCancelled)
 		return encodeRPC(struct{}{})
 	case "client.runs.wake":
-		input, err := decodeRPC[ClientRunsWakeInput](request.Input)
+		input, err := decodeRPC[ClientRunsWakeParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -692,7 +693,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(value)
 	case "client.streams.write":
-		input, err := decodeRPC[StreamsWriteInput](request.Input)
+		input, err := decodeRPC[StreamsWriteParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -701,7 +702,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(struct{}{})
 	case "client.streams.writeMulti":
-		input, err := decodeRPC[StreamsWriteMultiInput](request.Input)
+		input, err := decodeRPC[StreamsWriteMultiParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -710,7 +711,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(struct{}{})
 	case "client.streams.close":
-		input, err := decodeRPC[StreamsCloseInput](request.Input)
+		input, err := decodeRPC[StreamsCloseParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
@@ -719,11 +720,11 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(struct{}{})
 	case "client.hooks.resume":
-		input, err := decodeRPC[ClientHooksResumeInput](request.Input)
+		input, err := decodeRPC[ClientHooksResumeParams](request.Input)
 		if err != nil {
 			return nil, err
 		}
-		hook, err := world.HooksGetByToken(ctx, HooksGetByTokenInput{Token: input.Token})
+		hook, err := world.HooksGetByToken(ctx, HooksGetByTokenParams{Token: input.Token})
 		if err != nil {
 			return nil, err
 		}
@@ -737,54 +738,54 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 }
 
 type (
-	// ClientRunsCreateInput holds the arguments to the client.runs.create RPC
+	// ClientRunsCreateParams holds the arguments to the client.runs.create RPC
 	// method, which creates a run and queues its first delivery. An empty
 	// RunID is replaced with a new one.
-	ClientRunsCreateInput struct {
-		EventsCreateRunInput
+	ClientRunsCreateParams struct {
+		EventRunCreatedRequest
 		// Latest pins a run with no DeploymentID to the World's latest
 		// deployment, as LatestDeployment does.
 		Latest bool
 	}
-	// RunKeysInput holds the arguments to Client.RunKeys and the
+	// RunKeysParams holds the arguments to Client.RunKeys and the
 	// runs.encryptionKey RPC method, which answers with the World's key for
 	// the run.
-	RunKeysInput struct {
+	RunKeysParams struct {
 		RunID        RunID
 		DeploymentID string
 	}
-	// ClientRunsStartDeploymentInput holds the arguments to
+	// ClientRunsStartDeploymentParams holds the arguments to
 	// Client.RunsStartDeployment and the client.runs.startDeployment RPC
 	// method.
-	ClientRunsStartDeploymentInput struct {
+	ClientRunsStartDeploymentParams struct {
 		// DeploymentID names the deployment, as DeploymentWithID does, and
 		// Latest asks for LatestDeployment.
 		DeploymentID string
 		Latest       bool
 	}
-	// ClientRunsNewIDInput holds the arguments to Client.RunsNewID and the
+	// ClientRunsNewIDParams holds the arguments to Client.RunsNewID and the
 	// client.runs.newId RPC method. Region is a Region's code, or "" to
 	// leave it to the World.
-	ClientRunsNewIDInput struct {
+	ClientRunsNewIDParams struct {
 		Region Region
 	}
-	// ClientRunsCancelInput holds the arguments to the client.runs.cancel RPC
+	// ClientRunsCancelParams holds the arguments to the client.runs.cancel RPC
 	// method, which cancels the run. Reason, when set, is recorded as the
 	// run_cancelled's CancelReason.
-	ClientRunsCancelInput struct {
+	ClientRunsCancelParams struct {
 		RunID  RunID
 		Reason string `json:",omitempty"`
 	}
-	// ClientRunsWakeInput holds the arguments to the client.runs.wake RPC
+	// ClientRunsWakeParams holds the arguments to the client.runs.wake RPC
 	// method, which calls WakeRun.
-	ClientRunsWakeInput struct {
+	ClientRunsWakeParams struct {
 		RunID          RunID
 		CorrelationIDs []string `cbor:"correlationIds"`
 	}
-	// ClientHooksResumeInput holds the arguments to the client.hooks.resume
+	// ClientHooksResumeParams holds the arguments to the client.hooks.resume
 	// RPC method, which calls ResumeHook for the hook that owns Token with
 	// Data.
-	ClientHooksResumeInput struct {
+	ClientHooksResumeParams struct {
 		Token string
 		Data  []byte
 		// ResumeID names the logical resume, so a retried request records
@@ -792,6 +793,47 @@ type (
 		ResumeID string `cbor:",omitempty"`
 	}
 )
+
+// wireEventsCreate is the input of the events.create RPC method: the event
+// and, apart from it, the options that select the events returned with it
+// and fence the write.
+type wireEventsCreate struct {
+	RunID   RunID
+	Event   EventsCreateRequest
+	Options wireEventsCreateOptions
+}
+
+// wireEventsCreateOptions holds the options of an events.create call.
+type wireEventsCreateOptions struct {
+	EventCount          *int
+	SinceCursor         string
+	ResolveData         EventsResolveData
+	InBandCount         *int
+	ResumeID            string
+	ResumePayloadDigest string
+	AfterStepBody       bool
+	StepCreatedAt       time.Time
+}
+
+// newWireEventsCreate returns params as the events.create RPC method takes
+// them.
+func newWireEventsCreate(params EventsCreateParams) wireEventsCreate {
+	return wireEventsCreate{RunID: params.RunID, Event: params.Event, Options: wireEventsCreateOptions{
+		EventCount: params.EventCount, SinceCursor: params.SinceCursor, ResolveData: params.ResolveData,
+		InBandCount: params.InBandCount, ResumeID: params.ResumeID, ResumePayloadDigest: params.ResumePayloadDigest,
+		AfterStepBody: params.AfterStepBody, StepCreatedAt: params.StepCreatedAt,
+	}}
+}
+
+// params returns w as EventsCreate takes it.
+func (w wireEventsCreate) params() EventsCreateParams {
+	return EventsCreateParams{
+		RunID: w.RunID, Event: w.Event,
+		EventCount: w.Options.EventCount, SinceCursor: w.Options.SinceCursor, ResolveData: w.Options.ResolveData,
+		InBandCount: w.Options.InBandCount, ResumeID: w.Options.ResumeID, ResumePayloadDigest: w.Options.ResumePayloadDigest,
+		AfterStepBody: w.Options.AfterStepBody, StepCreatedAt: w.Options.StepCreatedAt,
+	}
+}
 
 // wireEventResult is the output of the events.create and events.createRun RPC
 // methods: the committed Event and the run, step, or hook it created or
@@ -807,7 +849,7 @@ type wireEventResult struct {
 	// Allocated is the number of positions the write allocated in the log.
 	Allocated   int
 	InBandCount int
-	// Events holds the events EventsCreateOptions selected. HasMore is set
+	// Events holds the events EventsCreateParams selected. HasMore is set
 	// with them, since they are never paged.
 	Events       []Event       `cbor:",omitempty"`
 	HasMore      *bool         `cbor:",omitempty"`
@@ -864,7 +906,7 @@ func (r wireEventResult) EventResult() EventResult {
 
 // EventBatchResult returns r as a World returns it.
 func (r wireEventBatchResult) EventBatchResult() EventBatchResult {
-	result := EventBatchResult{Results: make([]EventBatchItem, len(r.Results)), Events: r.Events, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount}
+	result := EventBatchResult{Results: make([]EventBatchItemResult, len(r.Results)), Events: r.Events, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount}
 	if r.HasMore != nil {
 		result.MoreEvents = *r.HasMore
 	}
@@ -885,7 +927,7 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 		// An event accepted without appending, such as a run_started of a
 		// running run, is answered with the run alone.
 		value := wireEventResult{Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick}
-		run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID})
+		run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID})
 		if err != nil {
 			return wireEventResult{}, err
 		}
@@ -900,7 +942,7 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 	if result.Event == nil {
 		// The World answered with the event's ID alone, so the event and the
 		// entity it changed are read.
-		event, err := world.EventsGet(ctx, EventsGetInput{RunID: runID, EventID: result.EventID})
+		event, err := world.EventsGet(ctx, EventsGetParams{RunID: runID, EventID: result.EventID})
 		if err != nil {
 			return wireEventResult{}, err
 		}
@@ -921,7 +963,7 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 func eventEntity(ctx context.Context, world World, event Event, correlationID string, step *Step) (*Run, *Step, error) {
 	switch event.EventType {
 	case EventTypeRunCreated, EventTypeRunStarted, EventTypeRunCompleted, EventTypeRunFailed, EventTypeRunCancelled, EventTypeAttrSet:
-		run, err := world.RunsGet(ctx, RunsGetInput{RunID: event.RunID})
+		run, err := world.RunsGet(ctx, RunsGetParams{RunID: event.RunID})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -930,7 +972,7 @@ func eventEntity(ctx context.Context, world World, event Event, correlationID st
 		if step != nil {
 			return nil, step, nil
 		}
-		value, err := world.StepsGet(ctx, StepsGetInput{RunID: event.RunID, StepID: StepID(correlationID)})
+		value, err := world.StepsGet(ctx, StepsGetParams{RunID: event.RunID, StepID: StepID(correlationID)})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -942,7 +984,7 @@ func eventEntity(ctx context.Context, world World, event Event, correlationID st
 // rpcEventBatch appends a batch and reports each event's outcome: the
 // committed event and the entity it changed, or the status and error code a
 // single events.create would have failed with.
-func rpcEventBatch(ctx context.Context, world World, input EventsCreateBatchInput) (wireEventBatchResult, error) {
+func rpcEventBatch(ctx context.Context, world World, input EventsCreateBatchParams) (wireEventBatchResult, error) {
 	batch, err := world.EventsCreateBatch(ctx, input)
 	if err != nil {
 		return wireEventBatchResult{}, err
@@ -1057,12 +1099,12 @@ func encodeRPC(value any) (cbor.RawMessage, error) {
 	return cbor.RawMessage(encoded), err
 }
 
-// NewClientRunsStartDeploymentInput returns the RPC input naming deployment.
-func NewClientRunsStartDeploymentInput(deployment Deployment) ClientRunsStartDeploymentInput {
-	return ClientRunsStartDeploymentInput{DeploymentID: deployment.id, Latest: deployment.latest}
+// NewClientRunsStartDeploymentParams returns the RPC input naming deployment.
+func NewClientRunsStartDeploymentParams(deployment Deployment) ClientRunsStartDeploymentParams {
+	return ClientRunsStartDeploymentParams{DeploymentID: deployment.id, Latest: deployment.latest}
 }
 
-func (input ClientRunsStartDeploymentInput) deployment() Deployment {
+func (input ClientRunsStartDeploymentParams) deployment() Deployment {
 	if input.DeploymentID != "" {
 		return DeploymentWithID(input.DeploymentID)
 	}
@@ -1070,6 +1112,6 @@ func (input ClientRunsStartDeploymentInput) deployment() Deployment {
 }
 
 // newRunID returns the ID of a new run of world in input's region.
-func newRunID(world World, input ClientRunsNewIDInput) RunID {
+func newRunID(world World, input ClientRunsNewIDParams) RunID {
 	return RegionRunID(world, NewRunID(), input.Region)
 }

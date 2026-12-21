@@ -12,7 +12,7 @@ streams. Implement the atomic admission and replay contracts described below.
 ## Inspect the contract
 
 Use `go doc github.com/eriicafes/go-workflow/worlds.World` and the relevant
-symbols (`StorageEvents`, `QueueInput`, `QueuePayload`, `Streamer`, `Locks`, or
+symbols (`StorageEvents`, `QueueParams`, `QueuePayload`, `Streamer`, `Locks`, or
 `Runtime`) to inspect the installed contract.
 `go doc github.com/eriicafes/go-workflow/workflowtest` describes the public conformance test entry points.
 
@@ -25,7 +25,7 @@ Declare only what the World does: each is off when unset. A World creates
 runs at `worlds.MintedSpecVersion(capabilities)`. A World with
 deployment affinity can implement `worlds.LatestDeployments` so runs started
 with `workflow.LatestDeployment` start on its newest deployment, and
-`worlds.StreamWriterOpener` to hold a connection for each stream writer.
+`worlds.StreamWriteSessionCreator` to hold a connection for each stream writer.
 A World that declares `LockTicks` implements `worlds.Locks`. Unsupported
 attribute writes are successful no-ops; unsupported analytics returns nil.
 
