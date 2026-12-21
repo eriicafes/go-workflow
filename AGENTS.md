@@ -27,7 +27,7 @@ read them.
 - `check/` and `cmd/workflowcheck`: a `go vet` analyzer for workflow code.
 - `internal/`: `devalue` and `envelope` (the SDK's payload formats),
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
-  skipped).
+  skipped, and that the SDK's World interfaces and exports are mirrored).
 - `worlds/remote/`: the remote World, a World another process serves with
   `worlds.HTTPHandler`, and its flow route. It also holds the tests that drive
   a Go World served by `worlds.HTTPHandler` through `@workflow/world-remote`, the JS World of the world-remote protocol,
@@ -64,11 +64,12 @@ Read the SDK's source (vercel/workflow, or vercel/ai `packages/workflow` for
 reading data written by older go-workflow versions, so no migrations are needed.
 
 `internal/sdkdrift` checks that every upstream test is either ported or
-skipped:
+skipped, and that every member of the SDK's World interfaces and every export
+of `workflow` and `workflow/api` is mirrored or skipped:
 
 ```sh
 SDK_DIR=/path/to/vercel/workflow AI_SDK_DIR=/path/to/vercel/ai \
-  go test ./internal/sdkdrift -run TestSDKTestsAreAccountedFor -count=1
+  go test ./internal/sdkdrift -count=1
 ```
 
 CI pins both commits (`SDK_COMMIT`, `AI_SDK_COMMIT`).
@@ -82,6 +83,10 @@ CI pins both commits (`SDK_COMMIT`, `AI_SDK_COMMIT`).
 - An upstream test that has no Go counterpart goes in a skip file:
   `internal/sdkdrift/skips*.txt` for the Workflow SDK, or `ai-sdk-skips*.txt`
   for the AI SDK. Write one `<file>[ > <name>] -- <reason>` per line.
+- An SDK interface member or export goes in its `internal/sdkdrift/surface-*.txt`
+  file: `<name> = <package>.<identifier>[.<member>]` for the Go identifier that
+  mirrors it, where package is `workflow` or `worlds`, or `<name> -- <reason>`.
+  The check fails when the identifier does not exist.
 - Don't leave a port behind `t.Skip("DRIFT: ...")`. Fix the drift, or move the
   test to a skip file with the reason.
 

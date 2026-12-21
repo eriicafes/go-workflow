@@ -1,0 +1,89 @@
+# Members of the Workflow SDK's World interfaces (packages/world/src
+# interfaces.ts and queue.ts), each mapped to the Go identifier that mirrors
+# it or skipped with a reason:
+#
+#   <Interface>.<member> = <package>.<identifier>[.<member>]
+#   <Interface>.<member> -- <reason>
+
+Queue.createQueueHandler = worlds.NewQueueHandler
+Queue.getDeploymentId = worlds.World.DeploymentID
+Queue.invoke -- out-of-band invocations of a run's executor; no Go World declares the invoke capability, and the runtime has no invocations to answer.
+Queue.isDeploymentUnavailableError = worlds.ErrDeploymentUnavailable
+Queue.queue = worlds.Queue.Queue
+Queue.queueAuthMode -- each Go World authenticates its own deliveries (SQS, Postgres, the Vercel queue's OIDC, the remote World's auth hooks); there is no mode the runtime checks.
+Queue.queueBatch = worlds.Queue.QueueBatch
+Queue.registerHandler -- a Go World is handed its executor by its own constructor or queue function, such as testworld.New, postgres.Worker or vercel.Queue.
+Queue.registerRoute -- a Go World is handed its executor by its own constructor or queue function, such as testworld.New, postgres.Worker or vercel.Queue.
+
+Storage.events.create = worlds.Storage.EventsCreate
+Storage.events.createBatch = worlds.Storage.EventsCreateBatch
+Storage.events.get = worlds.Storage.EventsGet
+Storage.events.list = worlds.Storage.EventsList
+Storage.events.listByCorrelationId = worlds.Storage.EventsListByCorrelationID
+Storage.events.subscribe = worlds.EventsSubscriber.EventsSubscribe
+Storage.experimental_snapshots.delete = worlds.Snapshots.SnapshotsDelete
+Storage.experimental_snapshots.load = worlds.Snapshots.SnapshotsLoad
+Storage.experimental_snapshots.save = worlds.Snapshots.SnapshotsSave
+Storage.experimental_usage.getRun = worlds.RunUsage
+Storage.hooks.get = worlds.Storage.HooksGet
+Storage.hooks.getByToken = worlds.Storage.HooksGetByToken
+Storage.hooks.list = worlds.Storage.HooksList
+Storage.runs.cancelMany = worlds.RunCancelBatches.RunsCancelMany
+Storage.runs.deleteDataMany = worlds.Storage.RunsDeleteDataMany
+Storage.runs.experimentalSetAttributes = worlds.Storage.RunsSetAttributes
+Storage.runs.get = worlds.Storage.RunsGet
+Storage.runs.getMany = worlds.RunReadBatches.RunsGetMany
+Storage.runs.list = worlds.Storage.RunsList
+Storage.runs.waitForTerminalStatus = worlds.Storage.RunsWaitForTerminalStatus
+Storage.steps.get = worlds.Storage.StepsGet
+Storage.steps.list = worlds.Storage.StepsList
+
+StreamWriteSession.close = worlds.StreamWriteSession.Close
+StreamWriteSession.dispose = worlds.StreamWriteSession.Dispose
+StreamWriteSession.release = worlds.StreamWriteSession.Release
+StreamWriteSession.write = worlds.StreamWriteSession.Write
+
+Streamer.streamFlushIntervalMs -- the SDK's write coalescing interval; a Go StreamWriter buffers until Flush or its own size bound.
+Streamer.streams.close = worlds.Streamer.StreamsClose
+Streamer.streams.createWriteSession = worlds.StreamWriteSessionCreator.StreamsCreateWriteSession
+Streamer.streams.get -- a ReadableStream over getChunks; Go reads a stream with StreamsGetChunks, which workflow.Run.Reader pages through.
+Streamer.streams.getChunks = worlds.Streamer.StreamsGetChunks
+Streamer.streams.getInfo = worlds.Streamer.StreamsGetInfo
+Streamer.streams.list = worlds.Streamer.StreamsList
+Streamer.streams.write = worlds.Streamer.StreamsWrite
+Streamer.streams.writeMulti = worlds.Streamer.StreamsWriteMulti
+
+World.analytics = worlds.World.Analytics
+World.capabilities = worlds.World.Capabilities
+World.close -- each Go World has its own Close, as its resources differ; the interface needs none.
+World.createRunId = worlds.RegionalRunIDs.CreateRunID
+World.describeRun -- extra attributes a World adds to the SDK's run descriptions in logs and spans; Go's spans carry the run's ID and workflow name.
+World.getEncryptionKeyForRun = worlds.EncryptionKeys.EncryptionKeyForRun
+World.getEnvironment = worlds.Environments.Environment
+World.getRuntimeDeadline -- the deadline of the serverless invocation running the delivery; a Go delivery's context carries its deadline.
+World.locks = worlds.Locks.LocksTick
+World.regionForRunId = worlds.RegionalRunIDs.RegionForRunID
+World.resolveLatestDeploymentId = worlds.LatestDeployments.ResolveLatestDeploymentID
+World.specVersion = worlds.SpecVersion
+World.start -- each Go World starts its queue when constructed or when its queue function runs; the interface needs no start.
+World.telemetry -- the SDK's write namespace for observability signals; Go records spans and metrics with OpenTelemetry (worlds.Tracer, worlds.Meter).
+World.uploadDynamicWorkflowCode -- dynamic workflow code; Go workflows are compiled in.
+World.validateRunExecutionContext -- a World's check of the executionContext a start passes; Go Worlds check run creation in CheckRunCreation.
+
+WorldCapabilities.atomicStartHook = worlds.Capabilities.AtomicStartHook
+WorldCapabilities.batchOutcomeBarrier = worlds.Capabilities.BatchOutcomeBarrier
+WorldCapabilities.consumedThrough = worlds.Capabilities.ConsumedThrough
+WorldCapabilities.deploymentAffinity = worlds.Capabilities.DeploymentAffinity
+WorldCapabilities.dynamicWorkflowCode -- dynamic workflow code; Go workflows are compiled in.
+WorldCapabilities.experimental_queueHold -- holding a delivery in the queue while the run waits; Go Worlds redeliver after a time instead.
+WorldCapabilities.hookForceClaim = worlds.Capabilities.HookForceClaim
+WorldCapabilities.hookResumeDedup = worlds.Capabilities.HookResumeDedup
+WorldCapabilities.hookRetention = worlds.Capabilities.HookRetention
+WorldCapabilities.inBandFence = worlds.Capabilities.InBandFence
+WorldCapabilities.invoke -- out-of-band invocations of a run's executor; no Go World declares it.
+WorldCapabilities.lockTicks = worlds.Capabilities.LockTicks
+WorldCapabilities.locks = worlds.Capabilities.Locks
+WorldCapabilities.maxConcurrency = worlds.Capabilities.MaxConcurrency
+WorldCapabilities.rateEventsInBatch = worlds.Capabilities.RateEventsInBatch
+WorldCapabilities.rateLimits = worlds.Capabilities.RateLimits
+WorldCapabilities.resolvedHookResume = worlds.Capabilities.ResolvedHookResume
