@@ -28,9 +28,9 @@ func TestStreamChunksAllowNoRun(t *testing.T) {
 	}
 }
 
-// TestMigratesAVersionOneDatabase checks a database written before the lock,
-// rate limit and snapshot tables runs the migrations that add them, and
-// keeps its rows.
+// TestMigratesAVersionOneDatabase checks a database written before the lock
+// and rate limit tables runs the migration that adds them, and keeps its
+// rows.
 func TestMigratesAVersionOneDatabase(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -49,10 +49,10 @@ func TestMigratesAVersionOneDatabase(t *testing.T) {
 	}
 	_ = db.Close()
 	world := storageWorld(t, Config{Dir: dir})
-	if version := scalar[int](t, world, "PRAGMA user_version"); version != 3 || schemaVersion != 3 {
-		t.Fatalf("user_version = %d, want 3", version)
+	if version := scalar[int](t, world, "PRAGMA user_version"); version != 2 || schemaVersion != 2 {
+		t.Fatalf("user_version = %d, want 2", version)
 	}
-	for _, table := range []string{"rate_limits", "locks", "lock_calls", "lock_ticks", "snapshots"} {
+	for _, table := range []string{"rate_limits", "locks", "lock_calls", "lock_ticks"} {
 		if found := scalar[int](t, world, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", table); found != 1 {
 			t.Errorf("table %s missing", table)
 		}

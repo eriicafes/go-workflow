@@ -30,10 +30,10 @@ var schemaVersion = len(migrations)
 
 // migrations are the schema's versions in order: a database at version n
 // has run the first n.
-var migrations = []string{schema, callsSchema, snapshotsSchema}
+var migrations = []string{schema, callsSchema}
 
-// schema is the Workflow SDK's local World schema, without its snapshots
-// table, which snapshotsSchema adds.
+// schema is the Workflow SDK's local World schema. Its snapshots table holds
+// one snapshot envelope per run, from worlds.EncodeSnapshotEnvelope.
 const schema = `
 CREATE TABLE runs (
   run_id TEXT PRIMARY KEY,
@@ -126,6 +126,10 @@ CREATE TABLE stream_chunks (
   PRIMARY KEY (name, idx)
 ) WITHOUT ROWID;
 CREATE INDEX stream_chunks_by_run ON stream_chunks (run_id);
+CREATE TABLE snapshots (
+  run_id TEXT PRIMARY KEY,
+  envelope BLOB NOT NULL
+);
 `
 
 // callsSchema adds rate limits and locks. Their keys are scoped to the tag of
@@ -170,15 +174,6 @@ CREATE TABLE lock_ticks (
   key TEXT NOT NULL,
   deployment_id TEXT NOT NULL
 ) WITHOUT ROWID;
-`
-
-// snapshotsSchema adds the Workflow SDK's snapshots table: one snapshot
-// envelope per run, from worlds.EncodeSnapshotEnvelope.
-const snapshotsSchema = `
-CREATE TABLE snapshots (
-  run_id TEXT PRIMARY KEY,
-  envelope BLOB NOT NULL
-);
 `
 
 // database is the World's SQLite database: one connection for writes, which
