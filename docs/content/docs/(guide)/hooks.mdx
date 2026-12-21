@@ -23,7 +23,7 @@ type Approval struct {
 	Comment  string
 }
 
-var Approvals = workflow.DefineHook[Approval](workflow.HookOption{
+var Approvals = workflow.DefineHook[Approval](workflow.HookOptions{
 	Token: "approvals",
 })
 ```
@@ -46,7 +46,7 @@ A fixed token allows one owner at a time. For a token tied to an order, create
 the hook directly:
 
 ```go
-hook := workflow.CreateHook[workflows.Approval](ctx, workflow.HookOption{
+hook := workflow.CreateHook[workflows.Approval](ctx, workflow.HookOptions{
 	Token: "approve:" + input.OrderID,
 })
 defer hook.Dispose(ctx)
@@ -171,7 +171,7 @@ conflict. Repeated calls use the recorded result. Receiving without a prior
 check registers automatically and returns a `*HookConflictError` if another hook
 owns the token. Storage errors retry the delivery.
 
-Set `HookOption.Force` to take a token from its owner. The new hook's
+Set `HookOptions.Force` to take a token from its owner. The new hook's
 `ClaimedFrom` identifies the previous owner through `RunID` and `HookID`.
 The displaced hook yields its already-recorded payloads before returning
 `*HookForceClaimedError`.

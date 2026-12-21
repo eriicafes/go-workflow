@@ -12,8 +12,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 )
 
-// HookOption holds the options to DefineHook and CreateHook.
-type HookOption struct {
+// HookOptions holds the options to DefineHook and CreateHook.
+type HookOptions struct {
 	// Token is the hook token callers pass to ResumeHook. When empty, a
 	// token is generated at creation and kept across replays.
 	Token string
@@ -40,8 +40,8 @@ type HookDefinition[T any] struct {
 
 // DefineHook declares a hook that receives a payload of type T. The last of
 // options applies. An empty token is generated when the handle is created.
-func DefineHook[T any](options ...HookOption) HookDefinition[T] {
-	option := HookOption{}
+func DefineHook[T any](options ...HookOptions) HookDefinition[T] {
+	option := HookOptions{}
 	if len(options) != 0 {
 		option = options[len(options)-1]
 	}
@@ -74,7 +74,7 @@ func (d HookDefinition[T]) Create(ctx context.Context) *Hook[T] {
 
 // CreateHook creates a hook for payloads of type T. It is DefineHook
 // followed by Create.
-func CreateHook[T any](ctx context.Context, options ...HookOption) *Hook[T] {
+func CreateHook[T any](ctx context.Context, options ...HookOptions) *Hook[T] {
 	return DefineHook[T](options...).Create(ctx)
 }
 
@@ -224,7 +224,7 @@ func (h *Hook[T]) GetConflict(ctx context.Context) (*Run[any], error) {
 	if conflict == "" {
 		return nil, nil
 	}
-	return Get[any](ctx, string(conflict))
+	return GetRun[any](ctx, string(conflict))
 }
 
 // Dispose durably deactivates the hook and releases its token.

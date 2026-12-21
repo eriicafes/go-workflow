@@ -2325,7 +2325,7 @@ func TestSDKRunBoundaryRichResult(t *testing.T) {
 				sdkRunSetup(sdkRunNewModel(rich))
 				testCallOptions.Include = &ai.IncludeOptions{RequestBody: include, ResponseBody: include, RequestMessages: include}
 				sdkRunAfter = func(ctx context.Context) error {
-					hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: "rich-hook"})
+					hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: "rich-hook"})
 					defer hook.Dispose(ctx)
 					_, err := hook.Next(ctx)
 					return err
@@ -3319,7 +3319,7 @@ func sdkRunHookTools() workflowai.ToolSet {
 	return workflowai.ToolSet{"wait": {
 		InputSchema: map[string]any{"type": "object"},
 		Execute: workflowai.ExecuteFunc(func(ctx context.Context, _ json.RawMessage, _ workflowai.ToolCallOptions) (any, error) {
-			hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: "wait-hook"})
+			hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: "wait-hook"})
 			defer hook.Dispose(ctx)
 			return hook.Next(ctx)
 		}),

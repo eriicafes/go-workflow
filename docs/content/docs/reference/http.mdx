@@ -154,8 +154,8 @@ of requests.
 | No active webhook owns the token, or its run finished | `404 Not Found` |
 | Body over 128 KiB | `413 Request Entity Too Large` |
 | Default webhook | `202 Accepted` |
-| `WebhookOption.Response` set | that response, to every request |
-| `WebhookOption.Manual` | The first response a step writes with `WebhookRequest.RespondWith` to the request's response stream. |
+| `WebhookOptions.Response` set | that response, to every request |
+| `WebhookOptions.Manual` | The first response a step writes with `WebhookRequest.RespondWith` to the request's response stream. |
 | Manual response times out | `504 Gateway Timeout` |
 | Storage failure while waiting for a response | `500 Internal Server Error` |
 | Ownership changes during the request | Retryable `503 Service Unavailable`. The request is not forwarded to the new owner. |

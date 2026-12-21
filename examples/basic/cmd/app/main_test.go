@@ -27,7 +27,7 @@ func TestReportWorkflows(t *testing.T) {
 	ctx = workflow.NewContext(ctx, workflow.NewClient(world))
 
 	reportID := post(t, handler, "/reports", url.Values{"topic": {"durable workflows"}}, "/reports/")
-	run, err := workflow.Get[workflows.GenerateReportResult](ctx, reportID)
+	run, err := workflow.GetRun[workflows.GenerateReportResult](ctx, reportID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestReportWorkflows(t *testing.T) {
 	review(t, ctx, handler, publishID, url.Values{"reviewer": {"ada"}, "decision": {"changes"}, "comment": {"add costs"}})
 	review(t, ctx, handler, publishID, url.Values{"reviewer": {"ada"}, "decision": {"approve"}})
 
-	publish, err := workflow.Get[workflows.PublishReportResult](ctx, publishID)
+	publish, err := workflow.GetRun[workflows.PublishReportResult](ctx, publishID)
 	if err != nil {
 		t.Fatal(err)
 	}

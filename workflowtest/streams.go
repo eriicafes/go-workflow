@@ -37,7 +37,7 @@ func conformStreams(t *testing.T, world worlds.World) {
 	if err := second.Write(ctx, [][]byte{[]byte("d")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.CloseStream(ctx); err != nil {
+	if err := second.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
 	conformExpectDropped(t, open().Write(ctx, [][]byte{[]byte("late")}), "writer of a closed stream")

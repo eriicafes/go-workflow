@@ -82,7 +82,7 @@ the parent:
 4. reads the finished child's output in an inline step, `waitForRun`.
 
 While it waits, a timer reads the children again after 5 minutes, doubling up
-to 6 hours, in case a resume was lost. A `Run` from `workflow.Get` is not a
+to 6 hours, in case a resume was lost. A `Run` from `workflow.GetRun` is not a
 child of the run, and `Value` waits for it in an inline step instead.
 
 `Run.ReturnValue` returns the wait as a promise, which starts when it is

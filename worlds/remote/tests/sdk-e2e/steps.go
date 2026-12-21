@@ -134,7 +134,7 @@ func hookGetConflictTimedStep(ctx context.Context, in timedDelay) (timedStep, er
 }
 
 func awaitWorkflowResult(ctx context.Context, runID string) (any, error) {
-	run, err := workflow.Get[any](ctx, runID)
+	run, err := workflow.GetRun[any](ctx, runID)
 	if err != nil {
 		return nil, err
 	}

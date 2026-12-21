@@ -229,7 +229,7 @@ and AWS Worlds when `Config.DeploymentAffinity` declares that their executor
 delivers each delivery to its deployment.
 
 A World with affinity can also implement `LatestDeployments`, whose
-`LatestDeploymentID(ctx)` returns its newest deployment, or `""` when it knows
+`ResolveLatestDeploymentID(ctx)` returns its newest deployment, or `""` when it knows
 none. `workflow.Start` resolves its `StartOptions.Deployment` through
 `StartDeploymentID(ctx, world, deployment)`, which pins a run started with
 `LatestDeployment` to it: child runs directly, and other runs through the
@@ -620,7 +620,7 @@ type StreamsCreateWriteSessionOptions struct {
 type StreamWriteSession interface {
 	Write(ctx context.Context, chunks [][]byte) error
 	Release(ctx context.Context) error     // ends this writer, leaving the stream open
-	CloseStream(ctx context.Context) error // closes the stream for every writer
+	Close(ctx context.Context) error       // closes the stream for every writer
 }
 ```
 

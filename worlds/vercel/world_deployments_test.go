@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestLatestDeploymentID(t *testing.T) {
+func TestResolveLatestDeploymentID(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	all, _, _ := newWorlds(t, 2)
@@ -19,7 +19,7 @@ func TestLatestDeploymentID(t *testing.T) {
 	old.latestURL = server.URL + "/v1/workflow" + deploymentRouteSuffix
 	latest := func() string {
 		t.Helper()
-		id, err := old.LatestDeploymentID(ctx)
+		id, err := old.ResolveLatestDeploymentID(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}

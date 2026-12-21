@@ -30,7 +30,7 @@ func feedRunners() worlds.RunnerSet {
 		return struct{}{}, nil
 	}
 	return worlds.Runners(workflow.Use(func(ctx context.Context, input feedInput) (feedOutput, error) {
-		hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: input.Token})
+		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 		step := workflow.Background(ctx, wait, struct{}{})
 		payload, err := hook.Next(ctx)
 		if err != nil {

@@ -140,12 +140,12 @@ type Features struct {
 
 // LatestDeployments is implemented by a World with deployment affinity that
 // tracks its newest deployment. Runs started with LatestDeployment are pinned
-// to LatestDeploymentID instead of the deployment that starts them, so a chain
+// to ResolveLatestDeploymentID instead of the deployment that starts them, so a chain
 // of runs that each start the next moves to new code as it is deployed.
 type LatestDeployments interface {
-	// LatestDeploymentID returns the newest deployment this World's
+	// ResolveLatestDeploymentID returns the newest deployment this World's
 	// deployment knows of, or "" when it tracks none.
-	LatestDeploymentID(context.Context) (string, error)
+	ResolveLatestDeploymentID(context.Context) (string, error)
 }
 
 // Region is the region a run's data lives in and its deliveries are routed
@@ -157,10 +157,10 @@ type Region string
 // RegionalRunIDs is implemented by a World whose run IDs carry the region the
 // run's data lives in.
 type RegionalRunIDs interface {
-	// RegionRunID returns id tagged with region, or with the World's own
+	// CreateRunID returns id tagged with region, or with the World's own
 	// region for the empty Region. It is deterministic, so a child run's ID
 	// derived from its start step stays the same across attempts.
-	RegionRunID(id RunID, region Region) RunID
+	CreateRunID(id RunID, region Region) RunID
 	// RegionForRunID returns the region a run's data lives in, from its ID
 	// alone, and false when id is not a run ID.
 	RegionForRunID(id RunID) (Region, bool)
@@ -197,11 +197,11 @@ type StepExecutions interface {
 	RecordStepExecution(ctx context.Context, stepID StepID)
 }
 
-// RegionRunID returns id tagged with region when world implements
+// CreateRunID returns id tagged with region when world implements
 // RegionalRunIDs, and id unchanged otherwise.
-func RegionRunID(world World, id RunID, region Region) RunID {
+func CreateRunID(world World, id RunID, region Region) RunID {
 	if regional, ok := world.(RegionalRunIDs); ok {
-		return regional.RegionRunID(id, region)
+		return regional.CreateRunID(id, region)
 	}
 	return id
 }
@@ -665,7 +665,7 @@ func StartDeploymentID(ctx context.Context, world World, deployment Deployment) 
 			return deployment.id, nil
 		}
 		if tracker, ok := world.(LatestDeployments); ok && deployment.latest {
-			id, err := tracker.LatestDeploymentID(ctx)
+			id, err := tracker.ResolveLatestDeploymentID(ctx)
 			if err != nil || id != "" {
 				return id, err
 			}

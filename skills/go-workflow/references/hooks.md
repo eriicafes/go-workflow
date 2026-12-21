@@ -12,7 +12,7 @@ Use `GetConflict` before a step exposes the token to another system or performs
 work that requires exclusive ownership:
 
 ```go
-hook := workflow.CreateHook[Approval](ctx, workflow.HookOption{
+hook := workflow.CreateHook[Approval](ctx, workflow.HookOptions{
 	Token: "approval:" + orderID,
 })
 defer hook.Dispose(ctx)
@@ -39,7 +39,7 @@ or range over `Values(ctx)` and handle its error. Selecting or joining a hook
 checks readiness without consuming the payload; follow with Next. Payloads
 received before a forced takeover are delivered before a `*HookForceClaimedError`.
 
-`HookOption{Force: true}` displaces the existing token owner atomically.
+`HookOptions{Force: true}` displaces the existing token owner atomically.
 `ClaimedFrom` records the previous run and hook IDs. Prefer that metadata over
 extra lookups. `GetHook`, `ResumeHook`, and `ResumeHookWithRetries` are for
 steps or external callers, not the workflow body. The retry helper takes
@@ -70,7 +70,7 @@ so `Body(ctx)` and `JSON(ctx)` are step-only: pass the request into a step,
 which is also where signature verification belongs. It is serializable as a
 step input, including as a struct field.
 
-For `WebhookOption{Manual: true}`, call `request.RespondWith(ctx, response)`
+For `WebhookOptions{Manual: true}`, call `request.RespondWith(ctx, response)`
 inside a step and return its error. The request answers with the first
 response written, so a retried attempt's response is ignored. A static
 `Response` answers every request; the default is 202.

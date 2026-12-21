@@ -222,7 +222,7 @@ the base context unchanged.
 Call `Run.Cancel` to stop a run from doing further work:
 
 ```go
-run, err := workflow.Get[Result](ctx, runID)
+run, err := workflow.GetRun[Result](ctx, runID)
 if err != nil {
 	return err
 }
@@ -240,7 +240,7 @@ Pass a reason to record why the run was cancelled. It is stored on the
 show it without decrypting anything:
 
 ```go
-err := run.Cancel(ctx, workflow.CancelOptions{Reason: "duplicate order"})
+err := run.Cancel(ctx, workflow.CancelRunOptions{CancelReason: "duplicate order"})
 ```
 
 Already-running steps can finish and record their outcomes. Their contexts

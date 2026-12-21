@@ -247,7 +247,7 @@ func writeThroughWriter(t *testing.T, world *World) []string {
 	if err := writer.Write(ctx, [][]byte{[]byte("a"), []byte("b")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.CloseStream(ctx); err != nil {
+	if err := writer.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
 	result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: worlds.UserStreamName(runID, "")})

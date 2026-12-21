@@ -15,9 +15,9 @@ import (
 
 const webhookResponseMaxBytes = 128 << 10
 
-// WebhookOption holds the options to CreateWebhook. A webhook always gets a
+// WebhookOptions holds the options to CreateWebhook. A webhook always gets a
 // random hook token, since its URL is public.
-type WebhookOption struct {
+type WebhookOptions struct {
 	// Response is sent to every request to the webhook. Its body is limited
 	// to 128 KiB. When nil and Manual is false, requests receive 202
 	// Accepted.
@@ -31,12 +31,12 @@ type WebhookOption struct {
 // hook resumed by each HTTP request to its URL. On replay it returns the same
 // webhook. The last of options applies. It returns ErrNoWorkflow when ctx
 // does not belong to a run.
-func CreateWebhook[T any](ctx context.Context, options ...WebhookOption) (*Webhook[T], error) {
+func CreateWebhook[T any](ctx context.Context, options ...WebhookOptions) (*Webhook[T], error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
 		return nil, ErrNoWorkflow
 	}
-	option := WebhookOption{}
+	option := WebhookOptions{}
 	if len(options) != 0 {
 		option = options[len(options)-1]
 	}

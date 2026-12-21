@@ -140,7 +140,7 @@ type CallOptions struct {
 
 	// Writer names the run stream that receives the ModelCallStreamParts of
 	// a Stream. Nil writes the run's default stream. Generate does not write.
-	Writer *workflow.WriterOption
+	Writer *workflow.WriterOptions
 	// SendFinish writes a finish part before closing the Writer's stream.
 	// Nil sends it.
 	SendFinish *bool
@@ -352,7 +352,7 @@ func (a *WorkflowAgent) Tools() ToolSet { return a.options.Tools }
 // the messages the client sends back.
 func (a *WorkflowAgent) Stream(ctx context.Context, options CallOptions) (Result, error) {
 	if options.Writer == nil {
-		options.Writer = &workflow.WriterOption{}
+		options.Writer = &workflow.WriterOptions{}
 	}
 	return a.execute(ctx, options, true)
 }

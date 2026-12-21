@@ -100,12 +100,12 @@ limits return a `FatalError` wrapping `worlds.ErrAttributeInvalid`, and
 
 ## Getting an existing run
 
-`workflow.Get` returns a handle to a run by ID. The type parameter is the
+`workflow.GetRun` returns a handle to a run by ID. The type parameter is the
 workflow's output type. `Get` does not check that the run exists. Call
 `run.Exists` to check it.
 
 ```go
-run, err := workflow.Get[workflows.GenerateReportResult](ctx, runID)
+run, err := workflow.GetRun[workflows.GenerateReportResult](ctx, runID)
 ```
 
 ## The Run handle

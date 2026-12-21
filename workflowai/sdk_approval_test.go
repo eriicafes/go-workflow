@@ -423,7 +423,7 @@ func TestSDKApprovalDurableHookTool(t *testing.T) {
 		testOptions.Tools = workflowai.ToolSet{
 			"completedWork": {Execute: workflowai.ExecuteStep(sdkApprovalCompletedWork)},
 			"waitForInput": {Execute: workflowai.ExecuteFunc(func(ctx context.Context, _ json.RawMessage, _ workflowai.ToolCallOptions) (any, error) {
-				hook := workflow.CreateHook[string](ctx, workflow.HookOption{Token: token})
+				hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: token})
 				defer hook.Dispose(ctx)
 				return hook.Next(ctx)
 			})},

@@ -166,7 +166,7 @@ func compileReport(ctx context.Context, input compileInput) (string, error) {
 
 // writeProgress appends a line to the run's progress stream.
 func writeProgress(ctx context.Context, line string) (struct{}, error) {
-	writer, err := workflow.Writer(ctx, workflow.WriterOption{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -177,7 +177,7 @@ func writeProgress(ctx context.Context, line string) (struct{}, error) {
 
 // endProgress writes a final line and closes the progress stream.
 func endProgress(ctx context.Context, line string) (struct{}, error) {
-	writer, err := workflow.Writer(ctx, workflow.WriterOption{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
 	if err != nil {
 		return struct{}{}, err
 	}
