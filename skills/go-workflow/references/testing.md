@@ -21,8 +21,11 @@ callers read a run's result and streams after it finishes, and longer for
 workflows whose finished runs are inspected or read later. Check the selected
 World's documentation for whether it supports retention and what it needs.
 
-Mount the World's HTTP handler when providing webhooks or remote RPC, and set
-BaseURL to its absolute public URL including the path prefix. Follow the
+Mount the World's HTTP handler when providing webhooks or remote RPC: it
+serves RPC under `/v1/workflow` (or `Config.HTTPPrefix`) and webhooks at
+`worlds.WebhookPath`, `/.well-known/workflow/v1/webhook/{token}`, so mount it
+at both when it isn't served at the root. Set BaseURL to the app's absolute
+public URL, without the prefix. Follow the
 selected adapter's setup for its worker. The RPC handler has no built-in
 application authorization, so preserve the application's access controls when
 mounting it.

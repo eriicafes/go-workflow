@@ -1,6 +1,6 @@
 // app represents the application process. In development, the default
 // ENVIRONMENT, it starts a local world in this process and serves it at
-// /v1/workflow for the web UI. Any other ENVIRONMENT schedules workflow runs
+// /v1/workflow for the web UI, and its webhooks. Any other ENVIRONMENT schedules workflow runs
 // through the worker HTTP endpoint instead.
 package main
 
@@ -16,6 +16,7 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/examples/basic/workflows"
+	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
 
@@ -24,7 +25,7 @@ func main() {
 	address := cmp.Or(os.Getenv("ADDR"), ":"+port)
 
 	mux := routes()
-	client, closeWorld, err := workflowClient(mux, "http://localhost:"+port+"/v1/workflow")
+	client, closeWorld, err := workflowClient(mux, "http://localhost:"+port)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -43,7 +44,8 @@ func main() {
 }
 
 // workflowClient returns the client the app schedules runs with. A local world
-// is also mounted on mux, so the web UI and webhooks can reach it at baseURL.
+// is also mounted on mux, so the web UI and webhooks can reach it under
+// baseURL, the app's URL.
 func workflowClient(mux *http.ServeMux, baseURL string) (workflow.Client, func() error, error) {
 	if cmp.Or(os.Getenv("ENVIRONMENT"), "development") != "development" {
 		client := workflow.NewHTTPClient(
@@ -65,7 +67,9 @@ func workflowClient(mux *http.ServeMux, baseURL string) (workflow.Client, func()
 		_ = world.Close()
 		return nil, nil, err
 	}
-	mux.Handle("/v1/workflow/", localworld.HTTP(world))
+	handler := localworld.HTTP(world)
+	mux.Handle("/v1/workflow/", handler)
+	mux.Handle(worlds.WebhookPath, handler)
 
 	log.Print("using local workflow world at .workflows")
 	return workflow.NewClient(world), world.Close, nil

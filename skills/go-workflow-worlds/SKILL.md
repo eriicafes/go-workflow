@@ -17,7 +17,10 @@ symbols (`StorageEvents`, `QueueParams`, `QueuePayload`, `Streamer`, `Locks`, or
 `go doc github.com/eriicafes/go-workflow/workflowtest` describes the public conformance test entry points.
 
 `World` embeds `Storage`, `Queue`, and `Streamer` and exposes BaseURL,
-Analytics, Capabilities, Features, and DeploymentID. `Capabilities()` returns
+Analytics, Capabilities, Features, and DeploymentID. `BaseURL()` is the app's
+public URL, without a trailing slash, which run metadata reports and webhook
+URLs are made under (`worlds.WebhookURL`), or "" when the World has none, so
+runs cannot create webhooks. `Capabilities()` returns
 `worlds.Capabilities`, the Workflow SDK's WorldCapabilities, which the runtime
 adapts to; `Features()` returns `worlds.Features`, the optional members the
 World implements, such as `CreateBatch`, `DeleteData` and `MaxQueueDelay`.
@@ -29,7 +32,8 @@ with `workflow.LatestDeployment` start on its newest deployment, and
 A World that declares `LockTicks` implements `worlds.Locks`. Unsupported
 attribute writes are successful no-ops; unsupported analytics returns nil.
 
-`worlds.HTTPHandler` serves a World's RPC, and `worlds.NewHTTPClient` returns
+`worlds.HTTPHandler` serves a World's RPC under a prefix and its webhooks at
+`worlds.WebhookPath`, and `worlds.NewHTTPClient` returns
 a `*worlds.HTTPClient` that calls it; its `Spec` returns the World's
 `worlds.Spec`: spec version, capabilities and features. `worlds/remote` is a
 World over that RPC.

@@ -281,8 +281,20 @@ func TestConformanceShared(t *testing.T) {
 	})
 }
 
+func TestBaseURLDefaultsToTheDeploymentURL(t *testing.T) {
+	t.Setenv("VERCEL_URL", "app-abc123.vercel.app")
+	world, err := New(Config{Topic: "workflow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if world.BaseURL() != "https://app-abc123.vercel.app" {
+		t.Fatalf("BaseURL = %q", world.BaseURL())
+	}
+}
+
 func TestNewValidatesConfig(t *testing.T) {
-	valid := Config{BaseURL: "https://example.com/v1/workflow", Topic: "workflow"}
+	t.Setenv("VERCEL_URL", "")
+	valid := Config{BaseURL: "https://example.com", Topic: "workflow"}
 	for name, mutate := range map[string]func(*Config){
 		"missing base URL":      func(c *Config) { c.BaseURL = "" },
 		"relative base URL":     func(c *Config) { c.BaseURL = "/v1/workflow" },

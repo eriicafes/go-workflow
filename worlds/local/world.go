@@ -6,6 +6,7 @@
 package localworld
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -18,7 +19,6 @@ import (
 )
 
 const (
-	defaultBaseURL = "http://localhost:3000/v1/workflow"
 	// defaultDir is the data directory when neither Config.Dir nor
 	// WORKFLOW_LOCAL_DATA_DIR names one.
 	defaultDir = ".workflow-data"
@@ -46,10 +46,14 @@ type Config struct {
 	// tag's data. RunsList lists the runs of every tag, and steps, events,
 	// hooks, and streams are read whatever their tag. Empty is untagged.
 	Tag string
-	// BaseURL is the absolute public URL of HTTP(world), including
-	// /v1/workflow. Webhooks created by this World use it as their URL base.
-	// Empty uses http://localhost:3000/v1/workflow.
+	// BaseURL is the app's absolute public URL, its origin and any base
+	// path, which webhook URLs are made under. Empty uses
+	// http://localhost:$PORT, or port 3000 when PORT is unset.
 	BaseURL string
+	// HTTPPrefix is the path HTTP serves the client endpoints under, such as
+	// /internal/workflow. Empty uses /v1/workflow, and / serves them at the
+	// root.
+	HTTPPrefix string
 	// Concurrency is how many deliveries execute at once. Zero uses
 	// WORKFLOW_LOCAL_QUEUE_CONCURRENCY, or 1000.
 	Concurrency int
@@ -79,6 +83,7 @@ type World struct {
 	dir                string
 	tag                string
 	baseURL            string
+	httpPrefix         string
 	db                 *database
 	prepared           bool
 	closed             bool
@@ -110,7 +115,7 @@ type World struct {
 // A nil executor fails each run as unregistered. Open reads no state, so call
 // Prepare before using the World.
 func Open(config Config, executor worlds.Executor) (*World, error) {
-	baseURL := defaultBaseURL
+	baseURL := "http://localhost:" + cmp.Or(os.Getenv("PORT"), "3000")
 	if config.BaseURL != "" {
 		normalized, err := worlds.NormalizeBaseURL(config.BaseURL)
 		if err != nil {
@@ -129,7 +134,7 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, httpPrefix: config.HTTPPrefix, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
 	if world.now == nil {
 		world.now = time.Now
 	}
@@ -352,18 +357,12 @@ func (w *World) Features() worlds.Features {
 	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true}
 }
 
-// HTTP returns a handler serving the client and webhook endpoints under
-// /v1/workflow. Its client endpoints are unauthenticated unless options
-// protect them, such as worlds.WithClientToken.
+// HTTP returns a handler serving the client endpoints under
+// Config.HTTPPrefix and the webhook endpoint at worlds.WebhookPath. Its client
+// endpoints are unauthenticated unless options protect them, such as
+// worlds.WithClientToken.
 func HTTP(world *World, options ...worlds.HTTPOption) http.Handler {
-	return HTTPPrefix(world, "", options...)
-}
-
-// HTTPPrefix is like HTTP but serves the endpoints under prefix, such as
-// /internal/workflow. An empty prefix uses /v1/workflow. Config.BaseURL must
-// end with the same prefix.
-func HTTPPrefix(world *World, prefix string, options ...worlds.HTTPOption) http.Handler {
-	return worlds.HTTPHandler(world, prefix, options...)
+	return worlds.HTTPHandler(world, world.httpPrefix, options...)
 }
 
 // RPC returns a handler serving only the RPC endpoint.

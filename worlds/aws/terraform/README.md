@@ -22,6 +22,7 @@ module "workflow" {
   source = "github.com/eriicafes/go-workflow//worlds/aws/terraform"
 
   name                 = "workflow"
+  base_url             = "https://api.example.com"
   worker_function_name = aws_lambda_function.worker.function_name
   worker_role_name     = aws_iam_role.worker.name
   api_role_name        = aws_iam_role.api.name
@@ -34,15 +35,14 @@ resource "aws_lambda_function" "worker" {
   # ...
 
   environment {
-    variables = merge(module.workflow.environment, {
-      WORKFLOW_BASE_URL = "https://workflows.example.com/v1/workflow"
-    })
+    variables = module.workflow.environment
   }
 }
 ```
 
 `environment` holds the variables the example entrypoints read:
-`WORKFLOW_TABLE`, `WORKFLOW_QUEUE_URL`, `WORKFLOW_QUEUES` and, with the
+`WORKFLOW_TABLE`, `WORKFLOW_QUEUE_URL`, `WORKFLOW_QUEUES`, `WORKFLOW_BASE_URL`
+with `base_url` set, and, with the
 scheduler enabled, `WORKFLOW_QUEUE_ARN`, `WORKFLOW_SCHEDULER_GROUP`, and
 `WORKFLOW_SCHEDULER_ROLE_ARN`. The individual values are also outputs for
 building `awsworld.Config` directly.
@@ -95,6 +95,7 @@ config.Routes = worlds.Routes(worlds.Route[workflows.Backfill]("backfill"))
 |---|---|---|
 | `name` | `"workflow"` | Prefix for every resource name. |
 | `tags` | `{}` | Tags for every resource. |
+| `base_url` | `null` | The app's public URL that webhook URLs are made under, passed as `WORKFLOW_BASE_URL`. Unset, runs cannot create webhooks. |
 | `point_in_time_recovery` | `true` | Table point-in-time recovery. |
 | `deletion_protection` | `true` | Table deletion protection. |
 | `visibility_timeout_seconds` | `360` | Keep above the worker Lambda timeout. |

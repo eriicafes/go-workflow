@@ -33,8 +33,10 @@ type World interface {
 	Storage
 	Queue
 	Streamer
-	// BaseURL returns the absolute public URL where HTTPHandler is mounted,
-	// including its workflow path prefix and without a trailing slash.
+	// BaseURL returns the app's absolute public URL, its origin and any base
+	// path, without a trailing slash: the Workflow SDK's workflow URL, which
+	// a run's metadata reports and webhook URLs are made under. It is "" when
+	// the World has none, and runs then cannot create webhooks.
 	BaseURL() string
 	// Analytics returns the Analytics interface when analytics are enabled,
 	// otherwise nil.
@@ -206,8 +208,8 @@ func CreateRunID(world World, id RunID, region Region) RunID {
 	return id
 }
 
-// NormalizeBaseURL validates an HTTP handler's public URL and removes its
-// trailing slash.
+// NormalizeBaseURL validates an app's base URL and removes its trailing
+// slash.
 func NormalizeBaseURL(value string) (string, error) {
 	parsed, err := url.ParseRequestURI(value)
 	if err != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" {

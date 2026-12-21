@@ -28,10 +28,18 @@ const deploymentRouteSuffix = "/deployment"
 
 // Config configures the Vercel World.
 type Config struct {
-	// BaseURL is the absolute public URL of HTTP(world), including
-	// /v1/workflow. Webhooks created by this World use it as their URL base.
-	// It is required.
+	// BaseURL is the app's absolute public URL, its origin and any base
+	// path, which webhook URLs are made under. Empty uses
+	// https://$VERCEL_URL, the deployment's URL, which Vercel sets in every
+	// deployment, and New fails without either. In a
+	// production deployment, the deployment route is asked for at BaseURL
+	// when it is set, and at https://$VERCEL_PROJECT_PRODUCTION_URL when it
+	// is not.
 	BaseURL string
+	// HTTPPrefix is the path HTTP serves the client endpoints and the
+	// deployment route under, such as /internal/workflow. Empty uses
+	// /v1/workflow, and / serves them at the root.
+	HTTPPrefix string
 	// QueueURL is a Vercel Queues API root including /api/v3 that every queue
 	// request goes to. Empty sends each message to
 	// https://<region>.vercel-queue.com/api/v3 for the region its run ID
@@ -157,15 +165,29 @@ type World struct {
 // error when BaseURL or Topic is missing, when a route names a queue without
 // a topic, or when Token is set without ProjectID.
 func New(config Config) (*World, error) {
-	if config.BaseURL == "" || config.Topic == "" {
-		return nil, errors.New("workflow/vercel: base URL and topic are required")
+	if config.Topic == "" {
+		return nil, errors.New("workflow/vercel: topic is required")
 	}
 	for workflow, queue := range config.Routes {
 		if config.Topics[queue] == "" {
 			return nil, fmt.Errorf("workflow/vercel: workflow %s is routed to queue %q, which has no topic", workflow, queue)
 		}
 	}
-	baseURL, err := worlds.NormalizeBaseURL(config.BaseURL)
+	// The production domain serves the latest deployment's deployment route.
+	productionURL := config.BaseURL
+	if productionURL == "" {
+		if host := os.Getenv("VERCEL_PROJECT_PRODUCTION_URL"); host != "" {
+			productionURL = "https://" + host
+		}
+	}
+	baseURL := config.BaseURL
+	if baseURL == "" && os.Getenv("VERCEL_URL") != "" {
+		baseURL = "https://" + os.Getenv("VERCEL_URL")
+	}
+	if baseURL == "" {
+		return nil, errors.New("workflow/vercel: base URL is required outside a deployment")
+	}
+	baseURL, err := worlds.NormalizeBaseURL(baseURL)
 	if err != nil {
 		return nil, fmt.Errorf("workflow/vercel: invalid base URL: %w", err)
 	}
@@ -231,8 +253,8 @@ func New(config Config) (*World, error) {
 	} else {
 		world.environment = cmp.Or(os.Getenv("VERCEL_TARGET_ENV"), os.Getenv("VERCEL_ENV"))
 	}
-	if config.DeploymentID != "" && os.Getenv("VERCEL_ENV") == "production" {
-		world.latestURL = baseURL + deploymentRouteSuffix
+	if config.DeploymentID != "" && os.Getenv("VERCEL_ENV") == "production" && productionURL != "" {
+		world.latestURL = strings.TrimRight(productionURL, "/") + worlds.HTTPPrefixPath(config.HTTPPrefix) + deploymentRouteSuffix
 	}
 	return world, nil
 }
@@ -296,19 +318,14 @@ func OIDCTokenFromEnv(name string) func(context.Context) (string, error) {
 	}
 }
 
-// HTTP returns a handler serving the client and webhook endpoints under
-// /v1/workflow. Its client endpoints are unauthenticated unless options
-// protect them, such as worlds.WithClientToken. It also serves
-// GET /v1/workflow/deployment, which answers with the deployment serving it,
-// so a World in an older production deployment can find the latest one.
+// HTTP returns a handler serving the client endpoints under
+// Config.HTTPPrefix and the webhook endpoint at worlds.WebhookPath. Its client
+// endpoints are unauthenticated unless options protect them, such as
+// worlds.WithClientToken. It also serves GET <HTTPPrefix>/deployment, which
+// answers with the deployment serving it, so a World in an older production
+// deployment can find the latest one.
 func HTTP(world *World, options ...worlds.HTTPOption) http.Handler {
-	return HTTPPrefix(world, "", options...)
-}
-
-// HTTPPrefix is like HTTP but serves the endpoints and the deployment route
-// under prefix, such as /internal/workflow. An empty prefix uses
-// /v1/workflow. Config.BaseURL must end with the same prefix.
-func HTTPPrefix(world *World, prefix string, options ...worlds.HTTPOption) http.Handler {
+	prefix := world.config.HTTPPrefix
 	mux := worlds.HTTPHandler(world, prefix, options...)
 	mux.Handle("GET "+worlds.HTTPPrefixPath(prefix)+deploymentRouteSuffix, Deployment(world))
 	return mux
@@ -335,7 +352,7 @@ func Queue(world *World, executor worlds.Executor) http.Handler {
 
 // Deployment returns a handler serving only the deployment route, which
 // answers with the ID of the deployment serving it. Mount it at
-// GET <Config.BaseURL>/deployment.
+// GET <Config.HTTPPrefix>/deployment.
 func Deployment(world *World) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "text/plain; charset=utf-8")

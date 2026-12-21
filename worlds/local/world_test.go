@@ -63,13 +63,13 @@ func TestWorldVectors(t *testing.T) {
 }
 
 func TestBaseURL(t *testing.T) {
-	t.Parallel()
+	t.Setenv("PORT", "8080")
 	world, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer world.Close()
-	if world.BaseURL() != "http://localhost:3000/v1/workflow" {
+	if world.BaseURL() != "http://localhost:8080" {
 		t.Fatalf("default BaseURL = %q", world.BaseURL())
 	}
 	custom, err := localworld.Open(localworld.Config{Dir: t.TempDir(), BaseURL: "https://example.com/wf/"}, nil)

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -116,7 +117,7 @@ func TestWebhookTakesEveryRequest(t *testing.T) {
 	hook := waitForWebhook(t, ctx, world)
 	for _, body := range []string{`{"Value":40}`, `{"Value":2}`} {
 		response := httptest.NewRecorder()
-		worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/workflow/webhooks/"+hook.Token, bytes.NewBufferString(body)))
+		worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, worlds.WebhookPath+hook.Token, bytes.NewBufferString(body)))
 		if response.Code != http.StatusAccepted {
 			t.Fatalf("webhook response = %d %s", response.Code, response.Body)
 		}
@@ -154,7 +155,7 @@ func TestStaticWebhookResponseAnswersEveryRequest(t *testing.T) {
 	hook := waitForWebhook(t, ctx, world)
 	for range 2 {
 		response := httptest.NewRecorder()
-		worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/workflow/webhooks/"+hook.Token, nil))
+		worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodGet, worlds.WebhookPath+hook.Token, nil))
 		if response.Code != http.StatusOK || response.Header().Get("X-Static") != "yes" || response.Body.String() != "thanks" {
 			t.Fatalf("static response = %d %v %q", response.Code, response.Header(), response.Body)
 		}
@@ -211,7 +212,7 @@ func testManualWebhook(t *testing.T, encrypted bool) {
 	}
 	hook := waitForWebhook(t, ctx, world)
 	response := httptest.NewRecorder()
-	worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/workflow/webhooks/"+hook.Token, bytes.NewBufferString(`{"Value":42}`)))
+	worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, worlds.WebhookPath+hook.Token, bytes.NewBufferString(`{"Value":42}`)))
 	if response.Code != http.StatusCreated || response.Header().Get("X-Workflow") != "done" || response.Body.String() != "accepted" {
 		t.Fatalf("manual response = %d %q %q", response.Code, response.Header().Get("X-Workflow"), response.Body.String())
 	}
@@ -247,7 +248,7 @@ func TestWebhookRequestKeepsMethodURLAndHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	hook := waitForWebhook(t, ctx, world)
-	request := httptest.NewRequest(http.MethodPut, "/v1/workflow/webhooks/"+hook.Token+"?a=b", bytes.NewBufferString("raw body"))
+	request := httptest.NewRequest(http.MethodPut, worlds.WebhookPath+hook.Token+"?a=b", bytes.NewBufferString("raw body"))
 	request.Header.Set("X-Test", "header")
 	worlds.HTTPHandler(world, "").ServeHTTP(httptest.NewRecorder(), request)
 	output, err := run.Value(ctx)
@@ -268,7 +269,7 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 	workflow.Register(registry, runner)
 	world := &webhookWorld{
 		World:   testworld.NewManual(registry),
-		baseURL: "https://webhooks.example.com/v1/workflow",
+		baseURL: "https://webhooks.example.com",
 	}
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
@@ -287,8 +288,34 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)
-	if err != nil || output.Token == "" || output.URL != "https://webhooks.example.com/v1/workflow/webhooks/"+output.Token {
+	if err != nil || output.Token == "" || output.URL != "https://webhooks.example.com/.well-known/workflow/v1/webhook/"+output.Token {
 		t.Fatalf("round trip = %#v, %v", output, err)
+	}
+}
+
+func TestCreateWebhookNeedsABaseURL(t *testing.T) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ webhookSerializationInput) (webhookSerializationOutput, error) {
+		_, err := workflow.CreateWebhook[webhookOutput](ctx)
+		return webhookSerializationOutput{}, err
+	})
+	world := &webhookWorld{World: testworld.NewManual(registry)}
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, webhookSerializationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := world.QueuedMessages()
+	if len(queued) != 1 {
+		t.Fatalf("queued messages = %#v", queued)
+	}
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}, queued[0]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Value(ctx); err == nil || !strings.Contains(err.Error(), "no base URL") {
+		t.Fatalf("run error = %v, want one naming the missing base URL", err)
 	}
 }
 
@@ -359,7 +386,7 @@ func TestWebhookJSONRejectsMalformedPayload(t *testing.T) {
 	}
 	hook := waitForWebhook(t, ctx, world)
 	response := httptest.NewRecorder()
-	worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/workflow/webhooks/"+hook.Token, bytes.NewBufferString("not JSON")))
+	worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, worlds.WebhookPath+hook.Token, bytes.NewBufferString("not JSON")))
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("webhook response = %d", response.Code)
 	}

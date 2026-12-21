@@ -27,7 +27,7 @@ if err != nil {
 }
 
 world, err := awsworld.New(awsworld.Config{
-	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"), // https://workflows.example.com/v1/workflow
+	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"), // https://api.example.com, where webhooks are served
 	TableName: os.Getenv("WORKFLOW_TABLE"),
 	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 	Scheduler: &awsworld.SchedulerConfig{ // optional
@@ -60,8 +60,7 @@ lambdaurl.Start(awsworld.HTTP(world))
 | Function | Purpose |
 | --- | --- |
 | `Queue(world, executor)` | SQS Lambda handler that executes deliveries with `executor`, such as a `workflow.Registry` |
-| `HTTP(world, options...)` | RPC and webhook endpoints under `/v1/workflow` |
-| `HTTPPrefix(world, prefix, options...)` | the same endpoints under `prefix` |
+| `HTTP(world, options...)` | the RPC endpoint under `Config.HTTPPrefix` and the webhook endpoint at `/.well-known/workflow/v1/webhook/{token}` |
 | `RPC(world)` | the RPC endpoint only |
 | `Webhook(world)` | the webhook endpoint only |
 | `CreateTable(ctx, client, name)` | creates the table and waits until it is active |
@@ -70,7 +69,8 @@ lambdaurl.Start(awsworld.HTTP(world))
 
 | Field | Meaning |
 | --- | --- |
-| `BaseURL` | Required. Public URL of `HTTP(world)` including `/v1/workflow`. |
+| `BaseURL` | Optional. The app's public URL, without `/v1/workflow`, which webhook URLs are made under. Without it, runs cannot create webhooks. See [webhooks](#webhooks). |
+| `HTTPPrefix` | Optional. Path `HTTP(world)` serves the client endpoints under. Defaults to `/v1/workflow`; `/` is the root. |
 | `EncryptionKeys` | Optional. Dated root keys that encrypt runs' payloads, read from `WORKFLOW_AWS_ENCRYPTION_KEYS` when unset. See [encryption](#encryption). |
 | `EncryptionKeyFunc` | Optional. Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `TableName` | Required. DynamoDB table, laid out as `CreateTable` creates it. |
@@ -335,6 +335,7 @@ module "workflow" {
   source = "github.com/eriicafes/go-workflow//worlds/aws/terraform"
 
   name                 = "workflow"
+  base_url             = "https://api.example.com"
   worker_function_name = aws_lambda_function.worker.function_name
   worker_role_name     = aws_iam_role.worker.name
   api_role_name        = aws_iam_role.api.name
@@ -347,16 +348,14 @@ resource "aws_lambda_function" "worker" {
   # ...
 
   environment {
-    variables = merge(module.workflow.environment, {
-      WORKFLOW_BASE_URL = "https://workflows.example.com/v1/workflow"
-    })
+    variables = module.workflow.environment
   }
 }
 ```
 
 The `environment` output holds `WORKFLOW_TABLE`, `WORKFLOW_QUEUE_URL`,
 `WORKFLOW_QUEUES` (JSON: `{"<name>":{"url":"...","arn":"..."}}`),
-and, with the scheduler enabled, `WORKFLOW_QUEUE_ARN`, `WORKFLOW_SCHEDULER_GROUP`, and
+`WORKFLOW_BASE_URL` with `base_url` set, and, with the scheduler enabled, `WORKFLOW_QUEUE_ARN`, `WORKFLOW_SCHEDULER_GROUP`, and
 `WORKFLOW_SCHEDULER_ROLE_ARN`.
 
 | Input | Default | Description |
@@ -408,6 +407,65 @@ The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
   retried with jittered backoff, so heavy concurrent appends to one run trade
   throughput for retries.
 
+## Webhooks
+
+Webhook URLs are `<BaseURL>/.well-known/workflow/v1/webhook/<token>`. The
+queue worker runs the workflows that create them, so it needs `BaseURL`: the
+public URL the route is served under. The Terraform module's `base_url`
+passes it to the worker as `WORKFLOW_BASE_URL`. A World without one serves
+webhooks, but its runs cannot create them.
+
+Serve the route from a function running `awsworld.Webhook(world)`, publicly
+and with no authorizer: the token in the URL is its authorization. On an API
+Gateway HTTP API:
+
+```hcl
+resource "aws_apigatewayv2_integration" "webhook" {
+  api_id                 = aws_apigatewayv2_api.app.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.webhook.invoke_arn
+  payload_format_version = "2.0"
+}
+
+resource "aws_apigatewayv2_route" "webhook" {
+  api_id    = aws_apigatewayv2_api.app.id
+  route_key = "ANY /.well-known/workflow/v1/webhook/{token}"
+  target    = "integrations/${aws_apigatewayv2_integration.webhook.id}"
+}
+
+resource "aws_lambda_permission" "webhook" {
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.webhook.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.app.execution_arn}/*/*/.well-known/workflow/v1/webhook/*"
+}
+
+module "workflow" {
+  source = "github.com/eriicafes/go-workflow//worlds/aws/terraform"
+  # ...
+  base_url = "https://api.example.com" # the API's custom domain
+}
+```
+
+```go
+lambda.Start(lambdaurl.Wrap(awsworld.Webhook(world)))
+```
+
+`lambdaurl.Wrap` reads payload format 2.0, which Function URLs and HTTP APIs
+share. A Function URL with auth `NONE` serves the route too, with its URL as
+`base_url`. That URL changes when the Function URL is created again, which
+breaks the webhook URLs of runs in flight, so prefer a custom domain in
+production.
+
+The function receives the path the client requested. Through an API's
+execute-api endpoint, a named stage is part of it, as in
+`/prod/.well-known/...`, and through a custom domain, an API mapping's path
+is, as in `/payments/.well-known/...`. Include that prefix in `base_url`.
+`Webhook(world)` reads the token after
+`/.well-known/workflow/v1/webhook/`, so it serves any prefix. `HTTP(world)`
+routes by path, so serve it with
+`http.StripPrefix("/payments", awsworld.HTTP(world))`.
+
 ## Security
 
 - `Queue` is an SQS event-source handler, not an HTTP handler. Attach it only
@@ -416,7 +474,7 @@ The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
   `worlds.WithClientToken` protect their client endpoints. Prefer an internal
   Function URL with `AWS_IAM` auth or an API Gateway route with an IAM or JWT
   authorizer, and enforce workflow and run ownership there.
-- Webhooks at `/v1/workflow/webhooks/{token}` are authorized only by the token.
+- Webhooks at `/.well-known/workflow/v1/webhook/{token}` are authorized only by the token.
   `Webhook(world)` lets you expose only that route publicly.
 - Enable encryption at rest (the default for DynamoDB and SQS) with a customer
   managed KMS key if your data requires it.

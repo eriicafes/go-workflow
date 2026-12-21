@@ -24,7 +24,7 @@ func main() {
 	// use the stable proxy.
 	if env == "development" {
 		app.Env = dev.OsEnv(
-			dev.Pair("WORKFLOWS_LOCAL_BASE_URL", "http://localhost:8080/v1/workflow"),
+			dev.Pair("WORKFLOWS_LOCAL_BASE_URL", "http://localhost:8080"),
 		)
 		app.Prepare = dev.Hooks(workflowdev.Generate(), workflowdev.Check())
 		app.Commands = dev.Commands(
@@ -36,7 +36,7 @@ func main() {
 			dev.Cmd{
 				Run: dev.Package("./cmd/worker/pg"),
 				Env: dev.OsEnv(
-					dev.Pair("WORKFLOW_BASE_URL", "http://localhost:8081/v1/workflow"),
+					dev.Pair("WORKFLOW_BASE_URL", "http://localhost:8081"),
 					dev.Pair("DATABASE_URL", dbURL),
 				),
 				Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check()),

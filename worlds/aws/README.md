@@ -14,7 +14,7 @@ credentials, retry policy, and endpoints.
 
 ```go
 world, err := awsworld.New(awsworld.Config{
-	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"), // https://workflows.example.com/v1/workflow
+	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"), // https://api.example.com, where webhooks are served
 	TableName: os.Getenv("WORKFLOW_TABLE"),
 	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 	Scheduler: &awsworld.SchedulerConfig{ // optional, see below
@@ -34,8 +34,7 @@ Entrypoints:
 | Function | Purpose |
 |---|---|
 | `awsworld.Queue(world, registry)` | SQS Lambda handler that executes workflows |
-| `awsworld.HTTP(world)` | RPC and webhook endpoints under `/v1/workflow` |
-| `awsworld.HTTPPrefix(world, prefix)` | RPC and webhook endpoints under `prefix` |
+| `awsworld.HTTP(world)` | RPC endpoint under `Config.HTTPPrefix` (default `/v1/workflow`) and webhook endpoint at `/.well-known/workflow/v1/webhook/{token}` |
 | `awsworld.RPC(world)` | the CBOR RPC endpoint only |
 | `awsworld.Webhook(world)` | the token webhook endpoint only |
 
@@ -300,6 +299,65 @@ go test -race ./worlds/aws/...
 Each test creates and deletes its own table and runs the `workflowtest`
 conformance suites against it. SQS and Scheduler are faked.
 
+## Webhooks
+
+Webhook URLs are `<BaseURL>/.well-known/workflow/v1/webhook/<token>`. The
+queue worker runs the workflows that create them, so it needs `BaseURL`: the
+public URL the route is served under. The Terraform module's `base_url`
+passes it to the worker as `WORKFLOW_BASE_URL`. A World without one serves
+webhooks, but its runs cannot create them.
+
+Serve the route from a function running `awsworld.Webhook(world)`, publicly
+and with no authorizer: the token in the URL is its authorization. On an API
+Gateway HTTP API:
+
+```hcl
+resource "aws_apigatewayv2_integration" "webhook" {
+  api_id                 = aws_apigatewayv2_api.app.id
+  integration_type       = "AWS_PROXY"
+  integration_uri        = aws_lambda_function.webhook.invoke_arn
+  payload_format_version = "2.0"
+}
+
+resource "aws_apigatewayv2_route" "webhook" {
+  api_id    = aws_apigatewayv2_api.app.id
+  route_key = "ANY /.well-known/workflow/v1/webhook/{token}"
+  target    = "integrations/${aws_apigatewayv2_integration.webhook.id}"
+}
+
+resource "aws_lambda_permission" "webhook" {
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.webhook.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_apigatewayv2_api.app.execution_arn}/*/*/.well-known/workflow/v1/webhook/*"
+}
+
+module "workflow" {
+  source = "github.com/eriicafes/go-workflow//worlds/aws/terraform"
+  # ...
+  base_url = "https://api.example.com" # the API's custom domain
+}
+```
+
+```go
+lambda.Start(lambdaurl.Wrap(awsworld.Webhook(world)))
+```
+
+`lambdaurl.Wrap` reads payload format 2.0, which Function URLs and HTTP APIs
+share. A Function URL with auth `NONE` serves the route too, with its URL as
+`base_url`. That URL changes when the Function URL is created again, which
+breaks the webhook URLs of runs in flight, so prefer a custom domain in
+production.
+
+The function receives the path the client requested. Through an API's
+execute-api endpoint, a named stage is part of it, as in
+`/prod/.well-known/...`, and through a custom domain, an API mapping's path
+is, as in `/payments/.well-known/...`. Include that prefix in `base_url`.
+`Webhook(world)` reads the token after
+`/.well-known/workflow/v1/webhook/`, so it serves any prefix. `HTTP(world)`
+routes by path, so serve it with
+`http.StripPrefix("/payments", awsworld.HTTP(world))`.
+
 ## Security
 
 `awsworld.Queue` is an SQS event-source handler, not an HTTP handler. Attach
@@ -311,7 +369,7 @@ workflow starts, run reads, or event reads. Prefer an internal Function URL
 with `AWS_IAM` auth or an API Gateway route with an IAM or JWT authorizer, and
 enforce workflow and run ownership in that layer.
 
-Webhooks are served at `/v1/workflow/webhooks/{token}`. The token is the only
+Webhooks are served at `/.well-known/workflow/v1/webhook/{token}`. The token is the only
 authorization for that route: treat the URL as a bearer capability, and verify
 the provider's signature, timestamp, and replay protection in the workflow
 before acting on a request. `Webhook(world)` lets you expose only that route

@@ -15,7 +15,7 @@ deployment's OIDC token authenticates every request.
 
 ```go
 world, err := vercelworld.New(vercelworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://workflows.example.com/v1/workflow
+	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com; empty uses https://$VERCEL_URL
 	Topic:   os.Getenv("VERCEL_WORKFLOW_QUEUE_TOPIC"),
 })
 if err != nil {
@@ -57,7 +57,8 @@ clients in other processes, or `workflow.LatestDeployment`, which needs the
 
 | Field | Meaning |
 | --- | --- |
-| `BaseURL` | Required. Public URL of `HTTP(world)` including `/v1/workflow`. |
+| `BaseURL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. Default `https://$VERCEL_URL`, the deployment's URL; required outside a deployment. In production, the [deployment route](#latest-deployment) is asked for under it when it is set, and under `https://$VERCEL_PROJECT_PRODUCTION_URL` when it is not. |
+| `HTTPPrefix` | Path `HTTP(world)` serves the client endpoints and the deployment route under. Default `/v1/workflow`; `/` is the root. |
 | `Topic` | Required. Topic deliveries of unrouted workflows are published to. |
 | `Topics`, `Routes` | Further topics by queue name, and the queue of each routed workflow. See [routing](#routing-workflows-to-topics). |
 | `QueueURL` | A Vercel Queues API root including `/api/v3` that every queue request goes to. Empty routes each message to its region's `https://<region>.vercel-queue.com/api/v3`, or with `Token` to the API proxy at `<BackendURL>/queues-proxy/api/v3`, naming the region in `x-vercel-queue-region`. See [regions](#regions). |
@@ -85,7 +86,7 @@ Vercel access token:
 
 ```go
 world, err := vercelworld.New(vercelworld.Config{
-	BaseURL:     "https://workflows.example.com/v1/workflow",
+	BaseURL:     "https://app.example.com",
 	Topic:       "workflow",
 	Token:       os.Getenv("VERCEL_TOKEN"),
 	ProjectID:   "prj_...",
@@ -121,16 +122,17 @@ without a topic.
 
 - **`Queue(world, registry)`**: the Vercel Queues push consumer. It executes
   workflows and steps.
-- **`HTTP(world, options...)`**: the RPC endpoint, token webhooks, and the
-  [deployment route](#latest-deployment) `/v1/workflow/deployment`. Options
+- **`HTTP(world, options...)`**: the RPC endpoint and the
+  [deployment route](#latest-deployment) `/v1/workflow/deployment` under
+  `Config.HTTPPrefix`, and token webhooks at
+  `/.well-known/workflow/v1/webhook/{token}`. Options
   such as `worlds.WithClientToken` protect the client endpoints.
-- **`HTTPPrefix(world, prefix)`**: the same routes under `prefix`.
 - **`RPC(world)`**: the RPC endpoint alone. Mount it at
-  `POST <Config.BaseURL>/rpc`.
+  `POST <Config.HTTPPrefix>/rpc`.
 - **`Webhook(world)`**: the token webhooks alone. Mount it at
-  `<Config.BaseURL>/webhooks/{token}`.
+  `/.well-known/workflow/v1/webhook/{token}` (`worlds.WebhookPath`).
 - **`Deployment(world)`**: the deployment route alone. Mount it at
-  `GET <Config.BaseURL>/deployment`.
+  `GET <Config.HTTPPrefix>/deployment`.
 
 ## Storage
 
@@ -271,18 +273,20 @@ start on the deployment the production domain serves, instead of the
 deployment that starts them.
 
 - **Asked of the production domain.** The World requests
-  `GET <BaseURL>/deployment`, which answers with the deployment serving it.
+  `GET <production URL><HTTPPrefix>/deployment`, which answers with the
+  deployment serving it. The production URL is `Config.BaseURL` when it is
+  set, and `https://$VERCEL_PROJECT_PRODUCTION_URL` otherwise.
   Vercel routes the request to the current production deployment, so the
   answer follows new deployments and rollbacks.
-- **Needs the deployment route.** `BaseURL` must be on the production domain,
-  with `HTTP(world)` or `Deployment(world)` mounted there. `Deployment` serves
+- **Needs the deployment route.** The production domain must serve
+  `HTTP(world)` or `Deployment(world)`. `Deployment` serves
   the route alone, without exposing the RPC endpoint. Without the route,
   marked runs stay on the deployment that starts them.
 - **Reused for an hour.** Each process reuses the answer for an hour, so a
   chain that hands off within that hour may start one more run on the
   previous deployment before it moves.
 - **Production only.** Previews and custom environments keep marked runs on
-  the deployment that starts them, since their `BaseURL` names another
+  the deployment that starts them, since their URL names another
   deployment or is protected. So does a failed request, which is logged.
 
 ## Queue delivery

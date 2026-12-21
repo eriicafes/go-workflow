@@ -96,3 +96,9 @@ variable "queues" {
     error_message = "Each queue's max_receive_count must exceed the runtime's 48 deliveries."
   }
 }
+
+variable "base_url" {
+  description = "The app's public URL, such as https://api.example.com, that webhook URLs are made under: where the app serves /.well-known/workflow/v1/webhook/{token}. environment passes it as WORKFLOW_BASE_URL. Unset, runs cannot create webhooks."
+  type        = string
+  default     = null
+}

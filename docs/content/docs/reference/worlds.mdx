@@ -729,6 +729,8 @@ and stream methods, so the [remote World](/docs/worlds/remote) is an
 ## HTTP
 
 ```go
+const WebhookPath = "/.well-known/workflow/v1/webhook/"
+
 func HTTPHandler(world World, prefix string, options ...HTTPOption) *http.ServeMux // empty prefix is /v1/workflow
 func WithClientToken(token string) HTTPOption
 func WithClientMiddleware(middleware func(http.Handler) http.Handler) HTTPOption
@@ -738,8 +740,14 @@ func WebhookHandler(world World) http.Handler
 func StreamReadHandler(world World) http.Handler
 func StreamSocketHandler(world World) http.Handler
 func WithHealthCheck(handler http.Handler) http.Handler
+func WebhookURL(baseURL, token string) string
 func NormalizeBaseURL(value string) (string, error)
 ```
+
+`HTTPHandler` serves the client endpoints under `prefix` and `WebhookHandler`
+at `WebhookPath` followed by `{token}`, outside the prefix.
+`WebhookURL(baseURL, token)` is a webhook's URL under an app's base URL:
+`<baseURL>/.well-known/workflow/v1/webhook/<token>`.
 
 `WithHealthCheck` wraps an app's flow route, `/.well-known/workflow/v1/flow`,
 to answer a request with a `__health` query parameter as a Workflow SDK app
