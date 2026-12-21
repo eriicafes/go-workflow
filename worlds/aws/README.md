@@ -40,8 +40,8 @@ Entrypoints:
 | `awsworld.Webhook(world)` | the token webhook endpoint only |
 
 ```go
-// Queue worker: registers workflow implementations.
-runners := worlds.Runners(workflow.Use(flows.GenerateReport))
+// Queue worker: runs every registered workflow implementation.
+runners := worlds.Linked()
 lambda.Start(awsworld.Queue(world, runners))
 
 // App-facing API: needs no workflow implementations.

@@ -1,56 +1,37 @@
 // Command workflowgen writes the registration of the workflows and steps
-// marked with //workflow: directives. Run it with go generate from the
-// package that registers them, such as a worker's main package:
+// marked with //workflow: directives. Run it with go generate from a package
+// with marked functions:
 //
-//	//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen ./flows
+//	//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
 //
-// It scans the named packages for functions marked //workflow:workflow or
-// //workflow:step [maxRetries=N] and writes a file with a function that
-// returns their runners, as worlds.Runners(workflow.Use(...),
-// workflow.UseStep(...)) would by hand. The file is rewritten only when its
-// content changes.
-//
-// Flags:
-//
-//	-o file     the file to write, runners_gen.go by default
-//	-func name  the generated function's name, Runners by default
+// It scans the named packages, the current one by default, for functions
+// marked //workflow:workflow or //workflow:step [maxRetries=N], and writes
+// workflow_gen.go in each package that has them. The file's init registers
+// them with worlds.Register, so worlds.Linked holds them in every binary that
+// imports the package. A build with the workflow_client tag leaves the file
+// out. A file is rewritten only when its content changes, and removed from a
+// package that no longer marks any function.
 package main
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/eriicafes/go-workflow/internal/workflowgen"
 )
 
 func main() {
-	output := flag.String("o", "runners_gen.go", "the file to write")
-	name := flag.String("func", "Runners", "the generated function's name")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: workflowgen [-o file] [-func name] packages...")
-		flag.PrintDefaults()
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: workflowgen [packages]")
 	}
 	flag.Parse()
-	if flag.NArg() == 0 {
-		flag.Usage()
-		os.Exit(2)
+	files, err := workflowgen.Generate("", flag.Args()...)
+	if err == nil {
+		_, err = workflowgen.Write(files)
 	}
-	if err := run(*output, *name, flag.Args()); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-}
-
-func run(output, name string, patterns []string) error {
-	source, err := workflowgen.Generate(workflowgen.Config{Dir: filepath.Dir(output), Patterns: patterns, Func: name})
-	if err != nil {
-		return err
-	}
-	if current, err := os.ReadFile(output); err == nil && bytes.Equal(current, source) {
-		return nil
-	}
-	return os.WriteFile(output, source, 0o644)
 }

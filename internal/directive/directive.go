@@ -23,6 +23,9 @@ const (
 	Workflow Kind = iota
 	// Step marks a step function, registered with workflow.UseStep.
 	Step
+	// Rollback marks a compensation step, registered with
+	// workflow.UseRollback.
+	Rollback
 )
 
 // Directive is a parsed directive on a function declaration.
@@ -102,7 +105,7 @@ func parse(comment *ast.Comment) (Directive, *Error) {
 		return Directive{}, &Error{comment.Pos(), fmt.Sprintf(format, args...)}
 	}
 	if len(fields) == 0 {
-		return fail("workflow directive must be //workflow:workflow or //workflow:step")
+		return fail("workflow directive must be //workflow:workflow, //workflow:step or //workflow:rollback")
 	}
 	directive := Directive{Pos: comment.Pos()}
 	switch fields[0] {
@@ -114,20 +117,22 @@ func parse(comment *ast.Comment) (Directive, *Error) {
 		return directive, nil
 	case "step":
 		directive.Kind = Step
+	case "rollback":
+		directive.Kind = Rollback
 	default:
-		return fail("unknown workflow directive //workflow:%s, use //workflow:workflow or //workflow:step", fields[0])
+		return fail("unknown workflow directive //workflow:%s, use //workflow:workflow, //workflow:step or //workflow:rollback", fields[0])
 	}
 	for _, option := range fields[1:] {
 		name, value, ok := strings.Cut(option, "=")
 		if !ok || name != "maxRetries" {
-			return fail("unknown step option %q, the only option is maxRetries=N", option)
+			return fail("unknown %s option %q, the only option is maxRetries=N", fields[0], option)
 		}
 		if directive.MaxRetries != nil {
-			return fail("step option maxRetries is repeated")
+			return fail("%s option maxRetries is repeated", fields[0])
 		}
 		retries, err := strconv.Atoi(value)
 		if err != nil || retries < 0 || strings.HasPrefix(value, "+") {
-			return fail("step option maxRetries must be a non-negative integer, not %q", value)
+			return fail("%s option maxRetries must be a non-negative integer, not %q", fields[0], value)
 		}
 		directive.MaxRetries = &retries
 	}
@@ -137,6 +142,12 @@ func parse(comment *ast.Comment) (Directive, *Error) {
 // Check returns why function cannot be registered as kind, or "" when it can.
 func Check(kind Kind, function *types.Func) string {
 	signature, _ := function.Type().(*types.Signature)
+	if kind == Rollback {
+		if !isRollbackSignature(signature) {
+			return "rollback function must be func(context.Context, Input) error"
+		}
+		return ""
+	}
 	if kind == Step {
 		if !isStepSignature(signature) {
 			return "step function must be func(context.Context, Input) (Output, error)"
@@ -162,12 +173,20 @@ func Check(kind Kind, function *types.Func) string {
 }
 
 func isStepSignature(signature *types.Signature) bool {
-	if signature == nil || signature.Variadic() || signature.Params().Len() != 2 || signature.Results().Len() != 2 {
-		return false
-	}
-	context, ok := signature.Params().At(0).Type().(*types.Named)
-	if !ok || context.Obj().Pkg() == nil || context.Obj().Pkg().Path() != "context" || context.Obj().Name() != "Context" {
+	if signature == nil || signature.Variadic() || signature.Params().Len() != 2 || signature.Results().Len() != 2 || !takesContext(signature) {
 		return false
 	}
 	return types.Identical(signature.Results().At(1).Type(), types.Universe.Lookup("error").Type())
+}
+
+func isRollbackSignature(signature *types.Signature) bool {
+	if signature == nil || signature.Variadic() || signature.Params().Len() != 2 || signature.Results().Len() != 1 || !takesContext(signature) {
+		return false
+	}
+	return types.Identical(signature.Results().At(0).Type(), types.Universe.Lookup("error").Type())
+}
+
+func takesContext(signature *types.Signature) bool {
+	context, ok := signature.Params().At(0).Type().(*types.Named)
+	return ok && context.Obj().Pkg() != nil && context.Obj().Pkg().Path() == "context" && context.Obj().Name() == "Context"
 }

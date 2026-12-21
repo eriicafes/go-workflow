@@ -1,4 +1,5 @@
-// Package workflowdev integrates go-workflow's static analyzer with go-dev.
+// Package workflowdev integrates go-workflow's code generator and static
+// analyzer with go-dev.
 //
 // Import github.com/eriicafes/go-workflow/workflowdev from a go-dev command.
 package workflowdev

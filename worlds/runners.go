@@ -2,6 +2,9 @@ package worlds
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"sync"
 )
 
 // Runner is a registered workflow or step: its name and the function that
@@ -54,6 +57,43 @@ func Runners(values ...Runner) RunnerSet {
 	}
 	return set
 }
+
+// Register adds runners to the runners every Linked set holds. It is called
+// from package initialization, as the files workflowgen writes do, so a
+// package's runners are linked into every binary that imports it. Register
+// panics when a runner has the name of one already registered.
+func Register(runners ...Runner) {
+	registry.Lock()
+	defer registry.Unlock()
+	for _, runner := range runners {
+		if _, ok := registry.runners[runner.Name()]; ok {
+			panic(fmt.Sprintf("worlds: %s is registered twice", runner.Name()))
+		}
+		if runner.Name() != "" {
+			registry.runners[runner.Name()] = runner
+		}
+	}
+}
+
+// Linked returns a RunnerSet holding every registered runner and values, as
+// Runners does: a value replaces a registered runner with its name. Pass the
+// runners Register cannot hold, such as methods whose receiver holds their
+// dependencies.
+func Linked(values ...Runner) RunnerSet {
+	registry.Lock()
+	set := maps.Clone(registry.runners)
+	registry.Unlock()
+	for name, runner := range Runners(values...) {
+		set[name] = runner
+	}
+	return set
+}
+
+// registry holds the runners Register adds.
+var registry = struct {
+	sync.Mutex
+	runners RunnerSet
+}{runners: RunnerSet{}}
 
 // Runtime executes a delivery by replaying the Runner of the message's run
 // from runners.

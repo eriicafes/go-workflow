@@ -1,6 +1,8 @@
 // Package flows holds marked workflows and steps for workflowgen tests.
 package flows
 
+//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
+
 import (
 	"context"
 
@@ -30,10 +32,15 @@ func Render(ctx context.Context, name string) (string, error) { return name, nil
 //workflow:step maxRetries=5
 func Upload(ctx context.Context, name string) (string, error) { return name, nil }
 
-// Notify is a step that is never retried.
+// notify is an unexported step that is never retried.
 //
 //workflow:step maxRetries=0
-func Notify(ctx context.Context, name string) (string, error) { return name, nil }
+func notify(ctx context.Context, name string) (string, error) { return name, nil }
 
 // helper is not marked.
 func helper(ctx context.Context, name string) (string, error) { return name, nil }
+
+// Revert is a compensation step.
+//
+//workflow:rollback
+func Revert(ctx context.Context, name string) error { return nil }

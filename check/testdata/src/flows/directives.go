@@ -14,8 +14,8 @@ func PlaceOrder(ctx context.Context, input Order) (string, error) { return "", n
 //workflow:step
 func Charge(ctx context.Context, amount int) (string, error) { return "", nil }
 
-//workflow:step maxRetries=0
-func Refund(ctx context.Context, amount int) (string, error) { return "", nil }
+/* want `Refund is not registered in workflow_gen.go, run workflowgen` */ //workflow:step maxRetries=0
+func Refund(ctx context.Context, amount int) (string, error)              { return "", nil }
 
 /* want `step function must be func\(context.Context, Input\) \(Output, error\)` */ //workflow:step
 func Notify(ctx context.Context, amount int) error                                  { return nil }
@@ -38,8 +38,8 @@ func Repeated(ctx context.Context, amount int) (string, error) { return "", nil 
 /* want `//workflow:workflow takes no options` */                      //workflow:workflow maxRetries=1
 func WorkflowOptions(ctx context.Context, input Order) (string, error) { return "", nil }
 
-/* want `unknown workflow directive //workflow:flow, use //workflow:workflow or //workflow:step` */ //workflow:flow
-func Unknown(ctx context.Context, input Order) (string, error)                                      { return "", nil }
+/* want `unknown workflow directive //workflow:flow, use //workflow:workflow, //workflow:step or //workflow:rollback` */ //workflow:flow
+func Unknown(ctx context.Context, input Order) (string, error)                                                           { return "", nil }
 
 //workflow:step
 /* want `Twice has more than one workflow directive` */      //workflow:workflow
@@ -56,3 +56,9 @@ func Generic[T any](ctx context.Context, input T) (string, error) { return "", n
 /* want `workflow directive must be in a function's doc comment` */ //workflow:step
 
 var Floating = 1
+
+//workflow:rollback maxRetries=1
+func Undo(ctx context.Context, amount int) error { return nil }
+
+/* want `rollback function must be func\(context.Context, Input\) error` */ //workflow:rollback
+func BadUndo(ctx context.Context, amount int) (string, error)               { return "", nil }

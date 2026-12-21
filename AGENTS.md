@@ -23,8 +23,12 @@ read them.
 - `workflowai/`: a durable AI agent on go-ai
   (`github.com/digitallysavvy/go-ai`), ported from `@ai-sdk/workflow`'s
   WorkflowAgent.
-- `workflowdev/`: development helpers, including the web UI.
+- `workflowdev/`: go-dev hooks that generate registration and run the
+  analyzer, and the web UI.
 - `check/` and `cmd/workflowcheck`: a `go vet` analyzer for workflow code.
+- `cmd/workflowgen`: writes `workflow_gen.go`, the registration of functions
+  marked with `//workflow:` directives (`internal/workflowgen`,
+  `internal/directive`).
 - `internal/`: `devalue` and `envelope` (the SDK's payload formats),
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
   skipped, and that the SDK's World interfaces and exports are mirrored).

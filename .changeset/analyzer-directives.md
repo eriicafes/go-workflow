@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Check `//workflow:workflow` and `//workflow:step` directives in the analyzer.
+Check `//workflow:` directives and their generated registration in the analyzer.

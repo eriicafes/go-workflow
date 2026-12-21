@@ -11,89 +11,89 @@ import (
 	"github.com/eriicafes/go-workflow/internal/workflowgen"
 	billing "github.com/eriicafes/go-workflow/internal/workflowgen/testdata/billing/flows"
 	"github.com/eriicafes/go-workflow/internal/workflowgen/testdata/flows"
-	"github.com/eriicafes/go-workflow/internal/workflowgen/testdata/worker"
+	"github.com/eriicafes/go-workflow/internal/workflowgen/testdata/names"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-var update = flag.Bool("update", false, "rewrite the generated testdata file")
+var update = flag.Bool("update", false, "rewrite the generated testdata files")
 
 func TestGenerate(t *testing.T) {
-	config := workflowgen.Config{
-		Dir:      "testdata/worker",
-		WorkDir:  "testdata/worker",
-		Patterns: []string{"../flows", "../billing/flows"},
-		Func:     "Runners",
-	}
-	source, err := workflowgen.Generate(config)
+	files, err := workflowgen.Generate("testdata", "./flows", "./billing/flows", "./names", "./other")
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden := filepath.Join("testdata", "worker", "runners_gen.go")
 	if *update {
-		if err := os.WriteFile(golden, source, 0o644); err != nil {
+		if _, err := workflowgen.Write(files[:3]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	want, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatal(err)
+	wantPaths := []string{"flows", "billing/flows", "names", "other"}
+	if len(files) != len(wantPaths) {
+		t.Fatalf("generated %d files, want %d", len(files), len(wantPaths))
 	}
-	if string(source) != string(want) {
-		t.Fatalf("generated file differs from %s, run go test -update:\n%s", golden, source)
+	for index, file := range files {
+		want, _ := filepath.Abs(filepath.Join("testdata", wantPaths[index], workflowgen.FileName))
+		if file.Path != want {
+			t.Fatalf("file %d is %s, want %s", index, file.Path, want)
+		}
+		if wantPaths[index] == "other" {
+			if file.Source != nil {
+				t.Fatalf("a package without directives keeps its generated file:\n%s", file.Source)
+			}
+			continue
+		}
+		golden, err := os.ReadFile(file.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(file.Source) != string(golden) {
+			t.Fatalf("generated file differs from %s, run go test -update:\n%s", file.Path, file.Source)
+		}
 	}
-	again, err := workflowgen.Generate(config)
-	if err != nil {
-		t.Fatal(err)
+	names := string(files[2].Source)
+	if !strings.Contains(names, `worlds2 "github.com/eriicafes/go-workflow/worlds"`) || !strings.Contains(names, "worlds2.Register(") {
+		t.Fatalf("generated file does not rename an import the package declares:\n%s", names)
 	}
-	if string(again) != string(source) {
-		t.Fatal("generating again changed the file")
+	flowsSource := string(files[0].Source)
+	if !strings.Contains(flowsSource, "//go:build !"+workflowgen.ClientTag+"\n") || !strings.Contains(flowsSource, "workflow.UseStep(notify, workflow.StepOptions{MaxRetries: 0})") {
+		t.Fatalf("generated file does not register the package's own functions behind the client tag:\n%s", flowsSource)
 	}
 }
 
-func TestGeneratedRunnersMatchManualRegistration(t *testing.T) {
-	manual := worlds.Runners(
+func TestLinkedHoldsGeneratedRunners(t *testing.T) {
+	want := worlds.Runners(
 		workflow.Use(billing.Bill),
 		workflow.Use(flows.Generate),
-		workflow.UseStep(flows.Notify, workflow.StepOptions{MaxRetries: 0}),
+		workflow.Use(names.Run),
 		workflow.UseStep(flows.Render),
 		workflow.UseStep(flows.Upload, workflow.StepOptions{MaxRetries: 5}),
 	)
-	generated := worker.Runners()
-	if len(generated) != len(manual) {
-		t.Fatalf("generated %d runners, want %d", len(generated), len(manual))
-	}
-	for name, want := range manual {
-		got, ok := generated[name]
+	linked := worlds.Linked()
+	for name, runner := range want {
+		got, ok := linked[name]
 		if !ok {
-			t.Fatalf("runner %s was not generated", name)
+			t.Fatalf("runner %s is not linked", name)
 		}
-		if got.IsStep() != want.IsStep() || got.MaxRetries() != want.MaxRetries() {
-			t.Fatalf("runner %s: step %v retries %d, want step %v retries %d", name, got.IsStep(), got.MaxRetries(), want.IsStep(), want.MaxRetries())
+		if got.IsStep() != runner.IsStep() || got.MaxRetries() != runner.MaxRetries() {
+			t.Fatalf("runner %s: step %v retries %d, want step %v retries %d", name, got.IsStep(), got.MaxRetries(), runner.IsStep(), runner.MaxRetries())
 		}
 	}
-}
-
-func TestGenerateInTheScannedPackage(t *testing.T) {
-	source, err := workflowgen.Generate(workflowgen.Config{Dir: "testdata/flows", WorkDir: "testdata/flows", Patterns: []string{"."}, Func: "runners"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(source)
-	if !strings.Contains(text, "package flows\n") || !strings.Contains(text, "workflow.Use(Generate)") || strings.Contains(text, "testdata/flows\"") {
-		t.Fatalf("generated file does not register the package's own functions unqualified:\n%s", text)
+	notify, ok := linked["step//github.com/eriicafes/go-workflow/internal/workflowgen/testdata/flows//notify"]
+	if !ok || notify.MaxRetries() != 0 {
+		t.Fatalf("unexported step notify is not linked with no retries")
 	}
 }
 
 func TestGenerateReportsEveryProblem(t *testing.T) {
-	_, err := workflowgen.Generate(workflowgen.Config{Dir: "testdata/worker", WorkDir: "testdata", Patterns: []string{"./bad"}, Func: "Runners"})
+	_, err := workflowgen.Generate("testdata", "./bad", "./handwritten")
 	if err == nil {
 		t.Fatal("Generate accepted malformed directives")
 	}
 	lines := strings.Split(err.Error(), "\n")
 	want := []string{
-		"bad.go:6:1: unexported must be exported to be registered from",
-		`bad.go:9:1: unknown step option "retries=1", the only option is maxRetries=N`,
-		"bad.go:12:1: workflow input must be a named package type",
+		"handwritten/workflow_gen.go was not generated by workflowgen",
+		`bad.go:6:1: unknown step option "retries=1", the only option is maxRetries=N`,
+		"bad.go:9:1: workflow input must be a named package type",
 	}
 	if len(lines) != len(want) {
 		t.Fatalf("got errors:\n%s", err)
@@ -105,16 +105,23 @@ func TestGenerateReportsEveryProblem(t *testing.T) {
 	}
 }
 
-func TestGenerateWithoutDirectives(t *testing.T) {
-	_, err := workflowgen.Generate(workflowgen.Config{Dir: "testdata/worker", WorkDir: "testdata/worker", Patterns: []string{"."}, Func: "Runners"})
-	if err == nil || !strings.Contains(err.Error(), "no //workflow: directives") {
-		t.Fatalf("got %v, want an error for packages without directives", err)
+func TestWrite(t *testing.T) {
+	dir := t.TempDir()
+	written := filepath.Join(dir, "a.go")
+	removed := filepath.Join(dir, "b.go")
+	if err := os.WriteFile(removed, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestGenerateRejectsAnInvalidFunctionName(t *testing.T) {
-	_, err := workflowgen.Generate(workflowgen.Config{Dir: "testdata/worker", Patterns: []string{"../flows"}, Func: "run ners"})
-	if err == nil {
-		t.Fatal("Generate accepted an invalid function name")
+	files := []workflowgen.File{{Path: written, Source: []byte("new")}, {Path: removed}}
+	changed, err := workflowgen.Write(files)
+	if err != nil || len(changed) != 2 {
+		t.Fatalf("Write changed %v, %v", changed, err)
+	}
+	if _, err := os.Stat(removed); !os.IsNotExist(err) {
+		t.Fatalf("Write kept %s", removed)
+	}
+	changed, err = workflowgen.Write(files[:1])
+	if err != nil || len(changed) != 0 {
+		t.Fatalf("Write rewrote an unchanged file: %v, %v", changed, err)
 	}
 }
