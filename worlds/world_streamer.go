@@ -62,9 +62,12 @@ type StreamWriteSession interface {
 	// Write appends chunks in order. A closed stream drops them, or
 	// refuses them with ErrStreamClosed, as StreamsWrite does.
 	Write(ctx context.Context, chunks [][]byte) error
-	// Release gives up the writer and its transport, leaving the stream open
-	// for other writers.
+	// Release gives up the writer and its transport once its writes are
+	// stored, leaving the stream open for other writers.
 	Release(ctx context.Context) error
+	// Dispose gives up the writer and its transport after a failed write,
+	// without closing the stream.
+	Dispose(ctx context.Context) error
 	// Close closes the stream for every writer and gives up the
 	// writer.
 	Close(ctx context.Context) error
@@ -110,6 +113,8 @@ func (w *directStreamWriter) Write(ctx context.Context, chunks [][]byte) error {
 	}
 	return w.streamer.StreamsWriteMulti(ctx, StreamsWriteMultiParams{RunID: w.runID, Name: w.name, Chunks: chunks})
 }
+
+func (w *directStreamWriter) Dispose(ctx context.Context) error { return w.Release(ctx) }
 
 func (w *directStreamWriter) Release(context.Context) error {
 	w.mu.Lock()

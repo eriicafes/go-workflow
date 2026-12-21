@@ -205,8 +205,8 @@ from `Pagination.WithDefaults`: newest first for runs and steps, oldest first
 for hooks and events, with each World's own default page size. Refuse
 events on a run of a newer spec version with a `*RunNotSupportedError`
 (`worlds.CheckRunSpecVersion`). A `StreamWriteSession` from `StreamsCreateWriteSession` keeps its
-writes in order; Release ends the writer without closing the stream, and
-Close closes it for every writer.
+writes in order; Release ends the writer without closing the stream, Dispose
+does so after a failed write, and Close closes it for every writer.
 
 For a reader draining data, stop only after processing the returned chunks
 and observing `Done && !HasMore`: a closed stream may still have unread

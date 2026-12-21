@@ -240,7 +240,7 @@ func (w *streamWriter) finish(end func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(w.ctx, streamStoreTimeout)
 	defer cancel()
 	if err != nil {
-		_ = w.writer.Release(ctx)
+		_ = w.writer.Dispose(ctx)
 		return err
 	}
 	return end(ctx)
