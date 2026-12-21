@@ -63,7 +63,8 @@ log.Fatal(http.ListenAndServe(":8080", worlds.HTTPHandler(world, "/v1/workflow",
 ```
 
 The app runs the workflows. `remote.Queue` returns its flow route, which runs
-each delivery with an executor:
+each delivery with an executor. Webhook URLs are made under the app's
+`Config.BaseURL`, so the app serves its own webhooks:
 
 ```go
 world, err := remote.Connect(ctx, remote.Config{URL: "https://workflows.internal/v1/workflow", Token: token})
@@ -72,6 +73,7 @@ if err != nil {
 }
 mux := http.NewServeMux()
 mux.Handle("POST /.well-known/workflow/v1/flow", remote.Queue(world, workflow.Registered()))
+mux.Handle(worlds.WebhookPath+"{token}", worlds.WebhookHandler(world))
 ```
 
 The runs and messages the app's runtime writes go through the World's RPC. A
@@ -83,6 +85,7 @@ and a Rust app with the Rust SDK's `remote` feature.
 | Field | Default | Description |
 | --- | --- | --- |
 | `URL` | `WORKFLOW_REMOTE_URL` | The server's URL, including the handler's prefix. |
+| `BaseURL` | none | The app's public URL, such as `https://app.example.com`, which `BaseURL()` returns and webhook URLs are made under. Without it, runs cannot create webhooks. |
 | `Token` | `WORKFLOW_REMOTE_TOKEN` | Sent as `Authorization: Bearer <token>`, and required on deliveries to the flow route. |
 | `Header` | none | Sent with every request, such as a session cookie or a signature. |
 | `Client` | `http.DefaultClient` | Sends the requests, such as one with a client certificate. |

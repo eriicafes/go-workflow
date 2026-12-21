@@ -62,7 +62,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 			world.takeover.Store(true)
 			if mode == "webhook" {
 				response := httptest.NewRecorder()
-				worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/workflow/webhooks/racing-token", bytes.NewBufferString(`{"value":42}`)))
+				worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, worlds.WebhookPath+"racing-token", bytes.NewBufferString(`{"value":42}`)))
 				if response.Code != http.StatusServiceUnavailable {
 					t.Fatalf("takeover response=%d body=%s", response.Code, response.Body.String())
 				}

@@ -85,7 +85,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	baseURL := "http://" + listener.Addr().String() + worlds.HTTPPrefixPath("")
+	appURL := "http://" + listener.Addr().String()
+	baseURL := appURL + worlds.HTTPPrefixPath("")
 	token := os.Getenv("WORKFLOW_REMOTE_TOKEN")
 	remote := &remote{token: token}
 	if url := os.Getenv("HARNESS_REMOTE_URL"); url != "" {
@@ -96,7 +97,7 @@ func main() {
 	if goApp {
 		executor = sdke2e.Registry()
 	}
-	world, closeWorld, err := open(ctx, os.Getenv("HARNESS_WORLD"), baseURL, executor)
+	world, closeWorld, err := open(ctx, os.Getenv("HARNESS_WORLD"), appURL, executor)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -139,7 +140,6 @@ func main() {
 	})
 	if goApp {
 		mux.Handle("GET "+sdke2e.ManifestPath, sdke2e.ManifestHandler())
-		mux.Handle("/.well-known/workflow/v1/webhook/", worlds.WebhookHandler(world))
 		mux.Handle("/.well-known/workflow/v1/flow", worlds.WithHealthCheck(nil))
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"url": baseURL}); err != nil {

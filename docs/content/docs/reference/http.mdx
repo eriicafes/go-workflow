@@ -5,8 +5,10 @@ icon: Network
 ---
 
 `worlds.HTTPHandler(world, prefix, options...)`, which every World package wraps as
-`HTTP(world, options...)`, serves four endpoints under a prefix (default `/v1/workflow`).
-It does not execute deliveries. Together they are the world-remote protocol,
+`HTTP(world, options...)` with `Config.HTTPPrefix`, serves three client endpoints
+under a prefix (default `/v1/workflow`) and the webhook endpoint at the Workflow
+SDK's `/.well-known/workflow/v1/webhook/{token}` (`worlds.WebhookPath`), outside
+the prefix. It does not execute deliveries. Together they are the world-remote protocol,
 which [`@workflow/world-remote`](/docs/tooling/world-remote) speaks.
 
 | Route | Handler | Purpose |
@@ -14,7 +16,7 @@ which [`@workflow/world-remote`](/docs/tooling/world-remote) speaks.
 | `POST <prefix>/rpc` | `worlds.RPCHandler` | CBOR RPC for clients and tools |
 | `GET <prefix>/runs/{runId}/streams/{name}` | `worlds.StreamReadHandler` | streaming stream reads |
 | `GET <prefix>/websockets/v1/runs/{runId}/streams/{name}` | `worlds.StreamSocketHandler` | stream writes over a WebSocket |
-| `<prefix>/webhooks/{token}` | `worlds.WebhookHandler` | webhook requests |
+| `/.well-known/workflow/v1/webhook/{token}` | `worlds.WebhookHandler` | webhook requests |
 
 The Vercel World adds `GET <prefix>/deployment`, which answers with the
 deployment serving it. `vercelworld.Deployment(world)` exposes that route
@@ -143,7 +145,7 @@ Never expose them publicly unless `worlds.WithClientToken` or
 
 ## Webhooks
 
-`<prefix>/webhooks/{token}` resumes the webhook that owns `token` with the
+`/.well-known/workflow/v1/webhook/{token}` resumes the webhook that owns `token` with the
 request: it writes the body to a byte stream of the run, resumes the hook with
 the SDK's `Request`, sealed to the run's public key when its payloads are
 encrypted, and queues a delivery so the run resumes. A webhook takes any number
@@ -160,25 +162,33 @@ of requests.
 | Storage failure while waiting for a response | `500 Internal Server Error` |
 | Ownership changes during the request | Retryable `503 Service Unavailable`. The request is not forwarded to the new owner. |
 
-The token is the only authorization. Serve `WebhookHandler` (or a World's
+A webhook's URL is `<BaseURL>/.well-known/workflow/v1/webhook/<token>`, which
+`worlds.WebhookURL(baseURL, token)` builds, where `BaseURL` is the World's, the
+app's public URL. The token is the only authorization. Serve `WebhookHandler` (or a World's
 `Webhook(world)`) publicly on its own if you need webhooks but want to keep RPC
 private.
 
 ## Mounting under another path
 
+Mount the handler under its prefix and at `worlds.WebhookPath`:
+
 ```go
+handler := postgresworld.HTTP(world)
 mux := http.NewServeMux()
-mux.Handle("/v1/workflow/", postgresworld.HTTP(world))
+mux.Handle("/v1/workflow/", handler)
+mux.Handle(worlds.WebhookPath, handler)
 mux.Handle("/", app)
 ```
 
-Or with a custom prefix, using the World package's `HTTPPrefix` (or
-`worlds.HTTPHandler` for your own World):
+For a custom prefix, set the World's `Config.HTTPPrefix` (or pass the prefix
+to `worlds.HTTPHandler` for your own World):
 
 ```go
-handler := postgresworld.HTTPPrefix(world, "/internal/workflow")
+world, err := postgresworld.Open(ctx, postgresworld.Config{HTTPPrefix: "/internal/workflow"})
+// ...
+mux.Handle("/internal/workflow/", postgresworld.HTTP(world))
 ```
 
-Whatever you choose, set the World's `Config.BaseURL` to the public URL of that
-prefix so webhook URLs are correct, and pass the same URL to
-`workflow.NewHTTPClient`.
+Set the World's `Config.BaseURL` to the app's public URL, such as
+`https://app.example.com`, so webhook URLs are correct. Pass the server's URL followed by the prefix, such as
+`https://app.example.com/v1/workflow`, to `workflow.NewHTTPClient`.

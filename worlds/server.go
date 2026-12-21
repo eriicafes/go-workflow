@@ -3,18 +3,34 @@ package worlds
 import (
 	"crypto/subtle"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
 const defaultHTTPPrefix = "/v1/workflow"
 
+// WebhookPath is the path, under an app's base URL, that webhook URLs are
+// made with: the Workflow SDK's /.well-known/workflow/v1/webhook/ followed by
+// the hook token.
+const WebhookPath = "/.well-known/workflow/v1/webhook/"
+
+// WebhookURL returns the URL of the webhook with token under baseURL, the
+// app's base URL a World's BaseURL returns.
+func WebhookURL(baseURL, token string) string {
+	return strings.TrimRight(baseURL, "/") + WebhookPath + url.PathEscape(token)
+}
+
 // HTTPPrefixPath returns the path HTTPHandler serves under for prefix: a
-// leading slash and no trailing slash, or /v1/workflow when prefix is empty.
+// leading slash and no trailing slash, /v1/workflow when prefix is empty, or
+// "" for the root when prefix is "/".
 func HTTPPrefixPath(prefix string) string {
 	if prefix == "" {
 		return defaultHTTPPrefix
 	}
-	return "/" + strings.Trim(prefix, "/")
+	if trimmed := strings.Trim(prefix, "/"); trimmed != "" {
+		return "/" + trimmed
+	}
+	return ""
 }
 
 // HTTPOption configures HTTPHandler.
@@ -71,8 +87,8 @@ func WithClientMiddleware(middleware func(http.Handler) http.Handler) HTTPOption
 // POST <prefix>/rpc, StreamReadHandler at
 // GET <prefix>/runs/{runId}/streams/{name} and StreamSocketHandler at
 // GET <prefix>/websockets/v1/runs/{runId}/streams/{name}, and WebhookHandler
-// at <prefix>/webhooks/{token}. An empty prefix uses
-// /v1/workflow. It does not execute deliveries. Worlds can register their own
+// at WebhookPath, outside prefix, where webhook URLs point. An empty prefix
+// uses /v1/workflow. It does not execute deliveries. Worlds can register their own
 // routes, such as delivery callbacks, on the returned mux.
 //
 // The client endpoints can read and change every run and are unauthenticated
@@ -91,7 +107,7 @@ func HTTPHandler(world World, prefix string, options ...HTTPOption) *http.ServeM
 	}
 	mux := http.NewServeMux()
 	prefix = HTTPPrefixPath(prefix)
-	mux.Handle(prefix+"/webhooks/{token}", WebhookHandler(world))
+	mux.Handle(WebhookPath+"{token}", WebhookHandler(world))
 	mux.Handle("POST "+prefix+"/rpc", rpc)
 	mux.Handle("GET "+prefix+streamReadRoute, read)
 	mux.Handle("GET "+prefix+streamSocketRoute, socket)

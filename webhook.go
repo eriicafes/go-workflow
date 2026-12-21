@@ -3,11 +3,10 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"strings"
 
 	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -30,11 +29,16 @@ type WebhookOptions struct {
 // CreateWebhook creates a webhook in the run ctx belongs to. A webhook is a
 // hook resumed by each HTTP request to its URL. On replay it returns the same
 // webhook. The last of options applies. It returns ErrNoWorkflow when ctx
-// does not belong to a run.
+// does not belong to a run, and an error when the World has no base URL to
+// make the webhook's URL under.
 func CreateWebhook[T any](ctx context.Context, options ...WebhookOptions) (*Webhook[T], error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
 		return nil, ErrNoWorkflow
+	}
+	baseURL := execution.World().BaseURL()
+	if baseURL == "" {
+		return nil, errors.New("workflow: create webhook: the World has no base URL")
 	}
 	option := WebhookOptions{}
 	if len(options) != 0 {
@@ -57,7 +61,7 @@ func CreateWebhook[T any](ctx context.Context, options ...WebhookOptions) (*Webh
 	}
 	hook := &Hook[worlds.WebhookRequest]{executionState: execution}
 	hook.create(core.DurableHookOptions{Execution: execution, IsWebhook: true, Metadata: encoded})
-	return &Webhook[T]{hook: hook, baseURL: execution.World().BaseURL()}, nil
+	return &Webhook[T]{hook: hook, baseURL: baseURL}, nil
 }
 
 // Webhook is a hook resumed by HTTP requests to its URL, whose JSON request
@@ -74,9 +78,7 @@ func (w *Webhook[T]) Token() string { return w.hook.Token() }
 func (w *Webhook[T]) ID() string { return w.hook.ID() }
 
 // URL returns the webhook's absolute URL, under the World's base URL.
-func (w *Webhook[T]) URL() string {
-	return strings.TrimRight(w.baseURL, "/") + "/webhooks/" + url.PathEscape(w.Token())
-}
+func (w *Webhook[T]) URL() string { return worlds.WebhookURL(w.baseURL, w.Token()) }
 
 func (w *Webhook[T]) settlementID() (string, bool) { return w.hook.settlementID() }
 func (w *Webhook[T]) done(ctx context.Context) (bool, error, error) {

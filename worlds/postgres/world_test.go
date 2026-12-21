@@ -82,8 +82,13 @@ func TestConfigValidation(t *testing.T) {
 	}
 	url, schema := testSchema(t)
 	pool := testPool(t, url, schema)
-	if _, err := New(context.Background(), pool, Config{}); err == nil {
-		t.Fatal("New without base URL succeeded")
+	world, err := New(context.Background(), pool, Config{})
+	if err != nil {
+		t.Fatalf("New without base URL: %v", err)
+	}
+	world.Close()
+	if world.BaseURL() != "" {
+		t.Fatalf("BaseURL = %q, want none", world.BaseURL())
 	}
 	if _, err := New(context.Background(), pool, Config{BaseURL: "/relative"}); err == nil {
 		t.Fatal("New with relative base URL succeeded")

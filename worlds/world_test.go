@@ -31,6 +31,12 @@ func TestNormalizeBaseURL(t *testing.T) {
 	}
 }
 
+func TestWebhookURLIsTheSDKRoute(t *testing.T) {
+	if got := worlds.WebhookURL("https://app.example.com/base/", "a b"); got != "https://app.example.com/base/.well-known/workflow/v1/webhook/a%20b" {
+		t.Fatalf("WebhookURL = %q", got)
+	}
+}
+
 type rpcRequest struct {
 	Method     string          `cbor:"method"`
 	Input      cbor.RawMessage `cbor:"input"`
@@ -259,7 +265,7 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 	handler := worlds.HTTPHandler(world, "")
 	serve := func(method, token string, body []byte) *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(method, httpPrefix+"/webhooks/"+token, bytes.NewReader(body)))
+		handler.ServeHTTP(response, httptest.NewRequest(method, worlds.WebhookPath+token, bytes.NewReader(body)))
 		return response
 	}
 	for range 2 {
@@ -273,9 +279,16 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 	if response := serve(http.MethodGet, "internal", nil); response.Code != http.StatusNotFound {
 		t.Fatalf("regular hook response = %d", response.Code)
 	}
-	// Mounted without a {token} wildcard, the handler reads the last path
-	// segment, which a trailing slash leaves empty.
-	for path, code := range map[string]int{"/hooks/static": http.StatusCreated, "/hooks/static/": http.StatusNotFound} {
+	// Mounted without a {token} wildcard, the handler reads the token after
+	// WebhookPath under any prefix, and refuses any other path.
+	for path, code := range map[string]int{
+		worlds.WebhookPath + "static":           http.StatusCreated,
+		"/prod" + worlds.WebhookPath + "static": http.StatusCreated,
+		worlds.WebhookPath + "static/":          http.StatusNotFound,
+		worlds.WebhookPath + "static/extra":     http.StatusNotFound,
+		"/hooks/static":                         http.StatusNotFound,
+		"/static":                               http.StatusNotFound,
+	} {
 		response := httptest.NewRecorder()
 		worlds.WebhookHandler(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, nil))
 		if response.Code != code {
@@ -296,7 +309,7 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 		}
 		var request worlds.WebhookRequest
 		// The URL is absolute, as a Request's is.
-		if err := worlds.DecodePayload(worlds.DecodeHookReceived(event.Data), nil, &request); err != nil || request.Method != http.MethodPatch || request.Body == nil || request.URL != "http://example.com"+httpPrefix+"/webhooks/public" {
+		if err := worlds.DecodePayload(worlds.DecodeHookReceived(event.Data), nil, &request); err != nil || request.Method != http.MethodPatch || request.Body == nil || request.URL != "http://example.com"+worlds.WebhookPath+"public" {
 			t.Fatalf("request = %+v err=%v", request, err)
 		}
 		body, err := worlds.ReadByteStream(ctx, world, runWebhook, *request.Body)
@@ -307,6 +320,19 @@ func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
 	}
 	if requests != 2 {
 		t.Fatalf("requests = %d", requests)
+	}
+}
+
+func TestRootPrefixServesTheClientRoutesAtTheRoot(t *testing.T) {
+	if got := worlds.HTTPPrefixPath("/"); got != "" {
+		t.Fatalf("HTTPPrefixPath(/) = %q, want the root", got)
+	}
+	world := testworld.New(nil)
+	defer world.Close()
+	response := httptest.NewRecorder()
+	worlds.HTTPHandler(world, "/").ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/rpc", nil))
+	if response.Code == http.StatusNotFound {
+		t.Fatalf("POST /rpc = %d, want the RPC", response.Code)
 	}
 }
 

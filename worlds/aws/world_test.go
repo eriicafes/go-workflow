@@ -28,7 +28,7 @@ import (
 var errUnsupported = errors.New("fake: unsupported operation")
 
 const (
-	testBaseURL  = "https://workflows.example.com/v1/workflow"
+	testBaseURL  = "https://workflows.example.com"
 	testQueueURL = "https://sqs.us-east-1.amazonaws.com/000000000000/workflow"
 )
 
@@ -44,6 +44,10 @@ func TestNew(t *testing.T) {
 	}
 	if _, err := newWorld(Config{BaseURL: testBaseURL, TableName: "t", QueueURL: testQueueURL, Scheduler: &SchedulerConfig{TargetARN: "arn"}}, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()); err == nil {
 		t.Fatal("incomplete scheduler config accepted")
+	}
+	withoutBaseURL, err := newWorld(Config{TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil)
+	if err != nil || withoutBaseURL.BaseURL() != "" {
+		t.Fatalf("World without base URL = %v, %v", withoutBaseURL, err)
 	}
 	world := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil)
 	if world.BaseURL() != testBaseURL {

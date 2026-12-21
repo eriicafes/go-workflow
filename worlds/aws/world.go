@@ -20,10 +20,14 @@ import (
 
 // Config configures the AWS World.
 type Config struct {
-	// BaseURL is the absolute public URL of HTTP(world), including
-	// /v1/workflow. Webhooks created by this World use it as their URL base.
-	// It is required.
+	// BaseURL is the app's absolute public URL, its origin and any base
+	// path, which webhook URLs are made under. Without it, runs cannot
+	// create webhooks.
 	BaseURL string
+	// HTTPPrefix is the path HTTP serves the client endpoints under, such as
+	// /internal/workflow. Empty uses /v1/workflow, and / serves them at the
+	// root.
+	HTTPPrefix string
 	// TableName is the DynamoDB table, laid out as CreateTable creates it. It
 	// is required.
 	TableName string
@@ -126,18 +130,18 @@ func New(config Config, dynamoClient *dynamodb.Client, sqsClient *sqs.Client) (*
 }
 
 func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, schedulerClient schedulerAPI) (*World, error) {
-	if config.BaseURL == "" || config.TableName == "" || config.QueueURL == "" {
-		return nil, errors.New("workflow/aws: base URL, table name, and queue URL are required")
+	if config.TableName == "" || config.QueueURL == "" {
+		return nil, errors.New("workflow/aws: table name and queue URL are required")
 	}
 	encryptionKey, err := keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyFunc)
 	if err != nil {
 		return nil, err
 	}
-	baseURL, err := worlds.NormalizeBaseURL(config.BaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("workflow/aws: invalid base URL: %w", err)
+	if config.BaseURL != "" {
+		if config.BaseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
+			return nil, fmt.Errorf("workflow/aws: invalid base URL: %w", err)
+		}
 	}
-	config.BaseURL = baseURL
 	if config.Scheduler != nil && (schedulerClient == nil || config.Scheduler.TargetARN == "" || config.Scheduler.RoleARN == "") {
 		return nil, errors.New("workflow/aws: scheduler requires a client, target ARN, and role ARN")
 	}
@@ -214,18 +218,12 @@ func (w *World) Features() worlds.Features {
 	return features
 }
 
-// HTTP returns a handler serving the client and webhook endpoints under
-// /v1/workflow. Its client endpoints are unauthenticated unless options
-// protect them, such as worlds.WithClientToken.
+// HTTP returns a handler serving the client endpoints under
+// Config.HTTPPrefix and the webhook endpoint at worlds.WebhookPath. Its client
+// endpoints are unauthenticated unless options protect them, such as
+// worlds.WithClientToken.
 func HTTP(world *World, options ...worlds.HTTPOption) http.Handler {
-	return HTTPPrefix(world, "", options...)
-}
-
-// HTTPPrefix is like HTTP but serves the endpoints under prefix, such as
-// /internal/workflow. An empty prefix uses /v1/workflow. Config.BaseURL must
-// end with the same prefix.
-func HTTPPrefix(world *World, prefix string, options ...worlds.HTTPOption) http.Handler {
-	return worlds.HTTPHandler(world, prefix, options...)
+	return worlds.HTTPHandler(world, world.config.HTTPPrefix, options...)
 }
 
 // RPC returns a handler serving only the RPC endpoint.

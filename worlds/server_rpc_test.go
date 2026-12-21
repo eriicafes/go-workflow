@@ -402,7 +402,7 @@ func TestHTTPHandlerWithClientTokenProtectsClientEndpoints(t *testing.T) {
 
 	// Webhooks stay reachable: an unknown token is a 404, not a 401.
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, httpPrefix+"/webhooks/missing", nil))
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, worlds.WebhookPath+"missing", nil))
 	if response.Code != http.StatusNotFound {
 		t.Errorf("webhook status = %d, want 404", response.Code)
 	}
@@ -424,7 +424,7 @@ func TestHTTPHandlerWithClientMiddlewareWrapsInOrder(t *testing.T) {
 		t.Fatalf("order = %v", order)
 	}
 	order = nil
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, httpPrefix+"/webhooks/missing", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, worlds.WebhookPath+"missing", nil))
 	if len(order) != 0 {
 		t.Fatalf("webhook ran RPC middleware: %v", order)
 	}

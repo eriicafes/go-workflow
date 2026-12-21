@@ -22,10 +22,14 @@ import (
 
 // Config configures the Postgres World.
 type Config struct {
-	// BaseURL is the absolute public URL of HTTP(world), including
-	// /v1/workflow. Webhooks created by this World use it as their URL base.
-	// It is required.
+	// BaseURL is the app's absolute public URL, its origin and any base
+	// path, which webhook URLs are made under. Without it, runs cannot
+	// create webhooks.
 	BaseURL string
+	// HTTPPrefix is the path HTTP serves the client endpoints under, such as
+	// /internal/workflow. Empty uses /v1/workflow, and / serves them at the
+	// root.
+	HTTPPrefix string
 	// URL is the PostgreSQL connection string, used by Open and ignored by
 	// New. Empty uses WORKFLOW_POSTGRES_URL, or DATABASE_URL.
 	URL string
@@ -117,9 +121,10 @@ const DefaultQueue = ""
 // of Worlds in any number of processes may share one database.
 type World struct {
 	qualifier
-	pool     *pgxpool.Pool
-	ownsPool bool
-	baseURL  string
+	pool       *pgxpool.Pool
+	ownsPool   bool
+	baseURL    string
+	httpPrefix string
 	// encryptionKey resolves a run's key, or is nil when runs are stored
 	// unencrypted.
 	encryptionKey worlds.EncryptionKeyFunc
@@ -175,16 +180,15 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config) (*World, error)
 	if pool == nil {
 		return nil, errors.New("workflow/postgres: pool is required")
 	}
-	if config.BaseURL == "" {
-		return nil, errors.New("workflow/postgres: base URL is required")
-	}
 	encryptionKey, err := encryptionKeyFunc(config)
 	if err != nil {
 		return nil, err
 	}
-	baseURL, err := worlds.NormalizeBaseURL(config.BaseURL)
-	if err != nil {
-		return nil, fmt.Errorf("workflow/postgres: invalid base URL: %w", err)
+	var baseURL string
+	if config.BaseURL != "" {
+		if baseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
+			return nil, fmt.Errorf("workflow/postgres: invalid base URL: %w", err)
+		}
 	}
 	if config.PollInterval <= 0 {
 		config.PollInterval = time.Duration(cmp.Or(positiveIntEnv("WORKFLOW_POSTGRES_POLL_INTERVAL_MS"), defaultPollIntervalMS)) * time.Millisecond
@@ -215,6 +219,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config) (*World, error)
 		hookRetentionLimit: limit,
 		pool:               pool,
 		baseURL:            baseURL,
+		httpPrefix:         config.HTTPPrefix,
 		encryptionKey:      encryptionKey,
 		interval:           config.PollInterval,
 		concurrency:        config.Concurrency,
@@ -280,18 +285,12 @@ func (w *World) Features() worlds.Features {
 	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true}
 }
 
-// HTTP returns a handler serving the client and webhook endpoints under
-// /v1/workflow. Its client endpoints are unauthenticated unless options
-// protect them, such as worlds.WithClientToken.
+// HTTP returns a handler serving the client endpoints under
+// Config.HTTPPrefix and the webhook endpoint at worlds.WebhookPath. Its client
+// endpoints are unauthenticated unless options protect them, such as
+// worlds.WithClientToken.
 func HTTP(world *World, options ...worlds.HTTPOption) http.Handler {
-	return HTTPPrefix(world, "", options...)
-}
-
-// HTTPPrefix is like HTTP but serves the endpoints under prefix, such as
-// /internal/workflow. An empty prefix uses /v1/workflow. Config.BaseURL must
-// end with the same prefix.
-func HTTPPrefix(world *World, prefix string, options ...worlds.HTTPOption) http.Handler {
-	return worlds.HTTPHandler(world, prefix, options...)
+	return worlds.HTTPHandler(world, world.httpPrefix, options...)
 }
 
 // RPC returns a handler serving only the RPC endpoint.

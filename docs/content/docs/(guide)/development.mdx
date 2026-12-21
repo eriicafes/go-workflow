@@ -49,7 +49,8 @@ The application opens the World, runs the worker in a goroutine, and uses the
 World directly through `workflow.NewClient`. No network hop sits between the
 application and the World. The worker runs every runner the imported
 `workflows` package registers, from `workflow.Registered()`. The World's HTTP handler is mounted on the
-application's own mux under `/v1/workflow/`, so the web UI can reach it.
+application's own mux under `/v1/workflow/`, so the web UI can reach it, and at
+`worlds.WebhookPath`, where webhooks are served.
 
 ```go
 // cmd/app/main.go
@@ -59,7 +60,7 @@ func main() {
 	ctx := context.Background()
 
 	world, err := postgresworld.Open(ctx, postgresworld.Config{
-		BaseURL: "http://localhost:8080/v1/workflow",
+		BaseURL: "http://localhost:8080",
 		URL:     os.Getenv("DATABASE_URL"),
 	})
 	if err != nil {
@@ -76,7 +77,9 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /reports", createReport)
-	mux.Handle("/v1/workflow/", postgresworld.HTTP(world))
+	workflowHandler := postgresworld.HTTP(world)
+	mux.Handle("/v1/workflow/", workflowHandler)
+	mux.Handle(worlds.WebhookPath, workflowHandler)
 
 	handler := workflow.Middleware(mux, workflow.NewClient(world))
 	log.Fatal(http.ListenAndServe(":8080", handler))

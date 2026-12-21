@@ -50,12 +50,35 @@ func TestResolveLatestDeploymentID(t *testing.T) {
 func TestLatestDeploymentOnlyInProduction(t *testing.T) {
 	for env, want := range map[string]bool{"production": true, "preview": false, "": false} {
 		t.Setenv("VERCEL_ENV", env)
-		world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", Topic: "workflow", DeploymentID: "dpl_1"})
+		world, err := New(Config{BaseURL: "https://app.example.com", Topic: "workflow", DeploymentID: "dpl_1"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got := world.latestURL != ""; got != want {
 			t.Errorf("VERCEL_ENV=%q: looks up the latest deployment = %v, want %v", env, got, want)
+		}
+	}
+}
+
+func TestLatestDeploymentRouteIsOnTheProductionDomain(t *testing.T) {
+	t.Setenv("VERCEL_ENV", "production")
+	t.Setenv("VERCEL_URL", "app-abc123.vercel.app")
+	t.Setenv("VERCEL_PROJECT_PRODUCTION_URL", "app.example.com")
+	for _, test := range []struct {
+		config Config
+		want   string
+	}{
+		{Config{}, "https://app.example.com/v1/workflow/deployment"},
+		{Config{HTTPPrefix: "/internal/workflow"}, "https://app.example.com/internal/workflow/deployment"},
+		{Config{BaseURL: "https://custom.example.com/app"}, "https://custom.example.com/app/v1/workflow/deployment"},
+	} {
+		test.config.Topic, test.config.DeploymentID = "workflow", "dpl_1"
+		world, err := New(test.config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if world.latestURL != test.want {
+			t.Errorf("%+v: deployment route = %q, want %q", test.config, world.latestURL, test.want)
 		}
 	}
 }

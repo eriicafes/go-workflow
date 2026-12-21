@@ -69,6 +69,7 @@ output "environment" {
         }
       })
     }),
+    var.base_url != null ? tomap({ WORKFLOW_BASE_URL = var.base_url }) : tomap({}),
     var.enable_scheduler ? tomap({
       WORKFLOW_QUEUE_ARN          = aws_sqs_queue.tasks.arn
       WORKFLOW_SCHEDULER_GROUP    = aws_scheduler_schedule_group.workflows[0].name

@@ -28,8 +28,9 @@ var (
 )
 
 // ResolveLatestDeploymentID returns the deployment the production domain serves, by
-// requesting the deployment route at Config.BaseURL, which Vercel routes to
-// the current production deployment and HTTP or Deployment must serve there.
+// requesting the deployment route on the production domain, which Vercel
+// routes to the current production deployment and HTTP or Deployment must
+// serve there.
 // It returns "" outside a production deployment, so preview and custom
 // environment runs stay on the deployment that starts them, and when the
 // request fails, which it logs. The result is reused for an hour.

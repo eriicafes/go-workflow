@@ -11,7 +11,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
-const baseURL = "http://localhost/v1/workflow"
+const baseURL = "http://localhost"
 
 // World is the in-memory World. It is safe for concurrent use, and its base
 // URL is http://localhost/v1/workflow.

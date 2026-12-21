@@ -141,10 +141,14 @@ handle reads and controls the run with `Value`, `Status`, `Cancel`, and
 | [`worlds/aws`](worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | `awsworld.Queue` |
 
 Every World package also exports `HTTP(world)`, which serves the RPC endpoint
-that clients and the web UI use and the webhook endpoint under `/v1/workflow`.
-`HTTPPrefix(world, prefix)` serves them under another prefix, and `RPC(world)`
-and `Webhook(world)` serve each endpoint on its own. Set `Config.BaseURL` to
-the public URL of that prefix, since webhook URLs are built from it.
+that clients and the web UI use under `/v1/workflow`, or `Config.HTTPPrefix`,
+and the webhook endpoint at the Workflow SDK's
+`/.well-known/workflow/v1/webhook/{token}`. `RPC(world)` and `Webhook(world)`
+serve each endpoint on its own. `Config.BaseURL` is the app's public URL, such
+as `https://app.example.com`, which webhook URLs are made under. The local
+World defaults it to `http://localhost:$PORT`, or port 3000, and the Vercel
+World to `https://$VERCEL_URL`. Without one, the other Worlds serve webhooks
+but their runs cannot create them.
 
 ### Postgres
 

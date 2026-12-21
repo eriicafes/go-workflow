@@ -62,7 +62,9 @@ disposal releases the token immediately. Use an intentional lifecycle instead.
 
 `CreateWebhook[T](ctx, options...)` returns `(*Webhook[T], error)` and eagerly
 registers a random public token. Webhooks expose `Request(ctx)`, not `Next` or
-`GetConflict`. Their absolute URL uses the World's public BaseURL.
+`GetConflict`. Their absolute URL is
+`<BaseURL>/.well-known/workflow/v1/webhook/<token>`, under the World's BaseURL,
+the app's public URL.
 
 A webhook takes any number of requests; call `Request(ctx)` again for the
 next. It returns a `*WebhookRequest[T]` with `Method`, `URL`, and `Header`. Its body is a stream of the run,

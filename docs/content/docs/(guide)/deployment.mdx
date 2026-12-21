@@ -95,7 +95,7 @@ need runners: only the processes that execute deliveries do.
 ```go
 // cmd/app/main.go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com/v1/workflow
+	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com
 	URL:     os.Getenv("DATABASE_URL"),
 })
 if err != nil {
@@ -105,7 +105,9 @@ defer world.Close()
 
 mux := http.NewServeMux()
 mux.HandleFunc("POST /reports", createReport)
-mux.Handle("/v1/workflow/", postgresworld.HTTP(world))
+workflowHandler := postgresworld.HTTP(world)
+mux.Handle("/v1/workflow/", workflowHandler)
+mux.Handle(worlds.WebhookPath, workflowHandler)
 
 log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, workflow.NewClient(world))))
 ```

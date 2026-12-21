@@ -16,7 +16,7 @@ many processes at once: API servers, workers, or both in one binary.
 
 ```go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://workflows.example.com/v1/workflow
+	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com
 	URL:     os.Getenv("DATABASE_URL"),
 })
 if err != nil {
@@ -41,7 +41,8 @@ context before calling `Close`.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `BaseURL` | required | Public URL of `HTTP(world)`, including `/v1/workflow`. |
+| `BaseURL` | none | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. Without it, runs cannot create webhooks. |
+| `HTTPPrefix` | `/v1/workflow` | Path `HTTP(world)` serves the client endpoints under; `/` is the root. |
 | `EncryptionKeys` | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, or none | Dated root keys that encrypt runs' payloads. See [encryption](#encryption). |
 | `EncryptionKeyFunc` | none | Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `URL` | `WORKFLOW_POSTGRES_URL`, or `DATABASE_URL` | Connection string, used by `Open`. |
@@ -93,9 +94,9 @@ encrypted.
   `WorkerOptions.Concurrency` overrides `Config.Concurrency`. The World's first
   `Worker` recovers active runs as it starts (see [recovery](#recovery)), and
   returns an error when it cannot list them.
-- **`HTTP(world, options...)`**: RPC and webhook endpoints under
-  `/v1/workflow`, with the `worlds.HTTPOption`s that protect them.
-- **`HTTPPrefix(world, prefix, options...)`**: the same endpoints under `prefix`.
+- **`HTTP(world, options...)`**: the RPC endpoint under `Config.HTTPPrefix`
+  and the webhook endpoint at `/.well-known/workflow/v1/webhook/{token}`
+  (`worlds.WebhookPath`), with the `worlds.HTTPOption`s that protect them.
 - **`RPC(world)`** and **`Webhook(world)`**: each endpoint alone.
 
 When the application and worker share a process, pass the World to

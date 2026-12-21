@@ -41,7 +41,8 @@ client := workflow.NewClient(world)
 | --- | --- | --- |
 | `Dir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | Data directory, created with `0700` permissions. It holds `world.db`. |
 | `Tag` | untagged | Scopes the runs, hooks, and streams this World writes, such as a test's. See [Tags](#tags). |
-| `BaseURL` | `http://localhost:3000/v1/workflow` | Public URL of `HTTP(world)`. Webhook URLs are built from it. |
+| `BaseURL` | `http://localhost:$PORT`, or port 3000 | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
+| `HTTPPrefix` | `/v1/workflow` | Path `HTTP(world)` serves the client endpoints under; `/` is the root. |
 | `Concurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `SkipRecovery` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
@@ -72,9 +73,10 @@ directory and tag.
 
 ## HTTP
 
-`localworld.HTTP(world, options...)` serves the RPC and webhook endpoints under
-`/v1/workflow`, `HTTPPrefix(world, prefix, options...)` serves them under
-`prefix`, and `RPC` and `Webhook` return each endpoint on its own. The client
+`localworld.HTTP(world, options...)` serves the RPC endpoint under
+`Config.HTTPPrefix` and the webhook endpoint at
+`/.well-known/workflow/v1/webhook/{token}` (`worlds.WebhookPath`), and `RPC`
+and `Webhook` return each endpoint on its own. The client
 endpoints are unauthenticated unless an option such as
 `worlds.WithClientToken` protects them. Serve
 `HTTP` to use the [web UI](/docs/tooling/web-ui) or a separate application process.

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path"
 	"strings"
 	"time"
 
@@ -232,16 +231,18 @@ func (m *WebhookMetadata) UnmarshalPayload(decode func(any) error) error {
 // exceeds 128 KiB.
 //
 // The token is read from a {token} path wildcard when the handler is mounted
-// with one, otherwise from the last path segment. Mount it at
-// <prefix>/webhooks/{token} to match the URLs webhooks are created with.
+// with one, otherwise from a path ending in WebhookPath and the token, under
+// any prefix. Mount it at WebhookPath+"{token}" on the app's base URL, where
+// WebhookURL points.
 func WebhookHandler(world World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := r.PathValue("token")
 		if token == "" {
-			// The last path segment, which a trailing slash leaves empty.
-			_, token = path.Split(r.URL.Path)
+			if i := strings.LastIndex(r.URL.Path, WebhookPath); i >= 0 {
+				token = r.URL.Path[i+len(WebhookPath):]
+			}
 		}
-		if token == "" || token == "." || token == ".." {
+		if token == "" || token == "." || token == ".." || strings.Contains(token, "/") {
 			http.Error(w, (&HookNotFoundError{}).Error(), http.StatusNotFound)
 			return
 		}
