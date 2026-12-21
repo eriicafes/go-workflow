@@ -79,10 +79,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		if page.Cursor != "" {
 			result.Cursor = &page.Cursor
 		}
-		if page.MaxEvents > 0 {
-			maxEvents := uint32(page.MaxEvents)
-			result.MaxEvents = &maxEvents
-		}
+		result.MaxEvents = fromMaxEvents(page.MaxEvents)
 		result.Snapshot = &protocol.EventLogSnapshot{EventCount: uint64(page.Snapshot.EventCount), InBandCount: uint64(page.Snapshot.InBandCount)}
 		return protocol.WorldResult{Events: &result}, nil
 	case request.EventsGet != nil:
@@ -365,7 +362,7 @@ func fromEventResult(runID worlds.RunID, event worlds.EventsCreateRequest, creat
 	// which a World does only for an inline step's creating step_started
 	// or refuses.
 	stepCreated := event.EventType == worlds.EventTypeStepStarted && worlds.StartCreatesStep(event.Data)
-	result := protocol.EventResult{MoreEvents: created.MoreEvents, StepCreated: stepCreated, InBandCount: uint64(created.InBandCount), LockHandoffs: fromLockHandoffs(created.LockHandoffs)}
+	result := protocol.EventResult{MoreEvents: created.MoreEvents, StepCreated: stepCreated, InBandCount: uint64(created.InBandCount), LockHandoffs: fromLockHandoffs(created.LockHandoffs), MaxEvents: fromMaxEvents(created.MaxEvents)}
 	if tick := created.LockTick; tick != nil {
 		result.LockTick = &protocol.LockTickRef{ID: tick.ID, At: timestamp(tick.At)}
 	}
@@ -956,3 +953,13 @@ func isoTime(ms int64) string {
 
 // maxISOTime is the end of the year 9999 in Unix milliseconds.
 const maxISOTime = 253402300799999
+
+// fromMaxEvents returns a World's event ceiling as the core takes it: nil
+// when the World sets none, and at most the largest count it can hold.
+func fromMaxEvents(maxEvents *int) *uint32 {
+	if maxEvents == nil || *maxEvents <= 0 {
+		return nil
+	}
+	limit := uint32(min(*maxEvents, math.MaxUint32))
+	return &limit
+}

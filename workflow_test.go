@@ -24,6 +24,7 @@ import (
 
 type timerInput struct{}
 type timerOutput struct{}
+type maxEventsInput struct{}
 
 type structWorkflowInput struct {
 	workflow.Struct[structWorkflowOutput]
@@ -48,6 +49,7 @@ type parentRunOutput struct {
 }
 
 func (timerInput) Workflow(timerOutput) {}
+func (maxEventsInput) Workflow(int)     {}
 
 func (*pointerWorkflowInput) Workflow(pointerWorkflowOutput) {}
 func (unencodableInput) Workflow(unencodableOutput)          {}
@@ -1861,5 +1863,30 @@ func TestFirstDeliveryInAnotherEnvironmentIsRefused(t *testing.T) {
 				t.Fatalf("run value = %v, %v", value, err)
 			}
 		})
+	}
+}
+
+func TestRunPastTheEventCeilingFails(t *testing.T) {
+	t.Setenv("WORKFLOW_MAX_EVENTS_OVERRIDE", "8")
+	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ maxEventsInput) (int, error) {
+		total := 0
+		for i := range 10 {
+			value, err := workflow.Step(ctx, increment, i)
+			if err != nil {
+				return 0, err
+			}
+			total += value
+		}
+		return total, nil
+	}), workflow.UseStep(increment)))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, maxEventsInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Value(ctx); !errors.Is(err, worlds.ErrMaxEventsExceeded) {
+		t.Fatalf("run error = %v, want %v", err, worlds.ErrMaxEventsExceeded)
 	}
 }

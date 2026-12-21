@@ -521,7 +521,7 @@ func (w *World) runExists(ctx context.Context, runID worlds.RunID) error {
 // EventsList reads the run's counters before its page, so the page covers
 // every position the snapshot counts.
 func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
-	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.MaxEventsPerRun)
+	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.DefaultMaxEventsPerRun)
 	var inBandCount int64
 	var last *string
 	err := w.pool.QueryRow(ctx, w.q(`SELECT s.seq_in_band, (SELECT max(e.id) FROM workflow.workflow_events e WHERE e.run_id = s.run_id)

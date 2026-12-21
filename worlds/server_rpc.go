@@ -855,6 +855,7 @@ type wireEventResult struct {
 	HasMore      *bool         `cbor:",omitempty"`
 	LockHandoffs []LockHandoff `cbor:",omitempty"`
 	LockTick     *LockTickRef  `cbor:",omitempty"`
+	MaxEvents    *int          `cbor:",omitempty"`
 }
 
 // wireEventBatchResult is the output of the events.createBatch RPC method, with
@@ -894,7 +895,7 @@ type wireQueueBatchResult struct {
 
 // EventResult returns r as a World returns it.
 func (r wireEventResult) EventResult() EventResult {
-	result := EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount, Events: r.Events, LockHandoffs: r.LockHandoffs, LockTick: r.LockTick}
+	result := EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, AllocatedEventCount: r.Allocated, InBandCount: r.InBandCount, Events: r.Events, LockHandoffs: r.LockHandoffs, LockTick: r.LockTick, MaxEvents: r.MaxEvents}
 	if r.Event != nil {
 		result.EventID, result.EventType, result.CreatedAt, result.Data = r.Event.EventID, r.Event.EventType, r.Event.CreatedAt, r.Event.Data
 	}
@@ -926,7 +927,7 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 	if result.EventID == "" {
 		// An event accepted without appending, such as a run_started of a
 		// running run, is answered with the run alone.
-		value := wireEventResult{Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick}
+		value := wireEventResult{Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick, MaxEvents: result.MaxEvents}
 		run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID})
 		if err != nil {
 			return wireEventResult{}, err
@@ -938,7 +939,7 @@ func rpcEventResult(ctx context.Context, world World, runID RunID, correlationID
 		}
 		return value, nil
 	}
-	value := wireEventResult{Event: result.Event, Run: result.Run, Step: result.Step, Hook: result.Hook, Wait: result.Wait, StepCreated: result.StepCreated, Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick}
+	value := wireEventResult{Event: result.Event, Run: result.Run, Step: result.Step, Hook: result.Hook, Wait: result.Wait, StepCreated: result.StepCreated, Allocated: result.AllocatedEventCount, InBandCount: result.InBandCount, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick, MaxEvents: result.MaxEvents}
 	if result.Event == nil {
 		// The World answered with the event's ID alone, so the event and the
 		// entity it changed are read.

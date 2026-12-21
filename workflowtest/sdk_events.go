@@ -366,7 +366,7 @@ func conformSDKEventsList(t *testing.T, world worlds.World) {
 	})
 	t.Run("no ceiling for a missing run", func(t *testing.T) {
 		page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.NewRunID()})
-		if err != nil || page.MaxEvents != 0 {
+		if err != nil || page.MaxEvents != nil {
 			t.Fatalf("missing run's page = %+v err = %v, want no MaxEvents", page, err)
 		}
 	})

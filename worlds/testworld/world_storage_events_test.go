@@ -166,6 +166,24 @@ func TestRunsAreCreatedAtTheMintedSpecVersion(t *testing.T) {
 	}
 }
 
+func TestEventsReportTheSDKsEventCeiling(t *testing.T) {
+	// The test World keeps world-sim's fixed ceiling, whatever
+	// WORKFLOW_MAX_EVENTS says.
+	t.Setenv("WORKFLOW_MAX_EVENTS", "100")
+	ctx := context.Background()
+	world := testworld.NewManual(nil)
+	defer world.Close()
+	runID := worlds.NewRunID()
+	created, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"})
+	if err != nil || created.MaxEvents == nil || *created.MaxEvents != worlds.DefaultMaxEventsPerRun {
+		t.Fatalf("run_created MaxEvents = %v err = %v, want %d", created.MaxEvents, err, worlds.DefaultMaxEventsPerRun)
+	}
+	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
+	if err != nil || page.MaxEvents == nil || *page.MaxEvents != worlds.DefaultMaxEventsPerRun {
+		t.Fatalf("page MaxEvents = %v err = %v, want %d", page.MaxEvents, err, worlds.DefaultMaxEventsPerRun)
+	}
+}
+
 // runCorrelation is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runCorrelation = worlds.NewRunID()

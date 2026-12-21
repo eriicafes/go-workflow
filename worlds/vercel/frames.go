@@ -107,9 +107,9 @@ type eventPage struct {
 	// Seq and SeqInBand are the run's position counters the backend read
 	// before the listing, when it reports them.
 	Seq, SeqInBand *int
-	// MaxEvents is the most events the run may hold, from the x-wf-max-events
-	// header, or zero when the answer names none.
-	MaxEvents int
+	// MaxEvents is the most events the run may record, from the
+	// x-wf-max-events header, or nil when the answer names none.
+	MaxEvents *int
 }
 
 // readEventPage reads event frames until the end frame. Each event frame's
@@ -136,9 +136,7 @@ func readEventPage(body io.Reader, header interface{ Get(string) string }) (even
 			page.HasMore, _ = next.Meta["hasMore"].(bool)
 			page.Seq, page.SeqInBand = snapshotCounters(next.Meta["snapshot"], header)
 			if header != nil {
-				if limit := headerCounter(header.Get("X-Wf-Max-Events")); limit != nil {
-					page.MaxEvents = *limit
-				}
+				page.MaxEvents = maxEventsHeader(header)
 			}
 			return page, nil
 		}
@@ -195,6 +193,16 @@ func snapshotCounters(snapshot any, header interface{ Get(string) string }) (*in
 }
 
 // headerCounter reads a decimal counter header.
+// maxEventsHeader reads a run's event ceiling from the x-wf-max-events
+// header: a positive count, or nil when the header is absent or malformed.
+func maxEventsHeader(header interface{ Get(string) string }) *int {
+	limit := headerCounter(header.Get("X-Wf-Max-Events"))
+	if limit == nil || *limit == 0 {
+		return nil
+	}
+	return limit
+}
+
 func headerCounter(raw string) *int {
 	if raw == "" {
 		return nil

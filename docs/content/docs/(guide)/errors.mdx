@@ -174,17 +174,28 @@ and tools use to sort failures:
 None of these run the run's [rollbacks](/docs/rollbacks), except a runner's
 own failure.
 
-A World may limit how many events a run holds, and report the limit with
-each page of the run's log (`EventsListResponse.MaxEvents`), as the Vercel World
-reports its backend's. A flow checks the count before it replays and each
-time a step it ran inline records its result, and fails a run at the limit,
-so split long-running work into [child runs](/docs/composition) well before
-it. The other built-in Worlds set no limit.
+A World may limit how many events a run records, and report the limit with
+the run's `run_created` and `run_started` and each page of its log
+(`MaxEvents`). A flow checks the count before it replays and each time a step
+it ran inline records its result, and fails a run at the limit, so split
+long-running work into [child runs](/docs/composition) well before it. The
+built-in Worlds set the Workflow SDK's limits:
+
+| World | Events a run may record |
+| --- | --- |
+| [Vercel](/docs/worlds/vercel) | The backend's limit. |
+| [Local](/docs/worlds/local), [AWS](/docs/worlds/aws) | `WORKFLOW_MAX_EVENTS`, default 25,000. |
+| [Test](/docs/worlds/testworld) | 25,000. |
+| [Postgres](/docs/worlds/postgres) | No limit. |
+
+`WORKFLOW_MAX_EVENTS_OVERRIDE` lowers a World's limit, and limits a run in a
+World that sets none.
 
 A flow delivery may spend 240 seconds replaying: reading the log, running the
-runner between steps, and writing events. The time its inline steps'
+runner between steps, and writing events. `WORKFLOW_REPLAY_TIMEOUT_MS` sets
+another budget, from 30 seconds to 780 seconds. The time its inline steps'
 functions run and the time it waits for other work do not count. A delivery
-that passes the limit fails, so the queue delivers its message again, and the
+that passes the budget fails, so the queue delivers its message again, and the
 fourth delivery of a message to pass it fails the run. A World that does not
 count a message's deliveries retries without failing the run.
 

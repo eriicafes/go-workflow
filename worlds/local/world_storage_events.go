@@ -853,6 +853,15 @@ func (w *World) commitRefusal(ctx context.Context, fn func(*store) error) error 
 }
 
 func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+	result, err := w.eventsCreateRun(ctx, input)
+	if err == nil {
+		result.MaxEvents = new(worlds.MaxEventsPerRun())
+	}
+	return result, err
+}
+
+// eventsCreateRun creates the run input describes.
+func (w *World) eventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	if input.RunID == "" {
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
@@ -960,6 +969,15 @@ func (w *World) createRun(s *store, input worlds.EventRunCreatedRequest, now tim
 }
 
 func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+	result, err := w.eventsCreate(ctx, input)
+	if err == nil {
+		result.MaxEvents = new(worlds.MaxEventsPerRun())
+	}
+	return result, err
+}
+
+// eventsCreate appends input's event.
+func (w *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if err := checkAppendIDs(input.RunID, input.Event); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -1194,7 +1212,7 @@ func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (
 	if err := checkID("run ID", string(input.RunID)); err != nil {
 		return worlds.EventsListResponse{}, err
 	}
-	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.MaxEventsPerRun)
+	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.DefaultMaxEventsPerRun)
 	// Pages are by slot. The cursor names the last returned event, in either
 	// order, and a page ends early once it holds maxEventPageBytes.
 	var page worlds.EventsListResponse
@@ -1214,7 +1232,7 @@ func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (
 			return err
 		}
 		// The run's row holds both counters, read in the page's snapshot.
-		page = worlds.EventsListResponse{PaginatedResponse: eventsPage(worlds.ResolveEvents(events, input.ResolveData), hasMore), Snapshot: worlds.EventLogSnapshot{EventCount: run.EventCount, InBandCount: run.InBandCount}}
+		page = worlds.EventsListResponse{PaginatedResponse: eventsPage(worlds.ResolveEvents(events, input.ResolveData), hasMore), Snapshot: worlds.EventLogSnapshot{EventCount: run.EventCount, InBandCount: run.InBandCount}, MaxEvents: new(worlds.MaxEventsPerRun())}
 		return nil
 	})
 	return page, err

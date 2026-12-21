@@ -22,6 +22,15 @@ import (
 const maxAppendAttempts = 64
 
 func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+	result, err := w.eventsCreateRun(ctx, input)
+	if err == nil {
+		result.MaxEvents = new(worlds.MaxEventsPerRun())
+	}
+	return result, err
+}
+
+// eventsCreateRun creates the run input describes.
+func (w *World) eventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -114,6 +123,15 @@ func (w *World) rejectStart(ctx context.Context, input worlds.EventRunCreatedReq
 }
 
 func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+	result, err := w.eventsCreate(ctx, input)
+	if err == nil {
+		result.MaxEvents = new(worlds.MaxEventsPerRun())
+	}
+	return result, err
+}
+
+// eventsCreate appends input's event.
+func (w *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if input.Event.EventType == worlds.EventTypeHookCreated {
 		return w.createHook(ctx, input)
 	}
@@ -552,7 +570,7 @@ func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetParams) (wo
 // EventsList reads the run's META item with a consistent read before the
 // page, so its snapshot counts no position the page's query cannot see.
 func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
-	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.MaxEventsPerRun)
+	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.DefaultMaxEventsPerRun)
 	if err := ctx.Err(); err != nil {
 		return worlds.EventsListResponse{}, err
 	}
@@ -569,7 +587,7 @@ func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (
 	if err != nil {
 		return worlds.EventsListResponse{}, err
 	}
-	return worlds.EventsListResponse{PaginatedResponse: page, Snapshot: worlds.EventLogSnapshot{EventCount: view.eventCount, InBandCount: view.InBandCount}}, nil
+	return worlds.EventsListResponse{PaginatedResponse: page, Snapshot: worlds.EventLogSnapshot{EventCount: view.eventCount, InBandCount: view.InBandCount}, MaxEvents: new(worlds.MaxEventsPerRun())}, nil
 }
 
 func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {

@@ -757,6 +757,10 @@ type (
 		AllocatedEventCount int
 		// InBandCount is the run's InBandCount after the call.
 		InBandCount int
+		// MaxEvents is, on a write of the run's lifecycle such as
+		// run_created or run_started, the most events the World lets the run
+		// record, or nil when it sets no ceiling.
+		MaxEvents *int
 		// LockHandoffs holds the waiting lock calls a lock write handed a
 		// slot to. The writer wakes each one's run so it claims the slot.
 		LockHandoffs []LockHandoff
@@ -790,9 +794,9 @@ type (
 		PaginatedResponse[Event]
 		// Snapshot is the run's position counters, read before the page.
 		Snapshot EventLogSnapshot
-		// MaxEvents is the most events the run may hold, when the World
-		// sets one for the run. Zero leaves the limit to the Runtime.
-		MaxEvents int
+		// MaxEvents is the most events the World lets the run record, or nil
+		// when it sets no ceiling.
+		MaxEvents *int
 	}
 	// EventLogSnapshot is a run's position counters: EventCount, the number of
 	// positions in its log, and InBandCount, the positions in-band writes
