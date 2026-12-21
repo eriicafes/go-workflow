@@ -42,7 +42,7 @@ func TestSDKTheStampedSpecVersionIsTheHighestSupported(t *testing.T) {
 // SDK: packages/world/src/slot-identity.test.ts > time is never derived from a slot id > fails validation instead of reporting 56 years of drift
 func TestSDKARunIDMadeOfASlotIsNotAULID(t *testing.T) {
 	body := strings.TrimPrefix(string(worlds.EventIDForSlot(1)), "evnt_")
-	err := worlds.CheckRunCreation(worlds.EventsCreateRunInput{RunID: worlds.RunID("wrun_" + body), WorkflowName: "w"}, time.Now())
+	err := worlds.CheckRunCreation(worlds.EventRunCreatedRequest{RunID: worlds.RunID("wrun_" + body), WorkflowName: "w"}, time.Now())
 	if !errors.Is(err, worlds.ErrEventInvalid) || !strings.Contains(err.Error(), "is not wrun_ and a ULID") {
 		t.Fatalf("CheckRunCreation = %v, want the run ID refused as not a ULID", err)
 	}

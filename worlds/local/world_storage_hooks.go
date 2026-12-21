@@ -10,7 +10,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
+func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
 	if err := checkID("hook ID", string(input.HookID)); err != nil {
 		return worlds.Hook{}, err
 	}
@@ -76,7 +76,7 @@ func (s *store) tokenHeld(owner *tokenRecord, now time.Time) (bool, error) {
 	return owner.TokenRetentionUntil != nil && owner.TokenRetentionUntil.After(now), nil
 }
 
-func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenInput) (worlds.Hook, error) {
+func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
 	// The token's owner answers while its hook is readable. One snapshot
 	// reads both: a claim moves the token and deletes the previous owner's
 	// hook in one commit.
@@ -107,9 +107,9 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 	return hook, err
 }
 
-func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.Page[worlds.Hook], error) {
+func (w *World) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 20)
-	var page worlds.Page[worlds.Hook]
+	var page worlds.PaginatedResponse[worlds.Hook]
 	err := w.read(ctx, func(s *store) error {
 		records, err := s.listHooks(input.RunID)
 		if err != nil {
@@ -139,7 +139,7 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 // over a live owner first appends hook_disposed, naming the claimant in
 // ForceClaimedBy, to the owner's run, which releases the token, in the same
 // transaction.
-func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
+func (w *World) createHook(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	var created worlds.DataHookCreated
 	if err := json.Unmarshal(input.Event.Data, &created); err != nil || created.Token == "" || input.Event.CorrelationID == string(worlds.StartHookID(input.RunID)) {
 		// The start hook's ID is the start hook's alone.
@@ -158,13 +158,13 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 	return result, err
 }
 
-func claimHook(s *store, input worlds.EventsCreateInput, created worlds.DataHookCreated, now time.Time) (worlds.EventResult, error) {
+func claimHook(s *store, input worlds.EventsCreateParams, created worlds.DataHookCreated, now time.Time) (worlds.EventResult, error) {
 	claimant, err := begin(s, input.RunID)
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
 	// A superseded writer is refused before anything else is checked.
-	if err := claimant.fence(input.Options.InBandCount); err != nil {
+	if err := claimant.fence(input.InBandCount); err != nil {
 		return worlds.EventResult{}, err
 	}
 	if err := worlds.CheckRunSpecVersion(claimant.run.RunID, claimant.run.SpecVersion); err != nil {
@@ -185,7 +185,7 @@ func claimHook(s *store, input worlds.EventsCreateInput, created worlds.DataHook
 	} else if earlier != "" {
 		return worlds.EventResult{}, fmt.Errorf("%w: hook %s already created", worlds.ErrEntityConflict, id)
 	}
-	delta, err := s.delta(claimant.run, input.Options)
+	delta, err := s.delta(claimant.run, input)
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -215,12 +215,12 @@ func claimHook(s *store, input worlds.EventsCreateInput, created worlds.DataHook
 	if input.Event.Data, err = json.Marshal(created); err != nil {
 		return worlds.EventResult{}, err
 	}
-	event, err := claimant.append(input.Event, input.Options.InBandCount, eventTime(input.Event, input.Options.InBandCount, now))
+	event, err := claimant.append(input.Event, input.InBandCount, eventTime(input.Event, input.InBandCount, now))
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
 	delta = append(delta, claimant.appended[:len(claimant.appended)-1]...)
-	claimant.advance(input.Options.InBandCount, len(claimant.appended))
+	claimant.advance(input.InBandCount, len(claimant.appended))
 	if err := claimant.commit(); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -236,14 +236,14 @@ func claimHook(s *store, input worlds.EventsCreateInput, created worlds.DataHook
 // missing owner's hook is disposed of without an event or a wake. An owner
 // in the claimant's own run is recorded in the claimant's txn so both events
 // commit together.
-func forceRelease(claimant *txn, hook *hookRecord, token string, claimantHook worlds.HookID, now time.Time) (*worlds.HookForceClaim, error) {
-	by := &worlds.HookForceClaim{RunID: claimant.run.RunID, HookID: claimantHook}
-	from := &worlds.HookForceClaim{RunID: hook.RunID, HookID: hook.HookID}
+func forceRelease(claimant *txn, hook *hookRecord, token string, claimantHook worlds.HookID, now time.Time) (*worlds.HookClaimedFrom, error) {
+	by := &worlds.HookClaimedFrom{RunID: claimant.run.RunID, HookID: claimantHook}
+	from := &worlds.HookClaimedFrom{RunID: hook.RunID, HookID: hook.HookID}
 	data, err := json.Marshal(worlds.HookDisposedEventData{Token: token, ForceClaimedBy: by})
 	if err != nil {
 		return nil, err
 	}
-	event := worlds.EventsCreateEvent{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(hook.HookID), Data: data}
+	event := worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(hook.HookID), Data: data}
 	if hook.RunID == claimant.run.RunID {
 		from.WorkflowName, from.DeploymentID, from.RunSpecVersion = claimant.run.WorkflowName, claimant.run.DeploymentID, claimant.run.SpecVersion
 		_, err := claimant.append(event, nil, now)

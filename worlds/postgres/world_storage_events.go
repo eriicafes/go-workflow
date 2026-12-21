@@ -26,7 +26,7 @@ const startHookDecisionBatch = 100
 // same run or token overtook.
 var errAdmissionRetry = errors.New("workflow/postgres: run was decided by another write while being created")
 
-func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
+func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -124,7 +124,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 
 // existingRun answers a creation of a run that exists: the run_created of
 // the accepted start it repeats, or the error it is refused with.
-func (w *World) existingRun(ctx context.Context, tx pgx.Tx, input worlds.EventsCreateRunInput) (*worlds.EventResult, error) {
+func (w *World) existingRun(ctx context.Context, tx pgx.Tx, input worlds.EventRunCreatedRequest) (*worlds.EventResult, error) {
 	created, err := scanEvent(tx.QueryRow(ctx, w.q(`SELECT `+eventColumns+` FROM workflow.workflow_events WHERE run_id = $1 AND id = $2`), input.RunID, worlds.EventIDForSlot(1)))
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
@@ -152,7 +152,7 @@ type startHookAdmission struct {
 // candidate is accepted when no other run holds its token, which writes its
 // start hook and its decision. Otherwise it is rejected, which writes the
 // decision naming the holder.
-func (w *World) admitStartHook(ctx context.Context, tx pgx.Tx, input worlds.EventsCreateRunInput, at time.Time) (startHookAdmission, error) {
+func (w *World) admitStartHook(ctx context.Context, tx pgx.Tx, input worlds.EventRunCreatedRequest, at time.Time) (startHookAdmission, error) {
 	start := input.StartHook
 	if start.Token == "" {
 		return startHookAdmission{}, worlds.ErrEventInvalid
@@ -237,7 +237,7 @@ func (w *World) admitStartHook(ctx context.Context, tx pgx.Tx, input worlds.Even
 // reports whether there is one: an accepted candidate with its run_created,
 // and a rejected one with its refusal. A candidate decided for another token
 // is refused with ErrStartHookRejected.
-func (w *World) decidedStartHook(ctx context.Context, tx pgx.Tx, input worlds.EventsCreateRunInput) (bool, startHookAdmission, error) {
+func (w *World) decidedStartHook(ctx context.Context, tx pgx.Tx, input worlds.EventRunCreatedRequest) (bool, startHookAdmission, error) {
 	var decision, conflicting, token string
 	err := tx.QueryRow(ctx, w.q(`SELECT decision, coalesce(conflicting_run_id, ''), token FROM workflow.workflow_start_hook_admissions WHERE run_id = $1`), input.RunID).Scan(&decision, &conflicting, &token)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -261,7 +261,7 @@ func (w *World) decidedStartHook(ctx context.Context, tx pgx.Tx, input worlds.Ev
 
 // recordStartHookDecision records a candidate's decision, and reports
 // whether it did: a decision recorded before stays.
-func (w *World) recordStartHookDecision(ctx context.Context, tx pgx.Tx, input worlds.EventsCreateRunInput, decision string, conflicting worlds.RunID, at time.Time) (bool, error) {
+func (w *World) recordStartHookDecision(ctx context.Context, tx pgx.Tx, input worlds.EventRunCreatedRequest, decision string, conflicting worlds.RunID, at time.Time) (bool, error) {
 	tag, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_start_hook_admissions (run_id, token, decision, conflicting_run_id, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (run_id) DO NOTHING`),
 		input.RunID, input.StartHook.Token, decision, nullable(string(conflicting)), at)
 	return tag.RowsAffected() == 1, err
@@ -279,7 +279,7 @@ func (w *World) runExistsIn(ctx context.Context, tx pgx.Tx, runID worlds.RunID) 
 	return nil
 }
 
-func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
+func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if input.Event.EventType == worlds.EventTypeHookCreated {
 		return w.createHook(ctx, input)
 	}
@@ -307,18 +307,18 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 		if err != nil {
 			return err
 		}
-		if err := a.fence(input.Options.InBandCount); err != nil {
+		if err := a.fence(input.InBandCount); err != nil {
 			return err
 		}
-		if err := worlds.CheckResumeDigest(input.Event, input.Options.ResumePayloadDigest); err != nil {
+		if err := worlds.CheckResumeDigest(input.Event, input.ResumePayloadDigest); err != nil {
 			return err
 		}
 		// A resume is stored with its payload's digest, which a caller may
 		// leave out.
 		resumeID, digest := "", ""
-		if input.Event.EventType == worlds.EventTypeHookReceived && input.Options.ResumeID != "" {
-			resumeID = input.Options.ResumeID
-			digest = cmp.Or(input.Options.ResumePayloadDigest, worlds.ResumeDigest(worlds.DecodeHookReceived(input.Event.Data)))
+		if input.Event.EventType == worlds.EventTypeHookReceived && input.ResumeID != "" {
+			resumeID = input.ResumeID
+			digest = cmp.Or(input.ResumePayloadDigest, worlds.ResumeDigest(worlds.DecodeHookReceived(input.Event.Data)))
 		}
 		replay, err := a.resumed(ctx, input.Event, resumeID, digest)
 		if err != nil {
@@ -337,7 +337,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 				return err
 			}
 		}
-		delta, err := a.delta(ctx, input.Options)
+		delta, err := a.delta(ctx, input)
 		if err != nil {
 			return err
 		}
@@ -370,7 +370,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 			}
 			event.ResumeID = resumeID
 		}
-		a.advance(input.Options.InBandCount, 1)
+		a.advance(input.InBandCount, 1)
 		if result, err = a.result(ctx, event, true); err != nil {
 			return err
 		}
@@ -393,7 +393,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 // is admitted against the log as the earlier events of the batch left it,
 // before it is inserted, so a refused event appends nothing and the others
 // are still appended.
-func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
+func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.EventBatchResult{}, err
 	}
@@ -404,7 +404,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	}
 	var result worlds.EventBatchResult
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
-		result = worlds.EventBatchResult{Results: make([]worlds.EventBatchItem, len(input.Events))}
+		result = worlds.EventBatchResult{Results: make([]worlds.EventBatchItemResult, len(input.Events))}
 		a, err := w.lockRun(ctx, tx, input.RunID)
 		if err != nil {
 			return err
@@ -413,7 +413,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			return err
 		}
 		if input.EventCount != nil {
-			if result.Events, err = a.delta(ctx, worlds.EventsCreateOptions{EventCount: input.EventCount}); err != nil {
+			if result.Events, err = a.delta(ctx, worlds.EventsCreateParams{EventCount: input.EventCount}); err != nil {
 				return err
 			}
 		}
@@ -484,7 +484,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	return result, nil
 }
 
-func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetInput) (worlds.Event, error) {
+func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
 	if _, err := worlds.EventSlot(input.EventID); err == nil {
 		event, err := scanEvent(w.pool.QueryRow(ctx, w.q(`SELECT `+eventColumns+` FROM workflow.workflow_events WHERE run_id = $1 AND id = $2`), input.RunID, input.EventID))
 		if err == nil {
@@ -520,7 +520,7 @@ func (w *World) runExists(ctx context.Context, runID worlds.RunID) error {
 
 // EventsList reads the run's counters before its page, so the page covers
 // every position the snapshot counts.
-func (w *World) EventsList(ctx context.Context, input worlds.EventsListInput) (worlds.EventsPage, error) {
+func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.MaxEventsPerRun)
 	var inBandCount int64
 	var last *string
@@ -528,26 +528,26 @@ func (w *World) EventsList(ctx context.Context, input worlds.EventsListInput) (w
 		FROM workflow.workflow_event_slots s WHERE s.run_id = $1`), input.RunID).Scan(&inBandCount, &last)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A missing run has no events and no snapshot.
-		return worlds.EventsPage{Page: worlds.Page[worlds.Event]{Data: []worlds.Event{}}}, nil
+		return worlds.EventsListResponse{PaginatedResponse: worlds.PaginatedResponse[worlds.Event]{Data: []worlds.Event{}}}, nil
 	}
 	if err != nil {
-		return worlds.EventsPage{}, err
+		return worlds.EventsListResponse{}, err
 	}
 	page, err := w.listEvents(ctx, input.RunID, nil, input.Pagination, input.ResolveData)
 	if err != nil {
-		return worlds.EventsPage{}, err
+		return worlds.EventsListResponse{}, err
 	}
-	return worlds.EventsPage{Page: page, Snapshot: worlds.EventsSnapshot{EventCount: int(slotOf(last)), InBandCount: int(inBandCount)}}, nil
+	return worlds.EventsListResponse{PaginatedResponse: page, Snapshot: worlds.EventLogSnapshot{EventCount: int(slotOf(last)), InBandCount: int(inBandCount)}}, nil
 }
 
-func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDInput) (worlds.Page[worlds.Event], error) {
+func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 100)
 	return w.listEvents(ctx, input.RunID, &input.CorrelationID, input.Pagination, input.ResolveData)
 }
 
 // listEvents pages a run's events by slot. The cursor is the last returned
 // event ID in either direction.
-func (w *World) listEvents(ctx context.Context, runID worlds.RunID, correlationID *string, pagination worlds.Pagination, resolve worlds.EventsResolveData) (worlds.Page[worlds.Event], error) {
+func (w *World) listEvents(ctx context.Context, runID worlds.RunID, correlationID *string, pagination worlds.PaginationOptions, resolve worlds.EventsResolveData) (worlds.PaginatedResponse[worlds.Event], error) {
 	var q query
 	q.where("run_id = " + q.arg(runID))
 	if correlationID != nil {
@@ -557,7 +557,7 @@ func (w *World) listEvents(ctx context.Context, runID worlds.RunID, correlationI
 	if pagination.Cursor != "" {
 		slot, err := worlds.EventSlot(worlds.EventID(pagination.Cursor))
 		if err != nil {
-			return worlds.Page[worlds.Event]{}, errInvalidCursor
+			return worlds.PaginatedResponse[worlds.Event]{}, errInvalidCursor
 		}
 		if descending {
 			q.where("id < " + q.arg(worlds.EventIDForSlot(slot)))
@@ -571,21 +571,21 @@ func (w *World) listEvents(ctx context.Context, runID worlds.RunID, correlationI
 	}
 	rows, err := w.pool.Query(ctx, w.q(sql+q.limit(pagination.Limit)), q.args...)
 	if err != nil {
-		return worlds.Page[worlds.Event]{}, err
+		return worlds.PaginatedResponse[worlds.Event]{}, err
 	}
 	events, err := collect(rows, scanEvent)
 	if err != nil {
-		return worlds.Page[worlds.Event]{}, err
+		return worlds.PaginatedResponse[worlds.Event]{}, err
 	}
 	if expired, err := w.runDataExpired(ctx, runID); err != nil {
-		return worlds.Page[worlds.Event]{}, err
+		return worlds.PaginatedResponse[worlds.Event]{}, err
 	} else if expired {
 		resolve = worlds.EventsResolveDataNone
 	}
 	events = worlds.ResolveEvents(events, resolve)
 	// A missing run has no events. The last page's cursor resumes after its
 	// last event.
-	page := worlds.Page[worlds.Event]{Data: events}
+	page := worlds.PaginatedResponse[worlds.Event]{Data: events}
 	if pagination.Limit > 0 && len(events) > pagination.Limit {
 		page.Data, page.HasMore = events[:pagination.Limit], true
 	}
@@ -622,7 +622,7 @@ type appender struct {
 // log holds is refused with ErrEntityConflict. It returns a non-nil result,
 // holding no event, for a run_started of a run that started before, which
 // appends nothing.
-func (a *appender) admit(ctx context.Context, event worlds.EventsCreateEvent) (*worlds.EventResult, error) {
+func (a *appender) admit(ctx context.Context, event worlds.EventsCreateRequest) (*worlds.EventResult, error) {
 	// A run of a newer spec version is a newer release's, and is refused.
 	if err := worlds.CheckRunSpecVersion(a.run.RunID, a.run.SpecVersion); err != nil {
 		return nil, err
@@ -807,12 +807,12 @@ func (a *appender) replay(ctx context.Context, eventType worlds.EventType, corre
 
 // delta returns the events selected by options from the log as it is before
 // this call's append.
-func (a *appender) delta(ctx context.Context, options worlds.EventsCreateOptions) ([]worlds.Event, error) {
+func (a *appender) delta(ctx context.Context, params worlds.EventsCreateParams) ([]worlds.Event, error) {
 	start := a.count
-	if options.EventCount != nil {
-		start = uint64(min(max(*options.EventCount, 0), int(a.count)))
-	} else if options.SinceCursor != "" {
-		if slot, err := worlds.EventSlot(worlds.EventID(options.SinceCursor)); err == nil {
+	if params.EventCount != nil {
+		start = uint64(min(max(*params.EventCount, 0), int(a.count)))
+	} else if params.SinceCursor != "" {
+		if slot, err := worlds.EventSlot(worlds.EventID(params.SinceCursor)); err == nil {
 			start = min(slot, a.count)
 		}
 	}
@@ -824,19 +824,19 @@ func (a *appender) delta(ctx context.Context, options worlds.EventsCreateOptions
 		return nil, err
 	}
 	events, err := collect(rows, scanEvent)
-	return worlds.ResolveEvents(events, options.ResolveData), err
+	return worlds.ResolveEvents(events, params.ResolveData), err
 }
 
 // createdAt returns the creation time of value: its OccurredAt for an
 // in-band write that sets one, and now otherwise.
-func (a *appender) createdAt(value worlds.EventsCreateEvent) time.Time {
+func (a *appender) createdAt(value worlds.EventsCreateRequest) time.Time {
 	if a.inBand && !value.OccurredAt.IsZero() {
 		return value.OccurredAt.UTC().Truncate(time.Microsecond)
 	}
 	return a.w.now()
 }
 
-func (a *appender) append(ctx context.Context, value worlds.EventsCreateEvent) (worlds.Event, error) {
+func (a *appender) append(ctx context.Context, value worlds.EventsCreateRequest) (worlds.Event, error) {
 	a.count++
 	event := worlds.Event{RunID: a.run.RunID, EventID: worlds.EventIDForSlot(a.count), EventType: value.EventType, CorrelationID: value.CorrelationID, Data: value.Data, CreatedAt: a.createdAt(value), SpecVersion: worlds.EventSpecVersion(value.SpecVersion)}
 	if worlds.RunDataExpired(a.run, event.CreatedAt) {
@@ -1182,7 +1182,7 @@ func slotOf(id *string) uint64 {
 	return slot
 }
 
-func validEvent(event worlds.EventsCreateEvent) bool {
+func validEvent(event worlds.EventsCreateRequest) bool {
 	return event.EventType.Creatable()
 }
 
@@ -1235,7 +1235,7 @@ func (w *World) EventsSubscribe(ctx context.Context, runID worlds.RunID, afterSl
 // resumed returns the result of the hook_received the resume resumeID
 // committed, or nil when it committed none. A repeat of the resume for
 // another hook or payload digest is refused with ErrEventInvalid.
-func (a *appender) resumed(ctx context.Context, requested worlds.EventsCreateEvent, resumeID, digest string) (*worlds.EventResult, error) {
+func (a *appender) resumed(ctx context.Context, requested worlds.EventsCreateRequest, resumeID, digest string) (*worlds.EventResult, error) {
 	if resumeID == "" {
 		return nil, nil
 	}
@@ -1264,7 +1264,7 @@ func (a *appender) resumed(ctx context.Context, requested worlds.EventsCreateEve
 // any key is touched: one only the World writes, one on a run older than
 // the event's spec version, one that is not in-band, one on a finished run,
 // and a second call of one correlation ID.
-func (a *appender) checkCall(ctx context.Context, event worlds.EventsCreateEvent) error {
+func (a *appender) checkCall(ctx context.Context, event worlds.EventsCreateRequest) error {
 	minimum := worlds.SpecVersionLocks
 	switch event.EventType {
 	case worlds.EventTypeRateFailed, worlds.EventTypeLockFailed:
@@ -1299,7 +1299,7 @@ func (a *appender) checkCall(ctx context.Context, event worlds.EventsCreateEvent
 // decideCall decides a rate limit or lock write admitted by checkCall and
 // returns the event to commit in place of value, which it returns unchanged
 // with an error. A lock write's handoffs and tick go on its result.
-func (a *appender) decideCall(ctx context.Context, value worlds.EventsCreateEvent) (worlds.EventsCreateEvent, error) {
+func (a *appender) decideCall(ctx context.Context, value worlds.EventsCreateRequest) (worlds.EventsCreateRequest, error) {
 	// The committed event's creation time, which a rate limit slot acquired
 	// at once is never after.
 	at := a.createdAt(value)

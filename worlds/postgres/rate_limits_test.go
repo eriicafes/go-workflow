@@ -103,7 +103,7 @@ func TestRateWritesAreRefused(t *testing.T) {
 	runID := startRun(t, world, "")
 	deadline := time.Now().Add(time.Hour)
 	data, _ := json.Marshal(rateCreated("key", time.Second, deadline))
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band rate_created = %v", err)
 	}
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateCreated, "rate", rateCreated("$reserved", time.Second, deadline)); !errors.Is(err, worlds.ErrRateLimitCallInvalid) {
@@ -186,18 +186,18 @@ func rateTat(t *testing.T, world *World, key string) int64 {
 }
 
 // batchInBand appends events as an in-band batch.
-func batchInBand(t *testing.T, world *World, runID worlds.RunID, events ...worlds.EventsCreateEvent) (worlds.EventBatchResult, error) {
+func batchInBand(t *testing.T, world *World, runID worlds.RunID, events ...worlds.EventsCreateRequest) (worlds.EventBatchResult, error) {
 	t.Helper()
 	count := inBandCount(t, world, runID)
-	return world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: events})
+	return world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: events})
 }
 
 // batchEvent returns an event of data to append in a batch.
-func batchEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateEvent {
+func batchEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateRequest {
 	t.Helper()
 	encoded, err := json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID, Data: encoded}
+	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}
 }

@@ -82,7 +82,7 @@ func newQueue(w *World, concurrency int) *queue {
 
 // Queue deduplicates by IdempotencyKey: while a message with the same key is
 // in flight, it returns that message's ID instead of queueing another.
-func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
+func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
@@ -95,21 +95,21 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 
 // QueueBatch queues the items one after another, and reports an item that
 // failed in its result.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
 // message is one queued message, delivered until a delivery of it succeeds.
 type message struct {
 	id    string
-	input worlds.QueueInput
+	input worlds.QueueParams
 	// meta is the message's QueueMeta, which each delivery completes.
 	meta worlds.QueueMeta
 	// notBefore is when the message is due.
 	notBefore time.Time
 }
 
-func (q *queue) send(input worlds.QueueInput) (string, error) {
+func (q *queue) send(input worlds.QueueParams) (string, error) {
 	q.mu.Lock()
 	if key := input.Opts.IdempotencyKey; key != "" {
 		if id, ok := q.inflight[key]; ok {

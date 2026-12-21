@@ -36,10 +36,10 @@ func AnswerHealthCheck(ctx context.Context, world World, check HealthCheckPayloa
 		return err
 	}
 	runID, name := HealthCheckRunID(check.CorrelationID), HealthCheckStreamName(check.CorrelationID)
-	if err := world.StreamsWrite(ctx, StreamsWriteInput{RunID: runID, Name: name, Chunk: data}); err != nil {
+	if err := world.StreamsWrite(ctx, StreamsWriteParams{RunID: runID, Name: name, Chunk: data}); err != nil {
 		return err
 	}
-	return world.StreamsClose(ctx, StreamsCloseInput{RunID: runID, Name: name})
+	return world.StreamsClose(ctx, StreamsCloseParams{RunID: runID, Name: name})
 }
 
 // HealthCheckRunID returns the run ID a health check's answer is written

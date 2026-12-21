@@ -114,7 +114,7 @@ type callOutcome struct {
 // is appended at at. It replaces the event's type and data with what the
 // World commits in place of the request, and reclaims a run's lock calls
 // when the event ends the run. It changes nothing when it refuses the event.
-func (tx *appendTx) decide(ctx context.Context, run *runEntry, event *worlds.EventsCreateEvent, inBand bool, at time.Time) (callOutcome, error) {
+func (tx *appendTx) decide(ctx context.Context, run *runEntry, event *worlds.EventsCreateRequest, inBand bool, at time.Time) (callOutcome, error) {
 	switch event.EventType {
 	case worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled:
 		handoffs, _, err := tx.reclaim(ctx, run.view.RunID, maxReclaimKeys)
@@ -151,7 +151,7 @@ func (tx *appendTx) decide(ctx context.Context, run *runEntry, event *worlds.Eve
 
 // createRate reserves a rate_created's slot on its key and commits what the
 // reservation decided in its place.
-func (tx *appendTx) createRate(ctx context.Context, run *runEntry, event *worlds.EventsCreateEvent, at time.Time) error {
+func (tx *appendTx) createRate(ctx context.Context, run *runEntry, event *worlds.EventsCreateRequest, at time.Time) error {
 	// One call is one rate_created: a second for the same ID would reserve
 	// another slot for a call already decided.
 	if found, err := tx.correlated(ctx, run, event.CorrelationID, 0); err != nil {
@@ -175,7 +175,7 @@ func (tx *appendTx) createRate(ctx context.Context, run *runEntry, event *worlds
 // reservation decided: rate_acquired when the slot is now, rate_created with
 // AcquireAt when it is later, or rate_failed when it is past the call's
 // deadline. lateWakes is the World's own count of the call's late wakes.
-func (tx *appendTx) reserveRate(ctx context.Context, event *worlds.EventsCreateEvent, data worlds.DataRateCreated, lateWakes uint32, at time.Time) error {
+func (tx *appendTx) reserveRate(ctx context.Context, event *worlds.EventsCreateRequest, data worlds.DataRateCreated, lateWakes uint32, at time.Time) error {
 	call := worlds.RateLimitCall{Key: data.Key, Limit: data.Limit, Period: time.Duration(min(data.PeriodMs, 1<<40)) * time.Millisecond, Burst: data.Burst}
 	// The burst as sent, so a 0 is refused rather than read as no burst.
 	if err := worlds.ValidateRateLimitCall(call); err != nil {
@@ -235,7 +235,7 @@ func (tx *appendTx) reserveRate(ctx context.Context, event *worlds.EventsCreateE
 // acquireRate checks a rate_acquired against the rate_created its
 // CreatedSlot names, and commits that event's recorded slot. A call woken
 // past its grace is reserved again, and one past its deadline fails.
-func (tx *appendTx) acquireRate(ctx context.Context, run *runEntry, event *worlds.EventsCreateEvent, at time.Time) (callOutcome, error) {
+func (tx *appendTx) acquireRate(ctx context.Context, run *runEntry, event *worlds.EventsCreateRequest, at time.Time) (callOutcome, error) {
 	var data worlds.DataRateAcquired
 	if err := json.Unmarshal(event.Data, &data); err != nil || data.CreatedSlot == nil || *data.CreatedSlot < 1 {
 		return callOutcome{}, fmt.Errorf("%w: rate_acquired requires eventData.createdSlot as a positive integer", worlds.ErrEventInvalid)
@@ -291,7 +291,7 @@ func (tx *appendTx) acquireRate(ctx context.Context, run *runEntry, event *world
 // decided in its place: lock_acquired when held now, lock_created with
 // RetryAt when the call waits, or lock_failed. The call is recorded under
 // its run, so the run's end reclaims it.
-func (tx *appendTx) createLock(ctx context.Context, run *runEntry, event *worlds.EventsCreateEvent) (callOutcome, error) {
+func (tx *appendTx) createLock(ctx context.Context, run *runEntry, event *worlds.EventsCreateRequest) (callOutcome, error) {
 	// One call is one lock_created: a second for the same ID would ask for
 	// another slot for a call already decided.
 	if found, err := tx.correlated(ctx, run, event.CorrelationID, 0); err != nil {
@@ -364,7 +364,7 @@ func (tx *appendTx) createLock(ctx context.Context, run *runEntry, event *worlds
 // asked again. It commits lock_acquired once the call holds, or lock_failed
 // when its entry ended. While the call still waits, the key's state commits
 // and the write is refused with a *TooEarlyError, with no event.
-func (tx *appendTx) acquireLock(ctx context.Context, run *runEntry, event *worlds.EventsCreateEvent) (callOutcome, error) {
+func (tx *appendTx) acquireLock(ctx context.Context, run *runEntry, event *worlds.EventsCreateRequest) (callOutcome, error) {
 	var data worlds.DataLockAcquired
 	if err := json.Unmarshal(event.Data, &data); err != nil {
 		return callOutcome{}, fmt.Errorf("%w: lock_acquired data: %w", worlds.ErrEventInvalid, err)
@@ -437,7 +437,7 @@ func (tx *appendTx) acquireLock(ctx context.Context, run *runEntry, event *world
 // releaseLock gives a call's slot back by fencing token, and commits whether
 // it was still held and whether its lease had run out. A token the call
 // never held is refused, and changes nothing.
-func (tx *appendTx) releaseLock(ctx context.Context, run *runEntry, event *worlds.EventsCreateEvent) (callOutcome, error) {
+func (tx *appendTx) releaseLock(ctx context.Context, run *runEntry, event *worlds.EventsCreateRequest) (callOutcome, error) {
 	var data worlds.DataLockReleased
 	if err := json.Unmarshal(event.Data, &data); err != nil || data.FencingToken < 1 {
 		return callOutcome{}, fmt.Errorf("%w: lock_released requires eventData.fencingToken as a positive integer", worlds.ErrEventInvalid)
@@ -587,7 +587,7 @@ func (tx *appendTx) correlated(ctx context.Context, run *runEntry, correlationID
 			return true, nil
 		}
 	}
-	pagination := worlds.Pagination{Limit: 1}
+	pagination := worlds.PaginationOptions{Limit: 1}
 	if after > 0 {
 		pagination.Cursor = string(worlds.EventIDForSlot(after))
 	}
@@ -798,7 +798,7 @@ func sameLockCall(correlationID string, call worlds.LockCall, key *string, concu
 // finishedRunCallRefusal returns the error a rate limit or lock write on a
 // finished run is refused with, and handled reports whether event is one.
 // A lock_released goes on to its release, which a reclaimed call refuses.
-func finishedRunCallRefusal(status worlds.Status, event worlds.EventsCreateEvent) (err error, handled bool) {
+func finishedRunCallRefusal(status worlds.Status, event worlds.EventsCreateRequest) (err error, handled bool) {
 	switch event.EventType {
 	case worlds.EventTypeRateCreated, worlds.EventTypeLockCreated:
 		return fmt.Errorf("%w: cannot record %s: %w", worlds.ErrEntityConflict, event.EventType, &worlds.RunExpiredError{RunStatus: status}), true
@@ -889,7 +889,7 @@ func lockTickID(lockKey, deploymentID string) string {
 }
 
 // setData sets event's type and its data, encoded as JSON.
-func setData(event *worlds.EventsCreateEvent, eventType worlds.EventType, data any) error {
+func setData(event *worlds.EventsCreateRequest, eventType worlds.EventType, data any) error {
 	encoded, err := json.Marshal(data)
 	if err != nil {
 		return err

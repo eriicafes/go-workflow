@@ -10,7 +10,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
+func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
 	if err := checkID("run ID", string(input.RunID)); err != nil {
 		return worlds.Run{}, err
 	}
@@ -26,15 +26,15 @@ func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.
 	return run, err
 }
 
-func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (worlds.Page[worlds.Run], error) {
+func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 200)
 	// The list holds the runs of every tag: only a read of one run is scoped
 	// by tag. An empty status filter matches no runs, and a nil one matches
 	// every status.
 	if input.Status != nil && len(input.Status) == 0 {
-		return worlds.Page[worlds.Run]{Data: []worlds.Run{}}, nil
+		return worlds.PaginatedResponse[worlds.Run]{Data: []worlds.Run{}}, nil
 	}
-	var page worlds.Page[worlds.Run]
+	var page worlds.PaginatedResponse[worlds.Run]
 	err := w.read(ctx, func(s *store) error {
 		records, err := s.listRuns(runFilter{workflowName: input.WorkflowName, statuses: input.Status})
 		if err != nil {
@@ -54,14 +54,14 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (world
 	return page, err
 }
 
-func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
+func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
 	// Sleep on this process's commits, polling for other processes'.
 	deadline := time.Now().Add(input.Timeout)
 	timer := time.NewTimer(input.Timeout)
 	defer timer.Stop()
 	for {
 		changed := w.changed()
-		run, err := w.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: input.ResolveData})
+		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: input.ResolveData})
 		if err != nil || run.Status.Terminal() || !time.Now().Before(deadline) {
 			return run, err
 		}
@@ -71,12 +71,12 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
-func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) error {
+func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) error {
 	data, err := worlds.EncodeAttrSet(input)
 	if err != nil {
 		return err
 	}
-	_, err = w.EventsCreate(ctx, worlds.EventsCreateInput{RunID: input.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeAttrSet, Data: data}})
+	_, err = w.EventsCreate(ctx, worlds.EventsCreateParams{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
 	return err
 }
 
@@ -84,17 +84,17 @@ func matchesRun(run worlds.Run, workflowName string, statuses []worlds.Status) b
 	return (workflowName == "" || run.WorkflowName == workflowName) && (len(statuses) == 0 || slices.Contains(statuses, run.Status))
 }
 
-func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
+func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
 	if err := worlds.CheckDeleteDataInput(input); err != nil {
 		return worlds.RunsDeleteDataManyResult{}, err
 	}
 	if _, err := w.usable(); err != nil {
 		return worlds.RunsDeleteDataManyResult{}, err
 	}
-	results := make([]worlds.DeleteDataResult, len(input.RunIDs))
+	results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
 	deleted := false
 	for index, id := range input.RunIDs {
-		result := worlds.DeleteDataResult{RunID: id}
+		result := worlds.RunsDeleteDataResult{RunID: id}
 		if checkID("run ID", string(id)) != nil {
 			// No run is stored under an unsafe ID.
 			result.Outcome = worlds.DeleteDataNotFound
@@ -132,7 +132,7 @@ func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 				return worlds.RunsDeleteDataManyResult{}, ctxErr
 			}
 			log.Printf("workflow/local: delete the data of run %s: %v", id, err)
-			result = worlds.DeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: true}
+			result = worlds.RunsDeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: true}
 		}
 		deleted = deleted || result.Outcome == worlds.DeleteDataDeleted || result.Outcome == worlds.DeleteDataAlreadyDeleted
 		results[index] = result

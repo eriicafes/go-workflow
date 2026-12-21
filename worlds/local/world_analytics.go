@@ -17,7 +17,7 @@ type analytics struct {
 	world *World
 }
 
-func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInput) (worlds.AnalyticsRun, error) {
+func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
 	// Analytics runs carry no payloads, so the run record alone answers.
 	var run worlds.AnalyticsRun
 	err := a.world.read(ctx, func(s *store) error {
@@ -58,20 +58,20 @@ func (a analytics) matchingRuns(ctx context.Context, workflowName string, status
 	return runs, nil
 }
 
-func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListInput) (worlds.Page[worlds.AnalyticsRun], error) {
+func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListParams) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
 	runs, err := a.matchingRuns(ctx, input.WorkflowName, input.Status, input.StartTime, input.EndTime, input.Attributes)
 	if err != nil {
-		return worlds.Page[worlds.AnalyticsRun]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
 	}
 	pagination := input.Pagination
 	pagination.SortOrder = worlds.SortOrderAscending
 	return keyPage(runs, pagination, func(run worlds.AnalyticsRun) string { return sortKey(run.CreatedAt, string(run.RunID)) })
 }
 
-func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListInput) (worlds.Page[worlds.AnalyticsAttribute], error) {
+func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListParams) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
 	runs, err := a.matchingRuns(ctx, input.WorkflowName, nil, input.StartTime, input.EndTime, nil)
 	if err != nil {
-		return worlds.Page[worlds.AnalyticsAttribute]{}, err
+		return worlds.PaginatedResponse[worlds.AnalyticsAttribute]{}, err
 	}
 	items := map[string]worlds.AnalyticsAttribute{}
 	for _, run := range runs {
@@ -107,7 +107,7 @@ func sortKey(at time.Time, id string) string {
 
 // keyPage sorts analytics values by key in the requested order and returns
 // the page after the opaque cursor, which encodes the last returned key.
-func keyPage[T any](values []T, pagination worlds.Pagination, key func(T) string) (worlds.Page[T], error) {
+func keyPage[T any](values []T, pagination worlds.PaginationOptions, key func(T) string) (worlds.PaginatedResponse[T], error) {
 	descending := pagination.SortOrder == worlds.SortOrderDescending
 	slices.SortFunc(values, func(a, b T) int {
 		if descending {
@@ -133,7 +133,7 @@ func keyPage[T any](values []T, pagination worlds.Pagination, key func(T) string
 	if pagination.Limit > 0 {
 		end = min(start+pagination.Limit, len(values))
 	}
-	page := worlds.Page[T]{Data: values[start:end], HasMore: end < len(values)}
+	page := worlds.PaginatedResponse[T]{Data: values[start:end], HasMore: end < len(values)}
 	if page.Data == nil {
 		page.Data = []T{}
 	}

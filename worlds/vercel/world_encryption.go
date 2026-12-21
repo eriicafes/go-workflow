@@ -54,7 +54,7 @@ func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, dep
 		// A run the backend does not have yet, such as one whose first
 		// delivery arrives before its run_created lands, was started here and
 		// is pinned to this World's deployment.
-		run, err := w.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
 		switch {
 		case err == nil:
 			deploymentID = run.DeploymentID

@@ -28,11 +28,11 @@ const (
 // stream's other chunks. Writers of one stream take its advisory lock, so each
 // new id follows the stream's last.
 
-func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
-	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
+func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
+	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
 
-func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 	})
 }
 
-func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
+func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -143,10 +143,10 @@ func incrementULID(id ulid.ULID) ulid.ULID {
 	return id
 }
 
-func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResult, error) {
+func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
 	start, err := worlds.StreamsStartIndex(ctx, w, input)
 	if err != nil {
-		return worlds.StreamChunksResult{}, err
+		return worlds.StreamChunksResponse{}, err
 	}
 	// A cursor that does not decode reads from the start.
 	if value, err := strconv.Atoi(input.Cursor); input.Cursor != "" && err == nil && value >= 0 {
@@ -169,7 +169,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 		select {
 		case <-ctx.Done():
 			release()
-			return worlds.StreamChunksResult{}, ctx.Err()
+			return worlds.StreamChunksResponse{}, ctx.Err()
 		case <-wake:
 		case <-timer.C:
 		}
@@ -179,8 +179,8 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 
 // readChunks reads the stream's state and chunks in one transaction, so the
 // page is consistent with Done.
-func (w *World) readChunks(ctx context.Context, name string, start, limit int) (worlds.StreamChunksResult, bool, error) {
-	var result worlds.StreamChunksResult
+func (w *World) readChunks(ctx context.Context, name string, start, limit int) (worlds.StreamChunksResponse, bool, error) {
+	var result worlds.StreamChunksResponse
 	available := false
 	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var closed bool
@@ -195,7 +195,7 @@ func (w *World) readChunks(ctx context.Context, name string, start, limit int) (
 			return err
 		}
 		total := int(count)
-		result = worlds.StreamChunksResult{Data: []worlds.StreamChunk{}, Done: closed, RetryAfter: streamRetryAfter, Cursor: strconv.Itoa(start)}
+		result = worlds.StreamChunksResponse{Data: []worlds.StreamChunk{}, Done: closed, RetryAfter: streamRetryAfter, Cursor: strconv.Itoa(start)}
 		if start >= total {
 			return nil
 		}
@@ -222,18 +222,18 @@ func (w *World) readChunks(ctx context.Context, name string, start, limit int) (
 	return result, available, err
 }
 
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfo, error) {
-	var info worlds.StreamInfo
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+	var info worlds.StreamInfoResponse
 	var count int64
 	err := w.pool.QueryRow(ctx, w.q(`SELECT count(*) FILTER (WHERE NOT eof), coalesce(bool_or(eof), false) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), input.Name).Scan(&count, &info.Done)
 	if err != nil {
-		return worlds.StreamInfo{}, err
+		return worlds.StreamInfoResponse{}, err
 	}
 	info.TailIndex = int(count) - 1
 	return info, nil
 }
 
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
 	rows, err := w.pool.Query(ctx, w.q(`SELECT DISTINCT stream_id COLLATE "C" FROM workflow.workflow_stream_chunks WHERE run_id = $1 ORDER BY 1`), input.RunID)
 	if err != nil {
 		return nil, err

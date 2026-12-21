@@ -63,7 +63,7 @@ func StreamReadHandler(world World) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
-		readStream(r.Context(), w, world, StreamsGetChunksInput{
+		readStream(r.Context(), w, world, StreamsGetChunksOptions{
 			RunID:      RunID(r.PathValue("runId")),
 			Name:       r.PathValue("name"),
 			StartIndex: startIndex,
@@ -72,7 +72,7 @@ func StreamReadHandler(world World) http.Handler {
 	})
 }
 
-func readStream(ctx context.Context, w http.ResponseWriter, world World, input StreamsGetChunksInput) {
+func readStream(ctx context.Context, w http.ResponseWriter, world World, input StreamsGetChunksOptions) {
 	controller := http.NewResponseController(w)
 	lastSent := time.Now()
 	send := func(meta any, body []byte) bool {

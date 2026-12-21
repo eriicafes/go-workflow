@@ -43,8 +43,8 @@ func conformQueue(t *testing.T, world worlds.World) {
 }
 
 // sdkBatch returns a batch of messages for one queue.
-func sdkBatch(inputs ...worlds.QueueInput) worlds.QueueBatchInput {
-	batch := worlds.QueueBatchInput{QueueName: inputs[0].QueueName}
+func sdkBatch(inputs ...worlds.QueueParams) worlds.QueueBatchParams {
+	batch := worlds.QueueBatchParams{QueueName: inputs[0].QueueName}
 	for _, input := range inputs {
 		batch.Items = append(batch.Items, worlds.QueueBatchItem{Message: input.Message, Opts: input.Opts})
 	}

@@ -236,7 +236,7 @@ The same step queued as a step delivery records `step_created` before its
 Read the log from any World:
 
 ```go
-page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
 for _, event := range page.Data {
 	fmt.Println(event.EventID, event.EventType, event.CorrelationID)
 }

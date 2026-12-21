@@ -17,7 +17,7 @@ import (
 // in its place: rate_acquired when the slot is now, rate_created with
 // acquireAt when it is later, or rate_failed past the call's deadline, when
 // nothing is reserved.
-func (m *World) createRateLocked(runID worlds.RunID, requested worlds.EventsCreateEvent, at time.Time) (worlds.EventType, []byte, error) {
+func (m *World) createRateLocked(runID worlds.RunID, requested worlds.EventsCreateRequest, at time.Time) (worlds.EventType, []byte, error) {
 	// One call is one rate_created request: a second for the same ID would
 	// reserve another slot for a call already decided.
 	if m.hasCorrelationEventAfterLocked(runID, requested.CorrelationID, 0) {
@@ -39,7 +39,7 @@ func (m *World) createRateLocked(runID worlds.RunID, requested worlds.EventsCrea
 // rate_created its createdSlot names, and within the call's grace commits
 // that event's acquireAt. A call woken past its grace is reserved again,
 // and what that decided is committed in its place.
-func (m *World) acquireRateLocked(runID worlds.RunID, requested worlds.EventsCreateEvent, at time.Time) (worlds.EventType, []byte, error) {
+func (m *World) acquireRateLocked(runID worlds.RunID, requested worlds.EventsCreateRequest, at time.Time) (worlds.EventType, []byte, error) {
 	var request worlds.DataRateAcquired
 	if err := json.Unmarshal(requested.Data, &request); err != nil || request.CreatedSlot == nil || *request.CreatedSlot < 1 {
 		return "", nil, fmt.Errorf("%w: rate_acquired requires eventData.createdSlot as a positive integer", worlds.ErrEventInvalid)

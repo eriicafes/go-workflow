@@ -26,11 +26,11 @@ func TestCapabilitiesDeclareRateLimitsAndLocks(t *testing.T) {
 func TestRunsAreCreatedAtTheMintedSpecVersion(t *testing.T) {
 	world := lockWorld(t)
 	runID := lockRun(t, world, "")
-	run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(context.Background(), worlds.RunsGetParams{RunID: runID})
 	if err != nil || run.SpecVersion != worlds.SpecVersionLocks {
 		t.Fatalf("run spec version = %d err = %v", run.SpecVersion, err)
 	}
-	created, err := world.EventsGet(context.Background(), worlds.EventsGetInput{RunID: runID, EventID: worlds.EventIDForSlot(1)})
+	created, err := world.EventsGet(context.Background(), worlds.EventsGetParams{RunID: runID, EventID: worlds.EventIDForSlot(1)})
 	if err != nil || created.SpecVersion != worlds.SpecVersionLocks {
 		t.Fatalf("run_created spec version = %d err = %v", created.SpecVersion, err)
 	}
@@ -54,7 +54,7 @@ func TestRateLimitReservesSlotsOnTheKey(t *testing.T) {
 		t.Fatalf("waiting call = %s err = %v, want a later acquireAt", second.Data, err)
 	}
 	// Its event holds what was committed, not the request.
-	stored, err := world.EventsGet(context.Background(), worlds.EventsGetInput{RunID: runID, EventID: second.EventID})
+	stored, err := world.EventsGet(context.Background(), worlds.EventsGetParams{RunID: runID, EventID: second.EventID})
 	if err != nil || stored.EventType != worlds.EventTypeRateCreated || string(stored.Data) != string(second.Data) {
 		t.Fatalf("stored = %+v err = %v", stored, err)
 	}
@@ -88,7 +88,7 @@ func TestRateLimitRefusals(t *testing.T) {
 	ctx := context.Background()
 	call := worlds.DataRateCreated{Key: "api", Limit: 1, PeriodMs: 1000, ExpiresAt: time.Now().Add(time.Hour)}
 	data, _ := json.Marshal(call)
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate_out", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate_out", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band call error = %v", err)
 	}
 	if _, err := inBand(t, world, runID, worlds.EventTypeRateFailed, "rate_failed", worlds.DataRateFailed{Reason: "max_wait"}); !errors.Is(err, worlds.ErrEventInvalid) {
@@ -130,7 +130,7 @@ func TestRateEventsInABatch(t *testing.T) {
 	world := lockWorld(t)
 	runID := lockRun(t, world, "")
 	call := worlds.DataRateCreated{Key: "batched", Limit: 1, PeriodMs: 60_000, ExpiresAt: time.Now().Add(time.Hour)}
-	batch := inBandBatch(t, world, runID, []worlds.EventsCreateEvent{
+	batch := inBandBatch(t, world, runID, []worlds.EventsCreateRequest{
 		lockEvent(t, worlds.EventTypeRateCreated, "rate_a", call),
 		lockEvent(t, worlds.EventTypeRateCreated, "rate_b", call),
 	})
@@ -148,12 +148,12 @@ func TestBatchOutcomeBarrier(t *testing.T) {
 	runID := lockRun(t, world, "")
 	refused := lockEvent(t, worlds.EventTypeStepCompleted, "step_missing", worlds.DataStepResult{})
 	later := lockEvent(t, worlds.EventTypeWaitCreated, "wait_after", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
-	batch := inBandBatch(t, world, runID, []worlds.EventsCreateEvent{refused, later})
+	batch := inBandBatch(t, world, runID, []worlds.EventsCreateRequest{refused, later})
 	if batch.Results[0].Err == nil || !errors.Is(batch.Results[1].Err, worlds.ErrStepNotStartable) || batch.AllocatedEventCount != 0 {
 		t.Fatalf("in-band batch = %+v", batch)
 	}
 	// An out-of-band batch orders only each entity's own events.
-	outOfBand, err := world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateEvent{refused, later}})
+	outOfBand, err := world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{refused, later}})
 	if err != nil || outOfBand.Results[0].Err == nil || outOfBand.Results[1].Err != nil {
 		t.Fatalf("out-of-band batch = %+v err = %v", outOfBand, err)
 	}
@@ -167,21 +167,21 @@ func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
 	event := lockEvent(t, worlds.EventTypeWaitCreated, "wait_marked", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
 	event.ConsumedThrough = &through
 	count := inBandCount(t, world, runID)
-	result, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event, Options: worlds.EventsCreateOptions{InBandCount: &count}})
+	result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event, InBandCount: &count})
 	if err != nil || result.Event == nil || result.Event.ConsumedThrough == nil || *result.Event.ConsumedThrough != 1 || result.Wait == nil {
 		t.Fatalf("result = %+v err = %v", result, err)
 	}
 	step := lockEvent(t, worlds.EventTypeStepCreated, "step_marked", worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
 	step.ConsumedThrough = &through
 	count = inBandCount(t, world, runID)
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: []worlds.EventsCreateEvent{step}})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: []worlds.EventsCreateRequest{step}})
 	if err != nil || batch.Results[0].Err != nil || batch.Results[0].Event == nil || batch.Results[0].Event.ConsumedThrough == nil || batch.Results[0].Step == nil {
 		t.Fatalf("batch = %+v err = %v", batch, err)
 	}
 	// An out-of-band write records none.
 	outOfBand := lockEvent(t, worlds.EventTypeWaitCreated, "wait_unmarked", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
 	outOfBand.ConsumedThrough = &through
-	if result, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: outOfBand}); err != nil || result.Event != nil {
+	if result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: outOfBand}); err != nil || result.Event != nil {
 		t.Fatalf("out-of-band result = %+v err = %v", result, err)
 	}
 	events := allEvents(t, world, runID)
@@ -387,7 +387,7 @@ func lockWorld(t *testing.T) *World {
 func lockRun(t *testing.T, world *World, deployment string) worlds.RunID {
 	t.Helper()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "locks", DeploymentID: deployment, Input: []byte(`"input"`)}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "locks", DeploymentID: deployment, Input: []byte(`"input"`)}); err != nil {
 		t.Fatal(err)
 	}
 	return runID
@@ -397,14 +397,14 @@ func lockRun(t *testing.T, world *World, deployment string) worlds.RunID {
 func inBand(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) (worlds.EventResult, error) {
 	t.Helper()
 	count := inBandCount(t, world, runID)
-	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: lockEvent(t, eventType, correlationID, data), Options: worlds.EventsCreateOptions{InBandCount: &count}})
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: lockEvent(t, eventType, correlationID, data), InBandCount: &count})
 }
 
 // inBandBatch appends events as one in-band batch.
-func inBandBatch(t *testing.T, world *World, runID worlds.RunID, events []worlds.EventsCreateEvent) worlds.EventBatchResult {
+func inBandBatch(t *testing.T, world *World, runID worlds.RunID, events []worlds.EventsCreateRequest) worlds.EventBatchResult {
 	t.Helper()
 	count := inBandCount(t, world, runID)
-	batch, err := world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: events})
+	batch, err := world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: events})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,21 +413,21 @@ func inBandBatch(t *testing.T, world *World, runID worlds.RunID, events []worlds
 
 func inBandCount(t *testing.T, world *World, runID worlds.RunID) int {
 	t.Helper()
-	run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(context.Background(), worlds.RunsGetParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return run.InBandCount
 }
 
-func lockEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateEvent {
+func lockEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateRequest {
 	t.Helper()
-	return worlds.EventsCreateEvent{EventType: eventType, CorrelationID: correlationID, Data: mustJSON(t, data)}
+	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: mustJSON(t, data)}
 }
 
 func allEvents(t *testing.T, world *World, runID worlds.RunID) []worlds.Event {
 	t.Helper()
-	page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID, Pagination: worlds.Pagination{Limit: 1000}})
+	page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 1000}})
 	if err != nil {
 		t.Fatal(err)
 	}

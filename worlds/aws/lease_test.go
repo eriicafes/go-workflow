@@ -40,7 +40,7 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 
 	// Step deliveries and intermediate hops are never held.
 	resumeAt, hopAt := time.Now().Add(time.Hour), time.Now()
-	for _, input := range []worlds.QueueInput{
+	for _, input := range []worlds.QueueParams{
 		testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a", StepID: "step_1"}, worlds.QueueOptions{}),
 		testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a", WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1", ResumeAt: &resumeAt, HopAt: &hopAt}}, worlds.QueueOptions{}),
 	} {

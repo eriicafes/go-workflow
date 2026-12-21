@@ -59,7 +59,7 @@ func vectorDecode(value any, kind string, target any) error {
 var vectorKinds = map[string]map[string]string{
 	"ResultWorldResultOrWorldError": {"ok": "object:WorldResult", "err": "object:WorldError"},
 	"WorldResult": {
-		"run": "object:Run", "events": "object:EventsPage", "event": "object:EventResult",
+		"run": "object:Run", "events": "object:EventsListResponse", "event": "object:EventResult",
 		"eventBatch": "object:EventBatchResult", "queuedBatch": "array:object:ResultQueueResultOrWorldError",
 		"encryptionKey": "bytes", "lockTick": "object:LockTickResult",
 	},

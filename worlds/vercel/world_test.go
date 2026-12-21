@@ -395,7 +395,7 @@ func TestProxyCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = world.StepsGet(context.Background(), worlds.StepsGetInput{RunID: "wrun_1", StepID: "step_1"})
+	_, _ = world.StepsGet(context.Background(), worlds.StepsGetParams{RunID: "wrun_1", StepID: "step_1"})
 	if header.Get("Authorization") != "Bearer vercel-token" || header.Get("X-Vercel-Project-Id") != "prj_1" || header.Get("X-Vercel-Team-Id") != "team_1" || header.Get("X-Vercel-Environment") != "preview" || header.Get("X-Vercel-Trusted-Oidc-Idp-Token") != "" {
 		t.Fatalf("proxy headers = %v", header)
 	}
@@ -436,11 +436,11 @@ func TestRetention(t *testing.T) {
 		{string(worlds.NewRunID()), "kept", nil, ""},
 		{string(worlds.NewRunID()), "deleted", map[string]string{worlds.RetentionAttribute: "default"}, "default"},
 	} {
-		_, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: worlds.RunID(test.runID), WorkflowName: test.workflow, Attributes: test.attributes, AllowReservedAttributes: true})
+		_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: worlds.RunID(test.runID), WorkflowName: test.workflow, Attributes: test.attributes, AllowReservedAttributes: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(test.runID)})
+		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(test.runID)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -454,21 +454,21 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	all, _, backend := newWorlds(t, 1)
 	world := all[0]
 	ctx := context.WithValue(context.Background(), requestIDKey{}, "iad1::abc-123")
-	runID, err := worlds.CreateRun(ctx, world, worlds.ClientRunsCreateInput{EventsCreateRunInput: worlds.EventsCreateRunInput{WorkflowName: "wf"}})
+	runID, err := worlds.CreateRun(ctx, world, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{WorkflowName: "wf"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := worlds.EncodeRunFailed(worlds.ErrMaxEventsExceeded, worlds.PayloadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunFailed, Data: data}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunFailed, Data: data}}); err != nil {
 		t.Fatal(err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,14 +489,14 @@ func TestRunsCreatedInARegionAreRoutedThere(t *testing.T) {
 	world := all[0]
 	ctx := context.Background()
 	client := worlds.NewClient(world)
-	runID, err := client.RunsNewID(ctx, worlds.ClientRunsNewIDInput{Region: RegionSYD1})
+	runID, err := client.RunsNewID(ctx, worlds.ClientRunsNewIDParams{Region: RegionSYD1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if region, ok := world.RegionForRunID(runID); !ok || region != RegionSYD1 {
 		t.Fatalf("run %s region = %s, %t", runID, region, ok)
 	}
-	if _, err := client.RunsCreate(ctx, worlds.ClientRunsCreateInput{EventsCreateRunInput: worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "wf"}}); err != nil {
+	if _, err := client.RunsCreate(ctx, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf"}}); err != nil {
 		t.Fatal(err)
 	}
 	if region := messageRegion(runID); region != RegionSYD1 {
@@ -515,14 +515,14 @@ func TestRunFilterRefusals(t *testing.T) {
 	worldsList, _, _ := newWorlds(t, 1)
 	world, ctx := worldsList[0], context.Background()
 	statuses := []worlds.Status{worlds.StatusRunning, worlds.StatusCompleted}
-	if _, err := world.RunsList(ctx, worlds.RunsListInput{Status: statuses}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.RunsList(ctx, worlds.RunsListParams{Status: statuses}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("RunsList by two statuses: %v", err)
 	}
-	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListInput{Status: statuses}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{Status: statuses}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("analytics RunsList by two statuses: %v", err)
 	}
 	start := time.Now()
-	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListInput{StartTime: &start}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{StartTime: &start}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("analytics RunsList with one bound: %v", err)
 	}
 }

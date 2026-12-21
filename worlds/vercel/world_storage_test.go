@@ -20,7 +20,7 @@ func TestStepsListReturnsANotFound(t *testing.T) {
 	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, http.StatusNotFound, "run-not-found", "run not found")
 	})
-	if _, err := world.StepsList(context.Background(), worlds.StepsListInput{RunID: "wrun_1"}); statusOf(err) != http.StatusNotFound {
+	if _, err := world.StepsList(context.Background(), worlds.StepsListParams{RunID: "wrun_1"}); statusOf(err) != http.StatusNotFound {
 		t.Fatalf("steps of a missing run = %v, want the backend's 404", err)
 	}
 }
@@ -29,7 +29,7 @@ func TestListsKeepTheCursorOnTheLastPage(t *testing.T) {
 	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeCBOR(writer, map[string]any{"data": []map[string]any{}, "cursor": "resume", "hasMore": false})
 	})
-	page, err := world.StepsList(context.Background(), worlds.StepsListInput{RunID: "wrun_1"})
+	page, err := world.StepsList(context.Background(), worlds.StepsListParams{RunID: "wrun_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,15 +40,15 @@ func TestListsKeepTheCursorOnTheLastPage(t *testing.T) {
 	all, _, _ := newWorlds(t, 1)
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if _, err := all[0].EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "cursor", Input: []byte(`"x"`)}); err != nil {
+	if _, err := all[0].EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "cursor", Input: []byte(`"x"`)}); err != nil {
 		t.Fatal(err)
 	}
-	events, err := all[0].EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	events, err := all[0].EventsList(ctx, worlds.EventsListParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if events.HasMore || len(events.Data) == 0 || events.Cursor == "" {
-		t.Fatalf("last events page = %+v, want the backend's cursor", events.Page)
+		t.Fatalf("last events page = %+v, want the backend's cursor", events.PaginatedResponse)
 	}
 }
 
@@ -87,7 +87,7 @@ func TestRunsWaitFallsBackToPlainReads(t *testing.T) {
 			shorten(t, &runWaitHeadroom, 10*time.Millisecond)
 			shorten(t, &defaultRequestTimeout, 60*time.Millisecond)
 		}
-		run, err := world.RunsWaitForTerminalStatus(context.Background(), worlds.RunsWaitForTerminalStatusInput{RunID: "wrun_1", Timeout: time.Minute})
+		run, err := world.RunsWaitForTerminalStatus(context.Background(), worlds.RunsWaitForTerminalStatusParams{RunID: "wrun_1", Timeout: time.Minute})
 		if err != nil || run.Status != worlds.StatusCompleted || held.Load() != test.held || plain.Load() != 1 {
 			t.Errorf("%s: %+v, %v after %d held and %d plain reads, want the run from one plain read", test.name, run.Status, err, held.Load(), plain.Load())
 		}
@@ -96,7 +96,7 @@ func TestRunsWaitFallsBackToPlainReads(t *testing.T) {
 	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, http.StatusBadRequest, "validation-error", "no")
 	})
-	if _, err := world.RunsWaitForTerminalStatus(context.Background(), worlds.RunsWaitForTerminalStatusInput{RunID: "wrun_1", Timeout: time.Minute}); statusOf(err) != http.StatusBadRequest {
+	if _, err := world.RunsWaitForTerminalStatus(context.Background(), worlds.RunsWaitForTerminalStatusParams{RunID: "wrun_1", Timeout: time.Minute}); statusOf(err) != http.StatusBadRequest {
 		t.Fatalf("refused wait = %v, want the backend's 400", err)
 	}
 }
@@ -109,12 +109,12 @@ func TestRunsWaitAsksForTheHoldItsDeadlineAllows(t *testing.T) {
 		writeCBOR(writer, map[string]any{"runId": "wrun_1", "status": "completed"})
 	})
 	ctx := context.Background()
-	if _, err := world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: "wrun_1", Timeout: time.Hour}); err != nil {
+	if _, err := world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: "wrun_1", Timeout: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	// With a deadline no longer than the headroom, there is no hold to ask for.
 	t.Setenv("WORKFLOW_REQUEST_TIMEOUT_MS", "10000")
-	if _, err := world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: "wrun_1", Timeout: time.Hour}); err != nil {
+	if _, err := world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: "wrun_1", Timeout: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"50000", ""}; !reflect.DeepEqual(waits, want) {
@@ -142,11 +142,11 @@ func TestEntityViewsReturnPayloadsUncompressed(t *testing.T) {
 			}
 		})
 		ctx := context.Background()
-		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_1"})
+		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_1"})
 		if err != nil || !bytes.Equal(run.Input, plain) || !bytes.Equal(run.Output, encrypted) {
 			t.Fatalf("%s run = input %d bytes, output %q, %v, want the payload inside the compression and the encrypted one as stored", codec, len(run.Input), run.Output, err)
 		}
-		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: "wrun_1", StepID: "step_1"})
+		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: "wrun_1", StepID: "step_1"})
 		if err != nil || !bytes.Equal(step.Input, plain) || !bytes.Equal(step.Output, plain) {
 			t.Fatalf("%s step = %d and %d bytes, %v", codec, len(step.Input), len(step.Output), err)
 		}
@@ -168,7 +168,7 @@ func TestEntityViewsReadTaggedPayloads(t *testing.T) {
 		}
 		writeCBOR(writer, map[string]any{"runId": "wrun_1", "status": "running", "input": uint8Array(input), "createdAt": time.Now(), "updatedAt": time.Now()})
 	})
-	run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: "wrun_1"})
+	run, err := world.RunsGet(context.Background(), worlds.RunsGetParams{RunID: "wrun_1"})
 	if err != nil || !bytes.Equal(run.Input, input) {
 		t.Fatalf("run input = %q err=%v, want %q", run.Input, err, input)
 	}

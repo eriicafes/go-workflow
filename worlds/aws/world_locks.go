@@ -14,7 +14,7 @@ var _ worlds.Locks = (*World)(nil)
 // heads, and names the next tick while the tick's deployment has calls
 // waiting on the key. A tick the World never named, or whose item expired,
 // does nothing and names no next tick.
-func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
+func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.LocksTickResult{}, err
 	}

@@ -37,25 +37,25 @@ func TestLockWritesNameTheTickOfTheirKey(t *testing.T) {
 func newCallRun(t *testing.T, w *World) worlds.RunID {
 	t.Helper()
 	runID := worlds.NewRunID()
-	if _, err := w.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "lockWorkflow", DeploymentID: "dpl_lock", Input: []byte(`[]`)}); err != nil {
+	if _, err := w.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "lockWorkflow", DeploymentID: "dpl_lock", Input: []byte(`[]`)}); err != nil {
 		t.Fatal(err)
 	}
-	commit(t, w, runID, worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted})
+	commit(t, w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted})
 	return runID
 }
 
 // write appends event to the run in band, at the run's current count.
-func write(w *World, runID worlds.RunID, event worlds.EventsCreateEvent) (worlds.EventResult, error) {
-	page, err := w.EventsList(context.Background(), worlds.EventsListInput{RunID: runID})
+func write(w *World, runID worlds.RunID, event worlds.EventsCreateRequest) (worlds.EventResult, error) {
+	page, err := w.EventsList(context.Background(), worlds.EventsListParams{RunID: runID})
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
 	count := page.Snapshot.InBandCount
-	return w.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: event, Options: worlds.EventsCreateOptions{InBandCount: &count}})
+	return w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event, InBandCount: &count})
 }
 
 // commit writes event in band and fails the test unless it commits.
-func commit(t *testing.T, w *World, runID worlds.RunID, event worlds.EventsCreateEvent) worlds.EventResult {
+func commit(t *testing.T, w *World, runID worlds.RunID, event worlds.EventsCreateRequest) worlds.EventResult {
 	t.Helper()
 	result, err := write(w, runID, event)
 	if err != nil {
@@ -67,7 +67,7 @@ func commit(t *testing.T, w *World, runID worlds.RunID, event worlds.EventsCreat
 // complete completes the run in band.
 func complete(t *testing.T, w *World, runID worlds.RunID) worlds.EventResult {
 	t.Helper()
-	return commit(t, w, runID, worlds.EventsCreateEvent{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":null}`)})
+	return commit(t, w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":null}`)})
 }
 
 // calls numbers the calls the tests make.
@@ -79,27 +79,27 @@ func nextCall(prefix string) string {
 }
 
 // lockCreated returns a new lock call's lock_created request.
-func lockCreated(key string, concurrency uint64, lease time.Duration) worlds.EventsCreateEvent {
+func lockCreated(key string, concurrency uint64, lease time.Duration) worlds.EventsCreateRequest {
 	data, _ := json.Marshal(worlds.DataLockCreated{Key: key, Concurrency: concurrency, LeaseTTLMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1", LockTicks: true})
-	return worlds.EventsCreateEvent{EventType: worlds.EventTypeLockCreated, CorrelationID: nextCall("lock"), Data: data, SpecVersion: worlds.SpecVersionLocks}
+	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: nextCall("lock"), Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
 // lockAcquired returns the lock_acquired a waiting call writes once woken.
-func lockAcquired(t *testing.T, w *World, runID worlds.RunID, waiting worlds.EventResult) worlds.EventsCreateEvent {
+func lockAcquired(t *testing.T, w *World, runID worlds.RunID, waiting worlds.EventResult) worlds.EventsCreateRequest {
 	t.Helper()
 	slot := slotOf(t, waiting)
 	data, _ := json.Marshal(worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true})
-	return worlds.EventsCreateEvent{EventType: worlds.EventTypeLockAcquired, CorrelationID: correlationOf(t, w, runID, waiting), Data: data, SpecVersion: worlds.SpecVersionLocks}
+	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockAcquired, CorrelationID: correlationOf(t, w, runID, waiting), Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
 // lockReleased returns a lock call's lock_released of token.
-func lockReleased(correlationID string, token uint64) worlds.EventsCreateEvent {
+func lockReleased(correlationID string, token uint64) worlds.EventsCreateRequest {
 	data, _ := json.Marshal(worlds.DataLockReleased{FencingToken: token})
-	return worlds.EventsCreateEvent{EventType: worlds.EventTypeLockReleased, CorrelationID: correlationID, Data: data, SpecVersion: worlds.SpecVersionLocks}
+	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockReleased, CorrelationID: correlationID, Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
 // withData returns event with fields set in its Data.
-func withData(t *testing.T, event worlds.EventsCreateEvent, fields map[string]any) worlds.EventsCreateEvent {
+func withData(t *testing.T, event worlds.EventsCreateRequest, fields map[string]any) worlds.EventsCreateRequest {
 	t.Helper()
 	merged := decode[map[string]any](t, event.Data)
 	if event.EventType == worlds.EventTypeLockAcquired || event.EventType == worlds.EventTypeRateAcquired {
@@ -129,7 +129,7 @@ func slotOf(t *testing.T, result worlds.EventResult) uint64 {
 // correlationOf returns the correlation ID of a committed event.
 func correlationOf(t *testing.T, w *World, runID worlds.RunID, result worlds.EventResult) string {
 	t.Helper()
-	event, err := w.EventsGet(context.Background(), worlds.EventsGetInput{RunID: runID, EventID: result.EventID})
+	event, err := w.EventsGet(context.Background(), worlds.EventsGetParams{RunID: runID, EventID: result.EventID})
 	if err != nil {
 		t.Fatal(err)
 	}

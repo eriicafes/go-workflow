@@ -110,7 +110,7 @@ func cloneHook(value worlds.Hook) worlds.Hook {
 // string that sorts as the values do ascending. Its cursor is the last
 // value's key, so a page after it starts after that value however many
 // values were added since.
-func keysetPage[T any](values []T, pagination worlds.Pagination, key func(T) string) worlds.Page[T] {
+func keysetPage[T any](values []T, pagination worlds.PaginationOptions, key func(T) string) worlds.PaginatedResponse[T] {
 	limit := pagination.Limit
 	if limit <= 0 {
 		limit = len(values)
@@ -127,7 +127,7 @@ func keysetPage[T any](values []T, pagination worlds.Pagination, key func(T) str
 		}
 	}
 	end := min(start+limit, len(values))
-	result := worlds.Page[T]{Data: values[start:end], HasMore: end < len(values)}
+	result := worlds.PaginatedResponse[T]{Data: values[start:end], HasMore: end < len(values)}
 	// The last page's cursor resumes after it.
 	if end > start {
 		result.Cursor = key(values[end-1])
@@ -143,7 +143,7 @@ func entityKey(createdAt time.Time, id string) string {
 	return fmt.Sprintf("%020d|%s", createdAt.UnixNano(), id)
 }
 
-func page[T any](values []T, pagination worlds.Pagination) worlds.Page[T] {
+func page[T any](values []T, pagination worlds.PaginationOptions) worlds.PaginatedResponse[T] {
 	limit := pagination.Limit
 	if limit <= 0 {
 		limit = len(values)
@@ -158,7 +158,7 @@ func page[T any](values []T, pagination worlds.Pagination) worlds.Page[T] {
 		start = len(values)
 	}
 	end := min(start+limit, len(values))
-	result := worlds.Page[T]{Data: values[start:end], HasMore: end < len(values)}
+	result := worlds.PaginatedResponse[T]{Data: values[start:end], HasMore: end < len(values)}
 	// The last page's cursor resumes after it.
 	if end > start {
 		result.Cursor = strconv.Itoa(end)

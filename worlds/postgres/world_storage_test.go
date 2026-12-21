@@ -75,42 +75,42 @@ func TestListsOrderByID(t *testing.T) {
 	// The later ID is stored first.
 	earlier, later := worlds.NewRunID(), worlds.NewRunID()
 	for _, id := range []worlds.RunID{later, earlier} {
-		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: id, WorkflowName: "ordered"}); err != nil {
+		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: id, WorkflowName: "ordered"}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	runs, err := world.RunsList(ctx, worlds.RunsListInput{WorkflowName: "ordered", Pagination: worlds.Pagination{Limit: 1}})
+	runs, err := world.RunsList(ctx, worlds.RunsListParams{WorkflowName: "ordered", Pagination: worlds.PaginationOptions{Limit: 1}})
 	if err != nil || len(runs.Data) != 1 || runs.Data[0].RunID != later || !runs.HasMore || runs.Cursor != string(later) {
 		t.Fatalf("first page of runs = %#v err=%v, want %s", runs, err, later)
 	}
-	runs, err = world.RunsList(ctx, worlds.RunsListInput{WorkflowName: "ordered", Pagination: worlds.Pagination{Cursor: runs.Cursor}})
+	runs, err = world.RunsList(ctx, worlds.RunsListParams{WorkflowName: "ordered", Pagination: worlds.PaginationOptions{Cursor: runs.Cursor}})
 	if err != nil || len(runs.Data) != 1 || runs.Data[0].RunID != earlier || runs.Cursor != string(earlier) {
 		t.Fatalf("second page of runs = %#v err=%v, want %s", runs, err, earlier)
 	}
 	for _, step := range []string{"step_02", "step_01"} {
 		data, _ := json.Marshal(worlds.DataStepCreated{StepName: "s"})
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: earlier, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepCreated, CorrelationID: step, Data: data}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: earlier, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: step, Data: data}}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: earlier})
+	steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: earlier})
 	if err != nil || len(steps.Data) != 2 || steps.Data[0].StepID != "step_02" || steps.Data[1].StepID != "step_01" || steps.Cursor != "step_01" {
 		t.Fatalf("steps = %#v err=%v", steps, err)
 	}
 	for _, hook := range []string{"hook_02", "hook_01"} {
 		data, _ := json.Marshal(worlds.DataHookCreated{Token: hook + string(earlier)})
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: earlier, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: hook, Data: data}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: earlier, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hook, Data: data}}); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	hooks, err := world.HooksList(ctx, worlds.HooksListInput{RunID: earlier, Pagination: worlds.Pagination{Limit: 1}})
+	hooks, err := world.HooksList(ctx, worlds.HooksListParams{RunID: earlier, Pagination: worlds.PaginationOptions{Limit: 1}})
 	if err != nil || len(hooks.Data) != 1 || hooks.Data[0].HookID != "hook_01" || hooks.Cursor != "hook_01" {
 		t.Fatalf("first page of hooks = %#v err=%v", hooks, err)
 	}
-	hooks, err = world.HooksList(ctx, worlds.HooksListInput{RunID: earlier, Pagination: worlds.Pagination{Cursor: hooks.Cursor}})
+	hooks, err = world.HooksList(ctx, worlds.HooksListParams{RunID: earlier, Pagination: worlds.PaginationOptions{Cursor: hooks.Cursor}})
 	if err != nil || len(hooks.Data) != 1 || hooks.Data[0].HookID != "hook_02" {
 		t.Fatalf("second page of hooks = %#v err=%v", hooks, err)
 	}
@@ -118,15 +118,15 @@ func TestListsOrderByID(t *testing.T) {
 
 func TestOffsetPage(t *testing.T) {
 	values := []int{1, 2, 3}
-	page, err := offsetPage(values, worlds.Pagination{Limit: 2})
+	page, err := offsetPage(values, worlds.PaginationOptions{Limit: 2})
 	if err != nil || len(page.Data) != 2 || !page.HasMore || page.Cursor != "2" {
 		t.Fatalf("first = %#v err=%v", page, err)
 	}
-	page, err = offsetPage(values, worlds.Pagination{Limit: 2, Cursor: page.Cursor})
+	page, err = offsetPage(values, worlds.PaginationOptions{Limit: 2, Cursor: page.Cursor})
 	if err != nil || len(page.Data) != 1 || page.HasMore || page.Cursor != "3" {
 		t.Fatalf("second = %#v err=%v", page, err)
 	}
-	if _, err := offsetPage(values, worlds.Pagination{Cursor: "x"}); !errors.Is(err, errInvalidCursor) {
+	if _, err := offsetPage(values, worlds.PaginationOptions{Cursor: "x"}); !errors.Is(err, errInvalidCursor) {
 		t.Fatalf("invalid cursor err = %v", err)
 	}
 }

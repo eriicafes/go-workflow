@@ -122,7 +122,7 @@ func TestQueueReleasesTheKeyWhenPublishingFails(t *testing.T) {
 }
 
 // fullInput sets every field of a run's message the queue carries.
-func fullInput() worlds.QueueInput {
+func fullInput() worlds.QueueParams {
 	resumeAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	hopAt := resumeAt.Add(-time.Hour)
 	return testInput("flow", worlds.WorkflowInvokePayload{

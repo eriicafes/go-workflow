@@ -37,28 +37,28 @@ func TestPayloadsAreReadFromEvents(t *testing.T) {
 	setString(hook, "createdEventId", string(worlds.EventIDForSlot(4)))
 	store(hook)
 
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_1"})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_1"})
 	if err != nil || string(run.Input) != `"in"` || run.Output != nil || string(run.Error) != `"boom"` {
 		t.Fatalf("run = %q %q %q err=%v", run.Input, run.Output, run.Error, err)
 	}
-	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_1", ResolveData: worlds.ResolveDataNone}); err != nil || run.Input != nil || string(run.Error) != `"boom"` {
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_1", ResolveData: worlds.ResolveDataNone}); err != nil || run.Input != nil || string(run.Error) != `"boom"` {
 		t.Fatalf("unresolved run = %q %q err=%v", run.Input, run.Error, err)
 	}
-	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: "wrun_1", StepID: "step_a"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: "wrun_1", StepID: "step_a"})
 	if err != nil || string(step.Input) != `"step in"` || step.Output != nil || string(step.Error) != `"retry"` {
 		t.Fatalf("step = %q %q %q err=%v", step.Input, step.Output, step.Error, err)
 	}
-	if step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: "wrun_1", StepID: "step_a", ResolveData: worlds.ResolveDataNone}); err != nil || step.Input != nil || string(step.Error) != `"retry"` {
+	if step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: "wrun_1", StepID: "step_a", ResolveData: worlds.ResolveDataNone}); err != nil || step.Input != nil || string(step.Error) != `"retry"` {
 		t.Fatalf("unresolved step = %q %q err=%v", step.Input, step.Error, err)
 	}
-	got, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_a"})
+	got, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_a"})
 	if err != nil || string(got.Metadata) != `"meta"` {
 		t.Fatalf("hook metadata = %q err=%v", got.Metadata, err)
 	}
 	// Without data, the hook's run is read for its availability and no
 	// event is.
 	calls := dynamo.batchCalls
-	if got, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_a", ResolveData: worlds.ResolveDataNone}); err != nil || got.Metadata != nil || dynamo.batchCalls != calls+1 {
+	if got, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_a", ResolveData: worlds.ResolveDataNone}); err != nil || got.Metadata != nil || dynamo.batchCalls != calls+1 {
 		t.Fatalf("unresolved hook metadata = %q err=%v, batch reads %d", got.Metadata, err, dynamo.batchCalls-calls)
 	}
 }
@@ -74,11 +74,11 @@ func TestCompletedPayloadsSkippedWithoutData(t *testing.T) {
 	item := runItem(runView{Run: worlds.Run{RunID: "wrun_1", Status: worlds.StatusCompleted, CreatedAt: now, UpdatedAt: now}, eventCount: 2, resultEventID: worlds.EventIDForSlot(2)})
 	dynamo.items[itemID(item)] = item
 
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_1", ResolveData: worlds.ResolveDataNone})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_1", ResolveData: worlds.ResolveDataNone})
 	if err != nil || run.Output != nil || run.Error != nil || dynamo.batchCalls != 0 {
 		t.Fatalf("run = %q %q err=%v batch calls=%d", run.Output, run.Error, err, dynamo.batchCalls)
 	}
-	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_1"}); err != nil || string(run.Output) != `"out"` || run.Error != nil {
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_1"}); err != nil || string(run.Output) != `"out"` || run.Error != nil {
 		t.Fatalf("resolved run = %q %q err=%v", run.Output, run.Error, err)
 	}
 }

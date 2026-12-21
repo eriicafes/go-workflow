@@ -10,7 +10,7 @@ import (
 
 // StepsGet and StepsList read a run's steps whatever its tag: only runs are
 // scoped by tag.
-func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
+func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
 	if err := errors.Join(checkID("run ID", string(input.RunID)), checkID("step ID", string(input.StepID))); err != nil {
 		return worlds.Step{}, err
 	}
@@ -29,12 +29,12 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (world
 	return step, err
 }
 
-func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.Page[worlds.Step], error) {
+func (w *World) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
 	if err := checkID("run ID", string(input.RunID)); err != nil {
-		return worlds.Page[worlds.Step]{}, err
+		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
-	var page worlds.Page[worlds.Step]
+	var page worlds.PaginatedResponse[worlds.Step]
 	err := w.read(ctx, func(s *store) error {
 		records, err := s.listSteps(input.RunID)
 		if err != nil {

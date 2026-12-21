@@ -8,7 +8,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-func (m *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
+func (m *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Run{}, err
 	}
@@ -21,15 +21,15 @@ func (m *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.
 	return m.runPayloadsLocked(cloneRun(value), input.ResolveData), nil
 }
 
-func (m *World) RunsList(ctx context.Context, input worlds.RunsListInput) (worlds.Page[worlds.Run], error) {
+func (m *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 200)
 	// An empty status filter matches no runs, and a nil one matches every
 	// status.
 	if input.Status != nil && len(input.Status) == 0 {
-		return worlds.Page[worlds.Run]{Data: []worlds.Run{}}, nil
+		return worlds.PaginatedResponse[worlds.Run]{Data: []worlds.Run{}}, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return worlds.Page[worlds.Run]{}, err
+		return worlds.PaginatedResponse[worlds.Run]{}, err
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -64,12 +64,12 @@ func (m *World) RunsList(ctx context.Context, input worlds.RunsListInput) (world
 	return keysetPage(values, input.Pagination, func(run worlds.Run) string { return entityKey(run.CreatedAt, string(run.RunID)) }), nil
 }
 
-func (m *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
+func (m *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
 	deadline := time.Now().Add(input.Timeout)
 	timer := time.NewTimer(input.Timeout)
 	for {
 		changed := m.changed()
-		run, err := m.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID})
+		run, err := m.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID})
 		if err != nil || run.Status.Terminal() || !time.Now().Before(deadline) {
 			return run, err
 		}
@@ -82,16 +82,16 @@ func (m *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
-func (m *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) error {
+func (m *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) error {
 	data, err := worlds.EncodeAttrSet(input)
 	if err != nil {
 		return err
 	}
-	_, err = m.EventsCreate(ctx, worlds.EventsCreateInput{RunID: input.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeAttrSet, Data: data}})
+	_, err = m.EventsCreate(ctx, worlds.EventsCreateParams{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
 	return err
 }
 
-func (m *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
+func (m *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
 	if err := worlds.CheckDeleteDataInput(input); err != nil {
 		return worlds.RunsDeleteDataManyResult{}, err
 	}
@@ -102,9 +102,9 @@ func (m *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now()
-	results := make([]worlds.DeleteDataResult, len(input.RunIDs))
+	results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
 	for index, id := range input.RunIDs {
-		results[index] = worlds.DeleteDataResult{RunID: id}
+		results[index] = worlds.RunsDeleteDataResult{RunID: id}
 		run, ok := m.runs[id]
 		switch {
 		case !ok:

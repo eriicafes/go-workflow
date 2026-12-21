@@ -5,7 +5,7 @@
 Admission checks, event append, and updates to derived run, step, and hook
 views form one atomic operation. `EventsCreateBatch` appends none of its events
 when one is invalid, the run is missing, or the fence refuses the block.
-Otherwise each event gets its own `EventBatchItem` outcome: refused events
+Otherwise each event gets its own `EventBatchItemResult` outcome: refused events
 leave the others appended, and once an event is refused, every later event of
 the batch with the same correlation ID is refused too.
 
@@ -35,7 +35,7 @@ SDK's Postgres World does and the Postgres and AWS Worlds do. `hook_disposed`
 and `hook_received` need a hook of the same run (`*HookNotFoundError`), so a repeated disposal is refused.
 
 Preserve event order, correlation IDs, timestamps, pagination, ResolveData,
-and catch-up results. `EventsCreateOptions.EventCount` takes precedence over
+and catch-up results. `EventsCreateParams.EventCount` takes precedence over
 SinceCursor. Its returned catch-up events exclude the primary returned event;
 see the interface for force-claim disposal inclusion.
 
@@ -113,7 +113,7 @@ failure.
 ## Queue delivery
 
 The queue carries the Workflow SDK's message. `Queue` takes a
-`worlds.QueueInput`: the `QueueName`, the `worlds.QueuePayload` (a run's
+`worlds.QueueParams`: the `QueueName`, the `worlds.QueuePayload` (a run's
 `WorkflowInvoke`, a `HealthCheck` or a `LockTick`), and the `QueueOptions`
 kept outside it (`DeploymentID`, `IdempotencyKey`, `Delay`, `Retention`,
 `SpecVersion`). Store the payload and options unchanged, including recovery
@@ -144,7 +144,7 @@ and one delivery of a lock tick at a time (`worlds.LockTickConcurrencyKey`).
 Report the furthest delay the queue accepts as `Features.MaxQueueDelay`; the
 runtime reaches later timers in hops. Every World copies
 the run's resume context onto the hooks it creates (Hook.ResumeContext, built
-with Run.HookResumeContext, or EventsCreateRunInput.HookResumeContext for a
+with Run.HookResumeContext, or EventRunCreatedRequest.HookResumeContext for a
 start hook), which ResumeHook uses instead of reading the run. A Workflow SDK
 resume reads the runtime versions in it to choose the payload formats it
 writes, so a World stores every field.
@@ -203,7 +203,7 @@ refused with `ErrStreamClosed` where the backend refuses it, as Vercel's does. C
 from `Pagination.WithDefaults`: newest first for runs and steps, oldest first
 for hooks and events, with each World's own default page size. Refuse
 events on a run of a newer spec version with a `*RunNotSupportedError`
-(`worlds.CheckRunSpecVersion`). A `StreamWriter` from `StreamsOpenWriter` keeps its
+(`worlds.CheckRunSpecVersion`). A `StreamWriteSession` from `StreamsCreateWriteSession` keeps its
 writes in order; Release ends the writer without closing the stream, and
 CloseStream closes it for every writer.
 

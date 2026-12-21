@@ -24,7 +24,7 @@ func conformSDKSharedDeleteData(t *testing.T, a, b worlds.World) {
 			runID := sdkRetentionRun(t, a, nil, nil)
 			correlated := func(t *testing.T) []worlds.Event {
 				t.Helper()
-				page, err := a.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "step_001"})
+				page, err := a.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runID, CorrelationID: "step_001"})
 				if err != nil || len(page.Data) != 2 {
 					t.Fatalf("step events = %+v err = %v", page.Data, err)
 				}
@@ -39,7 +39,7 @@ func conformSDKSharedDeleteData(t *testing.T, a, b worlds.World) {
 				data = worlds.DataRunCompleted{Output: sdkRunOutput}
 			}
 			conformAppend(t, b, runID, end, "", data)
-			deleted, err := b.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runID}})
+			deleted, err := b.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runID}})
 			if err != nil || deleted.Results[0].Outcome != worlds.DeleteDataDeleted {
 				t.Fatalf("deletion = %+v err = %v", deleted, err)
 			}
@@ -73,7 +73,7 @@ func conformSDKSharedResumes(t *testing.T, a, b worlds.World) {
 		// The other instance writes, then this one writes past it.
 		attr := func(world worlds.World, key string) {
 			x := "x"
-			conformAppend(t, world, runID, worlds.EventTypeAttrSet, "attr_"+key, worlds.DataAttrSet{Changes: []worlds.RunsAttributeChange{{Key: key, Value: &x}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
+			conformAppend(t, world, runID, worlds.EventTypeAttrSet, "attr_"+key, worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: key, Value: &x}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
 		}
 		attr(b, "seed")
 		attr(a, "ahead_1")
@@ -83,8 +83,7 @@ func conformSDKSharedResumes(t *testing.T, a, b worlds.World) {
 	payload := []byte(`[1,2,3]`)
 	resume := func(world worlds.World, runID worlds.RunID) (worlds.EventResult, error) {
 		data, _ := worlds.EncodeHookReceived(payload, "test-workflow")
-		return world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookReceived, CorrelationID: sdkHookID("hook_1", runID), Data: data},
-			Options: worlds.EventsCreateOptions{ResumeID: "resume_1", ResumePayloadDigest: worlds.ResumeDigest(payload)}})
+		return world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: sdkHookID("hook_1", runID), Data: data}, ResumeID: "resume_1", ResumePayloadDigest: worlds.ResumeDigest(payload)})
 	}
 	t.Run("the resume's own position", func(t *testing.T) {
 		runID := setup(t)
@@ -92,7 +91,7 @@ func conformSDKSharedResumes(t *testing.T, a, b worlds.World) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		event, err := b.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: result.EventID})
+		event, err := b.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: result.EventID})
 		if err != nil || result.EventType != worlds.EventTypeHookReceived || event.EventType != worlds.EventTypeHookReceived || event.ResumeID != "resume_1" {
 			t.Fatalf("resume = %+v, stored %+v err = %v", result, event, err)
 		}
@@ -122,8 +121,8 @@ func conformSDKSharedResumes(t *testing.T, a, b worlds.World) {
 func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 	ctx := context.Background()
 	attrSet := func(world worlds.World, runID worlds.RunID, value string, count int) error {
-		data, _ := json.Marshal(worlds.DataAttrSet{Changes: []worlds.RunsAttributeChange{{Key: "k", Value: &value}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeAttrSet, Data: data}, Options: worlds.EventsCreateOptions{InBandCount: &count}})
+		data, _ := json.Marshal(worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "k", Value: &value}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}, InBandCount: &count})
 		return err
 	}
 	superseded := func(t *testing.T, err error, count int) {
@@ -138,7 +137,7 @@ func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 		if err := attrSet(a, runID, "one", 1); err != nil {
 			t.Fatal(err)
 		}
-		if page, err := b.EventsList(ctx, worlds.EventsListInput{RunID: runID}); err != nil || page.Snapshot.InBandCount != 2 {
+		if page, err := b.EventsList(ctx, worlds.EventsListParams{RunID: runID}); err != nil || page.Snapshot.InBandCount != 2 {
 			t.Fatalf("snapshot from the other instance = %+v err = %v", page.Snapshot, err)
 		}
 		superseded(t, attrSet(b, runID, "stale", 1), 2)

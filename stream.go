@@ -91,7 +91,7 @@ var errStreamWriterClosed = errors.New("workflow: stream writer is closed")
 
 type streamWriter struct {
 	ctx    context.Context
-	writer worlds.StreamWriter
+	writer worlds.StreamWriteSession
 	runID  worlds.RunID
 	name   string
 	// frame encodes a chunk's value as a stream frame.
@@ -110,7 +110,7 @@ type streamWriter struct {
 
 func newStreamWriter(ctx context.Context, client Client, runID worlds.RunID, name string, frame func(any) ([]byte, error)) (*streamWriter, error) {
 	name = worlds.UserStreamName(runID, name)
-	writer, err := client.StreamsOpenWriter(ctx, worlds.StreamsOpenWriterInput{RunID: runID, Name: name, WriterID: worlds.NewWriterID()})
+	writer, err := client.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: name, WriterID: worlds.NewWriterID()})
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +348,7 @@ func (r *streamReader) Next() (StreamChunk, error) {
 }
 
 func (r *streamReader) TailIndex() (int, error) {
-	info, err := r.client.StreamsGetInfo(r.ctx, worlds.StreamsGetInfoInput{RunID: r.runID, Name: r.name})
+	info, err := r.client.StreamsGetInfo(r.ctx, worlds.StreamsGetInfoParams{RunID: r.runID, Name: r.name})
 	if err != nil {
 		return 0, err
 	}
@@ -369,7 +369,7 @@ func (r *streamReader) fill() error {
 		if r.readStart.IsZero() {
 			r.readStart = time.Now()
 		}
-		result, err := r.client.StreamsGetChunks(r.ctx, worlds.StreamsGetChunksInput{RunID: r.runID, Name: r.name, Cursor: r.cursor, StartIndex: r.startIndex, Wait: clientWait})
+		result, err := r.client.StreamsGetChunks(r.ctx, worlds.StreamsGetChunksOptions{RunID: r.runID, Name: r.name, Cursor: r.cursor, StartIndex: r.startIndex, Wait: clientWait})
 		if err != nil {
 			return err
 		}
@@ -450,11 +450,11 @@ func (r *streamReader) resolveKeys() error {
 // lookupKeys returns the keys of the run's stream frames, or nil for a run
 // without them.
 func (r *streamReader) lookupKeys() (*worlds.RunKeys, error) {
-	run, err := r.client.RunsGet(r.ctx, worlds.RunsGetInput{RunID: r.runID, ResolveData: worlds.ResolveDataNone})
+	run, err := r.client.RunsGet(r.ctx, worlds.RunsGetParams{RunID: r.runID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		return nil, err
 	}
-	return r.client.RunKeys(r.ctx, worlds.RunKeysInput{RunID: r.runID, DeploymentID: run.DeploymentID})
+	return r.client.RunKeys(r.ctx, worlds.RunKeysParams{RunID: r.runID, DeploymentID: run.DeploymentID})
 }
 
 // outsideStreamFrame returns how a writer outside the run writes its stream
@@ -462,7 +462,7 @@ func (r *streamReader) lookupKeys() (*worlds.RunKeys, error) {
 // published none, or plain when it has no key. A lookup that fails for good
 // returns an *EncryptionKeyLookupError.
 func outsideStreamFrame(ctx context.Context, client Client, runID worlds.RunID) (func(any) ([]byte, error), error) {
-	run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		return nil, keyLookupError(runID, err)
 	}
@@ -473,7 +473,7 @@ func outsideStreamFrame(ctx context.Context, client Client, runID worlds.RunID) 
 		}
 		return func(value any) ([]byte, error) { return worlds.EncodeStreamFrame(value, nil, sealer) }, nil
 	}
-	keys, err := client.RunKeys(ctx, worlds.RunKeysInput{RunID: runID, DeploymentID: run.DeploymentID})
+	keys, err := client.RunKeys(ctx, worlds.RunKeysParams{RunID: runID, DeploymentID: run.DeploymentID})
 	if err != nil {
 		return nil, keyLookupError(runID, err)
 	}

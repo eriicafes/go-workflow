@@ -1253,9 +1253,9 @@ func sdkApprovalReadParts(t *testing.T, run *workflow.Run[workflowai.Result]) []
 func sdkApprovalListSteps(t *testing.T, world worlds.World, runID string) []worlds.Step {
 	t.Helper()
 	var steps []worlds.Step
-	var cursor worlds.Pagination
+	var cursor worlds.PaginationOptions
 	for {
-		page, err := world.StepsList(t.Context(), worlds.StepsListInput{RunID: worlds.RunID(runID), Pagination: cursor})
+		page, err := world.StepsList(t.Context(), worlds.StepsListParams{RunID: worlds.RunID(runID), Pagination: cursor})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1263,7 +1263,7 @@ func sdkApprovalListSteps(t *testing.T, world worlds.World, runID string) []worl
 		if !page.HasMore {
 			return steps
 		}
-		cursor = worlds.Pagination{Cursor: page.Cursor}
+		cursor = worlds.PaginationOptions{Cursor: page.Cursor}
 	}
 }
 

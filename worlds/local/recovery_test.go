@@ -18,12 +18,12 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "orphans"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "orphans"}); err != nil {
 		t.Fatal(err)
 	}
 	resumeAt := time.Now().Add(200 * time.Millisecond).UTC()
 	inline, _ := json.Marshal(worlds.DataStepStarted{StepName: "inline", Inline: true})
-	for _, event := range []worlds.EventsCreateEvent{
+	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		// An inline step a dead process was running, and a queued step,
 		// which is left to its message.
@@ -32,7 +32,7 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_queued"},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"` + resumeAt.Format(time.RFC3339Nano) + `"}`)},
 	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
 		}
 	}
@@ -56,7 +56,7 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	page, err := reopened.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	page, err := reopened.EventsList(ctx, worlds.EventsListParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	if decoded := worlds.DecodeErrorPayload(result.Error, nil); decoded == nil || decoded.Message != orphanedStepMessage {
 		t.Fatalf("decoded release error = %#v", decoded)
 	}
-	step, err := reopened.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"})
+	step, err := reopened.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"})
 	if err != nil || step.Status != worlds.StatusPending || len(step.Error) == 0 || step.RetryAfter != nil {
 		t.Fatalf("released step = %#v err=%v", step, err)
 	}

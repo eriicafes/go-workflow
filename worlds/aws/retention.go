@@ -44,7 +44,7 @@ func (w *World) scheduleExpiry(ctx context.Context, run worlds.Run) error {
 // and a schedule that already exists counts as published.
 func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowName string, due time.Time) error {
 	id := "expire-" + string(runID)
-	input := worlds.QueueInput{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}
+	input := worlds.QueueParams{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}
 	queue := w.target(w.route(input.QueueName))
 	delay := time.Until(due)
 	if scheduled(delay) && w.scheduler == nil {

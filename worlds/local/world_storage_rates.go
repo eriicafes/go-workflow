@@ -23,14 +23,14 @@ import (
 // past the call's deadline, reserving nothing. lateWakes is the World's own
 // count of late wakes for a call reserved again. createdAt is the time the
 // committed event records.
-func (t *txn) decideRateCreated(event worlds.EventsCreateEvent, data worlds.DataRateCreated, lateWakes uint32, createdAt, now time.Time) (worlds.EventsCreateEvent, error) {
+func (t *txn) decideRateCreated(event worlds.EventsCreateRequest, data worlds.DataRateCreated, lateWakes uint32, createdAt, now time.Time) (worlds.EventsCreateRequest, error) {
 	// The burst as sent, so a 0 is refused rather than read as no burst.
 	call := worlds.RateLimitCall{Key: data.Key, Limit: data.Limit, Period: msDuration(data.PeriodMs, worlds.MaxRatePeriod), Burst: data.Burst}
 	if err := worlds.ValidateRateLimitCall(call); err != nil {
-		return worlds.EventsCreateEvent{}, invalidCall{err}
+		return worlds.EventsCreateRequest{}, invalidCall{err}
 	}
 	if data.ExpiresAt.IsZero() {
-		return worlds.EventsCreateEvent{}, fmt.Errorf("%w: rate_created requires expiresAt as a date", worlds.ErrEventInvalid)
+		return worlds.EventsCreateRequest{}, fmt.Errorf("%w: rate_created requires expiresAt as a date", worlds.ErrEventInvalid)
 	}
 	// Recorded only above 1, so a call reserved again keeps its burst.
 	call.Burst = nil
@@ -45,7 +45,7 @@ func (t *txn) decideRateCreated(event worlds.EventsCreateEvent, data worlds.Data
 	}
 	tat, err := t.s.getRateTat(call.Key)
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	tolerance := worlds.RateLimitTolerance(call)
 	decision := worlds.DecideRateLimit(worlds.RateLimitRequest{Tat: tat, Interval: worlds.RateLimitInterval(call), Tolerance: tolerance, Now: now, Deadline: expiresAt})
@@ -58,7 +58,7 @@ func (t *txn) decideRateCreated(event worlds.EventsCreateEvent, data worlds.Data
 		return withData(event, worlds.EventTypeRateFailed, worlds.DataRateFailed{Reason: "max_wait", Key: call.Key, Limit: call.Limit, PeriodMs: data.PeriodMs, Burst: call.Burst, AcquireAt: &acquireAt, ExpiresAt: &expiresAt, LateWakes: wakes})
 	}
 	if err := t.s.setRateTat(call.Key, decision.Tat); err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	if !decision.AcquireAt.After(now) {
 		// Rounded down and capped at the event's own time, so it is not
@@ -85,28 +85,28 @@ func (t *txn) decideRateCreated(event worlds.EventsCreateEvent, data worlds.Data
 // CreatedSlot names, and returns the event to commit in its place: the
 // rate_acquired with the call's recorded slot, or, for a call woken past its
 // grace, what reserving it again decided.
-func (t *txn) acquireRate(event worlds.EventsCreateEvent, data worlds.DataRateAcquired, createdAt, now time.Time) (worlds.EventsCreateEvent, error) {
+func (t *txn) acquireRate(event worlds.EventsCreateRequest, data worlds.DataRateAcquired, createdAt, now time.Time) (worlds.EventsCreateRequest, error) {
 	if data.CreatedSlot == nil || *data.CreatedSlot < 1 || *data.CreatedSlot > maxSlot {
-		return worlds.EventsCreateEvent{}, fmt.Errorf("%w: rate_acquired requires createdSlot as a positive integer", worlds.ErrEventInvalid)
+		return worlds.EventsCreateRequest{}, fmt.Errorf("%w: rate_acquired requires createdSlot as a positive integer", worlds.ErrEventInvalid)
 	}
 	slot := int(*data.CreatedSlot)
 	var recorded worlds.DataRateCreated
 	created, ok, err := t.load(slot)
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	if !ok || created.EventType != worlds.EventTypeRateCreated || created.CorrelationID != event.CorrelationID || json.Unmarshal(created.Data, &recorded) != nil || recorded.AcquireAt == nil {
-		return worlds.EventsCreateEvent{}, fmt.Errorf("%w: slot %d does not hold the rate_created of %s", worlds.ErrEntityConflict, slot, event.CorrelationID)
+		return worlds.EventsCreateRequest{}, fmt.Errorf("%w: slot %d does not hold the rate_created of %s", worlds.ErrEntityConflict, slot, event.CorrelationID)
 	}
 	// Settled: acquired, failed, or reserved again past its grace.
 	if after, err := t.hasEventAfter(event.CorrelationID, slot); err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	} else if after {
-		return worlds.EventsCreateEvent{}, fmt.Errorf("%w: %s was already acquired", worlds.ErrEntityConflict, event.CorrelationID)
+		return worlds.EventsCreateRequest{}, fmt.Errorf("%w: %s was already acquired", worlds.ErrEntityConflict, event.CorrelationID)
 	}
 	acquireAt := *recorded.AcquireAt
 	if wait := acquireAt.Sub(now); wait > 0 {
-		return worlds.EventsCreateEvent{}, &worlds.TooEarlyError{RetryAfter: ceilSeconds(wait)}
+		return worlds.EventsCreateRequest{}, &worlds.TooEarlyError{RetryAfter: ceilSeconds(wait)}
 	}
 	var lateWakes uint32
 	if recorded.LateWakes != nil {
@@ -150,10 +150,10 @@ func (s *store) setRateTat(key string, tat time.Time) error {
 const maxSlot = 1<<53 - 1
 
 // withData returns event as eventType with value as its Data.
-func withData(event worlds.EventsCreateEvent, eventType worlds.EventType, value any) (worlds.EventsCreateEvent, error) {
+func withData(event worlds.EventsCreateRequest, eventType worlds.EventType, value any) (worlds.EventsCreateRequest, error) {
 	data, err := json.Marshal(value)
 	if err != nil {
-		return worlds.EventsCreateEvent{}, err
+		return worlds.EventsCreateRequest{}, err
 	}
 	event.EventType, event.Data = eventType, data
 	return event, nil

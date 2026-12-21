@@ -25,7 +25,7 @@ func idleReaderCPU(t *testing.T, world *World, name string, chunks int) time.Dur
 		for i := range group {
 			group[i] = chunk
 		}
-		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: group}); err != nil {
+		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: name, Chunks: group}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -34,7 +34,7 @@ func idleReaderCPU(t *testing.T, world *World, name string, chunks int) time.Dur
 		readers.Go(func() {
 			cursor := fmt.Sprint(chunks)
 			for ctx.Err() == nil {
-				page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name, Cursor: cursor, Wait: time.Minute})
+				page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, Wait: time.Minute})
 				if err == nil && page.Cursor != "" {
 					cursor = page.Cursor
 				}
@@ -99,7 +99,7 @@ func TestSDKTaggedStreamersShareNames(t *testing.T) {
 				name := worlds.UserStreamName(runID, fmt.Sprintf("%s-%d-%d", streamer.prefix, i, j))
 				names = append(names, name)
 				writers.Go(func() {
-					errs <- streamer.world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: []byte(streamer.prefix)})
+					errs <- streamer.world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: []byte(streamer.prefix)})
 				})
 			}
 		}
@@ -110,7 +110,7 @@ func TestSDKTaggedStreamersShareNames(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		listed, err := first.StreamsList(ctx, worlds.StreamsListInput{RunID: runID})
+		listed, err := first.StreamsList(ctx, worlds.StreamsListParams{RunID: runID})
 		slices.Sort(names)
 		if err != nil || !slices.Equal(listed, names) {
 			t.Fatalf("streams = %q err=%v, want %q", listed, err, names)

@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Add `EventsCreateRunInput.SpecVersion`.
+Add `EventRunCreatedRequest.SpecVersion`.

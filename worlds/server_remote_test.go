@@ -87,10 +87,10 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 	world := testworld.New(nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "usage", Input: []byte(`"AQID"`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "usage", Input: []byte(`"AQID"`)}); err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []worlds.EventsCreateEvent{
+	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"fetch","input":"AQIDBA=="}`)},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: []byte(`{}`)},
@@ -100,16 +100,16 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: []byte(`{"token":"tok"}`)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
 		}
 	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("abc"), []byte("de")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("abc"), []byte("de")}}); err != nil {
 		t.Fatal(err)
 	}
 
 	var usage worlds.RunUsageAggregates
-	if err := cbor.Unmarshal(rpcOutput(t, worlds.HTTPHandler(world, ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetInput{RunID: runID}), &usage); err != nil {
+	if err := cbor.Unmarshal(rpcOutput(t, worlds.HTTPHandler(world, ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: runID}), &usage); err != nil {
 		t.Fatal(err)
 	}
 	if usage.RunID != runID || usage.WorkflowName != "usage" || usage.StreamBytes != 5 || usage.Calls.Wait != 1 {
@@ -133,7 +133,7 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 }
 
 func TestRunUsageOfAMissingRunIsNotFound(t *testing.T) {
-	response := rpcResponseOf(t, worlds.HTTPHandler(testworld.New(nil), ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetInput{RunID: worlds.NewRunID()})
+	response := rpcResponseOf(t, worlds.HTTPHandler(testworld.New(nil), ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
 	assertRPCError(t, response, "not_found")
 }
 
@@ -142,10 +142,10 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 	world := testworld.New(nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "stream"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "stream"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(worlds.HTTPHandler(world, ""))
@@ -162,13 +162,13 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 	if frame := <-frames; frame.meta["type"] != "chunks" || frame.meta["index"] != uint64(1) || !reflect.DeepEqual(frame.chunks, [][]byte{[]byte("b")}) {
 		t.Fatalf("first frame = %#v", frame)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("c")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("c")}); err != nil {
 		t.Fatal(err)
 	}
 	if frame := <-frames; frame.meta["type"] != "chunks" || frame.meta["index"] != uint64(2) || !reflect.DeepEqual(frame.chunks, [][]byte{[]byte("c")}) {
 		t.Fatalf("live frame = %#v", frame)
 	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: "out"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: "out"}); err != nil {
 		t.Fatal(err)
 	}
 	select {

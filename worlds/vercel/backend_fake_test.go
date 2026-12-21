@@ -153,7 +153,7 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 	case len(parts) == 4 && eventsVersion(parts[0]) && parts[1] == "runs" && parts[3] == "events" && request.Method == http.MethodGet:
 		f.listEvents(ctx, writer, worlds.RunID(parts[2]), query, parts[0])
 	case len(parts) == 5 && eventsVersion(parts[0]) && parts[1] == "runs" && parts[3] == "events" && request.Method == http.MethodGet:
-		event, err := f.store.EventsGet(ctx, worlds.EventsGetInput{RunID: worlds.RunID(parts[2]), EventID: worlds.EventID(parts[4])})
+		event, err := f.store.EventsGet(ctx, worlds.EventsGetParams{RunID: worlds.RunID(parts[2]), EventID: worlds.EventID(parts[4])})
 		if err != nil {
 			writeGoError(writer, err)
 			return
@@ -166,7 +166,7 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 			writeError(writer, http.StatusBadRequest, "validation-error", "the correlation listing takes no returnAll")
 			return
 		}
-		page, err := f.store.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: worlds.RunID(query.Get("runId")), CorrelationID: query.Get("correlationId")})
+		page, err := f.store.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: worlds.RunID(query.Get("runId")), CorrelationID: query.Get("correlationId")})
 		if err != nil {
 			writeGoError(writer, err)
 			return
@@ -174,7 +174,7 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 		events, cursor, hasMore := pageEvents(page.Data, query)
 		f.writeEvents(writer, events, cursor, hasMore, nil)
 	case len(parts) == 3 && parts[0] == "v2" && parts[1] == "runs":
-		run, err := f.store.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(parts[2])})
+		run, err := f.store.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(parts[2])})
 		if err != nil {
 			writeGoError(writer, err)
 			return
@@ -182,14 +182,14 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 		writeCBOR(writer, f.wireRun(run, query))
 	case len(parts) == 4 && parts[0] == "v2" && parts[1] == "runs" && parts[3] == "status":
 		wait, _ := strconv.Atoi(query.Get("waitMs"))
-		run, err := f.store.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: worlds.RunID(parts[2]), Timeout: time.Duration(wait) * time.Millisecond})
+		run, err := f.store.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: worlds.RunID(parts[2]), Timeout: time.Duration(wait) * time.Millisecond})
 		if err != nil {
 			writeGoError(writer, err)
 			return
 		}
 		writeCBOR(writer, f.wireRun(run, query))
 	case len(parts) == 2 && parts[0] == "v2" && parts[1] == "runs":
-		input := worlds.RunsListInput{WorkflowName: query.Get("workflowName"), Pagination: pagination(query)}
+		input := worlds.RunsListParams{WorkflowName: query.Get("workflowName"), Pagination: pagination(query)}
 		if status := query.Get("status"); status != "" {
 			input.Status = []worlds.Status{worlds.Status(status)}
 		}
@@ -204,14 +204,14 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 		}
 		writeCBOR(writer, map[string]any{"data": data, "cursor": nilIfEmpty(page.Cursor), "hasMore": page.HasMore})
 	case len(parts) == 5 && parts[0] == "v2" && parts[1] == "runs" && parts[3] == "steps":
-		step, err := f.store.StepsGet(ctx, worlds.StepsGetInput{RunID: worlds.RunID(parts[2]), StepID: worlds.StepID(parts[4])})
+		step, err := f.store.StepsGet(ctx, worlds.StepsGetParams{RunID: worlds.RunID(parts[2]), StepID: worlds.StepID(parts[4])})
 		if err != nil {
 			writeGoError(writer, err)
 			return
 		}
 		writeCBOR(writer, f.wireStep(ctx, step, query))
 	case len(parts) == 4 && parts[0] == "v2" && parts[1] == "runs" && parts[3] == "steps":
-		page, err := f.store.StepsList(ctx, worlds.StepsListInput{RunID: worlds.RunID(parts[2]), Pagination: pagination(query)})
+		page, err := f.store.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(parts[2]), Pagination: pagination(query)})
 		if err != nil {
 			writeGoError(writer, err)
 			return
@@ -222,13 +222,13 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 		}
 		writeCBOR(writer, map[string]any{"data": data, "cursor": nilIfEmpty(page.Cursor), "hasMore": page.HasMore})
 	case len(parts) == 3 && parts[0] == "v2" && parts[1] == "hooks" && parts[2] == "by-token":
-		hook, err := f.store.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: query.Get("token")})
+		hook, err := f.store.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: query.Get("token")})
 		f.writeHook(ctx, writer, hook, err)
 	case len(parts) == 3 && parts[0] == "v2" && parts[1] == "hooks":
-		hook, err := f.store.HooksGet(ctx, worlds.HooksGetInput{HookID: worlds.HookID(parts[2])})
+		hook, err := f.store.HooksGet(ctx, worlds.HooksGetParams{HookID: worlds.HookID(parts[2])})
 		f.writeHook(ctx, writer, hook, err)
 	case len(parts) == 2 && parts[0] == "v2" && parts[1] == "hooks":
-		page, err := f.store.HooksList(ctx, worlds.HooksListInput{RunID: worlds.RunID(query.Get("runId")), Pagination: pagination(query)})
+		page, err := f.store.HooksList(ctx, worlds.HooksListParams{RunID: worlds.RunID(query.Get("runId")), Pagination: pagination(query)})
 		if err != nil {
 			writeGoError(writer, err)
 			return
@@ -245,7 +245,7 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 		// once it is closed, whatever ID it belongs to.
 		start, _ := strconv.Atoi(query.Get("startIndex"))
 		for {
-			info, err := f.store.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: worlds.RunID(parts[2]), Name: parts[4]})
+			info, err := f.store.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: worlds.RunID(parts[2]), Name: parts[4]})
 			if err == nil && info.Done {
 				break
 			}
@@ -255,7 +255,7 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 			case <-time.After(10 * time.Millisecond):
 			}
 		}
-		chunks, err := f.store.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(parts[2]), Name: parts[4], StartIndex: start, Limit: 1000})
+		chunks, err := f.store.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(parts[2]), Name: parts[4], StartIndex: start, Limit: 1000})
 		if err != nil {
 			writeGoError(writer, err)
 			return
@@ -269,7 +269,7 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 			writeError(writer, http.StatusBadRequest, "validation-error", "runId must be wrun_ and a ULID")
 			return
 		}
-		input := worlds.StreamsGetChunksInput{RunID: worlds.RunID(parts[2]), Name: parts[4], Cursor: query.Get("cursor")}
+		input := worlds.StreamsGetChunksOptions{RunID: worlds.RunID(parts[2]), Name: parts[4], Cursor: query.Get("cursor")}
 		input.Limit, _ = strconv.Atoi(query.Get("limit"))
 		chunks, err := f.store.StreamsGetChunks(ctx, input)
 		if err != nil {
@@ -282,14 +282,14 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 		}
 		writeCBOR(writer, map[string]any{"data": data, "cursor": nilIfEmpty(chunks.Cursor), "hasMore": chunks.HasMore, "done": chunks.Done})
 	case len(parts) == 6 && parts[0] == "v2" && parts[1] == "runs" && parts[3] == "streams" && parts[5] == "info":
-		info, err := f.store.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: worlds.RunID(parts[2]), Name: parts[4]})
+		info, err := f.store.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: worlds.RunID(parts[2]), Name: parts[4]})
 		if err != nil {
 			writeGoError(writer, err)
 			return
 		}
 		writeCBOR(writer, map[string]any{"tailIndex": info.TailIndex, "done": info.Done})
 	case len(parts) == 4 && parts[0] == "v2" && parts[1] == "runs" && parts[3] == "streams":
-		names, err := f.store.StreamsList(ctx, worlds.StreamsListInput{RunID: worlds.RunID(parts[2])})
+		names, err := f.store.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(parts[2])})
 		if err != nil {
 			writeGoError(writer, err)
 			return
@@ -321,8 +321,8 @@ func routeName(parts []string) string {
 	return strings.Join(names, "/")
 }
 
-func pagination(query map[string][]string) worlds.Pagination {
-	var result worlds.Pagination
+func pagination(query map[string][]string) worlds.PaginationOptions {
+	var result worlds.PaginationOptions
 	if values := query["limit"]; len(values) > 0 {
 		result.Limit, _ = strconv.Atoi(values[0])
 	}
@@ -491,7 +491,7 @@ func (f *fakeBackend) createBatch(ctx context.Context, writer http.ResponseWrite
 		writeError(writer, http.StatusBadRequest, "bad-request", "empty batch")
 		return
 	}
-	if _, err := f.store.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil {
+	if _, err := f.store.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil {
 		writeGoError(writer, err)
 		return
 	}
@@ -504,7 +504,7 @@ func (f *fakeBackend) createBatch(ctx context.Context, writer http.ResponseWrite
 	if report != nil {
 		// The events after the writer's slot that were in the log before
 		// the block.
-		page, _ := f.store.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+		page, _ := f.store.EventsList(ctx, worlds.EventsListParams{RunID: runID})
 		for _, event := range page.Data[min(*report, len(page.Data)):] {
 			skipped = append(skipped, f.wireEvent(event, true))
 		}
@@ -619,7 +619,7 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		// A first delivery's run_started creates a run whose run_created never
 		// landed.
 		creation, _ := eventData(wireEvent{EventType: string(worlds.EventTypeRunCreated), Data: stored})
-		if err := worlds.CreateRunForStart(ctx, f.store, runID, worlds.EventsCreateEvent{EventType: eventType, Data: creation, SpecVersion: spec}); err != nil {
+		if err := worlds.CreateRunForStart(ctx, f.store, runID, worlds.EventsCreateRequest{EventType: eventType, Data: creation, SpecVersion: spec}); err != nil {
 			return refuse(err)
 		}
 		f.mu.Lock()
@@ -632,22 +632,22 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 	if eventType == worlds.EventTypeRunCreated {
 		var created worlds.DataRunCreated
 		_ = json.Unmarshal(data, &created)
-		if _, err := f.store.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, SpecVersion: spec}); err != nil {
+		if _, err := f.store.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, SpecVersion: spec}); err != nil {
 			return refuse(err)
 		}
 		f.mu.Lock()
 		f.specs[runID] = spec
 		f.mu.Unlock()
-		run, _ := f.store.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
-		events, _ := f.store.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+		run, _ := f.store.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+		events, _ := f.store.EventsList(ctx, worlds.EventsListParams{RunID: runID})
 		return outcome{status: http.StatusOK, answer: map[string]any{"event": f.wireEvent(events.Data[0], true), "run": f.wireRun(run, nil), "allocated": 1}}
 	}
-	create := worlds.EventsCreateEvent{EventType: eventType, CorrelationID: wire.CorrelationID, Data: data, OccurredAt: occurred, SpecVersion: spec}
+	create := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: wire.CorrelationID, Data: data, OccurredAt: occurred, SpecVersion: spec}
 	if through, ok := asInt(in.Meta["consumedThrough"]); ok {
 		consumed := uint64(through)
 		create.ConsumedThrough = &consumed
 	}
-	result, err := f.store.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: create, Options: worlds.EventsCreateOptions{InBandCount: fence, EventCount: report, ResumeID: str(in.Meta, "resumeId"), ResumePayloadDigest: str(in.Meta, "resumePayloadDigest")}})
+	result, err := f.store.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: create, InBandCount: fence, EventCount: report, ResumeID: str(in.Meta, "resumeId"), ResumePayloadDigest: str(in.Meta, "resumePayloadDigest")})
 	if err != nil {
 		if _, ok := errors.AsType[*worlds.InBandSupersededError](err); ok {
 			seq, seqInBand := f.counters(ctx, runID)
@@ -660,7 +660,7 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 	if eventType == worlds.EventTypeRunStarted && result.EventID == "" {
 		return outcome{status: http.StatusConflict, code: "run-already-started", message: "run already started"}
 	}
-	event, err := f.store.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: result.EventID})
+	event, err := f.store.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: result.EventID})
 	if err != nil {
 		return refuse(err)
 	}
@@ -699,7 +699,7 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		}
 	}
 	if eventType == worlds.EventTypeHookCreated && event.EventType == worlds.EventTypeHookCreated {
-		if hook, err := f.store.HooksGet(ctx, worlds.HooksGetInput{HookID: worlds.HookID(event.CorrelationID)}); err == nil {
+		if hook, err := f.store.HooksGet(ctx, worlds.HooksGetParams{HookID: worlds.HookID(event.CorrelationID)}); err == nil {
 			answer["hook"] = f.wireHook(ctx, hook)
 		}
 	}
@@ -714,7 +714,7 @@ func (f *fakeBackend) listEvents(ctx context.Context, writer http.ResponseWriter
 	// The counters are read before the listing, so the listing covers every
 	// position they count.
 	seq, seqInBand := f.counters(ctx, runID)
-	page, err := f.store.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	page, err := f.store.EventsList(ctx, worlds.EventsListParams{RunID: runID})
 	if err != nil {
 		writeGoError(writer, err)
 		return
@@ -732,8 +732,8 @@ func (f *fakeBackend) listEvents(ctx context.Context, writer http.ResponseWriter
 // counters returns the run's position counter, the number of events in its
 // log, and its in-band count.
 func (f *fakeBackend) counters(ctx context.Context, runID worlds.RunID) (int, int) {
-	run, _ := f.store.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
-	page, _ := f.store.EventsList(ctx, worlds.EventsListInput{RunID: runID, ResolveData: worlds.EventsResolveDataNone})
+	run, _ := f.store.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	page, _ := f.store.EventsList(ctx, worlds.EventsListParams{RunID: runID, ResolveData: worlds.EventsResolveDataNone})
 	return len(page.Data), run.InBandCount
 }
 
@@ -854,7 +854,7 @@ func (f *fakeBackend) wireEvent(event worlds.Event, _ bool) map[string]any {
 			}
 		}
 	default:
-		meta, payload, err := encodeEvent(worlds.EventsCreateEvent{EventType: event.EventType, CorrelationID: event.CorrelationID, Data: event.Data})
+		meta, payload, err := encodeEvent(worlds.EventsCreateRequest{EventType: event.EventType, CorrelationID: event.CorrelationID, Data: event.Data})
 		if err != nil {
 			f.t.Errorf("store %s: %v", event.EventType, err)
 		}
@@ -990,7 +990,7 @@ func (f *fakeBackend) writeStream(ctx context.Context, writer http.ResponseWrite
 	var err error
 	switch {
 	case request.Header.Get("X-Stream-Done") == "true":
-		err = f.store.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: name})
+		err = f.store.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: name})
 	case request.Header.Get("X-Stream-Multi") == "true":
 		var chunks [][]byte
 		for len(body) >= 4 {
@@ -998,9 +998,9 @@ func (f *fakeBackend) writeStream(ctx context.Context, writer http.ResponseWrite
 			chunks = append(chunks, body[4:4+size])
 			body = body[4+size:]
 		}
-		err = f.store.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: chunks})
+		err = f.store.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: name, Chunks: chunks})
 	default:
-		err = f.store.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: body})
+		err = f.store.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: body})
 	}
 	if err != nil {
 		writeGoError(writer, err)
@@ -1095,7 +1095,7 @@ func (f *fakeBackend) purge(ctx context.Context, writer http.ResponseWriter, req
 		writeError(writer, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
-	result, err := f.store.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: in.RunIDs})
+	result, err := f.store.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: in.RunIDs})
 	if err != nil {
 		writeGoError(writer, err)
 		return
@@ -1123,7 +1123,7 @@ func (f *fakeBackend) purge(ctx context.Context, writer http.ResponseWriter, req
 
 // wireClaim returns a hook claim as the backend stores it, naming the spec
 // version the client stamped on the run it took the token from.
-func (f *fakeBackend) wireClaim(claim *worlds.HookForceClaim) map[string]any {
+func (f *fakeBackend) wireClaim(claim *worlds.HookClaimedFrom) map[string]any {
 	wire := map[string]any{"runId": string(claim.RunID), "hookId": string(claim.HookID)}
 	if claim.WorkflowName != "" {
 		wire["workflowName"] = claim.WorkflowName
@@ -1221,7 +1221,7 @@ func (f *fakeBackend) lockTick(ctx context.Context, writer http.ResponseWriter, 
 	f.mu.Lock()
 	f.ticks = append(f.ticks, in.ID)
 	f.mu.Unlock()
-	result, err := f.store.LocksTick(ctx, worlds.LocksTickInput{ID: in.ID, DeploymentID: in.DeploymentID})
+	result, err := f.store.LocksTick(ctx, worlds.LocksTickParams{ID: in.ID, DeploymentID: in.DeploymentID})
 	if err != nil {
 		writeGoError(writer, err)
 		return

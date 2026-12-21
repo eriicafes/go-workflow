@@ -98,7 +98,7 @@ func TestExpireRun(t *testing.T) {
 	if payload := worlds.EventPayload(eventFromItem(dynamo.items[kept[1]])); string(payload) != `"input"` {
 		t.Errorf("another run's payload = %s", payload)
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_done"})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_done"})
 	if err != nil || run.ExpiredAt == nil || run.Input != nil {
 		t.Fatalf("expired run = %+v, %v", run, err)
 	}
@@ -121,20 +121,20 @@ func TestRetentionDynamo(t *testing.T) {
 	}
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "retention", Input: []byte(`"input"`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention", Input: []byte(`"input"`)}); err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []worlds.EventsCreateEvent{
+	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: []byte(`{"stepName":"step","input":"aW5wdXQ="}`)},
 		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook", Data: []byte(`{"token":"token"}`)},
 		{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"b2s="}`)},
 	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("EventsCreate(%s): %v", event.EventType, err)
 		}
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if err != nil || run.ExpiredAt == nil || run.ExpiredAt.Sub(*run.CompletedAt) != time.Hour || run.Output == nil {
 		t.Fatalf("finished run = %+v, %v", run, err)
 	}
@@ -146,18 +146,18 @@ func TestRetentionDynamo(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The record is due in an hour, so the delivery is sent on, not run.
-	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.Output == nil {
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || run.Output == nil {
 		t.Fatalf("run before its expiry = %+v, %v", run, err)
 	}
 
 	if err := world.expireRun(ctx, queueRecord{message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}); err != nil {
 		t.Fatal(err)
 	}
-	run, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	run, err = world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if err != nil || run.Status != worlds.StatusCompleted || run.Input != nil || run.Output != nil || !worlds.RunDataExpired(run, time.Now()) {
 		t.Fatalf("expired run = %+v, %v", run, err)
 	}
-	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step"})
 	if err != nil || step.StepName != "step" || step.Input != nil {
 		t.Fatalf("expired run's step = %+v, %v", step, err)
 	}

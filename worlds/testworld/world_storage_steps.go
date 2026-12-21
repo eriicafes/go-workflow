@@ -8,7 +8,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
+func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Step{}, err
 	}
@@ -21,7 +21,7 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (world
 	return w.stepPayloadsLocked(value, input.ResolveData), nil
 }
 
-func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.Page[worlds.Step], error) {
+func (w *World) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	w.mu.RLock()
 	defer w.mu.RUnlock()

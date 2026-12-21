@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
+func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
 	run, err := scanRun(w.pool.QueryRow(ctx, w.q(runSelect(input.ResolveData, "$2")+` WHERE r.id = $1`), input.RunID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Run{}, worlds.ErrRunNotFound
@@ -18,12 +18,12 @@ func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.
 	return run, err
 }
 
-func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (worlds.Page[worlds.Run], error) {
+func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	// An empty, non-nil status filter matches no runs. A nil one matches
 	// every status.
 	if input.Status != nil && len(input.Status) == 0 {
-		return worlds.Page[worlds.Run]{Data: []worlds.Run{}}, nil
+		return worlds.PaginatedResponse[worlds.Run]{Data: []worlds.Run{}}, nil
 	}
 	var q query
 	if input.WorkflowName != "" {
@@ -37,22 +37,22 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (world
 	sql := runSelect(input.ResolveData, q.arg(w.now())) + q.clause() + order("r.id", descending) + q.limit(input.Pagination.Limit)
 	rows, err := w.pool.Query(ctx, w.q(sql), q.args...)
 	if err != nil {
-		return worlds.Page[worlds.Run]{}, err
+		return worlds.PaginatedResponse[worlds.Run]{}, err
 	}
 	runs, err := collect(rows, scanRun)
 	if err != nil {
-		return worlds.Page[worlds.Run]{}, err
+		return worlds.PaginatedResponse[worlds.Run]{}, err
 	}
 	return keysetPage(runs, input.Pagination.Limit, func(run worlds.Run) string { return string(run.RunID) }), nil
 }
 
-func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
+func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
 	// Re-read the run on every workflow_run_status notification for it and at
 	// least every PollInterval.
 	deadline := time.Now().Add(input.Timeout)
 	for {
 		wake, release := w.notifier.wait(channelRuns, string(input.RunID))
-		run, err := w.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: input.ResolveData})
+		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: input.ResolveData})
 		remaining := time.Until(deadline)
 		if err != nil || run.Status.Terminal() || input.Timeout <= 0 || remaining <= 0 {
 			release()
@@ -70,12 +70,12 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
-func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) error {
+func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) error {
 	data, err := worlds.EncodeAttrSet(input)
 	if err != nil {
 		return err
 	}
-	_, err = w.EventsCreate(ctx, worlds.EventsCreateInput{RunID: input.RunID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeAttrSet, Data: data}})
+	_, err = w.EventsCreate(ctx, worlds.EventsCreateParams{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
 	return err
 }
 
@@ -159,11 +159,11 @@ func statusStrings(values []worlds.Status) []string {
 	return result
 }
 
-func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
+func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
 	if err := worlds.CheckDeleteDataInput(input); err != nil {
 		return worlds.RunsDeleteDataManyResult{}, err
 	}
-	results := make([]worlds.DeleteDataResult, len(input.RunIDs))
+	results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
 	for index, id := range input.RunIDs {
 		results[index] = w.deleteRunData(ctx, id)
 	}
@@ -172,8 +172,8 @@ func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 
 // deleteRunData deletes one run's data in its own transaction, so a failure
 // leaves the other runs of the request deleted.
-func (w *World) deleteRunData(ctx context.Context, id worlds.RunID) worlds.DeleteDataResult {
-	result := worlds.DeleteDataResult{RunID: id}
+func (w *World) deleteRunData(ctx context.Context, id worlds.RunID) worlds.RunsDeleteDataResult {
+	result := worlds.RunsDeleteDataResult{RunID: id}
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
 		var status worlds.Status
 		var expired, purged bool
@@ -195,7 +195,7 @@ func (w *World) deleteRunData(ctx context.Context, id worlds.RunID) worlds.Delet
 		return w.purgeRunData(ctx, tx, id)
 	})
 	if err != nil {
-		return worlds.DeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: ctx.Err() == nil}
+		return worlds.RunsDeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: ctx.Err() == nil}
 	}
 	return result
 }

@@ -110,8 +110,8 @@ func order(id string, descending bool) string {
 
 // keysetPage trims the extra row fetched by query.limit and sets the cursor
 // to the last returned row's ID, on the last page too.
-func keysetPage[T any](values []T, limit int, id func(T) string) worlds.Page[T] {
-	page := worlds.Page[T]{Data: values}
+func keysetPage[T any](values []T, limit int, id func(T) string) worlds.PaginatedResponse[T] {
+	page := worlds.PaginatedResponse[T]{Data: values}
 	if limit > 0 && len(values) > limit {
 		page.Data, page.HasMore = values[:limit], true
 	}
@@ -122,12 +122,12 @@ func keysetPage[T any](values []T, limit int, id func(T) string) worlds.Page[T] 
 }
 
 // offsetPage pages an in-memory slice with a decimal offset cursor.
-func offsetPage[T any](values []T, pagination worlds.Pagination) (worlds.Page[T], error) {
+func offsetPage[T any](values []T, pagination worlds.PaginationOptions) (worlds.PaginatedResponse[T], error) {
 	start := 0
 	if pagination.Cursor != "" {
 		value, err := strconv.Atoi(pagination.Cursor)
 		if err != nil || value < 0 {
-			return worlds.Page[T]{}, errInvalidCursor
+			return worlds.PaginatedResponse[T]{}, errInvalidCursor
 		}
 		start = min(value, len(values))
 	}
@@ -135,7 +135,7 @@ func offsetPage[T any](values []T, pagination worlds.Pagination) (worlds.Page[T]
 	if pagination.Limit > 0 {
 		end = min(start+pagination.Limit, len(values))
 	}
-	result := worlds.Page[T]{Data: values[start:end], HasMore: end < len(values)}
+	result := worlds.PaginatedResponse[T]{Data: values[start:end], HasMore: end < len(values)}
 	if end > start {
 		result.Cursor = strconv.Itoa(end)
 	}

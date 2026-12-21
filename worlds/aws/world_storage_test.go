@@ -25,7 +25,7 @@ func TestSortedPage(t *testing.T) {
 	values := []string{"a", "b", "c", "d", "e"}
 	identity := func(value string) string { return value }
 	var seen []string
-	pagination := worlds.Pagination{Limit: 2}
+	pagination := worlds.PaginationOptions{Limit: 2}
 	for {
 		page, err := sortedPage(append([]string(nil), values...), identity, pagination)
 		if err != nil {
@@ -34,7 +34,7 @@ func TestSortedPage(t *testing.T) {
 		seen = append(seen, page.Data...)
 		if !page.HasMore {
 			// The last page's cursor resumes after it.
-			if after, err := sortedPage(append([]string(nil), values...), identity, worlds.Pagination{Limit: 2, Cursor: page.Cursor}); err != nil || len(after.Data) != 0 {
+			if after, err := sortedPage(append([]string(nil), values...), identity, worlds.PaginationOptions{Limit: 2, Cursor: page.Cursor}); err != nil || len(after.Data) != 0 {
 				t.Fatalf("page after the last = %+v err = %v", after, err)
 			}
 			break
@@ -44,11 +44,11 @@ func TestSortedPage(t *testing.T) {
 	if len(seen) != 5 || seen[4] != "e" {
 		t.Fatalf("ascending = %v", seen)
 	}
-	desc, err := sortedPage(append([]string(nil), values...), identity, worlds.Pagination{Limit: 2, SortOrder: worlds.SortOrderDescending})
+	desc, err := sortedPage(append([]string(nil), values...), identity, worlds.PaginationOptions{Limit: 2, SortOrder: worlds.SortOrderDescending})
 	if err != nil || desc.Data[0] != "e" || !desc.HasMore {
 		t.Fatalf("descending = %#v err=%v", desc, err)
 	}
-	next, err := sortedPage(append([]string(nil), values...), identity, worlds.Pagination{Cursor: desc.Cursor, SortOrder: worlds.SortOrderDescending})
+	next, err := sortedPage(append([]string(nil), values...), identity, worlds.PaginationOptions{Cursor: desc.Cursor, SortOrder: worlds.SortOrderDescending})
 	if err != nil || len(next.Data) != 3 || next.Data[0] != "c" || next.HasMore {
 		t.Fatalf("descending rest = %#v err=%v", next, err)
 	}

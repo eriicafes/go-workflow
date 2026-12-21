@@ -14,10 +14,10 @@ func TestSinceCursorPastTheLogDoesNotPanic(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	runID := runCursors
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}, Options: worlds.EventsCreateOptions{SinceCursor: string(worlds.EventIDForSlot(50))}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, SinceCursor: string(worlds.EventIDForSlot(50))}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -27,20 +27,20 @@ func TestEventsByCorrelationIDHonourDescendingOrder(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	runID := runCorrelation
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []worlds.EventsCreateEvent{
+	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{}`)},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a"},
 		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a"},
 	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	input := worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "step_a", Pagination: worlds.Pagination{Limit: 2, SortOrder: worlds.SortOrderDescending}}
+	input := worlds.EventsListByCorrelationIDParams{RunID: runID, CorrelationID: "step_a", Pagination: worlds.PaginationOptions{Limit: 2, SortOrder: worlds.SortOrderDescending}}
 	first, err := world.EventsListByCorrelationID(ctx, input)
 	if err != nil || len(first.Data) != 2 || first.Data[0].EventType != worlds.EventTypeStepCompleted || !first.HasMore {
 		t.Fatalf("first page = %#v err=%v", first, err)
@@ -57,18 +57,18 @@ func TestRolledBackBatchKeepsAPurgedRunsStreams(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	runID := runRollback
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "wf", Attributes: map[string]string{worlds.RetentionAttribute: worlds.RetainNone.String()}, AllowReservedAttributes: true}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Attributes: map[string]string{worlds.RetentionAttribute: worlds.RetainNone.String()}, AllowReservedAttributes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("chunk")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
 	// The batch finishes the run, which purges its data, then fails.
-	_, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateEvent{{EventType: worlds.EventTypeRunCancelled}, {EventType: worlds.EventTypeRunCreated}}})
+	_, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeRunCancelled}, {EventType: worlds.EventTypeRunCreated}}})
 	if !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("batch error = %v", err)
 	}
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out"})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out"})
 	if err != nil || len(chunks.Data) != 1 || chunks.Done {
 		t.Fatalf("stream after a rolled-back batch = %+v, %v", chunks, err)
 	}
@@ -79,16 +79,16 @@ func TestInBandWritesKeepConsumedThrough(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
 	}
 	through := func(slot uint64) *uint64 { return &slot }
 	count := 1
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted, ConsumedThrough: through(1)}, Options: worlds.EventsCreateOptions{InBandCount: &count}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, ConsumedThrough: through(1)}, InBandCount: &count}); err != nil {
 		t.Fatal(err)
 	}
 	count = 2
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: []worlds.EventsCreateEvent{
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(2)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	}})
@@ -96,10 +96,10 @@ func TestInBandWritesKeepConsumedThrough(t *testing.T) {
 		t.Fatalf("batch = %+v, %v", batch, err)
 	}
 	// An out-of-band write keeps none.
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(4)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(4)}}); err != nil {
 		t.Fatal(err)
 	}
-	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,14 +116,14 @@ func TestInBandBatchRefusesEverythingBehindARefusedOutcome(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
 	}
 	count := 1
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}, Options: worlds.EventsCreateOptions{InBandCount: &count}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, InBandCount: &count}); err != nil {
 		t.Fatal(err)
 	}
-	events := []worlds.EventsCreateEvent{
+	events := []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 		// A step that was never created: its outcome is refused...
 		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: []byte(`{"result":null}`)},
@@ -132,7 +132,7 @@ func TestInBandBatchRefusesEverythingBehindARefusedOutcome(t *testing.T) {
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	}
 	count = 2
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: &count, Events: events})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: events})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestInBandBatchRefusesEverythingBehindARefusedOutcome(t *testing.T) {
 	}
 	// An out-of-band batch is ordered per entity only.
 	events[0].CorrelationID, events[3].CorrelationID = "wait_c", "wait_d"
-	batch, err = world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateEvent{events[1], events[3]}})
+	batch, err = world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{events[1], events[3]}})
 	if err != nil || batch.Results[0].Err == nil || batch.Results[1].Err != nil {
 		t.Fatalf("out-of-band batch = %+v, %v", batch, err)
 	}
@@ -157,10 +157,10 @@ func TestRunsAreCreatedAtTheMintedSpecVersion(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if want := worlds.MintedSpecVersion(world.Capabilities()); err != nil || run.SpecVersion != want || want != worlds.SpecVersionLocks {
 		t.Fatalf("run spec version = %d, %v, want %d", run.SpecVersion, err, worlds.SpecVersionLocks)
 	}

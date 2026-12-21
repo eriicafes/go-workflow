@@ -49,7 +49,7 @@ type storedMessage struct {
 // job runs out of attempts, since dropping it would leave its step or flow
 // with nothing to run it. QueueOptions.Retention is a limit of queues that do
 // expire messages, which the runtime keeps a step's retries within.
-func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
+func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
@@ -111,7 +111,7 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 
 // QueueBatch queues the items one after another, and reports an item that
 // failed in its result.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 

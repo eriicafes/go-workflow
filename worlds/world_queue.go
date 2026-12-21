@@ -24,7 +24,7 @@ type Queue interface {
 	// with the same message ID and the next DeliveryCount. A World delivers
 	// one serialized flow of a run at a time: the fence keeps overlapping
 	// flows safe, and this makes them rare.
-	Queue(context.Context, QueueInput) (QueueResult, error)
+	Queue(context.Context, QueueParams) (QueueResult, error)
 	// QueueBatch stores the messages of input, each as Queue would store it,
 	// and returns one result per item, in the order of the items. An item
 	// the queue did not store has its Err set, and its Retryable when
@@ -36,26 +36,26 @@ type Queue interface {
 	// sends the batch again, so it gives every item an IdempotencyKey, which
 	// keeps the items already stored from being stored twice. QueueAll sends
 	// a batch that must be stored whole.
-	QueueBatch(context.Context, QueueBatchInput) ([]QueueBatchResult, error)
+	QueueBatch(context.Context, QueueBatchParams) ([]QueueBatchResult, error)
 }
 
 type (
-	// QueueInput holds the arguments to Queue: the queue, the message and
+	// QueueParams holds the arguments to Queue: the queue, the message and
 	// what the queue keeps outside it.
-	QueueInput struct {
+	QueueParams struct {
 		// QueueName is the queue: a workflow's, as WorkflowQueueName names
 		// it, or the lock tick queue.
 		QueueName string
 		Message   QueuePayload
 		Opts      QueueOptions
 	}
-	// QueueBatchInput holds the arguments to QueueBatch: messages for one
+	// QueueBatchParams holds the arguments to QueueBatch: messages for one
 	// queue.
-	QueueBatchInput struct {
+	QueueBatchParams struct {
 		QueueName string
 		Items     []QueueBatchItem
 	}
-	// QueueBatchItem is one message of a QueueBatchInput.
+	// QueueBatchItem is one message of a QueueBatchParams.
 	QueueBatchItem struct {
 		Message QueuePayload
 		Opts    QueueOptions
@@ -161,7 +161,7 @@ func (e *QueueBatchError) Unwrap() error { return e.Err }
 // unless every item was stored: QueueBatch's own, or a *QueueBatchError. The
 // items already stored stay stored, so a caller that sends the items again
 // after an error gives each an IdempotencyKey.
-func QueueAll(ctx context.Context, queue Queue, input QueueBatchInput) (_ []QueueBatchResult, err error) {
+func QueueAll(ctx context.Context, queue Queue, input QueueBatchParams) (_ []QueueBatchResult, err error) {
 	if len(input.Items) == 0 {
 		return nil, nil
 	}
@@ -196,10 +196,10 @@ func QueueAll(ctx context.Context, queue Queue, input QueueBatchInput) (_ []Queu
 // items of input one after another with queue, a World's Queue, and reports
 // each item's failure in its result, Retryable when IsRetryableWorldError
 // says the failure is transient.
-func QueueEach(ctx context.Context, queue func(context.Context, QueueInput) (QueueResult, error), input QueueBatchInput) []QueueBatchResult {
+func QueueEach(ctx context.Context, queue func(context.Context, QueueParams) (QueueResult, error), input QueueBatchParams) []QueueBatchResult {
 	results := make([]QueueBatchResult, len(input.Items))
 	for index, item := range input.Items {
-		result, err := queue(ctx, QueueInput{QueueName: input.QueueName, Message: item.Message, Opts: item.Opts})
+		result, err := queue(ctx, QueueParams{QueueName: input.QueueName, Message: item.Message, Opts: item.Opts})
 		if err != nil {
 			results[index] = QueueBatchResult{Err: err, Retryable: IsRetryableWorldError(err)}
 			continue

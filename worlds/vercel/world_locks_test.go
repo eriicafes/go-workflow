@@ -37,7 +37,7 @@ func TestLocksTickSendsTheTickAndReadsItsAnswer(t *testing.T) {
 			"next": map[string]any{"at": next.UnixMilli()},
 		})
 	})
-	result, err := world.LocksTick(context.Background(), worlds.LocksTickInput{ID: "tick_1", DeploymentID: "dpl_1"})
+	result, err := world.LocksTick(context.Background(), worlds.LocksTickParams{ID: "tick_1", DeploymentID: "dpl_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestLocksTickWithoutANextTime(t *testing.T) {
 		world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
 			writeCBOR(writer, answer)
 		})
-		result, err := world.LocksTick(context.Background(), worlds.LocksTickInput{ID: "tick_1"})
+		result, err := world.LocksTick(context.Background(), worlds.LocksTickParams{ID: "tick_1"})
 		if err != nil || result.Next != nil || len(result.LockHandoffs) != 0 {
 			t.Errorf("%s = %+v, %v, want no next tick", name, result, err)
 		}
@@ -74,7 +74,7 @@ func TestLocksTickRefusedIsInvalid(t *testing.T) {
 	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeError(writer, http.StatusBadRequest, "validation-error", "invalid lock tick")
 	})
-	if _, err := world.LocksTick(context.Background(), worlds.LocksTickInput{ID: "tick_1"}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.LocksTick(context.Background(), worlds.LocksTickParams{ID: "tick_1"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("refused tick = %v, want ErrEventInvalid", err)
 	}
 }
@@ -89,7 +89,7 @@ func TestLocksTickRunsTheTickAWaitingCallWasNamed(t *testing.T) {
 	}
 	// The holder's lease has not run out, so nothing is handed on and the
 	// tick runs again.
-	result, err := all[0].LocksTick(context.Background(), worlds.LocksTickInput{ID: waiting.LockTick.ID, DeploymentID: "dpl_lock"})
+	result, err := all[0].LocksTick(context.Background(), worlds.LocksTickParams{ID: waiting.LockTick.ID, DeploymentID: "dpl_lock"})
 	if err != nil || len(result.LockHandoffs) != 0 || result.Next == nil || result.Next.ID != waiting.LockTick.ID {
 		t.Fatalf("tick = %+v, %v, want no handoff and the same tick next", result, err)
 	}
@@ -115,7 +115,7 @@ func TestLockNotGrantedCarriesTheCallsRetry(t *testing.T) {
 		})
 	})
 	count := 3
-	_, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_1", Event: lockAcquired(t, "lock_a", worlds.EventResult{EventID: worlds.EventIDForSlot(2)}), Options: worlds.EventsCreateOptions{InBandCount: &count}})
+	_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_1", Event: lockAcquired(t, "lock_a", worlds.EventResult{EventID: worlds.EventIDForSlot(2)}), InBandCount: &count})
 	early, ok := errors.AsType[*worlds.TooEarlyError](err)
 	if !ok {
 		t.Fatalf("claim = %v, want a TooEarlyError", err)

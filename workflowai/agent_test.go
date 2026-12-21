@@ -280,9 +280,9 @@ func stepNames(t *testing.T, world worlds.World, runID string) []string {
 	t.Helper()
 	var names []string
 	seen := map[string]bool{}
-	var cursor worlds.Pagination
+	var cursor worlds.PaginationOptions
 	for {
-		page, err := world.EventsList(t.Context(), worlds.EventsListInput{RunID: worlds.RunID(runID), Pagination: cursor})
+		page, err := world.EventsList(t.Context(), worlds.EventsListParams{RunID: worlds.RunID(runID), Pagination: cursor})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,7 +300,7 @@ func stepNames(t *testing.T, world worlds.World, runID string) []string {
 		if !page.HasMore {
 			return names
 		}
-		cursor = worlds.Pagination{Cursor: page.Cursor}
+		cursor = worlds.PaginationOptions{Cursor: page.Cursor}
 	}
 }
 

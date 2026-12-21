@@ -86,7 +86,7 @@ func TestLockWritesAreRefused(t *testing.T) {
 	heldSlot := uint64(1)
 	for name, refusal := range map[string]struct {
 		runID   worlds.RunID
-		event   worlds.EventsCreateEvent
+		event   worlds.EventsCreateRequest
 		matches error
 		code    string
 	}{
@@ -118,10 +118,10 @@ func TestLockWritesAreRefused(t *testing.T) {
 	if lock, ok := errors.AsType[*worlds.LockRefusedError](err); !ok || lock.Code != worlds.LockRequestMismatch || !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("claim on another key = %v, want %s", err, worlds.LockRequestMismatch)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: lockCreated(t, "lock_e", "other", time.Hour)}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: lockCreated(t, "lock_e", "other", time.Hour)}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band lock_created = %v, want ErrEventInvalid", err)
 	}
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: []worlds.EventsCreateEvent{lockCreated(t, "lock_f", "other", time.Hour)}})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: []worlds.EventsCreateRequest{lockCreated(t, "lock_f", "other", time.Hour)}})
 	if !errors.Is(err, worlds.ErrEventInvalid) && (len(batch.Results) != 1 || !errors.Is(batch.Results[0].Err, worlds.ErrEventInvalid)) {
 		t.Fatalf("lock_created in a batch = %+v err=%v, want ErrEventInvalid", batch, err)
 	}
@@ -168,7 +168,7 @@ func lockRequest(key string, lease time.Duration) worlds.DataLockCreated {
 }
 
 // lockCreated returns the lock_created of lockRequest.
-func lockCreated(t *testing.T, correlationID, key string, lease time.Duration) worlds.EventsCreateEvent {
+func lockCreated(t *testing.T, correlationID, key string, lease time.Duration) worlds.EventsCreateRequest {
 	t.Helper()
 	return callEvent(t, worlds.EventTypeLockCreated, correlationID, lockRequest(key, lease))
 }

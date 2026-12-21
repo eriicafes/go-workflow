@@ -83,7 +83,7 @@ func TestWorkflowsRunEndToEndEncrypted(t *testing.T) {
 	t.Setenv("VERCEL_PROJECT_ID", "prj_e2e")
 	all, queue, backend := newWorlds(t, 1)
 	runEndToEnd(t, all[0], queue, 20*time.Second)
-	runs, err := backend.store.RunsList(context.Background(), worlds.RunsListInput{})
+	runs, err := backend.store.RunsList(context.Background(), worlds.RunsListParams{})
 	if err != nil || len(runs.Data) != 1 {
 		t.Fatalf("runs = %#v err=%v", runs, err)
 	}
@@ -132,7 +132,7 @@ func TestRunInputSurvivesReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	for {
-		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "mailbox:948721655"}); err == nil {
+		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "mailbox:948721655"}); err == nil {
 			break
 		}
 		if ctx.Err() != nil {
@@ -145,7 +145,7 @@ func TestRunInputSurvivesReplay(t *testing.T) {
 	}
 	output, err := run.Value(ctx)
 	if err != nil || output != "hello" {
-		events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+		events, _ := world.EventsList(context.Background(), worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 		for _, event := range events.Data {
 			t.Logf("%s %s %s %s", event.EventID, event.EventType, event.CorrelationID, event.Data)
 		}
@@ -200,11 +200,11 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 	}
 	token := "e2e-" + run.ID()
 	for {
-		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token}); err == nil {
+		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token}); err == nil {
 			break
 		}
 		if ctx.Err() != nil {
-			events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+			events, _ := world.EventsList(context.Background(), worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 			for _, event := range events.Data {
 				t.Logf("%s %s %s %s", event.EventID, event.EventType, event.CorrelationID, event.Data)
 			}
@@ -217,7 +217,7 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 	}
 	output, err := run.Value(ctx)
 	if err != nil {
-		events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+		events, _ := world.EventsList(context.Background(), worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 		for _, event := range events.Data {
 			t.Logf("%s %s %s %s", event.EventID, event.EventType, event.CorrelationID, event.Data)
 		}
@@ -256,7 +256,7 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 	}
 
 	// The backend kept the wait's resume time only.
-	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 	waited := false
 	for _, run := range runs {
 		output, err := run.Value(ctx)
-		events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+		events, _ := world.EventsList(context.Background(), worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 		if err != nil || !output.Released || output.FencingToken == 0 {
 			for _, event := range events.Data {
 				t.Logf("%s %s %s %s", event.EventID, event.EventType, event.CorrelationID, event.Data)

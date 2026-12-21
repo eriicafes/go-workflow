@@ -198,7 +198,7 @@ resume time.
 A rate limit (429) is waited out for its `Retry-After`, at least a second, while
 the waits of one request add up to 30 seconds or less. A `step_completed` or
 `step_retrying`, or a `step_failed` the runtime marks as recorded after the
-step's function ran (`EventsCreateOptions.AfterStepBody`), whose context has a
+step's function ran (`EventsCreateParams.AfterStepBody`), whose context has a
 deadline waits up to 15 minutes instead, since losing it costs the step's work. No wait runs into the last 15 seconds
 before the context's deadline. Past the budget the request returns a
 `*worlds.ThrottleError`, and the queue's redelivery takes over. A 429 that

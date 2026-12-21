@@ -116,7 +116,7 @@ func (r *Runtime) runTraceCarrier(ctx context.Context, message *worlds.WorkflowI
 	if message.RunInput != nil {
 		return worlds.ExecutionTraceCarrier(message.RunInput.ExecutionContext)
 	}
-	run, err := r.world.RunsGet(ctx, worlds.RunsGetInput{RunID: message.RunID, ResolveData: worlds.ResolveDataNone})
+	run, err := r.world.RunsGet(ctx, worlds.RunsGetParams{RunID: message.RunID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		return nil
 	}

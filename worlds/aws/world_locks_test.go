@@ -28,13 +28,13 @@ func TestLocksTickHandsAnExpiredLeaseToTheNextWaiter(t *testing.T) {
 
 	// A tick before the lease runs out hands nothing over and names the
 	// next tick.
-	result, err := world.LocksTick(ctx, worlds.LocksTickInput{ID: queued.LockTick.ID, DeploymentID: "dpl_a"})
+	result, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: queued.LockTick.ID, DeploymentID: "dpl_a"})
 	if err != nil || len(result.LockHandoffs) != 0 || result.Next == nil || result.Next.ID != queued.LockTick.ID {
 		t.Fatalf("early tick = %+v err = %v", result, err)
 	}
 
 	expireLease(t, world, call.Key)
-	result, err = world.LocksTick(ctx, worlds.LocksTickInput{ID: queued.LockTick.ID, DeploymentID: "dpl_a"})
+	result, err = world.LocksTick(ctx, worlds.LocksTickParams{ID: queued.LockTick.ID, DeploymentID: "dpl_a"})
 	if err != nil || len(result.LockHandoffs) != 1 || result.LockHandoffs[0].RunID != waiter || result.LockHandoffs[0].FencingToken != 2 {
 		t.Fatalf("tick = %+v err = %v", result, err)
 	}
@@ -65,7 +65,7 @@ func TestLocksTickOfAnotherDeploymentNamesNoNextTick(t *testing.T) {
 	if err != nil || queued.LockTick == nil {
 		t.Fatalf("waiter = %+v err = %v", queued, err)
 	}
-	result, err := world.LocksTick(context.Background(), worlds.LocksTickInput{ID: queued.LockTick.ID, DeploymentID: "dpl_b"})
+	result, err := world.LocksTick(context.Background(), worlds.LocksTickParams{ID: queued.LockTick.ID, DeploymentID: "dpl_b"})
 	if err != nil || len(result.LockHandoffs) != 0 || result.Next != nil {
 		t.Fatalf("tick = %+v err = %v", result, err)
 	}
@@ -74,10 +74,10 @@ func TestLocksTickOfAnotherDeploymentNamesNoNextTick(t *testing.T) {
 func TestLocksTickRefusesMalformedAndIgnoresUnknownTicks(t *testing.T) {
 	world := lockWorld(t)
 	ctx := context.Background()
-	if _, err := world.LocksTick(ctx, worlds.LocksTickInput{ID: "tick/a"}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: "tick/a"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("malformed tick error = %v", err)
 	}
-	result, err := world.LocksTick(ctx, worlds.LocksTickInput{ID: lockTickID("never", "dpl_a"), DeploymentID: "dpl_a"})
+	result, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: lockTickID("never", "dpl_a"), DeploymentID: "dpl_a"})
 	if err != nil || len(result.LockHandoffs) != 0 || result.Next != nil {
 		t.Fatalf("unknown tick = %+v err = %v", result, err)
 	}

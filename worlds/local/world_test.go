@@ -92,7 +92,7 @@ func TestRequiresPrepare(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runA}); !errors.Is(err, localworld.ErrNotPrepared) {
+	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runA}); !errors.Is(err, localworld.ErrNotPrepared) {
 		t.Fatalf("read before Prepare = %v", err)
 	}
 	if _, err := world.Queue(ctx, queued(runA, "wf", 0)); !errors.Is(err, localworld.ErrNotPrepared) {
@@ -104,7 +104,7 @@ func TestRequiresPrepare(t *testing.T) {
 	if err := world.Prepare(ctx); !errors.Is(err, localworld.ErrClosed) {
 		t.Fatalf("Prepare after Close = %v", err)
 	}
-	if _, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runA}); !errors.Is(err, localworld.ErrClosed) {
+	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runA}); !errors.Is(err, localworld.ErrClosed) {
 		t.Fatalf("read after Close = %v", err)
 	}
 }
@@ -113,7 +113,7 @@ func TestDataDirDefaultsToTheEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("WORKFLOW_LOCAL_DATA_DIR", dir)
 	world := startWorld(t, localworld.Config{}, nil)
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runEnv, WorkflowName: "env"}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runEnv, WorkflowName: "env"}); err != nil {
 		t.Fatal(err)
 	}
 	if count := queryInt(t, dir, "SELECT count(*) FROM runs"); count != 1 {
@@ -126,23 +126,23 @@ func TestPersistsAcrossReopen(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	world := startWorld(t, localworld.Config{Dir: dir}, nil)
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runPersist, WorkflowName: "persist", Input: []byte(`"in"`), Attributes: map[string]string{"k": "v"}}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runPersist, WorkflowName: "persist", Input: []byte(`"in"`), Attributes: map[string]string{"k": "v"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runPersist, Events: []worlds.EventsCreateEvent{
+	if _, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runPersist, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a"}`)},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runPersist, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: []byte(`{"token":"Persist/Token"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runPersist, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: []byte(`{"token":"Persist/Token"}`)}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runPersist, Name: "out/1", Chunks: [][]byte{[]byte("x"), []byte("y")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runPersist, Name: "out/1", Chunks: [][]byte{[]byte("x"), []byte("y")}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"held", ""} {
-		if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runPersist, Name: name}); err != nil {
+		if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runPersist, Name: name}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -151,38 +151,38 @@ func TestPersistsAcrossReopen(t *testing.T) {
 	}
 
 	reopened := startWorld(t, localworld.Config{Dir: dir, SkipRecovery: true}, nil)
-	run, err := reopened.RunsGet(ctx, worlds.RunsGetInput{RunID: runPersist})
+	run, err := reopened.RunsGet(ctx, worlds.RunsGetParams{RunID: runPersist})
 	if err != nil || run.Status != worlds.StatusRunning || string(run.Input) != `"in"` || run.Attributes["k"] != "v" {
 		t.Fatalf("run = %#v err=%v", run, err)
 	}
-	events, err := reopened.EventsList(ctx, worlds.EventsListInput{RunID: runPersist})
+	events, err := reopened.EventsList(ctx, worlds.EventsListParams{RunID: runPersist})
 	if err != nil || len(events.Data) != 4 {
 		t.Fatalf("events = %#v err=%v", events, err)
 	}
-	if step, err := reopened.StepsGet(ctx, worlds.StepsGetInput{RunID: runPersist, StepID: "step_a"}); err != nil || step.StepName != "a" {
+	if step, err := reopened.StepsGet(ctx, worlds.StepsGetParams{RunID: runPersist, StepID: "step_a"}); err != nil || step.StepName != "a" {
 		t.Fatalf("step = %#v err=%v", step, err)
 	}
-	if hook, err := reopened.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "Persist/Token"}); err != nil || hook.HookID != "hook_a" {
+	if hook, err := reopened.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "Persist/Token"}); err != nil || hook.HookID != "hook_a" {
 		t.Fatalf("hook = %#v err=%v", hook, err)
 	}
-	_, err = reopened.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "persist/token"})
+	_, err = reopened.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "persist/token"})
 	if _, ok := errors.AsType[*worlds.HookNotFoundError](err); !ok {
 		t.Fatalf("tokens differing only by case collided: %v", err)
 	}
-	chunks, err := reopened.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runPersist, Name: "out/1"})
+	chunks, err := reopened.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runPersist, Name: "out/1"})
 	if err != nil || len(chunks.Data) != 2 || string(chunks.Data[1].Data) != "y" || chunks.Data[1].Index != 1 {
 		t.Fatalf("chunks = %#v err=%v", chunks, err)
 	}
-	names, err := reopened.StreamsList(ctx, worlds.StreamsListInput{RunID: runPersist})
+	names, err := reopened.StreamsList(ctx, worlds.StreamsListParams{RunID: runPersist})
 	if err != nil || len(names) != 3 || names[0] != "" || names[1] != "held" || names[2] != "out/1" {
 		t.Fatalf("stream names = %q err=%v", names, err)
 	}
 	for _, name := range []string{"held", ""} {
-		if info, err := reopened.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runPersist, Name: name}); err != nil || !info.Done {
+		if info, err := reopened.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runPersist, Name: name}); err != nil || !info.Done {
 			t.Fatalf("closed stream %q after restart = %#v err=%v", name, info, err)
 		}
 	}
-	next, err := reopened.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runPersist, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w"}})
+	next, err := reopened.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runPersist, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w"}})
 	if err != nil || next.EventID != worlds.EventIDForSlot(5) {
 		t.Fatalf("append after reopen = %#v err=%v", next, err)
 	}
@@ -197,10 +197,10 @@ func TestViewsHoldNoPayloadsAndEventsHoldCBOR(t *testing.T) {
 	// Payloads are bytes, base64 in event JSON.
 	b64 := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
 	metadata := b64(`"hook-metadata-bytes"`)
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "payloads", Input: []byte(`"run-input-bytes"`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "payloads", Input: []byte(`"run-input-bytes"`)}); err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []worlds.EventsCreateEvent{
+	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a","input":"` + b64(`"step-input-bytes"`) + `"}`)},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a"},
@@ -211,7 +211,7 @@ func TestViewsHoldNoPayloadsAndEventsHoldCBOR(t *testing.T) {
 		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: []byte(`{"token":"payload-token","metadata":"` + metadata + `","tokenRetentionUntil":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano) + `"}`)},
 		{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"` + b64(`"run-output-bytes"`) + `"}`)},
 	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
 		}
 	}
@@ -232,19 +232,19 @@ func TestViewsHoldNoPayloadsAndEventsHoldCBOR(t *testing.T) {
 			t.Fatalf("events do not hold %s as raw bytes", payload)
 		}
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if err != nil || string(run.Input) != `"run-input-bytes"` || string(run.Output) != `"run-output-bytes"` || run.Error != nil {
 		t.Fatalf("run = %#v err=%v", run, err)
 	}
-	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
 	if err != nil || string(step.Input) != `"step-input-bytes"` || string(step.Output) != `"step-output-bytes"` || string(step.Error) != `"step-error-bytes"` || step.Attempt != 2 {
 		t.Fatalf("step = %#v err=%v", step, err)
 	}
-	hook, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_a"})
+	hook, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_a"})
 	if err != nil || string(hook.Metadata) != `"hook-metadata-bytes"` {
 		t.Fatalf("hook = %#v err=%v", hook, err)
 	}
-	stripped, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_a", ResolveData: worlds.ResolveDataNone})
+	stripped, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_a", ResolveData: worlds.ResolveDataNone})
 	if err != nil || stripped.Metadata != nil {
 		t.Fatalf("ResolveDataNone hook = %#v err=%v", stripped, err)
 	}
@@ -256,14 +256,14 @@ func TestZeroRetentionPurgesWithTheRunsEnd(t *testing.T) {
 	dir := t.TempDir()
 	world := startWorld(t, localworld.Config{Dir: dir}, nil)
 	runID := runPurge
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "purge", Input: []byte(`"run-input-bytes"`), Attributes: map[string]string{"$retention": "0"}, AllowReservedAttributes: true}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "purge", Input: []byte(`"run-input-bytes"`), Attributes: map[string]string{"$retention": "0"}, AllowReservedAttributes: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("chunk-bytes")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("chunk-bytes")}); err != nil {
 		t.Fatal(err)
 	}
 	for _, eventType := range []worlds.EventType{worlds.EventTypeRunStarted, worlds.EventTypeRunCancelled} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: eventType}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -274,20 +274,20 @@ func TestZeroRetentionPurgesWithTheRunsEnd(t *testing.T) {
 	if count := queryInt(t, dir, "SELECT count(*) FROM stream_chunks WHERE eof = 0"); count != 0 {
 		t.Fatalf("chunks left: %d", count)
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if err != nil || run.ExpiredAt == nil {
 		t.Fatalf("run = %#v err=%v", run, err)
 	}
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out"})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out"})
 	if err != nil || len(chunks.Data) != 0 || !chunks.Done {
 		t.Fatalf("chunks = %+v, err=%v", chunks, err)
 	}
 	// A purged run's new stream is closed as it is first written, and holds
 	// nothing.
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "new", Chunk: []byte("x")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "new", Chunk: []byte("x")}); err != nil {
 		t.Fatalf("write to a purged run = %v", err)
 	}
-	if chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "new"}); err != nil || len(chunks.Data) != 0 || !chunks.Done {
+	if chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "new"}); err != nil || len(chunks.Data) != 0 || !chunks.Done {
 		t.Fatalf("purged run's new stream = %+v, err=%v", chunks, err)
 	}
 }
@@ -340,11 +340,11 @@ func TestTagIsolation(t *testing.T) {
 	a := startWorld(t, localworld.Config{Dir: dir, Tag: "a"}, nil)
 	b := startWorld(t, localworld.Config{Dir: dir, Tag: "b"}, nil)
 	for world, id := range map[*localworld.World]worlds.RunID{untagged: runShared, a: runA, b: runB} {
-		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: id, WorkflowName: "tags"}); err != nil {
+		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: id, WorkflowName: "tags"}); err != nil {
 			t.Fatal(err)
 		}
 		// A stream name carries its run.
-		if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: id, Name: worlds.UserStreamName(id, "out"), Chunk: []byte("x")}); err != nil {
+		if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: id, Name: worlds.UserStreamName(id, "out"), Chunk: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -361,23 +361,23 @@ func TestTagIsolation(t *testing.T) {
 		{b, []worlds.RunID{runShared, runB}, []worlds.RunID{runA}},
 	} {
 		for _, id := range check.visible {
-			if _, err := check.world.RunsGet(ctx, worlds.RunsGetInput{RunID: id}); err != nil {
+			if _, err := check.world.RunsGet(ctx, worlds.RunsGetParams{RunID: id}); err != nil {
 				t.Fatalf("visible run %s: %v", id, err)
 			}
 		}
 		for _, id := range check.hidden {
-			if _, err := check.world.RunsGet(ctx, worlds.RunsGetInput{RunID: id}); !errors.Is(err, worlds.ErrRunNotFound) {
+			if _, err := check.world.RunsGet(ctx, worlds.RunsGetParams{RunID: id}); !errors.Is(err, worlds.ErrRunNotFound) {
 				t.Fatalf("hidden run %s = %v", id, err)
 			}
 			// A run's events and streams are read whatever its tag.
-			if page, err := check.world.EventsList(ctx, worlds.EventsListInput{RunID: id}); err != nil || len(page.Data) != 1 {
+			if page, err := check.world.EventsList(ctx, worlds.EventsListParams{RunID: id}); err != nil || len(page.Data) != 1 {
 				t.Fatalf("hidden run %s events = %+v err=%v", id, page, err)
 			}
-			if names, err := check.world.StreamsList(ctx, worlds.StreamsListInput{RunID: id}); err != nil || len(names) != 1 {
+			if names, err := check.world.StreamsList(ctx, worlds.StreamsListParams{RunID: id}); err != nil || len(names) != 1 {
 				t.Fatalf("hidden run %s streams = %q err=%v", id, names, err)
 			}
 		}
-		page, err := check.world.RunsList(ctx, worlds.RunsListInput{})
+		page, err := check.world.RunsList(ctx, worlds.RunsListParams{})
 		if err != nil || len(page.Data) != 3 {
 			t.Fatalf("listed %d runs, want every tag's 3: %v", len(page.Data), err)
 		}
@@ -392,7 +392,7 @@ func TestTagIsolation(t *testing.T) {
 	if count := queryInt(t, dir, "SELECT count(*) FROM stream_chunks WHERE tag = 'a'"); count != 0 {
 		t.Fatalf("chunks of the cleared tag = %d", count)
 	}
-	if _, err := b.RunsGet(ctx, worlds.RunsGetInput{RunID: runB}); err != nil {
+	if _, err := b.RunsGet(ctx, worlds.RunsGetParams{RunID: runB}); err != nil {
 		t.Fatalf("other tag's run after clear: %v", err)
 	}
 }
@@ -433,7 +433,7 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	// A run whose flow was queued in memory when the process stopped, and
 	// one of another tag, which this World leaves alone.
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: workflow.Use(double).Name(), Input: input}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: workflow.Use(double).Name(), Input: input}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := world.Queue(ctx, queued(runID, workflow.Use(double).Name(), time.Hour)); err != nil {
@@ -441,7 +441,7 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	}
 	other := startWorld(t, localworld.Config{Dir: dir, Tag: "theirs", SkipRecovery: true}, nil)
 	otherID := worlds.NewRunID()
-	if _, err := other.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: otherID, WorkflowName: workflow.Use(double).Name(), Input: input}); err != nil {
+	if _, err := other.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: otherID, WorkflowName: workflow.Use(double).Name(), Input: input}); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.Close(); err != nil {
@@ -449,12 +449,12 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	}
 
 	reopened := startWorld(t, localworld.Config{Dir: dir, Tag: "mine"}, runners)
-	run, err := reopened.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: 10 * time.Second})
+	run, err := reopened.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: runID, Timeout: 10 * time.Second})
 	var output doubleInput
 	if err != nil || run.Status != worlds.StatusCompleted || worlds.DecodePayload(run.Output, nil, &output) != nil || output.Value != 8 {
 		t.Fatalf("run after restart = %#v err=%v", run, err)
 	}
-	if run, err := other.RunsGet(ctx, worlds.RunsGetInput{RunID: otherID}); err != nil || run.Status != worlds.StatusPending {
+	if run, err := other.RunsGet(ctx, worlds.RunsGetParams{RunID: otherID}); err != nil || run.Status != worlds.StatusPending {
 		t.Fatalf("other tag's run = %#v err=%v", run, err)
 	}
 }
@@ -464,7 +464,7 @@ func TestClear(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	world := startWorld(t, localworld.Config{Dir: dir}, nil)
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runClear, WorkflowName: "clear"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runClear, WorkflowName: "clear"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := world.Queue(ctx, queued(runClear, "clear", time.Hour)); err != nil {
@@ -477,10 +477,10 @@ func TestClear(t *testing.T) {
 		t.Fatalf("Clear left %d rows", count)
 	}
 	// The World stays open.
-	if _, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runClear}); !errors.Is(err, worlds.ErrRunNotFound) {
+	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runClear}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Fatalf("run after Clear = %v", err)
 	}
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runAfter, WorkflowName: "clear"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runAfter, WorkflowName: "clear"}); err != nil {
 		t.Fatalf("create after Clear: %v", err)
 	}
 	if _, err := world.Queue(ctx, queued(runAfter, "clear", 0)); err != nil {
@@ -555,15 +555,15 @@ func TestHookRetentionIsCapped(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	world := startWorld(t, localworld.Config{Dir: t.TempDir(), HookRetentionLimit: time.Hour}, nil)
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runRetain, WorkflowName: "retain"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runRetain, WorkflowName: "retain"}); err != nil {
 		t.Fatal(err)
 	}
 	until := time.Now().Add(2 * time.Hour)
 	data, _ := json.Marshal(worlds.DataHookCreated{Token: "retained", TokenRetentionUntil: &until})
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runRetain, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_retained", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runRetain, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_retained", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("hook past the retention limit = %v", err)
 	}
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: worlds.NewRunID(), WorkflowName: "retain", StartHook: &worlds.StartHook{Token: "start", TokenRetentionUntil: &until}}); !errors.Is(err, worlds.ErrStartHookRejected) {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: worlds.NewRunID(), WorkflowName: "retain", StartHook: &worlds.StartHook{Token: "start", TokenRetentionUntil: &until}}); !errors.Is(err, worlds.ErrStartHookRejected) {
 		t.Fatalf("start hook past the retention limit = %v", err)
 	}
 }
@@ -667,10 +667,10 @@ var runAfter = worlds.NewRunID()
 // of a new run.
 var runB = worlds.NewRunID()
 
-// queued returns a QueueInput of a flow of runID on its workflow's queue,
+// queued returns a QueueParams of a flow of runID on its workflow's queue,
 // delivered after delay.
-func queued(runID worlds.RunID, workflowName string, delay time.Duration) worlds.QueueInput {
-	return worlds.QueueInput{
+func queued(runID worlds.RunID, workflowName string, delay time.Duration) worlds.QueueParams {
+	return worlds.QueueParams{
 		QueueName: worlds.WorkflowQueueName(workflowName),
 		Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}},
 		Opts:      worlds.QueueOptions{Delay: delay},

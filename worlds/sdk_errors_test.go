@@ -312,7 +312,7 @@ func TestSDKTooEarlyCarriesTheLockTickOfAWaitingCall(t *testing.T) {
 	} {
 		world := earlyWorld{World: testworld.New(nil), err: early}
 		server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
-		_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_a"})
+		_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 		server.Close()
 		world.Close()
 		got, ok := errors.AsType[*worlds.TooEarlyError](err)

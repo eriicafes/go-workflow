@@ -88,7 +88,7 @@ for len(world.QueuedMessages()) > 0 {
 | Method | Description |
 | --- | --- |
 | `QueuedMessages()` | Deliveries not yet acknowledged, in queue order: each `QueueMessage` holds its `ID`, its `Message` (a `worlds.QueuePayload`), and its `Meta` (a `worlds.QueueMeta`). |
-| `Queued()` | Just the `QueueInput` of each pending delivery. |
+| `Queued()` | Just the `QueueParams` of each pending delivery. |
 | `Acknowledge(ctx, id)` | Removes an executed delivery. Returns `ErrMessageNotFound` when none is queued. |
 | `Redeliver(ctx, id, timeout)` | Puts a delivery back, due after `timeout`, with its `DeliveryCount` raised and its `Attempt` raised unless `timeout` is zero. |
 | `Close()` | Stops delivering. Running deliveries see their context cancelled. State stays readable. |

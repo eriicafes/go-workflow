@@ -16,21 +16,21 @@ type refusingQueue struct {
 	cause  error
 }
 
-func (q refusingQueue) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
+func (q refusingQueue) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
 	if input.Message.RunID() == q.refuse {
 		return worlds.QueueResult{}, q.cause
 	}
 	return q.World.Queue(ctx, input)
 }
 
-func (q refusingQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+func (q refusingQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
 	return worlds.QueueEach(ctx, q.Queue, input), nil
 }
 
 // shortQueue answers a batch with one result too few.
 type shortQueue struct{ *testworld.World }
 
-func (q shortQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+func (q shortQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
 	results, err := q.World.QueueBatch(ctx, input)
 	return results[:len(results)-1], err
 }
@@ -39,7 +39,7 @@ func TestQueueBatchReportsEachItemsOutcome(t *testing.T) {
 	ctx := context.Background()
 	manual := testworld.NewManual(nil)
 	defer manual.Close()
-	items := worlds.QueueBatchInput{QueueName: worlds.WorkflowQueueName("w")}
+	items := worlds.QueueBatchParams{QueueName: worlds.WorkflowQueueName("w")}
 	for _, runID := range []worlds.RunID{"wrun_a", "wrun_b", "wrun_c"} {
 		items.Items = append(items.Items, worlds.QueueBatchItem{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}})
 	}
@@ -75,7 +75,7 @@ func TestQueueBatchReportsEachItemsOutcome(t *testing.T) {
 	if _, err := worlds.QueueAll(ctx, shortQueue{manual}, items); !errors.As(err, &failed) || !failed.Retryable || failed.Failed != 3 {
 		t.Fatalf("QueueAll of a short answer = %v, want a retryable failure of the batch", err)
 	}
-	if results, err := worlds.QueueAll(ctx, manual, worlds.QueueBatchInput{}); err != nil || results != nil {
+	if results, err := worlds.QueueAll(ctx, manual, worlds.QueueBatchParams{}); err != nil || results != nil {
 		t.Fatalf("QueueAll of nothing = %+v, %v", results, err)
 	}
 }

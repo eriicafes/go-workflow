@@ -13,7 +13,7 @@ func TestDeleteDataFailureCode(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
 	}
 	// A cancelled request cannot open the run's transaction.

@@ -25,11 +25,11 @@ func (m *World) streamLocked(runID worlds.RunID, name string) *memoryStream {
 	return m.streams[runID][name]
 }
 
-func (m *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
-	return m.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
+func (m *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
+	return m.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
 
-func (m *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+func (m *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func (m *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 	return nil
 }
 
-func (m *World) StreamsClose(_ context.Context, input worlds.StreamsCloseInput) error {
+func (m *World) StreamsClose(_ context.Context, input worlds.StreamsCloseParams) error {
 	defer m.notify()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -65,10 +65,10 @@ func (m *World) StreamsClose(_ context.Context, input worlds.StreamsCloseInput) 
 	return nil
 }
 
-func (m *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResult, error) {
+func (m *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
 	start, err := worlds.StreamsStartIndex(ctx, m, input)
 	if err != nil {
-		return worlds.StreamChunksResult{}, err
+		return worlds.StreamChunksResponse{}, err
 	}
 	if input.Cursor != "" {
 		start = 0
@@ -96,7 +96,7 @@ func (m *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 			}
 			// A start past the end returns no chunks and keeps its cursor.
 			end := max(min(start+limit, len(chunks)), start)
-			result := worlds.StreamChunksResult{Done: closed, HasMore: end < len(chunks), RetryAfter: 50 * time.Millisecond, Cursor: strconv.Itoa(end)}
+			result := worlds.StreamChunksResponse{Done: closed, HasMore: end < len(chunks), RetryAfter: 50 * time.Millisecond, Cursor: strconv.Itoa(end)}
 			for i, chunk := range chunks[min(start, len(chunks)):min(end, len(chunks))] {
 				result.Data = append(result.Data, worlds.StreamChunk{Index: start + i, Data: bytes.Clone(chunk)})
 			}
@@ -104,24 +104,24 @@ func (m *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 		}
 		select {
 		case <-ctx.Done():
-			return worlds.StreamChunksResult{}, ctx.Err()
+			return worlds.StreamChunksResponse{}, ctx.Err()
 		case <-timer.C:
 		case <-changed:
 		}
 	}
 }
 
-func (m *World) StreamsGetInfo(_ context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfo, error) {
+func (m *World) StreamsGetInfo(_ context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	stream := m.streams[input.RunID][input.Name]
 	if stream == nil {
-		return worlds.StreamInfo{TailIndex: -1}, nil
+		return worlds.StreamInfoResponse{TailIndex: -1}, nil
 	}
-	return worlds.StreamInfo{TailIndex: len(stream.chunks) - 1, Done: stream.closed}, nil
+	return worlds.StreamInfoResponse{TailIndex: len(stream.chunks) - 1, Done: stream.closed}, nil
 }
 
-func (m *World) StreamsList(_ context.Context, input worlds.StreamsListInput) ([]string, error) {
+func (m *World) StreamsList(_ context.Context, input worlds.StreamsListParams) ([]string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	values := make([]string, 0, len(m.streams[input.RunID]))

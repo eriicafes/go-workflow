@@ -16,7 +16,7 @@ type entity struct {
 
 func entityKey(value entity) (time.Time, string) { return value.at, value.id }
 
-func entityIDs(page worlds.Page[entity]) []string {
+func entityIDs(page worlds.PaginatedResponse[entity]) []string {
 	ids := []string{}
 	for _, value := range page.Data {
 		ids = append(ids, value.id)
@@ -38,33 +38,33 @@ func TestEntityPage(t *testing.T) {
 			{first.Add(2 * time.Millisecond), "d"},
 		}
 	}
-	page := entityPage(values(), worlds.Pagination{Limit: 2, SortOrder: worlds.SortOrderAscending}, entityKey)
+	page := entityPage(values(), worlds.PaginationOptions{Limit: 2, SortOrder: worlds.SortOrderAscending}, entityKey)
 	if !slices.Equal(entityIDs(page), []string{"a", "b"}) || !page.HasMore || page.Cursor != "2026-01-02T03:04:05.006Z|b" {
 		t.Fatalf("first page = %v more=%v cursor=%q", entityIDs(page), page.HasMore, page.Cursor)
 	}
-	next := entityPage(values(), worlds.Pagination{Limit: 2, SortOrder: worlds.SortOrderAscending, Cursor: page.Cursor}, entityKey)
+	next := entityPage(values(), worlds.PaginationOptions{Limit: 2, SortOrder: worlds.SortOrderAscending, Cursor: page.Cursor}, entityKey)
 	if !slices.Equal(entityIDs(next), []string{"c", "d"}) || next.HasMore || next.Cursor != "2026-01-02T03:04:05.008Z|d" {
 		t.Fatalf("second page = %v more=%v cursor=%q", entityIDs(next), next.HasMore, next.Cursor)
 	}
-	descending := entityPage(values(), worlds.Pagination{Limit: 3, SortOrder: worlds.SortOrderDescending}, entityKey)
+	descending := entityPage(values(), worlds.PaginationOptions{Limit: 3, SortOrder: worlds.SortOrderDescending}, entityKey)
 	if !slices.Equal(entityIDs(descending), []string{"d", "c", "b"}) || !descending.HasMore {
 		t.Fatalf("descending page = %v more=%v", entityIDs(descending), descending.HasMore)
 	}
-	rest := entityPage(values(), worlds.Pagination{SortOrder: worlds.SortOrderDescending, Cursor: descending.Cursor}, entityKey)
+	rest := entityPage(values(), worlds.PaginationOptions{SortOrder: worlds.SortOrderDescending, Cursor: descending.Cursor}, entityKey)
 	if !slices.Equal(entityIDs(rest), []string{"a"}) || rest.HasMore {
 		t.Fatalf("descending rest = %v more=%v", entityIDs(rest), rest.HasMore)
 	}
 	// A cursor without an ID passes every record of its millisecond.
-	timeOnly := entityPage(values(), worlds.Pagination{SortOrder: worlds.SortOrderAscending, Cursor: "2026-01-02T03:04:05.006Z"}, entityKey)
+	timeOnly := entityPage(values(), worlds.PaginationOptions{SortOrder: worlds.SortOrderAscending, Cursor: "2026-01-02T03:04:05.006Z"}, entityKey)
 	if !slices.Equal(entityIDs(timeOnly), []string{"c", "d"}) {
 		t.Fatalf("page after a time = %v", entityIDs(timeOnly))
 	}
 	// A cursor that does not parse starts from the first page.
-	invalid := entityPage(values(), worlds.Pagination{Limit: 1, SortOrder: worlds.SortOrderAscending, Cursor: "bm9wZQ"}, entityKey)
+	invalid := entityPage(values(), worlds.PaginationOptions{Limit: 1, SortOrder: worlds.SortOrderAscending, Cursor: "bm9wZQ"}, entityKey)
 	if !slices.Equal(entityIDs(invalid), []string{"a"}) {
 		t.Fatalf("page after an invalid cursor = %v", entityIDs(invalid))
 	}
-	if empty := entityPage(nil, worlds.Pagination{}, entityKey); empty.Data == nil || len(empty.Data) != 0 || empty.Cursor != "" || empty.HasMore {
+	if empty := entityPage(nil, worlds.PaginationOptions{}, entityKey); empty.Data == nil || len(empty.Data) != 0 || empty.Cursor != "" || empty.HasMore {
 		t.Fatalf("empty page = %#v", empty)
 	}
 }

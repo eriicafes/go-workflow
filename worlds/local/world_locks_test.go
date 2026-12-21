@@ -24,7 +24,7 @@ func TestLocksTickHandsOnASlotWhoseLeaseRanOut(t *testing.T) {
 	if err != nil || queued.LockTick == nil {
 		t.Fatalf("waiter = %+v err=%v, want a tick", queued, err)
 	}
-	tick := worlds.LocksTickInput{ID: queued.LockTick.ID}
+	tick := worlds.LocksTickParams{ID: queued.LockTick.ID}
 	if early, err := world.LocksTick(ctx, tick); err != nil || len(early.LockHandoffs) != 0 || early.Next == nil {
 		t.Fatalf("tick before the lease runs out = %+v err=%v, want no handoff and a next tick", early, err)
 	}
@@ -62,10 +62,10 @@ func TestLocksTickOfAnUnknownOrMalformedID(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	world := storageWorld(t, Config{})
-	if result, err := world.LocksTick(ctx, worlds.LocksTickInput{ID: "lt_unknown"}); err != nil || len(result.LockHandoffs) != 0 || result.Next != nil {
+	if result, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: "lt_unknown"}); err != nil || len(result.LockHandoffs) != 0 || result.Next != nil {
 		t.Fatalf("unknown tick = %+v err=%v, want an empty result", result, err)
 	}
-	if _, err := world.LocksTick(ctx, worlds.LocksTickInput{ID: "lt/../x"}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: "lt/../x"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("malformed tick = %v, want ErrEventInvalid", err)
 	}
 }
@@ -141,8 +141,8 @@ func TestLockTickAt(t *testing.T) {
 }
 
 // tickInput returns the message of tick id on the lock tick queue.
-func tickInput(id string) worlds.QueueInput {
-	return worlds.QueueInput{
+func tickInput(id string) worlds.QueueParams {
+	return worlds.QueueParams{
 		QueueName: worlds.LockTickQueueName(testQueue),
 		Message:   worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: id}},
 	}
