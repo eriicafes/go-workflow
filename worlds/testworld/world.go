@@ -3,7 +3,6 @@
 package testworld
 
 import (
-	"bytes"
 	"context"
 	"sync"
 	"time"
@@ -18,16 +17,15 @@ const baseURL = "http://localhost/v1/workflow"
 // URL is http://localhost/v1/workflow.
 type World struct {
 	mu sync.RWMutex
-	// encryptionKey and encryptionScope are what SetEncryptionKey set.
-	encryptionKey   []byte
-	encryptionScope string
-	ctx             context.Context
-	cancel          context.CancelFunc
-	executor        worlds.BoundExecutor
-	runs            map[worlds.RunID]worlds.Run
-	events          map[worlds.RunID][]worlds.Event
-	steps           map[worlds.RunID]map[worlds.StepID]worlds.Step
-	hooks           map[worlds.HookID]worlds.Hook
+	// encryptionKey is what WithEncryptionKeyFunc set.
+	encryptionKey worlds.EncryptionKeyFunc
+	ctx           context.Context
+	cancel        context.CancelFunc
+	executor      worlds.BoundExecutor
+	runs          map[worlds.RunID]worlds.Run
+	events        map[worlds.RunID][]worlds.Event
+	steps         map[worlds.RunID]map[worlds.StepID]worlds.Step
+	hooks         map[worlds.HookID]worlds.Hook
 	// disposals holds each disposed hook's run and, after a forced claim,
 	// the claimant. The hook itself is deleted.
 	disposals map[worlds.HookID]hookDisposal
@@ -112,6 +110,13 @@ func WithClock(now func() time.Time) Option {
 	return func(w *World) { w.clock = now }
 }
 
+// WithEncryptionKeyFunc makes the World encrypt each run's payloads with the
+// key keyFunc resolves for it, as the SDK's tests give a World a
+// getEncryptionKeyForRun.
+func WithEncryptionKeyFunc(keyFunc worlds.EncryptionKeyFunc) Option {
+	return func(w *World) { w.encryptionKey = keyFunc }
+}
+
 // New returns a World that executes deliveries with executor in-process, each
 // in its own goroutine once it is due. A nil executor fails each run as
 // unregistered.
@@ -162,29 +167,13 @@ func (w *World) changed() <-chan struct{} {
 	return w.changes
 }
 
-// SetEncryptionKey makes the World encrypt every run's payloads with a key
-// derived from key in scope, as a World configured with an EncryptionKey and
-// EncryptionScope does. Set it before starting runs.
-func (w *World) SetEncryptionKey(key []byte, scope string) error {
-	if err := worlds.CheckEncryptionKey(key); err != nil {
-		return err
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.encryptionKey, w.encryptionScope = bytes.Clone(key), scope
-	return nil
-}
-
-// EncryptionKeyForRun returns the key of a run's payloads, derived from the
-// key and scope SetEncryptionKey set, or nil when it set no key.
-func (w *World) EncryptionKeyForRun(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
-	w.mu.RLock()
-	key, scope := w.encryptionKey, w.encryptionScope
-	w.mu.RUnlock()
-	if len(key) == 0 {
+// EncryptionKeyForRun returns the key of a run's payloads, as the function
+// WithEncryptionKeyFunc set resolves it, or nil when it set none.
+func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
+	if w.encryptionKey == nil {
 		return nil, nil
 	}
-	return worlds.DeriveRunKey(key, scope, runID)
+	return w.encryptionKey(ctx, runID, deploymentID)
 }
 
 // resumeClaim is a deduplicated resume: its payload digest and the event it

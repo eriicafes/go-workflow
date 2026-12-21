@@ -175,6 +175,12 @@ func testManualWebhook(t *testing.T, encrypted bool) {
 		}
 		return request.JSON(ctx)
 	}
+	var options []testworld.Option
+	if encrypted {
+		options = append(options, testworld.WithEncryptionKeyFunc(func(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
+			return worlds.DeriveRunKey(bytes.Repeat([]byte{5}, 32), "test", runID)
+		}))
+	}
 	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ webhookInput) (webhookOutput, error) {
 		webhook, err := workflow.CreateWebhook[webhookOutput](ctx, workflow.WebhookOption{Manual: true})
 		if err != nil {
@@ -185,13 +191,8 @@ func testManualWebhook(t *testing.T, encrypted bool) {
 			return webhookOutput{}, err
 		}
 		return workflow.Step(ctx, respond, request)
-	}), workflow.UseStep(respond, workflow.StepOptions{MaxRetries: 1})))
+	}), workflow.UseStep(respond, workflow.StepOptions{MaxRetries: 1})), options...)
 	defer world.Close()
-	if encrypted {
-		if err := world.SetEncryptionKey(bytes.Repeat([]byte{5}, 32), "test"); err != nil {
-			t.Fatal(err)
-		}
-	}
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 3*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookInput{})

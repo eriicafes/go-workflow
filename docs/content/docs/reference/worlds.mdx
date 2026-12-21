@@ -582,9 +582,11 @@ func DeriveRunKey(key []byte, scope string, runID RunID) ([]byte, error)
 Payloads use the Workflow SDK's format: devalue text labelled `devl`, optionally
 compressed (`gzip`, `zstd`) and encrypted (`encr`, `encp`). See
 [Data Format and Encryption](/docs/data). `EncryptionKeys` is the
-optional World interface that returns a run's encryption key. A World that takes
-a `Config.EncryptionKey` returns `DeriveRunKey(key, scope, runID)`, with its
-`Config.EncryptionScope` as the scope. `RunKeysFor` resolves and caches a run's
+optional World interface that returns a run's encryption key, and
+`EncryptionKeyFunc` the function a World resolves it with. `EncryptionKeyList`
+is the dated root key list the Postgres and AWS Worlds take as
+`[]EncryptionKeyEntry`: each run uses the newest entry at or before the time in
+its ID, and `DeriveRunKey(root, label, runID)`. `RunKeysFor` resolves and caches a run's
 keys. `EncodeStreamFrame` and `SplitStreamFrames` write and read stream frames,
 and `PayloadMarshaler` and `PayloadUnmarshaler` let a type choose its encoding,
 as `WebhookRequest`, `WebhookResponse`, and `WebhookMetadata` do to be the SDK's

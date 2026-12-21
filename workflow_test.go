@@ -1529,11 +1529,10 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 			return encryptedOutput{}, err
 		}
 		return encryptedOutput{Secret: secret, Resumed: resumed}, nil
-	}), workflow.UseStep(shout), workflow.UseStep(writeSecret)))
+	}), workflow.UseStep(shout), workflow.UseStep(writeSecret)), testworld.WithEncryptionKeyFunc(func(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
+		return worlds.DeriveRunKey(bytes.Repeat([]byte{3}, 32), "test", runID)
+	}))
 	defer world.Close()
-	if err := world.SetEncryptionKey(bytes.Repeat([]byte{3}, 32), "test"); err != nil {
-		t.Fatal(err)
-	}
 	client := workflow.NewClient(world)
 	if overHTTP {
 		// The client reads the run's key over RPC, and seals what it sends.

@@ -68,12 +68,12 @@ type Config struct {
 	// uses WORKFLOW_POSTGRES_ENCRYPTION_KEYS, a JSON array of
 	// {"id", "from", "key"} entries, or leaves payloads unencrypted. Removing
 	// an entry, or changing one, leaves its runs' payloads unreadable.
-	EncryptionKeys []EncryptionKeyEntry
+	EncryptionKeys []worlds.EncryptionKeyEntry
 	// EncryptionKeyFunc resolves each run's key, for key schemes
 	// EncryptionKeys doesn't cover. Every process must return the same key
 	// for a run. It can't be combined with EncryptionKeys or
 	// WORKFLOW_POSTGRES_ENCRYPTION_KEYS.
-	EncryptionKeyFunc EncryptionKeyFunc
+	EncryptionKeyFunc worlds.EncryptionKeyFunc
 	// SkipRecovery leaves the active runs alone when Worker starts, rather
 	// than queueing a flow for each of them again.
 	SkipRecovery bool
@@ -122,7 +122,7 @@ type World struct {
 	baseURL  string
 	// encryptionKey resolves a run's key, or is nil when runs are stored
 	// unencrypted.
-	encryptionKey EncryptionKeyFunc
+	encryptionKey worlds.EncryptionKeyFunc
 	interval      time.Duration
 	concurrency   int
 	lease         time.Duration

@@ -49,15 +49,20 @@ type Config struct {
 	// name, as worlds.Retentions builds it. Zero keeps that workflow's runs
 	// forever. Any retention over 15 minutes requires Scheduler.
 	Retentions map[string]time.Duration
-	// EncryptionKey, 32 random bytes, encrypts every run's payloads with a
-	// key derived from it for the run. Empty leaves payloads unencrypted.
-	// Changing it leaves earlier runs' payloads unreadable.
-	EncryptionKey []byte
-	// EncryptionScope is the scope run keys are derived from EncryptionKey
-	// in. Worlds that share an EncryptionKey keep their runs' keys apart with
-	// different scopes. Changing it leaves earlier runs' payloads
-	// unreadable.
-	EncryptionScope string
+	// EncryptionKeys are the root keys run payloads are encrypted with, each
+	// from the run creation time its From names, so a key is rotated by
+	// adding an entry. A run uses the newest entry at or before its creation
+	// and a key derived from it for the run; runs created before the oldest
+	// entry, or under an entry without a Key, are stored unencrypted. Nil
+	// uses WORKFLOW_AWS_ENCRYPTION_KEYS, a JSON array of
+	// {"id", "from", "key"} entries, or leaves payloads unencrypted. Removing
+	// an entry, or changing one, leaves its runs' payloads unreadable.
+	EncryptionKeys []worlds.EncryptionKeyEntry
+	// EncryptionKeyFunc resolves each run's key, for key schemes
+	// EncryptionKeys doesn't cover. Every process must return the same key
+	// for a run. It can't be combined with EncryptionKeys or
+	// WORKFLOW_AWS_ENCRYPTION_KEYS.
+	EncryptionKeyFunc worlds.EncryptionKeyFunc
 	// DeploymentAffinity declares that the World's executor delivers each
 	// delivery to the deployment its QueueOptions.DeploymentID names, as a
 	// worlds.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
@@ -102,6 +107,9 @@ type World struct {
 	dynamo    dynamoAPI
 	sqs       sqsAPI
 	scheduler schedulerAPI
+	// encryptionKey resolves a run's key, or is nil when runs are stored
+	// unencrypted.
+	encryptionKey worlds.EncryptionKeyFunc
 }
 
 // New returns a World that uses the supplied clients, which carry the region,
@@ -121,7 +129,8 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 	if config.BaseURL == "" || config.TableName == "" || config.QueueURL == "" {
 		return nil, errors.New("workflow/aws: base URL, table name, and queue URL are required")
 	}
-	if err := worlds.CheckEncryptionKey(config.EncryptionKey); err != nil {
+	encryptionKey, err := keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyFunc)
+	if err != nil {
 		return nil, err
 	}
 	baseURL, err := worlds.NormalizeBaseURL(config.BaseURL)
@@ -156,7 +165,7 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 	if config.Now == nil {
 		config.Now = time.Now
 	}
-	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient}, nil
+	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient, encryptionKey: encryptionKey}, nil
 }
 
 // now returns the time the World decides calls by, Config.Now, in UTC.
@@ -237,12 +246,16 @@ func Queue(world *World, executor worlds.Executor) func(context.Context, events.
 	}
 }
 
-// EncryptionKeyForRun returns the key of a run's payloads, derived from
-// Config.EncryptionKey in Config.EncryptionScope, or nil when the World has
-// no key.
-func (w *World) EncryptionKeyForRun(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
-	if len(w.config.EncryptionKey) == 0 {
+// EncryptionKeyForRun returns the key of a run's payloads, as
+// Config.EncryptionKeys or Config.EncryptionKeyFunc resolve it, or nil when
+// the run is stored unencrypted.
+func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
+	if w.encryptionKey == nil {
 		return nil, nil
 	}
-	return worlds.DeriveRunKey(w.config.EncryptionKey, w.config.EncryptionScope, runID)
+	return w.encryptionKey(ctx, runID, deploymentID)
 }
+
+// keyList is the AWS World's root key list scheme, the one the SDK's
+// Postgres World keys runs with, under its own label.
+var keyList = worlds.EncryptionKeyList{World: "AWS", Env: "WORKFLOW_AWS_ENCRYPTION_KEYS", Label: "workflow-aws"}

@@ -69,7 +69,7 @@ key, are stored unencrypted.
 ```go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
 	BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-	EncryptionKeys: []postgresworld.EncryptionKeyEntry{
+	EncryptionKeys: []worlds.EncryptionKeyEntry{
 		{ID: "2027-01", From: time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC), Key: key}, // openssl rand 32
 	},
 })

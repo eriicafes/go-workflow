@@ -71,8 +71,8 @@ lambdaurl.Start(awsworld.HTTP(world))
 | Field | Meaning |
 | --- | --- |
 | `BaseURL` | Required. Public URL of `HTTP(world)` including `/v1/workflow`. |
-| `EncryptionKey` | Optional. 32 random bytes. Encrypts every run's payloads with a key derived from it. See [Data Format and Encryption](/docs/data). |
-| `EncryptionScope` | Optional. The scope run keys are derived from `EncryptionKey` in. Changing it leaves earlier runs' payloads unreadable. |
+| `EncryptionKeys` | Optional. Dated root keys that encrypt runs' payloads, read from `WORKFLOW_AWS_ENCRYPTION_KEYS` when unset. See [encryption](#encryption). |
+| `EncryptionKeyFunc` | Optional. Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `TableName` | Required. DynamoDB table, laid out as `CreateTable` creates it. |
 | `QueueURL` | Required. SQS standard queue that carries deliveries of unrouted workflows. |
 | `Queues` | Optional. Further standard queues by name. See [Queue routing](#queue-routing). |
@@ -84,6 +84,33 @@ lambdaurl.Start(awsworld.HTTP(world))
 `SchedulerConfig` requires `Client`, `TargetARN` (the queue's ARN), and
 `RoleARN` (the role Scheduler assumes to send to the queue). `Group` defaults to
 `default`.
+
+## Encryption
+
+`EncryptionKeys` lists root keys of 32 bytes, each with the run creation time
+it applies from. A run uses the newest entry at or before the time in its run
+ID, and a key derived from it with HKDF-SHA256 (zero salt,
+`workflow-aws|<runId>` as info), the scheme the SDK's Postgres World uses. To
+rotate, add an entry from a later time and keep the older ones: removing or
+changing an entry leaves its runs unreadable. Runs created before the oldest
+entry, or under an entry with no key, are stored unencrypted.
+
+```go
+world, err := awsworld.New(awsworld.Config{
+	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"),
+	TableName: os.Getenv("WORKFLOW_TABLE"),
+	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
+	EncryptionKeys: []worlds.EncryptionKeyEntry{
+		{ID: "2027-01", From: time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC), Key: key}, // openssl rand 32
+	},
+}, dynamodb.NewFromConfig(cfg), sqs.NewFromConfig(cfg))
+```
+
+Without `EncryptionKeys` or `EncryptionKeyFunc`, the World reads the list from
+`WORKFLOW_AWS_ENCRYPTION_KEYS`, a JSON array of `{"id", "from", "key"}`
+entries: `from` is an ISO 8601 time with `Z` or an offset, a `YYYY-MM-DD` date,
+or epoch milliseconds, and `key` is base64 or `null`. A malformed list makes
+`New` fail. See [Data Format and Encryption](/docs/data) for what is encrypted.
 
 ## Queue routing
 
