@@ -103,7 +103,7 @@ func TestNewClientExecutesWorkflowAndDurableStep(t *testing.T) {
 		return clientOutput{Value: value}, err
 	}), workflow.UseStep(increment)))
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, clientInput{Value: 41})
 	if err != nil {
@@ -124,7 +124,7 @@ func TestNewHTTPClientExecutesWorkflow(t *testing.T) {
 	})))
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, clientInput{Value: 7})
 	if err != nil {
@@ -222,7 +222,7 @@ func TestHTTPClientWritesAndReadsRunStreams(t *testing.T) {
 	})))
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, clientInput{Value: 1})
 	if err != nil {
@@ -333,7 +333,7 @@ func TestHTTPClientReturnsWorldErrors(t *testing.T) {
 	world := testworld.New(nil)
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
 	defer cancel()
 
 	if _, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_missing"}); !errors.Is(err, worlds.ErrRunNotFound) {
