@@ -292,6 +292,57 @@ func conformRunBatches(t *testing.T, world worlds.World) {
 	conformExpect(t, err, worlds.ErrCancelInvalid, "CancelRuns with a repeated run ID")
 }
 
+func conformSnapshots(t *testing.T, world worlds.World) {
+	snapshots, ok := world.(worlds.Snapshots)
+	if !ok {
+		t.Skip("the World does not store snapshots")
+	}
+	ctx := context.Background()
+	runID := conformCreateRun(t, world, "snapshot")
+	if snapshot, err := snapshots.SnapshotsLoad(ctx, worlds.SnapshotsLoadParams{RunID: runID}); err != nil || snapshot != nil {
+		t.Fatalf("SnapshotsLoad before a save = %+v, err=%v", snapshot, err)
+	}
+	for _, want := range []worlds.Snapshot{
+		{Data: []byte{0, 1, 2}, Metadata: []byte(`{"eventsCursor":null,"createdAt":"2026-01-01T00:00:00.000Z"}`)},
+		// A save replaces the run's snapshot, and metadata the World does
+		// not know comes back unchanged.
+		{Data: []byte{3}, Metadata: []byte(`{"eventsCursor":"c1","createdAt":"2026-01-01T00:00:01.000Z","eventCount":4,"future":{"a":1}}`)},
+	} {
+		if err := snapshots.SnapshotsSave(ctx, worlds.SnapshotsSaveParams{RunID: runID, Snapshot: want}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := snapshots.SnapshotsLoad(ctx, worlds.SnapshotsLoadParams{RunID: runID})
+		if err != nil || got == nil || string(got.Data) != string(want.Data) || string(got.Metadata) != string(want.Metadata) {
+			t.Fatalf("SnapshotsLoad = %+v, err=%v, want %+v", got, err, want)
+		}
+	}
+	for range 2 {
+		// Deleting is idempotent.
+		if err := snapshots.SnapshotsDelete(ctx, worlds.SnapshotsDeleteParams{RunID: runID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if snapshot, err := snapshots.SnapshotsLoad(ctx, worlds.SnapshotsLoadParams{RunID: runID}); err != nil || snapshot != nil {
+		t.Fatalf("SnapshotsLoad after a delete = %+v, err=%v", snapshot, err)
+	}
+
+	// Deleting a finished run's data deletes its snapshot.
+	if !world.Features().DeleteData {
+		return
+	}
+	if err := snapshots.SnapshotsSave(ctx, worlds.SnapshotsSaveParams{RunID: runID, Snapshot: worlds.Snapshot{Data: []byte{1}, Metadata: []byte(`{"eventsCursor":null,"createdAt":"2026-01-01T00:00:00.000Z"}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
+	conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`"output"`)})
+	if _, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runID}}); err != nil {
+		t.Fatal(err)
+	}
+	if snapshot, err := snapshots.SnapshotsLoad(ctx, worlds.SnapshotsLoadParams{RunID: runID}); err != nil || snapshot != nil {
+		t.Fatalf("SnapshotsLoad after deleting the run's data = %+v, err=%v", snapshot, err)
+	}
+}
+
 func conformDeleteData(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 

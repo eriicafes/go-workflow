@@ -30,10 +30,10 @@ var schemaVersion = len(migrations)
 
 // migrations are the schema's versions in order: a database at version n
 // has run the first n.
-var migrations = []string{schema, callsSchema}
+var migrations = []string{schema, callsSchema, snapshotsSchema}
 
 // schema is the Workflow SDK's local World schema, without its snapshots
-// table, which holds QuickJS virtual machine images that Go has no use for.
+// table, which snapshotsSchema adds.
 const schema = `
 CREATE TABLE runs (
   run_id TEXT PRIMARY KEY,
@@ -170,6 +170,15 @@ CREATE TABLE lock_ticks (
   key TEXT NOT NULL,
   deployment_id TEXT NOT NULL
 ) WITHOUT ROWID;
+`
+
+// snapshotsSchema adds the Workflow SDK's snapshots table: one snapshot
+// envelope per run, from worlds.EncodeSnapshotEnvelope.
+const snapshotsSchema = `
+CREATE TABLE snapshots (
+  run_id TEXT PRIMARY KEY,
+  envelope BLOB NOT NULL
+);
 `
 
 // database is the World's SQLite database: one connection for writes, which
@@ -365,7 +374,7 @@ func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
 		return err
 	}
 	if tag == "" {
-		for _, table := range []string{"events", "steps", "waits", "hooks", "hook_disposals", "hook_tokens", "hook_resumes", "start_hook_rejections", "stream_chunks", "lock_calls", "rate_limits", "locks", "lock_ticks", "runs"} {
+		for _, table := range []string{"events", "steps", "waits", "hooks", "hook_disposals", "hook_tokens", "hook_resumes", "start_hook_rejections", "stream_chunks", "snapshots", "lock_calls", "rate_limits", "locks", "lock_ticks", "runs"} {
 			if err := exec("DELETE FROM " + table); err != nil {
 				return err
 			}
@@ -373,7 +382,7 @@ func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
 		return nil
 	}
 	const runs = "SELECT run_id FROM runs WHERE tag = ?"
-	for _, table := range []string{"events", "steps", "waits", "hook_disposals", "hook_resumes", "lock_calls"} {
+	for _, table := range []string{"events", "steps", "waits", "hook_disposals", "hook_resumes", "snapshots", "lock_calls"} {
 		if err := exec("DELETE FROM "+table+" WHERE run_id IN ("+runs+")", tag); err != nil {
 			return err
 		}

@@ -157,6 +157,9 @@ func (m *World) purgeLocked(runID worlds.RunID, now time.Time) {
 	for _, stream := range m.streams[runID] {
 		stream.chunks, stream.closed = nil, true
 	}
+	// A snapshot holds the run's heap, and a finished run never resumes
+	// from it.
+	delete(m.snapshots, runID)
 }
 
 // scrubLastEventLocked deletes the payload of a run's latest event.

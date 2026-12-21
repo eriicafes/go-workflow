@@ -283,6 +283,15 @@ the World has them and read or cancel one run at a time otherwise. The test,
 local and Postgres Worlds implement `RunReadBatches`, and the Vercel World
 `RunCancelBatches`.
 
+**Snapshots.** A World may implement the experimental `Snapshots`
+(`SnapshotsSave`, `SnapshotsLoad`, `SnapshotsDelete`) to store the Workflow
+SDK's QuickJS snapshots for a JavaScript runtime that uses it. Go never takes
+them. A `Snapshot` is opaque `Data` and JSON `Metadata`, stored together and
+returned unchanged; `SnapshotsLoad` returns nil when the run has none, and a
+delete of a missing snapshot succeeds. `EncodeSnapshotEnvelope` and
+`DecodeSnapshotEnvelope` pack both into the SDK's envelope, so one write
+stores them. The test and local Worlds implement it.
+
 **In-band fence.** An append whose `EventsCreateParams.InBand` (or
 `EventsCreateBatchParams.InBand`) is set is an in-band write by the run's
 orchestrator. The World appends it only when the run's in-band position,

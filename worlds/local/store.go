@@ -679,6 +679,11 @@ func (s *store) purgeRun(run runRecord) error {
 	if err := s.exec("DELETE FROM stream_chunks WHERE run_id = ?", string(run.RunID)); err != nil {
 		return err
 	}
+	// A snapshot holds the run's heap, and a finished run never resumes
+	// from it.
+	if err := s.exec("DELETE FROM snapshots WHERE run_id = ?", string(run.RunID)); err != nil {
+		return err
+	}
 	for _, value := range streams {
 		var tag any
 		if value.tag.Valid {
