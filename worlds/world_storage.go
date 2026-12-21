@@ -32,15 +32,15 @@ type StorageRuns interface {
 	// elapses first, and ctx.Err() when ctx is done first.
 	RunsWaitForTerminalStatus(context.Context, RunsWaitForTerminalStatusInput) (Run, error)
 	// RunsSetAttributes applies Changes to the run as one attr_set event. A World
-	// whose Capabilities report SetAttributes as false ignores the call and
+	// whose Features don't report SetAttributes ignores the call and
 	// returns nil.
 	RunsSetAttributes(context.Context, RunsSetAttributesInput) error
 	// RunsDeleteDataMany deletes the data of finished runs: their payloads,
 	// the payloads in their events, their hooks' metadata, and their streams'
 	// chunks, leaving each stream empty and closed. The run, step, event, and
 	// hook records stay, and the run's ExpiredAt is set. It returns one
-	// result per RunID, in order. A World whose Capabilities report
-	// DeleteData as false returns an error wrapping errors.ErrUnsupported.
+	// result per RunID, in order. A World whose Features don't report
+	// DeleteData returns an error wrapping errors.ErrUnsupported.
 	RunsDeleteDataMany(context.Context, RunsDeleteDataManyInput) (RunsDeleteDataManyResult, error)
 }
 
@@ -595,7 +595,7 @@ type (
 		// started, such as ExecutionContextReplayedFromRunID. The World
 		// records it in run_created and on the Run.
 		ExecutionContext map[string]any
-		// StartHook, on a World whose Capabilities report StartHook, creates
+		// StartHook, on a World whose Capabilities report AtomicStartHook, creates
 		// the run's start hook in the same write as the run, claiming its
 		// token.
 		// When another run holds the token, no run is created and the World

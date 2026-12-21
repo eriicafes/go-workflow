@@ -103,8 +103,8 @@ type (
 		MessageID string
 		// Attempt is the 1-based number of this delivery of the message. A
 		// handoff, a Timeout of zero, does not count. Zero means the World
-		// does not count deliveries. Past MaxDeliveries, the Runtime fails
-		// the delivery's run or step instead of executing it.
+		// does not count deliveries. Past 48 deliveries of a step that hasn't
+		// started, the Runtime fails the step instead of executing it.
 		Attempt int
 		// CreatedAt is when the message was queued, and zero when the queue
 		// does not report it.

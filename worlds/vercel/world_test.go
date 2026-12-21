@@ -461,7 +461,7 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeRunStarted}}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := worlds.EncodeRunFailed(worlds.ErrMaxDeliveriesExceeded, worlds.PayloadOptions{})
+	data, err := worlds.EncodeRunFailed(worlds.ErrMaxEventsExceeded, worlds.PayloadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +474,7 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	}
 	last := events.Data[len(events.Data)-1]
 	var failed worlds.DataRunFailed
-	if err := json.Unmarshal(last.Data, &failed); err != nil || failed.ErrorCode != "MAX_DELIVERIES_EXCEEDED" {
+	if err := json.Unmarshal(last.Data, &failed); err != nil || failed.ErrorCode != "MAX_EVENTS_EXCEEDED" {
 		t.Fatalf("run_failed data = %s, err=%v", last.Data, err)
 	}
 	backend.mu.Lock()

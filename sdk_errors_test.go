@@ -59,11 +59,10 @@ func (a *sdkAttempts) get(key string) int {
 // SDK: packages/errors/src/terminal-run-error.test.ts > terminal run errors are non-retryable > leaves the non-terminal run errors retryable
 func TestSDKStepErrorsThatAreNotFatalAreRetried(t *testing.T) {
 	// The workflow starts the steps in the same order on every replay.
-	names := []string{"plain", "not finished", "not found"}
+	names := []string{"plain", "not found"}
 	failures := map[string]error{
-		"plain":        errors.New("boom"),
-		"not finished": workflow.ErrRunNotFinished,
-		"not found":    worlds.ErrRunNotFound,
+		"plain":     errors.New("boom"),
+		"not found": worlds.ErrRunNotFound,
 	}
 	var attempts sdkAttempts
 	step := func(_ context.Context, name string) (struct{}, error) {

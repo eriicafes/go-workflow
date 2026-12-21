@@ -78,7 +78,7 @@ type Config struct {
 	// than queueing a flow for each of them again.
 	SkipRecovery bool
 	// DeploymentAffinity declares that the World's executor delivers each
-	// delivery to the deployment its QueueInput.DeploymentID names, as a
+	// delivery to the deployment its QueueMeta.DeploymentID names, as a
 	// worlds.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
 	// the deployment they are pinned to. Leave it unset when the World's
 	// deliveries all execute in one place.

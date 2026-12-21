@@ -372,12 +372,8 @@ func runErrorCode(err error) string {
 		return "REPLAY_DIVERGENCE"
 	case errors.Is(err, ErrCorruptedEventLog):
 		return "CORRUPTED_EVENT_LOG"
-	case errors.Is(err, ErrMaxDeliveriesExceeded):
-		return "MAX_DELIVERIES_EXCEEDED"
 	case errors.Is(err, ErrMaxEventsExceeded):
 		return "MAX_EVENTS_EXCEEDED"
-	case errors.Is(err, ErrReplayTimeout):
-		return "REPLAY_TIMEOUT"
 	case errors.Is(err, ErrDeploymentMismatch):
 		return "DEPLOYMENT_MISMATCH"
 	case errors.Is(err, ErrWorkflowNotRegistered):
