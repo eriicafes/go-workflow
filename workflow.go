@@ -549,6 +549,41 @@ func runCancel(ctx context.Context, input runCancelInput) (struct{}, error) {
 	return struct{}{}, err
 }
 
+// CancelRunsResult is the result of CancelRuns: each run's outcome, in the
+// order asked, and a count of each outcome.
+type CancelRunsResult = worlds.RunsCancelManyResult
+
+// CancelRuns cancels one to 500 runs, using the Client in ctx, with
+// CancelRunOptions.CancelReason recorded on each run_cancelled, and returns
+// each run's outcome. A run that has already finished is reported as
+// already cancelled or not cancellable. If multiple options are passed, the
+// last one applies. It uses an inline step in workflow context.
+func CancelRuns(ctx context.Context, runIDs []string, options ...CancelRunOptions) (CancelRunsResult, error) {
+	input := worlds.RunsCancelManyRequest{RunIDs: make([]worlds.RunID, len(runIDs))}
+	for index, id := range runIDs {
+		input.RunIDs[index] = worlds.RunID(id)
+	}
+	if len(options) != 0 {
+		input.CancelReason = options[len(options)-1].CancelReason
+	}
+	if err := worlds.CheckCancelInput(input); err != nil {
+		return CancelRunsResult{}, err
+	}
+	if execution, ok := workflowExecutionFromContext(ctx); ok {
+		return inlineStep(execution.Context(), runsCancel, input)
+	}
+	return runsCancel(ctx, input)
+}
+
+// runsCancel cancels the runs input names.
+func runsCancel(ctx context.Context, input worlds.RunsCancelManyRequest) (CancelRunsResult, error) {
+	client, err := clientFromContext(ctx)
+	if err != nil {
+		return CancelRunsResult{}, err
+	}
+	return worlds.CancelRuns(ctx, client, input)
+}
+
 // Reader returns a reader for the run's stream from ReaderOptions.StartIndex,
 // for step context and for use outside a run, such as a route handler. Reads
 // block until data is written and return io.EOF once the stream is closed. It

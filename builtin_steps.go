@@ -13,5 +13,6 @@ func init() {
 	core.RegisterStep(UseStep(waitForRun))
 	core.RegisterStep(UseStep(readFinishedRuns))
 	core.RegisterStep(UseStep(runCancel))
+	core.RegisterStep(UseStep(runsCancel))
 	core.RegisterStep(UseStep(startChild))
 }

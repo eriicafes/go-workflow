@@ -21,6 +21,24 @@ func (m *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds
 	return m.runPayloadsLocked(cloneRun(value), input.ResolveData), nil
 }
 
+var _ worlds.RunReadBatches = (*World)(nil)
+
+func (m *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	runs := make([]*worlds.Run, len(input.RunIDs))
+	for index, id := range input.RunIDs {
+		if value, ok := m.runs[id]; ok {
+			run := m.runPayloadsLocked(cloneRun(value), input.ResolveData)
+			runs[index] = &run
+		}
+	}
+	return runs, nil
+}
+
 func (m *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 200)
 	// An empty status filter matches no runs, and a nil one matches every

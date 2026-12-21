@@ -26,6 +26,37 @@ func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds
 	return run, err
 }
 
+var _ worlds.RunReadBatches = (*World)(nil)
+
+func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+	runs := make([]*worlds.Run, len(input.RunIDs))
+	err := w.read(ctx, func(s *store) error {
+		for index, id := range input.RunIDs {
+			if checkID("run ID", string(id)) != nil {
+				// No run is stored under an unsafe ID.
+				continue
+			}
+			record, err := s.getRun(id)
+			if errors.Is(err, worlds.ErrRunNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			run, err := runView(record, s.committed(record.RunID), input.ResolveData)
+			if err != nil {
+				return err
+			}
+			runs[index] = &run
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return runs, nil
+}
+
 func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 200)
 	// The list holds the runs of every tag: only a read of one run is scoped

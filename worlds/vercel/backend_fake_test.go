@@ -146,6 +146,8 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 		f.lockTick(ctx, writer, request)
 	case len(parts) == 3 && parts[0] == "v4" && parts[1] == "runs" && parts[2] == "purge" && request.Method == http.MethodPost:
 		f.purge(ctx, writer, request)
+	case len(parts) == 3 && parts[0] == "v4" && parts[1] == "runs" && parts[2] == "cancel" && request.Method == http.MethodPost:
+		f.cancel(ctx, writer, request)
 	case len(parts) == 5 && eventsVersion(parts[0]) && parts[1] == "runs" && parts[3] == "events" && parts[4] == "batch" && request.Method == http.MethodPost:
 		f.createBatch(ctx, writer, request, worlds.RunID(parts[2]), parts[0])
 	case len(parts) == 5 && eventsVersion(parts[0]) && parts[1] == "runs" && parts[3] == "events" && request.Method == http.MethodPost:
@@ -1122,6 +1124,49 @@ func (f *fakeBackend) purge(ctx context.Context, writer http.ResponseWriter, req
 		"summary": map[string]any{"requested": summary.Requested, "purged": summary.Deleted, "alreadyPurged": summary.AlreadyDeleted, "skipped": summary.Skipped, "notCreated": summary.NotCreated, "notFound": summary.NotFound, "failed": summary.Failed},
 		"results": results,
 	})
+}
+
+// cancel cancels runs as the backend's /v4/runs/cancel does, reporting a run
+// that was already cancelled as already_cancelled, and answering in reverse
+// order to exercise reordering.
+func (f *fakeBackend) cancel(ctx context.Context, writer http.ResponseWriter, request *http.Request) {
+	var in worlds.RunsCancelManyRequest
+	body, err := io.ReadAll(request.Body)
+	if err == nil {
+		err = cborDecode.Unmarshal(body, &in)
+	}
+	if err == nil {
+		err = worlds.CheckCancelInput(in)
+	}
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	results := make([]map[string]any, 0, len(in.RunIDs))
+	for index := len(in.RunIDs) - 1; index >= 0; index-- {
+		id := in.RunIDs[index]
+		wire := map[string]any{"runId": string(id)}
+		run, err := f.store.RunsGet(ctx, worlds.RunsGetParams{RunID: id, ResolveData: worlds.ResolveDataNone})
+		switch {
+		case errors.Is(err, worlds.ErrRunNotFound):
+			wire["outcome"] = string(worlds.CancelNotFound)
+		case err != nil:
+			wire["outcome"], wire["code"], wire["retryable"] = string(worlds.CancelFailed), "internal_error", true
+		case run.Status == worlds.StatusCancelled:
+			wire["outcome"] = string(worlds.CancelAlreadyCancelled)
+		case run.Status.Terminal():
+			wire["outcome"], wire["status"] = string(worlds.CancelNotCancellable), string(run.Status)
+		default:
+			data, _ := worlds.EncodeRunCancelled(in.CancelReason)
+			if _, err := f.store.EventsCreate(ctx, worlds.EventsCreateParams{RunID: id, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled, Data: data}}); err != nil {
+				wire["outcome"], wire["code"], wire["retryable"] = string(worlds.CancelFailed), "internal_error", true
+			} else {
+				wire["outcome"] = string(worlds.CancelCancelled)
+			}
+		}
+		results = append(results, wire)
+	}
+	writeCBOR(writer, map[string]any{"results": results})
 }
 
 // wireClaim returns a hook claim as the backend stores it, naming the spec

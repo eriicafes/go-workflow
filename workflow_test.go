@@ -620,6 +620,48 @@ func TestRunTimesAndDelete(t *testing.T) {
 	}
 }
 
+type cancelRunsInput struct{ Sleep bool }
+type cancelRunsOutput struct{}
+
+func (cancelRunsInput) Workflow(cancelRunsOutput) {}
+
+func TestCancelRuns(t *testing.T) {
+	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input cancelRunsInput) (cancelRunsOutput, error) {
+		if input.Sleep {
+			return cancelRunsOutput{}, workflow.Sleep(ctx, time.Hour)
+		}
+		return cancelRunsOutput{}, nil
+	})))
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	defer cancel()
+	sleeping, err := workflow.Start(ctx, cancelRunsInput{Sleep: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := workflow.Start(ctx, cancelRunsInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := done.Value(ctx); err != nil {
+		t.Fatal(err)
+	}
+	result, err := workflow.CancelRuns(ctx, []string{sleeping.ID(), done.ID(), "wrun_missing"}, workflow.CancelRunOptions{CancelReason: "cleanup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := worlds.CancelSummary{Requested: 3, Cancelled: 1, NotCancellable: 1, NotFound: 1}
+	if result.Summary != want || result.Results[1].Status != workflow.StatusCompleted {
+		t.Fatalf("CancelRuns = %+v", result)
+	}
+	if _, err := sleeping.Value(ctx); !errors.Is(err, workflow.ErrRunCancelled) {
+		t.Fatalf("cancelled run error = %v", err)
+	}
+	if _, err := workflow.CancelRuns(ctx, nil); !errors.Is(err, worlds.ErrCancelInvalid) {
+		t.Fatalf("CancelRuns without runs error = %v", err)
+	}
+}
+
 func TestDeleteRuns(t *testing.T) {
 	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
 		return pointerWorkflowOutput{Value: input.Value}, nil

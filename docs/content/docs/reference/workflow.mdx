@@ -260,6 +260,7 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 ```go
 func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, options ...StartOptions) (*Run[Out], error)
 func GetRun[Out any](ctx context.Context, runID string) (*Run[Out], error)
+func CancelRuns(ctx context.Context, runIDs []string, options ...CancelRunOptions) (CancelRunsResult, error)
 func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 ```
 
@@ -267,6 +268,7 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 | --- | --- | --- |
 | `Start` | W, S, O | Starts a run. In workflow context starts a child run. |
 | `GetRun` | W, S, O | Handle to an existing run. |
+| `CancelRuns` | W, S, O | Cancels 1 to 500 runs and reports each one's outcome. Uses an inline step in workflow context. See [Cancelling a run](/docs/runs#cancelling-a-run). |
 | `DeleteRuns` | S, O | Deletes the data of 1 to 100 finished runs. See [Deleting run data](/docs/runs#deleting-run-data). |
 
 ```go
@@ -300,6 +302,10 @@ func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelRunOptions) erro
 func (r *Run[Out]) Status(ctx context.Context) (Status, error)
 func (r *Run[Out]) Exists(ctx context.Context) (bool, error)
 func (r *Run[Out]) WorkflowName(ctx context.Context) (string, error)
+func (r *Run[Out]) CreatedAt(ctx context.Context) (time.Time, error)
+func (r *Run[Out]) StartedAt(ctx context.Context) (*time.Time, error)
+func (r *Run[Out]) CompletedAt(ctx context.Context) (*time.Time, error)
+func (r *Run[Out]) Delete(ctx context.Context) (DeleteRunDataResult, error)
 func (r *Run[Out]) WakeUp(ctx context.Context, options ...StopSleepOptions) (StopSleepResult, error)
 func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error)
 func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
@@ -314,6 +320,8 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (Stream
 | `Status` | Current status. |
 | `Exists` | Whether the run is recorded. |
 | `WorkflowName` | Workflow name. |
+| `CreatedAt`, `StartedAt`, `CompletedAt` | When the run was created, started and finished; nil until it starts or finishes. |
+| `Delete` | Deletes the run's data as `DeleteRuns` does (S, O). |
 | `WakeUp` | Settles pending timers early. |
 | `Reader` | Reads a stream from a chunk index (S, O). |
 | `Writer` | Writes a stream (S, O). |

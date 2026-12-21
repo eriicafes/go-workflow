@@ -46,6 +46,7 @@ func Conformance(t *testing.T, newWorld func(t *testing.T) worlds.World) {
 		{"EventShapes", conformEventShapes},
 		{"Attributes", conformAttributes},
 		{"DeleteData", conformDeleteData},
+		{"RunBatches", conformRunBatches},
 		{"HookTokens", conformHookTokens},
 		{"HooksForce", conformHooksForce},
 		{"ResumeDedup", conformResumeDedup},

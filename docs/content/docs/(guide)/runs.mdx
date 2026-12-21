@@ -118,7 +118,9 @@ run, err := workflow.GetRun[workflows.GenerateReportResult](ctx, runID)
 | `Status` | Current `Status`. |
 | `Exists` | Whether the run is recorded in its World. |
 | `WorkflowName` | Name of the workflow the run executes. |
+| `CreatedAt`, `StartedAt`, `CompletedAt` | When the run was created, started and finished. The last two are nil until then. |
 | `Cancel` | Cancels the run. No-op if it already finished. |
+| `Delete` | Deletes the run's data, as `DeleteRuns` does for one run. |
 | `WakeUp` | Settles pending timers early. See [Sleep and Timers](/docs/sleep#waking-a-run-early). |
 | `Reader` | Reads a stream from a chunk index. See [Streams](/docs/streams). |
 | `Writer` | Writes a stream from outside the run. |
@@ -127,8 +129,8 @@ run, err := workflow.GetRun[workflows.GenerateReportResult](ctx, runID)
 cause is the run's [`*workflow.Error`](/docs/errors), and a cancelled run's
 as a `*workflow.RunCancelledError`, which matches `workflow.ErrRunCancelled`.
 A run's terminal state never changes, so both are fatal: a step that awaits
-a failed or cancelled run fails without retrying. `Status` and `WorkflowName` return
-`worlds.ErrRunNotFound` for a missing run.
+a failed or cancelled run fails without retrying. `Status`, `WorkflowName`
+and the timestamps return `worlds.ErrRunNotFound` for a missing run.
 
 ### Statuses
 
@@ -165,6 +167,19 @@ matches `workflow.ErrRunCancelled`. A managed context
 passed to `Start` does not control the run's lifetime. See
 [Cancellation](/docs/cancellation#cancelling-a-run) for examples and step
 cancellation behavior.
+
+`workflow.CancelRuns` cancels up to 500 runs and reports each one's outcome,
+in the order asked:
+
+```go
+result, err := workflow.CancelRuns(ctx, []string{runA.ID(), runB.ID()}, workflow.CancelRunOptions{CancelReason: "cleanup"})
+// result.Results[i].Outcome: cancelled, already_cancelled, not_cancellable, not_found, failed
+```
+
+A World that implements `worlds.RunCancelBatches`, such as the Vercel World,
+cancels them in one request. Otherwise they are cancelled 20 at a time, a run
+that was already cancelled is reported as `cancelled`, and one that could not
+be cancelled as `failed` and retryable.
 
 ## Deleting run data
 

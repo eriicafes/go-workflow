@@ -275,6 +275,14 @@ ticks go to the lock tick queue, `LockTickQueueName(queue)`.
 | `EventsGet`, `EventsListByCorrelationID` | Read the event log. |
 | `HooksGet`, `HooksGetByToken`, `HooksList` | Hook views. |
 
+**Batch reads and cancels.** A World may implement `RunReadBatches`
+(`RunsGetMany`: runs in the order asked, nil for a missing one) and
+`RunCancelBatches` (`RunsCancelMany`: cancels up to `MaxCancelRunIDs` runs and
+returns each one's `CancelOutcome`). `GetRuns` and `CancelRuns` use them when
+the World has them and read or cancel one run at a time otherwise. The test,
+local and Postgres Worlds implement `RunReadBatches`, and the Vercel World
+`RunCancelBatches`.
+
 **In-band fence.** An append whose `EventsCreateParams.InBand` (or
 `EventsCreateBatchParams.InBand`) is set is an in-band write by the run's
 orchestrator. The World appends it only when the run's in-band position,
