@@ -73,11 +73,7 @@ func TestWaitRowsAreKeyedByCorrelationID(t *testing.T) {
 	}
 	// Completing the wait, in band as the run's orchestrator does, updates
 	// the same row.
-	run, err := world.RunsGet(context.Background(), worlds.RunsGetParams{RunID: runID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	completed := worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_a"}, InBandCount: &run.InBandCount}
+	completed := worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_a"}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)}
 	if _, err := world.EventsCreate(context.Background(), completed); err != nil {
 		t.Fatal(err)
 	}

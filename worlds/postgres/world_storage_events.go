@@ -118,7 +118,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 		case repeat != nil:
 			return *repeat, nil
 		}
-		return worlds.EventResult{EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, CreatedAt: at, AllocatedEventCount: 1, InBandCount: 1}, nil
+		return worlds.EventResult{EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, CreatedAt: at, Allocated: 1}, nil
 	}
 }
 
@@ -132,7 +132,7 @@ func (w *World) existingRun(ctx context.Context, tx pgx.Tx, input worlds.EventRu
 	if err := worlds.ExistingRunRefusal(created.Data, input); err != nil {
 		return nil, err
 	}
-	return &worlds.EventResult{EventID: created.EventID, EventType: created.EventType, CreatedAt: created.CreatedAt, InBandCount: 1}, nil
+	return &worlds.EventResult{EventID: created.EventID, EventType: created.EventType, CreatedAt: created.CreatedAt}, nil
 }
 
 // startHookAdmission is what admitStartHook decided. created is set for a
@@ -307,7 +307,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		if err != nil {
 			return err
 		}
-		if err := a.fence(input.InBandCount); err != nil {
+		if err := a.fence(input.InBand, input.ExpectedSeqInBand); err != nil {
 			return err
 		}
 		if err := worlds.CheckResumeDigest(input.Event, input.ResumePayloadDigest); err != nil {
@@ -344,7 +344,6 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		if replay != nil {
 			result = *replay
 			result.Events = delta
-			result.InBandCount = a.inBandCount
 			return nil
 		}
 		if callEvent(value.EventType) {
@@ -370,7 +369,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 			}
 			event.ResumeID = resumeID
 		}
-		a.advance(input.InBandCount, 1)
+		a.advance(input.InBand, 1)
 		if result, err = a.result(ctx, event, true); err != nil {
 			return err
 		}
@@ -409,7 +408,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		if err != nil {
 			return err
 		}
-		if err := a.fence(input.InBandCount); err != nil {
+		if err := a.fence(input.InBand, input.ExpectedSeqInBand); err != nil {
 			return err
 		}
 		if input.EventCount != nil {
@@ -459,13 +458,9 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			if item.EventResult, err = a.result(ctx, event, true); err != nil {
 				return err
 			}
-			result.AllocatedEventCount++
+			result.Allocated++
 		}
-		a.advance(input.InBandCount, result.AllocatedEventCount)
-		result.InBandCount = a.inBandCount
-		for index := range result.Results {
-			result.Results[index].InBandCount = result.InBandCount
-		}
+		a.advance(input.InBand, result.Allocated)
 		if err := a.flush(ctx); err != nil {
 			return err
 		}
@@ -537,7 +532,7 @@ func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (
 	if err != nil {
 		return worlds.EventsListResponse{}, err
 	}
-	return worlds.EventsListResponse{PaginatedResponse: page, Snapshot: worlds.EventLogSnapshot{EventCount: int(slotOf(last)), InBandCount: int(inBandCount)}}, nil
+	return worlds.EventsListResponse{PaginatedResponse: page, Snapshot: worlds.EventLogSnapshot{Seq: int(slotOf(last)), SeqInBand: int(inBandCount)}}, nil
 }
 
 func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
@@ -1036,27 +1031,27 @@ func (a *appender) createHook(ctx context.Context, event worlds.Event, slot int6
 	return nil
 }
 
-// fence returns an *InBandSupersededError when an in-band write's count is not the
-// locked run's in-band count.
-func (a *appender) fence(count *int) error {
-	if count != nil && *count != a.inBandCount {
-		return &worlds.InBandSupersededError{EventCount: int(a.count), InBandCount: a.inBandCount}
+// fence returns an *InBandSupersededError when an in-band write's expected
+// position is not the locked run's in-band position.
+func (a *appender) fence(inBand bool, expected int) error {
+	if inBand && expected != a.inBandCount {
+		return &worlds.InBandSupersededError{Seq: int(a.count), SeqInBand: a.inBandCount}
 	}
-	a.inBand = count != nil
+	a.inBand = inBand
 	return nil
 }
 
 // advance adds appended in-band events to the fence, which flush writes.
-func (a *appender) advance(count *int, appended int) {
-	if count != nil {
+func (a *appender) advance(inBand bool, appended int) {
+	if inBand {
 		a.inBandCount += appended
 	}
 }
 
 func (a *appender) result(ctx context.Context, event worlds.Event, created bool) (worlds.EventResult, error) {
-	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: event.Data, InBandCount: a.inBandCount}
+	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: event.Data}
 	if created {
-		result.AllocatedEventCount = 1
+		result.Allocated = 1
 	}
 	result.LockHandoffs, result.LockTick = a.handoffs, a.tick
 	a.handoffs, a.tick = nil, nil
@@ -1219,7 +1214,6 @@ func (w *World) lockRun(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (*ap
 	}
 	a.count = slotOf(last)
 	a.inBandCount = int(inBandCount)
-	a.run.InBandCount = a.inBandCount
 	a.wasTerminal = a.run.Status.Terminal()
 	return a, nil
 }

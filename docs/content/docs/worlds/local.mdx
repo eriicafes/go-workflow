@@ -229,7 +229,7 @@ interface or runtime does:
 - **A forced hook claim within one run advances `seq_in_band` by two.** The
   claim appends the previous hook's `hook_disposed` and its own
   `hook_created` to the same run, and Go's interface counts every position
-  an in-band write allocates (`AllocatedEventCount` is 2). world-local
+  an in-band write allocates (`Allocated` is 2). world-local
   advances by one.
 - **The events a write returns.** `EventResult.Events` holds the events
   after `EventCount`, or after `SinceCursor` when `EventCount` is unset, that

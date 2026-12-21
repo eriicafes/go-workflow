@@ -115,7 +115,7 @@ func TestLockNotGrantedCarriesTheCallsRetry(t *testing.T) {
 		})
 	})
 	count := 3
-	_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_1", Event: lockAcquired(t, "lock_a", worlds.EventResult{EventID: worlds.EventIDForSlot(2)}), InBandCount: &count})
+	_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_1", Event: lockAcquired(t, "lock_a", worlds.EventResult{EventID: worlds.EventIDForSlot(2)}), InBand: true, ExpectedSeqInBand: count})
 	early, ok := errors.AsType[*worlds.TooEarlyError](err)
 	if !ok {
 		t.Fatalf("claim = %v, want a TooEarlyError", err)

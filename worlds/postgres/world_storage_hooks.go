@@ -134,7 +134,7 @@ func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateParams,
 		if claimant.run.Status.Terminal() {
 			return worlds.FinishedRunRefusal(claimant.run.Status, input.Event)
 		}
-		if err := claimant.fence(input.InBandCount); err != nil {
+		if err := claimant.fence(input.InBand, input.ExpectedSeqInBand); err != nil {
 			return err
 		}
 		// A hook is created once.
@@ -195,12 +195,12 @@ func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateParams,
 			return err
 		}
 		allocated := int(claimant.count - before)
-		claimant.advance(input.InBandCount, allocated)
+		claimant.advance(input.InBand, allocated)
 		if result, err = claimant.result(ctx, event, true); err != nil {
 			return err
 		}
 		result.Events = delta
-		result.AllocatedEventCount = allocated
+		result.Allocated = allocated
 		for _, run := range runs {
 			if err := run.flush(ctx); err != nil {
 				return err

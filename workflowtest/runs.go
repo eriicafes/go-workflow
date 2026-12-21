@@ -22,7 +22,7 @@ func conformRunCreate(t *testing.T, world worlds.World) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.EventID != worlds.EventIDForSlot(1) || created.EventType != worlds.EventTypeRunCreated || created.AllocatedEventCount != 1 || len(created.Events) != 0 {
+	if created.EventID != worlds.EventIDForSlot(1) || created.EventType != worlds.EventTypeRunCreated || created.Allocated != 1 || len(created.Events) != 0 {
 		t.Fatalf("create result = %#v", created)
 	}
 	_, err = world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "conformance"})
@@ -116,7 +116,7 @@ func conformRunLifecycle(t *testing.T, world worlds.World) {
 	// Cancelling a cancelled run records the request and leaves the run as
 	// it was.
 	again, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: cancelled, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
-	if err != nil || again.EventID == cancel.EventID || again.AllocatedEventCount != 1 {
+	if err != nil || again.EventID == cancel.EventID || again.Allocated != 1 {
 		t.Fatalf("repeated run_cancelled = %#v err=%v", again, err)
 	}
 	if events := conformAllEvents(t, world, cancelled); len(events) != 3 {
@@ -399,8 +399,8 @@ func conformResilientStart(t *testing.T, world worlds.World) {
 		t.Fatal(err)
 	}
 	one := 1
-	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBandCount: &one})
-	if err != nil || started.EventID != worlds.EventIDForSlot(2) || started.InBandCount != 2 {
+	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBand: true, ExpectedSeqInBand: one})
+	if err != nil || started.EventID != worlds.EventIDForSlot(2) || started.Allocated != 1 || conformSnapshot(t, world, runID).SeqInBand != 2 {
 		t.Fatalf("run_started = %+v err = %v, want the second event of a created run", started, err)
 	}
 	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
@@ -434,7 +434,7 @@ func conformRunInputInLog(t *testing.T, world worlds.World) {
 		t.Fatal(err)
 	}
 	one := 1
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: started, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBandCount: &one}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: started, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBand: true, ExpectedSeqInBand: one}); err != nil {
 		t.Fatal(err)
 	}
 	for _, runID := range []worlds.RunID{created, started} {
@@ -453,7 +453,7 @@ func conformRunInputInLog(t *testing.T, world worlds.World) {
 // the answer holds no event.
 func conformStartedAgain(t *testing.T, result worlds.EventResult, err error) {
 	t.Helper()
-	if err != nil || result.EventID != "" || result.AllocatedEventCount != 0 {
+	if err != nil || result.EventID != "" || result.Allocated != 0 {
 		t.Fatalf("repeated run_started = %#v err = %v, want no event", result, err)
 	}
 }

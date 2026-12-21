@@ -195,8 +195,8 @@ func TestRateEventsInBatch(t *testing.T) {
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
 	events := []worlds.EventsCreateRequest{rateCreated(t, "rate_a", "key", time.Hour), rateCreated(t, "rate_b", "key", time.Hour)}
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: events})
-	if err != nil || batch.AllocatedEventCount != 2 || batch.Results[0].EventType != worlds.EventTypeRateAcquired || batch.Results[1].EventType != worlds.EventTypeRateCreated {
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: events})
+	if err != nil || batch.Allocated != 2 || batch.Results[0].EventType != worlds.EventTypeRateAcquired || batch.Results[1].EventType != worlds.EventTypeRateCreated {
 		t.Fatalf("in-band batch = %+v err=%v", batch, err)
 	}
 	events = []worlds.EventsCreateRequest{rateCreated(t, "rate_c", "key", time.Hour)}

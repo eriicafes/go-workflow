@@ -114,7 +114,7 @@ func TestConcurrentStartHookAdmissions(t *testing.T) {
 			if got.err != nil || got.result.EventID != worlds.EventIDForSlot(1) {
 				t.Fatalf("copy of the accepted candidate = %#v err=%v", got.result, got.err)
 			}
-			created += got.result.AllocatedEventCount
+			created += got.result.Allocated
 			continue
 		}
 		if conflict, ok := errors.AsType[*worlds.HookConflictError](got.err); !ok || conflict.RunID != winner {
@@ -191,7 +191,7 @@ func TestResumeStoresItsPayloadDigest(t *testing.T) {
 	if err := world.pool.QueryRow(ctx, `SELECT coalesce(resume_payload_digest, '') FROM workflow_events WHERE run_id = $1 AND id = $2`, runID, first.EventID).Scan(&digest); err != nil || digest != worlds.ResumeDigest([]byte(`"one"`)) {
 		t.Fatalf("stored digest = %q err=%v", digest, err)
 	}
-	if repeat, err := resume(`"one"`); err != nil || repeat.EventID != first.EventID || repeat.AllocatedEventCount != 0 {
+	if repeat, err := resume(`"one"`); err != nil || repeat.EventID != first.EventID || repeat.Allocated != 0 {
 		t.Fatalf("repeated resume = %#v err=%v", repeat, err)
 	}
 	if _, err := resume(`"two"`); !errors.Is(err, worlds.ErrEventInvalid) {
@@ -254,9 +254,9 @@ func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
 	ctx := context.Background()
 	runID := startRun(t, world, "")
 	through := uint64(1)
-	count := inBandCount(t, world, runID)
+	count := seqInBand(t, world, runID)
 	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID,
-		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, ConsumedThrough: &through}, InBandCount: &count})
+		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, ConsumedThrough: &through}, InBand: true, ExpectedSeqInBand: count})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestBatchOutcomeBarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if barred.Results[0].Err != nil || !errors.Is(barred.Results[1].Err, worlds.ErrStepNotFound) || !errors.Is(barred.Results[2].Err, worlds.ErrStepNotStartable) || barred.AllocatedEventCount != 1 {
+	if barred.Results[0].Err != nil || !errors.Is(barred.Results[1].Err, worlds.ErrStepNotFound) || !errors.Is(barred.Results[2].Err, worlds.ErrStepNotStartable) || barred.Allocated != 1 {
 		t.Fatalf("in-band batch = %+v", barred)
 	}
 	events[0] = batchEvent(t, worlds.EventTypeStepCreated, "step_b", worlds.DataStepCreated{StepName: "b", Input: []byte(`"x"`)})
@@ -314,7 +314,7 @@ func TestBatchOutcomeBarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if open.Results[0].Err != nil || open.Results[1].Err == nil || open.Results[2].Err != nil || open.AllocatedEventCount != 2 {
+	if open.Results[0].Err != nil || open.Results[1].Err == nil || open.Results[2].Err != nil || open.Allocated != 2 {
 		t.Fatalf("out-of-band batch = %+v", open)
 	}
 }

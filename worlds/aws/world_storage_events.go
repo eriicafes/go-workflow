@@ -51,7 +51,7 @@ func (w *World) eventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 		attributes = map[string]string{}
 	}
 	// run_created takes the first position, which counts as in-band.
-	view := runView{Run: worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: attributes, DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, InBandCount: 1, SpecVersion: specVersion, CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(data)}, eventCount: 1}
+	view := runView{Run: worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: attributes, DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, SpecVersion: specVersion, CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(data)}, eventCount: 1, seqInBand: 1}
 	event := worlds.Event{RunID: input.RunID, EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: data, CreatedAt: now, SpecVersion: specVersion}
 	items := []ddb.TransactWriteItem{{Put: &ddb.Put{TableName: awsv2.String(w.config.TableName), Item: runItem(view), ConditionExpression: awsv2.String("attribute_not_exists(pk)")}}, put(w.config.TableName, eventItem(event, 1))}
 	if input.StartHook != nil {
@@ -95,7 +95,7 @@ func (w *World) eventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	return worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: now, AllocatedEventCount: 1, InBandCount: 1}, nil
+	return worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: now, Allocated: 1}, nil
 }
 
 // repeatedStart returns the run_created of an accepted start that input
@@ -108,7 +108,7 @@ func (w *World) repeatedStart(ctx context.Context, input worlds.EventRunCreatedR
 	if err := worlds.ExistingRunRefusal(created.Data, input); err != nil {
 		return worlds.EventResult{}, err
 	}
-	return worlds.EventResult{EventID: created.EventID, EventType: created.EventType, CreatedAt: created.CreatedAt, InBandCount: 1}, nil
+	return worlds.EventResult{EventID: created.EventID, EventType: created.EventType, CreatedAt: created.CreatedAt}, nil
 }
 
 // rejectStart records the refusal of a start hook candidate, which is
@@ -149,7 +149,7 @@ func (w *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		}
 		input.Event.Data = nil
 	}
-	inBand := input.InBandCount != nil
+	inBand := input.InBand
 	if !inBand {
 		// Only an in-band write records how far it was consumed.
 		input.Event.ConsumedThrough = nil
@@ -169,7 +169,7 @@ func (w *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		}
 		tx.fenced = run
 		defer func() { finished = run.view.Run }()
-		if err := fence(run, input.InBandCount); err != nil {
+		if err := fence(run, input.InBand, input.ExpectedSeqInBand); err != nil {
 			return err
 		}
 		if err := worlds.CheckResumeDigest(input.Event, input.ResumePayloadDigest); err != nil {
@@ -194,7 +194,7 @@ func (w *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		if replay != nil {
 			result = *replay
 		} else {
-			requested, at := input.Event, w.createdAt(input.Event, input.InBandCount)
+			requested, at := input.Event, w.createdAt(input.Event, input.InBand)
 			outcome, err := tx.decide(ctx, run, &requested, inBand, at)
 			if err != nil {
 				return err
@@ -211,11 +211,10 @@ func (w *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParam
 				run.events[len(run.events)-1].ResumeID, event.ResumeID = input.ResumeID, input.ResumeID
 				resume.hookID, resume.digest, resume.eventID, resume.created = worlds.HookID(input.Event.CorrelationID), input.ResumePayloadDigest, event.EventID, true
 			}
-			advance(run, input.InBandCount, 1)
+			advance(run, input.InBand, 1)
 			result = tx.result(event, true)
 			result.LockHandoffs, result.LockTick = outcome.handoffs, outcome.tick
 		}
-		result.InBandCount = run.view.InBandCount
 		// The delta is read before the commit, so a failed read does not
 		// report a committed append as failed. Events up to run.seen are
 		// already in the log and do not change.
@@ -299,7 +298,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			return worlds.EventBatchResult{}, worlds.ErrEventInvalid
 		}
 	}
-	inBand := input.InBandCount != nil
+	inBand := input.InBand
 	var result worlds.EventBatchResult
 	var finished worlds.Run
 	err := w.appendRetry(ctx, func(tx *appendTx) error {
@@ -315,7 +314,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		defer func() { finished = run.view.Run }()
 		// The fence holds for the whole block: the commit requires the event
 		// count read here, which every in-band write moves.
-		if err := fence(run, input.InBandCount); err != nil {
+		if err := fence(run, input.InBand, input.ExpectedSeqInBand); err != nil {
 			return err
 		}
 		if input.EventCount != nil {
@@ -343,7 +342,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			if !inBand {
 				value.ConsumedThrough = nil
 			}
-			at := w.createdAt(value, input.InBandCount)
+			at := w.createdAt(value, input.InBand)
 			replay, err := tx.admit(ctx, run, value, inBand)
 			if err == nil && replay != nil {
 				err = fmt.Errorf("%w: batch repeats %s %s", worlds.ErrEntityConflict, value.EventType, value.CorrelationID)
@@ -372,13 +371,9 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			}
 			item.EventResult = tx.result(event, true)
 			item.LockHandoffs, item.LockTick = outcome.handoffs, outcome.tick
-			result.AllocatedEventCount++
+			result.Allocated++
 		}
-		advance(run, input.InBandCount, result.AllocatedEventCount)
-		result.InBandCount = run.view.InBandCount
-		for index := range result.Results {
-			result.Results[index].InBandCount = result.InBandCount
-		}
+		advance(run, input.InBand, result.Allocated)
 		return nil
 	})
 	if err != nil {
@@ -423,28 +418,28 @@ func batchOutcome(t worlds.EventType) bool {
 
 // createdAt returns the creation time of event: its OccurredAt for an
 // in-band write that sets one, and now otherwise.
-func (w *World) createdAt(event worlds.EventsCreateRequest, inBand *int) time.Time {
-	if inBand != nil && !event.OccurredAt.IsZero() {
+func (w *World) createdAt(event worlds.EventsCreateRequest, inBand bool) time.Time {
+	if inBand && !event.OccurredAt.IsZero() {
 		return event.OccurredAt.UTC()
 	}
 	return w.now()
 }
 
-// fence returns an *InBandSupersededError when an in-band write's count is not the
-// run's InBandCount. The commit's condition on the event count keeps the two
+// fence returns an *InBandSupersededError when an in-band write's expected
+// position is not the run's in-band position. The commit's condition on the event count keeps the two
 // read together.
-func fence(run *runEntry, count *int) error {
-	if count != nil && *count != run.view.InBandCount {
-		return &worlds.InBandSupersededError{EventCount: run.view.eventCount, InBandCount: run.view.InBandCount}
+func fence(run *runEntry, inBand bool, expected int) error {
+	if inBand && expected != run.view.seqInBand {
+		return &worlds.InBandSupersededError{Seq: run.view.eventCount, SeqInBand: run.view.seqInBand}
 	}
 	return nil
 }
 
 // advance adds the positions an in-band write allocated to the run view the
 // commit writes.
-func advance(run *runEntry, count *int, appended int) {
-	if count != nil {
-		run.view.InBandCount += appended
+func advance(run *runEntry, inBand bool, appended int) {
+	if inBand {
+		run.view.seqInBand += appended
 	}
 }
 
@@ -465,7 +460,7 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateParams)
 		// The start hook's ID is the start hook's alone.
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	if input.InBandCount == nil {
+	if !input.InBand {
 		input.Event.ConsumedThrough = nil
 	}
 	original := input.Event
@@ -485,7 +480,7 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateParams)
 		if claimant.view.Status.Terminal() {
 			return worlds.FinishedRunRefusal(claimant.view.Status, input.Event)
 		}
-		if err := fence(claimant, input.InBandCount); err != nil {
+		if err := fence(claimant, input.InBand, input.ExpectedSeqInBand); err != nil {
 			return err
 		}
 		// A hook is created once, before its token is looked at.
@@ -527,14 +522,13 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateParams)
 		}
 		input.Event.Data, _ = json.Marshal(created)
 
-		event, err := tx.append(ctx, claimant, input.Event, w.createdAt(input.Event, input.InBandCount))
+		event, err := tx.append(ctx, claimant, input.Event, w.createdAt(input.Event, input.InBand))
 		if err != nil {
 			return err
 		}
-		advance(claimant, input.InBandCount, len(claimant.events))
+		advance(claimant, input.InBand, len(claimant.events))
 		result = tx.result(event, true)
-		result.AllocatedEventCount = len(claimant.events)
-		result.InBandCount = claimant.view.InBandCount
+		result.Allocated = len(claimant.events)
 		// Read before the commit, as in EventsCreate.
 		result.Events, err = w.delta(ctx, input.RunID, claimant.seen, input)
 		result.Events = append(result.Events, claimant.events[:len(claimant.events)-1]...)
@@ -580,14 +574,14 @@ func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (
 	}
 	if !found {
 		// A missing run has no events.
-		return worlds.EventsListResponse{PaginatedResponse: worlds.PaginatedResponse[worlds.Event]{Data: []worlds.Event{}}, Snapshot: worlds.EventLogSnapshot{InBandCount: 1}}, nil
+		return worlds.EventsListResponse{PaginatedResponse: worlds.PaginatedResponse[worlds.Event]{Data: []worlds.Event{}}, Snapshot: worlds.EventLogSnapshot{SeqInBand: 1}}, nil
 	}
 	view := runFromItem(item)
 	page, err := w.eventsPage(ctx, input.RunID, "", input.Pagination, input.ResolveData)
 	if err != nil {
 		return worlds.EventsListResponse{}, err
 	}
-	return worlds.EventsListResponse{PaginatedResponse: page, Snapshot: worlds.EventLogSnapshot{EventCount: view.eventCount, InBandCount: view.InBandCount}, MaxEvents: new(worlds.MaxEventsPerRun())}, nil
+	return worlds.EventsListResponse{PaginatedResponse: page, Snapshot: worlds.EventLogSnapshot{Seq: view.eventCount, SeqInBand: view.seqInBand}, MaxEvents: new(worlds.MaxEventsPerRun())}, nil
 }
 
 func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
@@ -1388,7 +1382,7 @@ func (tx *appendTx) updateStep(ctx context.Context, event worlds.Event, status w
 func (tx *appendTx) result(event worlds.Event, created bool) worlds.EventResult {
 	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: bytes.Clone(event.Data)}
 	if created {
-		result.AllocatedEventCount = 1
+		result.Allocated = 1
 	}
 	if event.ConsumedThrough != nil {
 		// The answer carries the event, so the writer reads back the

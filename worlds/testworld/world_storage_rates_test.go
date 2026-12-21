@@ -26,8 +26,8 @@ func TestRateEventsInABatch(t *testing.T) {
 		if result.Results[1].Err != nil || result.Results[1].EventType != worlds.EventTypeRateCreated {
 			t.Fatalf("second = %+v", result.Results[1])
 		}
-		if !errors.Is(result.Results[2].Err, worlds.ErrEntityConflict) || result.AllocatedEventCount != 2 {
-			t.Fatalf("duplicate = %+v, allocated %d", result.Results[2], result.AllocatedEventCount)
+		if !errors.Is(result.Results[2].Err, worlds.ErrEntityConflict) || result.Allocated != 2 {
+			t.Fatalf("duplicate = %+v, allocated %d", result.Results[2], result.Allocated)
 		}
 		// An out-of-band batch reserves nothing.
 		out, err := w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{rateCreated(nil)}})
@@ -91,8 +91,8 @@ func writeBatch(t *testing.T, w *World, runID worlds.RunID, events ...worlds.Eve
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := page.Snapshot.InBandCount
-	result, err := w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBandCount: &count, Events: events})
+	count := page.Snapshot.SeqInBand
+	result, err := w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: events})
 	if err != nil {
 		t.Fatal(err)
 	}

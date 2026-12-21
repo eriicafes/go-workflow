@@ -23,9 +23,11 @@ type World struct {
 	cancel        context.CancelFunc
 	executor      worlds.BoundExecutor
 	runs          map[worlds.RunID]worlds.Run
-	events        map[worlds.RunID][]worlds.Event
-	steps         map[worlds.RunID]map[worlds.StepID]worlds.Step
-	hooks         map[worlds.HookID]worlds.Hook
+	// seqInBand holds each run's in-band position, run_created's included.
+	seqInBand map[worlds.RunID]int
+	events    map[worlds.RunID][]worlds.Event
+	steps     map[worlds.RunID]map[worlds.StepID]worlds.Step
+	hooks     map[worlds.HookID]worlds.Hook
 	// disposals holds each disposed hook's run and, after a forced claim,
 	// the claimant. The hook itself is deleted.
 	disposals map[worlds.HookID]hookDisposal
@@ -133,7 +135,7 @@ func NewManual(executor worlds.Executor, options ...Option) *World {
 
 func newWorld(autoRun bool, executor worlds.Executor, options []Option) *World {
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &World{ctx: ctx, cancel: cancel, runs: make(map[worlds.RunID]worlds.Run), events: make(map[worlds.RunID][]worlds.Event), steps: make(map[worlds.RunID]map[worlds.StepID]worlds.Step), hooks: make(map[worlds.HookID]worlds.Hook), disposals: make(map[worlds.HookID]hookDisposal), tokens: make(map[string]worlds.HookID), streams: make(map[worlds.RunID]map[string]*memoryStream), autoRun: autoRun, handedOff: make(map[string]int), resumes: make(map[string]resumeClaim), startDecisions: make(map[worlds.RunID]worlds.StartHookDecision), flowGates: make(map[worlds.RunID]chan struct{}), tickGates: make(map[string]chan struct{}), rateTats: make(map[string]time.Time), lockStates: make(map[string]worlds.LockKeyState), lockCalls: make(map[worlds.RunID]map[string]*lockCall), lockTicks: make(map[string]lockTickTarget), changes: make(chan struct{})}
+	w := &World{ctx: ctx, cancel: cancel, runs: make(map[worlds.RunID]worlds.Run), seqInBand: make(map[worlds.RunID]int), events: make(map[worlds.RunID][]worlds.Event), steps: make(map[worlds.RunID]map[worlds.StepID]worlds.Step), hooks: make(map[worlds.HookID]worlds.Hook), disposals: make(map[worlds.HookID]hookDisposal), tokens: make(map[string]worlds.HookID), streams: make(map[worlds.RunID]map[string]*memoryStream), autoRun: autoRun, handedOff: make(map[string]int), resumes: make(map[string]resumeClaim), startDecisions: make(map[worlds.RunID]worlds.StartHookDecision), flowGates: make(map[worlds.RunID]chan struct{}), tickGates: make(map[string]chan struct{}), rateTats: make(map[string]time.Time), lockStates: make(map[string]worlds.LockKeyState), lockCalls: make(map[worlds.RunID]map[string]*lockCall), lockTicks: make(map[string]lockTickTarget), changes: make(chan struct{})}
 	w.executor = worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(w)}
 	for _, option := range options {
 		option(w)

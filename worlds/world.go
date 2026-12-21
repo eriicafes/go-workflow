@@ -564,7 +564,7 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 		RunID: hook.RunID,
 		Event: EventsCreateRequest{EventType: EventTypeHookReceived, CorrelationID: string(hook.HookID), Data: data},
 	}
-	dedup := world.Capabilities().HookResumeDedup || hook.ResumeDedup
+	dedup := world.Capabilities().HookResumeDedup || hook.ResumeCapabilities != nil && hook.ResumeCapabilities.HookResumeDedupVersion >= HookResumeDedupVersion
 	if dedup {
 		if resumeID == "" {
 			resumeID = NewResumeID()

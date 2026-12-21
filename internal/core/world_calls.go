@@ -80,7 +80,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 			result.Cursor = &page.Cursor
 		}
 		result.MaxEvents = fromMaxEvents(page.MaxEvents)
-		result.Snapshot = &protocol.EventLogSnapshot{EventCount: uint64(page.Snapshot.EventCount), InBandCount: uint64(page.Snapshot.InBandCount)}
+		result.Snapshot = &protocol.EventLogSnapshot{Seq: uint64(page.Snapshot.Seq), SeqInBand: uint64(page.Snapshot.SeqInBand)}
 		return protocol.WorldResult{Events: &result}, nil
 	case request.EventsGet != nil:
 		input := request.EventsGet.Input
@@ -184,7 +184,10 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 	params := worlds.EventsCreateParams{RunID: runID, Event: event, ResolveData: worlds.EventsResolveDataAll}
 	if given := input.Options; given != nil {
 		params.EventCount = optionalInt(given.EventCount)
-		params.InBandCount = optionalInt(given.InBandCount)
+		params.InBand = given.InBand
+		if given.ExpectedSeqInBand != nil {
+			params.ExpectedSeqInBand = int(*given.ExpectedSeqInBand)
+		}
 		params.AfterStepBody = given.AfterStepBody
 		if given.ResumeID != nil {
 			params.ResumeID = *given.ResumeID
@@ -277,7 +280,11 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 // refusal, in order.
 func createEventBatch(ctx context.Context, world worlds.World, input protocol.EventsCreateBatchInput) (protocol.EventBatchResult, error) {
 	runID := worlds.RunID(input.RunID)
-	batch := worlds.EventsCreateBatchParams{RunID: runID, InBandCount: optionalInt(input.InBandCount), EventCount: optionalInt(input.EventCount)}
+	batch := worlds.EventsCreateBatchParams{RunID: runID, EventCount: optionalInt(input.EventCount)}
+	batch.InBand = input.InBand
+	if input.ExpectedSeqInBand != nil {
+		batch.ExpectedSeqInBand = int(*input.ExpectedSeqInBand)
+	}
 	for _, given := range input.Events {
 		event, err := toNewEvent(given)
 		if err != nil {
@@ -289,7 +296,7 @@ func createEventBatch(ctx context.Context, world worlds.World, input protocol.Ev
 	if err != nil {
 		return protocol.EventBatchResult{}, err
 	}
-	result := protocol.EventBatchResult{Results: make([]protocol.ResultEventResultOrWorldError, len(created.Results)), MoreEvents: created.MoreEvents}
+	result := protocol.EventBatchResult{Results: make([]protocol.ResultEventResultOrWorldError, len(created.Results)), HasMore: created.HasMore, Allocated: new(uint64(created.Allocated))}
 	for i, item := range created.Results {
 		if item.Err != nil {
 			result.Results[i].Err = worldError(item.Err)
@@ -348,7 +355,7 @@ func fromEventResult(runID worlds.RunID, event worlds.EventsCreateRequest, creat
 	// which a World does only for an inline step's creating step_started
 	// or refuses.
 	stepCreated := event.EventType == worlds.EventTypeStepStarted && worlds.StartCreatesStep(event.Data)
-	result := protocol.EventResult{MoreEvents: created.MoreEvents, StepCreated: stepCreated, InBandCount: uint64(created.InBandCount), LockHandoffs: fromLockHandoffs(created.LockHandoffs), MaxEvents: fromMaxEvents(created.MaxEvents)}
+	result := protocol.EventResult{HasMore: created.HasMore, StepCreated: stepCreated, Allocated: new(uint64(created.Allocated)), LockHandoffs: fromLockHandoffs(created.LockHandoffs), MaxEvents: fromMaxEvents(created.MaxEvents)}
 	if tick := created.LockTick; tick != nil {
 		result.LockTick = &protocol.LockTickRef{ID: tick.ID, At: timestamp(tick.At)}
 	}
@@ -471,8 +478,8 @@ func fromRun(run worlds.Run) protocol.Run {
 		RunID: protocol.RunID(run.RunID), WorkflowName: run.WorkflowName, Status: protocol.Status(run.Status),
 		Input: run.Input, Output: run.Output, Error: run.Error, ErrorCode: run.ErrorCode,
 		Attributes: run.Attributes, DeploymentID: run.DeploymentID, EncryptionPublicKey: run.EncryptionPublicKey,
-		InBandCount: uint64(run.InBandCount), SpecVersion: uint32(run.SpecVersion),
-		CreatedAt: timestamp(run.CreatedAt), UpdatedAt: timestamp(run.UpdatedAt),
+		SpecVersion: uint32(run.SpecVersion),
+		CreatedAt:   timestamp(run.CreatedAt), UpdatedAt: timestamp(run.UpdatedAt),
 		StartedAt: optionalTimestamp(run.StartedAt), CompletedAt: optionalTimestamp(run.CompletedAt),
 		ExecutionContext: run.ExecutionContext, ExpiredAt: optionalTimestamp(run.ExpiredAt),
 	}

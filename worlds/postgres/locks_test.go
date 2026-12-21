@@ -255,18 +255,18 @@ func writeInBand(t *testing.T, world *World, runID worlds.RunID, eventType world
 	if err != nil {
 		t.Fatal(err)
 	}
-	count := inBandCount(t, world, runID)
-	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}, InBandCount: &count})
+	count := seqInBand(t, world, runID)
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}, InBand: true, ExpectedSeqInBand: count})
 }
 
-// inBandCount returns the run's in-band count.
-func inBandCount(t *testing.T, world *World, runID worlds.RunID) int {
+// seqInBand returns the run's in-band position.
+func seqInBand(t *testing.T, world *World, runID worlds.RunID) int {
 	t.Helper()
 	page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return page.Snapshot.InBandCount
+	return page.Snapshot.SeqInBand
 }
 
 // lockCreated returns a lock_created request on key.

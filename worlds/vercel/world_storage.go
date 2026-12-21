@@ -231,10 +231,6 @@ func toWait(values map[string]any) *worlds.Wait {
 	return wait
 }
 
-// hookResumeDedupVersion is the version of the backend's resume
-// deduplication this World sends resume IDs for.
-const hookResumeDedupVersion = 1
-
 // toHook returns the go-workflow view of a backend hook.
 func toHook(values map[string]any) (worlds.Hook, error) {
 	hook := worlds.Hook{
@@ -255,7 +251,7 @@ func toHook(values map[string]any) (worlds.Hook, error) {
 	hook.SpecVersion, _ = asInt(values["specVersion"])
 	if capabilities, ok := values["resumeCapabilities"].(map[string]any); ok {
 		version, _ := asInt(capabilities["hookResumeDedupVersion"])
-		hook.ResumeDedup = version >= hookResumeDedupVersion
+		hook.ResumeCapabilities = &worlds.HookResumeCapabilities{HookResumeDedupVersion: version}
 	}
 	metadata, err := entityPayload(values, "metadata")
 	if err != nil {
@@ -268,20 +264,7 @@ func toHook(values map[string]any) (worlds.Hook, error) {
 }
 
 func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
-	run, err := w.getRun(ctx, input.RunID, input.ResolveData, "", 0)
-	if err != nil {
-		return worlds.Run{}, err
-	}
-	// The run view has no in-band count, so read it from the snapshot of a
-	// one-event listing.
-	loaded, err := w.listEvents(ctx, input.RunID, 0, 1, worlds.EventsResolveDataNone)
-	if err != nil {
-		return worlds.Run{}, err
-	}
-	if loaded.SeqInBand != nil {
-		run.InBandCount = *loaded.SeqInBand
-	}
-	return run, nil
+	return w.getRun(ctx, input.RunID, input.ResolveData, "", 0)
 }
 
 // getRun reads a run, from the long-poll status route when wait is set.

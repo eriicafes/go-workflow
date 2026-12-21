@@ -94,17 +94,17 @@ func (s *store) getRunAnyTag(runID worlds.RunID) (runRecord, error) {
 func (s *store) scanRun(row interface{ Scan(...any) error }) (runRecord, error) {
 	var record runRecord
 	var doc string
-	if err := row.Scan(&record.EventCount, &record.InBandCount, &doc); err != nil {
+	if err := row.Scan(&record.EventCount, &record.SeqInBand, &doc); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return runRecord{}, worlds.ErrRunNotFound
 		}
 		return runRecord{}, err
 	}
-	seq, inBand := record.EventCount, record.InBandCount
+	seq, inBand := record.EventCount, record.SeqInBand
 	if err := json.Unmarshal([]byte(doc), &record); err != nil {
 		return runRecord{}, fmt.Errorf("workflow/local: decode run: %w", err)
 	}
-	record.EventCount, record.InBandCount = seq, inBand
+	record.EventCount, record.SeqInBand = seq, inBand
 	return record, nil
 }
 
@@ -116,7 +116,7 @@ func (s *store) putRun(record runRecord) error {
 	}
 	return s.exec(`INSERT INTO runs (run_id, tag, workflow_name, status, created_at, seq, seq_in_band, doc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (run_id) DO UPDATE SET status = excluded.status, seq = excluded.seq, seq_in_band = excluded.seq_in_band, doc = excluded.doc`,
-		string(record.RunID), s.tagValue(), record.WorkflowName, string(record.Status), millis(record.CreatedAt), record.EventCount, record.InBandCount, string(doc))
+		string(record.RunID), s.tagValue(), record.WorkflowName, string(record.Status), millis(record.CreatedAt), record.EventCount, record.SeqInBand, string(doc))
 }
 
 // runFilter selects runs.

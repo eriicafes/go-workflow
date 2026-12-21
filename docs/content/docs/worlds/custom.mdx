@@ -96,25 +96,27 @@ type World interface {
 - **Resume deduplication.** With `Capabilities().HookResumeDedup`, a
   `hook_received` carrying `EventsCreateParams.ResumeID` is appended once
   per run and resume ID. A repeat with the same `ResumePayloadDigest`
-  returns the first event with `AllocatedEventCount` zero, and one with a
+  returns the first event with `Allocated` zero, and one with a
   different digest is refused with `ErrEventInvalid`. Store the resume ID on
   the event (`Event.ResumeID`). A World can attest it per hook instead, with
-  `Hook.ResumeDedup`.
+  `Hook.ResumeCapabilities` at `worlds.HookResumeDedupVersion`.
 - **One webhook response.** Refuse a `hook_received` carrying a response with
   `ErrHookNotActive` once the webhook has completed, including while
   `TokenRetentionUntil` keeps its token, in the same atomic step as the
   append.
-- **The in-band fence.** Keep a per-run `InBandCount` of the positions
-  in-band writes take, starting at 1 for `run_created`. An append that
-  carries `InBandCount` (in `EventsCreateParams`, or on
-  `EventsCreateBatchParams` for the whole block) is accepted only when it
-  equals the run's count, in the same atomic step as the append, and advances
-  it by the positions it allocates. A mismatch returns an `*InBandSupersededError`
-  and appends nothing. Out-of-band writes never move it.
+- **The in-band fence.** Keep a per-run in-band position, the positions
+  in-band writes take, starting at 1 for `run_created`. It is the World's
+  own and is not on `worlds.Run`. An append with `InBand` set (in
+  `EventsCreateParams`, or on `EventsCreateBatchParams` for the whole block)
+  is accepted only when its `ExpectedSeqInBand` equals the run's position, in
+  the same atomic step as the append, and advances it by the positions it
+  allocates, which the answer reports in `Allocated`. A mismatch returns an
+  `*InBandSupersededError` with the run's `Seq` and `SeqInBand` and appends
+  nothing. Out-of-band writes never move it.
 - **Snapshots and skipped slots.** Every `EventsList` page carries the run's
-  counters in `Snapshot`, read before the page. An in-band write with
+  counters, `Seq` and `SeqInBand`, in `Snapshot`, read before the page. An in-band write with
   `EventCount` returns in `Events` every event between that count and its own
-  position (`MoreEvents` when the list is incomplete), and is stored with its
+  position (`HasMore` when the list is incomplete), and is stored with its
   `OccurredAt` as `CreatedAt`.
 - **Specification version.** Record a spec version on every run you create
   (`Run.SpecVersion`): the one `EventRunCreatedRequest.SpecVersion` names, or

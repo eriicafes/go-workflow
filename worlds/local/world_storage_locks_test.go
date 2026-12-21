@@ -121,7 +121,7 @@ func TestLockWritesAreRefused(t *testing.T) {
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: lockCreated(t, "lock_e", "other", time.Hour)}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band lock_created = %v, want ErrEventInvalid", err)
 	}
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBandCount: inBandCount(t, world, runID), Events: []worlds.EventsCreateRequest{lockCreated(t, "lock_f", "other", time.Hour)}})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: []worlds.EventsCreateRequest{lockCreated(t, "lock_f", "other", time.Hour)}})
 	if !errors.Is(err, worlds.ErrEventInvalid) && (len(batch.Results) != 1 || !errors.Is(batch.Results[0].Err, worlds.ErrEventInvalid)) {
 		t.Fatalf("lock_created in a batch = %+v err=%v, want ErrEventInvalid", batch, err)
 	}

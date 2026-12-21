@@ -151,7 +151,7 @@ type Capabilities struct {
 	AtomicStartHook *Active
 	// MaxConcurrency: the queue delivers a run's flow messages one at a time.
 	MaxConcurrency bool
-	// InBandFence: EventsList reports the run's in-band count, and a stale
+	// InBandFence: EventsList reports the run's in-band position, and a stale
 	// in-band write is refused with an *InBandSupersededError.
 	InBandFence bool
 	// ConsumedThrough: an in-band write's answer reports the slots it consumed.
@@ -169,8 +169,8 @@ type Capabilities struct {
 	// call with a tick instead of a retry time.
 	LockTicks bool
 	// HookResumeDedup: a hook_received with EventsCreateParams.ResumeID is
-	// appended once per run and resume ID. Hook.ResumeDedup attests it for
-	// one hook.
+	// appended once per run and resume ID. Hook.ResumeCapabilities attests
+	// it for one hook.
 	HookResumeDedup bool
 	// ResolvedHookResume: a hook resume returns the hook it resolved.
 	ResolvedHookResume bool
@@ -275,13 +275,14 @@ ticks go to the lock tick queue, `LockTickQueueName(queue)`.
 | `EventsGet`, `EventsListByCorrelationID` | Read the event log. |
 | `HooksGet`, `HooksGetByToken`, `HooksList` | Hook views. |
 
-**In-band fence.** An append whose `EventsCreateParams.InBandCount` (or
-`EventsCreateBatchParams.InBandCount`) is set is an in-band write by the run's
-orchestrator. The World appends it only when `Run.InBandCount`, which counts
-`run_created` too, still equals that count, advances the count by the
-positions it allocates, and returns it as `EventResult.InBandCount`. Otherwise
-it appends nothing and returns an `*InBandSupersededError`. Appends without a count
-are out-of-band: never refused, and they leave the count alone. An in-band
+**In-band fence.** An append whose `EventsCreateParams.InBand` (or
+`EventsCreateBatchParams.InBand`) is set is an in-band write by the run's
+orchestrator. The World appends it only when the run's in-band position,
+which counts `run_created` too and which `Snapshot.SeqInBand` reports, still
+equals its `ExpectedSeqInBand`, advances the position by the positions it
+allocates, and reports them as `EventResult.Allocated`. Otherwise it appends
+nothing and returns an `*InBandSupersededError`. Other appends are
+out-of-band: never refused, and they leave the position alone. An in-band
 write with `EventCount` returns the events between that count and its own
 position in `Events`, and is stored with its `OccurredAt` as `CreatedAt`. See
 [Concurrent flows](/docs/replay#concurrent-flows).

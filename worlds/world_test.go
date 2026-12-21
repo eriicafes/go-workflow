@@ -177,7 +177,7 @@ func TestEventResultReportsMaterializedStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !created.StepCreated || created.AllocatedEventCount != 1 || created.Step == nil || created.Step.StepID != "step_result" || created.Step.StepName != "result" {
+	if !created.StepCreated || created.Allocated != 1 || created.Step == nil || created.Step.StepID != "step_result" || created.Step.StepName != "result" {
 		t.Fatalf("created result = %#v", created)
 	}
 }

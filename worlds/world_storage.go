@@ -61,8 +61,8 @@ type StorageEvents interface {
 	// EventsCreateRun creates the identified run and its initial run_created
 	// event, recording SpecVersion on the run. It does not deduplicate calls.
 	// It returns ErrRunAlreadyExists when the run already exists. Its result
-	// has AllocatedEventCount and InBandCount set to one: run_created takes
-	// the first position and counts as in-band, without being fenced.
+	// has Allocated set to one: run_created takes the first position and
+	// counts as in-band, without being fenced.
 	EventsCreateRun(context.Context, EventRunCreatedRequest) (EventResult, error)
 	// EventsCreate appends a lifecycle event to a run. Events in the result are
 	// selected by EventsCreateParams. For a step_created event, Step holds the
@@ -93,7 +93,7 @@ type StorageEvents interface {
 	// for a step already started is not a repeat. It appends a new attempt.
 	EventsCreate(context.Context, EventsCreateParams) (EventResult, error)
 	// EventsCreateBatch appends Events to a run in order, as one in-band
-	// write when InBandCount is set, fenced as one block. It appends none of
+	// write when InBand is set, fenced as one block. It appends none of
 	// them, and returns an error, when any event is invalid, the run does not
 	// exist, or the fence refuses the block. Otherwise each event has a
 	// result in EventBatchResult.Results, refused or appended as EventsCreate
@@ -246,11 +246,6 @@ type Run struct {
 	// outside the run seal payloads to. It is empty when the run's payloads
 	// are not encrypted.
 	EncryptionPublicKey string
-	// InBandCount counts the positions allocated to in-band writes, those
-	// the run's orchestrator fences with EventsCreateParams.InBandCount,
-	// run_created's included. A flow fences its writes with the count an
-	// EventsList snapshot reports.
-	InBandCount int
 	// SpecVersion is the spec version the run was created under,
 	// SpecVersion.
 	SpecVersion int
@@ -330,6 +325,12 @@ type (
 		// RunID selects the hooks of one run. Empty selects every run.
 		RunID       RunID
 		ResolveData ResolveData
+	}
+	// HookResumeCapabilities is what a World attests about resuming a hook:
+	// HookResumeDedupVersion is the version of resume deduplication it
+	// applies, or zero for none.
+	HookResumeCapabilities struct {
+		HookResumeDedupVersion int `json:"hookResumeDedupVersion" cbor:"hookResumeDedupVersion"`
 	}
 	// HookClaimedFrom names the hook that took a token with a forced claim.
 	HookClaimedFrom struct {
@@ -452,11 +453,11 @@ type Hook struct {
 	ClaimedFrom         *HookClaimedFrom
 	// SpecVersion is the spec version of the event that created the hook.
 	SpecVersion int
-	// ResumeDedup reports, on a read by token, that the World deduplicates
-	// resumes of the hook now. A backend may attest it per read rather than
-	// as a capability.
-	ResumeDedup bool
-	CreatedAt   time.Time
+	// ResumeCapabilities is, on a read by token, what the World attests
+	// about resuming the hook now, or nil when it attests nothing. A backend
+	// may attest it per read rather than as a capability.
+	ResumeCapabilities *HookResumeCapabilities
+	CreatedAt          time.Time
 }
 
 // WaitStatus is the status of a wait.
@@ -630,22 +631,23 @@ type (
 		// For an in-band write, Events is the skipped-slot report: every
 		// event between EventCount and the write's own position, in order.
 		// When the World cannot return all of them, it returns what it can
-		// and sets EventResult.MoreEvents.
+		// and sets EventResult.HasMore.
 		EventCount *int
 		// SinceCursor is the ID of the last event the caller holds. When set
 		// and EventCount is nil, Events holds the earlier events after it, on
 		// the same terms. When both are unset, Events is empty.
 		SinceCursor string
 		ResolveData EventsResolveData
-		// InBandCount makes the append an in-band write: one made by the run's
-		// orchestrator, which fences it with the run's InBandCount as the
-		// orchestrator last saw it. The World appends only when the run's
-		// InBandCount still equals it, and advances the count by the positions
-		// it allocates. Otherwise it returns an *InBandSupersededError and appends
-		// nothing, because another orchestrator has written since. Nil makes
-		// the write out-of-band, which is never refused and leaves the count
-		// unchanged.
-		InBandCount *int
+		// InBand makes the append an in-band write: one made by the run's
+		// orchestrator, which fences it with ExpectedSeqInBand, the run's
+		// in-band position as the orchestrator last saw it. The World appends
+		// only when the run's in-band position still equals it, and advances
+		// the position by the positions it allocates. Otherwise it returns an
+		// *InBandSupersededError and appends nothing, because another
+		// orchestrator has written since. An out-of-band write is never
+		// refused and leaves the position unchanged.
+		InBand            bool
+		ExpectedSeqInBand int
 		// ResumeID and ResumePayloadDigest deduplicate a hook_received on a
 		// World whose Capabilities report HookResumeDedup: ResumeID names one
 		// logical resume, and ResumePayloadDigest is the hex SHA-256 of its
@@ -671,9 +673,10 @@ type (
 	// EventsCreateBatchParams holds the arguments to EventsCreateBatch.
 	EventsCreateBatchParams struct {
 		RunID RunID
-		// InBandCount fences the whole batch as one in-band write, as
-		// EventsCreateParams.InBandCount does.
-		InBandCount *int
+		// InBand and ExpectedSeqInBand fence the whole batch as one in-band
+		// write, as in EventsCreateParams.
+		InBand            bool `cbor:",omitempty"`
+		ExpectedSeqInBand int  `cbor:",omitempty"`
 		// EventCount is the position the batch was decided from. For an
 		// in-band batch, EventBatchResult.Events is the skipped-slot report
 		// of the block, as for EventsCreateParams.EventCount.
@@ -731,10 +734,10 @@ type (
 		CreatedAt time.Time
 		// Events holds the events selected by EventsCreateParams.
 		Events []Event
-		// MoreEvents reports that an in-band write's skipped-slot report in
+		// HasMore reports that an in-band write's skipped-slot report in
 		// Events is incomplete. The write was appended, and the writer reads
 		// the log before it uses anything the write resolves.
-		MoreEvents bool
+		HasMore bool
 		// Event is the appended event, set by a World whose write answers
 		// with it, and Run the run the answer holds. A World that sets Event
 		// answers with everything it has: Run and Step are nil when its
@@ -751,12 +754,9 @@ type (
 		Data []byte
 		// StepCreated reports whether this call appended the step_created event.
 		StepCreated bool
-		// AllocatedEventCount is the number of positions this call
-		// allocated: one for an appended event, zero when nothing was
-		// appended.
-		AllocatedEventCount int
-		// InBandCount is the run's InBandCount after the call.
-		InBandCount int
+		// Allocated is the number of positions this call allocated: one for
+		// an appended event, zero when nothing was appended.
+		Allocated int
 		// MaxEvents is, on a write of the run's lifecycle such as
 		// run_created or run_started, the most events the World lets the run
 		// record, or nil when it sets no ceiling.
@@ -774,14 +774,12 @@ type (
 		// Results holds one result per event, in order.
 		Results []EventBatchItemResult
 		// Events is the skipped-slot report of an in-band batch with
-		// EventCount, and MoreEvents reports that it is incomplete, as in
+		// EventCount, and HasMore reports that it is incomplete, as in
 		// EventResult.
-		Events     []Event
-		MoreEvents bool
-		// AllocatedEventCount is the number of events the batch appended.
-		AllocatedEventCount int
-		// InBandCount is the run's InBandCount after the batch.
-		InBandCount int
+		Events  []Event
+		HasMore bool
+		// Allocated is the number of events the batch appended.
+		Allocated int
 	}
 	// EventBatchItemResult is one event's outcome in an EventBatchResult: Err is
 	// its refusal, or nil when it was appended.
@@ -798,14 +796,20 @@ type (
 		// when it sets no ceiling.
 		MaxEvents *int
 	}
-	// EventLogSnapshot is a run's position counters: EventCount, the number of
-	// positions in its log, and InBandCount, the positions in-band writes
+	// EventLogSnapshot is a run's position counters: Seq, the number of
+	// positions in its log, and SeqInBand, the positions in-band writes
 	// allocated, run_created's included.
 	EventLogSnapshot struct {
-		EventCount  int
-		InBandCount int
+		Seq       int
+		SeqInBand int
 	}
 )
+
+// HookResumeDedupVersion is the version of resume deduplication a hook's
+// ResumeCapabilities attest, as the Workflow SDK numbers it: a World that
+// attests it writes a hook_received once for its
+// EventsCreateParams.ResumeID.
+const HookResumeDedupVersion = 1
 
 // The spec versions of the runs a World creates, as the Workflow SDK names
 // them. A World records the version MintedSpecVersion picks on each run it

@@ -46,7 +46,7 @@ func (m *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	if _, ok := m.runs[input.RunID]; !ok {
 		return worlds.EventResult{}, worlds.ErrRunNotFound
 	}
-	if err := m.fenceLocked(input.RunID, input.InBandCount); err != nil {
+	if err := m.fenceLocked(input.RunID, input.InBand, input.ExpectedSeqInBand); err != nil {
 		return worlds.EventResult{}, err
 	}
 	resumeKey := ""
@@ -61,28 +61,26 @@ func (m *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParam
 				if event.EventID == claim.eventID {
 					result := m.eventResultLocked(event, nil, false)
 					result.Events = worlds.ResolveEvents(m.deltaLocked(input.RunID, input.EventCount, input.SinceCursor), input.ResolveData)
-					result.InBandCount = m.runs[input.RunID].InBandCount
 					return result, nil
 				}
 			}
 		}
 	}
-	if result, duplicate, err := m.admitLocked(input.RunID, input.Event, input.InBandCount != nil); err != nil || duplicate {
+	if result, duplicate, err := m.admitLocked(input.RunID, input.Event, input.InBand); err != nil || duplicate {
 		if duplicate {
 			result.Events = worlds.ResolveEvents(m.deltaLocked(input.RunID, input.EventCount, input.SinceCursor), input.ResolveData)
-			result.InBandCount = m.runs[input.RunID].InBandCount
 		}
 		return result, err
 	}
 	// A rate limit or lock write commits what the World decided in its
 	// place.
-	at := m.createdAt(input.Event, input.InBandCount)
+	at := m.createdAt(input.Event, input.InBand)
 	var outcome lockOutcome
-	decided, err := m.decideLocked(input.RunID, input.Event, input.InBandCount != nil, at, &outcome)
+	decided, err := m.decideLocked(input.RunID, input.Event, input.InBand, at, &outcome)
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	event := m.newEventLocked(input.RunID, decided, input.InBandCount, at)
+	event := m.newEventLocked(input.RunID, decided, input.InBand, at)
 	if resumeKey != "" {
 		event.ResumeID = input.ResumeID
 		m.resumes[resumeKey] = resumeClaim{hookID: worlds.HookID(input.Event.CorrelationID), digest: input.ResumePayloadDigest, eventID: event.EventID}
@@ -90,16 +88,16 @@ func (m *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	before := worlds.ResolveEvents(m.deltaLocked(input.RunID, input.EventCount, input.SinceCursor), input.ResolveData)
 	m.appendLocked(event, &outcome)
 	result := m.eventResultLocked(event, before, true)
-	result.InBandCount = m.advanceLocked(input.RunID, input.InBandCount, 1)
+	m.advanceLocked(input.RunID, input.InBand, 1)
 	result.LockHandoffs, result.LockTick = outcome.handoffs, outcome.tick
 	return result, nil
 }
 
 // newEventLocked returns the event that appends value to the run's log at
 // its next slot, created at at. An in-band write keeps its ConsumedThrough.
-func (m *World) newEventLocked(runID worlds.RunID, value worlds.EventsCreateRequest, inBand *int, at time.Time) worlds.Event {
+func (m *World) newEventLocked(runID worlds.RunID, value worlds.EventsCreateRequest, inBand bool, at time.Time) worlds.Event {
 	event := worlds.Event{RunID: runID, EventID: worlds.EventIDForSlot(uint64(len(m.events[runID]) + 1)), EventType: value.EventType, CorrelationID: value.CorrelationID, Data: bytes.Clone(value.Data), CreatedAt: at, SpecVersion: worlds.EventSpecVersion(value.SpecVersion)}
-	if inBand != nil && value.ConsumedThrough != nil {
+	if inBand && value.ConsumedThrough != nil {
 		through := *value.ConsumedThrough
 		event.ConsumedThrough = &through
 	}
@@ -178,31 +176,28 @@ func checkCallWrite(eventType worlds.EventType, runVersion, minVersion int, inBa
 
 // createdAt returns the creation time of event: its OccurredAt for an
 // in-band write that sets one, and now otherwise.
-func (m *World) createdAt(event worlds.EventsCreateRequest, inBand *int) time.Time {
-	if inBand != nil && !event.OccurredAt.IsZero() {
+func (m *World) createdAt(event worlds.EventsCreateRequest, inBand bool) time.Time {
+	if inBand && !event.OccurredAt.IsZero() {
 		return event.OccurredAt.UTC()
 	}
 	return m.now()
 }
 
-// fenceLocked returns an *InBandSupersededError when an in-band write's count is
-// not the run's current InBandCount.
-func (m *World) fenceLocked(runID worlds.RunID, count *int) error {
-	if count != nil && *count != m.runs[runID].InBandCount {
-		return &worlds.InBandSupersededError{EventCount: len(m.events[runID]), InBandCount: m.runs[runID].InBandCount}
+// fenceLocked returns an *InBandSupersededError when an in-band write's
+// expected position is not the run's current in-band position.
+func (m *World) fenceLocked(runID worlds.RunID, inBand bool, expected int) error {
+	if inBand && expected != m.seqInBand[runID] {
+		return &worlds.InBandSupersededError{Seq: len(m.events[runID]), SeqInBand: m.seqInBand[runID]}
 	}
 	return nil
 }
 
-// advanceLocked adds appended to the run's InBandCount for an in-band write
-// and returns the count.
-func (m *World) advanceLocked(runID worlds.RunID, count *int, appended int) int {
-	run := m.runs[runID]
-	if count != nil {
-		run.InBandCount += appended
-		m.runs[runID] = run
+// advanceLocked adds appended to the run's in-band position for an in-band
+// write.
+func (m *World) advanceLocked(runID worlds.RunID, inBand bool, appended int) {
+	if inBand {
+		m.seqInBand[runID] += appended
 	}
-	return run.InBandCount
 }
 
 func (m *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
@@ -241,7 +236,7 @@ func (m *World) createRunLocked(input worlds.EventRunCreatedRequest) (worlds.Eve
 		if err := worlds.ExistingRunRefusal(created.Data, input); err != nil {
 			return worlds.EventResult{}, err
 		}
-		return worlds.EventResult{EventID: created.EventID, EventType: created.EventType, CreatedAt: created.CreatedAt, InBandCount: m.runs[input.RunID].InBandCount}, nil
+		return worlds.EventResult{EventID: created.EventID, EventType: created.EventType, CreatedAt: created.CreatedAt}, nil
 	}
 	now := m.now()
 	if input.StartHook != nil {
@@ -265,18 +260,19 @@ func (m *World) createRunLocked(input worlds.EventRunCreatedRequest) (worlds.Eve
 		return worlds.EventResult{}, err
 	}
 	// run_created takes the first position, which counts as in-band.
-	run := worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: maps.Clone(input.Attributes), DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, InBandCount: 1, SpecVersion: cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(m.Capabilities())), CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(payload)}
+	run := worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: maps.Clone(input.Attributes), DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, SpecVersion: cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(m.Capabilities())), CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(payload)}
 	if run.Attributes == nil {
 		run.Attributes = make(map[string]string)
 	}
 	m.runs[input.RunID] = run
+	m.seqInBand[input.RunID] = 1
 	m.events[input.RunID] = []worlds.Event{{RunID: input.RunID, EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: payload, CreatedAt: now, SpecVersion: run.SpecVersion}}
 	if hook := input.StartHook; hook != nil {
 		id := worlds.StartHookID(input.RunID)
 		m.hooks[id] = worlds.Hook{RunID: input.RunID, HookID: id, Token: hook.Token, TokenRetentionUntil: hook.TokenRetentionUntil, ResumeContext: run.HookResumeContext(), SpecVersion: run.SpecVersion, CreatedAt: now}
 		m.tokens[hook.Token] = id
 	}
-	return worlds.EventResult{EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, CreatedAt: now, AllocatedEventCount: 1, InBandCount: 1}, nil
+	return worlds.EventResult{EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, CreatedAt: now, Allocated: 1}, nil
 }
 
 func (m *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
@@ -298,14 +294,14 @@ func (m *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	if _, ok := m.runs[input.RunID]; !ok {
 		return worlds.EventBatchResult{}, worlds.ErrRunNotFound
 	}
-	if err := m.fenceLocked(input.RunID, input.InBandCount); err != nil {
+	if err := m.fenceLocked(input.RunID, input.InBand, input.ExpectedSeqInBand); err != nil {
 		return worlds.EventBatchResult{}, err
 	}
 	result := worlds.EventBatchResult{Results: make([]worlds.EventBatchItemResult, len(input.Events))}
 	if input.EventCount != nil {
 		result.Events = worlds.ResolveEvents(m.deltaLocked(input.RunID, input.EventCount, ""), "")
 	}
-	inBand := input.InBandCount != nil
+	inBand := input.InBand
 	refused := map[string]bool{}
 	// An in-band batch is ordered at outcomes: once it refuses one, it
 	// refuses every item after it.
@@ -319,7 +315,7 @@ func (m *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			result.Results[index].Err = fmt.Errorf("%w: an earlier event of %s was refused", worlds.ErrStepNotStartable, value.CorrelationID)
 			continue
 		}
-		at := m.createdAt(value, input.InBandCount)
+		at := m.createdAt(value, input.InBand)
 		var outcome lockOutcome
 		_, duplicate, err := m.admitLocked(input.RunID, value, inBand)
 		if err == nil && duplicate {
@@ -335,16 +331,13 @@ func (m *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			barrier = inBand && batchOutcome(value.EventType)
 			continue
 		}
-		event := m.newEventLocked(input.RunID, decided, input.InBandCount, at)
+		event := m.newEventLocked(input.RunID, decided, input.InBand, at)
 		m.appendLocked(event, &outcome)
 		result.Results[index].EventResult = m.eventResultLocked(event, nil, true)
 		result.Results[index].LockHandoffs = outcome.handoffs
-		result.AllocatedEventCount++
+		result.Allocated++
 	}
-	result.InBandCount = m.advanceLocked(input.RunID, input.InBandCount, result.AllocatedEventCount)
-	for index := range result.Results {
-		result.Results[index].InBandCount = result.InBandCount
-	}
+	m.advanceLocked(input.RunID, input.InBand, result.Allocated)
 	return result, nil
 }
 
@@ -391,7 +384,7 @@ func (m *World) createHook(ctx context.Context, input worlds.EventsCreateParams)
 	if claimant.Status.Terminal() {
 		return worlds.EventResult{}, worlds.FinishedRunRefusal(claimant.Status, input.Event)
 	}
-	if err := m.fenceLocked(input.RunID, input.InBandCount); err != nil {
+	if err := m.fenceLocked(input.RunID, input.InBand, input.ExpectedSeqInBand); err != nil {
 		return worlds.EventResult{}, err
 	}
 	// A hook is created once.
@@ -427,13 +420,13 @@ func (m *World) createHook(ctx context.Context, input worlds.EventsCreateParams)
 	}
 	input.Event.Data, _ = json.Marshal(created)
 
-	event := m.newEventLocked(input.RunID, input.Event, input.InBandCount, m.now())
+	event := m.newEventLocked(input.RunID, input.Event, input.InBand, m.now())
 	m.events[input.RunID] = append(m.events[input.RunID], event)
 	m.materializeLocked(event)
 	result.Events = append(result.Events, m.events[input.RunID][before:len(m.events[input.RunID])-1]...)
 	result = m.eventResultLocked(event, result.Events, true)
-	result.AllocatedEventCount = len(m.events[input.RunID]) - before
-	result.InBandCount = m.advanceLocked(input.RunID, input.InBandCount, result.AllocatedEventCount)
+	result.Allocated = len(m.events[input.RunID]) - before
+	m.advanceLocked(input.RunID, input.InBand, result.Allocated)
 	return result, nil
 }
 
@@ -592,7 +585,7 @@ func (m *World) lastResultLocked(runID worlds.RunID, eventType worlds.EventType,
 func (m *World) eventResultLocked(event worlds.Event, events []worlds.Event, created bool) worlds.EventResult {
 	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Events: events, Data: bytes.Clone(event.Data)}
 	if created {
-		result.AllocatedEventCount = 1
+		result.Allocated = 1
 	}
 	if event.EventType == worlds.EventTypeWaitCreated || event.EventType == worlds.EventTypeWaitCompleted {
 		result.Wait = worlds.WaitOfEvents(event.RunID, event.CorrelationID, m.events[event.RunID])
@@ -783,9 +776,9 @@ func (m *World) EventsList(ctx context.Context, input worlds.EventsListParams) (
 	log, ok := m.events[input.RunID]
 	if !ok {
 		// A missing run has no events.
-		return worlds.EventsListResponse{PaginatedResponse: worlds.PaginatedResponse[worlds.Event]{Data: []worlds.Event{}}, Snapshot: worlds.EventLogSnapshot{InBandCount: 1}}, nil
+		return worlds.EventsListResponse{PaginatedResponse: worlds.PaginatedResponse[worlds.Event]{Data: []worlds.Event{}}, Snapshot: worlds.EventLogSnapshot{SeqInBand: 1}}, nil
 	}
-	snapshot := worlds.EventLogSnapshot{EventCount: len(log), InBandCount: m.runs[input.RunID].InBandCount}
+	snapshot := worlds.EventLogSnapshot{Seq: len(log), SeqInBand: m.seqInBand[input.RunID]}
 	values := make([]worlds.Event, len(log))
 	for i := range log {
 		values[i] = cloneEvent(log[i])

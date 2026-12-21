@@ -61,14 +61,15 @@ fields and keeps metadata.
 
 ## In-band fencing
 
-Each run has an InBandCount, 1 once `run_created` is written. A supplied
-expected count fences an orchestrator append or batch. Compare and append
-atomically, advance by the positions actually allocated, and return
-`*InBandSupersededError` without writing on mismatch. An out-of-band write has no
-expected count and leaves the in-band count unchanged. It still must pass
-lifecycle admission checks. Every `EventsList` page carries the counters in
-`Snapshot`, read before the page. An in-band write with `EventCount` reports
-the events between that count and its own position (`MoreEvents` when
+Each run has an in-band position, kept by the World and never on `worlds.Run`,
+1 once `run_created` is written. `InBand` with `ExpectedSeqInBand` fences an
+orchestrator append or batch. Compare and append atomically, advance by the
+positions actually allocated, report them in `Allocated`, and return
+`*InBandSupersededError` with `Seq` and `SeqInBand` without writing on
+mismatch. An out-of-band write leaves the in-band position unchanged. It still must pass
+lifecycle admission checks. Every `EventsList` page carries the counters, `Seq` and
+`SeqInBand`, in `Snapshot`, read before the page. An in-band write with `EventCount` reports
+the events between that count and its own position (`HasMore` when
 incomplete) and is stored with its `OccurredAt` as `CreatedAt`. A World that
 declares `ConsumedThrough` stores an event's `ConsumedThrough` with it and
 returns it on reads. Every run records the spec version
