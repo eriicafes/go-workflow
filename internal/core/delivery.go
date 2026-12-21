@@ -20,6 +20,8 @@ type delivery struct {
 	// flow is set for an orchestrator delivery, which watches the run's log
 	// while its inline steps run.
 	flow bool
+	// ends are the run_completed and run_failed events the delivery wrote.
+	ends []RunEnd
 
 	// known holds the events the core has seen. An event the feed brings
 	// that is not among them is another writer's. knownSlot is the highest

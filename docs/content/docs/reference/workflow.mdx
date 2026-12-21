@@ -261,6 +261,7 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, options ...StartOptions) (*Run[Out], error)
 func GetRun[Out any](ctx context.Context, runID string) (*Run[Out], error)
 func CancelRuns(ctx context.Context, runIDs []string, options ...CancelRunOptions) (CancelRunsResult, error)
+func RegisterLifecycleHooks(hooks LifecycleHooks) (unregister func())
 func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 ```
 
@@ -268,6 +269,7 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 | --- | --- | --- |
 | `Start` | W, S, O | Starts a run. In workflow context starts a child run. |
 | `GetRun` | W, S, O | Handle to an existing run. |
+| `RegisterLifecycleHooks` | O | Registers handlers of runs this process finishes. Call it at startup. See [Lifecycle hooks](/docs/runs#lifecycle-hooks). |
 | `CancelRuns` | W, S, O | Cancels 1 to 500 runs and reports each one's outcome. Uses an inline step in workflow context. See [Cancelling a run](/docs/runs#cancelling-a-run). |
 | `DeleteRuns` | S, O | Deletes the data of 1 to 100 finished runs. See [Deleting run data](/docs/runs#deleting-run-data). |
 

@@ -201,6 +201,30 @@ that has not finished is skipped; cancel it first. Called in a step,
 step after the wait the World asked for. A World without `Features().DeleteData` returns an error
 wrapping `errors.ErrUnsupported`.
 
+## Lifecycle hooks
+
+`workflow.RegisterLifecycleHooks` registers handlers called when a run
+completes or fails, such as to report failures centrally without wrapping
+every workflow. Register them at startup, before the process executes
+deliveries, never in a workflow or step. It returns a function that
+unregisters them.
+
+```go
+unregister := workflow.RegisterLifecycleHooks(workflow.LifecycleHooks{
+	OnRunFailed: func(ctx context.Context, params workflow.RunFailedHookParams) {
+		slog.ErrorContext(ctx, "run failed", "runId", params.Run.ID(), "workflow", params.WorkflowName, "code", params.Error.ErrorCode, "error", params.Error.Cause)
+	},
+})
+defer unregister()
+```
+
+A handler is called only by the process whose delivery recorded the run's
+end, so a run cancelled from elsewhere calls none, and cancellation has no
+hook. Handlers run after the delivery in their own goroutine, one after the
+other in registration order. They cannot change the run's outcome, a handler
+that panics is logged, and they are not retried: the run's events remain its
+record. `params.Run` reads the World only when its methods are called.
+
 ## Resuming hooks
 
 `workflow.ResumeHook`, `ResumeHookWithRetries`, and `GetHook` also use the
