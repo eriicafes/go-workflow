@@ -1,0 +1,35 @@
+# Exports of the Workflow SDK's workflow/api module (packages/workflow/src
+# api.ts), each mapped to the Go identifier that mirrors it or skipped with
+# a reason:
+#
+#   <export> = <package>.<identifier>
+#   <export> -- <reason>
+
+CancelRunOptions = workflow.CancelRunOptions
+DeleteRunDataResult = workflow.DeleteRunDataResult
+DeleteRunsDataResult = workflow.DeleteRunsResult
+DynamicStartOptions -- dynamic workflow code; Go workflows are compiled in.
+DynamicWorkflowOptions -- dynamic workflow code; Go workflows are compiled in.
+DynamicWorkflowStepReference -- dynamic workflow code; Go workflows are compiled in.
+Event = worlds.Event
+Hook = workflow.Hook
+ResumedHook -- resumeHook's result in the SDK; workflow.ResumeHook returns only an error.
+Run = workflow.Run
+RunCompletedHookParams = workflow.RunCompletedHookParams
+RunFailedHookParams = workflow.RunFailedHookParams
+StartHookOptions = workflow.StartHook
+StartOptions = workflow.StartOptions
+StopSleepOptions = workflow.StopSleepOptions
+StopSleepResult = workflow.StopSleepResult
+WorkflowLifecycleHooks = workflow.LifecycleHooks
+WorkflowReadableStream = workflow.StreamReader
+WorkflowReadableStreamOptions = workflow.ReaderOptions
+WorkflowRun = worlds.Run
+WorkflowRunWritableStreamOptions = workflow.WriterOptions
+deleteRuns = workflow.DeleteRuns
+getHookByToken = workflow.GetHook
+getRun = workflow.GetRun
+registerLifecycleHooks = workflow.RegisterLifecycleHooks
+resumeHook = workflow.ResumeHook
+resumeWebhook = workflow.Middleware
+start = workflow.Start

@@ -1,0 +1,35 @@
+# Exports of the Workflow SDK's workflow module (packages/core/src/index.ts
+# and packages/workflow/src/stdlib.ts), each mapped to the Go identifier that
+# mirrors it or skipped with a reason:
+#
+#   <export> = <package>.<identifier>
+#   <export> -- <reason>
+
+FatalError = workflow.FatalError
+Hook = workflow.Hook
+HookOptions = workflow.HookOptions
+LockOptions = workflow.LockOptions
+LockSlot = workflow.LockSlot
+RateLimitOptions = workflow.RateLimitOptions
+RequestWithResponse = workflow.WebhookRequest
+RetryableError = workflow.RetryableError
+RetryableErrorOptions -- RetryableError takes its retry time as an argument.
+Serializable -- a TypeScript type of the values devalue serializes; Go payloads are any JSON-encodable value.
+SetAttributesOptions = workflow.SetAttributesOptions
+StepMetadata = workflow.StepMetadata
+TypedHook = workflow.HookDefinition
+Webhook = workflow.Webhook
+WebhookOptions = workflow.WebhookOptions
+WorkflowMetadata = workflow.WorkflowMetadata
+WorkflowWritableStreamOptions = workflow.WriterOptions
+createHook = workflow.CreateHook
+createWebhook = workflow.CreateWebhook
+defineHook = workflow.DefineHook
+experimental_lock = workflow.CreateLock
+experimental_rateLimit = workflow.CreateRateLimit
+fetch -- a step that wraps the global fetch for workflow code; Go workflows call steps that use net/http.
+getStepMetadata = workflow.GetStepMetadata
+getWorkflowMetadata = workflow.GetWorkflowMetadata
+getWritable = workflow.Writer
+setAttributes = workflow.SetAttributes
+sleep = workflow.Sleep
