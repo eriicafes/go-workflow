@@ -190,11 +190,37 @@ func TestEventsListReportsTheRunsEventLimit(t *testing.T) {
 	for _, test := range []struct {
 		header string
 		want   int
-	}{{"25000", 25000}, {"", 0}, {"many", 0}, {"-1", 0}} {
+	}{{"25000", 25000}, {"", 0}, {"many", 0}, {"-1", 0}, {"0", 0}} {
 		limit = test.header
 		page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: "wrun_1"})
-		if err != nil || page.MaxEvents != test.want {
-			t.Errorf("x-wf-max-events %q: MaxEvents %d, %v, want %d", test.header, page.MaxEvents, err, test.want)
+		if got := maxEventsOf(page.MaxEvents); err != nil || got != test.want {
+			t.Errorf("x-wf-max-events %q: MaxEvents %d, %v, want %d", test.header, got, err, test.want)
+		}
+	}
+}
+
+func TestRunStartedReportsTheRunsEventLimit(t *testing.T) {
+	limit := "25000"
+	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
+		if limit != "" {
+			writer.Header().Set("X-Wf-Max-Events", limit)
+		}
+		if request.Method == http.MethodGet {
+			// run_started reads the run's in-band count from the log.
+			writer.Header().Set("Content-Type", frameContentType)
+			_, _ = writer.Write(eventFrames(t, true, 1))
+			return
+		}
+		writeCBOR(writer, map[string]any{"event": map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(2)), "eventType": "run_started", "correlationId": "", "createdAt": time.Now(), "specVersion": specVersion}, "allocated": 1})
+	})
+	for _, test := range []struct {
+		header string
+		want   int
+	}{{"25000", 25000}, {"", 0}, {"many", 0}} {
+		limit = test.header
+		result, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_1", Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}})
+		if got := maxEventsOf(result.MaxEvents); err != nil || got != test.want {
+			t.Errorf("x-wf-max-events %q: MaxEvents %d, %v, want %d", test.header, got, err, test.want)
 		}
 	}
 }
@@ -412,4 +438,12 @@ func tokenOf(t *testing.T, result worlds.EventResult) uint64 {
 		t.Fatalf("%s %s holds no fencing token: %v", result.EventType, result.Data, err)
 	}
 	return *data.FencingToken
+}
+
+// maxEventsOf returns the ceiling maxEvents holds, or zero when it holds none.
+func maxEventsOf(maxEvents *int) int {
+	if maxEvents == nil {
+		return 0
+	}
+	return *maxEvents
 }

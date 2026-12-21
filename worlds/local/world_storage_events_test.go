@@ -364,3 +364,29 @@ func callEvent(t *testing.T, eventType worlds.EventType, correlationID string, v
 	}
 	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: data}
 }
+
+func TestEventsReportTheRunsEventCeiling(t *testing.T) {
+	for _, test := range []struct {
+		env  string
+		want int
+	}{{"", worlds.DefaultMaxEventsPerRun}, {"100", 100}, {"none", worlds.DefaultMaxEventsPerRun}, {"0", worlds.DefaultMaxEventsPerRun}} {
+		t.Setenv("WORKFLOW_MAX_EVENTS", test.env)
+		world := storageWorld(t, Config{})
+		runID := worlds.NewRunID()
+		created, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "storage"})
+		if err != nil || created.MaxEvents == nil || *created.MaxEvents != test.want {
+			t.Fatalf("WORKFLOW_MAX_EVENTS %q: run_created = %+v err = %v, want MaxEvents %d", test.env, created, err, test.want)
+		}
+		if started := appendEvent(t, world, runID, worlds.EventTypeRunStarted, "", nil); started.MaxEvents == nil || *started.MaxEvents != test.want {
+			t.Fatalf("WORKFLOW_MAX_EVENTS %q: run_started MaxEvents = %v, want %d", test.env, started.MaxEvents, test.want)
+		}
+		page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID})
+		if err != nil || page.MaxEvents == nil || *page.MaxEvents != test.want {
+			t.Fatalf("WORKFLOW_MAX_EVENTS %q: page MaxEvents = %v err = %v, want %d", test.env, page.MaxEvents, err, test.want)
+		}
+		missing, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: worlds.NewRunID()})
+		if err != nil || missing.MaxEvents != nil {
+			t.Fatalf("missing run's page MaxEvents = %v err = %v, want none", missing.MaxEvents, err)
+		}
+	}
+}

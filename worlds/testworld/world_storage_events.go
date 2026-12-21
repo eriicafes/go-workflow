@@ -14,6 +14,15 @@ import (
 )
 
 func (m *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+	result, err := m.eventsCreate(ctx, input)
+	if err == nil {
+		result.MaxEvents = new(worlds.DefaultMaxEventsPerRun)
+	}
+	return result, err
+}
+
+// eventsCreate appends input's event.
+func (m *World) eventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if input.Event.EventType == worlds.EventTypeHookCreated {
 		return m.createHook(ctx, input)
 	}
@@ -197,6 +206,15 @@ func (m *World) advanceLocked(runID worlds.RunID, count *int, appended int) int 
 }
 
 func (m *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+	result, err := m.eventsCreateRun(ctx, input)
+	if err == nil {
+		result.MaxEvents = new(worlds.DefaultMaxEventsPerRun)
+	}
+	return result, err
+}
+
+// eventsCreateRun creates the run input describes.
+func (m *World) eventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -756,7 +774,7 @@ func (m *World) updateStepLocked(event worlds.Event, status worlds.Status) {
 }
 
 func (m *World) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
-	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.MaxEventsPerRun)
+	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.DefaultMaxEventsPerRun)
 	if err := ctx.Err(); err != nil {
 		return worlds.EventsListResponse{}, err
 	}
@@ -778,7 +796,7 @@ func (m *World) EventsList(ctx context.Context, input worlds.EventsListParams) (
 		}
 	}
 	values = worlds.ResolveEvents(values, input.ResolveData)
-	return worlds.EventsListResponse{PaginatedResponse: eventPage(values, input.Pagination), Snapshot: snapshot}, nil
+	return worlds.EventsListResponse{PaginatedResponse: eventPage(values, input.Pagination), Snapshot: snapshot, MaxEvents: new(worlds.DefaultMaxEventsPerRun)}, nil
 }
 
 func (m *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {

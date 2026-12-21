@@ -312,9 +312,18 @@ Lists take `PaginationOptions` with `Cursor`, `Limit`, and `SortOrder`, and retu
 defaults: runs and steps list newest first, hooks and events oldest first, and a
 zero `Limit` is the World's default page size (200 runs and 20 steps or hooks in
 the AWS, local, and test Worlds, and 20 runs and steps and 100 hooks in the
-Postgres World; an event list holds up to `MaxEventsPerRun`). A negative `Limit`
+Postgres World; an event list holds up to `DefaultMaxEventsPerRun`). A negative `Limit`
 reads every remaining item. `ResolveData` selects whether payloads (inputs,
 outputs, hook metadata) are returned.
+
+**Event ceiling.** A World that limits a run's events reports the most it lets
+the run record as `MaxEvents`, on an `EventsListResponse` of an existing run
+and on the `EventResult` of a write that carries the run, such as
+`run_created` and `run_started`. A nil `MaxEvents` sets no ceiling. The local
+and AWS Worlds report `worlds.MaxEventsPerRun()`, which reads
+`WORKFLOW_MAX_EVENTS` (default `DefaultMaxEventsPerRun`, 25,000), the test
+World always 25,000, and the Postgres World none. See
+[Errors](/docs/errors).
 
 ### Views
 

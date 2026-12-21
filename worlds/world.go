@@ -17,7 +17,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -725,8 +727,21 @@ func RunIDTime(id RunID) (time.Time, bool) {
 	return time.UnixMilli(int64(value.Time())).UTC(), true
 }
 
-// MaxEventsPerRun is the default page size of a run's event list.
-const MaxEventsPerRun = 25_000
+// DefaultMaxEventsPerRun is the most events a run may record in a World
+// that keeps the Workflow SDK's default ceiling, and the default page size of
+// a run's event list.
+const DefaultMaxEventsPerRun = 25_000
+
+// MaxEventsPerRun returns the event ceiling a World reports for its runs, as
+// the Workflow SDK's local World reads it: WORKFLOW_MAX_EVENTS when it is a
+// positive integer, and DefaultMaxEventsPerRun otherwise.
+func MaxEventsPerRun() int {
+	n, err := strconv.Atoi(os.Getenv("WORKFLOW_MAX_EVENTS"))
+	if err != nil || n <= 0 {
+		return DefaultMaxEventsPerRun
+	}
+	return n
+}
 
 // WithDefaults returns pagination with a list's defaults where it leaves
 // them unset: order for an empty SortOrder, and limit for a zero Limit.

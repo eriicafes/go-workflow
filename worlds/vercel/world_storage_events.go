@@ -34,6 +34,8 @@ type createResponse struct {
 	// leniently.
 	LockHandoffs any `cbor:"lockHandoffs"`
 	LockTick     any `cbor:"lockTick"`
+	// MaxEvents is the run's event ceiling from the x-wf-max-events header.
+	MaxEvents *int `cbor:"-"`
 }
 
 // runCreationMeta returns the frame meta of a run's creation, which
@@ -112,7 +114,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 	if run != nil {
 		run.InBandCount = 1
 	}
-	return worlds.EventResult{EventID: event.EventID, EventType: worlds.EventTypeRunCreated, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Run: run, AllocatedEventCount: 1, InBandCount: 1}, nil
+	return worlds.EventResult{EventID: event.EventID, EventType: worlds.EventTypeRunCreated, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Run: run, AllocatedEventCount: 1, InBandCount: 1, MaxEvents: response.MaxEvents}, nil
 }
 
 func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
@@ -199,6 +201,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	}
 	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, AllocatedEventCount: allocated}
 	result.LockHandoffs, result.LockTick = decodeLockHandoffs(response.LockHandoffs), decodeLockTick(response.LockTick)
+	result.MaxEvents = response.MaxEvents
 	if result.Run, err = responseRun(response); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -278,6 +281,10 @@ func (w *World) catchUp(ctx context.Context, input worlds.EventsCreateParams, re
 	}
 	if input.Event.EventType == worlds.EventTypeRunStarted && page.SeqInBand != nil {
 		result.InBandCount = *page.SeqInBand
+	}
+	if result.MaxEvents == nil {
+		// The listing names the run's event ceiling when the write did not.
+		result.MaxEvents = page.MaxEvents
 	}
 	if !hasHeld {
 		return nil
@@ -461,6 +468,7 @@ func (w *World) postEvent(ctx context.Context, runID worlds.RunID, eventType wor
 	if decoded.Event == nil {
 		return createResponse{}, fmt.Errorf("workflow/vercel: %s answer has no event", eventType)
 	}
+	decoded.MaxEvents = maxEventsHeader(response.Header)
 	return decoded, nil
 }
 
@@ -601,6 +609,7 @@ func (w *World) readEvents(ctx context.Context, path string, query url.Values) (
 type loadedEvents struct {
 	Events    []worlds.Event
 	SeqInBand *int
+	MaxEvents *int
 }
 
 // listEvents reads the run's events after slot after, at most limit when it
@@ -620,6 +629,9 @@ func (w *World) listEvents(ctx context.Context, runID worlds.RunID, after, limit
 		page, err := w.readEventLog(ctx, eventsRoute+"/runs/"+pathEscape(string(runID))+"/events", query, true)
 		if err != nil {
 			return loadedEvents{}, notFound(err, worlds.ErrRunNotFound)
+		}
+		if loaded.MaxEvents == nil {
+			loaded.MaxEvents = page.MaxEvents
 		}
 		if loaded.SeqInBand == nil {
 			loaded.SeqInBand = page.SeqInBand
