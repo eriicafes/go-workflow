@@ -221,6 +221,29 @@ func conformAppend(t *testing.T, world worlds.World, runID worlds.RunID, eventTy
 	return result
 }
 
+// conformCompleteWait writes the wait_completed of the run's wait
+// correlationID in band, as the run's orchestrator writes it.
+func conformCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, correlationID string, data any) worlds.EventResult {
+	t.Helper()
+	result, err := conformTryCompleteWait(t, world, runID, correlationID, data)
+	if err != nil {
+		t.Fatalf("EventsCreate(wait_completed %s): %v", correlationID, err)
+	}
+	return result
+}
+
+// conformTryCompleteWait writes the wait_completed of the run's wait
+// correlationID in band, fenced at the run's current InBandCount.
+func conformTryCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, correlationID string, data any) (worlds.EventResult, error) {
+	t.Helper()
+	ctx := context.Background()
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+	if err != nil {
+		t.Fatalf("RunsGet: %v", err)
+	}
+	return world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCompleted, correlationID, data), Options: worlds.EventsCreateOptions{InBandCount: &run.InBandCount}})
+}
+
 // conformReceived returns hook_received Data carrying value as its payload.
 // A []byte value is used as the JSON payload as is.
 func conformReceived(t *testing.T, value any) worlds.DataHookReceived {

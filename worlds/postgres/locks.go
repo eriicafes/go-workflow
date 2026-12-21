@@ -94,7 +94,7 @@ func (a *appender) createLock(ctx context.Context, correlationID string, data []
 	if err != nil {
 		return lockCommit{}, err
 	}
-	at := time.Now()
+	at := a.w.now()
 	decision := worlds.DecideLockAcquire(state, worlds.LockAcquireRequest{
 		RunID:         a.run.RunID,
 		CorrelationID: correlationID,
@@ -165,7 +165,7 @@ func (a *appender) acquireLock(ctx context.Context, correlationID string, data [
 	if err != nil {
 		return lockCommit{}, err
 	}
-	at := time.Now()
+	at := a.w.now()
 	decision := worlds.DecideLockAcquire(state, worlds.LockAcquireRequest{
 		RunID:         a.run.RunID,
 		CorrelationID: correlationID,
@@ -221,7 +221,7 @@ func (a *appender) releaseLock(ctx context.Context, correlationID string, data [
 	if err != nil {
 		return lockCommit{}, err
 	}
-	at := time.Now()
+	at := a.w.now()
 	decision := worlds.DecideLockRelease(state, worlds.LockCallRef{RunID: a.run.RunID, CorrelationID: correlationID, Closed: closed}, request.FencingToken, at)
 	if decision.Result.NotHeld {
 		return lockCommit{}, &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: fmt.Sprintf("lock call %q does not hold fencing token %d", correlationID, request.FencingToken)}
@@ -279,7 +279,7 @@ func (a *appender) reclaimLocks(ctx context.Context) ([]worlds.LockHandoff, erro
 		if err != nil {
 			return nil, err
 		}
-		at := time.Now()
+		at := a.w.now()
 		var made []worlds.LockHandoff
 		var closed []worlds.LockClosedCall
 		for _, call := range calls[key] {
@@ -340,7 +340,7 @@ func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickInput) (wor
 		if err != nil {
 			return err
 		}
-		at := time.Now()
+		at := w.now()
 		// A release of no call does only the key's housekeeping.
 		decision := worlds.DecideLockRelease(state, worlds.LockCallRef{}, 0, at)
 		if err := w.saveLockDecision(ctx, tx, key, decision.State, decision.Closed, ""); err != nil {

@@ -34,7 +34,7 @@ func TestLocksTickHandsOnASlotWhoseLeaseRanOut(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		state.Entries[0].LeaseExpiresAt = clock().Add(-time.Second)
+		state.Entries[0].LeaseExpiresAt = s.clock().Add(-time.Second)
 		return s.setLockState("key", "", state)
 	}); err != nil {
 		t.Fatal(err)

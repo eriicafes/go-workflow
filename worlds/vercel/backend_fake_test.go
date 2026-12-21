@@ -52,8 +52,8 @@ type fakeBackend struct {
 	ticks []string
 }
 
-func newFakeBackend(t testing.TB) *fakeBackend {
-	fake := &fakeBackend{t: t, store: testworld.NewManual(nil), requests: map[string]int{}, specs: map[worlds.RunID]int{}}
+func newFakeBackend(t testing.TB, options ...testworld.Option) *fakeBackend {
+	fake := &fakeBackend{t: t, store: testworld.NewManual(nil, options...), requests: map[string]int{}, specs: map[worlds.RunID]int{}}
 	fake.server = httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(func() {
 		fake.server.Close()
@@ -619,7 +619,7 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		// A first delivery's run_started creates a run whose run_created never
 		// landed.
 		creation, _ := eventData(wireEvent{EventType: string(worlds.EventTypeRunCreated), Data: stored})
-		if err := worlds.CreateRunForStart(ctx, f.store, runID, creation); err != nil {
+		if err := worlds.CreateRunForStart(ctx, f.store, runID, worlds.EventsCreateEvent{EventType: eventType, Data: creation, SpecVersion: spec}); err != nil {
 			return refuse(err)
 		}
 		f.mu.Lock()
@@ -632,7 +632,7 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 	if eventType == worlds.EventTypeRunCreated {
 		var created worlds.DataRunCreated
 		_ = json.Unmarshal(data, &created)
-		if _, err := f.store.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes}); err != nil {
+		if _, err := f.store.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, SpecVersion: spec}); err != nil {
 			return refuse(err)
 		}
 		f.mu.Lock()
@@ -918,6 +918,9 @@ func (f *fakeBackend) wireRun(run worlds.Run, query map[string][]string) map[str
 	if len(run.Error) > 0 {
 		wire["error"] = uint8Array(run.Error)
 	}
+	if run.ErrorCode != "" {
+		wire["errorCode"] = run.ErrorCode
+	}
 	if !lazy(query) {
 		if len(run.Input) > 0 {
 			wire["input"] = uint8Array(run.Input)
@@ -972,6 +975,12 @@ func (f *fakeBackend) wireHook(ctx context.Context, hook worlds.Hook) map[string
 	}
 	if len(hook.Metadata) > 0 {
 		wire["metadata"] = uint8Array(hook.Metadata)
+	}
+	if hook.IsWebhook {
+		wire["isWebhook"] = true
+	}
+	if hook.IsSystem {
+		wire["isSystem"] = true
 	}
 	return wire
 }
@@ -1055,6 +1064,8 @@ func goErrorStatus(err error) (int, string) {
 		return http.StatusGone, "run-expired"
 	case errors.Is(err, worlds.ErrStepNotStartable):
 		return http.StatusConflict, "step-not-startable"
+	case errors.Is(err, worlds.ErrWaitCompletionOutOfBand):
+		return http.StatusConflict, "wait-completion-in-band-only"
 	case is[*worlds.HookForceClaimedError](err):
 		return http.StatusConflict, "hook-force-claimed"
 	case is[*worlds.HookConflictError](err):

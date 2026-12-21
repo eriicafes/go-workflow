@@ -25,7 +25,7 @@ type tokenHolder struct {
 }
 
 func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
-	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData)+` WHERE h.hook_id = $1 AND `+hookAvailable("$2")), input.HookID, now()))
+	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData, "$2")+` WHERE h.hook_id = $1 AND `+hookAvailable("$2")), input.HookID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: string(input.HookID)}
 	}
@@ -43,7 +43,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 	// An expired retention counts as released without writing. The row itself
 	// is removed by the next claim of the token.
 	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h
-		JOIN workflow.workflow_runs r ON r.id = h.run_id`+hookJoin(input.ResolveData)+` WHERE h.token = $1 AND h.claims_token AND (r.status IN ('pending', 'running') OR h.token_retention_until > $2)`), input.Token, now()))
+		JOIN workflow.workflow_runs r ON r.id = h.run_id`+hookJoin(input.ResolveData, "$2")+` WHERE h.token = $1 AND h.claims_token AND (r.status IN ('pending', 'running') OR h.token_retention_until > $2)`), input.Token, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: input.Token}
 	}
@@ -53,13 +53,14 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.Page[worlds.Hook], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 100)
 	var q query
-	q.where(hookAvailable(q.arg(now())))
+	at := q.arg(w.now())
+	q.where(hookAvailable(at))
 	if input.RunID != "" {
 		q.where("h.run_id = " + q.arg(input.RunID))
 	}
 	descending := input.Pagination.SortOrder == worlds.SortOrderDescending
 	q.keyset(input.Pagination.Cursor, "h.hook_id", descending)
-	rows, err := w.pool.Query(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData)+q.clause()+order("h.hook_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
+	rows, err := w.pool.Query(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData, at)+q.clause()+order("h.hook_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
 	if err != nil {
 		return worlds.Page[worlds.Hook]{}, err
 	}
@@ -86,7 +87,7 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 		// The start hook's ID is the start hook's alone.
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	if created.TokenRetentionUntil != nil && created.TokenRetentionUntil.After(now().Add(w.hookRetentionLimit)) {
+	if created.TokenRetentionUntil != nil && created.TokenRetentionUntil.After(w.now().Add(w.hookRetentionLimit)) {
 		return worlds.EventResult{}, fmt.Errorf("%w: hook retention cannot exceed %s in the Postgres World", worlds.ErrEventInvalid, w.hookRetentionLimit)
 	}
 	for attempt := 1; ; attempt++ {
@@ -142,7 +143,7 @@ func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateInput, 
 		} else if earlier.EventID != "" {
 			return fmt.Errorf("%w: hook %s already created", worlds.ErrEntityConflict, input.Event.CorrelationID)
 		}
-		holder, err := w.lockToken(ctx, tx, token, now())
+		holder, err := w.lockToken(ctx, tx, token, w.now())
 		if err != nil {
 			return err
 		}
@@ -225,12 +226,12 @@ func hookColumns(resolve worlds.ResolveData) string {
 
 // hookJoin joins the event holding the hook's metadata, its hook_created or
 // its run's run_created for a start hook, unless resolve is
-// ResolveDataNone.
-func hookJoin(resolve worlds.ResolveData) string {
+// ResolveDataNone. at is the parameter holding the current time.
+func hookJoin(resolve worlds.ResolveData, at string) string {
 	if resolve == worlds.ResolveDataNone {
 		return ""
 	}
-	return " LEFT JOIN workflow.workflow_events me ON me.run_id = h.run_id AND me.id = 'evnt_' || lpad(h.metadata_slot::text, 26, '0')" + runLive("h.run_id")
+	return " LEFT JOIN workflow.workflow_events me ON me.run_id = h.run_id AND me.id = 'evnt_' || lpad(h.metadata_slot::text, 26, '0')" + runLive("h.run_id", at)
 }
 
 func scanHook(row pgx.Row) (worlds.Hook, error) {
@@ -269,7 +270,11 @@ func scanHook(row pgx.Row) (worlds.Hook, error) {
 }
 
 func (w *World) loadHook(ctx context.Context, tx pgx.Tx, hookID worlds.HookID, resolve worlds.ResolveData) (worlds.Hook, bool, error) {
-	hook, err := scanHook(tx.QueryRow(ctx, w.q(`SELECT `+hookColumns(resolve)+` FROM workflow.workflow_hooks h`+hookJoin(resolve)+` WHERE h.hook_id = $1 FOR UPDATE OF h`), hookID))
+	join, args := hookJoin(resolve, "$2"), []any{hookID}
+	if join != "" {
+		args = append(args, w.now())
+	}
+	hook, err := scanHook(tx.QueryRow(ctx, w.q(`SELECT `+hookColumns(resolve)+` FROM workflow.workflow_hooks h`+join+` WHERE h.hook_id = $1 FOR UPDATE OF h`), args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Hook{}, false, nil
 	}

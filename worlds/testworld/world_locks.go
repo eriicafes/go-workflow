@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -31,7 +30,7 @@ func (m *World) LocksTick(ctx context.Context, input worlds.LocksTickInput) (wor
 	if !ok {
 		return worlds.LocksTickResult{}, fmt.Errorf("%w: lock tick %s was not named by this world", worlds.ErrEventInvalid, input.ID)
 	}
-	now := time.Now()
+	now := m.now()
 	// A release of no call only does the key's housekeeping: it closes
 	// leases that ran out, sends lapsed grants back, and hands free slots
 	// to the queue's heads.

@@ -19,11 +19,23 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// call makes one World call the core asked for and returns its result.
-func call(ctx context.Context, world worlds.World, request protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
+// CallWorld makes one World call and returns its result.
+func CallWorld(ctx context.Context, world worlds.World, request protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
 	result, err := dispatch(ctx, world, request)
 	if err != nil {
-		return protocol.ResultWorldResultOrWorldError{Err: worldError(err)}
+		failure := worldError(err)
+		switch failure.Code {
+		case "internal", "invalid_argument", "conflict":
+			if failure.Name != nil || request.EventsCreate == nil {
+				break
+			}
+			// The SDK's Worlds refuse a write they have no class for, such
+			// as one of a step that does not exist or an invalid event,
+			// with a WorkflowWorldError.
+			name := "WorkflowWorldError"
+			failure.Name = &name
+		}
+		return protocol.ResultWorldResultOrWorldError{Err: failure}
 	}
 	return protocol.ResultWorldResultOrWorldError{Ok: &result}
 }
@@ -174,6 +186,9 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 	if err != nil {
 		return protocol.EventResult{}, err
 	}
+	if event.EventType == worlds.EventTypeRunCreated {
+		return createRunEvent(ctx, world, worlds.RunID(input.RunID), event)
+	}
 	options := worlds.EventsCreateOptions{ResolveData: worlds.EventsResolveDataAll}
 	if given := input.Options; given != nil {
 		options.EventCount = optionalInt(given.EventCount)
@@ -194,7 +209,85 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 	if err != nil {
 		return protocol.EventResult{}, err
 	}
+	if created.EventID == "" && event.EventType == worlds.EventTypeRunStarted {
+		// A World accepts a run_started of a run that started without
+		// appending it, where the SDK's Worlds refuse it.
+		return protocol.EventResult{}, errRunAlreadyStarted
+	}
 	return fromEventResult(runID, event, created)
+}
+
+// errRunAlreadyStarted is a run_started of a run that started.
+var errRunAlreadyStarted = errors.New("workflow: run already started")
+
+// createRunEvent creates run runID from a run_created event, as an
+// events.createRun call does.
+func createRunEvent(ctx context.Context, world worlds.World, runID worlds.RunID, event worlds.EventsCreateEvent) (protocol.EventResult, error) {
+	var data worlds.DataRunCreated
+	if len(event.Data) > 0 {
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			return protocol.EventResult{}, fmt.Errorf("%w: run_created: %w", worlds.ErrEventInvalid, err)
+		}
+	}
+	run := worlds.EventsCreateRunInput{
+		RunID: runID, WorkflowName: data.WorkflowName, Input: data.Input, Attributes: data.Attributes,
+		DeploymentID: data.DeploymentID, EncryptionPublicKey: data.EncryptionPublicKey, ExecutionContext: data.ExecutionContext,
+		StartHook: data.StartHook, AllowReservedAttributes: data.AllowReservedAttributes, SpecVersion: event.SpecVersion,
+	}
+	created, err := world.EventsCreateRun(ctx, run)
+	if err != nil {
+		return protocol.EventResult{}, err
+	}
+	if created.Event == nil && len(created.Data) == 0 {
+		// The World answered with the event's ID, and records the run's
+		// creation as RunCreatedData.
+		if created.Data, err = worlds.RunCreatedData(run); err != nil {
+			return protocol.EventResult{}, err
+		}
+	}
+	event.SpecVersion = worlds.EventSpecVersion(event.SpecVersion)
+	return fromEventResult(runID, event, created)
+}
+
+// ReadEventEntity sets the entity an event changed on result when the World
+// answered without it, reading it as a caller of such a World does: the run
+// of a run event or a hook_conflict, the step of a step event, and the hook
+// of a hook_received.
+func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.EventResult) error {
+	event := result.Event
+	switch worlds.EventType(event.EventType) {
+	case worlds.EventTypeRunCreated, worlds.EventTypeRunStarted, worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled, worlds.EventTypeAttrSet, worlds.EventTypeHookConflict:
+		if result.Run != nil {
+			return nil
+		}
+		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(event.RunID), ResolveData: worlds.ResolveDataAll})
+		if err != nil {
+			return err
+		}
+		converted := fromRun(run)
+		result.Run = &converted
+	case worlds.EventTypeStepCreated, worlds.EventTypeStepStarted, worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying:
+		if result.Step != nil {
+			return nil
+		}
+		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: worlds.RunID(event.RunID), StepID: worlds.StepID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
+		if err != nil {
+			return err
+		}
+		converted := fromStep(step)
+		result.Step = &converted
+	case worlds.EventTypeHookReceived:
+		if result.Hook != nil {
+			return nil
+		}
+		hook, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: worlds.HookID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
+		if err != nil {
+			return err
+		}
+		converted := fromHook(hook)
+		result.Hook = &converted
+	}
+	return nil
 }
 
 // createEventBatch makes an events.createBatch call: each event's result or
@@ -268,7 +361,11 @@ func fromEventResult(runID worlds.RunID, event worlds.EventsCreateEvent, created
 	if created.Event != nil {
 		written = *created.Event
 	}
-	result := protocol.EventResult{MoreEvents: created.MoreEvents, StepCreated: created.StepCreated, InBandCount: uint64(created.InBandCount), LockHandoffs: fromLockHandoffs(created.LockHandoffs)}
+	// The SDK reports a step created by the step_started that starts it,
+	// which a World does only for an inline step's creating step_started
+	// or refuses.
+	stepCreated := event.EventType == worlds.EventTypeStepStarted && worlds.StartCreatesStep(event.Data)
+	result := protocol.EventResult{MoreEvents: created.MoreEvents, StepCreated: stepCreated, InBandCount: uint64(created.InBandCount), LockHandoffs: fromLockHandoffs(created.LockHandoffs)}
 	if tick := created.LockTick; tick != nil {
 		result.LockTick = &protocol.LockTickRef{ID: tick.ID, At: timestamp(tick.At)}
 	}
@@ -291,6 +388,14 @@ func fromEventResult(runID worlds.RunID, event worlds.EventsCreateEvent, created
 		step := fromStep(*created.Step)
 		result.Step = &step
 	}
+	if created.Hook != nil {
+		hook := fromHook(*created.Hook)
+		result.Hook = &hook
+	}
+	if created.Wait != nil {
+		wait := fromWait(*created.Wait)
+		result.Wait = &wait
+	}
 	return result, nil
 }
 
@@ -303,6 +408,7 @@ func worldError(err error) *protocol.WorldError {
 	var superseded *worlds.InBandSupersededError
 	var hookConflict *worlds.HookConflictError
 	var lockRefused *worlds.LockRefusedError
+	var hookNotFound *worlds.HookNotFoundError
 	switch {
 	case errors.As(err, &throttle):
 		failure.Code, failure.Sentinel, failure.RetryAfter = "resource_exhausted", "throttled", millis(throttle.After)
@@ -315,6 +421,10 @@ func worldError(err error) *protocol.WorldError {
 		}
 	case errors.As(err, &superseded):
 		failure.Code, failure.Sentinel = "conflict", "in_band_superseded"
+	case errors.Is(err, worlds.ErrEntityConflict), errors.Is(err, worlds.ErrRunAlreadyExists):
+		// A refusal on a finished run that also says why as a
+		// *RunExpiredError is a conflict, as the SDK's Worlds refuse it.
+		failure.Code, failure.Sentinel = "conflict", "entity_conflict"
 	case errors.As(err, &expired):
 		failure.Code, failure.Sentinel = "conflict", "run_expired"
 	case errors.As(err, &hookConflict):
@@ -324,22 +434,24 @@ func worldError(err error) *protocol.WorldError {
 		failure.Code, failure.Sentinel = "invalid_argument", "START_HOOK_ADMISSION_REJECTED"
 	case errors.Is(err, worlds.ErrRunNotFound):
 		failure.Code, failure.Sentinel = "not_found", "run_not_found"
-	case errors.Is(err, worlds.ErrStepNotFound):
-		failure.Code, failure.Sentinel = "not_found", "step_not_found"
+	case errors.As(err, &hookNotFound):
+		failure.Code, failure.Sentinel = "not_found", "hook_not_found"
 	case errors.As(err, &lockRefused):
 		// The SDK's refusal code is the sentinel the core branches on.
 		failure.Code, failure.Sentinel = "invalid_argument", lockRefused.Code
 	case errors.Is(err, worlds.ErrEventInvalid):
-		failure.Code, failure.Sentinel = "invalid_argument", "event_invalid"
+		failure.Code = "invalid_argument"
 	case errors.Is(err, worlds.ErrAttributeInvalid):
 		// A write past the run's attribute limits, which only the World can
 		// check and no replay can fix.
 		name := "AttributeValidationError"
 		failure.Code, failure.Name = "invalid_argument", &name
-	case errors.Is(err, worlds.ErrEntityConflict):
-		failure.Code, failure.Sentinel = "conflict", "entity_conflict"
+	case errors.Is(err, errRunAlreadyStarted):
+		failure.Code, failure.Sentinel = "conflict", "run_already_started"
 	case errors.Is(err, worlds.ErrStepNotStartable):
 		failure.Code, failure.Sentinel = "conflict", "step_not_startable"
+	case errors.Is(err, worlds.ErrWaitCompletionOutOfBand):
+		failure.Code, failure.Sentinel = "conflict", "wait-completion-in-band-only"
 	case errors.Is(err, worlds.ErrRunCancelled):
 		// A write to a run that ended, as the Workflow SDK's Worlds refuse it.
 		failure.Code, failure.Sentinel = "conflict", "entity_conflict"
@@ -350,7 +462,25 @@ func worldError(err error) *protocol.WorldError {
 	case errors.Is(err, context.DeadlineExceeded):
 		failure.Code, failure.Sentinel = "deadline_exceeded", "deadline_exceeded"
 	}
+	if failure.Name == nil {
+		if name := sdkErrorNames[failure.Sentinel]; name != "" {
+			failure.Name = &name
+		}
+	}
 	return failure
+}
+
+// sdkErrorNames names the SDK's class of the World errors it has one for,
+// by sentinel.
+var sdkErrorNames = map[string]string{
+	"entity_conflict":     "EntityConflictError",
+	"run_already_started": "EntityConflictError",
+	"run_expired":         "RunExpiredError",
+	"too_early":           "TooEarlyError",
+	"hook_conflict":       "HookConflictError",
+	"hook_not_found":      "HookNotFoundError",
+	"run_not_found":       "WorkflowRunNotFoundError",
+	"in_band_superseded":  "InBandSupersededError",
 }
 
 func fromRun(run worlds.Run) protocol.Run {
@@ -371,6 +501,35 @@ func fromStep(step worlds.Step) protocol.Step {
 		Input: step.Input, Output: step.Output, Error: step.Error, Attempt: uint32(step.Attempt), SpecVersion: uint32(step.SpecVersion),
 		CreatedAt: timestamp(step.CreatedAt), UpdatedAt: timestamp(step.UpdatedAt),
 		StartedAt: optionalTimestamp(step.StartedAt), CompletedAt: optionalTimestamp(step.CompletedAt), RetryAfter: optionalTimestamp(step.RetryAfter),
+	}
+}
+
+func fromHook(hook worlds.Hook) protocol.Hook {
+	converted := protocol.Hook{
+		RunID: protocol.RunID(hook.RunID), HookID: protocol.HookID(hook.HookID), Token: hook.Token,
+		IsWebhook: hook.IsWebhook, IsSystem: hook.IsSystem, Metadata: hook.Metadata, SpecVersion: uint32(hook.SpecVersion),
+		CreatedAt: timestamp(hook.CreatedAt), TokenRetentionUntil: optionalTimestamp(hook.TokenRetentionUntil),
+		ResumeContext: protocol.HookResumeContext{
+			WorkflowName: hook.ResumeContext.WorkflowName, RunSpecVersion: uint32(hook.ResumeContext.RunSpecVersion),
+			DeploymentID: hook.ResumeContext.DeploymentID, EncryptionPublicKey: hook.ResumeContext.EncryptionPublicKey,
+			WorkflowCoreVersion: hook.ResumeContext.WorkflowCoreVersion,
+		},
+	}
+	if claim := hook.ClaimedFrom; claim != nil {
+		converted.ClaimedFrom = &protocol.HookForceClaim{RunID: protocol.RunID(claim.RunID), HookID: protocol.HookID(claim.HookID), DeploymentID: claim.DeploymentID, WorkflowName: claim.WorkflowName}
+		if claim.RunSpecVersion != 0 {
+			version := uint32(claim.RunSpecVersion)
+			converted.ClaimedFrom.RunSpecVersion = &version
+		}
+	}
+	return converted
+}
+
+func fromWait(wait worlds.Wait) protocol.Wait {
+	return protocol.Wait{
+		WaitID: wait.WaitID, RunID: protocol.RunID(wait.RunID), Status: protocol.WaitStatus(wait.Status),
+		CreatedAt: timestamp(wait.CreatedAt), UpdatedAt: timestamp(wait.UpdatedAt), SpecVersion: uint32(wait.SpecVersion),
+		CompletedAt: optionalTimestamp(wait.CompletedAt), ResumeAt: optionalTimestamp(wait.ResumeAt),
 	}
 }
 
@@ -788,7 +947,12 @@ func optionalInt(value *uint64) *int {
 }
 
 // isoTime formats Unix milliseconds as JavaScript's Date.toISOString does:
-// UTC, always with milliseconds.
+// UTC, always with milliseconds. A time past the year 9999, such as the
+// latest Date a deadline may name, is held at its end, the latest time RFC
+// 3339 writes.
 func isoTime(ms int64) string {
-	return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z")
+	return time.UnixMilli(min(ms, maxISOTime)).UTC().Format("2006-01-02T15:04:05.000Z")
 }
+
+// maxISOTime is the end of the year 9999 in Unix milliseconds.
+const maxISOTime = 253402300799999

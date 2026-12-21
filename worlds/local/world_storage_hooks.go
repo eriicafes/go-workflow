@@ -23,7 +23,7 @@ func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (world
 		if record == nil {
 			return &worlds.HookNotFoundError{Token: string(input.HookID)}
 		}
-		if available, err := s.hookAvailable(*record, clock()); err != nil || !available {
+		if available, err := s.hookAvailable(*record, w.clock()); err != nil || !available {
 			if err == nil {
 				err = &worlds.HookNotFoundError{Token: string(input.HookID)}
 			}
@@ -96,7 +96,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 		if record == nil || record.Token != input.Token {
 			return &worlds.HookNotFoundError{Token: input.Token}
 		}
-		if available, err := s.hookAvailable(*record, clock()); err != nil {
+		if available, err := s.hookAvailable(*record, w.clock()); err != nil {
 			return err
 		} else if !available {
 			return &worlds.HookNotFoundError{Token: input.Token}
@@ -116,7 +116,7 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 			return err
 		}
 		hooks := make([]worlds.Hook, 0, len(records))
-		now := clock()
+		now := w.clock()
 		for _, record := range records {
 			if available, err := s.hookAvailable(record, now); err != nil {
 				return err
@@ -145,7 +145,7 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 		// The start hook's ID is the start hook's alone.
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	now := clock()
+	now := w.clock()
 	if created.TokenRetentionUntil != nil && created.TokenRetentionUntil.After(now.Add(w.hookRetentionLimit)) {
 		return worlds.EventResult{}, fmt.Errorf("%w: hook retention cannot exceed %s in the local World", worlds.ErrEventInvalid, w.hookRetentionLimit)
 	}

@@ -815,6 +815,9 @@ func classify(err error, eventType worlds.EventType) error {
 		// A repeat of an event the log holds, returned as a conflict: a
 		// run_started of a running run, or a second creation.
 		return fmt.Errorf("%w: %v", worlds.ErrEntityConflict, err)
+	case api.Status == http.StatusConflict && api.Code == "wait-completion-in-band-only":
+		// Only a single-orchestrator run's orchestrator completes its waits.
+		return fmt.Errorf("%w: %v", worlds.ErrWaitCompletionOutOfBand, err)
 	case api.Status == http.StatusGone:
 		// A 410 is a RunExpiredError: the run finished.
 		return fmt.Errorf("%w: %v", &worlds.RunExpiredError{}, err)

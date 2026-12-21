@@ -462,22 +462,23 @@ func IsRetryableWorldError(err error) bool {
 	return false
 }
 
-// CreateRunForStart creates the run of a run_started whose data carries the
-// run's creation, when the run does not exist: the first delivery of a start
-// whose run_created never landed. A World that implements EventsCreate calls
-// it for every run_started and stores the event without its data.
-func CreateRunForStart(ctx context.Context, world World, runID RunID, data []byte) error {
-	if len(data) == 0 {
+// CreateRunForStart creates the run of a run_started, started, whose data
+// carries the run's creation, when the run does not exist: the first
+// delivery of a start whose run_created never landed. The run takes the
+// run_started's spec version. A World that implements EventsCreate calls it
+// for every run_started and stores the event without its data.
+func CreateRunForStart(ctx context.Context, world World, runID RunID, started EventsCreateEvent) error {
+	if len(started.Data) == 0 {
 		return nil
 	}
 	var created DataRunCreated
-	if json.Unmarshal(data, &created) != nil || created.WorkflowName == "" {
+	if json.Unmarshal(started.Data, &created) != nil || created.WorkflowName == "" {
 		return nil
 	}
 	if _, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone}); !errors.Is(err, ErrRunNotFound) {
 		return nil
 	}
-	_, err := world.EventsCreateRun(ctx, EventsCreateRunInput{RunID: runID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, FromRunStarted: true})
+	_, err := world.EventsCreateRun(ctx, EventsCreateRunInput{RunID: runID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, FromRunStarted: true, SpecVersion: started.SpecVersion})
 	if errors.Is(err, ErrRunAlreadyExists) {
 		return nil
 	}

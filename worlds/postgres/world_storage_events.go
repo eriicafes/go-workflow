@@ -33,7 +33,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 	if input.RunID == "" {
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	if err := worlds.CheckRunCreation(input, time.Now()); err != nil {
+	if err := worlds.CheckRunCreation(input, w.now()); err != nil {
 		return worlds.EventResult{}, err
 	}
 	payload, err := worlds.RunCreatedData(input)
@@ -66,9 +66,9 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 	}
 	// A run is created at the newest spec version the World's
 	// capabilities allow.
-	specVersion := worlds.MintedSpecVersion(w.Capabilities())
+	specVersion := cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(w.Capabilities()))
 	for attempt := 1; ; attempt++ {
-		at := now()
+		at := w.now()
 		// A candidate's decision, the start hook, and the run commit
 		// together. A refusal commits too, and is returned once it has.
 		var repeat *worlds.EventResult
@@ -289,14 +289,10 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 	if !validEvent(input.Event) {
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	// A resume's digest must be its payload's.
-	if err := worlds.CheckResumeDigest(input.Event, input.Options.ResumePayloadDigest); err != nil {
-		return worlds.EventResult{}, err
-	}
 	if input.Event.EventType == worlds.EventTypeRunStarted {
 		// A first delivery's run_started creates a run whose run_created never
 		// landed, and is stored without the creation it carries.
-		if err := worlds.CreateRunForStart(ctx, w, input.RunID, input.Event.Data); err != nil {
+		if err := worlds.CreateRunForStart(ctx, w, input.RunID, input.Event); err != nil {
 			return worlds.EventResult{}, err
 		}
 		input.Event.Data = nil
@@ -312,6 +308,9 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 			return err
 		}
 		if err := a.fence(input.Options.InBandCount); err != nil {
+			return err
+		}
+		if err := worlds.CheckResumeDigest(input.Event, input.Options.ResumePayloadDigest); err != nil {
 			return err
 		}
 		// A resume is stored with its payload's digest, which a caller may
@@ -647,6 +646,9 @@ func (a *appender) admit(ctx context.Context, event worlds.EventsCreateEvent) (*
 			return nil, err
 		}
 	}
+	if err := worlds.CheckWaitCompletion(event, a.inBand, a.run.SpecVersion); err != nil {
+		return nil, err
+	}
 	switch event.EventType {
 	case worlds.EventTypeRunStarted:
 		if a.run.Status == worlds.StatusRunning {
@@ -662,7 +664,7 @@ func (a *appender) admit(ctx context.Context, event worlds.EventsCreateEvent) (*
 		if step != nil {
 			status, retryAfter = step.Status, step.RetryAfter
 		}
-		if err := worlds.CheckStepEvent(event, step != nil, status, retryAfter, a.run.Status, now()); err != nil {
+		if err := worlds.CheckStepEvent(event, step != nil, status, retryAfter, a.run.Status, a.w.now()); err != nil {
 			return nil, err
 		}
 	case worlds.EventTypeWaitCreated, worlds.EventTypeWaitCompleted, worlds.EventTypeAttrSet:
@@ -740,7 +742,7 @@ func (a *appender) admit(ctx context.Context, event worlds.EventsCreateEvent) (*
 		if json.Unmarshal(event.Data, &created) != nil {
 			return nil, nil
 		}
-		holder, err := a.w.lockToken(ctx, a.tx, created.Token, now())
+		holder, err := a.w.lockToken(ctx, a.tx, created.Token, a.w.now())
 		if err != nil {
 			return nil, err
 		}
@@ -831,7 +833,7 @@ func (a *appender) createdAt(value worlds.EventsCreateEvent) time.Time {
 	if a.inBand && !value.OccurredAt.IsZero() {
 		return value.OccurredAt.UTC().Truncate(time.Microsecond)
 	}
-	return now()
+	return a.w.now()
 }
 
 func (a *appender) append(ctx context.Context, value worlds.EventsCreateEvent) (worlds.Event, error) {
@@ -1064,7 +1066,7 @@ func (a *appender) result(ctx context.Context, event worlds.Event, created bool)
 		result.Event = &answered
 	}
 	if event.EventType == worlds.EventTypeHookCreated {
-		hook, _, err := a.w.loadHook(ctx, a.tx, worlds.HookID(event.CorrelationID), worlds.ResolveDataNone)
+		hook, _, err := a.w.loadHook(ctx, a.tx, worlds.HookID(event.CorrelationID), worlds.ResolveDataAll)
 		if err != nil {
 			return worlds.EventResult{}, err
 		}
@@ -1114,7 +1116,7 @@ func (a *appender) flush(ctx context.Context) error {
 		if _, err := a.tx.Exec(ctx, a.w.q(`DELETE FROM workflow.workflow_waits WHERE run_id = $1`), a.run.RunID); err != nil {
 			return err
 		}
-		if _, err := a.tx.Exec(ctx, a.w.q(`DELETE FROM workflow.workflow_hooks WHERE run_id = $1 AND (token_retention_until IS NULL OR token_retention_until <= $2)`), a.run.RunID, now()); err != nil {
+		if _, err := a.tx.Exec(ctx, a.w.q(`DELETE FROM workflow.workflow_hooks WHERE run_id = $1 AND (token_retention_until IS NULL OR token_retention_until <= $2)`), a.run.RunID, a.w.now()); err != nil {
 			return err
 		}
 		if err := a.expire(ctx); err != nil {
@@ -1352,7 +1354,7 @@ func (a *appender) answer(ctx context.Context, result *worlds.EventResult, corre
 	}
 	switch result.EventType {
 	case worlds.EventTypeRunStarted, worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled, worlds.EventTypeAttrSet:
-		run, err := scanRun(a.tx.QueryRow(ctx, a.w.q(runSelect(worlds.ResolveDataAll)+` WHERE r.id = $1`), a.run.RunID))
+		run, err := scanRun(a.tx.QueryRow(ctx, a.w.q(runSelect(worlds.ResolveDataAll, "$2")+` WHERE r.id = $1`), a.run.RunID, a.w.now()))
 		if err != nil {
 			return err
 		}

@@ -30,6 +30,8 @@ type store struct {
 	ctx context.Context
 	q   querier
 	tag string
+	// now is the World's Config.Now.
+	now func() time.Time
 }
 
 // tagged returns the condition on column that limits rows to the store's tag,
@@ -59,7 +61,13 @@ func millis(at time.Time) int64 { return at.UnixMilli() }
 
 // clock returns the current time as the World records it: UTC, to the
 // millisecond.
-func clock() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
+func (s *store) clock() time.Time { return recorded(s.now()) }
+
+// clock returns the current time as the World records it.
+func (w *World) clock() time.Time { return recorded(w.now()) }
+
+// recorded returns at as the World records times: UTC, to the millisecond.
+func recorded(at time.Time) time.Time { return at.UTC().Truncate(time.Millisecond) }
 
 func nullable(value string) any {
 	if value == "" {

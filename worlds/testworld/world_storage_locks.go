@@ -66,7 +66,7 @@ func (m *World) createLockLocked(run worlds.Run, requested worlds.EventsCreateEv
 		m.lockCalls[run.RunID][correlationID] = recorded
 	}
 	// The World's clock, not the orchestrator's occurredAt.
-	now := time.Now()
+	now := m.now()
 	state := applyLockDecision(m, call.Key, worlds.DecideLockAcquire(m.lockStates[call.Key], worlds.LockAcquireRequest{
 		RunID:         run.RunID,
 		CorrelationID: correlationID,
@@ -118,7 +118,7 @@ func (m *World) acquireLockLocked(run worlds.Run, requested worlds.EventsCreateE
 	if m.hasCorrelationEventAfterLocked(run.RunID, correlationID, slot) {
 		return "", nil, fmt.Errorf("%w: %s was already acquired", worlds.ErrEntityConflict, correlationID)
 	}
-	now := time.Now()
+	now := m.now()
 	state := applyLockDecision(m, recorded.call.Key, worlds.DecideLockAcquire(m.lockStates[recorded.call.Key], worlds.LockAcquireRequest{
 		RunID:         run.RunID,
 		CorrelationID: correlationID,
@@ -155,7 +155,7 @@ func (m *World) releaseLockLocked(run worlds.Run, requested worlds.EventsCreateE
 	if recorded == nil {
 		return "", nil, &worlds.LockRefusedError{Code: worlds.LockCallUnknown, Message: fmt.Sprintf("lock call %s has no lock_created in run %s", correlationID, run.RunID)}
 	}
-	now := time.Now()
+	now := m.now()
 	decision := worlds.DecideLockRelease(m.lockStates[recorded.call.Key], worlds.LockCallRef{RunID: run.RunID, CorrelationID: correlationID, Closed: recorded.closed}, request.FencingToken, now)
 	// Refused before anything is kept.
 	if decision.Result.NotHeld {
@@ -181,7 +181,7 @@ func (m *World) reclaimRunLocksLocked(runID worlds.RunID) []worlds.LockHandoff {
 		correlations = append(correlations, correlationID)
 	}
 	slices.Sort(correlations)
-	now := time.Now()
+	now := m.now()
 	var freed lockOutcome
 	for _, correlationID := range correlations {
 		recorded := calls[correlationID]

@@ -64,6 +64,10 @@ type Config struct {
 	// the deployment they are pinned to. Leave it unset when the World's
 	// deliveries all execute in one place.
 	DeploymentAffinity bool
+	// Now returns the time the World decides calls by, such as the time it
+	// records an event at or a lock's lease expires by. Nil uses time.Now.
+	// Deliveries and waiting reads keep to time.Now.
+	Now func() time.Time
 }
 
 // QueueConfig is an SQS standard queue that deliveries can be routed to.
@@ -149,8 +153,14 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 	case longest > maxSQSDelay && config.Scheduler == nil:
 		return nil, errors.New("workflow/aws: retention over 15 minutes requires Scheduler")
 	}
+	if config.Now == nil {
+		config.Now = time.Now
+	}
 	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient}, nil
 }
+
+// now returns the time the World decides calls by, Config.Now, in UTC.
+func (w *World) now() time.Time { return w.config.Now().UTC() }
 
 // Close does nothing, because the World holds no resources beyond the
 // supplied clients, which the caller keeps owning.

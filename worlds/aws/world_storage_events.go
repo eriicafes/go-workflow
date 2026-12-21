@@ -2,6 +2,7 @@ package awsworld
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,15 +28,15 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 	if input.RunID == "" {
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	if err := worlds.CheckRunCreation(input, time.Now()); err != nil {
+	if err := worlds.CheckRunCreation(input, w.now()); err != nil {
 		return worlds.EventResult{}, err
 	}
 	data, err := worlds.RunCreatedData(input)
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	now := time.Now().UTC()
-	specVersion := worlds.MintedSpecVersion(w.Capabilities())
+	now := w.now()
+	specVersion := cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(w.Capabilities()))
 	attributes := maps.Clone(input.Attributes)
 	if attributes == nil {
 		attributes = map[string]string{}
@@ -122,14 +123,10 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 	if !input.Event.EventType.Creatable() {
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	// A resume's digest must be its payload's.
-	if err := worlds.CheckResumeDigest(input.Event, input.Options.ResumePayloadDigest); err != nil {
-		return worlds.EventResult{}, err
-	}
 	if input.Event.EventType == worlds.EventTypeRunStarted {
 		// A first delivery's run_started creates a run whose run_created never
 		// landed, and is stored without the creation it carries.
-		if err := worlds.CreateRunForStart(ctx, w, input.RunID, input.Event.Data); err != nil {
+		if err := worlds.CreateRunForStart(ctx, w, input.RunID, input.Event); err != nil {
 			return worlds.EventResult{}, err
 		}
 		input.Event.Data = nil
@@ -157,6 +154,9 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 		if err := fence(run, input.Options.InBandCount); err != nil {
 			return err
 		}
+		if err := worlds.CheckResumeDigest(input.Event, input.Options.ResumePayloadDigest); err != nil {
+			return err
+		}
 		var resume *resumeEntry
 		if input.Event.EventType == worlds.EventTypeHookReceived && input.Options.ResumeID != "" {
 			if resume, err = tx.resume(ctx, input.RunID, input.Options.ResumeID); err != nil {
@@ -170,13 +170,13 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 				return err
 			}
 			replay = &worlds.EventResult{EventID: resume.eventID, EventType: worlds.EventTypeHookReceived}
-		} else if replay, err = tx.admit(ctx, run, input.Event); err != nil {
+		} else if replay, err = tx.admit(ctx, run, input.Event, inBand); err != nil {
 			return err
 		}
 		if replay != nil {
 			result = *replay
 		} else {
-			requested, at := input.Event, createdAt(input.Event, input.Options.InBandCount)
+			requested, at := input.Event, w.createdAt(input.Event, input.Options.InBandCount)
 			outcome, err := tx.decide(ctx, run, &requested, inBand, at)
 			if err != nil {
 				return err
@@ -325,8 +325,8 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			if !inBand {
 				value.ConsumedThrough = nil
 			}
-			at := createdAt(value, input.InBandCount)
-			replay, err := tx.admit(ctx, run, value)
+			at := w.createdAt(value, input.InBandCount)
+			replay, err := tx.admit(ctx, run, value, inBand)
 			if err == nil && replay != nil {
 				err = fmt.Errorf("%w: batch repeats %s %s", worlds.ErrEntityConflict, value.EventType, value.CorrelationID)
 			}
@@ -405,11 +405,11 @@ func batchOutcome(t worlds.EventType) bool {
 
 // createdAt returns the creation time of event: its OccurredAt for an
 // in-band write that sets one, and now otherwise.
-func createdAt(event worlds.EventsCreateEvent, inBand *int) time.Time {
+func (w *World) createdAt(event worlds.EventsCreateEvent, inBand *int) time.Time {
 	if inBand != nil && !event.OccurredAt.IsZero() {
 		return event.OccurredAt.UTC()
 	}
-	return time.Now().UTC()
+	return w.now()
 }
 
 // fence returns an *InBandSupersededError when an in-band write's count is not the
@@ -501,7 +501,7 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 					claim := created.ForceClaimedFrom
 					claim.WorkflowName, claim.DeploymentID, claim.RunSpecVersion = owner.view.WorkflowName, owner.view.DeploymentID, owner.view.SpecVersion
 					data, _ := json.Marshal(worlds.HookDisposedEventData{Token: created.Token, ForceClaimedBy: &worlds.HookForceClaim{RunID: input.RunID, HookID: worlds.HookID(input.Event.CorrelationID)}})
-					if _, err := tx.append(ctx, owner, worlds.EventsCreateEvent{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(previous.hookID), Data: data}, time.Now().UTC()); err != nil {
+					if _, err := tx.append(ctx, owner, worlds.EventsCreateEvent{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(previous.hookID), Data: data}, tx.world.now()); err != nil {
 						return err
 					}
 				}
@@ -509,7 +509,7 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateInput) 
 		}
 		input.Event.Data, _ = json.Marshal(created)
 
-		event, err := tx.append(ctx, claimant, input.Event, createdAt(input.Event, input.Options.InBandCount))
+		event, err := tx.append(ctx, claimant, input.Event, w.createdAt(input.Event, input.Options.InBandCount))
 		if err != nil {
 			return err
 		}
@@ -718,7 +718,7 @@ type appendTx struct {
 func newAppendTx(world *World) *appendTx {
 	return &appendTx{
 		world:     world,
-		now:       time.Now().UTC(),
+		now:       world.now(),
 		runs:      map[worlds.RunID]*runEntry{},
 		steps:     map[string]*stepEntry{},
 		hooks:     map[worlds.HookID]*hookEntry{},
@@ -1006,8 +1006,9 @@ func (tx *appendTx) owns(ctx context.Context, hook *worlds.Hook) (*tokenEntry, b
 // admit applies the transition rules. An event that repeats a creation the
 // log holds is refused with ErrEntityConflict. It returns a non-nil result,
 // holding no event, for a run_started of a run that started before, which
-// appends nothing.
-func (tx *appendTx) admit(ctx context.Context, run *runEntry, requested worlds.EventsCreateEvent) (*worlds.EventResult, error) {
+// appends nothing. inBand says whether the run's orchestrator writes
+// requested.
+func (tx *appendTx) admit(ctx context.Context, run *runEntry, requested worlds.EventsCreateEvent, inBand bool) (*worlds.EventResult, error) {
 	// A run of a newer spec version is a newer release's, and is refused.
 	if err := worlds.CheckRunSpecVersion(run.view.RunID, run.view.SpecVersion); err != nil {
 		return nil, err
@@ -1020,6 +1021,9 @@ func (tx *appendTx) admit(ctx context.Context, run *runEntry, requested worlds.E
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := worlds.CheckWaitCompletion(requested, inBand, run.view.SpecVersion); err != nil {
+		return nil, err
 	}
 	switch requested.EventType {
 	case worlds.EventTypeRunStarted:
@@ -1197,7 +1201,7 @@ func (tx *appendTx) append(ctx context.Context, run *runEntry, requested worlds.
 		value := *through
 		event.ConsumedThrough = &value
 	}
-	now := time.Now().UTC()
+	now := tx.world.now()
 	if worlds.RunDataExpired(run.view.Run, now) {
 		// A step still running when its run's data was deleted settles after
 		// it. What it brought is deleted as it lands.
@@ -1583,7 +1587,7 @@ func (w *World) startHookItems(ctx context.Context, input worlds.EventsCreateRun
 	id := worlds.StartHookID(input.RunID)
 	// The start hook resumes a run of the minted spec version.
 	resume := input.HookResumeContext()
-	resume.RunSpecVersion = worlds.MintedSpecVersion(w.Capabilities())
+	resume.RunSpecVersion = cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(w.Capabilities()))
 	hook, err := hookItem(worlds.Hook{RunID: input.RunID, HookID: id, Token: start.Token, TokenRetentionUntil: start.TokenRetentionUntil, ResumeContext: resume, SpecVersion: worlds.SpecVersion, CreatedAt: now})
 	if err != nil {
 		return nil, err

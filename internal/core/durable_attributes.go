@@ -22,7 +22,7 @@ func DurableSetAttributes(execution *Execution, inStep bool, changes []worlds.Ru
 	case reply.Rejected != nil:
 		return worlds.FatalError{Cause: errors.New(reply.Rejected.Message)}
 	case inStep && reply.Call != nil:
-		result := call(execution.ctx, execution.world, reply.Call.Call)
+		result := CallWorld(execution.ctx, execution.world, reply.Call.Call)
 		if result.Err != nil {
 			return fmt.Errorf("workflow: set attributes: %s", result.Err.Message)
 		}

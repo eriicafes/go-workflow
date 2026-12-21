@@ -47,7 +47,7 @@ func (s *store) endPurgedStream(runID worlds.RunID, name string) (bool, error) {
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return false, nil
 	}
-	if err != nil || !worlds.RunDataExpired(run.Run, time.Now()) {
+	if err != nil || !worlds.RunDataExpired(run.Run, s.now()) {
 		return false, err
 	}
 	return true, s.exec("INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof) VALUES (?, 0, ?, ?, NULL, 1)", name, string(runID), s.tagValue())

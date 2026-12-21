@@ -709,6 +709,19 @@ func FinishedRunHookRefusal(status Status, event EventsCreateEvent) error {
 	return nil
 }
 
+// CheckResumeDigest returns ErrEventInvalid unless a hook_received's
+// ResumePayloadDigest is the digest of its payload, as the SDK's Postgres
+// World checks it. An empty digest is not checked.
+func CheckResumeDigest(event EventsCreateEvent, digest string) error {
+	if digest == "" || event.EventType != EventTypeHookReceived {
+		return nil
+	}
+	if ResumeDigest(DecodeHookReceived(event.Data)) != digest {
+		return fmt.Errorf("%w: resume digest does not match its payload", ErrEventInvalid)
+	}
+	return nil
+}
+
 // CheckResumeReplay returns the error a World refuses a hook_received
 // repeating the resume ID of an earlier one with, or nil when the World
 // answers with the earlier event. hookID and digest are the earlier resume's
@@ -836,19 +849,6 @@ func CheckStepStart(retryAfter *time.Time, now time.Time) error {
 	return &TooEarlyError{RetryAfter: retryAfter.Sub(now)}
 }
 
-// CheckResumeDigest returns ErrEventInvalid unless a hook_received's
-// ResumePayloadDigest is the digest of its payload. An empty digest is not
-// checked.
-func CheckResumeDigest(event EventsCreateEvent, digest string) error {
-	if digest == "" || event.EventType != EventTypeHookReceived {
-		return nil
-	}
-	if ResumeDigest(DecodeHookReceived(event.Data)) != digest {
-		return fmt.Errorf("%w: resume digest does not match its payload", ErrEventInvalid)
-	}
-	return nil
-}
-
 // CheckStepEvent returns the error a World refuses a step event with, or
 // nil. exists, status, and retryAfter describe the event's step, and
 // runStatus its run.
@@ -887,6 +887,16 @@ func CheckStepEvent(event EventsCreateEvent, exists bool, status Status, retryAf
 		return &RunExpiredError{RunStatus: runStatus}
 	case event.EventType == EventTypeStepStarted:
 		return CheckStepStart(retryAfter, now)
+	}
+	return nil
+}
+
+// CheckWaitCompletion returns ErrWaitCompletionOutOfBand for a
+// wait_completed written out of band to a run of spec version SpecVersion or
+// later.
+func CheckWaitCompletion(event EventsCreateEvent, inBand bool, runSpecVersion int) error {
+	if event.EventType == EventTypeWaitCompleted && !inBand && runSpecVersion >= SpecVersion {
+		return ErrWaitCompletionOutOfBand
 	}
 	return nil
 }

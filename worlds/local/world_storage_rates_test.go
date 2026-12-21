@@ -173,7 +173,7 @@ func TestLateRateAcquiredReservesAgain(t *testing.T) {
 	// The slot came ten minutes ago, past its grace of a minute.
 	var data worlds.DataRateCreated
 	_ = json.Unmarshal(waiting.Data, &data)
-	past := clock().Add(-10 * time.Minute)
+	past := world.clock().Add(-10 * time.Minute)
 	data.AcquireAt = &past
 	rewriteEvent(t, world, runID, waiting.EventID, data)
 	slot, _ := worlds.EventSlot(waiting.EventID)
@@ -182,7 +182,7 @@ func TestLateRateAcquiredReservesAgain(t *testing.T) {
 		t.Fatalf("late claim = %+v err=%v, want rate_created", again, err)
 	}
 	var reserved worlds.DataRateCreated
-	if err := json.Unmarshal(again.Data, &reserved); err != nil || reserved.LateWakes == nil || *reserved.LateWakes != 1 || reserved.CreatorMessageID != "msg" || !reserved.AcquireAt.After(clock()) {
+	if err := json.Unmarshal(again.Data, &reserved); err != nil || reserved.LateWakes == nil || *reserved.LateWakes != 1 || reserved.CreatorMessageID != "msg" || !reserved.AcquireAt.After(world.clock()) {
 		t.Fatalf("reserved again = %s err=%v", again.Data, err)
 	}
 }

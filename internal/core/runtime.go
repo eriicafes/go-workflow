@@ -183,7 +183,7 @@ func (r *Runtime) effects(ctx context.Context, effects []protocol.Effect) []prot
 	var wg sync.WaitGroup
 	for i, effect := range effects {
 		wg.Go(func() {
-			answers[i] = protocol.HostInput{EffectCompleted: &protocol.HostInputEffectCompleted{ID: effect.ID, Result: call(ctx, r.world, effect.Call)}}
+			answers[i] = protocol.HostInput{EffectCompleted: &protocol.HostInputEffectCompleted{ID: effect.ID, Result: CallWorld(ctx, r.world, effect.Call)}}
 		})
 	}
 	wg.Wait()

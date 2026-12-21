@@ -453,8 +453,24 @@ func conformSDKRaces(t *testing.T, world worlds.World) {
 	t.Run("concurrent wait_completed", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_race_1", worlds.DataWaitCreated{ResumeAt: time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)})
-		err := loser(t, race(write(runID, worlds.EventTypeWaitCompleted, "wait_race_1", nil), write(runID, worlds.EventTypeWaitCompleted, "wait_race_1", nil)))
-		conformExpect(t, err, worlds.ErrEntityConflict, "the losing wait_completed")
+		// Only the run's orchestrator completes a wait, so the race is
+		// between two of its in-band writes: one is fenced out.
+		run, err := world.RunsGet(context.Background(), worlds.RunsGetInput{RunID: runID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		complete := func() error {
+			count := run.InBandCount
+			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_race_1"}, Options: worlds.EventsCreateOptions{InBandCount: &count}})
+			return err
+		}
+		err = loser(t, race(complete, complete))
+		if !errors.Is(err, worlds.ErrEntityConflict) && !is[*worlds.InBandSupersededError](err) {
+			t.Fatalf("the losing wait_completed = %v, want a conflict or InBandSupersededError", err)
+		}
+		if count := sdkCount(t, world, runID, worlds.EventTypeWaitCompleted); count != 1 {
+			t.Fatalf("wait_completed events = %d, want 1", count)
+		}
 	})
 	t.Run("concurrent hook_disposed", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)

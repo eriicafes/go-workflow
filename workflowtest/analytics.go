@@ -62,7 +62,7 @@ func conformAnalytics(t *testing.T, world worlds.World) {
 	conformAppend(t, world, second, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: due})
 	time.Sleep(2 * time.Millisecond)
 	conformAppend(t, world, second, worlds.EventTypeWaitCreated, "wait_b", worlds.DataWaitCreated{ResumeAt: due})
-	conformAppend(t, world, second, worlds.EventTypeWaitCompleted, "wait_a", nil)
+	conformCompleteWait(t, world, second, "wait_a", nil)
 	waits, err := analytics.WaitsList(ctx, worlds.AnalyticsWaitsListInput{RunID: second})
 	if err != nil || len(waits.Data) != 2 || waits.Data[0].WaitID != "wait_a" || waits.Data[0].Status != worlds.WaitStatusCompleted || waits.Data[0].CompletedAt == nil || !waits.Data[0].ResumeAt.Equal(due) || waits.Data[1].Status != worlds.WaitStatusWaiting || waits.Data[1].CompletedAt != nil || !waits.Data[1].ResumeAt.Equal(due) {
 		t.Fatalf("analytics waits = %#v err=%v", waits, err)

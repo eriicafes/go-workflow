@@ -147,7 +147,9 @@ when it occurred, which the World stores as its `CreatedAt`.
   or the result of a step that is not running with a `*RunExpiredError`, and a
   `wait_completed` with `ErrEventNotFound`. It still records a running step's
   result or retry.
-- A `wait_completed` needs its `wait_created` (`ErrEventNotFound`).
+- A `wait_completed` needs its `wait_created` (`ErrEventNotFound`). On a run
+  of spec version 9 or later only the run's orchestrator writes it, in band;
+  an out-of-band one is refused with `ErrWaitCompletionOutOfBand`.
 - A step event needs its step (`ErrStepNotFound`), unfinished
   (`ErrEntityConflict`), except an inline step's first `step_started`, which
   creates it. A `step_started` before the step's retry is due is refused with

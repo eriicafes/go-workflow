@@ -116,7 +116,7 @@ func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 			}
 			// A run whose data was deleted before keeps its first ExpiredAt,
 			// and anything an earlier deletion left behind is deleted again.
-			now := clock()
+			now := w.clock()
 			result.Outcome = worlds.DeleteDataAlreadyDeleted
 			if !worlds.RunDataExpired(run.Run, now) {
 				result.Outcome = worlds.DeleteDataDeleted

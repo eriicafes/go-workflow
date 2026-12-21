@@ -55,6 +55,13 @@ func TestConformanceShared(t *testing.T) {
 	})
 }
 
+func TestWorldVectors(t *testing.T) {
+	t.Parallel()
+	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+		return startWorld(t, localworld.Config{Dir: t.TempDir(), SkipRecovery: true, Now: now}, nil)
+	}, nil)
+}
+
 func TestBaseURL(t *testing.T) {
 	t.Parallel()
 	world, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, nil)

@@ -50,7 +50,7 @@ func (a *appender) reserveRate(ctx context.Context, data worlds.DataRateCreated,
 		return "", nil, err
 	}
 	// The World's clock, read under the key's lock, decides.
-	at := time.Now().UTC()
+	at := a.w.now()
 	expiresAt := wholeMs(data.ExpiresAt)
 	if latest := wholeMs(at.Add(worlds.MaxRateWait)); expiresAt.After(latest) {
 		expiresAt = latest
@@ -151,7 +151,7 @@ func (a *appender) acquireRate(ctx context.Context, correlationID string, data [
 		return "", nil, fmt.Errorf("%w: %s was already acquired", worlds.ErrEntityConflict, correlationID)
 	}
 	acquireAt := *recorded.AcquireAt
-	at := time.Now().UTC()
+	at := a.w.now()
 	if wait := acquireAt.Sub(at); wait > 0 {
 		return "", nil, &worlds.TooEarlyError{RetryAfter: ceilSeconds(wait)}
 	}

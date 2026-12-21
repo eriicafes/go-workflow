@@ -81,7 +81,6 @@ type StorageEvents interface {
 	// A step event is checked as CheckStepEvent says. An inline step's first
 	// step_started, whose DataStepStarted has Inline, StepName, and Input,
 	// creates the step. An attr_set's changes are checked as CheckAttrSet
-	// says, and a hook_received's ResumePayloadDigest as CheckResumeDigest
 	// says.
 	//
 	// An event that repeats a creation the run's log holds, a second
@@ -610,6 +609,10 @@ type (
 		// run, because the start's run_created never landed. The World does
 		// not check the run ID's time then.
 		FromRunStarted bool
+		// SpecVersion is the spec version of the run's creator, which the
+		// World records on the run and its run_created. Zero records
+		// MintedSpecVersion.
+		SpecVersion int
 	}
 	// EventsCreateInput holds the arguments to EventsCreate.
 	EventsCreateInput struct {
@@ -805,7 +808,7 @@ type (
 
 // The spec versions of the runs a World creates, as the Workflow SDK names
 // them. A World records the version MintedSpecVersion picks on each run it
-// creates.
+// creates, unless its creator names one.
 const (
 	// SpecVersion is the single-orchestrator model, which every run follows.
 	SpecVersion = 9

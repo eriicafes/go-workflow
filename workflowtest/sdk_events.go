@@ -267,7 +267,16 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 		past := time.Now().Add(-time.Second).UTC()
 		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "corr_wait1", worlds.DataWaitCreated{ResumeAt: past})
 		cursor := sdkLastID(t, world, runID)
-		result := since(t, runID, cursor, worlds.EventTypeWaitCompleted, "corr_wait1", worlds.DataWaitCompleted{ResumeAt: &past})
+		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Only the run's orchestrator completes a wait, in band.
+		event := conformEvent(t, worlds.EventTypeWaitCompleted, "corr_wait1", worlds.DataWaitCompleted{ResumeAt: &past})
+		result, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event, Options: worlds.EventsCreateOptions{SinceCursor: string(cursor), InBandCount: &run.InBandCount}})
+		if err != nil {
+			t.Fatalf("wait_completed with SinceCursor: %v", err)
+		}
 		if result.EventType != worlds.EventTypeWaitCompleted || result.Wait == nil || result.Wait.Status != worlds.WaitStatusCompleted || result.MoreEvents {
 			t.Fatalf("wait_completed = %+v", result)
 		}

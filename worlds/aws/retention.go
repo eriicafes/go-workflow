@@ -30,7 +30,7 @@ func (w *World) scheduleExpiry(ctx context.Context, run worlds.Run) error {
 	if run.ExpiredAt == nil {
 		return nil
 	}
-	if worlds.RunDataExpired(run, time.Now()) {
+	if worlds.RunDataExpired(run, w.now()) {
 		if _, err := w.purgeRun(ctx, run.RunID); err == nil {
 			return nil
 		}
@@ -94,7 +94,7 @@ func (w *World) purgeRun(ctx context.Context, runID worlds.RunID) (alreadyExpire
 		return false, err
 	}
 	run := runFromItem(item)
-	now := time.Now().UTC()
+	now := w.now()
 	alreadyExpired = worlds.RunDataExpired(run.Run, now)
 	if !alreadyExpired {
 		if _, err := w.dynamo.UpdateItem(ctx, &dynamodb.UpdateItemInput{

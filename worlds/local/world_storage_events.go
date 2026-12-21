@@ -2,6 +2,7 @@ package localworld
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -142,8 +143,9 @@ const noEvent worlds.EventID = "-"
 
 // admit applies the transition rules to the staged state. An event that
 // repeats a creation the log holds is refused with ErrEntityConflict. A
-// non-empty event ID is noEvent.
-func (t *txn) admit(event worlds.EventsCreateEvent, now time.Time) (worlds.EventID, error) {
+// non-empty event ID is noEvent. inBand says whether the run's orchestrator
+// writes event.
+func (t *txn) admit(event worlds.EventsCreateEvent, inBand bool, now time.Time) (worlds.EventID, error) {
 	// A run of a newer spec version is a newer release's, and is refused.
 	if err := worlds.CheckRunSpecVersion(t.run.RunID, t.run.SpecVersion); err != nil {
 		return "", err
@@ -152,6 +154,9 @@ func (t *txn) admit(event worlds.EventsCreateEvent, now time.Time) (worlds.Event
 		if err := finishedRunRefusal(t.run.Status, event); err != nil {
 			return "", err
 		}
+	}
+	if err := worlds.CheckWaitCompletion(event, inBand, t.run.SpecVersion); err != nil {
+		return "", err
 	}
 	switch event.EventType {
 	case worlds.EventTypeRunStarted:
@@ -489,7 +494,7 @@ func (t *txn) materialize(event worlds.Event) (err error) {
 		// A run that ends reclaims its lock calls.
 		defer func() {
 			if err == nil && run.Status.Terminal() {
-				err = t.reclaimLocks(clock())
+				err = t.reclaimLocks(t.s.clock())
 			}
 		}()
 	}
@@ -664,7 +669,7 @@ func (t *txn) commit() error {
 	if len(t.appended) == 0 {
 		return nil
 	}
-	purge := t.applyRetention(clock())
+	purge := t.applyRetention(t.s.clock())
 	for _, event := range t.appended {
 		if err := t.s.insertEvent(event); err != nil {
 			return err
@@ -857,7 +862,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRu
 	var result worlds.EventResult
 	err := w.commitRefusal(ctx, func(s *store) error {
 		var err error
-		result, err = w.createRun(s, input, clock())
+		result, err = w.createRun(s, input, w.clock())
 		return err
 	})
 	return result, err
@@ -902,7 +907,7 @@ func (w *World) createRun(s *store, input worlds.EventsCreateRunInput, now time.
 	}
 	// A run is created at the newest spec version the World's capabilities
 	// allow, so its calls can use them.
-	specVersion := worlds.MintedSpecVersion(w.Capabilities())
+	specVersion := cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(w.Capabilities()))
 	run := runRecord{Run: worlds.Run{RunID: input.RunID, WorkflowName: input.WorkflowName, Status: worlds.StatusPending, Attributes: attributes, DeploymentID: input.DeploymentID, EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, InBandCount: 1, SpecVersion: specVersion, CreatedAt: now, UpdatedAt: now, StartHook: worlds.RunEchoStartHook(payload)}, EventCount: 1}
 	event := worlds.Event{RunID: input.RunID, EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: payload, CreatedAt: now, SpecVersion: specVersion}
 	if start := input.StartHook; start != nil {
@@ -964,10 +969,6 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 	if !validAppend(input.Event.EventType) {
 		return worlds.EventResult{}, worlds.ErrEventInvalid
 	}
-	// A resume's digest must be its payload's.
-	if err := worlds.CheckResumeDigest(input.Event, input.Options.ResumePayloadDigest); err != nil {
-		return worlds.EventResult{}, err
-	}
 	var result worlds.EventResult
 	purged := false
 	err := w.commitRefusal(ctx, func(s *store) error {
@@ -983,14 +984,14 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 
 // appendEvent appends one event in the write transaction s.
 func (w *World) appendEvent(s *store, input worlds.EventsCreateInput) (worlds.EventResult, bool, error) {
-	now := clock()
+	now := s.clock()
 	if input.Event.EventType == worlds.EventTypeRunStarted {
 		// A first delivery's run_started creates a run whose run_created never
 		// landed, and is stored without the creation it carries.
 		var created worlds.DataRunCreated
 		if json.Unmarshal(input.Event.Data, &created) == nil && created.WorkflowName != "" {
 			if _, err := s.getRunAnyTag(input.RunID); errors.Is(err, worlds.ErrRunNotFound) {
-				creation := worlds.EventsCreateRunInput{RunID: input.RunID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, FromRunStarted: true}
+				creation := worlds.EventsCreateRunInput{RunID: input.RunID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, FromRunStarted: true, SpecVersion: input.Event.SpecVersion}
 				if _, err := w.createRun(s, creation, now); err != nil && !errors.Is(err, worlds.ErrRunAlreadyExists) {
 					return worlds.EventResult{}, false, err
 				}
@@ -1021,7 +1022,7 @@ func (w *World) appendEvent(s *store, input worlds.EventsCreateInput) (worlds.Ev
 			return worlds.EventResult{}, false, err
 		}
 		replay = worlds.EventIDForSlot(uint64(slot))
-	} else if replay, err = t.admit(input.Event, now); err != nil {
+	} else if replay, err = t.admit(input.Event, input.Options.InBandCount != nil, now); err != nil {
 		return worlds.EventResult{}, false, err
 	}
 	createdAt := eventTime(input.Event, input.Options.InBandCount, now)
@@ -1121,9 +1122,9 @@ func appendBatch(s *store, input worlds.EventsCreateBatchInput) (worlds.EventBat
 			barrier = input.InBandCount != nil && batchOutcome(value.EventType)
 			continue
 		}
-		now := clock()
+		now := s.clock()
 		createdAt := eventTime(value, input.InBandCount, now)
-		replay, err := t.admit(value, now)
+		replay, err := t.admit(value, input.InBandCount != nil, now)
 		if err == nil && replay != "" {
 			err = fmt.Errorf("%w: batch repeats %s %s", worlds.ErrEntityConflict, value.EventType, value.CorrelationID)
 		}

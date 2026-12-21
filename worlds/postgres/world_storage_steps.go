@@ -9,7 +9,7 @@ import (
 )
 
 func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
-	step, err := scanStep(w.pool.QueryRow(ctx, w.q(stepSelect(input.ResolveData)+` WHERE s.run_id = $1 AND s.step_id = $2`), input.RunID, input.StepID))
+	step, err := scanStep(w.pool.QueryRow(ctx, w.q(stepSelect(input.ResolveData, "$3")+` WHERE s.run_id = $1 AND s.step_id = $2`), input.RunID, input.StepID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Step{}, worlds.ErrStepNotFound
 	}
@@ -19,10 +19,11 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (world
 func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.Page[worlds.Step], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	var q query
+	at := q.arg(w.now())
 	q.where("s.run_id = " + q.arg(input.RunID))
 	descending := input.Pagination.SortOrder == worlds.SortOrderDescending
 	q.keyset(input.Pagination.Cursor, "s.step_id", descending)
-	rows, err := w.pool.Query(ctx, w.q(stepSelect(input.ResolveData)+q.clause()+order("s.step_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
+	rows, err := w.pool.Query(ctx, w.q(stepSelect(input.ResolveData, at)+q.clause()+order("s.step_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
 	if err != nil {
 		return worlds.Page[worlds.Step]{}, err
 	}
@@ -36,16 +37,17 @@ func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (wor
 // stepSelect selects steps as s with their payloads joined from the event
 // log: the input from the event that created the step, the output from its
 // step_completed, and the error from its latest step_failed or
-// step_retrying. ResolveDataNone joins only the error.
-func stepSelect(resolve worlds.ResolveData) string {
+// step_retrying. ResolveDataNone joins only the error. at is the parameter
+// holding the current time.
+func stepSelect(resolve worlds.ResolveData, at string) string {
 	input, output := "ie.type, ie.payload_cbor", "oe.payload_cbor"
-	join := " LEFT JOIN workflow.workflow_events ie ON ie.run_id = s.run_id AND ie.id = " + slotID("s.input_slot") + runLive("s.run_id") +
-		" LEFT JOIN workflow.workflow_events oe ON oe.run_id = s.run_id AND oe.id = " + slotID("s.output_slot") + runLive("s.run_id")
+	join := " LEFT JOIN workflow.workflow_events ie ON ie.run_id = s.run_id AND ie.id = " + slotID("s.input_slot") + runLive("s.run_id", at) +
+		" LEFT JOIN workflow.workflow_events oe ON oe.run_id = s.run_id AND oe.id = " + slotID("s.output_slot") + runLive("s.run_id", at)
 	if resolve == worlds.ResolveDataNone {
 		input, output, join = "NULL::varchar, NULL::bytea", "NULL::bytea", ""
 	}
 	return "SELECT s.run_id, s.step_id, s.step_name, s.status::text, " + input + ", " + output + ", ee.type, ee.payload_cbor, s.attempt, s.created_at, s.updated_at, s.started_at, s.completed_at, s.retry_after, coalesce(s.spec_version, 0)" +
-		" FROM workflow.workflow_steps s" + join + " LEFT JOIN workflow.workflow_events ee ON ee.run_id = s.run_id AND ee.id = " + slotID("s.error_slot") + runLive("s.run_id")
+		" FROM workflow.workflow_steps s" + join + " LEFT JOIN workflow.workflow_events ee ON ee.run_id = s.run_id AND ee.id = " + slotID("s.error_slot") + runLive("s.run_id", at)
 }
 
 func scanStep(row pgx.Row) (worlds.Step, error) {
@@ -84,7 +86,7 @@ func scanStep(row pgx.Row) (worlds.Step, error) {
 }
 
 func (w *World) getStep(ctx context.Context, db pgx.Tx, runID worlds.RunID, stepID worlds.StepID) (worlds.Step, error) {
-	step, err := scanStep(db.QueryRow(ctx, w.q(stepSelect(worlds.ResolveDataAll)+` WHERE s.run_id = $1 AND s.step_id = $2`), runID, stepID))
+	step, err := scanStep(db.QueryRow(ctx, w.q(stepSelect(worlds.ResolveDataAll, "$3")+` WHERE s.run_id = $1 AND s.step_id = $2`), runID, stepID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Step{}, worlds.ErrStepNotFound
 	}

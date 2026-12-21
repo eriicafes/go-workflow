@@ -22,14 +22,17 @@ transition or a new step, wait, hook, or attribute with `ErrEntityConflict`
 (also matching a `*RunExpiredError`), another attempt or a result of a step that
 is not running with a `*RunExpiredError`, and a `wait_completed` with
 `ErrEventNotFound`. It records a running step's result or retry. A
-`wait_completed` needs its `wait_created` (`ErrEventNotFound`). Step events
+`wait_completed` needs its `wait_created` (`ErrEventNotFound`), and on a run
+of spec version 9 or later only an in-band one is accepted
+(`worlds.CheckWaitCompletion`, `ErrWaitCompletionOutOfBand`). Step events
 follow `worlds.CheckStepEvent` (`ErrStepNotFound`, `ErrEntityConflict` for a
 finished step, `*worlds.TooEarlyError` before a retry is due). A new run
 follows `worlds.CheckRunCreation` (a ULID run ID minted within a day before
 and five minutes after now, and attribute limits), an `attr_set` follows
-`worlds.CheckAttrSet` (`ErrAttributeInvalid`), and a resume's digest
-`worlds.CheckResumeDigest`. `hook_disposed` and `hook_received` need
-a hook of the same run (`*HookNotFoundError`), so a repeated disposal is refused.
+`worlds.CheckAttrSet` (`ErrAttributeInvalid`). A World may refuse a resume
+whose digest does not match its payload (`worlds.CheckResumeDigest`), as the
+SDK's Postgres World does and the Postgres and AWS Worlds do. `hook_disposed`
+and `hook_received` need a hook of the same run (`*HookNotFoundError`), so a repeated disposal is refused.
 
 Preserve event order, correlation IDs, timestamps, pagination, ResolveData,
 and catch-up results. `EventsCreateOptions.EventCount` takes precedence over

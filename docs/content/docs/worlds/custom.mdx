@@ -45,12 +45,15 @@ type World interface {
   another attempt or the result of a step that is not running with a
   `*RunExpiredError`, and a `wait_completed` with `ErrEventNotFound`. It still
   records a running step's result or retry. A `wait_completed` needs its
-  `wait_created`. Check step events with `worlds.CheckStepEvent`: a step event
+  `wait_created`, and on a run of spec version 9 or later is accepted only in
+  band (`worlds.CheckWaitCompletion`). Check step events with `worlds.CheckStepEvent`: a step event
   needs its unfinished step, except an inline step's first `step_started`
   (`worlds.StartCreatesStep`), and a `step_started` before its retry is due gets
   a `*worlds.TooEarlyError`. Check a new run with `worlds.CheckRunCreation` (its
-  ID's ULID and time, and its attributes), an `attr_set` with
-  `worlds.CheckAttrSet`, and a resume's digest with `worlds.CheckResumeDigest`.
+  ID's ULID and time, and its attributes), and an `attr_set` with
+  `worlds.CheckAttrSet`. The Postgres and AWS Worlds also refuse a resume
+  whose digest does not match its payload (`worlds.CheckResumeDigest`), as the
+  SDK's Postgres World does.
 - **Batches.** `EventsCreateBatch` refuses the whole batch only for an
   invalid event, a missing run, or a stale fence. Otherwise each event gets
   its own outcome in `Results`, and once one is refused, every later event

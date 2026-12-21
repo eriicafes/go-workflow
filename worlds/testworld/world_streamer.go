@@ -41,7 +41,7 @@ func (m *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	stream := m.streamLocked(input.RunID, input.Name)
-	if worlds.RunDataExpired(m.runs[input.RunID], time.Now()) {
+	if worlds.RunDataExpired(m.runs[input.RunID], m.now()) {
 		// A deleted run's streams take no more data, and a new one is closed
 		// as it is first written.
 		stream.closed = true

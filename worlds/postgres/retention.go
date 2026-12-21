@@ -60,8 +60,8 @@ func (w *World) expireRuns(ctx context.Context) (int, error) {
 	purged := 0
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, w.q(`SELECT id FROM workflow.workflow_runs
-			WHERE expired_at <= now() AND NOT data_purged
-			ORDER BY expired_at LIMIT $1 FOR UPDATE SKIP LOCKED`), expireBatch)
+			WHERE expired_at <= $2 AND NOT data_purged
+			ORDER BY expired_at LIMIT $1 FOR UPDATE SKIP LOCKED`), expireBatch, w.now())
 		if err != nil {
 			return err
 		}
@@ -93,7 +93,7 @@ func (w *World) retentionFor(workflow string) time.Duration {
 // is updated first, so a stream write, which takes the run's row lock to read
 // expired_at, waits for the purge.
 func (w *World) purgeRunData(ctx context.Context, tx pgx.Tx, runID worlds.RunID) error {
-	if _, err := tx.Exec(ctx, w.q(`UPDATE workflow.workflow_runs SET expired_at = CASE WHEN expired_at <= now() THEN expired_at ELSE now() END, data_purged = true WHERE id = $1`), runID); err != nil {
+	if _, err := tx.Exec(ctx, w.q(`UPDATE workflow.workflow_runs SET expired_at = CASE WHEN expired_at <= $2 THEN expired_at ELSE $2 END, data_purged = true WHERE id = $1`), runID, w.now()); err != nil {
 		return err
 	}
 	// Event data is CBOR, so its payloads are scrubbed here rather than in
@@ -132,7 +132,7 @@ func (w *World) purgeRunData(ctx context.Context, tx pgx.Tx, runID worlds.RunID)
 // passed. A run that does not exist has no data to hide.
 func (w *World) runDataExpired(ctx context.Context, runID worlds.RunID) (bool, error) {
 	var expired bool
-	err := w.pool.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= now(), false) FROM workflow.workflow_runs WHERE id = $1`), runID).Scan(&expired)
+	err := w.pool.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= $2, false) FROM workflow.workflow_runs WHERE id = $1`), runID, w.now()).Scan(&expired)
 	if err == pgx.ErrNoRows {
 		return false, nil
 	}
@@ -140,8 +140,8 @@ func (w *World) runDataExpired(ctx context.Context, runID worlds.RunID) (bool, e
 }
 
 // runLive is a join condition that holds while the run named by column has
-// its data, so payloads joined under it read as NULL once the run's
-// expired_at has passed.
-func runLive(column string) string {
-	return " AND NOT EXISTS (SELECT 1 FROM workflow.workflow_runs xr WHERE xr.id = " + column + " AND xr.expired_at <= now())"
+// its data at the time the parameter at holds, so payloads joined under it
+// read as NULL once the run's expired_at has passed.
+func runLive(column, at string) string {
+	return " AND NOT EXISTS (SELECT 1 FROM workflow.workflow_runs xr WHERE xr.id = " + column + " AND xr.expired_at <= " + at + ")"
 }

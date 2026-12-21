@@ -83,6 +83,11 @@ type Config struct {
 	// the deployment they are pinned to. Leave it unset when the World's
 	// deliveries all execute in one place.
 	DeploymentAffinity bool
+	// Now returns the time the World decides calls by, such as the time it
+	// records an event at or a lock's lease expires by. Nil uses time.Now.
+	// Deliveries and waiting reads keep to the database's clock and
+	// time.Now.
+	Now func() time.Time
 }
 
 const (
@@ -134,6 +139,8 @@ type World struct {
 	skipRecovery bool
 	// deploymentAffinity is Config.DeploymentAffinity.
 	deploymentAffinity bool
+	// clock is Config.Now.
+	clock func() time.Time
 	// recovery guards recovered, which is set once a Worker recovered the
 	// active runs.
 	recovery  sync.Mutex
@@ -199,6 +206,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config) (*World, error)
 	if err := migrate(ctx, pool, schema); err != nil {
 		return nil, err
 	}
+	clock := config.Now
+	if clock == nil {
+		clock = time.Now
+	}
 	return &World{
 		qualifier:          schema,
 		hookRetentionLimit: limit,
@@ -214,6 +225,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config) (*World, error)
 		retentions:         config.Retentions,
 		skipRecovery:       config.SkipRecovery,
 		deploymentAffinity: config.DeploymentAffinity,
+		clock:              clock,
 	}, nil
 }
 

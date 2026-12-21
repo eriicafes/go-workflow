@@ -20,6 +20,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 // fakeVQS plays the Vercel Queues API: it stores published messages, one per
@@ -219,9 +220,9 @@ func (f *fakeVQS) published() [][]byte {
 
 // newWorlds returns count Worlds sharing one fake backend, as instances of
 // one deployment would, with a fake Vercel Queues API.
-func newWorlds(t *testing.T, count int) ([]*World, *fakeVQS, *fakeBackend) {
+func newWorlds(t *testing.T, count int, options ...testworld.Option) ([]*World, *fakeVQS, *fakeBackend) {
 	t.Helper()
-	backend := newFakeBackend(t)
+	backend := newFakeBackend(t, options...)
 	queue := &fakeVQS{}
 	server := httptest.NewServer(queue)
 	t.Cleanup(server.Close)
@@ -247,6 +248,13 @@ func TestConformance(t *testing.T) {
 		all, _, _ := newWorlds(t, 1)
 		return all[0]
 	})
+}
+
+func TestWorldVectors(t *testing.T) {
+	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+		all, _, _ := newWorlds(t, 1, testworld.WithClock(now))
+		return all[0]
+	}, vectorDivergences)
 }
 
 func TestConformanceDelivery(t *testing.T) {
@@ -540,4 +548,22 @@ func TestCapabilitiesMintTheSpecVersionSent(t *testing.T) {
 	if !capabilities.ConsumedThrough || !capabilities.BatchOutcomeBarrier || !capabilities.RateLimits || !capabilities.RateEventsInBatch || !capabilities.Locks || !capabilities.LockTicks {
 		t.Fatalf("capabilities = %+v, want rate limits, locks, lock ticks, consumedThrough and the batch barrier", capabilities)
 	}
+}
+
+// outOfBandCount is why the World answers an out-of-band write otherwise
+// than the World vectors.
+const outOfBandCount = "the answer to an out-of-band write holds no inBandCount, which the backend does not report"
+
+// vectorDivergences lists the World vectors' calls the World answers
+// otherwise, as the backend does.
+var vectorDivergences = workflowtest.Divergences{
+	"in-band writes are fenced by the run's in-band count":                    {3: outOfBandCount},
+	"a hook is created, receives and is disposed":                             {4: outOfBandCount},
+	"a cancelled run accepts cancellation again and nothing else":             {2: outOfBandCount},
+	"a step running when its run ended may still finish":                      {4: outOfBandCount},
+	"a step is created, retried and completed":                                {4: outOfBandCount},
+	"before single orchestrators, any writer completes a wait":                {1: outOfBandCount},
+	"a run cancelled out of band gives back its calls":                        {6: outOfBandCount},
+	"a late rate_acquired on a cancelled run is refused and reserves nothing": {4: outOfBandCount},
+	"a lock_acquired that names no lock_created of its call is refused":       {9: "a lock_acquired names its lock_created to the backend by slot alone, so a key other than its call's is not sent and not refused"},
 }

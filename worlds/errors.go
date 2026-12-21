@@ -91,6 +91,11 @@ var (
 	// ErrUsageReadFailed wraps a failure to count a run's usage that may
 	// not happen again.
 	ErrUsageReadFailed = errors.New("workflow: run usage could not be read")
+	// ErrWaitCompletionOutOfBand is returned for a wait_completed written out
+	// of band to a run of spec version SpecVersion or later, whose waits only
+	// its orchestrator completes. Waking the run asks the orchestrator to
+	// complete the wait instead.
+	ErrWaitCompletionOutOfBand = errors.New("workflow: wait_completed is written only by the run's orchestrator")
 )
 
 func init() {
