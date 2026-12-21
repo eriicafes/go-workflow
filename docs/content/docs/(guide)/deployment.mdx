@@ -7,9 +7,12 @@ icon: Server
 go-workflow separates the code that **starts and reads** runs from the code
 that **executes** them.
 
-- The **application** needs the workflow types and a Client. It does not
-  import runners or their dependencies.
-- The **worker** opens a World with the runners and executes deliveries.
+- The **application** needs the workflow types and a Client. It imports the
+  `workflows` package for the types, and a build with `-tags workflow_client`
+  leaves the runners and their dependencies out of its binary.
+- The **worker** imports the same package, opens a World with
+  `worlds.Linked()`, which holds every runner the package registers, and
+  executes deliveries.
 
 They can live in one process or in many.
 
@@ -20,7 +23,7 @@ The simplest setup opens the World in the application and uses
 used, and it also works with Postgres.
 
 ```go
-runners := flows.Runners()
+runners := worlds.Linked()
 
 world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
 if err != nil {
@@ -52,7 +55,7 @@ if err != nil {
 }
 defer world.Close()
 
-runners := flows.Runners()
+runners := worlds.Linked()
 go func() {
 	if err := postgresworld.Worker(ctx, world, runners); err != nil {
 		log.Printf("workflow worker stopped: %v", err)
@@ -60,6 +63,8 @@ go func() {
 }()
 log.Fatal(http.ListenAndServe(":8081", postgresworld.HTTP(world)))
 ```
+
+The application builds with `go build -tags workflow_client ./cmd/app`:
 
 ```go
 // cmd/app/main.go

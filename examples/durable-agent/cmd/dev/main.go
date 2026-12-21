@@ -16,11 +16,12 @@ func main() {
 	// a go-dev proxy: a reload stops the old process before the new one
 	// starts. Vite proxies /api to it.
 	session.Catch(session.Run(dev.Cmd{
-		Dir:     dev.Dir("..", ".."),
-		Run:     dev.Package("./cmd/server"),
-		Env:     dev.OsEnv(dev.Pair("PORT", "8080")),
-		Prepare: dev.Hooks(workflowdev.Check("./...")),
-		Watch:   dev.Values("cmd/server", "workflows", "../../workflowai"),
+		Dir:          dev.Dir("..", ".."),
+		Run:          dev.Package("./cmd/server"),
+		Env:          dev.OsEnv(dev.Pair("PORT", "8080")),
+		Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check()),
+		Watch:        dev.Values("cmd/server", "workflows", "../../workflowai"),
+		WatchExclude: dev.Values("*workflow_gen.go"),
 		Commands: dev.Commands(
 			dev.Cmd{
 				Dir:   "web",

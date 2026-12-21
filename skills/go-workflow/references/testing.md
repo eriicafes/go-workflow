@@ -3,14 +3,16 @@
 ## Application and worker
 
 Reuse the application's selected World. For a new local setup, open
-`worlds/local` with registered runners, call `Prepare(ctx)`, and close it on
+`worlds/local` with `worlds.Linked()`, call `Prepare(ctx)`, and close it on
 shutdown. Persistent Worlds have their own worker/queue setup; opening storage
 alone does not necessarily execute deliveries.
 
 Give external callers a client with `workflow.NewContext(ctx, client)` or wrap
 HTTP routes in `workflow.Middleware(handler, client)`. Use `NewClient(world)`
 for direct access or `NewHTTPClient(endpoint)` for a remote worker. A request
-handler can `Start` a shared workflow type without importing runners.
+handler imports the workflows package to `Start` its types; a binary that only
+starts and reads runs can build with `-tags workflow_client` to leave the
+runners' code out.
 
 Persistent Worlds keep finished runs forever unless retention is set. Set
 `Config.Retention`, and `Config.Retentions` built with
@@ -46,7 +48,7 @@ inside the bubble so its workers and timers use the fake clock:
 ```go
 func TestGreeting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := testworld.New(worlds.Runners(workflow.Use(Greeting)))
+		world := testworld.New(worlds.Linked())
 		defer world.Close()
 
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
@@ -65,10 +67,13 @@ func TestGreeting(t *testing.T) {
 }
 ```
 
-Import `testing`, `testing/synctest`, the root SDK, and
-`github.com/eriicafes/go-workflow/worlds/testworld`. This example assumes a
-registered `Greeting` runner and a shared `GreetingInput` whose marker declares
-a string output; adapt them to the application's packages.
+Import `testing`, `testing/synctest`, the root SDK, `worlds`, and
+`github.com/eriicafes/go-workflow/worlds/testworld`. This example is a test in
+the workflows package, with a `//workflow:workflow` runner `greeting` and a
+`GreetingInput` type whose marker declares a string output; adapt them to the
+application's package. `worlds.Linked()` holds every runner the package's
+`workflow_gen.go` registers. To test runners in isolation, register them by
+hand with `worlds.Runners(workflow.Use(greeting), workflow.UseStep(...))`.
 
 Use realistic timer and retry durations: synctest advances the fake clock
 when the bubble is blocked. Use `synctest.Wait()` before an external hook

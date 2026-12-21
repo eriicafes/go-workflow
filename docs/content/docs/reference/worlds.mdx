@@ -16,15 +16,23 @@ against a World through the Workflow SDK's native core. Full
 godoc is on
 [pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds).
 
-Most applications only touch `worlds.Runners`. This page is for operators,
+Most applications only touch `worlds.Linked`. This page is for operators,
 tool builders, and people [implementing a World](/docs/worlds/custom).
 
 ## Runners and runtime
 
-`Runners` and `NewRunner` are in package `worlds`. The runtime is in package
-`core` (`github.com/eriicafes/go-workflow/worlds/core`).
+`Linked`, `Register`, `Runners` and `NewRunner` are in package `worlds`. The
+runtime is in package `core` (`github.com/eriicafes/go-workflow/worlds/core`).
+
+`Register` adds runners to the set `Linked` returns. The `workflow_gen.go` files
+[`workflowgen`](/docs/tooling/codegen) writes call it from `init`, and it
+panics on a name registered twice. `Linked` returns every registered runner
+plus the values passed to it, a value replacing a registered runner with its
+name. `Runners` returns a set of only its values.
 
 ```go
+func Register(runners ...Runner)
+func Linked(values ...Runner) RunnerSet
 func Runners(values ...Runner) RunnerSet
 func NewRunner(name string, run func(context.Context, []byte) ([]byte, error)) Runner
 func NewStepRunner(name string, maxRetries int, run func(context.Context, []byte) ([]byte, error)) Runner

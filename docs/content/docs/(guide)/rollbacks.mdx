@@ -8,28 +8,30 @@ A rollback, or compensation, undoes work a run already did when the run later
 fails. Defer `workflow.Rollback` right after the work it reverses.
 
 ```go
-func PlaceOrder(ctx context.Context, input workflows.PlaceOrder) (workflows.PlaceOrderResult, error) {
+//workflow:workflow
+func placeOrder(ctx context.Context, input PlaceOrder) (PlaceOrderResult, error) {
 	invoice, err := workflow.Step(ctx, createInvoice, input)
 	if err != nil {
-		return workflows.PlaceOrderResult{}, err
+		return PlaceOrderResult{}, err
 	}
 	defer workflow.Rollback(ctx, voidInvoice, invoice.ID)
 
 	shipment, err := workflow.Step(ctx, reserveShipment, input)
 	if err != nil {
 		// voidInvoice runs before the run is marked failed.
-		return workflows.PlaceOrderResult{}, err
+		return PlaceOrderResult{}, err
 	}
 	defer workflow.Rollback(ctx, releaseShipment, shipment.ID)
 
 	if _, err := workflow.Step(ctx, chargeCard, input); err != nil {
 		// releaseShipment runs, then voidInvoice.
-		return workflows.PlaceOrderResult{}, err
+		return PlaceOrderResult{}, err
 	}
 
-	return workflows.PlaceOrderResult{InvoiceID: invoice.ID}, nil
+	return PlaceOrderResult{InvoiceID: invoice.ID}, nil
 }
 
+//workflow:rollback maxRetries=10
 func voidInvoice(ctx context.Context, invoiceID string) error {
 	return billing.Void(ctx, invoiceID)
 }
@@ -51,8 +53,9 @@ reverse order; the runtime executes them in the order received. In the example,
 but do so immediately, so their registration order differs from deferred calls.
 
 Compensations should be idempotent because they retry like other steps.
-Register each with `workflow.UseRollback` in the runners, which also sets its
-retry limit:
+Mark each with a `//workflow:rollback` directive, which also sets its retry
+limit, and `workflowgen` registers it with `workflow.UseRollback`. Register one
+by hand the same way:
 
 ```go
 workflow.UseRollback(voidInvoice, workflow.StepOptions{MaxRetries: 10})

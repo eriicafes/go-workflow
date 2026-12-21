@@ -32,22 +32,27 @@ error. Its input and output must be JSON-encodable. Use `struct{}` when either i
 
 ## Registering steps
 
-Register every step a workflow calls with `workflow.UseStep`, beside the
-workflow's `workflow.Use`, in the runners of each World that executes the
-run:
+Mark every step a workflow calls with `//workflow:step` in its doc comment,
+with `maxRetries=N` to change how often it retries.
+[`workflowgen`](/docs/tooling/codegen) registers it with `workflow.UseStep`
+in the package's `workflow_gen.go`, and `worlds.Linked()` holds it in every
+World that executes the run:
 
 ```go
-runners := worlds.Runners(
-	workflow.Use(Research),
-	workflow.UseStep(findSources),
-	workflow.UseStep(chargeCard, workflow.StepOptions{MaxRetries: 0}),
-)
+//workflow:step
+func findSources(ctx context.Context, topic string) ([]string, error) { ... }
+
+//workflow:step maxRetries=0
+func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
 ```
 
-A step is named by its function's name, and its registration sets how often it
-retries. A step the runners don't register fails as fatal when it runs.
-[Code generation](/docs/tooling/codegen) can write these registrations from
-directives.
+A step is named by its function's name. A step the runners don't register
+fails as fatal when it runs. A step that directives cannot mark, such as a
+method, is registered by hand:
+
+```go
+runners := worlds.Linked(workflow.UseStep(payments.charge, workflow.StepOptions{MaxRetries: 0}))
+```
 
 The first call suspends the runner. The flow delivery then runs the step
 itself, or queues a step delivery for it, and replay continues with its
@@ -115,12 +120,15 @@ when the service supports one.
 
 ## Retries
 
-A failed step gets three retries by default. Override that limit where the
-step is registered:
+A failed step gets three retries by default. Override that limit with the
+directive's `maxRetries` option, or with `StepOptions` when the step is
+registered by hand:
 
 ```go
 // Do not retry a failed charge.
-workflow.UseStep(chargeCard, workflow.StepOptions{MaxRetries: 0})
+//
+//workflow:step maxRetries=0
+func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
 ```
 
 [Errors and Retries](/docs/errors) covers retry delays, fatal errors, and

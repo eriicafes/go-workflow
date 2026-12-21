@@ -1,6 +1,6 @@
 ---
 title: "go-dev Integration"
-description: "Reload your app and check runners on every change."
+description: "Reload your app, and generate and check runners, on every change."
 icon: Terminal
 sidebarTitle: "go-dev"
 ---
@@ -31,6 +31,27 @@ go-dev runs from when `Dir` is empty:
 npm install --save-dev workflow @workflow/world-remote
 ```
 
+## Generate
+
+`workflowdev.Generate` returns a go-dev hook that runs
+[`workflowgen`](/docs/tooling/codegen) before every start or reload, so each
+package's `workflow_gen.go` registers the functions its directives mark.
+Package patterns are relative to `dev.Cmd.Dir`, and default to `./...`. Put it
+before `Check`, so the analyzer reads the generated files.
+
+A generated file only changes when its package's directives do, which already
+reloads, so exclude it from `Watch` with a pattern that matches it in every
+directory:
+
+```go
+dev.Cmd{
+	Run:          dev.Package("./cmd/app"),
+	Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check()),
+	Watch:        dev.Values("cmd", "workflows"),
+	WatchExclude: dev.Values("*workflow_gen.go"),
+}
+```
+
 ## Check
 
 `workflowdev.Check` returns a go-dev hook that runs the
@@ -48,8 +69,8 @@ dev.Cmd{
 
 This runs an application on `:8080` that opens the World, runs the worker, and
 mounts `HTTP(world)` under `/v1/workflow/`, along with the web UI connected to
-it. It checks runners and reloads on changes to `cmd` and
-`workflows`:
+it. It generates the registration of marked runners, checks them, and reloads on
+changes to `cmd` and `workflows`:
 
 ```go
 package main
@@ -62,10 +83,11 @@ import (
 func main() {
 	session := dev.New()
 	err := session.Run(dev.Cmd{
-		Run:        dev.Package("./cmd/app"),
-		Prepare:    dev.Hooks(workflowdev.Check("./...")),
-		Watch:      dev.Values("cmd", "workflows"),
-		ServerAddr: ":8080",
+		Run:          dev.Package("./cmd/app"),
+		Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check()),
+		Watch:        dev.Values("cmd", "workflows"),
+		WatchExclude: dev.Values("*workflow_gen.go"),
+		ServerAddr:   ":8080",
 		Commands: dev.Commands(
 			workflowdev.Web("http://localhost:8080/v1/workflow"),
 		),

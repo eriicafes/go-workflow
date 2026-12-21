@@ -1,4 +1,4 @@
-package flows
+package workflows
 
 import (
 	"cmp"
@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/examples/basic/workflows"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -20,74 +19,78 @@ const (
 	maxRevisions = 3
 )
 
-// PublishReport drafts a report while streaming it to reviewers, then waits on
+// publishReport drafts a report while streaming it to reviewers, then waits on
 // its review hook. Each change request revises and streams the draft again and
 // starts a new review round. An approval publishes it.
-func PublishReport(ctx context.Context, input workflows.PublishReport) (workflows.PublishReportResult, error) {
+//
+//workflow:workflow
+func publishReport(ctx context.Context, input PublishReport) (PublishReportResult, error) {
 	// Close the draft stream if the run fails, so readers reach its end.
 	defer workflow.Rollback(ctx, abandonDraft, "publishing abandoned")
 
 	draft, err := workflow.Step(ctx, writeDraft, input.Topic)
 	if err != nil {
-		return workflows.PublishReportResult{}, err
+		return PublishReportResult{}, err
 	}
 
-	reviews := workflow.CreateHook[workflows.Review](ctx, workflow.HookOptions{
-		Token: workflows.ReviewToken(workflow.GetWorkflowMetadata(ctx).RunID),
+	reviews := workflow.CreateHook[Review](ctx, workflow.HookOptions{
+		Token: ReviewToken(workflow.GetWorkflowMetadata(ctx).RunID),
 	})
 	defer reviews.Dispose(ctx)
 	// Register the hook before the stream invites reviews.
 	owner, err := reviews.GetConflict(ctx)
 	if err != nil {
-		return workflows.PublishReportResult{}, err
+		return PublishReportResult{}, err
 	}
 	if owner != nil {
-		return workflows.PublishReportResult{}, workflow.FatalError(&workflow.HookConflictError{Token: reviews.Token(), RunID: worlds.RunID(owner.ID())})
+		return PublishReportResult{}, workflow.FatalError(&workflow.HookConflictError{Token: reviews.Token(), RunID: worlds.RunID(owner.ID())})
 	}
 
-	var history []workflows.Review
+	var history []Review
 	for {
 		if _, err := workflow.Step(ctx, announce, "awaiting review"); err != nil {
-			return workflows.PublishReportResult{}, err
+			return PublishReportResult{}, err
 		}
 		deadline := workflow.Timer(ctx, reviewWindow)
 		winner, err := workflow.Select(ctx, reviews, deadline)
 		if err != nil {
-			return workflows.PublishReportResult{}, err
+			return PublishReportResult{}, err
 		}
 		if winner == deadline {
-			return workflows.PublishReportResult{}, workflow.FatalError(fmt.Errorf("no review within %s", reviewWindow))
+			return PublishReportResult{}, workflow.FatalError(fmt.Errorf("no review within %s", reviewWindow))
 		}
 		review, err := reviews.Next(ctx)
 		if err != nil {
-			return workflows.PublishReportResult{}, err
+			return PublishReportResult{}, err
 		}
 		history = append(history, review)
 		if _, err := workflow.Step(ctx, announce, describeReview(review)); err != nil {
-			return workflows.PublishReportResult{}, err
+			return PublishReportResult{}, err
 		}
 		if review.Approved {
 			break
 		}
 		if len(history) > maxRevisions {
-			return workflows.PublishReportResult{}, workflow.FatalError(errors.New("too many change requests"))
+			return PublishReportResult{}, workflow.FatalError(errors.New("too many change requests"))
 		}
 
 		draft, err = workflow.Step(ctx, reviseDraft, revision{Draft: draft, Review: review})
 		if err != nil {
-			return workflows.PublishReportResult{}, err
+			return PublishReportResult{}, err
 		}
 	}
 
 	location, err := workflow.Step(ctx, publishDraft, draft)
 	if err != nil {
-		return workflows.PublishReportResult{}, err
+		return PublishReportResult{}, err
 	}
-	return workflows.PublishReportResult{Draft: draft, Location: location, Reviews: history}, nil
+	return PublishReportResult{Draft: draft, Location: location, Reviews: history}, nil
 }
 
 // writeDraft writes the draft a paragraph at a time, streaming each one as it
 // is written so reviewers can start reading early.
+//
+//workflow:step
 func writeDraft(ctx context.Context, topic string) (string, error) {
 	paragraphs := []string{
 		fmt.Sprintf("# %s", topic),
@@ -100,16 +103,18 @@ func writeDraft(ctx context.Context, topic string) (string, error) {
 
 type revision struct {
 	Draft  string
-	Review workflows.Review
+	Review Review
 }
 
 // reviseDraft applies a change request and streams the revised draft.
+//
+//workflow:step
 func reviseDraft(ctx context.Context, input revision) (string, error) {
 	paragraphs := append(strings.Split(input.Draft, "\n\n"), "Revision: "+input.Review.Comment)
 	return streamParagraphs(ctx, paragraphs)
 }
 
-func describeReview(review workflows.Review) string {
+func describeReview(review Review) string {
 	reviewer := cmp.Or(review.Reviewer, "reviewer")
 	if review.Approved {
 		return reviewer + " approved"
@@ -120,7 +125,7 @@ func describeReview(review workflows.Review) string {
 // streamParagraphs writes paragraphs to the progress stream one at a time and
 // returns them joined as a draft.
 func streamParagraphs(ctx context.Context, paragraphs []string) (string, error) {
-	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: ProgressStream})
 	if err != nil {
 		return "", err
 	}
@@ -137,8 +142,10 @@ func streamParagraphs(ctx context.Context, paragraphs []string) (string, error) 
 }
 
 // announce writes a status line to the progress stream.
+//
+//workflow:step
 func announce(ctx context.Context, line string) (struct{}, error) {
-	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: ProgressStream})
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -148,13 +155,15 @@ func announce(ctx context.Context, line string) (struct{}, error) {
 }
 
 // publishDraft stores the approved draft and closes the progress stream.
+//
+//workflow:step
 func publishDraft(ctx context.Context, draft string) (string, error) {
 	if err := typeOut(ctx, 200*time.Millisecond); err != nil {
 		return "", err
 	}
 	location := "reports/" + workflow.StepID(ctx) + ".md"
 
-	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: ProgressStream})
 	if err != nil {
 		return "", err
 	}
@@ -167,8 +176,10 @@ func publishDraft(ctx context.Context, draft string) (string, error) {
 
 // abandonDraft is the compensation that ends the progress stream of a run
 // that failed.
+//
+//workflow:rollback
 func abandonDraft(ctx context.Context, line string) error {
-	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: workflows.ProgressStream})
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: ProgressStream})
 	if err != nil {
 		return err
 	}

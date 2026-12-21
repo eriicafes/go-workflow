@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/eriicafes/go-workflow/worlds"
 	"log"
 	"net/http"
 	"os"
@@ -19,7 +20,6 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/ai"
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/examples/durable-agent/workflows"
-	"github.com/eriicafes/go-workflow/examples/durable-agent/workflows/flows"
 	"github.com/eriicafes/go-workflow/workflowai"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
@@ -27,7 +27,7 @@ import (
 func main() {
 	// Chat builds its model itself. Check here that it can, so a missing key
 	// fails at startup rather than in a run.
-	if _, err := flows.LanguageModel(); err != nil {
+	if _, err := workflows.LanguageModel(); err != nil {
 		log.Fatal(err)
 	}
 	if os.Getenv("TOOL_APPROVAL_SECRET") == "" {
@@ -41,7 +41,7 @@ func main() {
 	world, err := localworld.Open(localworld.Config{
 		Dir:     ".workflows",
 		BaseURL: cmp.Or(os.Getenv("WORKFLOW_BASE_URL"), "http://localhost:"+port+"/v1/workflow"),
-	}, flows.Runners())
+	}, worlds.Linked())
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -8,7 +8,7 @@ During development, run everything in one process: the application, the
 worker that executes deliveries, and the World's HTTP handler mounted next to
 your routes. [go-dev](https://github.com/eriicafes/go-dev) runs and reloads
 that process, and the [`workflowdev`](/docs/tooling/dev) package adds the Workflow
-SDK web UI and the workflow analyzer to it.
+SDK web UI, the code generator, and the workflow analyzer to it.
 
 ```
 ┌─────────────────────────────────────────────┐
@@ -47,7 +47,8 @@ npm install --save-dev workflow @workflow/world-remote
 
 The application opens the World, runs the worker in a goroutine, and uses the
 World directly through `workflow.NewClient`. No network hop sits between the
-application and the World. The World's HTTP handler is mounted on the
+application and the World. The worker runs every runner the imported
+`workflows` package registers, from `worlds.Linked()`. The World's HTTP handler is mounted on the
 application's own mux under `/v1/workflow/`, so the web UI can reach it.
 
 ```go
@@ -66,7 +67,7 @@ func main() {
 	}
 	defer world.Close()
 
-	runners := flows.Runners()
+	runners := worlds.Linked()
 	go func() {
 		if err := postgresworld.Worker(ctx, world, runners); err != nil {
 			log.Printf("workflow worker stopped: %v", err)
@@ -120,9 +121,10 @@ func main() {
 	session := dev.New()
 	err := session.Run(dev.Cmd{
 		Run:        dev.Package("./cmd/app"),
-		Prepare:    dev.Hooks(workflowdev.Check("./...")),
-		Watch:      dev.Values("cmd", "workflows"),
-		ServerAddr: ":8080",
+		Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check("./...")),
+		Watch:        dev.Values("cmd", "workflows"),
+		WatchExclude: dev.Values("*workflow_gen.go"),
+		ServerAddr:   ":8080",
 		Commands: dev.Commands(
 			workflowdev.Web("http://localhost:8080/v1/workflow"),
 		),
@@ -140,8 +142,12 @@ go run ./cmd/dev
   `WORKFLOW_TARGET_WORLD=@workflow/world-remote` and
   `WORKFLOW_REMOTE_URL=baseURL`, so the web UI reads runs from the
   application's World.
-- **`workflowdev.Check("./...")`** runs the analyzer before every start or
-  reload (see [below](#_4-check-runners-on-every-reload)).
+- **`workflowdev.Generate()`** runs `workflowgen` before every start or
+  reload, so each package's `workflow_gen.go` registers the functions its
+  directives mark. The generated files are excluded from `Watch`, since they
+  change only when the directives do.
+- **`workflowdev.Check("./...")`** runs the analyzer after it (see
+  [below](#_4-check-runners-on-every-reload)).
 
 </Step>
 

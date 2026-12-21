@@ -30,9 +30,8 @@ chat turn is one workflow run:
 
 | Path | Contents |
 | --- | --- |
-| [`workflows`](workflows) | The `Chat` workflow type |
-| [`workflows/flows`](workflows/flows) | The `Chat` runner: a flight booking agent with a `searchFlights` tool and a `bookFlight` tool that needs approval |
-| [`cmd/server`](cmd/server) | The chat API, with a local world in `.workflows` |
+| [`workflows`](workflows) | The `Chat` workflow: its type in `chat.go`, and in `agent.go` the `chat` runner, a flight booking agent with a `searchFlights` tool and a `bookFlight` tool that needs approval. `model.go` picks the model, and `workflow_gen.go` is generated from the runner's and steps' directives |
+| [`cmd/server`](cmd/server) | The chat API, with a local world in `.workflows` that runs every registered runner (`worlds.Linked()`) |
 | [`cmd/dev`](cmd/dev) | Runs the API and the client with [go-dev](https://github.com/eriicafes/go-dev) |
 | [`web`](web) | The React client, built with Vite and Tailwind |
 
@@ -54,9 +53,11 @@ export TOOL_APPROVAL_SECRET=$(openssl rand -hex 32)
 go run ./cmd/dev
 ```
 
-`cmd/dev` checks the workflows with the analyzer, starts the API on :8080, and
-starts Vite on http://localhost:5173, which proxies `/api` to the API. The API
-rebuilds when `cmd/server`, `workflows`, or `workflowai` change.
+`cmd/dev` starts the API on :8080 and starts Vite on http://localhost:5173,
+which proxies `/api` to the API. The API rebuilds when `cmd/server`,
+`workflows`, or `workflowai` change. Before every start and reload,
+`workflowdev.Generate` regenerates `workflows/workflow_gen.go` and
+`workflowdev.Check` checks the workflows with the analyzer.
 It runs without a go-dev proxy because the local world locks `.workflows`, so
 a reload stops the old process before the new one starts.
 
@@ -80,24 +81,25 @@ the `n` UI chunks the client already received. These are the endpoints
 `WorkflowChatTransport` expects.
 
 ```go
-func Chat(ctx context.Context, input workflows.Chat) (workflows.ChatResult, error) {
+//workflow:workflow
+func chat(ctx context.Context, input Chat) (ChatResult, error) {
 	model, err := LanguageModel()
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 	messages, err := workflowai.ConvertToModelMessages(ctx, input.Messages)
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 	agent := workflowai.NewWorkflowAgent(workflowai.WorkflowAgentOptions{Model: model, Tools: tools})
 	result, err := agent.Stream(ctx, workflowai.CallOptions{
 		Messages: messages,
 	})
-	return workflows.ChatResult{Messages: result.Messages}, err
+	return ChatResult{Messages: result.Messages}, err
 }
 ```
 
-The runner builds its model with `flows.LanguageModel`, which picks the AI
+The runner builds its model with `LanguageModel`, which picks the AI
 Gateway or the Anthropic API from the environment. Every replay builds it
 again, so the model is never stored. The server also calls it at startup, so
 a missing API key fails there rather than in a run.

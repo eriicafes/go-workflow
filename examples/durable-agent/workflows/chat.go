@@ -1,6 +1,8 @@
-// Package workflows declares the example's workflow types, which the server
-// starts runs of without importing their runners.
+// Package workflows holds the example's chat workflow, its tools' steps and
+// the language model they run on.
 package workflows
+
+//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
 
 import (
 	"github.com/digitallysavvy/go-ai/pkg/ai"

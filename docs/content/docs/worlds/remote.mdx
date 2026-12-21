@@ -71,7 +71,7 @@ if err != nil {
 	log.Fatal(err)
 }
 mux := http.NewServeMux()
-mux.Handle("POST /.well-known/workflow/v1/flow", remote.Queue(world, flows.Runners()))
+mux.Handle("POST /.well-known/workflow/v1/flow", remote.Queue(world, worlds.Linked()))
 ```
 
 The runs and messages the app's runtime writes go through the World's RPC. A
@@ -106,7 +106,7 @@ given to `Queue` decides in its place, such as by a signature or the caller's
 address:
 
 ```go
-flow := remote.Queue(world, flows.Runners(), func(next http.Handler) http.Handler {
+flow := remote.Queue(world, worlds.Linked(), func(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !verifySignature(r) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)

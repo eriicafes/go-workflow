@@ -20,7 +20,7 @@ goroutine once it is due. A failing delivery is tried at most three times and
 then left queued.
 
 ```go
-world := testworld.New(flows.Runners())
+world := testworld.New(worlds.Linked())
 defer world.Close()
 
 ctx = workflow.NewContext(ctx, workflow.NewClient(world))
@@ -63,7 +63,7 @@ executes them with a `core.Runtime` and acknowledges each with `Acknowledge`,
 or puts it back with `Redeliver` when the result asks for it again.
 
 ```go
-runners := flows.Runners()
+runners := worlds.Linked()
 world := testworld.NewManual(runners)
 runtime := core.NewRuntime(world)
 
