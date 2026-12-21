@@ -6,9 +6,9 @@ waits, hooks, and stream chunks in a SQLite database, `world.db` in its data
 directory, and delivers queued work in-process from an in-memory queue.
 
 ```go
-runners := worlds.Linked()
+registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
+world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, registry)
 if err != nil {
 	return err
 }

@@ -44,9 +44,12 @@ func TestCancellationConstructorsReturnErrorsInStepContext(t *testing.T) {
 		}
 		return cancellationOutput{}, nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
 		return workflow.Step(ctx, step, struct{}{})
-	}), workflow.UseStep(step)))
+	})
+	workflow.RegisterStep(registry, step)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer stop()
@@ -75,7 +78,8 @@ func TestCancelledStepRecordsItsOwnResultAndAbortsWithoutRetry(t *testing.T) {
 		<-ctx.Done()
 		return "", context.Cause(ctx)
 	}
-	runners := worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
+	runners := new(workflow.Registry)
+	workflow.Register(runners, func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
 		cancelCtx, cancel, err := workflow.WithCancelCause(ctx)
 		if err != nil {
 			return cancellationOutput{}, err
@@ -97,7 +101,10 @@ func TestCancelledStepRecordsItsOwnResultAndAbortsWithoutRetry(t *testing.T) {
 		_, threwErr := threw.Value(ctx)
 		retried := threwErr != nil && strings.HasSuffix(threwErr.Error(), "failed after 1 retry: stop work")
 		return cancellationOutput{Cause: cause, Cancelled: aborted(err) && retried}, nil
-	}), workflow.UseStep(sawStep), workflow.UseStep(gaveUpStep), workflow.UseStep(threwStep, workflow.StepOptions{MaxRetries: 1}))
+	})
+	workflow.RegisterStep(runners, sawStep)
+	workflow.RegisterStep(runners, gaveUpStep)
+	workflow.RegisterStep(runners, threwStep, workflow.StepOptions{MaxRetries: 1})
 	// The steps run inline, at once, while the flow cancels them.
 	world := testworld.New(runners)
 	defer world.Close()
@@ -139,14 +146,17 @@ func TestStepCanCancelItsDurableContext(t *testing.T) {
 		<-ctx.Done()
 		return struct{}{}, ctx.Err()
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
 		cancelCtx, _, err := workflow.WithCancel(ctx)
 		if err != nil {
 			return cancellationOutput{}, err
 		}
 		_, err = workflow.Step(cancelCtx, step, struct{}{})
 		return cancellationOutput{Cancelled: aborted(err)}, nil
-	}), workflow.UseStep(step)))
+	})
+	workflow.RegisterStep(registry, step)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -173,7 +183,8 @@ func TestCancelAnyPreservesBaseValuesAndObservesEverySource(t *testing.T) {
 				observed <- !controller && workflow.GetWorkflowMetadata(ctx).RunID != "" && context.Cause(ctx).Error() == "chosen source"
 				return struct{}{}, nil
 			}
-			world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
+			registry := new(workflow.Registry)
+			workflow.Register(registry, func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
 				base, cancelBase, err := workflow.WithCancelCause(context.WithValue(ctx, valueKey{}, "base value"))
 				if err != nil {
 					return cancellationOutput{}, err
@@ -206,7 +217,9 @@ func TestCancelAnyPreservesBaseValuesAndObservesEverySource(t *testing.T) {
 				}
 				_, err = workflow.Step(combined, step, struct{}{})
 				return cancellationOutput{Cause: context.Cause(combined).Error(), Cancelled: err == nil}, nil
-			}), workflow.UseStep(step)))
+			})
+			workflow.RegisterStep(registry, step)
+			world := testworld.New(registry)
 			defer world.Close()
 			ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 3*time.Second)
 			defer stop()
@@ -292,7 +305,8 @@ func TestDeadlineCancellationStopsWorkWithoutCancellingRun(t *testing.T) {
 					}
 					return struct{}{}, ctx.Err()
 				}
-				runners := worlds.Runners(workflow.Use(func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
+				runners := new(workflow.Registry)
+				workflow.Register(runners, func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
 					var cancelCtx context.Context
 					var cancel func() error
 					var err error
@@ -329,7 +343,8 @@ func TestDeadlineCancellationStopsWorkWithoutCancellingRun(t *testing.T) {
 						Cancelled: (test.sleep && errors.Is(err, workflow.FatalError(context.Canceled)) || aborted(err)) &&
 							errors.Is(context.Cause(cancelCtx), wantCause),
 					}, nil
-				}), workflow.UseStep(step))
+				})
+				workflow.RegisterStep(runners, step)
 				// The step runs inline, and the flow sees the deadline pass
 				// while it runs.
 				world := testworld.New(runners)

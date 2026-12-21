@@ -140,10 +140,13 @@ func namedStep(context.Context, struct{}) (struct{}, error) { return struct{}{},
 func TestFlowDeliveryNamesTheInlineStepTheRuntimeRan(t *testing.T) {
 	all, queue, _ := newWorlds(t, 1)
 	world := all[0]
-	consumer := Queue(world, worlds.Runners(workflow.Use(func(ctx context.Context, _ namedStepInput) (namedStepOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ namedStepInput) (namedStepOutput, error) {
 		_, err := workflow.Step(ctx, namedStep, struct{}{})
 		return namedStepOutput{}, err
-	}), workflow.UseStep(namedStep)))
+	})
+	workflow.RegisterStep(registry, namedStep)
+	consumer := Queue(world, registry)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, namedStepInput{})

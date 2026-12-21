@@ -3,6 +3,9 @@ package core
 import (
 	"context"
 	"testing"
+	"time"
+
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func TestLimitsReadTheReplayTimeoutAndEventCeilingFromTheEnvironment(t *testing.T) {
@@ -29,4 +32,74 @@ func TestLimitsReadTheReplayTimeoutAndEventCeilingFromTheEnvironment(t *testing.
 			}
 		})
 	}
+}
+
+func TestLimitsReadTheInlineStepLimitsFromTheEnvironment(t *testing.T) {
+	for _, test := range []struct {
+		name, steps, timeout, margin string
+		wantSteps                    *uint32
+		wantDuration, wantMargin     *protocol.Millis
+	}{
+		{name: "unset"},
+		{name: "set", steps: "8", timeout: "30000", margin: "5000", wantSteps: ptr[uint32](8), wantDuration: ptr[protocol.Millis](30000), wantMargin: ptr[protocol.Millis](5000)},
+		{name: "zero", steps: "0", timeout: "0", margin: "0", wantSteps: ptr[uint32](0), wantMargin: ptr[protocol.Millis](0)},
+		{name: "clamped", steps: "40", wantSteps: ptr[uint32](16)},
+		{name: "invalid", steps: "-1", timeout: "soon", margin: "-5"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("WORKFLOW_MAX_INLINE_STEPS", test.steps)
+			t.Setenv("WORKFLOW_V2_TIMEOUT_MS", test.timeout)
+			t.Setenv("WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS", test.margin)
+			got := limits(context.Background())
+			if !equal(got.MaxInlineSteps, test.wantSteps) {
+				t.Errorf("MaxInlineSteps = %v, want %v", got.MaxInlineSteps, test.wantSteps)
+			}
+			if !equal(got.MaxInlineStepsDuration, test.wantDuration) {
+				t.Errorf("MaxInlineStepsDuration = %v, want %v", got.MaxInlineStepsDuration, test.wantDuration)
+			}
+			if !equal(got.InlineStepDeadlineMargin, test.wantMargin) {
+				t.Errorf("InlineStepDeadlineMargin = %v, want %v", got.InlineStepDeadlineMargin, test.wantMargin)
+			}
+		})
+	}
+}
+
+func TestLimitsSetTheInlineWindowFromTheDeadline(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		deadline time.Duration
+		want     *protocol.Millis
+	}{
+		{name: "none"},
+		{name: "short", deadline: 5 * time.Minute},
+		{name: "ten minutes", deadline: 15 * time.Minute, want: ptr(protocol.Millis(5 * 60 * 1000))},
+		{name: "twenty-five minutes", deadline: 30 * time.Minute, want: ptr(protocol.Millis(10 * 60 * 1000))},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("WORKFLOW_V2_TIMEOUT_MS", "")
+			ctx := context.Background()
+			if test.deadline > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, test.deadline)
+				defer cancel()
+			}
+			if got := limits(ctx).MaxInlineStepsDuration; !equal(got, test.want) {
+				t.Errorf("MaxInlineStepsDuration = %v, want %v", got, test.want)
+			}
+		})
+	}
+	t.Run("environment first", func(t *testing.T) {
+		t.Setenv("WORKFLOW_V2_TIMEOUT_MS", "1000")
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+		if got := limits(ctx).MaxInlineStepsDuration; !equal(got, ptr[protocol.Millis](1000)) {
+			t.Errorf("MaxInlineStepsDuration = %v, want 1000", got)
+		}
+	})
+}
+
+func ptr[T any](value T) *T { return &value }
+
+func equal[T comparable](a, b *T) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }

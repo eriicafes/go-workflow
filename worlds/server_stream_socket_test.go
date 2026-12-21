@@ -272,9 +272,11 @@ func (socketClientInput) Workflow(socketClientOutput) {}
 // TestHTTPClientWritesStreamsOverTheSocket checks that a remote client's
 // writer reaches the server's stream through its socket.
 func TestHTTPClientWritesStreamsOverTheSocket(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(context.Context, socketClientInput) (socketClientOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(context.Context, socketClientInput) (socketClientOutput, error) {
 		return socketClientOutput{}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	server, upgrades := socketServer(t, world)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewHTTPClient(server.URL+"/v1/workflow")), 5*time.Second)

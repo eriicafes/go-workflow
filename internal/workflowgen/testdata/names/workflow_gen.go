@@ -4,13 +4,13 @@
 
 package names
 
-import (
-	"github.com/eriicafes/go-workflow"
-	worlds2 "github.com/eriicafes/go-workflow/worlds"
-)
+import workflow2 "github.com/eriicafes/go-workflow"
 
-func init() {
-	worlds2.Register(
-		workflow.Use(Run),
-	)
+func init() { workflow2.RegisterLazy(nil, workflowRunners{}) }
+
+// workflowRunners registers the package's marked workflows and steps.
+type workflowRunners struct{}
+
+func (workflowRunners) Register(r2 *workflow2.Registry) {
+	workflow2.Register(r2, Run)
 }

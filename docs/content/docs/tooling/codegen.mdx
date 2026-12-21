@@ -5,11 +5,12 @@ icon: FileCode
 sidebarTitle: "Codegen"
 ---
 
-Every workflow and step a World runs is registered with its runners:
-`workflow.Use` for a workflow, `workflow.UseStep` for a step and
-`workflow.UseRollback` for a compensation. The `workflowgen` command writes
-that registration for you from comments on the functions, in a file beside
-them, so a package's workflows are registered wherever the package is linked.
+Every workflow and step a World runs is registered in a `workflow.Registry`:
+`workflow.Register` for a workflow, `workflow.RegisterStep` for a step and
+`workflow.RegisterRollback` for a compensation. The `workflowgen` command writes that registration for
+you from comments on the functions, in a file beside them, so a package's
+workflows are registered in the default registry wherever the package is
+linked.
 
 ## Directives
 
@@ -58,17 +59,17 @@ Run `workflowgen` with `go generate` from the package. It writes
 
 package workflows
 
-import (
-	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
-)
+import "github.com/eriicafes/go-workflow"
 
-func init() {
-	worlds.Register(
-		workflow.Use(generateReport),
-		workflow.UseStep(render),
-		workflow.UseStep(upload, workflow.StepOptions{MaxRetries: 5}),
-	)
+func init() { workflow.RegisterLazy(nil, workflowRunners{}) }
+
+// workflowRunners registers the package's marked workflows and steps.
+type workflowRunners struct{}
+
+func (workflowRunners) Register(r *workflow.Registry) {
+	workflow.Register(r, generateReport)
+	workflow.RegisterStep(r, render)
+	workflow.RegisterStep(r, upload, workflow.StepOptions{MaxRetries: 5})
 }
 ```
 
@@ -76,59 +77,73 @@ func init() {
 writes the file in each package that has directives, so one call can cover a
 module: `go run github.com/eriicafes/go-workflow/cmd/workflowgen ./...`. It
 removes a generated file from a package that no longer marks any function. The
-output is sorted, workflows first, then steps and rollbacks, each by name, so
+output is sorted, workflows first, then steps, each by name, so
 running it again writes the same file, and a file is only rewritten when its
 content changes.
 
 With [go-dev](/docs/tooling/dev), `workflowdev.Generate` runs it before every
 start or reload, so there is nothing to run by hand.
 
-## Linked runners
+## The default registry
 
-`worlds.Linked()` returns every runner registered in the binary. Pass it to the
-World or worker that executes deliveries, and import the packages whose runners
-it executes:
+`workflow.Registered()` returns the default registry, which holds the workflows
+and steps of every package whose `workflow_gen.go` is linked into the binary.
+Pass it to the World or worker that executes deliveries, and import the
+packages whose runners it executes:
 
 ```go
 import (
 	_ "example.com/app/workflows"
-	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow"
 )
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, worlds.Linked())
+world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
 ```
 
-A package's runners are linked only into binaries that import it. Two runners
-registered with one name panic at startup.
+A package's runners are registered only in binaries that import it. Two
+runners registered with one name make the registry panic.
 
 ## Clients
 
 Code that only starts and reads runs imports the same package, for its input
-and output types. A registered runner stays in every binary that imports its
-package, so build such binaries with the `workflow_client` tag, which leaves
-the generated files out:
+and output types, and needs no build flags. `init` hands the default registry,
+with `workflow.RegisterLazy`, a value whose `Register` method registers the
+runners. The registry calls it the first time it is read, by `Runners` or
+`Execute`, so in a binary that never reads `workflow.Registered()` the linker
+drops that method, the runners, and the code only they call. A package's
+other imports are still linked, so keep a dependency only the runners need,
+such as a database driver, out of the client by giving it its own package.
+
+The linker keeps every exported method of a binary that looks up methods by
+name with reflection, as `text/template` and `html/template` do. Such a client
+still runs correctly, but links the runners' code. Build it with the
+`workflow_client` tag, which leaves the generated files out, to drop them:
 
 ```sh
 go build -tags workflow_client ./cmd/app
 ```
 
-The runners are then unreferenced, and the linker drops them and the code only
-they call. A package's other imports are still linked, so keep a dependency only
-the runners need, such as a database driver, out of the client by giving it its
-own package.
-
 ## Registering by hand
 
-`workflow.Use`, `UseStep` and `UseRollback` work without directives. Pass
-runners `workflowgen` cannot write, such as methods whose receiver holds their
-dependencies, to `Linked`, which adds them to the registered ones:
+`workflow.Register` and `workflow.RegisterStep` work without directives.
+Register runners `workflowgen` cannot write, such as methods whose receiver
+holds their dependencies, in the default registry by passing a nil
+`*workflow.Registry`, beside the generated ones:
 
 ```go
-runners := worlds.Linked(workflow.UseStep(mailer.send))
+workflow.RegisterStep(nil, mailer.send)
 ```
 
-`worlds.Runners(...)` builds a set of only the runners you pass, for a test or
-a World that should not execute every linked workflow.
+A registry of your own, whose zero value is ready to use, holds only the
+runners registered in it, for a test or a World that should not execute every
+linked workflow:
+
+```go
+registry := new(workflow.Registry)
+workflow.Register(registry, generateReport)
+workflow.RegisterStep(registry, render)
+world := testworld.New(registry)
+```
 
 ## Checks
 

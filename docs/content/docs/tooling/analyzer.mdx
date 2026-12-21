@@ -24,14 +24,13 @@ reload.
 
 ### Registration
 
-Every function passed to `workflow.Use` must be a valid runner: a named
+Every function passed to `workflow.Register` must be a valid runner: a named
 function, or a method value such as `f.Report` whose receiver holds the
 runner's dependencies. Method runners' bodies are checked like functions'.
 
 | Diagnostic | Cause |
 | --- | --- |
-| `workflow.Use requires one workflow function` | `Use` called with the wrong number of arguments. |
-| `workflow.Use requires a named workflow function or method` | A closure or function variable passed to `Use`. |
+| `workflow.Register requires a named workflow function or method` | A closure or function variable passed to `Register`. |
 | `workflow function must be func(context.Context, NamedInput) (Output, error)` | Wrong runner signature. |
 | `workflow input must be a named package type` | Input is not a named type. |
 | `<Input> must declare Workflow(<Output>)` | Input type does not embed `workflow.Struct[<Output>]` or have a matching `Workflow` method. |
@@ -44,17 +43,17 @@ writes.
 
 | Diagnostic | Cause |
 | --- | --- |
-| `unknown workflow directive //workflow:<name>, use //workflow:workflow, //workflow:step or //workflow:rollback` | A misspelled directive. |
+| `workflow directive must be //workflow:workflow or //workflow:step` | A `//workflow:` directive with no name. |
+| `unknown workflow directive //workflow:<name>, use //workflow:workflow or //workflow:step` | A misspelled directive. |
 | `//workflow:workflow takes no options` | Options on a workflow directive. |
-| `unknown <kind> option "<option>", the only option is maxRetries=N` | A step or rollback option other than `maxRetries`. |
-| `<kind> option maxRetries is repeated` | `maxRetries` given twice. |
-| `<kind> option maxRetries must be a non-negative integer, not "<value>"` | A negative or non-numeric `maxRetries`. |
+| `unknown step option "<option>", the only option is maxRetries=N` | A step option other than `maxRetries`. |
+| `step option maxRetries is repeated` | `maxRetries` given twice. |
+| `step option maxRetries must be a non-negative integer, not "<value>"` | A negative or non-numeric `maxRetries`. |
 | `<Func> has more than one workflow directive` | A function marked twice. |
 | `workflow directive must mark a function, not a method` | A directive on a method. |
 | `workflow directive must mark a non-generic function` | A directive on a generic function. |
 | `workflow directive must be in a function's doc comment` | A directive anywhere else. |
 | `step function must be func(context.Context, Input) (Output, error)` | Wrong step signature. |
-| `rollback function must be func(context.Context, Input) error` | Wrong rollback signature. |
 | `<Func> is not registered in workflow_gen.go, run workflowgen` | A function marked since the file was generated. |
 | `workflow_gen.go is out of date, run workflowgen` | A generated file that registers a function no longer marked, or with other retries. |
 

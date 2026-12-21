@@ -19,9 +19,11 @@ type addArgs struct {
 // A workflow whose input embeds StructArgs takes its fields as an argument list,
 // as a Workflow SDK caller passes them.
 func TestArgsAreTheWorkflowsArgumentList(t *testing.T) {
-	world := testworld.New(worlds.Runners(Use(func(_ context.Context, input addArgs) (int, error) {
+	registry := new(Registry)
+	Register(registry, func(_ context.Context, input addArgs) (int, error) {
 		return input.A + input.B, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	// The first run in the process compiles the native core, which takes
 	// seconds under the race detector.

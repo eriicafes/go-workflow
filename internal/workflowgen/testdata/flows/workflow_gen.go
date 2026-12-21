@@ -4,17 +4,17 @@
 
 package flows
 
-import (
-	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
-)
+import "github.com/eriicafes/go-workflow"
 
-func init() {
-	worlds.Register(
-		workflow.Use(Generate),
-		workflow.UseStep(Render),
-		workflow.UseStep(Upload, workflow.StepOptions{MaxRetries: 5}),
-		workflow.UseStep(notify, workflow.StepOptions{MaxRetries: 0}),
-		workflow.UseRollback(Revert),
-	)
+func init() { workflow.RegisterLazy(nil, workflowRunners{}) }
+
+// workflowRunners registers the package's marked workflows and steps.
+type workflowRunners struct{}
+
+func (workflowRunners) Register(r *workflow.Registry) {
+	workflow.Register(r, Generate)
+	workflow.RegisterStep(r, Render)
+	workflow.RegisterStep(r, Upload, workflow.StepOptions{MaxRetries: 5})
+	workflow.RegisterStep(r, notify, workflow.StepOptions{MaxRetries: 0})
+	workflow.RegisterRollback(r, Revert)
 }

@@ -4,13 +4,13 @@
 
 package stale /* want `workflow_gen.go is out of date, run workflowgen` */
 
-import (
-	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
-)
+import "github.com/eriicafes/go-workflow"
 
-func init() {
-	worlds.Register(
-		workflow.UseStep(Charge),
-	)
+func init() { workflow.RegisterLazy(nil, workflowRunners{}) }
+
+// workflowRunners registers the package's marked workflows and steps.
+type workflowRunners struct{}
+
+func (workflowRunners) Register(r *workflow.Registry) {
+	workflow.RegisterStep(r, Charge)
 }

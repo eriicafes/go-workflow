@@ -4,26 +4,26 @@
 
 package workflows
 
-import (
-	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
-)
+import "github.com/eriicafes/go-workflow"
 
-func init() {
-	worlds.Register(
-		workflow.Use(generateReport),
-		workflow.Use(publishReport),
-		workflow.UseStep(announce),
-		workflow.UseStep(compileReport),
-		workflow.UseStep(draftSection),
-		workflow.UseStep(endProgress),
-		workflow.UseStep(publishDraft),
-		workflow.UseStep(reviseDraft),
-		workflow.UseStep(searchSources),
-		workflow.UseStep(summarizeSource),
-		workflow.UseStep(writeDraft),
-		workflow.UseStep(writeProgress),
-		workflow.UseRollback(abandonDraft),
-		workflow.UseRollback(failProgress),
-	)
+func init() { workflow.RegisterLazy(nil, workflowRunners{}) }
+
+// workflowRunners registers the package's marked workflows and steps.
+type workflowRunners struct{}
+
+func (workflowRunners) Register(r *workflow.Registry) {
+	workflow.Register(r, generateReport)
+	workflow.Register(r, publishReport)
+	workflow.RegisterStep(r, announce)
+	workflow.RegisterStep(r, compileReport)
+	workflow.RegisterStep(r, draftSection)
+	workflow.RegisterStep(r, endProgress)
+	workflow.RegisterStep(r, publishDraft)
+	workflow.RegisterStep(r, reviseDraft)
+	workflow.RegisterStep(r, searchSources)
+	workflow.RegisterStep(r, summarizeSource)
+	workflow.RegisterStep(r, writeDraft)
+	workflow.RegisterStep(r, writeProgress)
+	workflow.RegisterRollback(r, abandonDraft)
+	workflow.RegisterRollback(r, failProgress)
 }

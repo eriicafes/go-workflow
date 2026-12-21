@@ -26,9 +26,11 @@ func (streamInput) Workflow(streamOutput)         {}
 func (streamStepInput) Workflow(streamStepOutput) {}
 
 func TestRunStreamsReadFromAChunkIndex(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input streamInput) (streamOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -86,9 +88,11 @@ func TestRunStreamsReadFromAChunkIndex(t *testing.T) {
 }
 
 func TestWriteValueWritesAValueChunk(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input streamInput) (streamOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -123,9 +127,11 @@ func TestWriteValueWritesAValueChunk(t *testing.T) {
 }
 
 func TestNamedStreamReadsLastChunksAndClosedWritersRejectWrites(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input streamInput) (streamOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -184,9 +190,12 @@ func TestStepStreamReaderAndWriterUseTheActiveStep(t *testing.T) {
 		data, err := io.ReadAll(reader)
 		return streamStepOutput{Data: string(data)}, err
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ streamStepInput) (streamStepOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ streamStepInput) (streamStepOutput, error) {
 		return workflow.Step(ctx, readOwnStream, struct{}{})
-	}), workflow.UseStep(readOwnStream)))
+	})
+	workflow.RegisterStep(registry, readOwnStream)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -233,10 +242,13 @@ func TestWritersDoNotWaitForEachOther(t *testing.T) {
 		// second is still open: the step stores its chunk on return.
 		return struct{}{}, nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ interleaveInput) (interleaveOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ interleaveInput) (interleaveOutput, error) {
 		_, err := workflow.Step(ctx, interleave, struct{}{})
 		return interleaveOutput{}, err
-	}), workflow.UseStep(interleave)))
+	})
+	workflow.RegisterStep(registry, interleave)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -308,9 +320,11 @@ func TestStreamWritesAndReadsRecordClientSpans(t *testing.T) {
 	previous := otel.GetTracerProvider()
 	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
 	defer otel.SetTracerProvider(previous)
-	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input streamInput) (streamOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()

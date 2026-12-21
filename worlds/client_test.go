@@ -98,10 +98,13 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 func increment(_ context.Context, value int) (int, error) { return value + 1, nil }
 
 func TestNewClientExecutesWorkflowAndDurableStep(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input clientInput) (clientOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input clientInput) (clientOutput, error) {
 		value, err := workflow.Step(ctx, increment, input.Value)
 		return clientOutput{Value: value}, err
-	}), workflow.UseStep(increment)))
+	})
+	workflow.RegisterStep(registry, increment)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
@@ -119,9 +122,11 @@ func TestNewClientExecutesWorkflowAndDurableStep(t *testing.T) {
 }
 
 func TestNewHTTPClientExecutesWorkflow(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input clientInput) (clientOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
 		return clientOutput{Value: input.Value}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
@@ -217,9 +222,11 @@ func (f roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, erro
 }
 
 func TestHTTPClientWritesAndReadsRunStreams(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(_ context.Context, input clientInput) (clientOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
 		return clientOutput{Value: input.Value}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)

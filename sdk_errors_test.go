@@ -71,7 +71,8 @@ func TestSDKStepErrorsThatAreNotFatalAreRetried(t *testing.T) {
 		}
 		return struct{}{}, nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ sdkRetriedInput) (sdkRetriedOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ sdkRetriedInput) (sdkRetriedOutput, error) {
 		var results []*workflow.Result[struct{}]
 		for _, name := range names {
 			results = append(results, workflow.Background(ctx, step, name))
@@ -82,7 +83,9 @@ func TestSDKStepErrorsThatAreNotFatalAreRetried(t *testing.T) {
 			}
 		}
 		return sdkRetriedOutput{}, nil
-	}), workflow.UseStep(step, workflow.StepOptions{MaxRetries: 1})))
+	})
+	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 1})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
@@ -107,10 +110,13 @@ func TestSDKAnErrorWrappingAFatalErrorIsNotRetried(t *testing.T) {
 		attempts.add("fatal")
 		return struct{}{}, fmt.Errorf("context violation: %w", workflow.FatalError(errors.New("never succeeds")))
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ sdkWrappedFatalInput) (sdkWrappedFatalOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ sdkWrappedFatalInput) (sdkWrappedFatalOutput, error) {
 		_, err := workflow.Step(ctx, step, struct{}{})
 		return sdkWrappedFatalOutput{}, err
-	}), workflow.UseStep(step, workflow.StepOptions{MaxRetries: 3})))
+	})
+	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 3})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
@@ -172,20 +178,20 @@ func awaitChildInStep(t *testing.T, fail bool) awaitedChild {
 		mutex.Unlock()
 		return struct{}{}, err
 	}
-	world := testworld.New(worlds.Runners(
-		workflow.Use(func(ctx context.Context, input sdkChildInput) (sdkChildOutput, error) {
-			if input.Fail {
-				return sdkChildOutput{}, errors.New("boom")
-			}
-			_, err := workflow.Timer(ctx, time.Hour).Value(ctx)
-			return sdkChildOutput{}, err
-		}),
-		workflow.Use(func(ctx context.Context, input sdkAwaitChildInput) (sdkAwaitChildOutput, error) {
-			_, err := workflow.Step(ctx, step, input.RunID)
-			return sdkAwaitChildOutput{}, err
-		}),
-		workflow.UseStep(step, workflow.StepOptions{MaxRetries: 3}),
-	))
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input sdkChildInput) (sdkChildOutput, error) {
+		if input.Fail {
+			return sdkChildOutput{}, errors.New("boom")
+		}
+		_, err := workflow.Timer(ctx, time.Hour).Value(ctx)
+		return sdkChildOutput{}, err
+	})
+	workflow.Register(registry, func(ctx context.Context, input sdkAwaitChildInput) (sdkAwaitChildOutput, error) {
+		_, err := workflow.Step(ctx, step, input.RunID)
+		return sdkAwaitChildOutput{}, err
+	})
+	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 3})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()

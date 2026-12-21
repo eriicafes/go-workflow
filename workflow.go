@@ -9,7 +9,7 @@
 // code can Start a workflow from the type alone.
 //
 // A runner executes the workflow. It is a function func(context.Context, In)
-// (Out, error) registered with Use, and it calls steps through Step,
+// (Out, error) registered with Register, and it calls steps through Step,
 // Background, Map, and All. Steps do the real work and side effects.
 //
 // # Runs
@@ -613,11 +613,8 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (Stream
 	return newStreamWriter(ctx, r.client, r.id, writerOption(options).Name, frame)
 }
 
-// Use registers fn as the runner of workflow In. Pass the returned Runner to
-// worlds.Runners so the runtime can execute the workflow. fn replays on every
-// delivery, so it must be deterministic. It does side effects only through
-// steps and reads time only through Now.
-func Use[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) worlds.Runner {
+// workflowRunner returns the Runner that executes workflow In with fn.
+func workflowRunner[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) worlds.Runner {
 	name := worlds.WorkflowName[In]()
 	return worlds.NewRunner(name, func(ctx context.Context, raw []byte) ([]byte, error) {
 		execution, ok := core.ExecutionFromContext(ctx)

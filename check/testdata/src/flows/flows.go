@@ -15,7 +15,7 @@ type Output struct{ Name string }
 
 func (Input) Workflow(Output) {}
 
-var _ = workflow.Use(Report)
+func init() { workflow.Register(nil, Report) }
 
 // Embedding workflow.Struct declares the output.
 type Embedded struct {
@@ -23,7 +23,7 @@ type Embedded struct {
 	Name string
 }
 
-var _ = workflow.Use(RunEmbedded)
+func init() { workflow.Register(nil, RunEmbedded) }
 
 func RunEmbedded(ctx context.Context, in Embedded) (Output, error) { return Output{Name: in.Name}, nil }
 
@@ -32,7 +32,7 @@ type Mismatched struct {
 	workflow.Struct[Input]
 }
 
-var _ = workflow.Use(RunMismatched) // want `flows.Mismatched must declare Workflow\(flows.Output\)`
+func init() { workflow.Register(nil, RunMismatched) } // want `flows.Mismatched must declare Workflow\(flows.Output\)`
 
 func RunMismatched(ctx context.Context, in Mismatched) (Output, error) { return Output{}, nil }
 
@@ -79,7 +79,7 @@ func Report(ctx context.Context, in Input) (Output, error) {
 // A method runner's body is checked like a function's.
 type Flows struct{ Prefix string }
 
-var _ = workflow.Use((&Flows{}).Run)
+func init() { workflow.Register(nil, (&Flows{}).Run) }
 
 func (f *Flows) Run(ctx context.Context, in Input) (Output, error) {
 	_ = time.Now() // want `workflow body calls time.Now, use workflow.Now instead`
@@ -91,4 +91,6 @@ func (f *Flows) step(ctx context.Context, in Input) (Output, error) {
 }
 
 // A closure is not a named runner.
-var _ = workflow.Use(func(ctx context.Context, in Input) (Output, error) { return Output{}, nil }) // want `workflow.Use requires a named workflow function or method`
+func init() {
+	workflow.Register(nil, func(ctx context.Context, in Input) (Output, error) { return Output{}, nil }) // want `workflow.Register requires a named workflow function or method`
+}

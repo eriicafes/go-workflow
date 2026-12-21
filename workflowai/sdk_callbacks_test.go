@@ -1085,7 +1085,7 @@ func sdkCallbacksSetup(responses ...func() ([]provider.StreamChunk, error)) {
 // result and the UI chunks of its stream.
 func sdkCallbacksRun(t *testing.T, messages ...workflowai.ModelMessage) (workflowai.Result, []ai.UIMessageChunk, error) {
 	t.Helper()
-	world := testworld.New(testRunners(workflow.Use(SDKCallbacksChatRunner)))
+	world := testworld.New(testRunners(SDKCallbacksChatRunner))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, SDKCallbacksChat{Messages: messages})

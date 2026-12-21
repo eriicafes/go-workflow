@@ -9,106 +9,105 @@ import (
 	"time"
 
 	workflow "github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
 )
 
-var fixtures = []worlds.Runner{
-	workflow.Use(addTenRun),
-	workflow.Use(promiseAllRun),
-	workflow.Use(promiseRaceRun),
-	workflow.Use(promiseAnyRun),
-	workflow.Use(nullByteRun),
-	workflow.Use(sleepingRun),
-	workflow.Use(parallelSleepRun),
-	workflow.Use(sleepWithSequentialStepsRun),
-	workflow.Use(stepWinsRaceRun),
-	workflow.Use(sleepWinsRaceRun),
-	workflow.Use(errorRetrySuccessRun),
-	workflow.Use(errorRetryFatalRun),
-	workflow.Use(errorRetryDisabledRun),
-	workflow.Use(errorRetryCustomDelayRun),
-	workflow.Use(errorFatalCatchableRun),
-	workflow.Use(hookRun),
-	workflow.Use(hookCleanupTestRun),
-	workflow.Use(hookDisposeTestRun),
-	workflow.Use(hookGetConflictRun),
-	workflow.Use(hookGetConflictWithPriorStepRun),
-	workflow.Use(hookGetConflictWithParallelStepRun),
-	workflow.Use(hookGetConflictThenStepParallelRun),
-	workflow.Use(hookMinRetentionRun),
-	workflow.Use(hookClaimOnlyMutexRun),
-	workflow.Use(hookAdoptOwnerResultRun),
-	workflow.Use(hookSignalOwnerRun),
-	workflow.Use(hookTokenReuseLoopRun),
-	workflow.Use(hookWithSleepRun),
-	workflow.Use(hookWithSleepFinalStepRun),
-	workflow.Use(retainedInterleavingRun),
-	workflow.Use(hookRaceAfterLostRaceRun),
-	workflow.Use(hookRaceLoopAfterLostRacesRun),
-	workflow.Use(hookRaceOncePromiseRun),
-	workflow.Use(outputStreamRun),
-	workflow.Use(outputStreamInsideStepRun),
-	workflow.Use(utf8StreamRun),
-	workflow.Use(writableForwardedChildRun),
-	workflow.Use(writableForwardedFromWorkflowRun),
-	workflow.Use(writableForwardedFromStepRun),
-	workflow.Use(sleepInLoopRun),
-	workflow.Use(promiseRaceStressTestRun),
-	workflow.Use(parallelBranchesAdvanceIndependentlyRun),
-	workflow.Use(metadataFromHelperRun),
-	workflow.Use(childRun),
-	workflow.Use(spawnWorkflowFromStepRun),
-	workflow.Use(errorStepThrowFatalRoundTripRun),
-	workflow.Use(errorWorkflowThrowFatalRoundTripRun),
-	workflow.Use(setAttributesRun),
-	workflow.Use(setAttributesInsideStepRun),
-	workflow.Use(setAttributesThrowsAfterRun),
-	workflow.Use(abortTimeoutRun),
-	workflow.Use(abortParallelRun),
-	workflow.Use(abortFromStepRun),
-	workflow.Use(abortAlreadyAbortedRun),
-	workflow.Use(abortReasonRun),
-	workflow.Use(abortAfterCompletionRun),
-	workflow.Use(abortViaHookRun),
-	workflow.Use(abortSurvivesReplayRun),
-	workflow.Use(abortThrowIfAbortedRun),
-	workflow.Use(abortReasonTypesRun),
-	workflow.Use(abortFetchInFlightRun),
-	workflow.Use(abortVoidSleepTimeoutRun),
-	workflow.Use(abortFetchUncaughtRun),
-	workflow.Use(abortDeterministicBranchRun),
-	workflow.Use(abortListenerRun),
-	workflow.Use(abortThrowIfAbortedMidFlightRun),
-	workflow.Use(abortDeterministicBranchFromStepRun),
-	workflow.Use(abortAnyInWorkflowRun),
-	workflow.Use(abortAnyInStepRun),
-	workflow.Use(webhookRun),
-	workflow.Use(parallelStepsThenWebhookRun),
-	workflow.Use(childWithHookSignalRun),
-	workflow.Use(startFromRun),
-	workflow.Use(fibonacciRun),
-	workflow.Use(slowChildRun),
-	workflow.Use(awaitChildReturnValueRun),
-	workflow.Use(gatedChildRun),
-	workflow.Use(awaitChildrenFanOutRun),
-	workflow.Use(hookSupersedeOwnerRun),
-	workflow.Use(hookForceClaimVictimRun),
-	workflow.Use(hookForceClaimVictimForcedRun),
-	workflow.Use(hookForceClaimClaimerRun),
-	workflow.Use(hookForceClaimIteratingVictimRun),
-	workflow.Use(hookForceClaimCollectorRun),
-	workflow.Use(hookForceClaimRetainedVictimRun),
-	workflow.Use(hookForceClaimOwnHookRun),
-	workflow.Use(hookForceClaimTolerantClaimerRun),
-	workflow.Use(distributedAbortControllerRun),
-	workflow.Use(fetchRun),
-	workflow.Use(serializationErrorStepArgsCaughtRun),
-	workflow.Use(serializationErrorStepArgsUncaughtRun),
-	workflow.Use(serializationErrorStepReturnCaughtRun),
-	workflow.Use(serializationErrorStepReturnUncaughtRun),
-	workflow.Use(workflowAndStepMetadataRun),
-	workflow.Use(setAttributesValidationRun),
-	workflow.Use(setAttributesParallelRun),
+func registerFixtures(r *workflow.Registry) {
+	workflow.Register(r, addTenRun)
+	workflow.Register(r, promiseAllRun)
+	workflow.Register(r, promiseRaceRun)
+	workflow.Register(r, promiseAnyRun)
+	workflow.Register(r, nullByteRun)
+	workflow.Register(r, sleepingRun)
+	workflow.Register(r, parallelSleepRun)
+	workflow.Register(r, sleepWithSequentialStepsRun)
+	workflow.Register(r, stepWinsRaceRun)
+	workflow.Register(r, sleepWinsRaceRun)
+	workflow.Register(r, errorRetrySuccessRun)
+	workflow.Register(r, errorRetryFatalRun)
+	workflow.Register(r, errorRetryDisabledRun)
+	workflow.Register(r, errorRetryCustomDelayRun)
+	workflow.Register(r, errorFatalCatchableRun)
+	workflow.Register(r, hookRun)
+	workflow.Register(r, hookCleanupTestRun)
+	workflow.Register(r, hookDisposeTestRun)
+	workflow.Register(r, hookGetConflictRun)
+	workflow.Register(r, hookGetConflictWithPriorStepRun)
+	workflow.Register(r, hookGetConflictWithParallelStepRun)
+	workflow.Register(r, hookGetConflictThenStepParallelRun)
+	workflow.Register(r, hookMinRetentionRun)
+	workflow.Register(r, hookClaimOnlyMutexRun)
+	workflow.Register(r, hookAdoptOwnerResultRun)
+	workflow.Register(r, hookSignalOwnerRun)
+	workflow.Register(r, hookTokenReuseLoopRun)
+	workflow.Register(r, hookWithSleepRun)
+	workflow.Register(r, hookWithSleepFinalStepRun)
+	workflow.Register(r, retainedInterleavingRun)
+	workflow.Register(r, hookRaceAfterLostRaceRun)
+	workflow.Register(r, hookRaceLoopAfterLostRacesRun)
+	workflow.Register(r, hookRaceOncePromiseRun)
+	workflow.Register(r, outputStreamRun)
+	workflow.Register(r, outputStreamInsideStepRun)
+	workflow.Register(r, utf8StreamRun)
+	workflow.Register(r, writableForwardedChildRun)
+	workflow.Register(r, writableForwardedFromWorkflowRun)
+	workflow.Register(r, writableForwardedFromStepRun)
+	workflow.Register(r, sleepInLoopRun)
+	workflow.Register(r, promiseRaceStressTestRun)
+	workflow.Register(r, parallelBranchesAdvanceIndependentlyRun)
+	workflow.Register(r, metadataFromHelperRun)
+	workflow.Register(r, childRun)
+	workflow.Register(r, spawnWorkflowFromStepRun)
+	workflow.Register(r, errorStepThrowFatalRoundTripRun)
+	workflow.Register(r, errorWorkflowThrowFatalRoundTripRun)
+	workflow.Register(r, setAttributesRun)
+	workflow.Register(r, setAttributesInsideStepRun)
+	workflow.Register(r, setAttributesThrowsAfterRun)
+	workflow.Register(r, abortTimeoutRun)
+	workflow.Register(r, abortParallelRun)
+	workflow.Register(r, abortFromStepRun)
+	workflow.Register(r, abortAlreadyAbortedRun)
+	workflow.Register(r, abortReasonRun)
+	workflow.Register(r, abortAfterCompletionRun)
+	workflow.Register(r, abortViaHookRun)
+	workflow.Register(r, abortSurvivesReplayRun)
+	workflow.Register(r, abortThrowIfAbortedRun)
+	workflow.Register(r, abortReasonTypesRun)
+	workflow.Register(r, abortFetchInFlightRun)
+	workflow.Register(r, abortVoidSleepTimeoutRun)
+	workflow.Register(r, abortFetchUncaughtRun)
+	workflow.Register(r, abortDeterministicBranchRun)
+	workflow.Register(r, abortListenerRun)
+	workflow.Register(r, abortThrowIfAbortedMidFlightRun)
+	workflow.Register(r, abortDeterministicBranchFromStepRun)
+	workflow.Register(r, abortAnyInWorkflowRun)
+	workflow.Register(r, abortAnyInStepRun)
+	workflow.Register(r, webhookRun)
+	workflow.Register(r, parallelStepsThenWebhookRun)
+	workflow.Register(r, childWithHookSignalRun)
+	workflow.Register(r, startFromRun)
+	workflow.Register(r, fibonacciRun)
+	workflow.Register(r, slowChildRun)
+	workflow.Register(r, awaitChildReturnValueRun)
+	workflow.Register(r, gatedChildRun)
+	workflow.Register(r, awaitChildrenFanOutRun)
+	workflow.Register(r, hookSupersedeOwnerRun)
+	workflow.Register(r, hookForceClaimVictimRun)
+	workflow.Register(r, hookForceClaimVictimForcedRun)
+	workflow.Register(r, hookForceClaimClaimerRun)
+	workflow.Register(r, hookForceClaimIteratingVictimRun)
+	workflow.Register(r, hookForceClaimCollectorRun)
+	workflow.Register(r, hookForceClaimRetainedVictimRun)
+	workflow.Register(r, hookForceClaimOwnHookRun)
+	workflow.Register(r, hookForceClaimTolerantClaimerRun)
+	workflow.Register(r, distributedAbortControllerRun)
+	workflow.Register(r, fetchRun)
+	workflow.Register(r, serializationErrorStepArgsCaughtRun)
+	workflow.Register(r, serializationErrorStepArgsUncaughtRun)
+	workflow.Register(r, serializationErrorStepReturnCaughtRun)
+	workflow.Register(r, serializationErrorStepReturnUncaughtRun)
+	workflow.Register(r, workflowAndStepMetadataRun)
+	workflow.Register(r, setAttributesValidationRun)
+	workflow.Register(r, setAttributesParallelRun)
 }
 
 type addTenWorkflow struct {

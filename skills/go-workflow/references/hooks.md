@@ -111,7 +111,8 @@ defer workflow.Rollback(ctx, voidInvoice, invoice.ID)
 return workflow.Step(ctx, shipOrder, invoice.ID)
 ```
 
-The rollback function has signature `func(context.Context, In) error`.
+The rollback function has signature `func(context.Context, In) error`, and is
+marked `//workflow:rollback` or registered with `workflow.RegisterRollback`.
 `Rollback` registers work and returns nothing; it does not execute the callback
 at the call site. Use `defer workflow.Rollback(...)` directly, so registrations
 yield reverse acquisition order. A direct call registers immediately and

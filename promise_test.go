@@ -31,7 +31,8 @@ func TestThenRecoversAndRunsDependentStepsAcrossReplay(t *testing.T) {
 		dependentCalls.Add(1)
 		return len(name), nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ composedInput) (composedOutput, error) {
 		source := workflow.Background(ctx, missing, struct{}{})
 		recovered := workflow.Then(ctx, source, func(value string, err error) *workflow.Result[string] {
 			if err != nil {
@@ -61,7 +62,10 @@ func TestThenRecoversAndRunsDependentStepsAcrossReplay(t *testing.T) {
 			return composedOutput{}, errors.New("completed callback ran again")
 		}
 		return composedOutput{Value: value, Name: recovered.Unwrap(ctx)}, nil
-	}), workflow.UseStep(missing), workflow.UseStep(length)))
+	})
+	workflow.RegisterStep(registry, missing)
+	workflow.RegisterStep(registry, length)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -91,7 +95,8 @@ func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 		}
 	}
 	// The two steps wait on each other, so they run inline at once.
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ composedInput) (composedOutput, error) {
 		source := workflow.Background(ctx, increment, 1)
 		chained := workflow.Then(ctx, source, func(value int, err error) *workflow.Result[int] {
 			if err != nil {
@@ -108,7 +113,11 @@ func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 			return composedOutput{}, errors.New("chain settled before its returned step")
 		}
 		return composedOutput{Name: other.Unwrap(ctx)}, nil
-	}), workflow.UseStep(increment), workflow.UseStep(blocks), workflow.UseStep(waits)))
+	})
+	workflow.RegisterStep(registry, increment)
+	workflow.RegisterStep(registry, blocks)
+	workflow.RegisterStep(registry, waits)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -123,7 +132,8 @@ func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 }
 
 func TestThenFollowsNestedChainWithoutAnotherEvent(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ composedInput) (composedOutput, error) {
 		source := workflow.Background(ctx, increment, 1)
 		outer := workflow.Then(ctx, source, func(value int, err error) *workflow.Result[int] {
 			if err != nil {
@@ -139,7 +149,9 @@ func TestThenFollowsNestedChainWithoutAnotherEvent(t *testing.T) {
 		})
 		value, err := dependent.Value(ctx)
 		return composedOutput{Value: value}, err
-	}), workflow.UseStep(increment)))
+	})
+	workflow.RegisterStep(registry, increment)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -160,7 +172,8 @@ func TestThenAdoptsReturnedResultFailure(t *testing.T) {
 			fails := func(context.Context, int) (int, error) {
 				return 0, workflow.FatalError(failure)
 			}
-			world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
+			registry := new(workflow.Registry)
+			workflow.Register(registry, func(ctx context.Context, _ composedInput) (composedOutput, error) {
 				chained := workflow.Then(ctx, workflow.NewResult(1, nil), func(value int, err error) *workflow.Result[int] {
 					if background {
 						return workflow.Background(ctx, fails, value)
@@ -175,7 +188,9 @@ func TestThenAdoptsReturnedResultFailure(t *testing.T) {
 					return composedOutput{}, errors.New("chain lost its returned result's failure")
 				}
 				return composedOutput{Name: "failed"}, nil
-			}), workflow.UseStep(fails)))
+			})
+			workflow.RegisterStep(registry, fails)
+			world := testworld.New(registry)
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 			defer cancel()
@@ -204,7 +219,7 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			world := testworld.NewManual(nil)
 			defer world.Close()
-			runner := workflow.Use(func(ctx context.Context, _ composedInput) (composedOutput, error) {
+			runner := func(ctx context.Context, _ composedInput) (composedOutput, error) {
 				first := workflow.Background(ctx, increment, 0)
 				middle := workflow.Background(ctx, increment, 1)
 				last := workflow.Background(ctx, increment, 2)
@@ -229,16 +244,20 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 					return composedOutput{}, errors.New("chain won before it could settle")
 				}
 				return composedOutput{Value: middle.Unwrap(ctx)}, nil
-			})
+			}
 			// Steps are queued, so the manual queue decides the order they settle in.
-			ctx, cancel := context.WithTimeout(workflow.SetMaxInlineSteps(context.Background(), 0), 2*time.Second)
+			t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			clientCtx := workflow.NewContext(ctx, workflow.NewClient(world))
 			run, err := workflow.Start(clientCtx, composedInput{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			runtime := worlds.BoundExecutor{Executor: worlds.Runners(runner, workflow.UseStep(increment)), Runtime: core.NewRuntime(world)}
+			registry := new(workflow.Registry)
+			workflow.Register(registry, runner)
+			workflow.RegisterStep(registry, increment)
+			runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 			// The manual queue executes first, middle, then last before replaying
 			// the flow, so every result is visible when Select compares them.
 			for len(world.QueuedMessages()) != 0 {

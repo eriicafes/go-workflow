@@ -18,61 +18,66 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// Runners returns the runners of the fixtures and of the steps they call.
-func Runners() worlds.RunnerSet { return worlds.Runners(append(fixtures, steps...)...) }
+// Registry returns a Registry holding the fixtures and the steps they call.
+func Registry() *workflow.Registry {
+	r := new(workflow.Registry)
+	registerFixtures(r)
+	registerSteps(r)
+	return r
+}
 
-// steps are the steps the fixtures call, with the retries the SDK's
+// registerSteps registers the steps the fixtures call, with the retries the SDK's
 // fixtures give them.
-var steps = []worlds.Runner{
-	workflow.UseStep(abortFromStep),
-	workflow.UseStep(acceptAnyValue),
-	workflow.UseStep(add),
-	workflow.UseStep(addNumbers),
-	workflow.UseStep(awaitWorkflowResult),
-	workflow.UseStep(checkSignalState),
-	workflow.UseStep(closeStream),
-	workflow.UseStep(delayMsStep),
-	workflow.UseStep(doubleValue),
-	workflow.UseStep(fetchJSON),
-	workflow.UseStep(fetchWithSignal),
-	workflow.UseStep(forwardPayloadToOwner),
-	workflow.UseStep(hookGetConflictStep),
-	workflow.UseStep(hookGetConflictTimedStep),
-	workflow.UseStep(hookRaceReminderStep),
-	workflow.UseStep(longStep),
-	workflow.UseStep(metadataHelperStep),
-	workflow.UseStep(noopStep),
-	workflow.UseStep(nullByteStep),
-	workflow.UseStep(parallelHookRaceStep),
-	workflow.UseStep(processAndSignalParent),
-	workflow.UseStep(processPayload),
-	workflow.UseStep(promiseRaceStressTestDelayStep),
-	workflow.UseStep(randomDelay),
-	workflow.UseStep(readWebhookBody),
-	workflow.UseStep(sendWebhookResponse),
-	workflow.UseStep(retryUntilAttempt3),
-	workflow.UseStep(returnUnserializableValue),
-	workflow.UseStep(setAttributeFromStep),
-	workflow.UseStep(setAttributesFromStep),
-	workflow.UseStep(spawnChildWorkflow),
-	workflow.UseStep(specificDelay),
-	workflow.UseStep(startChildWithStepWritable),
-	workflow.UseStep(startChildWithWorkflowWritable),
-	workflow.UseStep(stepPollingThrowIfAborted),
-	workflow.UseStep(stepThatFails),
-	workflow.UseStep(stepThatFetchesWithSignal),
-	workflow.UseStep(stepThatThrowsIfAborted),
-	workflow.UseStep(stepWaitingOnAbortListener),
-	workflow.UseStep(stepWithMetadata),
-	workflow.UseStep(throwFatalError),
-	workflow.UseStep(throwFatalErrorWithCause),
-	workflow.UseStep(throwRetryableError),
-	workflow.UseStep(timedDelayStep),
-	workflow.UseStep(unwrapValue),
-	workflow.UseStep(writeAbortSignal),
-	workflow.UseStep(writeBytesToRun),
-	workflow.UseStep(writeStream),
-	workflow.UseStep(throwWithNoRetries, workflow.StepOptions{MaxRetries: 0}),
+func registerSteps(r *workflow.Registry) {
+	workflow.RegisterStep(r, abortFromStep)
+	workflow.RegisterStep(r, acceptAnyValue)
+	workflow.RegisterStep(r, add)
+	workflow.RegisterStep(r, addNumbers)
+	workflow.RegisterStep(r, awaitWorkflowResult)
+	workflow.RegisterStep(r, checkSignalState)
+	workflow.RegisterStep(r, closeStream)
+	workflow.RegisterStep(r, delayMsStep)
+	workflow.RegisterStep(r, doubleValue)
+	workflow.RegisterStep(r, fetchJSON)
+	workflow.RegisterStep(r, fetchWithSignal)
+	workflow.RegisterStep(r, forwardPayloadToOwner)
+	workflow.RegisterStep(r, hookGetConflictStep)
+	workflow.RegisterStep(r, hookGetConflictTimedStep)
+	workflow.RegisterStep(r, hookRaceReminderStep)
+	workflow.RegisterStep(r, longStep)
+	workflow.RegisterStep(r, metadataHelperStep)
+	workflow.RegisterStep(r, noopStep)
+	workflow.RegisterStep(r, nullByteStep)
+	workflow.RegisterStep(r, parallelHookRaceStep)
+	workflow.RegisterStep(r, processAndSignalParent)
+	workflow.RegisterStep(r, processPayload)
+	workflow.RegisterStep(r, promiseRaceStressTestDelayStep)
+	workflow.RegisterStep(r, randomDelay)
+	workflow.RegisterStep(r, readWebhookBody)
+	workflow.RegisterStep(r, sendWebhookResponse)
+	workflow.RegisterStep(r, retryUntilAttempt3)
+	workflow.RegisterStep(r, returnUnserializableValue)
+	workflow.RegisterStep(r, setAttributeFromStep)
+	workflow.RegisterStep(r, setAttributesFromStep)
+	workflow.RegisterStep(r, spawnChildWorkflow)
+	workflow.RegisterStep(r, specificDelay)
+	workflow.RegisterStep(r, startChildWithStepWritable)
+	workflow.RegisterStep(r, startChildWithWorkflowWritable)
+	workflow.RegisterStep(r, stepPollingThrowIfAborted)
+	workflow.RegisterStep(r, stepThatFails)
+	workflow.RegisterStep(r, stepThatFetchesWithSignal)
+	workflow.RegisterStep(r, stepThatThrowsIfAborted)
+	workflow.RegisterStep(r, stepWaitingOnAbortListener)
+	workflow.RegisterStep(r, stepWithMetadata)
+	workflow.RegisterStep(r, throwFatalError)
+	workflow.RegisterStep(r, throwFatalErrorWithCause)
+	workflow.RegisterStep(r, throwRetryableError)
+	workflow.RegisterStep(r, timedDelayStep)
+	workflow.RegisterStep(r, unwrapValue)
+	workflow.RegisterStep(r, writeAbortSignal)
+	workflow.RegisterStep(r, writeBytesToRun)
+	workflow.RegisterStep(r, writeStream)
+	workflow.RegisterStep(r, throwWithNoRetries, workflow.StepOptions{MaxRetries: 0})
 }
 
 // ManifestPath is the route the suite reads the manifest from.
@@ -84,8 +89,10 @@ const ManifestPath = "/.well-known/workflow/v1/manifest.json"
 // extensions, so the key has none.
 func Manifest() worlds.Manifest {
 	workflows := map[string]worlds.ManifestWorkflow{}
-	for _, runner := range fixtures {
-		name := runner.Name()
+	for name, runner := range Registry().Runners() {
+		if runner.IsStep() {
+			continue
+		}
 		workflows[name[strings.LastIndex(name, "//")+2:]] = worlds.ManifestWorkflow{
 			WorkflowID: name,
 			Graph:      worlds.ManifestGraph{Nodes: []map[string]any{}, Edges: []map[string]any{}},

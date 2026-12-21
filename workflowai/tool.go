@@ -173,7 +173,7 @@ type stepExecutor[In, Out any] struct {
 // ExecuteStep returns an Executor that decodes a call's input into In and
 // starts fn with it as a background step, so calls run concurrently and
 // their results are recorded. The tool's input schema is derived from In.
-// fn must be registered with workflow.UseStep.
+// fn must be registered with workflow.RegisterStep.
 func ExecuteStep[In, Out any](fn func(context.Context, In) (Out, error)) Executor {
 	return newStepExecutor(fn)
 }

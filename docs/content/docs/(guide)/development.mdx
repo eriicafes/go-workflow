@@ -48,7 +48,7 @@ npm install --save-dev workflow @workflow/world-remote
 The application opens the World, runs the worker in a goroutine, and uses the
 World directly through `workflow.NewClient`. No network hop sits between the
 application and the World. The worker runs every runner the imported
-`workflows` package registers, from `worlds.Linked()`. The World's HTTP handler is mounted on the
+`workflows` package registers, from `workflow.Registered()`. The World's HTTP handler is mounted on the
 application's own mux under `/v1/workflow/`, so the web UI can reach it.
 
 ```go
@@ -67,9 +67,9 @@ func main() {
 	}
 	defer world.Close()
 
-	runners := worlds.Linked()
+	registry := workflow.Registered()
 	go func() {
-		if err := postgresworld.Worker(ctx, world, runners); err != nil {
+		if err := postgresworld.Worker(ctx, world, registry); err != nil {
 			log.Printf("workflow worker stopped: %v", err)
 		}
 	}()

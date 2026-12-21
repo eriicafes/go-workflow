@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -137,10 +136,13 @@ func TestContinuousTraceModeChainsEachDeliveryUnderTheOneThatSentIt(t *testing.T
 		otel.SetTextMapPropagator(previousPropagator)
 	}()
 	chainedTracedAttempts.Store(0)
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ chainedTracedInput) (tracedStepOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ chainedTracedInput) (tracedStepOutput, error) {
 		_, err := workflow.Step(ctx, chainedTracedStep, 1)
 		return tracedStepOutput{}, err
-	}), workflow.UseStep(chainedTracedStep)))
+	})
+	workflow.RegisterStep(registry, chainedTracedStep)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -188,10 +190,12 @@ func TestWorkflowRunSpanRecordsASuspendedReplay(t *testing.T) {
 	previous := otel.GetTracerProvider()
 	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
 	defer otel.SetTracerProvider(previous)
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ suspendedTracedInput) (tracedStepOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ suspendedTracedInput) (tracedStepOutput, error) {
 		_, err := workflow.CreateHook[string](ctx).Next(ctx)
 		return tracedStepOutput{}, err
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -220,9 +224,11 @@ func TestWorkflowRunSpanRecordsAFailedWorkflow(t *testing.T) {
 	previous := otel.GetTracerProvider()
 	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
 	defer otel.SetTracerProvider(previous)
-	world := testworld.New(worlds.Runners(workflow.Use(func(context.Context, failingTracedInput) (tracedStepOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(context.Context, failingTracedInput) (tracedStepOutput, error) {
 		return tracedStepOutput{}, workflow.FatalError(errors.New("boom"))
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -264,14 +270,17 @@ func TestStepSpansEachAttempt(t *testing.T) {
 		TraceFlags: trace.FlagsSampled,
 		Remote:     true,
 	})
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ tracedStepInput) (tracedStepOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ tracedStepInput) (tracedStepOutput, error) {
 		// The context the runner calls the step with reaches its inline
 		// attempt, so that attempt's span is a child of the span context
 		// the runner set.
 		ctx = trace.ContextWithRemoteSpanContext(ctx, parent)
 		_, err := workflow.Step(ctx, tracedStep, 1)
 		return tracedStepOutput{}, err
-	}), workflow.UseStep(tracedStep, workflow.StepOptions{MaxRetries: 1})))
+	})
+	workflow.RegisterStep(registry, tracedStep, workflow.StepOptions{MaxRetries: 1})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -329,13 +338,17 @@ func TestStepSpanRecordsAFatalErrorAndACompletedStep(t *testing.T) {
 	previous := otel.GetTracerProvider()
 	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter)))
 	defer otel.SetTracerProvider(previous)
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ fatalTracedStepInput) (tracedStepOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ fatalTracedStepInput) (tracedStepOutput, error) {
 		if _, err := workflow.Step(ctx, completingTracedStep, 1); err != nil {
 			return tracedStepOutput{}, err
 		}
 		_, err := workflow.Step(ctx, failingTracedStep, 1)
 		return tracedStepOutput{}, err
-	}), workflow.UseStep(completingTracedStep), workflow.UseStep(failingTracedStep)))
+	})
+	workflow.RegisterStep(registry, completingTracedStep)
+	workflow.RegisterStep(registry, failingTracedStep)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -367,18 +380,18 @@ func TestStepExecutionDurationIsRecordedPerAttemptWithItsStatus(t *testing.T) {
 	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	defer otel.SetMeterProvider(previous)
 
-	world := testworld.New(worlds.Runners(
-		workflow.Use(func(ctx context.Context, _ startTracedInput) (tracedStepOutput, error) {
-			_, err := workflow.Step(ctx, startTracedStep, 1)
-			return tracedStepOutput{}, err
-		}),
-		workflow.Use(func(ctx context.Context, _ tracedStepInput) (tracedStepOutput, error) {
-			_, err := workflow.Step(ctx, tracedStep, 1)
-			return tracedStepOutput{}, err
-		}),
-		workflow.UseStep(startTracedStep),
-		workflow.UseStep(tracedStep, workflow.StepOptions{MaxRetries: 1}),
-	))
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ startTracedInput) (tracedStepOutput, error) {
+		_, err := workflow.Step(ctx, startTracedStep, 1)
+		return tracedStepOutput{}, err
+	})
+	workflow.Register(registry, func(ctx context.Context, _ tracedStepInput) (tracedStepOutput, error) {
+		_, err := workflow.Step(ctx, tracedStep, 1)
+		return tracedStepOutput{}, err
+	})
+	workflow.RegisterStep(registry, startTracedStep)
+	workflow.RegisterStep(registry, tracedStep, workflow.StepOptions{MaxRetries: 1})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -435,10 +448,13 @@ func runTracedWorkflow(t *testing.T) ([]tracetest.SpanStub, trace.SpanContext, s
 		otel.SetTextMapPropagator(previousPropagator)
 	})
 	starter := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{7}, SpanID: trace.SpanID{8}, TraceFlags: trace.FlagsSampled, Remote: true})
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ startTracedInput) (tracedStepOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ startTracedInput) (tracedStepOutput, error) {
 		_, err := workflow.Step(ctx, startTracedStep, 1)
 		return tracedStepOutput{}, err
-	}), workflow.UseStep(startTracedStep)))
+	})
+	workflow.RegisterStep(registry, startTracedStep)
+	world := testworld.New(registry)
 	t.Cleanup(world.Close)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()

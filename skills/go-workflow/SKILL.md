@@ -21,18 +21,21 @@ package symbol to confirm signatures against that version.
   name unexported (`generateReport`), and mark it `//workflow:workflow` in its
   doc comment. Mark every step it calls `//workflow:step` (with
   `maxRetries=N` to change its retries) and every compensation
-  `//workflow:rollback`. `workflowgen`, run by the package's
+  `//workflow:rollback`.
+  `workflowgen`, run by the package's
   `//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen` or
-  by `workflowdev.Generate`, writes `workflow_gen.go`, whose `init` registers
-  them. Run it after adding or removing a directive; the analyzer reports a
+  by `workflowdev.Generate`, writes `workflow_gen.go`, which registers them in
+  the default registry. Run it after adding or removing a directive; the analyzer reports a
   marked function the generated file does not register.
-- Executing processes pass `worlds.Linked()`, every runner registered in the
-  binary, to their World, and import the workflows package. Register runners
-  directives cannot mark, such as methods whose receiver holds dependencies,
-  by hand with `workflow.Use`, `workflow.UseStep` or `workflow.UseRollback`,
-  passed to `worlds.Linked(...)`. A step the runners don't register fails as
-  fatal. Binaries that only start and read runs import the same package and
-  can build with `-tags workflow_client` to leave the runners out.
+- Executing processes pass `workflow.Registered()`, the default registry
+  holding every runner registered in the binary, to their World, and import
+  the workflows package. Register runners directives cannot mark, such as
+  methods whose receiver holds dependencies, by hand with
+  `workflow.Register(nil, fn)` or `workflow.RegisterStep(nil, fn, options...)`;
+  a nil `*workflow.Registry` means the default one. A step the registry
+  doesn't hold fails as fatal. Binaries that only start and read runs import
+  the same package; as they never read `workflow.Registered()`, the linker
+  leaves the runners out.
 - Keep step inputs and outputs serializable. Pass business data explicitly
   instead of capturing it in closures. Prefer named step functions beside the
   runner that uses them.
@@ -50,8 +53,8 @@ schedule durable operations.
 `Step` waits for its result. `Background` returns `*workflow.Result[T]` without
 waiting; read it with `Value(ctx)` or `Unwrap(ctx)`. A flow delivery runs up
 to three new steps inline at once when the runner waits and queues the rest;
-`SetMaxInlineSteps(ctx, n)` on the ctx a World's handler executes deliveries
-with changes the limit and 0 turns it off. A step's mode is fixed when it is recorded, and a failed inline attempt that may
+the `WORKFLOW_MAX_INLINE_STEPS` environment variable changes the limit and 0
+turns it off. A step's mode is fixed when it is recorded, and a failed inline attempt that may
 retry runs its retry as a step delivery.
 
 Step attempts are delivered at least once. Use `workflow.StepID(ctx)` as a

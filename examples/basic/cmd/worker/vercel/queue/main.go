@@ -3,12 +3,12 @@ package main
 
 import (
 	"cmp"
-	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
-	"github.com/eriicafes/go-workflow/worlds"
 	"log"
 	"net/http"
 	"os"
 
+	"github.com/eriicafes/go-workflow"
+	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
 	vercelworld "github.com/eriicafes/go-workflow/worlds/vercel"
 )
 
@@ -21,7 +21,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	runners := worlds.Linked()
+	runners := workflow.Registered()
 
 	address := cmp.Or(os.Getenv("PORT"), ":8081")
 	log.Printf("workflow queue worker listening on %s", address)

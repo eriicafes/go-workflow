@@ -8,7 +8,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"github.com/eriicafes/go-workflow/worlds"
 	"log"
 	"net/http"
 	"net/url"
@@ -53,7 +52,7 @@ func workflowClient(mux *http.ServeMux, baseURL string) (workflow.Client, func()
 		return client, func() error { return nil }, nil
 	}
 
-	runners := worlds.Linked()
+	runners := workflow.Registered()
 
 	world, err := localworld.Open(localworld.Config{
 		Dir:     ".workflows",

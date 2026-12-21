@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
@@ -30,7 +29,8 @@ type rateOutput struct {
 }
 
 func TestCreateLockHoldsReleasesAndHandsOnASlot(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ lockInput) (lockOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ lockInput) (lockOutput, error) {
 		startedAt := workflow.Now(ctx)
 		first, err := workflow.CreateLock(ctx, "orders", workflow.LockOptions{Lease: 10 * time.Minute}).Value(ctx)
 		if err != nil {
@@ -60,7 +60,8 @@ func TestCreateLockHoldsReleasesAndHandsOnASlot(t *testing.T) {
 			FirstRelease: firstRelease, SecondRelease: secondRelease, ReleasedAgain: again,
 			LeaseExpiresAt: first.LeaseExpiresAt, StartedAt: startedAt,
 		}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
@@ -85,7 +86,8 @@ func TestCreateLockHoldsReleasesAndHandsOnASlot(t *testing.T) {
 }
 
 func TestCreateRateLimitWaitsForItsSlot(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ rateInput) (rateOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ rateInput) (rateOutput, error) {
 		limit := workflow.RateLimitOptions{Key: "api", Limit: 1, Period: time.Second}
 		if _, err := workflow.CreateRateLimit(ctx, limit).Value(ctx); err != nil {
 			return rateOutput{}, err
@@ -104,7 +106,8 @@ func TestCreateRateLimitWaitsForItsSlot(t *testing.T) {
 			output.MaxWait = maxWait.Key
 		}
 		return output, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()

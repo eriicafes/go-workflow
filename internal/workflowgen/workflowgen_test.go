@@ -1,8 +1,10 @@
 package workflowgen_test
 
 import (
+	"bytes"
 	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,7 +14,6 @@ import (
 	billing "github.com/eriicafes/go-workflow/internal/workflowgen/testdata/billing/flows"
 	"github.com/eriicafes/go-workflow/internal/workflowgen/testdata/flows"
 	"github.com/eriicafes/go-workflow/internal/workflowgen/testdata/names"
-	"github.com/eriicafes/go-workflow/worlds"
 )
 
 var update = flag.Bool("update", false, "rewrite the generated testdata files")
@@ -51,36 +52,35 @@ func TestGenerate(t *testing.T) {
 		}
 	}
 	names := string(files[2].Source)
-	if !strings.Contains(names, `worlds2 "github.com/eriicafes/go-workflow/worlds"`) || !strings.Contains(names, "worlds2.Register(") {
+	if !strings.Contains(names, `import workflow2 "github.com/eriicafes/go-workflow"`) || !strings.Contains(names, "workflow2.Register(r2, Run)") {
 		t.Fatalf("generated file does not rename an import the package declares:\n%s", names)
 	}
 	flowsSource := string(files[0].Source)
-	if !strings.Contains(flowsSource, "//go:build !"+workflowgen.ClientTag+"\n") || !strings.Contains(flowsSource, "workflow.UseStep(notify, workflow.StepOptions{MaxRetries: 0})") {
+	if !strings.Contains(flowsSource, "//go:build !"+workflowgen.ClientTag+"\n") || !strings.Contains(flowsSource, "workflow.RegisterStep(r, notify, workflow.StepOptions{MaxRetries: 0})") {
 		t.Fatalf("generated file does not register the package's own functions behind the client tag:\n%s", flowsSource)
 	}
 }
 
-func TestLinkedHoldsGeneratedRunners(t *testing.T) {
-	want := worlds.Runners(
-		workflow.Use(billing.Bill),
-		workflow.Use(flows.Generate),
-		workflow.Use(names.Run),
-		workflow.UseStep(flows.Render),
-		workflow.UseStep(flows.Upload, workflow.StepOptions{MaxRetries: 5}),
-	)
-	linked := worlds.Linked()
-	for name, runner := range want {
-		got, ok := linked[name]
+func TestRegisteredHoldsGeneratedRunners(t *testing.T) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, billing.Bill)
+	workflow.Register(registry, flows.Generate)
+	workflow.Register(registry, names.Run)
+	workflow.RegisterStep(registry, flows.Render)
+	workflow.RegisterStep(registry, flows.Upload, workflow.StepOptions{MaxRetries: 5})
+	registered := workflow.Registered().Runners()
+	for name, runner := range registry.Runners() {
+		got, ok := registered[name]
 		if !ok {
-			t.Fatalf("runner %s is not linked", name)
+			t.Fatalf("runner %s is not registered", name)
 		}
 		if got.IsStep() != runner.IsStep() || got.MaxRetries() != runner.MaxRetries() {
 			t.Fatalf("runner %s: step %v retries %d, want step %v retries %d", name, got.IsStep(), got.MaxRetries(), runner.IsStep(), runner.MaxRetries())
 		}
 	}
-	notify, ok := linked["step//github.com/eriicafes/go-workflow/internal/workflowgen/testdata/flows//notify"]
+	notify, ok := registered["step//github.com/eriicafes/go-workflow/internal/workflowgen/testdata/flows//notify"]
 	if !ok || notify.MaxRetries() != 0 {
-		t.Fatalf("unexported step notify is not linked with no retries")
+		t.Fatalf("unexported step notify is not registered with no retries")
 	}
 }
 
@@ -123,5 +123,29 @@ func TestWrite(t *testing.T) {
 	changed, err = workflowgen.Write(files[:1])
 	if err != nil || len(changed) != 0 {
 		t.Fatalf("Write rewrote an unchanged file: %v, %v", changed, err)
+	}
+}
+
+func TestLinkerKeepsRunnersOnlyInBinariesThatLinkThem(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds binaries")
+	}
+	dir := t.TempDir()
+	for _, test := range []struct {
+		pkg  string
+		want bool
+	}{{"client", false}, {"worker", true}} {
+		binary := filepath.Join(dir, test.pkg)
+		build := exec.Command("go", "build", "-o", binary, "./testdata/"+test.pkg)
+		if output, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", test.pkg, err, output)
+		}
+		content, err := os.ReadFile(binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := bytes.Contains(content, []byte("linked-runner-marker")); got != test.want {
+			t.Fatalf("%s links the runners' code: %v, want %v", test.pkg, got, test.want)
+		}
 	}
 }

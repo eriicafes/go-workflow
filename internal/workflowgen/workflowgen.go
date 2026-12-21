@@ -1,7 +1,7 @@
 // Package workflowgen writes the registration of the functions marked with
 // //workflow: directives: a file in each package that has them, whose init
-// registers the package's workflows and steps with worlds.Register, as
-// workflow.Use and workflow.UseStep would by hand. The workflowgen command and
+// registers the package's workflows and steps in workflow.Registered, as
+// workflow.Register and workflow.RegisterStep would by hand. The workflowgen command and
 // workflowdev.Generate run it, and the check analyzer reports a generated file
 // that no longer matches its package's directives.
 package workflowgen
@@ -27,9 +27,15 @@ import (
 // FileName is the name of the generated file in each package.
 const FileName = "workflow_gen.go"
 
-// ClientTag is the build tag that leaves generated files out of a build, so
-// that a binary that only starts and reads runs links no runner code.
+// ClientTag is the build tag that leaves generated files out of a build. The
+// generator loads packages with it, and a binary that only starts and reads
+// runs can build with it to be sure it links no runner code, even when it
+// looks up methods by name with reflection.
 const ClientTag = "workflow_client"
+
+// workflowPath is the import path of the package generated files register
+// with.
+const workflowPath = "github.com/eriicafes/go-workflow"
 
 // header starts every generated file, and marks a file workflowgen may
 // replace or remove.
@@ -98,7 +104,7 @@ func Generate(dir string, patterns ...string) ([]File, error) {
 		}
 		switch {
 		case len(entries) > 0:
-			files = append(files, File{Path: path, Source: Source(pkg.Types, entries)})
+			files = append(files, File{Path: path, Source: Source(pkg.Name, func(name string) bool { return pkg.Types.Scope().Lookup(name) != nil }, entries)})
 		case exists:
 			files = append(files, File{Path: path})
 		}
@@ -170,28 +176,39 @@ func Entries(fset *token.FileSet, files []*ast.File, info *types.Info) ([]Entry,
 	return entries, errs
 }
 
-// Source returns the generated file of pkg: an init that registers entries,
-// left out of builds with ClientTag.
-func Source(pkg *types.Package, entries []Entry) []byte {
-	// The imports are renamed when the package declares their names.
-	workflowName, worldsName := importName(pkg, "workflow"), importName(pkg, "worlds")
+// Source returns the generated file of the package named name: an init that
+// registers entries in workflow.Registered, left out of builds with ClientTag.
+// declared reports whether the package declares a name other than in the
+// generated file, which the file's own names then avoid.
+//
+// The runners are registered by a method of a value passed to
+// workflow.RegisterLazy, rather than in init, so that the linker keeps them
+// only in binaries that read workflow.Registered.
+func Source(name string, declared func(string) bool, entries []Entry) []byte {
+	workflowName := freeName(declared, "workflow")
+	typeName := freeName(declared, "workflowRunners")
+	registry := freeName(declared, "r")
 	var source bytes.Buffer
 	source.WriteString(header)
-	fmt.Fprintf(&source, "\n//go:build !%s\n\npackage %s\n\n", ClientTag, pkg.Name())
-	source.WriteString("import (\n")
-	writeImport(&source, workflowName, "workflow", "github.com/eriicafes/go-workflow")
-	writeImport(&source, worldsName, "worlds", "github.com/eriicafes/go-workflow/worlds")
-	source.WriteString(")\n\n")
-	fmt.Fprintf(&source, "func init() {\n\t%s.Register(\n", worldsName)
+	fmt.Fprintf(&source, "\n//go:build !%s\n\npackage %s\n\n", ClientTag, name)
+	if workflowName == "workflow" {
+		fmt.Fprintf(&source, "import %q\n\n", workflowPath)
+	} else {
+		fmt.Fprintf(&source, "import %s %q\n\n", workflowName, workflowPath)
+	}
+	fmt.Fprintf(&source, "func init() { %s.RegisterLazy(nil, %s{}) }\n\n", workflowName, typeName)
+	fmt.Fprintf(&source, "// %s registers the package's marked workflows and steps.\n", typeName)
+	fmt.Fprintf(&source, "type %s struct{}\n\n", typeName)
+	fmt.Fprintf(&source, "func (%s) Register(%s *%s.Registry) {\n", typeName, registry, workflowName)
 	for _, entry := range entries {
-		function := map[directive.Kind]string{directive.Workflow: "Use", directive.Step: "UseStep", directive.Rollback: "UseRollback"}[entry.Kind]
+		function := map[directive.Kind]string{directive.Workflow: "Register", directive.Step: "RegisterStep", directive.Rollback: "RegisterRollback"}[entry.Kind]
 		if entry.MaxRetries == nil {
-			fmt.Fprintf(&source, "\t\t%s.%s(%s),\n", workflowName, function, entry.Name)
+			fmt.Fprintf(&source, "\t%s.%s(%s, %s)\n", workflowName, function, registry, entry.Name)
 		} else {
-			fmt.Fprintf(&source, "\t\t%s.%s(%s, %s.StepOptions{MaxRetries: %d}),\n", workflowName, function, entry.Name, workflowName, *entry.MaxRetries)
+			fmt.Fprintf(&source, "\t%s.%s(%s, %s, %s.StepOptions{MaxRetries: %d})\n", workflowName, function, registry, entry.Name, workflowName, *entry.MaxRetries)
 		}
 	}
-	source.WriteString("\t)\n}\n")
+	source.WriteString("}\n")
 	formatted, err := format.Source(source.Bytes())
 	if err != nil {
 		// Source only writes identifiers of declared functions.
@@ -213,18 +230,10 @@ func (p problem) String() string {
 	return p.position.String() + ": " + p.message
 }
 
-func importName(pkg *types.Package, name string) string {
+func freeName(declared func(string) bool, name string) string {
 	candidate := name
-	for number := 2; pkg.Scope().Lookup(candidate) != nil; number++ {
+	for number := 2; declared(candidate); number++ {
 		candidate = fmt.Sprintf("%s%d", name, number)
 	}
 	return candidate
-}
-
-func writeImport(source *bytes.Buffer, name, packageName, path string) {
-	if name == packageName {
-		fmt.Fprintf(source, "\t%q\n", path)
-		return
-	}
-	fmt.Fprintf(source, "\t%s %q\n", name, path)
 }

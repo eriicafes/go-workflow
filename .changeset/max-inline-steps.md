@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-`SetMaxInlineSteps` and `SetMaxInlineStepsDuration` apply only on the context a World's handler executes deliveries with.
+Replace `SetMaxInlineSteps` and `SetMaxInlineStepsDuration` with the SDK's `WORKFLOW_MAX_INLINE_STEPS`, `WORKFLOW_V2_TIMEOUT_MS` and `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS` environment variables.

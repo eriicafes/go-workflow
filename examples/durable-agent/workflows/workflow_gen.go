@@ -4,15 +4,15 @@
 
 package workflows
 
-import (
-	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds"
-)
+import "github.com/eriicafes/go-workflow"
 
-func init() {
-	worlds.Register(
-		workflow.Use(chat),
-		workflow.UseStep(bookFlight),
-		workflow.UseStep(searchFlights),
-	)
+func init() { workflow.RegisterLazy(nil, workflowRunners{}) }
+
+// workflowRunners registers the package's marked workflows and steps.
+type workflowRunners struct{}
+
+func (workflowRunners) Register(r *workflow.Registry) {
+	workflow.Register(r, chat)
+	workflow.RegisterStep(r, bookFlight)
+	workflow.RegisterStep(r, searchFlights)
 }

@@ -15,9 +15,9 @@ if err != nil {
 }
 defer world.Close()
 
-runners := worlds.Linked()
+registry := workflow.Registered()
 go func() {
-	if err := postgresworld.Worker(ctx, world, runners); err != nil && !errors.Is(err, context.Canceled) {
+	if err := postgresworld.Worker(ctx, world, registry); err != nil && !errors.Is(err, context.Canceled) {
 		log.Printf("workflow worker stopped: %v", err)
 	}
 }()

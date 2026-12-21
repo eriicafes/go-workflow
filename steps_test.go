@@ -87,10 +87,13 @@ func TestStepRetriesThroughEngine(t *testing.T) {
 		}
 		return value + 1, nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
 		value, err := workflow.Step(ctx, step, input.Value)
 		return pointerWorkflowOutput{Value: value}, err
-	}), workflow.UseStep(step, workflow.StepOptions{MaxRetries: 1})))
+	})
+	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 1})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -121,14 +124,17 @@ func TestStepRetriesThroughEngine(t *testing.T) {
 }
 
 func TestJoinWaitsForEveryDurableResult(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
 		first := workflow.Background(ctx, increment, 1)
 		second := workflow.Background(ctx, increment, 2)
 		if err := workflow.JoinOk(ctx, first, second); err != nil {
 			return joinedOutput{}, err
 		}
 		return joinedOutput{Values: []int{first.Unwrap(ctx), second.Unwrap(ctx)}}, nil
-	}), workflow.UseStep(increment)))
+	})
+	workflow.RegisterStep(registry, increment)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -146,12 +152,14 @@ func TestJoinWaitsForEveryDurableResult(t *testing.T) {
 }
 
 func TestTimerUsesDurableWaits(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ timerInput) (timerOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ timerInput) (timerOutput, error) {
 		if _, err := workflow.Timer(ctx, time.Millisecond).Value(ctx); err != nil {
 			return timerOutput{}, err
 		}
 		return timerOutput{}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -193,11 +201,14 @@ func TestRollbackRunsInDeferOrder(t *testing.T) {
 		mutex.Unlock()
 		return nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
 		defer workflow.Rollback(ctx, record, "first")
 		defer workflow.Rollback(ctx, record, "second")
 		return rollbackOutput{}, errors.New("primary failure")
-	}), workflow.UseRollback(record)))
+	})
+	workflow.RegisterRollback(registry, record)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -221,13 +232,17 @@ func TestRollbackRunsAfterPriorDurableStep(t *testing.T) {
 		calls.Add(1)
 		return nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
 		if _, err := workflow.Step(ctx, increment, 1); err != nil {
 			return rollbackOutput{}, err
 		}
 		defer workflow.Rollback(ctx, compensate, struct{}{})
 		return rollbackOutput{}, errors.New("primary failure")
-	}), workflow.UseStep(increment), workflow.UseRollback(compensate)))
+	})
+	workflow.RegisterStep(registry, increment)
+	workflow.RegisterRollback(registry, compensate)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -252,7 +267,8 @@ func TestRollbackDirectCallsRegisterWithoutExecuting(t *testing.T) {
 		mutex.Unlock()
 		return nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
 		// Compensations run in steps after a replay fails, so the calls a
 		// replay finds may be those of an earlier one.
 		mutex.Lock()
@@ -267,7 +283,9 @@ func TestRollbackDirectCallsRegisterWithoutExecuting(t *testing.T) {
 			return rollbackOutput{}, errors.New("registration executed compensation")
 		}
 		return rollbackOutput{}, errors.New("primary failure")
-	}), workflow.UseRollback(record)))
+	})
+	workflow.RegisterRollback(registry, record)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -294,13 +312,16 @@ func TestRollbackRunsOnApplicationPanics(t *testing.T) {
 				calls.Add(1)
 				return nil
 			}
-			world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
+			registry := new(workflow.Registry)
+			workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
 				defer workflow.Rollback(ctx, compensate, struct{}{})
 				if stringPanic {
 					panic("application panic")
 				}
 				panic(failure)
-			}), workflow.UseRollback(compensate)))
+			})
+			workflow.RegisterRollback(registry, compensate)
+			world := testworld.New(registry)
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 			defer cancel()
@@ -334,7 +355,8 @@ func TestHandledStepPanicsDoNotRunRollbacks(t *testing.T) {
 			panics := func(context.Context, struct{}) (struct{}, error) {
 				panic("step panic")
 			}
-			runners := worlds.Runners(workflow.Use(func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
+			runners := new(workflow.Registry)
+			workflow.Register(runners, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
 				defer workflow.Rollback(ctx, compensate, struct{}{})
 				_, err := workflow.Step(ctx, panics, struct{}{})
 				// The step's only attempt failed, so its error says its retries
@@ -345,10 +367,12 @@ func TestHandledStepPanicsDoNotRunRollbacks(t *testing.T) {
 					return rollbackOutput{}, fmt.Errorf("step panic error=%v", err)
 				}
 				return rollbackOutput{}, nil
-			}), workflow.UseRollback(compensate), workflow.UseStep(panics, workflow.StepOptions{MaxRetries: 0}))
+			})
+			workflow.RegisterRollback(runners, compensate)
+			workflow.RegisterStep(runners, panics, workflow.StepOptions{MaxRetries: 0})
 			var executor worlds.Executor = runners
 			if !inline {
-				executor = noInlineSteps(runners)
+				t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
 			}
 			world := testworld.New(executor)
 			defer world.Close()
@@ -388,10 +412,13 @@ func TestRollbackDoesNotRunAfterSuccess(t *testing.T) {
 		calls.Add(1)
 		return nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
 		defer workflow.Rollback(ctx, compensate, struct{}{})
 		return rollbackOutput{}, nil
-	}), workflow.UseRollback(compensate)))
+	})
+	workflow.RegisterRollback(registry, compensate)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -428,11 +455,15 @@ func TestRollbackFailureIsRecordedAsStepFailure(t *testing.T) {
 				}
 				return errors.New("rollback failure")
 			}
-			world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
+			registry := new(workflow.Registry)
+			workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
 				defer workflow.Rollback(ctx, compensate, struct{}{})
 				defer workflow.Rollback(ctx, fail, struct{}{})
 				return rollbackOutput{}, errors.New("primary failure")
-			}), workflow.UseRollback(compensate), workflow.UseRollback(fail, workflow.StepOptions{MaxRetries: 0})))
+			})
+			workflow.RegisterRollback(registry, compensate)
+			workflow.RegisterRollback(registry, fail, workflow.StepOptions{MaxRetries: 0})
+			world := testworld.New(registry)
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 			defer cancel()
@@ -485,14 +516,18 @@ func TestRollbackRegistersAroundDurableSteps(t *testing.T) {
 		record(value)
 		return nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
 		defer workflow.Rollback(ctx, compensate, "before step")
 		if _, err := workflow.Step(ctx, step, "step"); err != nil {
 			return rollbackOutput{}, err
 		}
 		defer workflow.Rollback(ctx, compensate, "after step")
 		return rollbackOutput{}, errors.New("primary failure")
-	}), workflow.UseStep(step), workflow.UseRollback(compensate)))
+	})
+	workflow.RegisterStep(registry, step)
+	workflow.RegisterRollback(registry, compensate)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -511,13 +546,16 @@ func TestRollbackRegistersAroundDurableSteps(t *testing.T) {
 }
 
 func TestNowReadsTheReplayClock(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ nowInput) (nowOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ nowInput) (nowOutput, error) {
 		before := workflow.Now(ctx)
 		if _, err := workflow.Step(ctx, echoBytes, []byte("x")); err != nil {
 			return nowOutput{}, err
 		}
 		return nowOutput{Before: before, After: workflow.Now(ctx)}, nil
-	}), workflow.UseStep(echoBytes)))
+	})
+	workflow.RegisterStep(registry, echoBytes)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -556,7 +594,8 @@ func TestNowReadsTheReplayClock(t *testing.T) {
 }
 
 func TestCancelledTimerSettlesThroughItsContext(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ timerInput) (timerOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ timerInput) (timerOutput, error) {
 		cancelCtx, cancel, err := workflow.WithCancel(ctx)
 		if err != nil {
 			return timerOutput{}, err
@@ -569,7 +608,8 @@ func TestCancelledTimerSettlesThroughItsContext(t *testing.T) {
 			return timerOutput{}, errors.New("cancelled timer succeeded")
 		}
 		return timerOutput{}, nil
-	})))
+	})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -596,18 +636,18 @@ func TestFatalAndRetryableStepErrorsControlRetries(t *testing.T) {
 		}
 		return struct{}{}, nil
 	}
-	world := testworld.New(worlds.Runners(
-		workflow.Use(func(ctx context.Context, _ retryInput) (retryOutput, error) {
-			_, err := workflow.Step(ctx, fatal, struct{}{})
-			return retryOutput{}, err
-		}),
-		workflow.Use(func(ctx context.Context, _ collectionInput) (collectionOutput, error) {
-			_, err := workflow.Step(ctx, retryable, struct{}{})
-			return collectionOutput{}, err
-		}),
-		workflow.UseStep(fatal, workflow.StepOptions{MaxRetries: 3}),
-		workflow.UseStep(retryable, workflow.StepOptions{MaxRetries: 1}),
-	))
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ retryInput) (retryOutput, error) {
+		_, err := workflow.Step(ctx, fatal, struct{}{})
+		return retryOutput{}, err
+	})
+	workflow.Register(registry, func(ctx context.Context, _ collectionInput) (collectionOutput, error) {
+		_, err := workflow.Step(ctx, retryable, struct{}{})
+		return collectionOutput{}, err
+	})
+	workflow.RegisterStep(registry, fatal, workflow.StepOptions{MaxRetries: 3})
+	workflow.RegisterStep(registry, retryable, workflow.StepOptions{MaxRetries: 1})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -640,7 +680,8 @@ func TestStepErrorKeepsIdentityAcrossReplayAndRuns(t *testing.T) {
 	charge := func(context.Context, struct{}) (struct{}, error) {
 		return struct{}{}, workflow.FatalError(fmt.Errorf("charge: %w", &declinedError{Code: "insufficient_funds"}))
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ stepErrorInput) (stepErrorOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ stepErrorInput) (stepErrorOutput, error) {
 		_, err := workflow.Step(ctx, charge, struct{}{})
 		var declined *declinedError
 		mutex.Lock()
@@ -650,7 +691,9 @@ func TestStepErrorKeepsIdentityAcrossReplayAndRuns(t *testing.T) {
 		}
 		mutex.Unlock()
 		return stepErrorOutput{}, fmt.Errorf("payment: %w", err)
-	}), workflow.UseStep(charge)))
+	})
+	workflow.RegisterStep(registry, charge)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -677,7 +720,8 @@ func TestStepErrorKeepsIdentityAcrossReplayAndRuns(t *testing.T) {
 func TestWorkflowCollectionHelpers(t *testing.T) {
 	// Fake time orders the failed and successful steps by their delays.
 	synctest.Test(t, func(t *testing.T) {
-		world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ collectionInput) (collectionOutput, error) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ collectionInput) (collectionOutput, error) {
 			all, err := workflow.All(ctx, collectionStep, []collectionStepInput{{Value: 1}, {Value: 2}})
 			if err != nil {
 				return collectionOutput{}, err
@@ -707,7 +751,10 @@ func TestWorkflowCollectionHelpers(t *testing.T) {
 			}
 
 			return collectionOutput{All: all, SettledFailed: settledErr != nil, SelectError: selectErr != nil, SelectOK: okValue}, nil
-		}), workflow.UseStep(collectionStep), workflow.UseStep(collectionStepOnce, workflow.StepOptions{MaxRetries: 0})))
+		})
+		workflow.RegisterStep(registry, collectionStep)
+		workflow.RegisterStep(registry, collectionStepOnce, workflow.StepOptions{MaxRetries: 0})
+		world := testworld.New(registry)
 		defer world.Close()
 		// A step's retry is delivered whole seconds after its attempt.
 		ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Minute)
@@ -768,8 +815,9 @@ func (w *flakyEventWorld) EventsCreateBatch(ctx context.Context, input worlds.Ev
 }
 
 // inlineStepRunners runs a step inline and then sleeps.
-func inlineStepRunners() worlds.RunnerSet {
-	return worlds.Runners(workflow.Use(func(ctx context.Context, _ inlineStepInput) (inlineStepOutput, error) {
+func inlineStepRunners() *workflow.Registry {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ inlineStepInput) (inlineStepOutput, error) {
 		first, err := workflow.Step(ctx, nextInlineValue, struct{}{})
 		if err != nil {
 			return inlineStepOutput{}, err
@@ -780,7 +828,9 @@ func inlineStepRunners() worlds.RunnerSet {
 			return inlineStepOutput{}, err
 		}
 		return inlineStepOutput{First: first, Replayed: first}, nil
-	}), workflow.UseStep(nextInlineValue))
+	})
+	workflow.RegisterStep(registry, nextInlineValue)
+	return registry
 }
 
 func TestInlineStepRecordsItsResultOnce(t *testing.T) {
@@ -876,10 +926,13 @@ func TestInlineStepRetriesAFailedAttemptAndThenFails(t *testing.T) {
 		}
 		return struct{}{}, nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, input flakyInlineInput) (flakyInlineOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input flakyInlineInput) (flakyInlineOutput, error) {
 		_, err := workflow.Step(ctx, step, input.Failures)
 		return flakyInlineOutput{Attempts: attempts.Load()}, err
-	}), workflow.UseStep(step, workflow.StepOptions{MaxRetries: 2})))
+	})
+	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 2})
+	world := testworld.New(registry)
 	defer world.Close()
 	// A step's retry is delivered whole seconds after its attempt.
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 20*time.Second)
@@ -948,10 +1001,12 @@ func TestInlineStepHandsItsRetryOverOnceItIsRecorded(t *testing.T) {
 		}
 		return struct{}{}, nil
 	}
-	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input flakyInlineInput) (flakyInlineOutput, error) {
+	runners := new(workflow.Registry)
+	workflow.Register(runners, func(ctx context.Context, input flakyInlineInput) (flakyInlineOutput, error) {
 		_, err := workflow.Step(ctx, step, input.Failures)
 		return flakyInlineOutput{Attempts: attempts.Load()}, err
-	}), workflow.UseStep(step))
+	})
+	workflow.RegisterStep(runners, step)
 	storageErr := errors.New("storage unavailable")
 	world := &flakyEventWorld{World: testworld.NewManual(runners), eventType: worlds.EventTypeStepRetrying, err: storageErr}
 	world.failures.Store(1)
@@ -1003,10 +1058,13 @@ func TestAllCancelsEarlierRunningInputWhenLaterInputFails(t *testing.T) {
 		return 0, workflow.FatalError(failure)
 	}
 	// The steps run inline, at once.
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
 		values, err := workflow.All(ctx, step, []int{0, 1})
 		return joinedOutput{Values: values}, err
-	}), workflow.UseStep(step)))
+	})
+	workflow.RegisterStep(registry, step)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -1032,7 +1090,8 @@ func TestSelectReturnsFailedWinnerAndJoinIgnoresOperationFailure(t *testing.T) {
 	fail := func(context.Context, struct{}) (int, error) {
 		return 0, workflow.FatalError(failure)
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
 		failed := workflow.Background(ctx, fail, struct{}{})
 		success := workflow.Background(ctx, increment, 2)
 		winner, err := workflow.Select(ctx, failed)
@@ -1043,7 +1102,10 @@ func TestSelectReturnsFailedWinnerAndJoinIgnoresOperationFailure(t *testing.T) {
 			return joinedOutput{}, err
 		}
 		return joinedOutput{Values: []int{success.Unwrap(ctx)}}, nil
-	}), workflow.UseStep(fail), workflow.UseStep(increment)))
+	})
+	workflow.RegisterStep(registry, fail)
+	workflow.RegisterStep(registry, increment)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -1062,14 +1124,17 @@ func TestJoinOkReturnsLaterFailureWithoutWaitingForEarlierTimer(t *testing.T) {
 	fail := func(context.Context, struct{}) (int, error) {
 		return 0, workflow.FatalError(failure)
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ joinedInput) (joinedOutput, error) {
 		timer := workflow.Timer(ctx, time.Hour)
 		failed := workflow.Background(ctx, fail, struct{}{})
 		if err := workflow.JoinOk(ctx, timer, failed); !errors.Is(err, failure) {
 			return joinedOutput{}, errors.New("JoinOk did not return the later input's failure")
 		}
 		return joinedOutput{}, nil
-	}), workflow.UseStep(fail)))
+	})
+	workflow.RegisterStep(registry, fail)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -1102,14 +1167,15 @@ func (inlineBackgroundInput) Workflow(inlineBackgroundOutput) {}
 
 // inlineBackgroundRunners runs background steps inline, whose first attempt
 // fails when the input's Fail is set.
-func inlineBackgroundRunners(calls *atomic.Int32) worlds.RunnerSet {
+func inlineBackgroundRunners(calls *atomic.Int32) *workflow.Registry {
 	double := func(_ context.Context, input inlineDoubleInput) (int, error) {
 		if calls.Add(1) == 1 && input.Fail {
 			return 0, workflow.RetryableError(errors.New("try again"), time.Millisecond)
 		}
 		return input.Value * 2, nil
 	}
-	return worlds.Runners(workflow.Use(func(ctx context.Context, input inlineBackgroundInput) (inlineBackgroundOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input inlineBackgroundInput) (inlineBackgroundOutput, error) {
 		a := workflow.Background(ctx, double, inlineDoubleInput{Value: 1, Fail: input.Fail})
 		b := workflow.Background(ctx, double, inlineDoubleInput{Value: 2, Fail: input.Fail})
 		if _, err := workflow.Select(ctx, a, b); err != nil {
@@ -1129,7 +1195,9 @@ func inlineBackgroundRunners(calls *atomic.Int32) worlds.RunnerSet {
 			return inlineBackgroundOutput{}, err
 		}
 		return inlineBackgroundOutput{Sum: a.Unwrap(ctx) + b.Unwrap(ctx) + c.Unwrap(ctx)}, nil
-	}), workflow.UseStep(double, workflow.StepOptions{MaxRetries: 1}))
+	})
+	workflow.RegisterStep(registry, double, workflow.StepOptions{MaxRetries: 1})
+	return registry
 }
 
 func TestInlineBackgroundComposesWithSelectJoinAndGroups(t *testing.T) {
@@ -1202,7 +1270,8 @@ func (randInput) Workflow(randOutput) {}
 func echoBytes(_ context.Context, value []byte) ([]byte, error) { return value, nil }
 
 func TestRandReaderReplaysTheSameBytes(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ randInput) (randOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ randInput) (randOutput, error) {
 		var output randOutput
 		output.Before = make([]byte, 8)
 		if _, err := io.ReadFull(workflow.RandReader(ctx), output.Before); err != nil {
@@ -1218,7 +1287,9 @@ func TestRandReaderReplaysTheSameBytes(t *testing.T) {
 		output.After = make([]byte, 8)
 		_, err = io.ReadFull(workflow.RandReader(ctx), output.After)
 		return output, err
-	}), workflow.UseStep(echoBytes)))
+	})
+	workflow.RegisterStep(registry, echoBytes)
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -1245,7 +1316,8 @@ func TestStepValuesThatDoNotEncodeFailWithASerializationError(t *testing.T) {
 		returns.Add(1)
 		return make(chan int), nil
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ serializationInput) (serializationOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ serializationInput) (serializationOutput, error) {
 		var output serializationOutput
 		var serialization *workflow.SerializationError
 		_, err := workflow.Step(ctx, takes, any(make(chan int)))
@@ -1257,7 +1329,10 @@ func TestStepValuesThatDoNotEncodeFailWithASerializationError(t *testing.T) {
 			output.ReturnValue = serialization.Message
 		}
 		return output, nil
-	}), workflow.UseStep(takes, workflow.StepOptions{MaxRetries: 3}), workflow.UseStep(returnsChannel, workflow.StepOptions{MaxRetries: 3})))
+	})
+	workflow.RegisterStep(registry, takes, workflow.StepOptions{MaxRetries: 3})
+	workflow.RegisterStep(registry, returnsChannel, workflow.StepOptions{MaxRetries: 3})
+	world := testworld.New(registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
@@ -1272,14 +1347,6 @@ func TestStepValuesThatDoNotEncodeFailWithASerializationError(t *testing.T) {
 	if output.Arguments != "Failed to serialize step arguments" || output.ReturnValue != "Failed to serialize step return value" || returns.Load() != 1 {
 		t.Fatalf("output = %+v, step attempts = %d, want both serialization errors after one attempt", output, returns.Load())
 	}
-}
-
-// noInlineSteps executes deliveries with its runners on a worker that runs no
-// step inline, so every step runs as a step delivery.
-type noInlineSteps worlds.RunnerSet
-
-func (r noInlineSteps) Execute(ctx context.Context, runtime worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-	return worlds.RunnerSet(r).Execute(workflow.SetMaxInlineSteps(ctx, 0), runtime, message, meta)
 }
 
 // execute executes message with runtime, and returns a *redelivered error

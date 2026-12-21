@@ -19,7 +19,7 @@ func (feedInput) Workflow(feedOutput) {}
 
 // feedRunners wait for their hook's payload while a step they run inline
 // waits for the workflow to have it.
-func feedRunners() worlds.RunnerSet {
+func feedRunners() *workflow.Registry {
 	release := make(chan struct{})
 	var once sync.Once
 	wait := func(ctx context.Context, _ struct{}) (struct{}, error) {
@@ -29,7 +29,8 @@ func feedRunners() worlds.RunnerSet {
 		}
 		return struct{}{}, nil
 	}
-	return worlds.Runners(workflow.Use(func(ctx context.Context, input feedInput) (feedOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input feedInput) (feedOutput, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token})
 		step := workflow.Background(ctx, wait, struct{}{})
 		payload, err := hook.Next(ctx)
@@ -41,7 +42,9 @@ func feedRunners() worlds.RunnerSet {
 			return feedOutput{}, err
 		}
 		return feedOutput{Payload: payload}, nil
-	}), workflow.UseStep(wait))
+	})
+	workflow.RegisterStep(registry, wait)
+	return registry
 }
 
 // The timeouts leave room for compiling the native core, which the first

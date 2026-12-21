@@ -21,11 +21,16 @@ type StepOptions struct {
 	MaxRetries int
 }
 
-// UseStep registers fn as a step, so a World can run it. Every step a
-// workflow calls must be registered with the runners of the Worlds that
-// execute it. The step is named by fn's function name, and the last of
-// options sets its retries.
-func UseStep[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.Runner {
+// rollbackRunner returns the Runner that executes the compensation fn as a
+// step named by fn's function name.
+func rollbackRunner[In any](fn func(context.Context, In) error, options ...StepOptions) worlds.Runner {
+	runner := stepRunner(func(ctx context.Context, input In) (struct{}, error) { return struct{}{}, fn(ctx, input) }, options...)
+	return worlds.NewStepRunner(worlds.StepName(fn), runner.MaxRetries(), runner.Run)
+}
+
+// stepRunner returns the Runner that executes the step fn, named by fn's
+// function name, with the retries the last of options sets.
+func stepRunner[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.Runner {
 	option := stepOptions(options)
 	return worlds.NewStepRunner(worlds.StepName(fn), option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
 		var args core.StepArgs[In]
@@ -44,12 +49,6 @@ func UseStep[In, Out any](fn func(context.Context, In) (Out, error), options ...
 		}
 		return encoded, nil
 	})
-}
-
-// UseRollback registers fn as a compensation step, which Rollback calls.
-func UseRollback[In any](fn func(context.Context, In) error, options ...StepOptions) worlds.Runner {
-	runner := UseStep(func(ctx context.Context, input In) (struct{}, error) { return struct{}{}, fn(ctx, input) }, options...)
-	return worlds.NewStepRunner(worlds.StepName(fn), runner.MaxRetries(), runner.Run)
 }
 
 func stepOptions(values []StepOptions) StepOptions {
@@ -75,8 +74,8 @@ func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, e
 //
 // The step is identified by fn's function name and the ID it draws from the
 // run's seed, so the runner must declare its steps in the same order on every
-// replay. fn must be registered with UseStep in the runners of the Worlds that
-// execute the run, which also sets how often it is retried on error. fn is
+// replay. fn must be registered with RegisterStep in the Registry of the Worlds
+// that execute the run, which also sets how often it is retried on error. fn is
 // executed at least once and should be idempotent.
 func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out] {
 	execution, ok := workflowExecutionFromContext(ctx)
@@ -121,31 +120,6 @@ func inlineBackground[In, Out any](ctx context.Context, fn func(context.Context,
 	return stepResult(execution, durable)
 }
 
-// SetMaxInlineSteps returns a copy of ctx that sets how many new steps a flow
-// runs inline at once, instead of queueing a step delivery for each. The
-// default is 3. Zero runs none inline, and other values are clamped to 1
-// through 16. Steps beyond the limit are queued as usual.
-//
-// Set it on the ctx a World's handler executes deliveries with: it is the
-// limit of every flow delivery of that worker, as the Workflow SDK's is.
-func SetMaxInlineSteps(ctx context.Context, n int) context.Context {
-	return core.WithMaxInlineSteps(ctx, n)
-}
-
-// SetMaxInlineStepsDuration returns a copy of ctx that sets how long after a
-// flow delivery starts it may start new steps inline. The default is 2 minutes,
-// and zero starts none inline. After it, new steps are queued, so a
-// long-running flow hands them to other deliveries.
-//
-// A flow also stops starting steps inline halfway to the deadline of the ctx
-// it executes with, so the steps it started can finish before it.
-//
-// Set it like SetMaxInlineSteps, on the ctx a World's handler executes
-// deliveries with.
-func SetMaxInlineStepsDuration(ctx context.Context, d time.Duration) context.Context {
-	return core.WithMaxInlineStepsDuration(ctx, d)
-}
-
 // Sleep suspends the run for duration. Use it instead of time.Sleep in a
 // workflow. It is Timer followed by Value.
 func Sleep(ctx context.Context, duration time.Duration) error {
@@ -177,9 +151,11 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 	}
 }
 
-// Rollback registers fn with input as a durable compensation for workflow failure.
-// Defer it after the work it reverses. Compensations run in registration order
-// and retry as fn's registration with UseRollback allows. It panics with ErrNoWorkflow outside workflow context.
+// Rollback registers fn with input as a durable compensation for workflow
+// failure. Defer it after the work it reverses. Compensations run in
+// registration order, as steps that retry as fn's registration with
+// RegisterRollback allows. It panics with ErrNoWorkflow outside workflow
+// context.
 func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, input In) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {

@@ -119,10 +119,11 @@ func (mailboxInput) Workflow(string) {}
 func TestRunInputSurvivesReplay(t *testing.T) {
 	all, queue, _ := newWorlds(t, 1)
 	world := all[0]
-	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input mailboxInput) (string, error) {
+	runners := new(workflow.Registry)
+	workflow.Register(runners, func(ctx context.Context, input mailboxInput) (string, error) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: fmt.Sprintf("mailbox:%d", input.ChatID)})
 		return hook.Next(ctx)
-	}))
+	})
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 20*time.Second)
 	defer cancel()
 	go deliverAll(ctx, t, queue, Queue(world, runners))
@@ -156,7 +157,8 @@ func TestRunInputSurvivesReplay(t *testing.T) {
 // runEndToEnd runs the workflows on world, delivering through queue, and
 // gives up after timeout.
 func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Duration) {
-	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input e2eInput) (e2eOutput, error) {
+	runners := new(workflow.Registry)
+	workflow.Register(runners, func(ctx context.Context, input e2eInput) (e2eOutput, error) {
 		first, err := workflow.Step(ctx, double, input.N)
 		if err != nil {
 			return e2eOutput{}, err
@@ -188,7 +190,9 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 			sum += value
 		}
 		return e2eOutput{Sum: sum, Payload: payload, Written: written}, nil
-	}), workflow.UseStep(double), workflow.UseStep(writeText))
+	})
+	workflow.RegisterStep(runners, double)
+	workflow.RegisterStep(runners, writeText)
 	consumer := Queue(world, runners)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), timeout)
 	defer cancel()
@@ -343,7 +347,8 @@ func (lockedInput) Workflow(lockedOutput) {}
 func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 	all, queue, backend := newWorlds(t, 1)
 	world := all[0]
-	runners := worlds.Runners(workflow.Use(func(ctx context.Context, input lockedInput) (lockedOutput, error) {
+	runners := new(workflow.Registry)
+	workflow.Register(runners, func(ctx context.Context, input lockedInput) (lockedOutput, error) {
 		limit := workflow.RateLimitOptions{Key: "api", Limit: 1, Period: 500 * time.Millisecond}
 		if _, err := workflow.CreateRateLimit(ctx, limit).Value(ctx); err != nil {
 			return lockedOutput{}, err
@@ -360,7 +365,7 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 			return lockedOutput{}, err
 		}
 		return lockedOutput{FencingToken: slot.FencingToken, Released: release.Released}, nil
-	}))
+	})
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
 	defer cancel()
 	go deliverAll(ctx, t, queue, Queue(world, runners))

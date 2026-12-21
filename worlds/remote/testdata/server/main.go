@@ -41,24 +41,23 @@ type Nap struct {
 }
 
 func main() {
-	runners := worlds.Runners(
-		workflow.Use(func(ctx context.Context, input Review) (Decision, error) {
-			return workflow.CreateHook[Decision](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
-		}),
-		workflow.Use(func(ctx context.Context, _ Nap) (string, error) {
-			if err := workflow.Sleep(ctx, time.Hour); err != nil {
-				return "", err
-			}
-			return "rested", nil
-		}),
-	)
+	runners := new(workflow.Registry)
+	workflow.Register(runners, func(ctx context.Context, input Review) (Decision, error) {
+		return workflow.CreateHook[Decision](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
+	})
+	workflow.Register(runners, func(ctx context.Context, _ Nap) (string, error) {
+		if err := workflow.Sleep(ctx, time.Hour); err != nil {
+			return "", err
+		}
+		return "rested", nil
+	})
 	var executor worlds.Executor = runners
 	token := os.Getenv("WORKFLOW_REMOTE_TOKEN")
 	if url := os.Getenv("SERVER_REMOTE_URL"); url != "" {
 		executor = worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(url), Token: token}
 	}
 	world := testworld.New(executor)
-	options := []worlds.HTTPOption{worlds.WithManifest(worlds.RunnerManifest(runners))}
+	options := []worlds.HTTPOption{worlds.WithManifest(worlds.RunnerManifest(runners.Runners()))}
 	if token != "" {
 		options = append(options, worlds.WithClientToken(token))
 	}

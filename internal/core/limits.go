@@ -12,62 +12,90 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-const (
-	// DefaultMaxInlineSteps is how many new steps a flow runs inline at once,
-	// unless WithMaxInlineSteps sets another limit.
-	DefaultMaxInlineSteps = 3
-	// maxInlineStepsLimit caps WithMaxInlineSteps.
-	maxInlineStepsLimit = 16
-	// DefaultMaxInlineStepsDuration is how long a flow delivery starts new
-	// steps inline, unless WithMaxInlineStepsDuration sets another duration.
-	DefaultMaxInlineStepsDuration = 2 * time.Minute
-)
+// maxInlineStepsLimit caps WORKFLOW_MAX_INLINE_STEPS, as the Workflow SDK's
+// MAX_MAX_INLINE_STEPS does.
+const maxInlineStepsLimit = 16
 
-type maxInlineStepsKey struct{}
-type maxInlineStepsDurationKey struct{}
-
-// WithMaxInlineSteps returns a copy of ctx that sets how many new steps a
-// flow delivery executed with it runs inline at once. Zero runs none inline,
-// and other values are clamped to 1 through 16.
-func WithMaxInlineSteps(ctx context.Context, n int) context.Context {
-	if n != 0 {
-		n = min(max(n, 1), maxInlineStepsLimit)
-	}
-	return context.WithValue(ctx, maxInlineStepsKey{}, n)
-}
-
-// WithMaxInlineStepsDuration returns a copy of ctx that sets how long after
-// it starts a flow delivery executed with it may start new steps inline. Zero
-// or less starts none inline.
-func WithMaxInlineStepsDuration(ctx context.Context, d time.Duration) context.Context {
-	return context.WithValue(ctx, maxInlineStepsDurationKey{}, max(d, 0))
-}
-
-// limits returns the delivery's execution limits: the inline step limits ctx
-// sets, the replay timeout and event ceiling the environment sets, and the
-// native core's defaults for the rest. A flow also stops starting steps
-// inline halfway to ctx's deadline, so the steps it started can finish
-// before it.
+// limits returns the delivery's execution limits, as the Workflow SDK sets
+// them from the environment: the inline step limit, window and margin, the
+// replay timeout and the event ceiling. The native core's defaults apply to
+// the rest. Without WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's
+// deadline as the SDK's follows the runtime deadline.
 func limits(ctx context.Context) *protocol.Limits {
-	n := DefaultMaxInlineSteps
-	if value, ok := ctx.Value(maxInlineStepsKey{}).(int); ok {
-		n = value
+	return &protocol.Limits{
+		MaxInlineSteps:           maxInlineSteps(),
+		MaxInlineStepsDuration:   maxInlineDuration(ctx),
+		InlineStepDeadlineMargin: inlineStepDeadlineMargin(),
+		ReplayTimeout:            replayTimeout(),
+		MaxEvents:                maxEventsOverride(),
 	}
-	d := DefaultMaxInlineStepsDuration
-	if value, ok := ctx.Value(maxInlineStepsDurationKey{}).(time.Duration); ok {
-		d = value
+}
+
+// maxInlineSteps returns how many new steps a flow runs inline at once, as
+// WORKFLOW_MAX_INLINE_STEPS sets it, clamped to 16, or nil for the native
+// core's default of 3. Zero runs none inline.
+func maxInlineSteps() *uint32 {
+	raw := os.Getenv("WORKFLOW_MAX_INLINE_STEPS")
+	if raw == "" {
+		return nil
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		d = min(d, max(time.Until(deadline)/2, 0))
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil {
+		warnEnvOnce(raw, "workflow: ignoring WORKFLOW_MAX_INLINE_STEPS: not a nonnegative integer; using default")
+		return nil
+	}
+	if n > maxInlineStepsLimit {
+		warnEnvOnce(raw, "workflow: WORKFLOW_MAX_INLINE_STEPS above maximum; clamped")
+		n = maxInlineStepsLimit
 	}
 	steps := uint32(n)
-	duration := protocol.Millis(d.Milliseconds())
-	return &protocol.Limits{
-		MaxInlineSteps:         &steps,
-		MaxInlineStepsDuration: &duration,
-		ReplayTimeout:          replayTimeout(),
-		MaxEvents:              maxEventsOverride(),
+	return &steps
+}
+
+// maxInlineDuration returns how long after it starts a flow delivery may run
+// steps inline, as the Workflow SDK's getMaxInlineDurationMs works it out:
+// WORKFLOW_V2_TIMEOUT_MS when it is a positive number, else 10 minutes when
+// ctx's deadline is at least 25 minutes away and 5 minutes when it is at
+// least 10 minutes away, else nil for the native core's default of 2
+// minutes.
+func maxInlineDuration(ctx context.Context) *protocol.Millis {
+	if raw := os.Getenv("WORKFLOW_V2_TIMEOUT_MS"); raw != "" {
+		if ms, err := strconv.ParseFloat(raw, 64); err == nil && ms > 0 && ms <= math.MaxInt64 {
+			duration := protocol.Millis(ms)
+			return &duration
+		}
 	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil
+	}
+	var duration protocol.Millis
+	switch remaining := time.Until(deadline); {
+	case remaining >= 25*time.Minute:
+		duration = protocol.Millis((10 * time.Minute).Milliseconds())
+	case remaining >= 10*time.Minute:
+		duration = protocol.Millis((5 * time.Minute).Milliseconds())
+	default:
+		return nil
+	}
+	return &duration
+}
+
+// inlineStepDeadlineMargin returns how long before the end of its inline
+// window a flow stops starting steps inline, as
+// WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS sets it, or nil for the native
+// core's default of 60 seconds.
+func inlineStepDeadlineMargin() *protocol.Millis {
+	raw := os.Getenv("WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS")
+	if raw == "" {
+		return nil
+	}
+	ms, err := strconv.ParseFloat(raw, 64)
+	if err != nil || ms < 0 || ms > math.MaxInt64 {
+		return nil
+	}
+	margin := protocol.Millis(ms)
+	return &margin
 }
 
 // replayTimeout returns the replay budget WORKFLOW_REPLAY_TIMEOUT_MS sets, as
