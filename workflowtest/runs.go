@@ -233,6 +233,65 @@ func conformAttributes(t *testing.T, world worlds.World) {
 	}
 }
 
+func conformRunBatches(t *testing.T, world worlds.World) {
+	ctx := context.Background()
+	running := conformCreateRun(t, world, "batch_running")
+	conformAppend(t, world, running, worlds.EventTypeRunStarted, "", nil)
+	completed := conformCreateRun(t, world, "batch_completed")
+	conformAppend(t, world, completed, worlds.EventTypeRunStarted, "", nil)
+	conformAppend(t, world, completed, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`"output"`)})
+	cancelled := conformCreateRun(t, world, "batch_cancelled")
+	conformAppend(t, world, cancelled, worlds.EventTypeRunCancelled, "", nil)
+	missing := conformRunID("batch_missing")
+
+	// GetRuns reads runs in the order asked, nil for a missing one, through
+	// RunsGetMany when the World implements it.
+	runs, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyParams{RunIDs: []worlds.RunID{completed, missing, running, completed}, ResolveData: worlds.ResolveDataNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 4 || runs[0] == nil || runs[0].RunID != completed || runs[0].Status != worlds.StatusCompleted || runs[0].Output != nil ||
+		runs[1] != nil || runs[2] == nil || runs[2].RunID != running || runs[3] == nil || runs[3].RunID != completed || runs[3] == runs[0] {
+		t.Fatalf("GetRuns = %+v", runs)
+	}
+
+	// CancelRuns reports each run's outcome in the order asked, through
+	// RunsCancelMany when the World implements it.
+	result, err := worlds.CancelRuns(ctx, worlds.NewClient(world), worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{missing, completed, running, cancelled}, CancelReason: "batch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Results) != 4 || result.Summary.Requested != 4 {
+		t.Fatalf("CancelRuns = %+v", result)
+	}
+	want := []worlds.RunsCancelResult{
+		{RunID: missing, Outcome: worlds.CancelNotFound},
+		{RunID: completed, Outcome: worlds.CancelNotCancellable, Status: worlds.StatusCompleted},
+		{RunID: running, Outcome: worlds.CancelCancelled},
+	}
+	for index := range want {
+		if result.Results[index] != want[index] {
+			t.Fatalf("result %d = %+v, want %+v", index, result.Results[index], want[index])
+		}
+	}
+	// A World that cancels one run at a time cannot tell an already
+	// cancelled run from one it cancelled.
+	if last := result.Results[3]; last.RunID != cancelled || (last.Outcome != worlds.CancelAlreadyCancelled && last.Outcome != worlds.CancelCancelled) {
+		t.Fatalf("already cancelled run = %+v", last)
+	}
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: running}); err != nil || run.Status != worlds.StatusCancelled {
+		t.Fatalf("cancelled run = %+v, err=%v", run, err)
+	}
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: completed}); err != nil || run.Status != worlds.StatusCompleted {
+		t.Fatalf("completed run = %+v, err=%v", run, err)
+	}
+
+	_, err = worlds.CancelRuns(ctx, worlds.NewClient(world), worlds.RunsCancelManyRequest{})
+	conformExpect(t, err, worlds.ErrCancelInvalid, "CancelRuns without run IDs")
+	_, err = worlds.CancelRuns(ctx, worlds.NewClient(world), worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{running, running}})
+	conformExpect(t, err, worlds.ErrCancelInvalid, "CancelRuns with a repeated run ID")
+}
+
 func conformDeleteData(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 

@@ -563,3 +563,46 @@ func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 	}
 	return worlds.NewDeleteDataResult(results), nil
 }
+
+var _ worlds.RunCancelBatches = (*World)(nil)
+
+// RunsCancelMany cancels runs through the backend in one request.
+func (w *World) RunsCancelMany(ctx context.Context, input worlds.RunsCancelManyRequest) (worlds.RunsCancelManyResult, error) {
+	if err := worlds.CheckCancelInput(input); err != nil {
+		return worlds.RunsCancelManyResult{}, err
+	}
+	ids := make([]string, len(input.RunIDs))
+	for index, id := range input.RunIDs {
+		ids[index] = string(id)
+	}
+	body := map[string]any{"runIds": ids}
+	if input.CancelReason != "" {
+		body["cancelReason"] = input.CancelReason
+	}
+	var response struct {
+		Results []struct {
+			RunID     string `cbor:"runId" json:"runId"`
+			Outcome   string `cbor:"outcome" json:"outcome"`
+			Status    string `cbor:"status,omitempty" json:"status,omitempty"`
+			Code      string `cbor:"code,omitempty" json:"code,omitempty"`
+			Retryable bool   `cbor:"retryable,omitempty" json:"retryable,omitempty"`
+		} `cbor:"results" json:"results"`
+	}
+	if err := w.api.do(ctx, http.MethodPost, "/v4/runs/cancel", nil, body, &response); err != nil {
+		return worlds.RunsCancelManyResult{}, err
+	}
+	byID := make(map[string]worlds.RunsCancelResult, len(response.Results))
+	for _, wire := range response.Results {
+		byID[wire.RunID] = worlds.RunsCancelResult{RunID: worlds.RunID(wire.RunID), Outcome: worlds.CancelOutcome(wire.Outcome), Status: worlds.Status(wire.Status), Code: wire.Code, Retryable: wire.Retryable}
+	}
+	// Exactly one result per requested run, reordered to the request.
+	results := make([]worlds.RunsCancelResult, len(input.RunIDs))
+	for index, id := range input.RunIDs {
+		result, ok := byID[string(id)]
+		if !ok || len(byID) != len(response.Results) || len(response.Results) != len(input.RunIDs) {
+			return worlds.RunsCancelManyResult{}, fmt.Errorf("workflow/vercel: cancel returned %d results for %d runs", len(response.Results), len(input.RunIDs))
+		}
+		results[index] = result
+	}
+	return worlds.NewCancelResult(results), nil
+}

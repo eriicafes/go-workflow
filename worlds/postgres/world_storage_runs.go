@@ -18,6 +18,35 @@ func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds
 	return run, err
 }
 
+var _ worlds.RunReadBatches = (*World)(nil)
+
+func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+	ids := make([]string, len(input.RunIDs))
+	for index, id := range input.RunIDs {
+		ids[index] = string(id)
+	}
+	rows, err := w.pool.Query(ctx, w.q(runSelect(input.ResolveData, "$2")+` WHERE r.id = ANY($1)`), ids, w.now())
+	if err != nil {
+		return nil, err
+	}
+	found, err := collect(rows, scanRun)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[worlds.RunID]*worlds.Run, len(found))
+	for index := range found {
+		byID[found[index].RunID] = &found[index]
+	}
+	runs := make([]*worlds.Run, len(input.RunIDs))
+	for index, id := range input.RunIDs {
+		// A run asked for twice gets its own copy each time.
+		if run, ok := byID[id]; ok {
+			runs[index] = new(*run)
+		}
+	}
+	return runs, nil
+}
+
 func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	// An empty, non-nil status filter matches no runs. A nil one matches
