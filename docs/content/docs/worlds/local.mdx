@@ -93,9 +93,9 @@ The schema is world-local's:
 | `hook_resumes` | Deduplicated hook resumes, by run and resume ID. |
 | `start_hook_rejections` | Start hook candidates refused for good. |
 | `stream_chunks` | Stream chunks, numbered from 1, and each closed stream's end marker after its last chunk. A stream of a run whose data was deleted has only its end marker, in row 0. |
+| `snapshots` | One snapshot envelope per run (`worlds.EncodeSnapshotEnvelope`), for a JavaScript runtime that uses the World. Go never writes it. Deleting a run's data deletes its snapshot. |
 
 It differs from world-local's in these ways:
-- It has no `snapshots` table, since Go has no dynamic workflow code.
 - An event's `doc` holds its data as CBOR (`worlds.EncodeEventData`), with
   payloads as raw bytes. The encoding is Go's own, not cbor-x.
 - The run, step, and hook views hold no payloads. Each records the slot of the
