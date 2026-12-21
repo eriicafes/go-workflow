@@ -6,7 +6,6 @@
 package localworld
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -51,15 +50,6 @@ type Config struct {
 	// /v1/workflow. Webhooks created by this World use it as their URL base.
 	// Empty uses http://localhost:3000/v1/workflow.
 	BaseURL string
-	// EncryptionKey, 32 random bytes, encrypts every run's payloads with a
-	// key derived from it for the run. Empty leaves payloads unencrypted.
-	// Changing it leaves earlier runs' payloads unreadable.
-	EncryptionKey []byte
-	// EncryptionScope is the scope run keys are derived from EncryptionKey
-	// in. Worlds that share an EncryptionKey keep their runs' keys apart with
-	// different scopes. Changing it leaves earlier runs' payloads
-	// unreadable.
-	EncryptionScope string
 	// Concurrency is how many deliveries execute at once. Zero uses
 	// WORKFLOW_LOCAL_QUEUE_CONCURRENCY, or 1000.
 	Concurrency int
@@ -85,17 +75,13 @@ type Config struct {
 // views, and streams in a SQLite database, and queues deliveries in memory.
 type World struct {
 	// mu guards the lifecycle fields.
-	mu       sync.RWMutex
-	dir      string
-	tag      string
-	baseURL  string
-	db       *database
-	prepared bool
-	closed   bool
-	// encryptionKey and encryptionScope are Config.EncryptionKey and
-	// Config.EncryptionScope.
-	encryptionKey      []byte
-	encryptionScope    string
+	mu                 sync.RWMutex
+	dir                string
+	tag                string
+	baseURL            string
+	db                 *database
+	prepared           bool
+	closed             bool
 	hookRetentionLimit time.Duration
 	skipRecovery       bool
 	// deploymentAffinity is Config.DeploymentAffinity.
@@ -124,9 +110,6 @@ type World struct {
 // A nil executor fails each run as unregistered. Open reads no state, so call
 // Prepare before using the World.
 func Open(config Config, executor worlds.Executor) (*World, error) {
-	if err := worlds.CheckEncryptionKey(config.EncryptionKey); err != nil {
-		return nil, err
-	}
 	baseURL := defaultBaseURL
 	if config.BaseURL != "" {
 		normalized, err := worlds.NormalizeBaseURL(config.BaseURL)
@@ -146,7 +129,7 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, encryptionKey: bytes.Clone(config.EncryptionKey), encryptionScope: config.EncryptionScope, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
 	if world.now == nil {
 		world.now = time.Now
 	}
@@ -389,13 +372,3 @@ func RPC(world *World) http.Handler { return worlds.RPCHandler(world) }
 // Webhook returns a handler serving only the webhook endpoint, authorized by
 // the hook token in its URL.
 func Webhook(world *World) http.Handler { return worlds.WebhookHandler(world) }
-
-// EncryptionKeyForRun returns the key of a run's payloads, derived from
-// Config.EncryptionKey in Config.EncryptionScope, or nil when the World has
-// no key.
-func (w *World) EncryptionKeyForRun(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
-	if len(w.encryptionKey) == 0 {
-		return nil, nil
-	}
-	return worlds.DeriveRunKey(w.encryptionKey, w.encryptionScope, runID)
-}

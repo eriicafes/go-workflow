@@ -34,7 +34,7 @@ func TestSDKEncryptionKeysUseTheNewestEntryAtOrBeforeTheRun(t *testing.T) {
 	entries := testKeyList()
 	resolve := mustResolver(t, entries)
 	onlyK1 := mustResolver(t, entries[1:])
-	onlyK2 := mustResolver(t, []EncryptionKeyEntry{{ID: "k2", From: t0, Key: entries[0].Key}})
+	onlyK2 := mustResolver(t, []worlds.EncryptionKeyEntry{{ID: "k2", From: t0, Key: entries[0].Key}})
 	early, late := runIDAt(t0), runIDAt(t0.Add(30*day))
 	if !bytes.Equal(resolveKey(t, resolve, early), resolveKey(t, onlyK1, early)) {
 		t.Fatal("a run at the first entry's from does not use it")
@@ -80,7 +80,7 @@ func TestSDKEncryptionKeysMatchTheSDKDerivation(t *testing.T) {
 // SDK: packages/world-postgres/src/encryption.test.ts > createKeyListResolver > stores runs under a null entry unencrypted and keeps older entries
 func TestSDKEncryptionKeysStoreRunsUnderANilEntryUnencrypted(t *testing.T) {
 	entries := testKeyList()
-	withOff := mustResolver(t, []EncryptionKeyEntry{{ID: "off", From: t0.Add(10 * day)}, entries[1]})
+	withOff := mustResolver(t, []worlds.EncryptionKeyEntry{{ID: "off", From: t0.Add(10 * day)}, entries[1]})
 	if key := resolveKey(t, withOff, runIDAt(t0.Add(10*day))); key != nil {
 		t.Fatalf("key = %x, want none", key)
 	}
@@ -143,15 +143,15 @@ func TestSDKEncryptionKeysRejectAMalformedList(t *testing.T) {
 		"a duplicate from":            `[{"id":"a","from":` + jsonNumber(ms) + `,"key":"` + key + `"},{"id":"b","from":"2027-01-15","key":"` + key + `"}]`,
 		"an entry that is not object": `[1]`,
 	} {
-		entries, err := parseEncryptionKeysEnv(list)
+		entries, err := keyList.Parse(list)
 		if err == nil {
-			_, err = newKeyListResolver(entries)
+			_, err = keyList.Resolver(entries)
 		}
 		if err == nil || !strings.Contains(err.Error(), "invalid Postgres World encryption keys") {
 			t.Errorf("%s: err = %v, want an invalid key list", name, err)
 		}
 	}
-	if _, err := newKeyListResolver([]EncryptionKeyEntry{{ID: "k", From: t0, Key: make([]byte, 16)}}); err == nil {
+	if _, err := keyList.Resolver([]worlds.EncryptionKeyEntry{{ID: "k", From: t0, Key: make([]byte, 16)}}); err == nil {
 		t.Error("a 16-byte Key is accepted")
 	}
 }
@@ -159,7 +159,7 @@ func TestSDKEncryptionKeysRejectAMalformedList(t *testing.T) {
 // SDK: packages/world-postgres/src/encryption.test.ts > parseEncryptionKeysEnv > treats an unset or blank variable as no keys
 func TestSDKEncryptionKeysTreatABlankVariableAsNoKeys(t *testing.T) {
 	for _, value := range []string{"", "  "} {
-		if entries, err := parseEncryptionKeysEnv(value); entries != nil || err != nil {
+		if entries, err := keyList.Parse(value); entries != nil || err != nil {
 			t.Fatalf("%q: entries = %v err = %v, want none", value, entries, err)
 		}
 	}
@@ -167,10 +167,10 @@ func TestSDKEncryptionKeysTreatABlankVariableAsNoKeys(t *testing.T) {
 
 // SDK: packages/world-postgres/src/encryption.test.ts > parseEncryptionKeysEnv > rejects invalid JSON and non-array values
 func TestSDKEncryptionKeysRejectInvalidJSONAndNonArrays(t *testing.T) {
-	if _, err := parseEncryptionKeysEnv("[{"); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
+	if _, err := keyList.Parse("[{"); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Fatalf("err = %v, want not valid JSON", err)
 	}
-	if _, err := parseEncryptionKeysEnv(`{"id":"k"}`); err == nil || !strings.Contains(err.Error(), "JSON array") {
+	if _, err := keyList.Parse(`{"id":"k"}`); err == nil || !strings.Contains(err.Error(), "JSON array") {
 		t.Fatalf("err = %v, want a JSON array", err)
 	}
 }
@@ -252,23 +252,23 @@ func TestSDKEncryptionKeysRefuseAMalformedListOrAFuncAndKeys(t *testing.T) {
 
 // testKeyList returns two root keys, k2 from 30 days after t0 and k1 from t0,
 // newest first.
-func testKeyList() []EncryptionKeyEntry {
-	return []EncryptionKeyEntry{
+func testKeyList() []worlds.EncryptionKeyEntry {
+	return []worlds.EncryptionKeyEntry{
 		{ID: "k2", From: t0.Add(30 * day), Key: randomKey(nil)},
 		{ID: "k1", From: t0, Key: randomKey(nil)},
 	}
 }
 
-func mustResolver(t *testing.T, entries []EncryptionKeyEntry) EncryptionKeyFunc {
+func mustResolver(t *testing.T, entries []worlds.EncryptionKeyEntry) worlds.EncryptionKeyFunc {
 	t.Helper()
-	resolve, err := newKeyListResolver(entries)
+	resolve, err := keyList.Resolver(entries)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return resolve
 }
 
-func resolveKey(t *testing.T, resolve EncryptionKeyFunc, runID worlds.RunID) []byte {
+func resolveKey(t *testing.T, resolve worlds.EncryptionKeyFunc, runID worlds.RunID) []byte {
 	t.Helper()
 	key, err := resolve(context.Background(), runID, "")
 	if err != nil {
@@ -277,9 +277,9 @@ func resolveKey(t *testing.T, resolve EncryptionKeyFunc, runID worlds.RunID) []b
 	return key
 }
 
-func parseKeyList(t *testing.T, format string, args ...any) []EncryptionKeyEntry {
+func parseKeyList(t *testing.T, format string, args ...any) []worlds.EncryptionKeyEntry {
 	t.Helper()
-	var entries []EncryptionKeyEntry
+	var entries []worlds.EncryptionKeyEntry
 	if err := json.Unmarshal([]byte(fmt.Sprintf(format, args...)), &entries); err != nil {
 		t.Fatal(err)
 	}

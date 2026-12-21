@@ -191,15 +191,6 @@ func DeriveRunKey(key []byte, scope string, runID RunID) ([]byte, error) {
 	return envelope.DeriveRunKey(key, scope, string(runID))
 }
 
-// CheckEncryptionKey validates a World's configured EncryptionKey: empty, or
-// 32 bytes.
-func CheckEncryptionKey(key []byte) error {
-	if len(key) != 0 && len(key) != envelope.KeySize {
-		return fmt.Errorf("workflow: encryption key is %d bytes, want %d", len(key), envelope.KeySize)
-	}
-	return nil
-}
-
 // RunKeysFor returns the keys of a run's payloads from world, or nil when
 // they are not encrypted. A run's keys are cached, since they never change.
 func RunKeysFor(ctx context.Context, world World, runID RunID, deploymentID string) (*RunKeys, error) {

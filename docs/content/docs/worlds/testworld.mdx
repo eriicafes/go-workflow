@@ -40,10 +40,15 @@ instantly. See [Testing](/docs/testing#sleeps-and-timers).
 
 ## Encryption
 
-`SetEncryptionKey(key, scope)` makes the World encrypt every run's payloads with
-a key derived from a 32-byte key in scope, as a World configured with an
-`EncryptionKey` and `EncryptionScope` does, so tests cover encrypted runs. Set
-it before starting runs.
+`testworld.WithEncryptionKeyFunc(keyFunc)` makes the World encrypt each run's
+payloads with the 32-byte key `keyFunc` returns for it, as the SDK's tests give
+a World a `getEncryptionKeyForRun`, so tests cover encrypted runs.
+
+```go
+world := testworld.New(runners, testworld.WithEncryptionKeyFunc(func(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
+	return worlds.DeriveRunKey(key, "test", runID)
+}))
+```
 
 ## Manual delivery
 

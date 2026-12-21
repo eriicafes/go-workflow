@@ -22,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/oklog/ulid/v2"
 )
 
 var errUnsupported = errors.New("fake: unsupported operation")
@@ -146,6 +147,40 @@ func TestWorldVectors(t *testing.T) {
 		// refuses as it does not match the payload.
 		"a hook is created, receives and is disposed": {4: "a resume digest that does not match its payload is refused"},
 	})
+}
+
+func TestNewResolvesRunKeysFromItsKeyList(t *testing.T) {
+	t.Setenv("WORKFLOW_AWS_ENCRYPTION_KEYS", "")
+	root := make([]byte, 32)
+	root[0] = 7
+	from := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	config := Config{BaseURL: testBaseURL, TableName: "workflow", QueueURL: testQueueURL, EncryptionKeys: []worlds.EncryptionKeyEntry{{ID: "k1", From: from, Key: root}}}
+	world, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID := worlds.RunID("wrun_" + ulid.MustNew(ulid.Timestamp(from.Add(time.Hour)), nil).String())
+	key, err := world.EncryptionKeyForRun(context.Background(), runID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := worlds.DeriveRunKey(root, "workflow-aws", runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(key) != string(want) {
+		t.Fatalf("key = %x, want %x", key, want)
+	}
+	before := worlds.RunID("wrun_" + ulid.MustNew(ulid.Timestamp(from.Add(-time.Hour)), nil).String())
+	if key, err := world.EncryptionKeyForRun(context.Background(), before, ""); key != nil || err != nil {
+		t.Fatalf("key of a run before the oldest entry = %x, %v, want none", key, err)
+	}
+
+	t.Setenv("WORKFLOW_AWS_ENCRYPTION_KEYS", `[{"id":"k1"}]`)
+	config.EncryptionKeys = nil
+	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil || !strings.Contains(err.Error(), "invalid AWS World encryption keys") {
+		t.Fatalf("err = %v, want an invalid key list", err)
+	}
 }
 
 func TestDynamoLimits(t *testing.T) {
