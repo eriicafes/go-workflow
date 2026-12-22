@@ -123,11 +123,10 @@ import (
 func main() {
 	session := dev.New()
 	err := session.Run(dev.Cmd{
-		Run:        dev.Package("./cmd/app"),
-		Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check("./...")),
-		Watch:        dev.Values("cmd", "workflows"),
-		WatchExclude: dev.Values("*workflow_gen.go"),
-		ServerAddr:   ":8080",
+		Run:        workflowdev.Package("./cmd/app"),
+		Prepare:    dev.Hooks(workflowdev.Check("./...")),
+		Watch:      dev.Values("cmd", "workflows"),
+		ServerAddr: ":8080",
 		Commands: dev.Commands(
 			workflowdev.Web("http://localhost:8080/v1/workflow"),
 		),
@@ -145,11 +144,10 @@ go run ./cmd/dev
   `WORKFLOW_TARGET_WORLD=@workflow/world-remote` and
   `WORKFLOW_REMOTE_URL=baseURL`, so the web UI reads runs from the
   application's World.
-- **`workflowdev.Generate()`** runs `workflowgen` before every start or
-  reload, so each package's `workflow_gen.go` registers the functions its
-  directives mark. The generated files are excluded from `Watch`, since they
-  change only when the directives do.
-- **`workflowdev.Check("./...")`** runs the analyzer after it (see
+- **`workflowdev.Package("./cmd/app")`** builds the application on every start
+  or reload with the registration of the functions its directives mark, as the
+  [`workflow` command](/docs/tooling/codegen) does.
+- **`workflowdev.Check("./...")`** runs the analyzer before each build (see
   [below](#_4-check-runners-on-every-reload)).
 
 </Step>

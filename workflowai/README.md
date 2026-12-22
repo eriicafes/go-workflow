@@ -149,7 +149,7 @@ the agent first sends the tool to the model. `ExecuteStep` suits slow work,
 since steps past the inline limit run on other workers, and `ExecuteFunc`
 runs tools that combine several operations or wait durably. Mark the runner
 like any other with `//workflow:workflow`, and each tool's step with
-`//workflow:step`, so `workflowgen` registers them and `workflow.Registered()`
+`//workflow:step`, so the `workflow` command registers them and `workflow.Registered()`
 holds them; workflowai registers its own steps.
 
 Every replay and step delivery runs the runner again and builds a new model, so

@@ -1,8 +1,6 @@
 // Package flows holds marked workflows and steps for workflowgen tests.
 package flows
 
-//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
-
 import (
 	"context"
 

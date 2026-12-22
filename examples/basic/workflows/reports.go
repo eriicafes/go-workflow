@@ -2,8 +2,6 @@
 // compensations they call.
 package workflows
 
-//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
-
 import "github.com/eriicafes/go-workflow"
 
 // ProgressStream names the stream that report runs write progress lines to.

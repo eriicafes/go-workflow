@@ -16,32 +16,20 @@ import (
 // value is an empty Registry ready to use.
 //
 // Registered returns the default Registry, the one Register and RegisterStep
-// add to when given a nil Registry, and the one the files workflowgen writes
-// register into.
+// add to when given a nil Registry, and the one the functions marked with
+// //workflow: directives register into in a build with the workflow overlay.
 type Registry struct {
 	runners atomic.Pointer[worlds.RunnerSet]
 	// mu serializes changes to runners.
 	mu sync.Mutex
-	// resolving serializes the calls of pending registrations, which add to
-	// the Registry themselves.
-	resolving sync.Mutex
-	pending   []Registration
-}
-
-// Registration adds runners to a Registry when the Registry is first read,
-// rather than when it is registered. The files workflowgen writes register
-// one from package initialization, so that a binary that never executes
-// deliveries does not link the runners' code.
-type Registration interface {
-	Register(r *Registry)
 }
 
 // defaultRegistry is the Registry Registered returns.
 var defaultRegistry = new(Registry)
 
 // Registered returns the default Registry: the workflows and steps registered
-// with a nil Registry, including those of every package whose
-// workflow_gen.go is linked into the binary.
+// with a nil Registry, including, in a build with the workflow overlay, the
+// functions every package of the build marks with //workflow: directives.
 func Registered() *Registry {
 	return defaultRegistry
 }
@@ -72,19 +60,8 @@ func RegisterRollback[In any](r *Registry, fn func(context.Context, In) error, o
 	registryOf(r).add(rollbackRunner(fn, options...))
 }
 
-// RegisterLazy adds registration to r, or to the default Registry when r is
-// nil. Its Register method is called the first time r is read, by Runners or
-// Execute.
-func RegisterLazy(r *Registry, registration Registration) {
-	r = registryOf(r)
-	r.resolving.Lock()
-	defer r.resolving.Unlock()
-	r.pending = append(r.pending, registration)
-}
-
 // Runners returns the workflows and steps r holds.
 func (r *Registry) Runners() worlds.RunnerSet {
-	r.resolve()
 	if runners := r.runners.Load(); runners != nil {
 		return *runners
 	}
@@ -112,18 +89,6 @@ func (r *Registry) add(runner worlds.Runner) {
 	}
 	runners[runner.Name()] = runner
 	r.runners.Store(&runners)
-}
-
-// resolve calls the pending registrations. A reader that finds another
-// resolving waits for it, so it reads every runner.
-func (r *Registry) resolve() {
-	r.resolving.Lock()
-	defer r.resolving.Unlock()
-	for len(r.pending) > 0 {
-		registration := r.pending[0]
-		r.pending = r.pending[1:]
-		registration.Register(r)
-	}
 }
 
 func registryOf(r *Registry) *Registry {

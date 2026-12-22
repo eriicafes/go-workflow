@@ -90,17 +90,18 @@ registered so far run first.
 ## Registering runners
 
 The `//workflow:workflow` and `//workflow:step` directives mark the functions
-to register. [`workflowgen`](/docs/tooling/codegen), run with `go generate` or
-by [go-dev](/docs/tooling/dev) on every reload, writes a `workflow_gen.go`
-beside them that registers them in the default registry:
+to register. Build the binary that executes them with the
+[`workflow` command](/docs/tooling/codegen), or with
+[go-dev](/docs/tooling/dev)'s `workflowdev.Package`, which adds their
+registration in the default registry to the build:
 
-```go
-//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
+```sh
+go tool workflow build -o bin/worker ./cmd/worker
 ```
 
 `workflow.Registered()` returns the default registry, a `*workflow.Registry`
-holding the workflows and steps of every package linked into the binary. Pass
-it to the World or worker that executes deliveries:
+holding the workflows and steps of every package the binary imports. Pass it
+to the World or worker that executes deliveries:
 
 ```go
 world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
@@ -128,9 +129,9 @@ as fatal.
 
 Code that starts and reads runs imports the workflow's package for its types,
 like any other package. A binary that never executes deliveries, such as an
-API that [starts runs](/docs/runs) on a [Client](/docs/runs#clients), never
-reads `workflow.Registered()`, and the linker leaves the runners and the code only they
-call out of it. [Codegen](/docs/tooling/codegen#clients) covers the exception.
+API that [starts runs](/docs/runs) on a [Client](/docs/runs#clients), is
+built with plain `go build`, and the linker leaves the runners and the code
+only they call out of it.
 
 ## Suggested layout
 
@@ -139,7 +140,6 @@ call out of it. [Codegen](/docs/tooling/codegen#clients) covers the exception.
     <File name="reports.go" />
     <File name="generate_report.go" />
     <File name="publish_report.go" />
-    <File name="workflow_gen.go" />
   </Folder>
   <Folder name="cmd" defaultOpen>
     <Folder name="app" />

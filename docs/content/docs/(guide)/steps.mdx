@@ -34,9 +34,9 @@ error. Its input and output must be JSON-encodable. Use `struct{}` when either i
 
 Mark every step a workflow calls with `//workflow:step` in its doc comment,
 with `maxRetries=N` to change how often it retries.
-[`workflowgen`](/docs/tooling/codegen) registers it with `workflow.RegisterStep`
-in the package's `workflow_gen.go`, and `workflow.Registered()` holds it in
-every World that executes the run:
+The [`workflow` command](/docs/tooling/codegen) registers it with
+`workflow.RegisterStep` in the build of the binary, and `workflow.Registered()`
+holds it in every World that executes the run:
 
 ```go
 //workflow:step

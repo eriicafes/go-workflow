@@ -22,11 +22,13 @@ package symbol to confirm signatures against that version.
   doc comment. Mark every step it calls `//workflow:step` (with
   `maxRetries=N` to change its retries) and every compensation
   `//workflow:rollback`.
-  `workflowgen`, run by the package's
-  `//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen` or
-  by `workflowdev.Generate`, writes `workflow_gen.go`, which registers them in
-  the default registry. Run it after adding or removing a directive; the analyzer reports a
-  marked function the generated file does not register.
+  Build, run and test the binaries that execute them with the `workflow`
+  command (`go get -tool github.com/eriicafes/go-workflow/cmd/workflow`, then
+  `go tool workflow build|run|test ...`), or `workflowdev.Package` under
+  go-dev, which add their registration in the default registry to the build
+  with `-overlay`. Nothing is generated into the package. A binary built with
+  plain `go build` registers nothing, and the Worlds refuse to start with an
+  empty `workflow.Registered()`.
 - Executing processes pass `workflow.Registered()`, the default registry
   holding every runner registered in the binary, to their World, and import
   the workflows package. Register runners directives cannot mark, such as

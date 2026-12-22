@@ -1,5 +1,6 @@
-// Package workflowdev integrates go-workflow's code generator and static
-// analyzer with go-dev.
+// Package workflowdev integrates go-workflow with go-dev: it builds processes
+// with the registration of their //workflow: directives, runs the static
+// analyzer, and runs the Workflow SDK web UI.
 //
 // Import github.com/eriicafes/go-workflow/workflowdev from a go-dev command.
 package workflowdev

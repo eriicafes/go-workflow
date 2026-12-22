@@ -46,8 +46,6 @@ in a file with the steps it calls, and mark them with `//workflow:workflow` and
 ```go
 package workflows
 
-//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
-
 //workflow:workflow
 func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
 	sources, err := workflow.Step(ctx, findSources, input.Topic)
@@ -63,10 +61,18 @@ func findSources(ctx context.Context, topic string) ([]string, error) {
 }
 ```
 
-`workflowgen` writes `workflow_gen.go`, which registers the marked functions
-with `workflow.Register` and `workflow.RegisterStep` in the default registry.
+The `workflow` command runs `go` with the registration of the marked functions,
+`workflow.Register` and `workflow.RegisterStep` calls in the default registry,
+added to that one build. Build, run and test the binaries that execute
+workflows with it:
+
+```sh
+go get -tool github.com/eriicafes/go-workflow/cmd/workflow
+go tool workflow build -o bin/worker ./cmd/worker
+```
+
 `workflow.Registered()` returns that registry, holding the workflows and steps
-of every package linked into the binary, for the World that executes them.
+of every package the binary imports, for the World that executes them.
 
 ```go
 registry := workflow.Registered()
@@ -488,19 +494,19 @@ go install github.com/eriicafes/go-workflow/cmd/workflowcheck@latest
 go vet -vettool=$(which workflowcheck) ./...
 ```
 
-The `workflowgen` command writes the registration of functions marked
-`//workflow:workflow` or `//workflow:step [maxRetries=N]`, in a
-`workflow_gen.go` in their package.
-The analyzer reports a marked function the generated file does not register.
-
-```go
-//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
-```
+The `workflow` command (`build`, `install`, `run`, `test`, `vet`, `list`)
+generates the registration of the functions marked `//workflow:workflow`,
+`//workflow:step [maxRetries=N]` or `//workflow:rollback` in every package of
+the build, and passes it to `go` with `-overlay`, so it is never written to
+your packages. A binary built with plain `go build` registers nothing, and the
+Worlds refuse to execute deliveries with an empty `workflow.Registered()`.
+`workflow overlay` writes the overlay and prints its path, for tools that run
+`go` themselves.
 
 The [`workflowdev`](workflowdev) package integrates with
-[go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Generate` runs
-`workflowgen` and `workflowdev.Check` runs the analyzer before every start or
-reload, and `workflowdev.Web` runs the Workflow
+[go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Package` builds a
+process with the registration, `workflowdev.Check` runs the analyzer before
+every start or reload, and `workflowdev.Web` runs the Workflow
 SDK web UI against a World served by `HTTP`. The web UI needs the Workflow SDK
 CLI and `@workflow/world-remote`, installed in the directory go-dev runs from.
 
@@ -516,11 +522,10 @@ task := session.NewTask(dev.Cmd{
 	ServerAddr: ":8080",
 	Commands: dev.Commands(
 		dev.Cmd{
-			Run:          dev.Package("./cmd/worker/pg"),
-			Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check()),
-			Watch:        dev.Values("cmd", "workflows"),
-			WatchExclude: dev.Values("*workflow_gen.go"),
-			Phase:        dev.Before,
+			Run:     workflowdev.Package("./cmd/worker/pg"),
+			Prepare: dev.Hooks(workflowdev.Check()),
+			Watch:   dev.Values("cmd", "workflows"),
+			Phase:   dev.Before,
 		},
 		workflowdev.Web("http://localhost:8081/v1/workflow"),
 	),

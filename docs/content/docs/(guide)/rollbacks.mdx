@@ -54,7 +54,7 @@ but do so immediately, so their registration order differs from deferred calls.
 
 Compensations should be idempotent because they retry like other steps.
 Mark each with a `//workflow:rollback` directive, which also sets its retry
-limit, and `workflowgen` registers it with `workflow.RegisterRollback`. Register
+limit, and the `workflow` command registers it with `workflow.RegisterRollback`. Register
 one by hand the same way, here in the default registry:
 
 ```go

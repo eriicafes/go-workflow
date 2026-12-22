@@ -18,7 +18,13 @@ import (
 // World's token, or every delivery when the World has none. Middleware
 // decides in its place, such as by a signature or the caller's address;
 // several wrap the route in order, the first outermost.
+//
+// It panics with worlds.ErrNoRunners when executor holds no runners (see
+// worlds.CheckExecutor).
 func Queue(world *World, executor worlds.Executor, middleware ...func(http.Handler) http.Handler) http.Handler {
+	if err := worlds.CheckExecutor(executor); err != nil {
+		panic(err)
+	}
 	bound := worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world)}
 	route := worlds.NewQueueHandler(worlds.WorkflowQueuePrefix, bound.Execute)
 	if len(middleware) == 0 {

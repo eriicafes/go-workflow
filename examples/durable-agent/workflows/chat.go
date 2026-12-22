@@ -2,8 +2,6 @@
 // the language model they run on.
 package workflows
 
-//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
-
 import (
 	"github.com/digitallysavvy/go-ai/pkg/ai"
 	"github.com/eriicafes/go-workflow"

@@ -14,8 +14,8 @@ func PlaceOrder(ctx context.Context, input Order) (string, error) { return "", n
 //workflow:step
 func Charge(ctx context.Context, amount int) (string, error) { return "", nil }
 
-/* want `Refund is not registered in workflow_gen.go, run workflowgen` */ //workflow:step maxRetries=0
-func Refund(ctx context.Context, amount int) (string, error)              { return "", nil }
+//workflow:step maxRetries=0
+func Refund(ctx context.Context, amount int) (string, error) { return "", nil }
 
 /* want `step function must be func\(context.Context, Input\) \(Output, error\)` */ //workflow:step
 func Notify(ctx context.Context, amount int) error                                  { return nil }
