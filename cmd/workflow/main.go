@@ -15,6 +15,22 @@
 // to pass to -overlay:
 //
 //	workflow overlay [-o dir] [-test] [-tags tags] [packages]
+//
+// The vercel command builds a Vercel deployment's workflow functions into its
+// Build Output API directory, after the app's own build: flow.func, the Vercel
+// Queues consumer that executes the workflows and steps marked in packages
+// (./... by default) and their dependencies, and webhook/[token].func, which
+// resumes webhooks, at the Workflow SDK's routes. They are built for
+// linux/amd64 without cgo, from main packages the overlay adds, and with
+// copies of go.mod and go.sum, so nothing in the module changes. Both serve a
+// vercelworld.World with BaseURL from WORKFLOW_BASE_URL, publishing to the
+// Workflow SDK's topics, through Vercel's Go bridge
+// (github.com/vercel/go-bridge), which the copied go.mod requires when the
+// module does not. It writes config.json when the app's build wrote none. The
+// project's config rewrites the webhook route,
+// /.well-known/workflow/v1/webhook/:token, to the webhook function:
+//
+//	workflow vercel [-project dir] [-output dir] [-max-duration seconds|max] [-tags tags] [packages]
 package main
 
 import (
@@ -43,8 +59,11 @@ func run(args []string) (int, error) {
 	if len(args) == 0 {
 		return 2, errors.New(usage)
 	}
-	if args[0] == "overlay" {
+	switch args[0] {
+	case "overlay":
 		return overlayCommand(args[1:])
+	case "vercel":
+		return vercelCommand(args[1:])
 	}
 	if !goCommands[args[0]] {
 		return 2, fmt.Errorf("workflow: unknown command %q\n%s", args[0], usage)
@@ -79,7 +98,8 @@ func run(args []string) (int, error) {
 }
 
 const usage = `usage: workflow <build|install|run|test|vet|list> [go arguments]
-       workflow overlay [-o dir] [-test] [-tags tags] [packages]`
+       workflow overlay [-o dir] [-test] [-tags tags] [packages]
+       workflow vercel [-output dir] [-max-duration seconds|max] [-tags tags] [packages]`
 
 // goCommands are the go commands that take -overlay.
 var goCommands = map[string]bool{"build": true, "install": true, "run": true, "test": true, "vet": true, "list": true}

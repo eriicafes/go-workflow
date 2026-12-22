@@ -298,7 +298,6 @@ func TestNewValidatesConfig(t *testing.T) {
 	for name, mutate := range map[string]func(*Config){
 		"missing base URL":      func(c *Config) { c.BaseURL = "" },
 		"relative base URL":     func(c *Config) { c.BaseURL = "/v1/workflow" },
-		"missing topic":         func(c *Config) { c.Topic = "" },
 		"token without project": func(c *Config) { c.Token = "token" },
 		"route without topic": func(c *Config) {
 			c.Routes = map[string]string{"example.com/a.Workflow": "backfill"}

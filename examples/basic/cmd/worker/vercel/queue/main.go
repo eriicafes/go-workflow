@@ -15,7 +15,6 @@ import (
 func main() {
 	world, err := vercelworld.New(vercelworld.Config{
 		BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-		Topic:   os.Getenv("VERCEL_WORKFLOW_QUEUE_TOPIC"),
 	})
 	if err != nil {
 		log.Fatal(err)

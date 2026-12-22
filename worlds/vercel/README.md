@@ -16,41 +16,97 @@ deployment's OIDC token authenticates every request.
 ```go
 world, err := vercelworld.New(vercelworld.Config{
 	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com; empty uses https://$VERCEL_URL
-	Topic:   os.Getenv("VERCEL_WORKFLOW_QUEUE_TOPIC"),
 })
 if err != nil {
 	log.Fatal(err)
 }
 ```
 
-Deploy two functions:
+Code that starts workflows passes the World to `workflow.NewClient`. Each
+delivery is published to its queue's topic, as the Workflow SDK publishes
+them, such as `__wkf_workflow_<workflow>`.
 
-```go
-// The queue consumer function.
-registry := workflow.Registered()
-log.Fatal(http.ListenAndServe(":8081", vercelworld.Queue(world, registry)))
+### The build step
+
+The [`workflow` command](https://go-workflow.vercel.app/docs/tooling/codegen)'s `vercel` build adds the
+functions that serve the World to the deployment, after the app's own build,
+as the Workflow SDK's Vercel builder does. In `vercel.ts`, `withWorkflow` from
+`@workflow/native/vercel/go` appends it to the build command, keeping the
+rest of the config. The step runs go-workflow's command at the version the
+module's `go.mod` requires, so the project installs nothing else:
+
+```ts
+import { withWorkflow } from "@workflow/native/vercel/go";
+
+export const config = withWorkflow({ buildCommand: "pnpm build" });
 ```
 
-```go
-// The client-facing function.
-log.Fatal(http.ListenAndServe(":8081", vercelworld.HTTP(world)))
+Or run it at the end of the build command yourself:
+
+```sh
+go run github.com/eriicafes/go-workflow/cmd/workflow@<version> vercel ./...
 ```
 
-Give the consumer a `queue/v2beta` trigger for the topic:
+It finds the functions marked with `//workflow:` directives in the packages,
+`./...` by default, and their dependencies, and writes two functions to the
+Build Output API directory, `.vercel/output`, or `.next/output` when the
+Next.js adapter wrote one:
+
+| Function | Serves |
+| --- | --- |
+| `/.well-known/workflow/v1/flow` | `Queue(world, workflow.Registered())`, with a `queue/v2beta` trigger on `__wkf_workflow_*` (`vercelworld.TriggerTopic`) |
+| `/.well-known/workflow/v1/webhook/[token]` | `Webhook(world)`, reached through a rewrite of `/.well-known/workflow/v1/webhook/:token` |
+
+Both are Go functions on `provided.al2023`, built for linux/amd64 without cgo
+from main packages the build adds with `-overlay`, and serve a World whose
+`BaseURL` is `WORKFLOW_BASE_URL` through Vercel's Go bridge,
+`github.com/vercel/go-bridge`, which the build requires in a copy of
+`go.mod` when the module does not. Nothing is written to the module, and only
+these two functions are replaced. When the app's build wrote no `config.json`,
+the build writes one that holds only `{"version": 3}`, so Vercel takes the
+directory as the build's output; one the app's build wrote is left as it is. `withWorkflow` adds the webhook's rewrite to
+the project's config, which Vercel applies whatever the framework, Next.js
+included:
+
+```ts
+rewrites: [
+  {
+    source: "/.well-known/workflow/v1/webhook/:token",
+    destination: "/.well-known/workflow/v1/webhook/[token]",
+  },
+]
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `-project` | The directory of the Vercel project, when the Go module is in another. Default `.`. |
+| `-output` | The Build Output API directory, relative to the project. Default `.next/output` when the Next.js adapter wrote one, else `.vercel/output`. |
+| `-max-duration` | The flow function's `maxDuration`, in seconds or `max`, the default. |
+| `-tags` | Build tags of the functions. |
+
+### Deploying the functions yourself
+
+Serve the consumer from a function with a `queue/v2beta` trigger on
+`vercelworld.TriggerTopic`, or on `Topic` when it is set, such as a Go
+function on `provided.al2023` through Vercel's Go bridge:
+
+```go
+bridge.Start(vercelworld.Queue(world, workflow.Registered()))
+```
 
 ```json
 {
   "functions": {
     "api/queue.go": {
-      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "workflow" }]
+      "experimentalTriggers": [{ "type": "queue/v2beta", "topic": "__wkf_workflow_*" }]
     }
   }
 }
 ```
 
-When the code that starts workflows has the World in process, pass it to
-`workflow.NewClient`. The HTTP function is then needed only for webhooks,
-clients in other processes, or `workflow.LatestDeployment`, which needs the
+Build it with the `workflow` command, so `workflow.Registered()` holds the
+marked functions. `HTTP(world)` serves webhooks, clients in other processes,
+and `workflow.LatestDeployment`, which needs the
 [deployment route](#latest-deployment).
 
 ## Configuration
@@ -59,7 +115,7 @@ clients in other processes, or `workflow.LatestDeployment`, which needs the
 | --- | --- |
 | `BaseURL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. Default `https://$VERCEL_URL`, the deployment's URL; required outside a deployment. In production, the [deployment route](#latest-deployment) is asked for under it when it is set, and under `https://$VERCEL_PROJECT_PRODUCTION_URL` when it is not. |
 | `HTTPPrefix` | Path `HTTP(world)` serves the client endpoints and the deployment route under. Default `/v1/workflow`; `/` is the root. |
-| `Topic` | Required. Topic deliveries of unrouted workflows are published to. |
+| `Topic` | Topic deliveries of unrouted workflows are published to. Empty publishes each to its queue's topic, as the Workflow SDK does, such as `__wkf_workflow_<workflow>`, which a trigger on `TriggerTopic` (`__wkf_workflow_*`) consumes. |
 | `Topics`, `Routes` | Further topics by queue name, and the queue of each routed workflow. See [routing](#routing-workflows-to-topics). |
 | `QueueURL` | A Vercel Queues API root including `/api/v3` that every queue request goes to. Empty routes each message to its region's `https://<region>.vercel-queue.com/api/v3`, or with `Token` to the API proxy at `<BackendURL>/queues-proxy/api/v3`, naming the region in `x-vercel-queue-region`. See [regions](#regions). |
 | `OIDCToken` | Returns the deployment's OIDC token for each request. Default `OIDCTokenFromEnv(DefaultOIDCTokenEnv)`. |
@@ -113,7 +169,7 @@ world, err := vercelworld.New(vercelworld.Config{
 ```
 
 Every delivery of a routed workflow's runs is published to its queue's topic,
-and other workflows' to `Topic`. `Queue(world, registry)` consumes whichever topics its
+and other workflows' to `Topic`, or their queue's topic without one. `Queue(world, registry)` consumes whichever topics its
 function is triggered by, so give each topic its own trigger, with its own
 concurrency, or one function several triggers. `New` rejects a route to a queue
 without a topic.

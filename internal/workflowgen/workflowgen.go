@@ -44,6 +44,10 @@ type File struct {
 	// Path is the file's path in its package's directory, where the overlay
 	// adds it.
 	Path string
+	// Package is the import path of the file's package.
+	Package string
+	// Name is the name of the file's package.
+	Name string
 	// Source is the file's content.
 	Source []byte
 }
@@ -106,7 +110,7 @@ func Generate(config Config, patterns ...string) ([]File, error) {
 			}
 			if len(entries) > 0 {
 				path := filepath.Join(filepath.Dir(pkg.GoFiles[0]), FileName)
-				files = append(files, File{Path: path, Source: Source(pkg.Name, func(name string) bool { return pkg.Types.Scope().Lookup(name) != nil }, entries)})
+				files = append(files, File{Path: path, Package: pkg.PkgPath, Name: pkg.Name, Source: Source(pkg.Name, func(name string) bool { return pkg.Types.Scope().Lookup(name) != nil }, entries)})
 			}
 		}
 	}

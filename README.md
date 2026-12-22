@@ -178,25 +178,29 @@ log.Fatal(http.ListenAndServe(":8081", postgresworld.HTTP(world)))
 
 ### Vercel
 
-Deploy `Queue` as a function with a Vercel Queues trigger for `Config.Topic`,
-and `HTTP` as a separate function for clients. Runs are stored in Vercel's
-managed workflow storage. `OIDCToken` defaults to reading `VERCEL_OIDC_TOKEN` on
-every request.
+Runs are stored in Vercel's managed workflow storage and delivered through
+Vercel Queues, to the Workflow SDK's topics. `OIDCToken` defaults to reading
+`VERCEL_OIDC_TOKEN` on every request. Code that starts workflows passes the
+World to `workflow.NewClient`:
 
 ```go
 world, err := vercelworld.New(vercelworld.Config{
 	BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-	Topic:   os.Getenv("VERCEL_WORKFLOW_QUEUE_TOPIC"),
 })
 if err != nil {
 	log.Fatal(err)
 }
+```
 
-// The queue consumer function.
-log.Fatal(http.ListenAndServe(":8081", vercelworld.Queue(world, runners)))
+The `workflow` command's `vercel` build, which `withWorkflow` from
+`@workflow/native/vercel/go` adds to a `vercel.ts` build command, writes the
+functions that execute the marked workflows and resume webhooks into the
+deployment's Build Output API directory:
 
-// The client-facing function.
-log.Fatal(http.ListenAndServe(":8081", vercelworld.HTTP(world)))
+```ts
+import { withWorkflow } from "@workflow/native/vercel/go";
+
+export const config = withWorkflow({ buildCommand: "pnpm build" });
 ```
 
 Vercel Queues delays deliveries by at most 23 hours here. The runtime reaches
