@@ -15,7 +15,7 @@ import (
 // durable step, and booking also waits for the user's approval, which arrives
 // as the next turn's messages.
 //
-//workflow:workflow
+//use:workflow
 func chat(ctx context.Context, input Chat) (ChatResult, error) {
 	model, err := LanguageModel()
 	if err != nil {
@@ -72,7 +72,7 @@ var airlines = []string{"Skyward", "Blue Heron", "Northwind"}
 // searchFlights returns made-up flights that are the same for the same
 // search, after a delay like a real flight API's.
 //
-//workflow:step
+//use:step
 func searchFlights(ctx context.Context, search flightSearch) ([]flight, error) {
 	select {
 	case <-time.After(1500 * time.Millisecond):
@@ -111,7 +111,7 @@ type confirmation struct {
 // which stays the same when the step is retried, so a real booking API could
 // use it as an idempotency key.
 //
-//workflow:step
+//use:step
 func bookFlight(ctx context.Context, input booking) (confirmation, error) {
 	stepID := workflow.StepID(ctx)
 	code := strings.ToUpper(stepID[len(stepID)-6:])

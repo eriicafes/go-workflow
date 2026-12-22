@@ -3,7 +3,6 @@ package workflow_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -192,344 +191,49 @@ func TestJoinAndJoinOkBubbleWorkflowContextErrors(t *testing.T) {
 	}
 }
 
-func TestRollbackRunsInDeferOrder(t *testing.T) {
+func TestDeferredCompensationsRunInReverseOnFailure(t *testing.T) {
 	var calls []string
 	var mutex sync.Mutex
-	record := func(_ context.Context, value string) error {
+	record := func(_ context.Context, value string) (struct{}, error) {
 		mutex.Lock()
 		calls = append(calls, value)
 		mutex.Unlock()
-		return nil
-	}
-	registry := new(workflow.Registry)
-	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
-		defer workflow.Rollback(ctx, record, "first")
-		defer workflow.Rollback(ctx, record, "second")
-		return rollbackOutput{}, errors.New("primary failure")
-	})
-	workflow.RegisterRollback(registry, record)
-	world := testworld.New(registry)
-	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-	defer cancel()
-	run, err := workflow.Start(ctx, rollbackInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run.Value(ctx); err == nil || errors.Unwrap(err).Error() != "primary failure" {
-		t.Fatalf("failure = %v", err)
-	}
-	mutex.Lock()
-	defer mutex.Unlock()
-	if !slices.Equal(calls, []string{"second", "first"}) {
-		t.Fatalf("rollback calls = %#v", calls)
-	}
-}
-
-func TestRollbackRunsAfterPriorDurableStep(t *testing.T) {
-	var calls atomic.Int32
-	compensate := func(context.Context, struct{}) error {
-		calls.Add(1)
-		return nil
-	}
-	registry := new(workflow.Registry)
-	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
-		if _, err := workflow.Step(ctx, increment, 1); err != nil {
-			return rollbackOutput{}, err
-		}
-		defer workflow.Rollback(ctx, compensate, struct{}{})
-		return rollbackOutput{}, errors.New("primary failure")
-	})
-	workflow.RegisterStep(registry, increment)
-	workflow.RegisterRollback(registry, compensate)
-	world := testworld.New(registry)
-	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-	defer cancel()
-	run, err := workflow.Start(ctx, rollbackInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run.Value(ctx); err == nil || errors.Unwrap(err).Error() != "primary failure" {
-		t.Fatalf("failure = %v", err)
-	}
-	if calls.Load() != 1 {
-		t.Fatalf("rollback calls = %d, want 1", calls.Load())
-	}
-}
-
-func TestRollbackDirectCallsRegisterWithoutExecuting(t *testing.T) {
-	var calls []string
-	var mutex sync.Mutex
-	record := func(_ context.Context, value string) error {
-		mutex.Lock()
-		calls = append(calls, value)
-		mutex.Unlock()
-		return nil
-	}
-	registry := new(workflow.Registry)
-	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
-		// Compensations run in steps after a replay fails, so the calls a
-		// replay finds may be those of an earlier one.
-		mutex.Lock()
-		before := len(calls)
-		mutex.Unlock()
-		workflow.Rollback(ctx, record, "first")
-		workflow.Rollback(ctx, record, "second")
-		mutex.Lock()
-		calledEarly := len(calls) != before
-		mutex.Unlock()
-		if calledEarly {
-			return rollbackOutput{}, errors.New("registration executed compensation")
-		}
-		return rollbackOutput{}, errors.New("primary failure")
-	})
-	workflow.RegisterRollback(registry, record)
-	world := testworld.New(registry)
-	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-	defer cancel()
-	run, err := workflow.Start(ctx, rollbackInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run.Value(ctx); err == nil || errors.Unwrap(err).Error() != "primary failure" {
-		t.Fatalf("failure = %v", err)
-	}
-	mutex.Lock()
-	defer mutex.Unlock()
-	if !slices.Equal(calls, []string{"first", "second"}) {
-		t.Fatalf("rollback calls = %#v", calls)
-	}
-}
-
-func TestRollbackRunsOnApplicationPanics(t *testing.T) {
-	for _, stringPanic := range []bool{false, true} {
-		t.Run(fmt.Sprint(stringPanic), func(t *testing.T) {
-			var calls atomic.Int32
-			failure := errors.New("application panic")
-			compensate := func(context.Context, struct{}) error {
-				calls.Add(1)
-				return nil
-			}
-			registry := new(workflow.Registry)
-			workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
-				defer workflow.Rollback(ctx, compensate, struct{}{})
-				if stringPanic {
-					panic("application panic")
-				}
-				panic(failure)
-			})
-			workflow.RegisterRollback(registry, compensate)
-			world := testworld.New(registry)
-			defer world.Close()
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-			defer cancel()
-			run, err := workflow.Start(ctx, rollbackInput{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = run.Value(ctx)
-			if stringPanic {
-				if err == nil || errors.Unwrap(err).Error() != "workflow: panic: application panic" {
-					t.Fatalf("panic error=%v", err)
-				}
-			} else if !errors.Is(err, failure) {
-				t.Fatalf("panic error=%v", err)
-			}
-			if calls.Load() == 0 {
-				t.Fatal("application panic did not run compensation")
-			}
-		})
-	}
-}
-
-func TestHandledStepPanicsDoNotRunRollbacks(t *testing.T) {
-	for _, inline := range []bool{false, true} {
-		t.Run(fmt.Sprint(inline), func(t *testing.T) {
-			var calls atomic.Int32
-			compensate := func(context.Context, struct{}) error {
-				calls.Add(1)
-				return nil
-			}
-			panics := func(context.Context, struct{}) (struct{}, error) {
-				panic("step panic")
-			}
-			runners := new(workflow.Registry)
-			workflow.Register(runners, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
-				defer workflow.Rollback(ctx, compensate, struct{}{})
-				_, err := workflow.Step(ctx, panics, struct{}{})
-				// The step's only attempt failed, so its error says its retries
-				// are used up, and keeps the panic as its cause.
-				var fatal worlds.FatalError
-				if err == nil || !strings.HasSuffix(err.Error(), "failed after 0 retries: workflow: panic: step panic") ||
-					!errors.As(err, &fatal) || fatal.Cause == nil || fatal.Cause.Error() != "workflow: panic: step panic" {
-					return rollbackOutput{}, fmt.Errorf("step panic error=%v", err)
-				}
-				return rollbackOutput{}, nil
-			})
-			workflow.RegisterRollback(runners, compensate)
-			workflow.RegisterStep(runners, panics, workflow.StepOptions{MaxRetries: 0})
-			var executor worlds.Executor = runners
-			if !inline {
-				t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
-			}
-			world := testworld.New(executor)
-			defer world.Close()
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-			defer cancel()
-			run, err := workflow.Start(ctx, rollbackInput{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := run.Value(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if calls.Load() != 0 {
-				t.Fatal("handled step panic ran compensation")
-			}
-			steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
-			if err != nil || len(steps.Data) != 1 || steps.Data[0].Status != worlds.StatusFailed {
-				t.Fatalf("panic step=%#v error=%v", steps, err)
-			}
-		})
-	}
-}
-
-func TestRollbackPanicsOutsideWorkflowContext(t *testing.T) {
-	defer func() {
-		err, ok := recover().(error)
-		if !ok || !errors.Is(err, workflow.ErrNoWorkflow) {
-			t.Fatalf("Rollback panic=%v", err)
-		}
-	}()
-	workflow.Rollback(context.Background(), func(context.Context, struct{}) error { return nil }, struct{}{})
-}
-
-func TestRollbackDoesNotRunAfterSuccess(t *testing.T) {
-	var calls atomic.Int32
-	compensate := func(context.Context, struct{}) error {
-		calls.Add(1)
-		return nil
-	}
-	registry := new(workflow.Registry)
-	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
-		defer workflow.Rollback(ctx, compensate, struct{}{})
-		return rollbackOutput{}, nil
-	})
-	workflow.RegisterRollback(registry, compensate)
-	world := testworld.New(registry)
-	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-	defer cancel()
-	run, err := workflow.Start(ctx, rollbackInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run.Value(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if calls.Load() != 0 {
-		t.Fatalf("rollback calls = %d, want 0", calls.Load())
-	}
-}
-
-func TestRollbackFailureIsRecordedAsStepFailure(t *testing.T) {
-	for _, mode := range []string{"return", "error panic", "string panic"} {
-		t.Run(mode, func(t *testing.T) {
-			wantFailure := "rollback failure"
-			if mode == "string panic" {
-				wantFailure = "workflow: panic: " + wantFailure
-			}
-			var continued atomic.Int32
-			compensate := func(context.Context, struct{}) error {
-				continued.Add(1)
-				return nil
-			}
-			fail := func(context.Context, struct{}) error {
-				switch mode {
-				case "error panic":
-					panic(errors.New("rollback failure"))
-				case "string panic":
-					panic("rollback failure")
-				}
-				return errors.New("rollback failure")
-			}
-			registry := new(workflow.Registry)
-			workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
-				defer workflow.Rollback(ctx, compensate, struct{}{})
-				defer workflow.Rollback(ctx, fail, struct{}{})
-				return rollbackOutput{}, errors.New("primary failure")
-			})
-			workflow.RegisterRollback(registry, compensate)
-			workflow.RegisterRollback(registry, fail, workflow.StepOptions{MaxRetries: 0})
-			world := testworld.New(registry)
-			defer world.Close()
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
-			defer cancel()
-			run, err := workflow.Start(ctx, rollbackInput{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := run.Value(ctx); err == nil || errors.Unwrap(err).Error() != "primary failure" {
-				t.Fatalf("failure = %v", err)
-			}
-			events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
-			if err != nil {
-				t.Fatal(err)
-			}
-			rollbackLogged := false
-			stepFailed := false
-			for _, event := range events.Data {
-				if event.EventType == worlds.EventTypeStepCreated || event.EventType == worlds.EventTypeStepStarted && worlds.StartCreatesStep(event.Data) {
-					rollbackLogged = true
-				}
-				var result worlds.DataStepResult
-				if event.EventType == worlds.EventTypeStepFailed && json.Unmarshal(event.Data, &result) == nil && errors.Unwrap(worlds.DecodeErrorPayload(result.Error, nil)) != nil && errors.Unwrap(worlds.DecodeErrorPayload(result.Error, nil)).Error() == wantFailure {
-					stepFailed = true
-				}
-			}
-			if !rollbackLogged || !stepFailed {
-				t.Fatalf("rollback events were not recorded: %#v", events.Data)
-			}
-
-			if continued.Load() == 0 {
-				t.Fatal("failed rollback prevented the remaining compensation")
-			}
-		})
-	}
-}
-
-func TestRollbackRegistersAroundDurableSteps(t *testing.T) {
-	var calls []string
-	var mutex sync.Mutex
-	record := func(value string) {
-		mutex.Lock()
-		calls = append(calls, value)
-		mutex.Unlock()
-	}
-	step := func(_ context.Context, value string) (struct{}, error) {
-		record(value)
 		return struct{}{}, nil
 	}
-	compensate := func(_ context.Context, value string) error {
-		record(value)
-		return nil
+	fail := func(_ context.Context, value string) (struct{}, error) {
+		mutex.Lock()
+		calls = append(calls, value)
+		mutex.Unlock()
+		return struct{}{}, errors.New("compensation failure")
 	}
 	registry := new(workflow.Registry)
-	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (rollbackOutput, error) {
-		defer workflow.Rollback(ctx, compensate, "before step")
-		if _, err := workflow.Step(ctx, step, "step"); err != nil {
+	workflow.Register(registry, func(ctx context.Context, _ rollbackInput) (_ rollbackOutput, err error) {
+		if _, err := workflow.Step(ctx, record, "do a"); err != nil {
 			return rollbackOutput{}, err
 		}
-		defer workflow.Rollback(ctx, compensate, "after step")
+		defer func() {
+			if err != nil {
+				workflow.Step(ctx, record, "undo a")
+			}
+		}()
+		if _, err := workflow.Step(ctx, record, "do b"); err != nil {
+			return rollbackOutput{}, err
+		}
+		defer func() {
+			if err != nil {
+				workflow.Step(ctx, fail, "undo b")
+			}
+		}()
+		if _, err := workflow.Step(ctx, record, "do c"); err != nil {
+			return rollbackOutput{}, err
+		}
 		return rollbackOutput{}, errors.New("primary failure")
 	})
-	workflow.RegisterStep(registry, step)
-	workflow.RegisterRollback(registry, compensate)
+	workflow.RegisterStep(registry, record)
+	workflow.RegisterStep(registry, fail, workflow.StepOptions{MaxRetries: 0})
 	world := testworld.New(registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, rollbackInput{})
 	if err != nil {
@@ -540,8 +244,10 @@ func TestRollbackRegistersAroundDurableSteps(t *testing.T) {
 	}
 	mutex.Lock()
 	defer mutex.Unlock()
-	if !slices.Equal(calls, []string{"step", "after step", "before step"}) {
-		t.Fatalf("calls = %#v", calls)
+	// Each step suspends the replay through the runner's defers, which must
+	// not compensate, so every call appears once.
+	if want := []string{"do a", "do b", "do c", "undo b", "undo a"}; !slices.Equal(calls, want) {
+		t.Fatalf("calls = %q, want %q", calls, want)
 	}
 }
 

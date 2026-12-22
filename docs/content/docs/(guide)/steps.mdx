@@ -32,17 +32,17 @@ error. Its input and output must be JSON-encodable. Use `struct{}` when either i
 
 ## Registering steps
 
-Mark every step a workflow calls with `//workflow:step` in its doc comment,
+Mark every step a workflow calls with `//use:step` in its doc comment,
 with `maxRetries=N` to change how often it retries.
 The [`workflow` command](/docs/tooling/codegen) registers it with
 `workflow.RegisterStep` in the build of the binary, and `workflow.Registered()`
 holds it in every World that executes the run:
 
 ```go
-//workflow:step
+//use:step
 func findSources(ctx context.Context, topic string) ([]string, error) { ... }
 
-//workflow:step maxRetries=0
+//use:step maxRetries=0
 func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
 ```
 
@@ -126,7 +126,7 @@ registered by hand:
 ```go
 // Do not retry a failed charge.
 //
-//workflow:step maxRetries=0
+//use:step maxRetries=0
 func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
 ```
 

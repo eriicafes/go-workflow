@@ -92,7 +92,7 @@ func (b vercelBuild) run() error {
 		return err
 	}
 	if len(files) == 0 {
-		return fmt.Errorf("workflow: no functions in %s are marked with //workflow: directives", strings.Join(b.Patterns, " "))
+		return fmt.Errorf("workflow: no functions in %s are marked with //use: directives", strings.Join(b.Patterns, " "))
 	}
 	var imports []string
 	for _, file := range files {

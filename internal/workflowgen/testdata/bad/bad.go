@@ -3,8 +3,8 @@ package bad
 
 import "context"
 
-//workflow:step retries=1
+//use:step retries=1
 func Retries(ctx context.Context, name string) (string, error) { return name, nil }
 
-//workflow:workflow
+//use:workflow
 func Flow(ctx context.Context, name string) (string, error) { return name, nil }

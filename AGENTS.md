@@ -10,7 +10,7 @@ read them.
 ## Layout
 
 - `*.go` at the root: the `workflow` package that workflow code calls
-  (`Register`, `RegisterStep`, `RegisterRollback`, `Start`, `Step`, `Sleep`, hooks, webhooks,
+  (`Register`, `RegisterStep`, `Start`, `Step`, `Sleep`, hooks, webhooks,
   streams, cancellation, `CreateLock`, `CreateRateLimit`).
 - `worlds/`: the `World` interface, client, RPC server and runtime pieces.
   - `worlds/core`: the Runtime that executes deliveries through the
@@ -27,7 +27,7 @@ read them.
   that runs the analyzer, and the web UI.
 - `check/` and `cmd/workflowcheck`: a `go vet` analyzer for workflow code.
 - `cmd/workflow`: runs `go build`, `test` and the other build commands with
-  the registration of functions marked with `//workflow:` directives, added
+  the registration of functions marked with `//use:` directives, added
   with `-overlay` (`internal/workflowgen`, `internal/directive`). Tests of
   packages with directives that use `workflow.Registered()` need it.
 - `internal/`: `devalue` and `envelope` (the SDK's payload formats),

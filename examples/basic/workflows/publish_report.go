@@ -23,10 +23,14 @@ const (
 // its review hook. Each change request revises and streams the draft again and
 // starts a new review round. An approval publishes it.
 //
-//workflow:workflow
-func publishReport(ctx context.Context, input PublishReport) (PublishReportResult, error) {
+//use:workflow
+func publishReport(ctx context.Context, input PublishReport) (_ PublishReportResult, err error) {
 	// Close the draft stream if the run fails, so readers reach its end.
-	defer workflow.Rollback(ctx, abandonDraft, "publishing abandoned")
+	defer func() {
+		if err != nil {
+			workflow.Step(ctx, abandonDraft, "publishing abandoned")
+		}
+	}()
 
 	draft, err := workflow.Step(ctx, writeDraft, input.Topic)
 	if err != nil {
@@ -90,7 +94,7 @@ func publishReport(ctx context.Context, input PublishReport) (PublishReportResul
 // writeDraft writes the draft a paragraph at a time, streaming each one as it
 // is written so reviewers can start reading early.
 //
-//workflow:step
+//use:step
 func writeDraft(ctx context.Context, topic string) (string, error) {
 	paragraphs := []string{
 		fmt.Sprintf("# %s", topic),
@@ -108,7 +112,7 @@ type revision struct {
 
 // reviseDraft applies a change request and streams the revised draft.
 //
-//workflow:step
+//use:step
 func reviseDraft(ctx context.Context, input revision) (string, error) {
 	paragraphs := append(strings.Split(input.Draft, "\n\n"), "Revision: "+input.Review.Comment)
 	return streamParagraphs(ctx, paragraphs)
@@ -143,7 +147,7 @@ func streamParagraphs(ctx context.Context, paragraphs []string) (string, error) 
 
 // announce writes a status line to the progress stream.
 //
-//workflow:step
+//use:step
 func announce(ctx context.Context, line string) (struct{}, error) {
 	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: ProgressStream})
 	if err != nil {
@@ -156,7 +160,7 @@ func announce(ctx context.Context, line string) (struct{}, error) {
 
 // publishDraft stores the approved draft and closes the progress stream.
 //
-//workflow:step
+//use:step
 func publishDraft(ctx context.Context, draft string) (string, error) {
 	if err := typeOut(ctx, 200*time.Millisecond); err != nil {
 		return "", err
@@ -177,17 +181,17 @@ func publishDraft(ctx context.Context, draft string) (string, error) {
 // abandonDraft is the compensation that ends the progress stream of a run
 // that failed.
 //
-//workflow:rollback
-func abandonDraft(ctx context.Context, line string) error {
+//use:step
+func abandonDraft(ctx context.Context, line string) (struct{}, error) {
 	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: ProgressStream})
 	if err != nil {
-		return err
+		return struct{}{}, err
 	}
 	defer writer.Close()
 	if _, err := fmt.Fprintln(writer, line); err != nil {
-		return err
+		return struct{}{}, err
 	}
-	return writer.CloseStream()
+	return struct{}{}, writer.CloseStream()
 }
 
 // typeOut stands in for the time it takes to write or store a draft.

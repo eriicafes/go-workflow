@@ -54,7 +54,7 @@ goroutine is waiting: synctest moves the fake clock straight to the timer's due
 time. No `WakeUp`, polling, or short test durations are needed.
 
 ```go
-//workflow:workflow
+//use:workflow
 func monthly(ctx context.Context, input Monthly) (MonthlyResult, error) {
 	if _, err := workflow.Step(ctx, sendInvoice, input.CustomerID); err != nil {
 		return MonthlyResult{}, err

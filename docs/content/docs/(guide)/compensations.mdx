@@ -1,0 +1,93 @@
+---
+title: "Compensations"
+description: "Steps that undo completed work when a run fails."
+icon: Undo2
+---
+
+A compensation undoes work a run already did when the run later fails. It is
+a step like any other, marked `//use:step`. Name the runner's error result,
+and right after the work it reverses, defer a function that calls the
+compensation when the error is set.
+
+```go
+//use:workflow
+func placeOrder(ctx context.Context, input PlaceOrder) (_ PlaceOrderResult, err error) {
+	invoice, err := workflow.Step(ctx, createInvoice, input)
+	if err != nil {
+		return PlaceOrderResult{}, err
+	}
+	defer func() {
+		if err != nil {
+			workflow.Step(ctx, voidInvoice, invoice.ID)
+		}
+	}()
+
+	shipment, err := workflow.Step(ctx, reserveShipment, input)
+	if err != nil {
+		// voidInvoice runs before the run is marked failed.
+		return PlaceOrderResult{}, err
+	}
+	defer func() {
+		if err != nil {
+			workflow.Step(ctx, releaseShipment, shipment.ID)
+		}
+	}()
+
+	if _, err := workflow.Step(ctx, chargeCard, input); err != nil {
+		// releaseShipment runs, then voidInvoice.
+		return PlaceOrderResult{}, err
+	}
+
+	return PlaceOrderResult{InvoiceID: invoice.ID}, nil
+}
+
+//use:step maxRetries=10
+func voidInvoice(ctx context.Context, invoiceID string) (struct{}, error) {
+	return struct{}{}, billing.Void(ctx, invoiceID)
+}
+```
+
+## When compensations run
+
+Go runs the deferred functions in reverse order as the runner returns, so
+the compensations run as durable steps, last deferred first, before the run is
+marked failed. A successful run leaves `err` nil, so they don't run.
+
+Each compensation retries like any other step, so make it idempotent. A
+compensation that still fails returns its error from `workflow.Step`, and the
+next deferred function runs as usual. Ignore the error, or record it, but
+don't assign it to `err`, so the run keeps its original error.
+
+Assign `err` only by returning it. A runner that handles a step's error and
+carries on should keep that error in another variable, as the `if _, err :=`
+form above does, so the check sees only the runner's result.
+
+## Replay and other exits
+
+Go runs deferred functions whenever their function returns or panics, and
+the runtime ends a replay by panicking through the runner: when the run waits
+for a result, when a targeted step delivery completes, when a delivery is
+retried, or when the replay [diverges](/docs/replay#replay-divergence). The
+runner's error result is not set on these exits, so the compensations don't
+run, and the run replays them from its log once it does fail.
+
+| Exit | `Dispose` | Deferred compensation |
+| --- | --- | --- |
+| Successful return | Disposes the hook. | `err` is nil; doesn't run. |
+| Error return | Disposes the hook. | Runs as a durable step. |
+| Panic in workflow code | Disposes the hook. | `err` is not set; doesn't run. |
+| Internal replay exit | Skips disposal. | `err` is not set; doesn't run. |
+| Run cancellation | The runner doesn't run. | The runner doesn't run. |
+
+A panic in workflow code fails the run with the panic's error, or
+`workflow: panic: <value>` for other values, without running compensations.
+A panic inside a step is recorded as a step failure and follows that step's
+retry policy, so the runner sees it as the step's error.
+
+Other deferred functions also run on every internal replay exit. They follow
+the same restrictions as the workflow body: put external side effects in
+steps.
+
+Put the defers in the runner so they run as the runner exits. A defer inside
+a helper runs when the helper returns. Process termination does not
+guarantee that deferred functions run.

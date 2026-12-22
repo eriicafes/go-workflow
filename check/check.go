@@ -23,8 +23,9 @@ const workflowPackage = "github.com/eriicafes/go-workflow"
 // select, ranging over maps, time.Now, and I/O or randomness outside steps,
 // allowing calls that read from workflow.RandReader. It also reports stream
 // access outside steps, steps that are not named functions or that capture
-// variables instead of taking them as input, and malformed //workflow:
-// directives or functions they cannot register.
+// variables instead of taking them as input, malformed //use:workflow and
+// //use:step directives or functions they cannot register, and directives
+// written with a space after //, which are plain comments.
 var Analyzer = &analysis.Analyzer{Name: "workflowcheck", Doc: "reports invalid or non-deterministic workflows", Run: run}
 
 func run(pass *analysis.Pass) (any, error) {
@@ -65,11 +66,12 @@ func run(pass *analysis.Pass) (any, error) {
 	return nil, nil
 }
 
-// checkDirectives reports malformed //workflow: directives and marked
-// functions that cannot be registered.
+// checkDirectives reports malformed //use: directives, directives written
+// as plain comments, and marked functions that cannot be registered.
 func checkDirectives(pass *analysis.Pass) {
 	for _, file := range pass.Files {
 		directives, errs := directive.File(file)
+		errs = append(errs, directive.Spaced(file)...)
 		for _, err := range errs {
 			pass.Reportf(err.Pos, "%s", err.Message)
 		}
@@ -324,7 +326,7 @@ func isSDKCall(pass *analysis.Pass, call *ast.CallExpr, name string) bool {
 }
 
 func isDurableOperation(pass *analysis.Pass, call *ast.CallExpr) bool {
-	for _, name := range []string{"Step", "Background", "Map", "All", "Rollback", "Go"} {
+	for _, name := range []string{"Step", "Background", "Map", "All", "Go"} {
 		if isSDKCall(pass, call, name) {
 			return true
 		}

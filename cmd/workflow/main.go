@@ -1,5 +1,5 @@
 // Command workflow runs the go command with the registration of the
-// functions marked with //workflow: directives:
+// functions marked with //use: directives:
 //
 //	go run github.com/eriicafes/go-workflow/cmd/workflow build -o worker ./cmd/worker
 //

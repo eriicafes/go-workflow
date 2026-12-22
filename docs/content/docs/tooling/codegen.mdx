@@ -6,17 +6,17 @@ sidebarTitle: "Codegen"
 ---
 
 Every workflow and step a World runs is registered in a `workflow.Registry`:
-`workflow.Register` for a workflow, `workflow.RegisterStep` for a step and
-`workflow.RegisterRollback` for a compensation. The `workflow` command writes
+`workflow.Register` for a workflow and `workflow.RegisterStep` for a step,
+compensations included. The `workflow` command writes
 that registration for you from comments on the functions, and adds it to the
 build of the binary that executes them. Nothing is generated into your
 packages, and nothing needs committing.
 
 ## Directives
 
-Mark a workflow function with `//workflow:workflow`, a step function with
-`//workflow:step` and a compensation with `//workflow:rollback`. A step or
-rollback directive takes one optional option, `maxRetries=N`, which sets its
+Mark a workflow function with `//use:workflow` and a step function with
+`//use:step`, with no space after `//`: `// use:step` is a plain comment,
+which the analyzer reports. A step directive takes one optional option, `maxRetries=N`, which sets its
 retries as `workflow.StepOptions{MaxRetries: N}` does. Without it the step gets
 the default of 3 retries.
 
@@ -28,16 +28,16 @@ type GenerateReport struct {
 	Topic string
 }
 
-//workflow:workflow
+//use:workflow
 func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
 	text, err := workflow.Step(ctx, render, input)
 	// ...
 }
 
-//workflow:step
+//use:step
 func render(ctx context.Context, input GenerateReport) (string, error) { ... }
 
-//workflow:step maxRetries=5
+//use:step maxRetries=5
 func upload(ctx context.Context, text string) (string, error) { ... }
 ```
 

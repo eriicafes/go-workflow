@@ -35,7 +35,7 @@ recorded results instead of running again. The run resumes where it left off.
 | Concept | What it is |
 | --- | --- |
 | **Workflow** | A struct type that embeds `workflow.Struct[Out]` to declare its output type. Its package path and type name form the workflow name, and a value of it is the input of a run. |
-| **Runner** | A function that takes a context and the workflow input, returns the output and an error, and executes the workflow. You register it with `workflow.Register`, or mark it `//workflow:workflow` for the `workflow` command to register. |
+| **Runner** | A function that takes a context and the workflow input, returns the output and an error, and executes the workflow. You register it with `workflow.Register`, or mark it `//use:workflow` for the `workflow` command to register. |
 | **Step** | A function with the same shape as a runner that does the real work and side effects. It runs at least once and retries on error. |
 | **Run** | One execution of a workflow, recorded as an append-only event log. |
 | **World** | The backend that stores runs, queues deliveries, and holds streams: Vercel, AWS, Postgres, a local SQLite file, or your own. |
@@ -69,8 +69,8 @@ break these rules. [How Replay Works](/docs/replay) explains the model in detail
   request resumes it with a typed payload.
 - **Streams** of bytes that steps or outside code write and readers consume
   while the run is still going.
-- **Rollbacks**: compensations that run in registration order when a run fails,
-  so deferred ones run in reverse.
+- **Compensations**: steps a runner defers to undo completed work when it
+  returns an error, run in reverse.
 - **Typed errors** that survive replay, so `errors.Is` and `errors.As` work on a
   failed step or run.
 - **Child runs** and direct composition of runners.

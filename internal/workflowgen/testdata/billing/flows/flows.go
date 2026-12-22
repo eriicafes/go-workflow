@@ -13,5 +13,5 @@ type Invoice struct{ workflow.Struct[int] }
 
 // Bill is a workflow.
 //
-//workflow:workflow
+//use:workflow
 func Bill(ctx context.Context, input Invoice) (int, error) { return 0, nil }

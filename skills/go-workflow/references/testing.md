@@ -71,7 +71,7 @@ func TestGreeting(t *testing.T) {
 
 Import `testing`, `testing/synctest`, the root SDK, and
 `github.com/eriicafes/go-workflow/worlds/testworld`. This example is a test in
-the workflows package, with a `//workflow:workflow` runner `greeting` and a
+the workflows package, with a `//use:workflow` runner `greeting` and a
 `GreetingInput` type whose marker declares a string output; adapt them to the
 application's package. `workflow.Registered()` holds every marked runner
 when the tests run with `go tool workflow test`. To test runners in isolation, register

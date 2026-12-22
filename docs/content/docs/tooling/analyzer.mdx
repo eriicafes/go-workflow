@@ -37,24 +37,25 @@ runner's dependencies. Method runners' bodies are checked like functions'.
 
 ### Directives
 
-The analyzer checks the `//workflow:` directives that the
+The analyzer checks the `//use:` directives that the
 [`workflow` command](/docs/tooling/codegen) registers.
 
 | Diagnostic | Cause |
 | --- | --- |
-| `workflow directive must be //workflow:workflow or //workflow:step` | A `//workflow:` directive with no name. |
-| `unknown workflow directive //workflow:<name>, use //workflow:workflow or //workflow:step` | A misspelled directive. |
-| `//workflow:workflow takes no options` | Options on a workflow directive. |
+| `directive must be //use:workflow or //use:step` | A `//use:` directive with no name. |
+| `unknown directive //use:<name>, use //use:workflow or //use:step` | A misspelled directive. |
+| `// use:<name> is a plain comment, not a directive; write //use:<name> with no space` | A directive written with a space after `//`, which marks nothing. |
+| `//use:workflow takes no options` | Options on a workflow directive. |
 | `unknown step option "<option>", the only option is maxRetries=N` | A step option other than `maxRetries`. |
 | `step option maxRetries is repeated` | `maxRetries` given twice. |
 | `step option maxRetries must be a non-negative integer, not "<value>"` | A negative or non-numeric `maxRetries`. |
-| `<Func> has more than one workflow directive` | A function marked twice. |
-| `workflow directive must mark a function, not a method` | A directive on a method. |
-| `workflow directive must mark a non-generic function` | A directive on a generic function. |
-| `workflow directive must be in a function's doc comment` | A directive anywhere else. |
+| `<Func> has more than one //use: directive` | A function marked twice. |
+| `//use: directive must mark a function, not a method` | A directive on a method. |
+| `//use: directive must mark a non-generic function` | A directive on a generic function. |
+| `//use: directive must be in a function's doc comment` | A directive anywhere else. |
 | `step function must be func(context.Context, Input) (Output, error)` | Wrong step signature. |
 
-A function marked `//workflow:workflow` must also be a valid runner, and is
+A function marked `//use:workflow` must also be a valid runner, and is
 reported with the registration diagnostics above.
 
 ### Runner bodies

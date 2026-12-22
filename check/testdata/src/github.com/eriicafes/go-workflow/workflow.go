@@ -36,8 +36,5 @@ func Sleep(ctx context.Context, d time.Duration) error { return nil }
 
 type StepOptions struct{ MaxRetries int }
 
-func RegisterRollback[In any](r *Registry, fn func(context.Context, In) error, options ...StepOptions) {
-}
-
 func RegisterStep[In, Out any](r *Registry, fn func(context.Context, In) (Out, error), options ...StepOptions) {
 }

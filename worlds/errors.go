@@ -66,8 +66,9 @@ var (
 	ErrDeploymentMismatch = errors.New("workflow: deployment mismatch")
 	// ErrCorruptedEventLog is the error a run fails with when its replay keeps
 	// diverging from its event log, usually because the runner's code changed
-	// while the run was in flight. The run fails without running its
-	// compensations, since they would replay against the same log.
+	// while the run was in flight. The replay ends without returning an
+	// error to the runner, so its deferred compensations don't run, since
+	// they would replay against the same log.
 	ErrCorruptedEventLog = errors.New("workflow: corrupted event log")
 	// ErrStartHookOptions matches the error of a hook that opens its run's
 	// start hook with Metadata, MinRetention or Force, which only the start

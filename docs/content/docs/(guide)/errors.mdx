@@ -57,12 +57,12 @@ the recorded chain.
 ## Step retries
 
 A failed step gets three retries after its first attempt by default. Set
-`maxRetries` on its `//workflow:step` directive, or `StepOptions.MaxRetries`
+`maxRetries` on its `//use:step` directive, or `StepOptions.MaxRetries`
 where it is [registered](/docs/steps#registering-steps) by hand, to change the
 limit:
 
 ```go
-//workflow:step maxRetries=10
+//use:step maxRetries=10
 func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
 ```
 
@@ -118,8 +118,7 @@ fatal when it has a `Fatal() bool` method that returns true.
 
 <Callout type="info" title="Steps only">
 `FatalError` and `RetryableError` only change how a step is retried, so return
-them from step functions and
-[rollback](/docs/rollbacks) compensations. Runs are never retried: a runner
+them from step functions, [compensations](/docs/compensations) included. Runs are never retried: a runner
 that returns an error fails its run whether or not the error is wrapped.
 </Callout>
 
@@ -142,8 +141,9 @@ func sendInvoice(ctx context.Context, invoice Invoice) (struct{}, error) {
 A runner fails its run by returning an error or panicking. Runs are not
 retried, so there is no need to wrap a runner's error in `FatalError`. Error panics preserve
 the original error; other panic values become `workflow: panic: <value>` errors.
-Before the run is marked failed, deferred [rollbacks](/docs/rollbacks) run in
-Go's defer order, with the last defer first. The run's error
+Before the run is marked failed, deferred [compensations](/docs/compensations)
+that check the runner's returned error run in Go's defer order, with the last
+defer first. A panic leaves that error unset, so they don't run. The run's error
 is recorded as a `*workflow.Error`, and `Run.Value` returns it as the cause
 of a `*workflow.RunFailedError`, which also holds the run's ID and error
 code, so callers can inspect it with `errors.Is` and `errors.As`:
@@ -173,8 +173,8 @@ and tools use to sort failures:
 | `MAX_EVENTS_EXCEEDED` | Its event log reached the most events a run may hold. | `worlds.ErrMaxEventsExceeded` |
 | `REPLAY_TIMEOUT` | Replaying it kept taking longer than a delivery may replay for. | A `FatalError` |
 
-None of these run the run's [rollbacks](/docs/rollbacks), except a runner's
-own failure.
+None of these run the run's [compensations](/docs/compensations), except a
+runner's own returned error.
 
 A World may limit how many events a run records, and report the limit with
 the run's `run_created` and `run_started` and each page of its log

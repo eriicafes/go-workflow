@@ -1,5 +1,5 @@
 // Package workflowgen generates the registration of the functions marked with
-// //workflow: directives: a file for each package of a build that has them,
+// //use: directives: a file for each package of a build that has them,
 // whose init registers the package's workflows and steps in
 // workflow.Registered, as workflow.Register and workflow.RegisterStep would by
 // hand. The files are never written to the packages: Overlay writes them
@@ -35,9 +35,6 @@ const OverlayFileName = "overlay.json"
 // workflowPath is the import path of the package generated files register
 // with.
 const workflowPath = "github.com/eriicafes/go-workflow"
-
-// marker is the text a file with a directive holds.
-const marker = "//workflow:"
 
 // File is a generated file.
 type File struct {
@@ -80,7 +77,7 @@ type Config struct {
 
 // Generate returns the registration file of every package that the packages
 // patterns name build from, themselves and their dependencies, and that marks
-// functions with //workflow: directives. It returns an error listing every
+// functions with //use: directives. It returns an error listing every
 // malformed directive and function that cannot be registered.
 func Generate(config Config, patterns ...string) ([]File, error) {
 	if len(patterns) == 0 {
@@ -209,7 +206,7 @@ func Source(name string, declared func(string) bool, entries []Entry) []byte {
 	}
 	source.WriteString("func init() {\n")
 	for _, entry := range entries {
-		function := map[directive.Kind]string{directive.Workflow: "Register", directive.Step: "RegisterStep", directive.Rollback: "RegisterRollback"}[entry.Kind]
+		function := map[directive.Kind]string{directive.Workflow: "Register", directive.Step: "RegisterStep"}[entry.Kind]
 		if entry.MaxRetries == nil {
 			fmt.Fprintf(&source, "\t%s.%s(nil, %s)\n", workflowName, function, entry.Name)
 		} else {
@@ -260,7 +257,7 @@ func markedPackages(config Config, patterns []string) ([]string, []problem, erro
 				problems = append(problems, problem{message: err.Error()})
 				return
 			}
-			has = has || bytes.Contains(content, []byte(marker))
+			has = has || bytes.Contains(content, []byte(directive.Prefix))
 		}
 		if has {
 			marked = append(marked, pkg.PkgPath)

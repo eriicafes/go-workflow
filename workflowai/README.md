@@ -82,7 +82,7 @@ import (
 	"github.com/eriicafes/go-workflow/workflowai"
 )
 
-//workflow:workflow
+//use:workflow
 func chat(ctx context.Context, input Chat) (ChatResult, error) {
 	// The AI Gateway provider reads its key from AI_GATEWAY_API_KEY.
 	gw, err := gateway.New(gateway.Config{})
@@ -126,7 +126,7 @@ type flightSearch struct {
 	Date        string `json:"date"`
 }
 
-//workflow:step
+//use:step
 func searchFlights(ctx context.Context, search flightSearch) ([]Flight, error) {
 	return flightAPI.Search(ctx, search)
 }
@@ -136,7 +136,7 @@ type booking struct {
 	PassengerName string `json:"passengerName"`
 }
 
-//workflow:step
+//use:step
 func bookFlight(ctx context.Context, input booking) (Confirmation, error) {
 	// The step ID stays the same when the step is retried, so the booking
 	// API can use it to book only once.
@@ -148,8 +148,8 @@ A tool's input schema comes from its step function's input type, derived when
 the agent first sends the tool to the model. `ExecuteStep` suits slow work,
 since steps past the inline limit run on other workers, and `ExecuteFunc`
 runs tools that combine several operations or wait durably. Mark the runner
-like any other with `//workflow:workflow`, and each tool's step with
-`//workflow:step`, so the `workflow` command registers them and `workflow.Registered()`
+like any other with `//use:workflow`, and each tool's step with
+`//use:step`, so the `workflow` command registers them and `workflow.Registered()`
 holds them; workflowai registers its own steps.
 
 Every replay and step delivery runs the runner again and builds a new model, so

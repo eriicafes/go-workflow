@@ -47,7 +47,7 @@ Or run it at the end of the build command yourself:
 go run github.com/eriicafes/go-workflow/cmd/workflow@<version> vercel ./...
 ```
 
-It finds the functions marked with `//workflow:` directives in the packages,
+It finds the functions marked with `//use:` directives in the packages,
 `./...` by default, and their dependencies, and writes two functions to the
 Build Output API directory, `.vercel/output`, or `.next/output` when the
 Next.js adapter wrote one:

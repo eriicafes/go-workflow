@@ -218,8 +218,7 @@ func (r *Runtime) activate(ctx context.Context, runners worlds.RunnerSet, s *ses
 }
 
 // runWorkflow runs the workflow's runner on input. A runtime exit stands even
-// when the workflow recovered its panic, and a workflow error runs the
-// compensations the workflow registered.
+// when the workflow recovered its panic.
 func (e *Execution) runWorkflow(runner worlds.Runner, input []byte) (output []byte, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -227,26 +226,6 @@ func (e *Execution) runWorkflow(runner worlds.Runner, input []byte) (output []by
 		}
 		if e.exitCause != nil {
 			output, err = nil, e.exitCause
-		}
-	}()
-	output, err = e.runRunner(runner, input)
-	if err != nil && e.exitCause == nil {
-		for _, rollback := range e.rollbacks {
-			if rollbackErr := rollback(e.ctx, e); rollbackErr != nil {
-				slog.ErrorContext(e.ctx, "workflow: a compensation failed", "runId", e.run.RunID, "error", rollbackErr)
-			}
-		}
-	}
-	return output, err
-}
-
-// runRunner calls the workflow's runner on input, and returns a panic of
-// the workflow as its error, so a panicking workflow runs its compensations
-// as a failing one does.
-func (e *Execution) runRunner(runner worlds.Runner, input []byte) (output []byte, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = panicError(recovered)
 		}
 	}()
 	return runner.Run(e.ctx, input)
