@@ -88,7 +88,8 @@ on the latest deployment. Use it only for runs nothing waits on the output of.
   `defer func() { if err != nil { workflow.Step(ctx, undo, input) } }()`
   immediately after the successful step it compensates and its error check.
   Compensations execute when the runner returns an error, in reverse
-  acquisition order. Set `err` only by returning it.
+  acquisition order. Set `err` only by returning it. The analyzer reports a
+  compensation that checks any error other than the named result.
 - Put `defer slot.Release(ctx)` immediately after a lock's error check.
 - Keep these defers in the runner so cleanup follows the runner's lifetime.
   SDK cleanup handles replay suspension. A defer in a helper runs when that

@@ -60,7 +60,9 @@ don't assign it to `err`, so the run keeps its original error.
 
 Assign `err` only by returning it. A runner that handles a step's error and
 carries on should keep that error in another variable, as the `if _, err :=`
-form above does, so the check sees only the runner's result.
+form above does, so the check sees only the runner's result. The
+[analyzer](/docs/tooling/analyzer#compensations) reports a compensation that
+checks any error other than the named result.
 
 ## Replay and other exits
 
