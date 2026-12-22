@@ -18,9 +18,6 @@ import (
 // deployment's key, VERCEL_DEPLOYMENT_KEY. A run of another deployment, or
 // any run read from outside a function, asks Vercel's API for its key.
 
-// runKeyURL is the Vercel API route that answers with a run's key.
-const runKeyURL = "https://api.vercel.com/v1/workflow/run-key/"
-
 var _ worlds.EncryptionKeys = (*World)(nil)
 
 // EncryptionKeyForRun returns the key of a run's payloads, or nil when they
@@ -87,18 +84,35 @@ func (w *World) fetchRunKey(ctx context.Context, deploymentID, projectID string,
 	if w.config.TeamID != "" {
 		query.Set("teamId", w.config.TeamID)
 	}
-	base := w.runKeyURL
-	if base == "" {
-		base = runKeyURL
+	target := w.apiURL + "/v1/workflow/run-key/" + url.PathEscape(deploymentID) + "?" + query.Encode()
+	status, body, err := w.vercelAPIGet(ctx, target, token)
+	if err != nil {
+		return nil, fmt.Errorf("workflow/vercel: fetch run key of %s from deployment %s: %w", runID, deploymentID, err)
 	}
-	target := base + url.PathEscape(deploymentID) + "?" + query.Encode()
-	// The request is sent again as a read of the workflow API is: after a
-	// failed connection or a 500, 502, 503 or 504, up to maxReadRetries times.
-	// A redirect is not followed, so the token stays with Vercel's API.
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("workflow/vercel: fetch run key of %s from deployment %s: %d %s: %s", runID, deploymentID, status, http.StatusText(status), body)
+	}
+	var answer struct {
+		Key *string `json:"key"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return nil, fmt.Errorf("workflow/vercel: run key answer: %w", err)
+	}
+	if answer.Key == nil {
+		return nil, nil
+	}
+	return base64.StdEncoding.DecodeString(*answer.Key)
+}
+
+// vercelAPIGet sends a GET to Vercel's API with token, again as a read of the
+// workflow API is: after a failed connection or a 500, 502, 503 or 504, up
+// to maxReadRetries times. It returns the status and body of the last
+// answer. A redirect is not followed, so the token stays with Vercel's API.
+func (w *World) vercelAPIGet(ctx context.Context, target, token string) (int, []byte, error) {
 	for retry := 0; ; retry++ {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 		request.Header.Set("Authorization", "Bearer "+token)
 		response, err := w.api.http.Do(request)
@@ -109,30 +123,20 @@ func (w *World) fetchRunKey(ctx context.Context, deploymentID, projectID string,
 			_ = response.Body.Close()
 			switch response.StatusCode {
 			case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-				err = fmt.Errorf("%s: %s", response.Status, body)
-				if after := retryAfter(response.Header.Get("Retry-After")); after > 0 {
-					wait = min(after, readRetryMax)
+				if retry < maxReadRetries {
+					err = fmt.Errorf("%s: %s", response.Status, body)
+					if after := retryAfter(response.Header.Get("Retry-After")); after > 0 {
+						wait = min(after, readRetryMax)
+					}
 				}
 			}
 		}
 		if err != nil {
 			if retry >= maxReadRetries || ctx.Err() != nil || sleep(ctx, wait) != nil {
-				return nil, fmt.Errorf("workflow/vercel: fetch run key of %s from deployment %s: %w", runID, deploymentID, err)
+				return 0, nil, err
 			}
 			continue
 		}
-		if response.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("workflow/vercel: fetch run key of %s from deployment %s: %s: %s", runID, deploymentID, response.Status, body)
-		}
-		var answer struct {
-			Key *string `json:"key"`
-		}
-		if err := json.Unmarshal(body, &answer); err != nil {
-			return nil, fmt.Errorf("workflow/vercel: run key answer: %w", err)
-		}
-		if answer.Key == nil {
-			return nil, nil
-		}
-		return base64.StdEncoding.DecodeString(*answer.Key)
+		return response.StatusCode, body, nil
 	}
 }

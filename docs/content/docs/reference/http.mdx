@@ -18,9 +18,7 @@ which [`@workflow/world-remote`](/docs/tooling/world-remote) speaks.
 | `GET <prefix>/websockets/v1/runs/{runId}/streams/{name}` | `worlds.StreamSocketHandler` | stream writes over a WebSocket |
 | `/.well-known/workflow/v1/webhook/{token}` | `worlds.WebhookHandler` | webhook requests |
 
-The Vercel World adds `GET <prefix>/deployment`, which answers with the
-deployment serving it. `vercelworld.Deployment(world)` exposes that route
-separately. Callback routes under `<prefix>/callbacks/` are where a World
+Callback routes under `<prefix>/callbacks/` are where a World
 mounts endpoints specific to it.
 
 ## Stream socket

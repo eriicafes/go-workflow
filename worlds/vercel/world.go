@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"runtime"
@@ -22,23 +21,20 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
-// deploymentRouteSuffix is the route under the HTTP prefix that answers with
-// the deployment serving it.
-const deploymentRouteSuffix = "/deployment"
+// vercelAPIURL is the root of Vercel's API, which run keys and the latest
+// deployment are read from.
+const vercelAPIURL = "https://api.vercel.com"
 
 // Config configures the Vercel World.
 type Config struct {
 	// BaseURL is the app's absolute public URL, its origin and any base
 	// path, which webhook URLs are made under. Empty uses
 	// https://$VERCEL_URL, the deployment's URL, which Vercel sets in every
-	// deployment, and New fails without either. In a
-	// production deployment, the deployment route is asked for at BaseURL
-	// when it is set, and at https://$VERCEL_PROJECT_PRODUCTION_URL when it
-	// is not.
+	// deployment, and New fails without either.
 	BaseURL string
-	// HTTPPrefix is the path HTTP serves the client endpoints and the
-	// deployment route under, such as /internal/workflow. Empty uses
-	// /v1/workflow, and / serves them at the root.
+	// HTTPPrefix is the path HTTP serves the client endpoints under, such
+	// as /internal/workflow. Empty uses /v1/workflow, and / serves them at
+	// the root.
 	HTTPPrefix string
 	// QueueURL is a Vercel Queues API root including /api/v3 that every queue
 	// request goes to. Empty sends each message to
@@ -76,6 +72,10 @@ type Config struct {
 	ProjectID   string
 	TeamID      string
 	Environment string
+	// GitBranch is the git branch whose newest ready preview deployment
+	// ResolveLatestDeploymentID starts from outside a deployment, when
+	// Environment is preview.
+	GitBranch string
 	// BackendURL is the root of the workflow API. Empty uses
 	// DefaultBackendURL, or DefaultProxyURL with Token, unless the
 	// environment names another: VERCEL_WORKFLOW_SERVER_URL is a backend host,
@@ -142,13 +142,6 @@ type World struct {
 	// environment is the environment the backend attributes the World's
 	// writes to, or "" when it is not known.
 	environment string
-	// latestURL is the deployment route ResolveLatestDeploymentID asks for the
-	// latest deployment, or "" when it reports none. latest guards latestID,
-	// the deployment it last read, and latestAt, when it read it.
-	latestURL string
-	latest    sync.Mutex
-	latestID  string
-	latestAt  time.Time
 	// cursors remembers where stream reads stopped, so the next read of a
 	// stream continues from the backend's cursor instead of its start.
 	cursors streamCursors
@@ -159,9 +152,8 @@ type World struct {
 	// streamsOverHTTP keeps stream writes on HTTP, set by
 	// WORKFLOW_STREAMS_TRANSPORT=http.
 	streamsOverHTTP bool
-	// runKeyURL overrides the Vercel API route run keys are read from, for
-	// tests.
-	runKeyURL string
+	// apiURL is the root of Vercel's API, vercelAPIURL outside tests.
+	apiURL string
 }
 
 // New returns a World for config without contacting Vercel. It returns an
@@ -171,13 +163,6 @@ func New(config Config) (*World, error) {
 	for workflow, queue := range config.Routes {
 		if config.Topics[queue] == "" {
 			return nil, fmt.Errorf("workflow/vercel: workflow %s is routed to queue %q, which has no topic", workflow, queue)
-		}
-	}
-	// The production domain serves the latest deployment's deployment route.
-	productionURL := config.BaseURL
-	if productionURL == "" {
-		if host := os.Getenv("VERCEL_PROJECT_PRODUCTION_URL"); host != "" {
-			productionURL = "https://" + host
 		}
 	}
 	baseURL := config.BaseURL
@@ -253,9 +238,7 @@ func New(config Config) (*World, error) {
 	} else {
 		world.environment = cmp.Or(os.Getenv("VERCEL_TARGET_ENV"), os.Getenv("VERCEL_ENV"))
 	}
-	if config.DeploymentID != "" && os.Getenv("VERCEL_ENV") == "production" && productionURL != "" {
-		world.latestURL = strings.TrimRight(productionURL, "/") + worlds.HTTPPrefixPath(config.HTTPPrefix) + deploymentRouteSuffix
-	}
+	world.apiURL = vercelAPIURL
 	return world, nil
 }
 
@@ -321,14 +304,9 @@ func OIDCTokenFromEnv(name string) func(context.Context) (string, error) {
 // HTTP returns a handler serving the client endpoints under
 // Config.HTTPPrefix and the webhook endpoint at worlds.WebhookPath. Its client
 // endpoints are unauthenticated unless options protect them, such as
-// worlds.WithClientToken. It also serves GET <HTTPPrefix>/deployment, which
-// answers with the deployment serving it, so a World in an older production
-// deployment can find the latest one.
+// worlds.WithClientToken.
 func HTTP(world *World, options ...worlds.HTTPOption) http.Handler {
-	prefix := world.config.HTTPPrefix
-	mux := worlds.HTTPHandler(world, prefix, options...)
-	mux.Handle("GET "+worlds.HTTPPrefixPath(prefix)+deploymentRouteSuffix, Deployment(world))
-	return mux
+	return worlds.HTTPHandler(world, world.config.HTTPPrefix, options...)
 }
 
 // RPC returns a handler serving only the RPC endpoint.
@@ -354,15 +332,4 @@ func Queue(world *World, executor worlds.Executor) http.Handler {
 		panic(err)
 	}
 	return &consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world)}.Execute}
-}
-
-// Deployment returns a handler serving only the deployment route, which
-// answers with the ID of the deployment serving it. Mount it at
-// GET <Config.HTTPPrefix>/deployment.
-func Deployment(world *World) http.Handler {
-	return http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		writer.Header().Set("Cache-Control", "no-store")
-		_, _ = io.WriteString(writer, world.config.DeploymentID)
-	})
 }

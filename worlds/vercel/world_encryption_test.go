@@ -45,7 +45,7 @@ func TestEncryptionKeysMatchWorldVercel(t *testing.T) {
 			writer.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		if request.URL.Path != "/dpl_other" || request.URL.Query().Get("projectId") != "prj_1" || request.URL.Query().Get("runId") == "" || request.Header.Get("Authorization") != "Bearer test-oidc" {
+		if request.URL.Path != "/v1/workflow/run-key/dpl_other" || request.URL.Query().Get("projectId") != "prj_1" || request.URL.Query().Get("runId") == "" || request.Header.Get("Authorization") != "Bearer test-oidc" {
 			http.Error(writer, "unexpected request "+request.URL.String(), http.StatusBadRequest)
 			return
 		}
@@ -56,7 +56,7 @@ func TestEncryptionKeysMatchWorldVercel(t *testing.T) {
 		_, _ = writer.Write([]byte(`{"key":"` + base64.StdEncoding.EncodeToString(other) + `"}`))
 	}))
 	defer api.Close()
-	world.runKeyURL = api.URL + "/"
+	world.apiURL = api.URL
 	if key, err := world.EncryptionKeyForRun(ctx, "wrun_1", "dpl_other"); err != nil || !bytes.Equal(key, other) || calls != 2 {
 		t.Fatalf("fetched key = %x err=%v calls=%d", key, err, calls)
 	}
@@ -93,7 +93,7 @@ func TestEncryptionKeysMatchWorldVercel(t *testing.T) {
 		writer.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer limited.Close()
-	calls, world.runKeyURL = 0, limited.URL+"/"
+	calls, world.apiURL = 0, limited.URL
 	if _, err := world.EncryptionKeyForRun(ctx, "wrun_1", "dpl_other"); err == nil || calls != 1 {
 		t.Fatalf("rate limited key = %v after %d calls, want its failure after one", err, calls)
 	}

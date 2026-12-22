@@ -105,21 +105,21 @@ bridge.Start(vercelworld.Queue(world, workflow.Registered()))
 ```
 
 Build it with the `workflow` command, so `workflow.Registered()` holds the
-marked functions. `HTTP(world)` serves webhooks, clients in other processes,
-and `workflow.LatestDeployment`, which needs the
-[deployment route](#latest-deployment).
+marked functions. `HTTP(world)` serves webhooks and clients in other
+processes.
 
 ## Configuration
 
 | Field | Meaning |
 | --- | --- |
-| `BaseURL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. Default `https://$VERCEL_URL`, the deployment's URL; required outside a deployment. In production, the [deployment route](#latest-deployment) is asked for under it when it is set, and under `https://$VERCEL_PROJECT_PRODUCTION_URL` when it is not. |
-| `HTTPPrefix` | Path `HTTP(world)` serves the client endpoints and the deployment route under. Default `/v1/workflow`; `/` is the root. |
+| `BaseURL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. Default `https://$VERCEL_URL`, the deployment's URL; required outside a deployment. |
+| `HTTPPrefix` | Path `HTTP(world)` serves the client endpoints under. Default `/v1/workflow`; `/` is the root. |
 | `Topic` | Topic deliveries of unrouted workflows are published to. Empty publishes each to its queue's topic, as the Workflow SDK does, such as `__wkf_workflow_<workflow>`, which a trigger on `TriggerTopic` (`__wkf_workflow_*`) consumes. |
 | `Topics`, `Routes` | Further topics by queue name, and the queue of each routed workflow. See [routing](#routing-workflows-to-topics). |
 | `QueueURL` | A Vercel Queues API root including `/api/v3` that every queue request goes to. Empty routes each message to its region's `https://<region>.vercel-queue.com/api/v3`, or with `Token` to the API proxy at `<BackendURL>/queues-proxy/api/v3`, naming the region in `x-vercel-queue-region`. See [regions](#regions). |
 | `OIDCToken` | Returns the deployment's OIDC token for each request. Default `OIDCTokenFromEnv(DefaultOIDCTokenEnv)`. |
 | `Token`, `ProjectID`, `TeamID`, `Environment` | A Vercel access token and the project it acts in, for using the storage from outside a deployment. See [outside a deployment](#outside-a-deployment). |
+| `GitBranch` | The git branch whose newest preview deployment the [latest deployment](#latest-deployment) is resolved from outside a deployment, when `Environment` is `preview`. |
 | `BackendURL` | Root of the workflow API. Default `https://vercel-workflow.com/api`, or `https://api.vercel.com/v1/workflow` with `Token`. When it is empty, `VERCEL_WORKFLOW_SERVER_URL` names another backend host, used directly with `/api` appended or passed to the proxy in `x-vercel-workflow-api-url`, and `WORKFLOW_VERCEL_BACKEND_URL` another proxy root. |
 | `HTTPClient` | Client for the workflow API and Vercel Queues. Default `http.DefaultClient`. Workflow API requests never follow a redirect, so their credentials stay with the backend. |
 | `DeploymentID` | The deployment this World runs in. Default `VERCEL_DEPLOYMENT_ID`. When set, runs are pinned to the deployment that starts them and their deliveries are published there. See [pinning](https://go-workflow.vercel.app/docs/replay#pinning-runs-to-a-deployment) and [latest deployment](#latest-deployment). |
@@ -178,8 +178,7 @@ without a topic.
 
 - **`Queue(world, registry)`**: the Vercel Queues push consumer. It executes
   workflows and steps.
-- **`HTTP(world, options...)`**: the RPC endpoint and the
-  [deployment route](#latest-deployment) `/v1/workflow/deployment` under
+- **`HTTP(world, options...)`**: the RPC endpoint under
   `Config.HTTPPrefix`, and token webhooks at
   `/.well-known/workflow/v1/webhook/{token}`. Options
   such as `worlds.WithClientToken` protect the client endpoints.
@@ -187,8 +186,6 @@ without a topic.
   `POST <Config.HTTPPrefix>/rpc`.
 - **`Webhook(world)`**: the token webhooks alone. Mount it at
   `/.well-known/workflow/v1/webhook/{token}` (`worlds.WebhookPath`).
-- **`Deployment(world)`**: the deployment route alone. Mount it at
-  `GET <Config.HTTPPrefix>/deployment`.
 
 ## Storage
 
@@ -323,27 +320,25 @@ World publishes no hops of its own.
 
 ## Latest deployment
 
-In a production deployment, runs started with
+Runs started with
 [`workflow.LatestDeployment`](https://go-workflow.vercel.app/docs/replay#moving-chains-to-the-latest-deployment)
-start on the deployment the production domain serves, instead of the
-deployment that starts them.
+start on the newest ready deployment in the same environment as the current
+one, instead of the deployment that starts them, as the Workflow SDK's
+`deploymentId: 'latest'` does: the production target's newest deployment in
+production, and the newest deployment of the same git branch in a preview.
 
-- **Asked of the production domain.** The World requests
-  `GET <production URL><HTTPPrefix>/deployment`, which answers with the
-  deployment serving it. The production URL is `Config.BaseURL` when it is
-  set, and `https://$VERCEL_PROJECT_PRODUCTION_URL` otherwise.
-  Vercel routes the request to the current production deployment, so the
-  answer follows new deployments and rollbacks.
-- **Needs the deployment route.** The production domain must serve
-  `HTTP(world)` or `Deployment(world)`. `Deployment` serves
-  the route alone, without exposing the RPC endpoint. Without the route,
-  marked runs stay on the deployment that starts them.
-- **Reused for an hour.** Each process reuses the answer for an hour, so a
-  chain that hands off within that hour may start one more run on the
-  previous deployment before it moves.
-- **Production only.** Previews and custom environments keep marked runs on
-  the deployment that starts them, since their URL names another
-  deployment or is protected. So does a failed request, which is logged.
+- **Asked of Vercel's API.** The World requests
+  `GET https://api.vercel.com/v1/workflow/resolve-latest-deployment/<deployment>`,
+  scoped to `TeamID` when it is set. In a deployment it asks with the
+  deployment's OIDC token, which names the deployment's own team, before
+  `VERCEL_TOKEN`, a user's token whose default team may not own the
+  deployment.
+- **Outside a deployment** it starts from the newest ready deployment of
+  `ProjectID` in `Environment`, listed with `Token` or `VERCEL_TOKEN`. A
+  preview needs `GitBranch`.
+- **Failures fail the start.** A run is not started on another deployment
+  than the one asked for. A 404 usually means the token resolved to a team
+  that does not own the deployment: set `TeamID`.
 
 ## Queue delivery
 
@@ -424,7 +419,6 @@ Where it differs, it is for one of these reasons:
 | A stream write whose socket fails before its acknowledgment is sent again through HTTP, and the writer stays on HTTP once its socket fails, drains, or is closed. The SDK fails the writer after an unacknowledged write, and reconnects a socket that drained or closed while idle. | The Go writer reads its socket only while a request waits for its answer, so it cannot tell a socket closed while idle from one that lost a write. Sending the write again keeps every chunk, at the cost of a possible duplicate, where failing the writer fails the step that writes. |
 | The rate limit and start-hook waits stop 15 seconds before the context's deadline. The SDK reads the function's deadline from the platform. | A Go function's deadline reaches the World as its context's. Without one, the short budgets apply. |
 | A request names its client as `go-workflow/vercelworld <go version> <os> (<arch>) <deployment>`. | The same shape as the SDK's, naming this client. |
-| The latest deployment is asked of the production domain's [deployment route](#latest-deployment), not of Vercel's API. | It needs no access token in the deployment. |
 | With `Token`, the proxy is used whether or not `TeamID` is set. The SDK needs both a project and a team. | A personal account has no team. |
 | Snapshots, dynamic workflow code, OpenTelemetry spans, and the SDK's `skip-step-inputs` event reads are not implemented. | go-workflow has no feature that uses them. |
 
@@ -438,8 +432,6 @@ Where it differs, it is for one of these reasons:
   `worlds.WithClientMiddleware`. Without them, keep them internal or put your
   own authentication in front of them.
 - **Webhooks** are authorized only by the token in the URL.
-- **The deployment route** is public and read-only: it answers with the
-  serving deployment's ID and nothing else.
 - **Storage** is reachable only with the deployment's OIDC token or a Vercel
   access token for the project.
 
