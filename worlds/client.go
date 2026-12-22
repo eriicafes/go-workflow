@@ -414,13 +414,15 @@ const streamSocketRetryAfter = 5 * time.Minute
 
 // StreamsCreateWriteSession returns a writer that writes through the server's stream
 // socket once it opens, and through RPC calls until then, or when the server
-// declines it.
+// declines it. A client whose handshake reported that the server serves no
+// stream socket (Features.StreamRead) writes through RPC calls only.
 func (c *HTTPClient) StreamsCreateWriteSession(ctx context.Context, input StreamsCreateWriteSessionOptions) (StreamWriteSession, error) {
 	direct := newDirectStreamWriter(c, input)
 	c.mutex.Lock()
 	declined := time.Now().Before(c.socketDeclinedUntil)
+	unserved := c.spec != nil && !c.spec.Features.StreamRead
 	c.mutex.Unlock()
-	if declined || input.WriterID == "" {
+	if declined || unserved || input.WriterID == "" {
 		return direct, nil
 	}
 	target, err := StreamSocketURL(c.endpoint, input.RunID, input.Name, input.WriterID)
