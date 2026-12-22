@@ -312,7 +312,8 @@ type WorkerOptions struct {
 }
 
 // Worker runs the loop that executes deliveries with executor. A nil executor
-// fails each run as unregistered. It blocks until ctx is cancelled, waits for
+// fails each run as unregistered, and one that holds no runners returns
+// worlds.ErrNoRunners at once (see worlds.CheckExecutor). It blocks until ctx is cancelled, waits for
 // in-flight deliveries to return, and returns ctx.Err(). Any number of workers
 // in any number of processes may share one database, and each delivery runs on
 // one worker at a time. With Config.Retention set, it also deletes expired
@@ -324,6 +325,9 @@ type WorkerOptions struct {
 // a run's recovery flow is queued once while it lives, however many processes
 // start.
 func Worker(ctx context.Context, world *World, executor worlds.Executor, options ...WorkerOptions) error {
+	if err := worlds.CheckExecutor(executor); err != nil {
+		return err
+	}
 	var option WorkerOptions
 	if len(options) > 0 {
 		option = options[len(options)-1]

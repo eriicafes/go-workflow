@@ -2,9 +2,8 @@ package worlds
 
 import (
 	"context"
-	"fmt"
-	"slices"
-	"sync"
+	"errors"
+	"reflect"
 )
 
 // Runner is a registered workflow or step: its name and the function that
@@ -58,56 +57,6 @@ func Runners(values ...Runner) RunnerSet {
 	return set
 }
 
-// Registration supplies runners to Linked. The files workflowgen writes
-// register one from package initialization. Its Runners method is only linked
-// into binaries that call Linked, so a binary that only starts and reads runs
-// does not link the runners' code, unless it looks up methods by name with
-// reflection, as text/template does.
-type Registration interface {
-	Runners() []Runner
-}
-
-// Register adds registration to the registrations Linked holds. It is called
-// from package initialization, so a package's runners are linked into every
-// binary that imports it and calls Linked.
-func Register(registration Registration) {
-	registry.Lock()
-	defer registry.Unlock()
-	registry.registrations = append(registry.registrations, registration)
-}
-
-// Linked returns a RunnerSet holding the runners of every Registration and
-// values, as Runners does: a value replaces a registered runner with its name.
-// Pass the runners a Registration cannot hold, such as methods whose receiver
-// holds their dependencies. Linked panics when two registered runners have
-// one name.
-func Linked(values ...Runner) RunnerSet {
-	registry.Lock()
-	registrations := slices.Clone(registry.registrations)
-	registry.Unlock()
-	set := RunnerSet{}
-	for _, registration := range registrations {
-		for _, runner := range registration.Runners() {
-			if _, ok := set[runner.Name()]; ok {
-				panic(fmt.Sprintf("worlds: %s is registered twice", runner.Name()))
-			}
-			if runner.Name() != "" {
-				set[runner.Name()] = runner
-			}
-		}
-	}
-	for name, runner := range Runners(values...) {
-		set[name] = runner
-	}
-	return set
-}
-
-// registry holds the registrations Register adds.
-var registry struct {
-	sync.Mutex
-	registrations []Registration
-}
-
 // Runtime executes a delivery by replaying the Runner of the message's run
 // from runners.
 type Runtime interface {
@@ -144,4 +93,28 @@ func (b BoundExecutor) Execute(ctx context.Context, message QueuePayload, meta Q
 		return RunnerSet(nil).Execute(ctx, b.Runtime, message, meta)
 	}
 	return b.Executor.Execute(ctx, b.Runtime, message, meta)
+}
+
+// ErrNoRunners is the error CheckExecutor returns for an executor that holds
+// no workflows or steps.
+var ErrNoRunners = errors.New("workflow: no workflows or steps are registered; build with the workflow command, so the functions //workflow: directives mark register, or register them with workflow.Register before the World starts")
+
+// CheckExecutor returns ErrNoRunners when executor is a registry, a value
+// with a Runners method such as a workflow.Registry, that holds no runners. A
+// worker built without the workflow overlay has an empty
+// workflow.Registered, and would fail every run it receives. Other executors
+// pass, including a nil one and a RunnerSet, which a caller builds with the
+// runners it means to hold.
+func CheckExecutor(executor Executor) error {
+	registry, ok := executor.(interface{ Runners() RunnerSet })
+	if !ok {
+		return nil
+	}
+	if value := reflect.ValueOf(registry); value.Kind() == reflect.Pointer && value.IsNil() {
+		return nil
+	}
+	if len(registry.Runners()) == 0 {
+		return ErrNoRunners
+	}
+	return nil
 }

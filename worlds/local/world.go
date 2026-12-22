@@ -112,9 +112,14 @@ type World struct {
 }
 
 // Open returns a World on config.Dir that executes deliveries with executor.
-// A nil executor fails each run as unregistered. Open reads no state, so call
+// A nil executor fails each run as unregistered, and Open returns
+// worlds.ErrNoRunners for one that holds no runners (see
+// worlds.CheckExecutor). Open reads no state, so call
 // Prepare before using the World.
 func Open(config Config, executor worlds.Executor) (*World, error) {
+	if err := worlds.CheckExecutor(executor); err != nil {
+		return nil, err
+	}
 	baseURL := "http://localhost:" + cmp.Or(os.Getenv("PORT"), "3000")
 	if config.BaseURL != "" {
 		normalized, err := worlds.NormalizeBaseURL(config.BaseURL)

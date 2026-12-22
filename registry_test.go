@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -55,23 +56,6 @@ func TestRegisterPanicsOnARepeatedName(t *testing.T) {
 	workflow.RegisterStep(registry, registryShout)
 }
 
-func TestRegisterLazyRegistersOnFirstRead(t *testing.T) {
-	registry := new(workflow.Registry)
-	registration := &countingRegistration{}
-	workflow.RegisterLazy(registry, registration)
-	if registration.calls != 0 {
-		t.Fatal("RegisterLazy called Register before the Registry was read")
-	}
-	for range 2 {
-		if _, ok := registry.Runners()[worlds.StepName(registryShout)]; !ok {
-			t.Fatal("Runners does not hold the lazily registered step")
-		}
-	}
-	if registration.calls != 1 {
-		t.Fatalf("Register called %d times, want 1", registration.calls)
-	}
-}
-
 type registryInput struct{ Name string }
 
 func (registryInput) Workflow(string) {}
@@ -84,9 +68,15 @@ func registryDefaultStep(context.Context, struct{}) (struct{}, error) {
 	return struct{}{}, nil
 }
 
-type countingRegistration struct{ calls int }
-
-func (c *countingRegistration) Register(r *workflow.Registry) {
-	c.calls++
-	workflow.RegisterStep(r, registryShout)
+func TestWorldsRefuseAnEmptyRegistry(t *testing.T) {
+	if err := worlds.CheckExecutor(new(workflow.Registry)); !errors.Is(err, worlds.ErrNoRunners) {
+		t.Fatalf("CheckExecutor(empty Registry) = %v, want ErrNoRunners", err)
+	}
+	registry := new(workflow.Registry)
+	workflow.RegisterStep(registry, registryShout)
+	for _, executor := range []worlds.Executor{nil, (*workflow.Registry)(nil), worlds.Runners(), registry} {
+		if err := worlds.CheckExecutor(executor); err != nil {
+			t.Fatalf("CheckExecutor(%T) = %v", executor, err)
+		}
+	}
 }

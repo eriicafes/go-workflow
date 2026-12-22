@@ -73,8 +73,8 @@ Import `testing`, `testing/synctest`, the root SDK, and
 `github.com/eriicafes/go-workflow/worlds/testworld`. This example is a test in
 the workflows package, with a `//workflow:workflow` runner `greeting` and a
 `GreetingInput` type whose marker declares a string output; adapt them to the
-application's package. `workflow.Registered()` holds every runner the
-package's `workflow_gen.go` registers. To test runners in isolation, register
+application's package. `workflow.Registered()` holds every marked runner
+when the tests run with `go tool workflow test`. To test runners in isolation, register
 them by hand in a registry of their own, whose zero value is ready to use:
 `registry := new(workflow.Registry)`, then `workflow.Register(registry, greeting)`
 and `workflow.RegisterStep(registry, ...)` for each step, and pass `registry`

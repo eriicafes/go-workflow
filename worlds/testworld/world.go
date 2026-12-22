@@ -123,19 +123,24 @@ func WithEncryptionKeyFunc(keyFunc worlds.EncryptionKeyFunc) Option {
 
 // New returns a World that executes deliveries with executor in-process, each
 // in its own goroutine once it is due. A nil executor fails each run as
-// unregistered.
+// unregistered. It panics with worlds.ErrNoRunners when executor holds no
+// runners (see worlds.CheckExecutor), as when a test of workflows marked with
+// //workflow: directives does not run through the workflow command.
 func New(executor worlds.Executor, options ...Option) *World {
 	return newWorld(true, executor, options)
 }
 
 // NewManual returns a World that records deliveries without executing them.
 // Tests execute them with executor through QueuedMessages and acknowledge
-// each with Acknowledge.
+// each with Acknowledge. It panics as New does.
 func NewManual(executor worlds.Executor, options ...Option) *World {
 	return newWorld(false, executor, options)
 }
 
 func newWorld(autoRun bool, executor worlds.Executor, options []Option) *World {
+	if err := worlds.CheckExecutor(executor); err != nil {
+		panic(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w := &World{ctx: ctx, cancel: cancel, runs: make(map[worlds.RunID]worlds.Run), seqInBand: make(map[worlds.RunID]int), snapshots: make(map[worlds.RunID][]byte), events: make(map[worlds.RunID][]worlds.Event), steps: make(map[worlds.RunID]map[worlds.StepID]worlds.Step), hooks: make(map[worlds.HookID]worlds.Hook), disposals: make(map[worlds.HookID]hookDisposal), tokens: make(map[string]worlds.HookID), streams: make(map[worlds.RunID]map[string]*memoryStream), autoRun: autoRun, handedOff: make(map[string]int), resumes: make(map[string]resumeClaim), startDecisions: make(map[worlds.RunID]worlds.StartHookDecision), flowGates: make(map[worlds.RunID]chan struct{}), tickGates: make(map[string]chan struct{}), rateTats: make(map[string]time.Time), lockStates: make(map[string]worlds.LockKeyState), lockCalls: make(map[worlds.RunID]map[string]*lockCall), lockTicks: make(map[string]lockTickTarget), changes: make(chan struct{})}
 	w.executor = worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(w)}

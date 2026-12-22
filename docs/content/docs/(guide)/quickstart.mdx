@@ -31,7 +31,6 @@ package.
   <Folder name="workflows" defaultOpen>
     <File name="reports.go" />
     <File name="generate_report.go" />
-    <File name="workflow_gen.go" />
   </Folder>
 </Files>
 
@@ -40,8 +39,6 @@ package.
 package workflows
 
 import "github.com/eriicafes/go-workflow"
-
-//go:generate go run github.com/eriicafes/go-workflow/cmd/workflowgen
 
 type GenerateReport struct {
 	workflow.Struct[GenerateReportResult]
@@ -100,15 +97,20 @@ func findSources(ctx context.Context, topic string) ([]string, error) {
 
 ### Register runners
 
-[`workflowgen`](/docs/tooling/codegen) writes `workflow_gen.go`, which
-registers the marked functions in the default registry. Run it with `go generate`:
+The [`workflow` command](/docs/tooling/codegen) runs `go` with the
+registration of the marked functions in the default registry. Add it to your
+module as a tool, and build, run and test the binaries that execute workflows
+with it:
 
 ```sh
-go generate ./workflows
+go get -tool github.com/eriicafes/go-workflow/cmd/workflow
+go tool workflow run ./cmd/app
 ```
 
 `workflow.Registered()` returns the default registry, the workflows and steps
-of every package linked into the binary, which the runtime executes.
+of every package the binary imports, which the runtime executes. A binary
+built with plain `go build` registers nothing, and the World refuses to
+start with an empty registry.
 
 </Step>
 
@@ -169,13 +171,12 @@ the run finishes.
 ### Check your runners
 
 The workflow analyzer reports code in runners that would break replay, such as
-goroutines, `time.Now`, or I/O outside steps, and a `workflow_gen.go` that no
-longer matches its directives.
+goroutines, `time.Now`, or I/O outside steps, and malformed directives.
 
 The easiest way to run it is with [go-dev](https://github.com/eriicafes/go-dev),
-which can generate the registration and check your runners before every start
-or reload of your app. Add `workflowdev.Generate` and `workflowdev.Check` as
-`Prepare` hooks:
+which builds your app with the registration and checks your runners before
+every start or reload. Run it with `workflowdev.Package` and add
+`workflowdev.Check` as a `Prepare` hook:
 
 ```go
 // cmd/dev/main.go
@@ -189,10 +190,9 @@ import (
 func main() {
 	session := dev.New()
 	err := session.Run(dev.Cmd{
-		Run:          dev.Package("./cmd/app"),
-		Prepare:      dev.Hooks(workflowdev.Generate(), workflowdev.Check()),
-		Watch:        dev.Values("cmd", "workflows"),
-		WatchExclude: dev.Values("*workflow_gen.go"),
+		Run:     workflowdev.Package("./cmd/app"),
+		Prepare: dev.Hooks(workflowdev.Check()),
+		Watch:   dev.Values("cmd", "workflows"),
 	})
 	session.Catch(err)
 	session.Catch(session.Wait())

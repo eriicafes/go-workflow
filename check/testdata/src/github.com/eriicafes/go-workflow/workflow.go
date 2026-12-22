@@ -17,11 +17,7 @@ type Result[T any] struct{}
 
 type Registry struct{}
 
-type Registration interface{ Register(r *Registry) }
-
 func Register[In, Out any](r *Registry, fn func(context.Context, In) (Out, error)) {}
-
-func RegisterLazy(r *Registry, registration Registration) {}
 
 func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error) {
 	var out Out

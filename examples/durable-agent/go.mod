@@ -58,6 +58,9 @@ require (
 
 replace github.com/eriicafes/go-workflow => ../..
 
-tool github.com/eriicafes/go-workflow/cmd/workflowcheck
+tool (
+	github.com/eriicafes/go-workflow/cmd/workflow
+	github.com/eriicafes/go-workflow/cmd/workflowcheck
+)
 
 replace github.com/eriicafes/workflow-sdk-native/go => ../../../workflow-sdk-native/go

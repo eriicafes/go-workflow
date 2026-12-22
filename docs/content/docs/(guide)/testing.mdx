@@ -14,7 +14,8 @@ instantly and deterministically.
 
 Create the World inside `synctest.Test`, start a run, and await it like in
 production. A test in the `workflows` package gets the package's runners from
-`workflow.Registered()`, which holds every runner `workflowgen` registered:
+`workflow.Registered()` when the tests run with the
+[`workflow` command](/docs/tooling/codegen), `go tool workflow test ./...`:
 
 ```go
 func TestGenerateReport(t *testing.T) {
