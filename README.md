@@ -389,7 +389,8 @@ func placeOrder(ctx context.Context, input Order) (_ Receipt, err error) {
 The defer runs while a replay waits on a step too, since the runtime ends a
 replay by panicking through the runner, but `err` is not set then, so the
 compensation does not run. Set `err` only by returning, so the check sees the
-runner's real result. A cancelled run ends without returning to the runner, so
+runner's real result. The analyzer reports a compensation that checks any error
+other than the named result. A cancelled run ends without returning to the runner, so
 its compensations do not run, and neither do they after a panic in workflow
 code.
 

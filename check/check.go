@@ -23,9 +23,10 @@ const workflowPackage = "github.com/eriicafes/go-workflow"
 // select, ranging over maps, time.Now, and I/O or randomness outside steps,
 // allowing calls that read from workflow.RandReader. It also reports stream
 // access outside steps, steps that are not named functions or that capture
-// variables instead of taking them as input, malformed //use:workflow and
-// //use:step directives or functions they cannot register, and directives
-// written with a space after //, which are plain comments.
+// variables instead of taking them as input, deferred compensations that
+// check an error other than the runner's named error result, malformed
+// //use:workflow and //use:step directives or functions they cannot register,
+// and directives written with a space after //, which are plain comments.
 var Analyzer = &analysis.Analyzer{Name: "workflowcheck", Doc: "reports invalid or non-deterministic workflows", Run: run}
 
 func run(pass *analysis.Pass) (any, error) {
@@ -45,6 +46,7 @@ func run(pass *analysis.Pass) (any, error) {
 	for function, declaration := range declarations {
 		if isWorkflowFunction(function) {
 			checkBody(pass, declaration.Body)
+			checkCompensations(pass, declaration)
 		}
 	}
 	for _, file := range pass.Files {
@@ -202,6 +204,81 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt) {
 		}
 		return true
 	})
+}
+
+// checkCompensations reports deferred compensations of runner that check an
+// error other than the runner's error result. Only a named result holds the
+// error the runner returns when its deferred functions run.
+func checkCompensations(pass *analysis.Pass, runner *ast.FuncDecl) {
+	var result types.Object
+	if fields := runner.Type.Results.List; len(fields) > 0 {
+		if names := fields[len(fields)-1].Names; len(names) > 0 && names[len(names)-1].Name != "_" {
+			result = pass.TypesInfo.Defs[names[len(names)-1]]
+		}
+	}
+	ast.Inspect(runner.Body, func(node ast.Node) bool {
+		statement, ok := node.(*ast.DeferStmt)
+		if !ok {
+			return true
+		}
+		deferred, ok := statement.Call.Fun.(*ast.FuncLit)
+		if !ok {
+			return true
+		}
+		ast.Inspect(deferred.Body, func(node ast.Node) bool {
+			check, ok := node.(*ast.IfStmt)
+			if !ok || !compensates(pass, check) {
+				return true
+			}
+			checked := checkedErrors(pass, check.Cond)
+			if len(checked) == 0 || slices.Contains(checked, result) {
+				return true
+			}
+			if result == nil {
+				pass.Reportf(check.Cond.Pos(), "deferred compensation checks %s, not the error the runner returns; name the runner's error result, as in (_ Output, err error), and check it", checked[0].Name())
+			} else if checked[0].Name() == result.Name() {
+				pass.Reportf(check.Cond.Pos(), "deferred compensation checks a shadowed %s, not the runner's error result; check the result itself", result.Name())
+			} else {
+				pass.Reportf(check.Cond.Pos(), "deferred compensation checks %s, not the error the runner returns; check the runner's error result %s", checked[0].Name(), result.Name())
+			}
+			return true
+		})
+		return false
+	})
+}
+
+// compensates reports whether a branch of check calls a durable operation.
+func compensates(pass *analysis.Pass, check *ast.IfStmt) bool {
+	found := false
+	inspect := func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok && isDurableOperation(pass, call) {
+			found = true
+		}
+		return !found
+	}
+	ast.Inspect(check.Body, inspect)
+	if check.Else != nil {
+		ast.Inspect(check.Else, inspect)
+	}
+	return found
+}
+
+// checkedErrors returns the error variables condition reads.
+func checkedErrors(pass *analysis.Pass, condition ast.Expr) []types.Object {
+	errorType := types.Universe.Lookup("error").Type()
+	var checked []types.Object
+	ast.Inspect(condition, func(node ast.Node) bool {
+		identifier, ok := node.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		variable, ok := pass.TypesInfo.Uses[identifier].(*types.Var)
+		if ok && !variable.IsField() && types.Identical(variable.Type(), errorType) && !slices.Contains(checked, types.Object(variable)) {
+			checked = append(checked, variable)
+		}
+		return true
+	})
+	return checked
 }
 
 func isSDKMethod(pass *analysis.Pass, call *ast.CallExpr, name string) bool {

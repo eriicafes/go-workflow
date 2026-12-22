@@ -78,6 +78,18 @@ literals in a runner, such as `Then` callbacks and local helpers, follow the
 same workflow restrictions. Only step closures passed to `Step`, `Background`,
 and the other durable operations may do I/O.
 
+### Compensations
+
+A deferred function in a runner that calls a durable operation under an `if`
+is a [compensation](/docs/compensations). It must check the runner's named
+error result, the only variable that holds the error the runner returns.
+
+| Diagnostic | Fix |
+| --- | --- |
+| `deferred compensation checks <err>, not the error the runner returns; name the runner's error result, as in (_ Output, err error), and check it` | The runner's error result is unnamed or `_`. Name it and check that name. |
+| `deferred compensation checks <err>, not the error the runner returns; check the runner's error result <result>` | Check the named result instead of another error variable. |
+| `deferred compensation checks a shadowed <err>, not the runner's error result; check the result itself` | Defer the compensation where `err` is the result, not a variable a `:=` declared in an inner block. |
+
 ### Steps
 
 | Diagnostic | Fix |
