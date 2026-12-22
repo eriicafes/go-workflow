@@ -25,7 +25,7 @@ func TestStepStartedNamesTheInstance(t *testing.T) {
 }
 
 func TestHookEventsCarryTheirToken(t *testing.T) {
-	data, _ := json.Marshal(worlds.HookDisposedEventData{Token: "tok"})
+	data, _ := json.Marshal(worlds.DataHookDisposed{Token: "tok"})
 	meta, _, err := encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_1", Data: data})
 	if err != nil || meta["hookToken"] != "tok" {
 		t.Fatalf("hook_disposed meta = %v, %v, want its token as hookToken", meta, err)
@@ -48,7 +48,7 @@ func TestHookEventsCarryTheirToken(t *testing.T) {
 	}
 	// The backend returns the token it stored as the event's.
 	stored, err := eventData(wireEvent{EventType: string(worlds.EventTypeHookDisposed), Data: map[string]any{"token": "tok"}})
-	var disposed worlds.HookDisposedEventData
+	var disposed worlds.DataHookDisposed
 	if err != nil || json.Unmarshal(stored, &disposed) != nil || disposed.Token != "tok" {
 		t.Fatalf("stored hook_disposed = %s, %v", stored, err)
 	}

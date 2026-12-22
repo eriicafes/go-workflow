@@ -411,7 +411,7 @@ func (m *World) createHook(ctx context.Context, input worlds.EventsCreateParams)
 				m.disposals[ownerID] = hookDisposal{runID: owner.RunID, forceClaimedBy: by}
 			} else {
 				created.ForceClaimedFrom.WorkflowName, created.ForceClaimedFrom.DeploymentID, created.ForceClaimedFrom.RunSpecVersion = victim.WorkflowName, victim.DeploymentID, victim.SpecVersion
-				data, _ := json.Marshal(worlds.HookDisposedEventData{Token: created.Token, ForceClaimedBy: by})
+				data, _ := json.Marshal(worlds.DataHookDisposed{Token: created.Token, ForceClaimedBy: by})
 				forced := worlds.Event{RunID: owner.RunID, EventID: worlds.EventIDForSlot(uint64(len(m.events[owner.RunID]) + 1)), EventType: worlds.EventTypeHookDisposed, CorrelationID: string(ownerID), Data: data, CreatedAt: m.now(), SpecVersion: worlds.SpecVersion}
 				m.events[owner.RunID] = append(m.events[owner.RunID], forced)
 				m.materializeLocked(forced)
@@ -689,7 +689,7 @@ func (m *World) materializeLocked(event worlds.Event) {
 		m.hooks[id], m.tokens[value.Token] = hook, id
 	case worlds.EventTypeHookDisposed:
 		id := worlds.HookID(event.CorrelationID)
-		var disposed worlds.HookDisposedEventData
+		var disposed worlds.DataHookDisposed
 		_ = json.Unmarshal(event.Data, &disposed)
 		m.disposals[id] = hookDisposal{runID: event.RunID, forceClaimedBy: disposed.ForceClaimedBy}
 		if hook, ok := m.hooks[id]; ok && m.tokens[hook.Token] == id {

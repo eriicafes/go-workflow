@@ -239,7 +239,7 @@ func claimHook(s *store, input worlds.EventsCreateParams, created worlds.DataHoo
 func forceRelease(claimant *txn, hook *hookRecord, token string, claimantHook worlds.HookID, now time.Time) (*worlds.HookClaimedFrom, error) {
 	by := &worlds.HookClaimedFrom{RunID: claimant.run.RunID, HookID: claimantHook}
 	from := &worlds.HookClaimedFrom{RunID: hook.RunID, HookID: hook.HookID}
-	data, err := json.Marshal(worlds.HookDisposedEventData{Token: token, ForceClaimedBy: by})
+	data, err := json.Marshal(worlds.DataHookDisposed{Token: token, ForceClaimedBy: by})
 	if err != nil {
 		return nil, err
 	}

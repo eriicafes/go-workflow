@@ -524,7 +524,7 @@ const (
 	// or response.
 	EventTypeHookReceived EventType = "hook_received"
 	// EventTypeHookDisposed records that a hook released its token, or lost
-	// it to a forced claim when its HookDisposedEventData has ForceClaimedBy.
+	// it to a forced claim when its DataHookDisposed has ForceClaimedBy.
 	EventTypeHookDisposed EventType = "hook_disposed"
 	// EventTypeHookConflict records that a hook could not be created because
 	// another run owns its token.

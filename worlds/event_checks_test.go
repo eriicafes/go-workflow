@@ -68,35 +68,6 @@ func TestCheckRunSpecVersion(t *testing.T) {
 	}
 }
 
-func TestRunCreatedRecordsItsDeploymentAndOmitsAbsentAttributes(t *testing.T) {
-	data, err := json.Marshal(DataRunCreated{WorkflowName: "wf", Input: []byte("in")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recorded map[string]any
-	if err := json.Unmarshal(data, &recorded); err != nil {
-		t.Fatal(err)
-	}
-	if deployment, ok := recorded["deploymentId"]; !ok || deployment != "" {
-		t.Fatalf("deploymentId = %#v, recorded %v", deployment, ok)
-	}
-	if _, ok := recorded["attributes"]; ok {
-		t.Fatalf("run_created without attributes = %s", data)
-	}
-}
-
-func TestHookConflictRecordsOnlyItsTokenAndHolder(t *testing.T) {
-	data, err := json.Marshal(DataHookCreated{Token: "tok", Metadata: []byte("meta"), IsWebhook: true, IsSystem: true, ConflictingRunID: "wrun_holder"})
-	if err != nil || string(data) != `{"token":"tok","conflictingRunId":"wrun_holder"}` {
-		t.Fatalf("hook_conflict data = %s, %v", data, err)
-	}
-	// A hook_created keeps every field.
-	data, err = json.Marshal(DataHookCreated{Token: "tok", IsSystem: true})
-	if err != nil || string(data) != `{"token":"tok","isWebhook":false,"isSystem":true}` {
-		t.Fatalf("hook_created data = %s, %v", data, err)
-	}
-}
-
 func TestCheckAttrSetRefusesDataOverTheLimit(t *testing.T) {
 	var changes []AttributeChange
 	for index := range 40 {

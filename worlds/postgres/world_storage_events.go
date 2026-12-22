@@ -766,7 +766,7 @@ func (a *appender) forceClaimed(ctx context.Context, hookID string) (*worlds.Hoo
 	if err != nil {
 		return nil, err
 	}
-	var disposed worlds.HookDisposedEventData
+	var disposed worlds.DataHookDisposed
 	if len(decoded) == 0 || json.Unmarshal(decoded, &disposed) != nil || disposed.ForceClaimedBy == nil {
 		return nil, nil
 	}

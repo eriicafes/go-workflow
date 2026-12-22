@@ -151,7 +151,7 @@ func conformHooksForce(t *testing.T, world worlds.World) {
 	}
 	events := conformAllEvents(t, world, owner)
 	last := events[len(events)-1]
-	var disposed worlds.HookDisposedEventData
+	var disposed worlds.DataHookDisposed
 	if last.EventType != worlds.EventTypeHookDisposed || last.CorrelationID != "hook_owner" || json.Unmarshal(last.Data, &disposed) != nil ||
 		disposed.ForceClaimedBy == nil || disposed.ForceClaimedBy.RunID != claimant || disposed.ForceClaimedBy.HookID != "hook_claimant" {
 		t.Fatalf("owner events = %#v", events)

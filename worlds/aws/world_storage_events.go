@@ -513,7 +513,7 @@ func (w *World) createHook(ctx context.Context, input worlds.EventsCreateParams)
 				} else {
 					claim := created.ForceClaimedFrom
 					claim.WorkflowName, claim.DeploymentID, claim.RunSpecVersion = owner.view.WorkflowName, owner.view.DeploymentID, owner.view.SpecVersion
-					data, _ := json.Marshal(worlds.HookDisposedEventData{Token: created.Token, ForceClaimedBy: &worlds.HookClaimedFrom{RunID: input.RunID, HookID: worlds.HookID(input.Event.CorrelationID)}})
+					data, _ := json.Marshal(worlds.DataHookDisposed{Token: created.Token, ForceClaimedBy: &worlds.HookClaimedFrom{RunID: input.RunID, HookID: worlds.HookID(input.Event.CorrelationID)}})
 					if _, err := tx.append(ctx, owner, worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(previous.hookID), Data: data}, tx.world.now()); err != nil {
 						return err
 					}
@@ -1327,7 +1327,7 @@ func (tx *appendTx) materialize(ctx context.Context, run *runEntry, event worlds
 		if err != nil || entry.hook == nil {
 			return err
 		}
-		var disposed worlds.HookDisposedEventData
+		var disposed worlds.DataHookDisposed
 		_ = json.Unmarshal(event.Data, &disposed)
 		token, owned, err := tx.owns(ctx, entry.hook)
 		if err != nil {

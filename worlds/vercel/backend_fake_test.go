@@ -849,7 +849,7 @@ func (f *fakeBackend) wireEvent(event worlds.Event, _ bool) map[string]any {
 			}
 		}
 	case worlds.EventTypeHookDisposed:
-		var disposed worlds.HookDisposedEventData
+		var disposed worlds.DataHookDisposed
 		if len(event.Data) > 0 && json.Unmarshal(event.Data, &disposed) == nil {
 			if disposed.Token != "" {
 				stored["token"] = disposed.Token

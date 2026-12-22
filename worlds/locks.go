@@ -602,6 +602,67 @@ func (call *LockClosedCall) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// DataLockCreated is the Data of a lock_created event: a lock call, and on
+// a committed event when it asks again for its slot.
+type DataLockCreated struct {
+	Key string `json:"key" cbor:"key"`
+	// Concurrency is the number of calls that may hold the key at once.
+	Concurrency uint64 `json:"concurrency" cbor:"concurrency"`
+	// LeaseTTLMs is how long a held slot lasts.
+	LeaseTTLMs uint64 `json:"leaseTtlMs" cbor:"leaseTtlMs"`
+	// AllowReservedKey permits a key with the reserved "$" prefix.
+	AllowReservedKey bool `json:"allowReservedKey,omitempty" cbor:"allowReservedKey,omitempty"`
+	// CreatorMessageID is the queued message of the flow that made the call.
+	CreatorMessageID string `json:"creatorMessageId,omitempty" cbor:"creatorMessageId,omitempty"`
+	// LockTicks reports that the writer arms the lock ticks the World names.
+	LockTicks bool `json:"lockTicks,omitempty" cbor:"lockTicks,omitempty"`
+	// RetryAt is when the call asks again for its slot. The World sets it on
+	// the event it commits.
+	RetryAt *time.Time `json:"retryAt,omitempty" cbor:"retryAt,omitempty"`
+}
+
+// DataLockAcquired is the Data of a lock_acquired event. An orchestrator's
+// claim carries only CreatedSlot and LockTicks, and the World fills in the
+// slot.
+type DataLockAcquired struct {
+	// CreatedSlot is the slot of the lock_created whose wait this ends.
+	CreatedSlot    *uint64    `json:"createdSlot,omitempty" cbor:"createdSlot,omitempty"`
+	Key            *string    `json:"key,omitempty" cbor:"key,omitempty"`
+	Concurrency    *uint64    `json:"concurrency,omitempty" cbor:"concurrency,omitempty"`
+	LeaseTTLMs     *uint64    `json:"leaseTtlMs,omitempty" cbor:"leaseTtlMs,omitempty"`
+	FencingToken   *uint64    `json:"fencingToken,omitempty" cbor:"fencingToken,omitempty"`
+	HeldAt         *time.Time `json:"heldAt,omitempty" cbor:"heldAt,omitempty"`
+	LeaseExpiresAt *time.Time `json:"leaseExpiresAt,omitempty" cbor:"leaseExpiresAt,omitempty"`
+	// LockTicks reports that the writer arms the lock ticks the World names.
+	LockTicks bool `json:"lockTicks,omitempty" cbor:"lockTicks,omitempty"`
+}
+
+// DataLockReleased is the Data of a lock_released event.
+type DataLockReleased struct {
+	// FencingToken is the token of the slot given back.
+	FencingToken uint64 `json:"fencingToken" cbor:"fencingToken"`
+	// AcquiredSlot is the slot of the slot's lock_acquired.
+	AcquiredSlot *uint64 `json:"acquiredSlot,omitempty" cbor:"acquiredSlot,omitempty"`
+	// LeaseExpired and Released report whether the slot's lease had run out
+	// and whether it was still held. The World sets them.
+	LeaseExpired *bool `json:"leaseExpired,omitempty" cbor:"leaseExpired,omitempty"`
+	Released     *bool `json:"released,omitempty" cbor:"released,omitempty"`
+}
+
+// DataLockFailed is the Data of a lock_failed event.
+type DataLockFailed struct {
+	// Reason is why the call failed: "waitlist_full",
+	// "concurrency_too_high", "expired", "reclaimed", "released" or
+	// "withdrawn".
+	Reason      string  `json:"reason" cbor:"reason"`
+	Key         *string `json:"key,omitempty" cbor:"key,omitempty"`
+	Concurrency *uint64 `json:"concurrency,omitempty" cbor:"concurrency,omitempty"`
+	LeaseTTLMs  *uint64 `json:"leaseTtlMs,omitempty" cbor:"leaseTtlMs,omitempty"`
+	// MaxConcurrency is the most concurrency the World accepts, with
+	// "concurrency_too_high".
+	MaxConcurrency *uint64 `json:"maxConcurrency,omitempty" cbor:"maxConcurrency,omitempty"`
+}
+
 // lockDraft is the working copy one write decides on.
 type lockDraft struct {
 	state    LockKeyState
