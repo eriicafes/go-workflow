@@ -62,9 +62,8 @@ failures after a committed append are useful boundaries. Verify that retrying a 
 committed write whose acknowledgement was lost. Assert recorded outcomes and
 invariants rather than exactly-once callback execution.
 
-Exercise runtime integration with `testworld.NewManual` when precise delivery
-control is needed: execute `QueuedMessages` yourself and `Acknowledge` or
-`Redeliver` each. A World's consumer hands each delivery's
+For precise delivery control, give the World a queue that holds its
+messages, and execute, acknowledge or redeliver each yourself. A World's consumer hands each delivery's
 `worlds.QueuePayload` and `worlds.QueueMeta` to its `worlds.Executor` with its
 one `core.NewRuntime(world)` (`worlds.BoundExecutor` pairs them), setting
 `MessageID`, `QueueName`, the 1-based `Attempt` and `DeliveryCount`,

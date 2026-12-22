@@ -18,8 +18,8 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	promptutils "github.com/digitallysavvy/go-ai/pkg/providerutils/prompt"
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/workflowai"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 // retryableError is a provider error that may succeed when retried.
@@ -419,7 +419,7 @@ func TestGenerateInclude(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setup(text("21 degrees."))
 		testCallOptions.Include = &ai.IncludeOptions{RequestBody: true, ResponseBody: true, RequestMessages: true}
-		world := testworld.New(testRegistry(GenerateWorkflow))
+		world := localtest.New(t, testRegistry(GenerateWorkflow))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, Generate{Prompt: "weather in Lagos?"})

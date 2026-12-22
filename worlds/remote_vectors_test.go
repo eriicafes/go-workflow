@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -52,7 +52,7 @@ func remoteVectors(t *testing.T, kind string) map[string]map[string]any {
 func TestRemoteVectorScripts(t *testing.T) {
 	for file, vector := range remoteVectors(t, "remoteScript") {
 		t.Run(file, func(t *testing.T) {
-			world := testworld.New(nil)
+			world := localtest.New(t, nil)
 			defer world.Close()
 			handler := worlds.HTTPHandler(world, "")
 			vars := map[string]any{}

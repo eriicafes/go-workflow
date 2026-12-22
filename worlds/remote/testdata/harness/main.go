@@ -5,8 +5,8 @@
 // app listens. HARNESS_ADDR sets the address it listens on, which is
 // 127.0.0.1 on a free port by default.
 //
-// HARNESS_WORLD selects the World: testworld (the default); local, in a
-// temporary directory; postgres, in a fresh schema of the database at
+// HARNESS_WORLD selects the World: local, in a temporary directory (the
+// default); postgres, in a fresh schema of the database at
 // WORKFLOW_POSTGRES_URL, or DATABASE_URL; aws, on DynamoDB Local and
 // ElasticMQ (see openAWS); or vercel, on Vercel's workflow backend (see
 // openVercel). WORKFLOW_REMOTE_TOKEN, when set, protects the client endpoints
@@ -47,7 +47,6 @@ import (
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 	postgresworld "github.com/eriicafes/go-workflow/worlds/postgres"
 	sdke2e "github.com/eriicafes/go-workflow/worlds/remote/tests/sdk-e2e"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"github.com/fxamacker/cbor/v2"
 	"github.com/jackc/pgx/v5"
 )
@@ -276,10 +275,7 @@ func dropSchema(schema string) {
 // executor, and a function that closes it.
 func open(ctx context.Context, kind, baseURL string, executor worlds.Executor) (worlds.World, func(), error) {
 	switch kind {
-	case "", "testworld":
-		world := testworld.New(executor)
-		return world, world.Close, nil
-	case "local":
+	case "", "local":
 		dir, err := os.MkdirTemp("", "harness-local-")
 		if err != nil {
 			return nil, nil, err

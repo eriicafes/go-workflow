@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
@@ -142,7 +142,7 @@ func TestContinuousTraceModeChainsEachDeliveryUnderTheOneThatSentIt(t *testing.T
 		return tracedStepOutput{}, err
 	})
 	workflow.RegisterStep(registry, chainedTracedStep)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -195,7 +195,7 @@ func TestWorkflowRunSpanRecordsASuspendedReplay(t *testing.T) {
 		_, err := workflow.CreateHook[string](ctx).Next(ctx)
 		return tracedStepOutput{}, err
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -228,7 +228,7 @@ func TestWorkflowRunSpanRecordsAFailedWorkflow(t *testing.T) {
 	workflow.Register(registry, func(context.Context, failingTracedInput) (tracedStepOutput, error) {
 		return tracedStepOutput{}, workflow.FatalError(errors.New("boom"))
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -280,7 +280,7 @@ func TestStepSpansEachAttempt(t *testing.T) {
 		return tracedStepOutput{}, err
 	})
 	workflow.RegisterStep(registry, tracedStep, workflow.StepOptions{MaxRetries: 1})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -348,7 +348,7 @@ func TestStepSpanRecordsAFatalErrorAndACompletedStep(t *testing.T) {
 	})
 	workflow.RegisterStep(registry, completingTracedStep)
 	workflow.RegisterStep(registry, failingTracedStep)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -391,7 +391,7 @@ func TestStepExecutionDurationIsRecordedPerAttemptWithItsStatus(t *testing.T) {
 	})
 	workflow.RegisterStep(registry, startTracedStep)
 	workflow.RegisterStep(registry, tracedStep, workflow.StepOptions{MaxRetries: 1})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -454,8 +454,7 @@ func runTracedWorkflow(t *testing.T) ([]tracetest.SpanStub, trace.SpanContext, s
 		return tracedStepOutput{}, err
 	})
 	workflow.RegisterStep(registry, startTracedStep)
-	world := testworld.New(registry)
-	t.Cleanup(world.Close)
+	world := localtest.New(t, registry)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
 	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), startTracedInput{})

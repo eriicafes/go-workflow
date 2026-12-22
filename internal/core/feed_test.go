@@ -8,8 +8,8 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 type feedInput struct{ Token string }
@@ -57,8 +57,7 @@ func TestDeliveryWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog(t *
 	core.LogPollInterval, core.FeedPollInterval = time.Hour, time.Hour
 	defer func() { core.LogPollInterval, core.FeedPollInterval = logPoll, feedPoll }()
 
-	world := testworld.New(feedRegistry())
-	defer world.Close()
+	world := localtest.NewPushing(t, feedRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, feedInput{Token: "feed"})
@@ -82,7 +81,7 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 	defer func() { core.LogPollInterval, core.FeedPollInterval = logPoll, feedPoll }()
 
 	registry := feedRegistry()
-	base := testworld.NewManual(registry)
+	base := localtest.NewManual(t)
 	defer base.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), 30*time.Second)
 	defer cancel()

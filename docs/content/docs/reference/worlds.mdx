@@ -341,7 +341,7 @@ Lists take `PaginationOptions` with `Cursor`, `Limit`, and `SortOrder`, and retu
 `PaginatedResponse` with `Data`, `Cursor`, and `HasMore`. Unset fields take the list's
 defaults: runs and steps list newest first, hooks and events oldest first, and a
 zero `Limit` is the World's default page size (200 runs and 20 steps or hooks in
-the AWS, local, and test Worlds, and 20 runs and steps and 100 hooks in the
+the AWS and local Worlds, and 20 runs and steps and 100 hooks in the
 Postgres World; an event list holds up to `DefaultMaxEventsPerRun`). A negative `Limit`
 reads every remaining item. `ResolveData` selects whether payloads (inputs,
 outputs, hook metadata) are returned.

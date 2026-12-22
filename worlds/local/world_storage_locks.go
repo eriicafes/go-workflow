@@ -133,13 +133,21 @@ func (t *txn) acquireLock(event worlds.EventsCreateRequest, data worlds.DataLock
 		handoffs, tick := t.takeLockAnswer()
 		return worlds.EventsCreateRequest{}, &refused{&worlds.TooEarlyError{RetryAfter: max(time.Second, ceilSeconds(retryAt.Sub(now))), RetryAt: &retryAt, LockTick: tick, LockHandoffs: handoffs}}
 	}
+	// Either way, the event names the lock_created whose wait it ends.
+	createdSlot := uint64(slot)
 	eventType, value := worlds.LockStateEventData(call, result)
 	if acquired, ok := value.(worlds.DataLockAcquired); ok {
-		createdSlot := uint64(slot)
 		acquired.CreatedSlot = &createdSlot
-		value = acquired
+		return withData(event, eventType, acquired)
 	}
-	return withData(event, eventType, value)
+	return withData(event, eventType, lockFailedAfterWait{DataLockFailed: value.(worlds.DataLockFailed), CreatedSlot: createdSlot})
+}
+
+// lockFailedAfterWait is the Data of a lock_failed that ends a wait: the
+// failure, with the slot of the lock_created it ends.
+type lockFailedAfterWait struct {
+	worlds.DataLockFailed
+	CreatedSlot uint64 `json:"createdSlot"`
 }
 
 // releaseLock decides a lock_released: it gives the call's slot back by

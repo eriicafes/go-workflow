@@ -121,10 +121,13 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 	timer := time.NewTimer(input.Wait)
 	defer timer.Stop()
 	for {
-		changed := w.changed()
+		mark, err := w.mark(ctx)
+		if err != nil {
+			return worlds.StreamChunksResponse{}, err
+		}
 		var result worlds.StreamChunksResponse
 		ready := false
-		err := w.read(ctx, func(s *store) error {
+		err = w.read(ctx, func(s *store) error {
 			var err error
 			result, ready, err = s.readChunks(input.Name, start, limit)
 			return err
@@ -132,7 +135,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 		if err != nil || ready || !time.Now().Before(deadline) {
 			return result, err
 		}
-		if err := waitChange(ctx, changed, timer.C); err != nil {
+		if err := w.waitChange(ctx, mark, timer.C); err != nil {
 			return worlds.StreamChunksResponse{}, err
 		}
 	}

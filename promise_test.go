@@ -9,8 +9,8 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 type composedInput struct{}
@@ -65,7 +65,7 @@ func TestThenRecoversAndRunsDependentStepsAcrossReplay(t *testing.T) {
 	})
 	workflow.RegisterStep(registry, missing)
 	workflow.RegisterStep(registry, length)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -117,7 +117,7 @@ func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 	workflow.RegisterStep(registry, increment)
 	workflow.RegisterStep(registry, blocks)
 	workflow.RegisterStep(registry, waits)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -151,7 +151,7 @@ func TestThenFollowsNestedChainWithoutAnotherEvent(t *testing.T) {
 		return composedOutput{Value: value}, err
 	})
 	workflow.RegisterStep(registry, increment)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -190,7 +190,7 @@ func TestThenAdoptsReturnedResultFailure(t *testing.T) {
 				return composedOutput{Name: "failed"}, nil
 			})
 			workflow.RegisterStep(registry, fails)
-			world := testworld.New(registry)
+			world := localtest.New(t, registry)
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 			defer cancel()
@@ -217,7 +217,7 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 		{name: "immediate failure", failure: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			world := testworld.NewManual(nil)
+			world := localtest.NewManual(t)
 			defer world.Close()
 			fn := func(ctx context.Context, _ composedInput) (composedOutput, error) {
 				first := workflow.Background(ctx, increment, 0)

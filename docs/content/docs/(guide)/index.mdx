@@ -74,8 +74,8 @@ break these rules. [How Replay Works](/docs/replay) explains the model in detail
 - **Typed errors** that survive replay, so `errors.Is` and `errors.As` work on a
   failed step or run.
 - **Child runs** and direct composition of workflow functions.
-- **Worlds** for Vercel, AWS, PostgreSQL, and local development, plus an
-  in-memory World for tests and a conformance suite for your own.
+- **Worlds** for Vercel, AWS, PostgreSQL, and local development and tests,
+  plus a conformance suite for your own.
 - **Tooling**: a vet analyzer, a [go-dev](https://github.com/eriicafes/go-dev)
   integration, and compatibility with the Workflow SDK web UI.
 
@@ -89,7 +89,6 @@ break these rules. [How Replay Works](/docs/replay) explains the model in detail
 | [`worlds/aws`](/docs/worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler. |
 | [`worlds/postgres`](/docs/worlds/postgres) | PostgreSQL with LISTEN/NOTIFY workers. |
 | [`worlds/local`](/docs/worlds/local) | A SQLite file on disk, in-process delivery. |
-| [`worlds/testworld`](/docs/worlds/testworld) | In-memory World for tests. |
 | [`workflowtest`](/docs/worlds/custom#conformance) | Conformance suites for World implementations. |
 | [`check`](/docs/tooling/analyzer) and `cmd/workflowcheck` | Static analyzer and its vet tool. |
 | [`workflowdev`](/docs/tooling/dev) | go-dev integration. |

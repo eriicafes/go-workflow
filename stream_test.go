@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -30,7 +30,7 @@ func TestRunStreamsReadFromAChunkIndex(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -92,7 +92,7 @@ func TestWriteValueWritesAValueChunk(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -131,7 +131,7 @@ func TestNamedStreamReadsLastChunksAndClosedWritersRejectWrites(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -195,7 +195,7 @@ func TestStepStreamReaderAndWriterUseTheActiveStep(t *testing.T) {
 		return workflow.Step(ctx, readOwnStream, struct{}{})
 	})
 	workflow.RegisterStep(registry, readOwnStream)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -248,7 +248,7 @@ func TestWritersDoNotWaitForEachOther(t *testing.T) {
 		return interleaveOutput{}, err
 	})
 	workflow.RegisterStep(registry, interleave)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -300,7 +300,7 @@ func TestWritersDoNotWaitForEachOther(t *testing.T) {
 }
 
 func TestWriterOfAMissingRunIsAFatalKeyLookupError(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -324,7 +324,7 @@ func TestStreamWritesAndReadsRecordClientSpans(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()

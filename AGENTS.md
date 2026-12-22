@@ -15,8 +15,9 @@ read them.
 - `worlds/`: the `World` interface, client, RPC server and runtime pieces.
   - `worlds/core`: the Runtime that executes deliveries through the
     Workflow SDK's native core, which lives in `internal/core`.
-  - World backends: `testworld` (in-memory, for tests), `local`, `postgres`,
-    `aws` (DynamoDB, SQS, Scheduler), `vercel`.
+  - World backends: `local` (SQLite, which the module's tests run on through
+    `internal/localtest`), `postgres`, `aws` (DynamoDB, SQS, Scheduler),
+    `vercel`, `remote`.
 - `workflowtest/`: World conformance cases. Topic files (`steps.go`,
   `hooks.go`, …) hold the cases, and the `sdk_*.go` files hold cases ported
   from the SDK.

@@ -13,8 +13,8 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -51,7 +51,7 @@ func TestHookGetConflictClaimsWithoutWaitingForPayload(t *testing.T) {
 		}
 		return hookResumeOutput{Value: hook.Token()}, nil
 	}
-	world := testworld.NewManual(nil)
+	world := localtest.NewManual(t)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -107,7 +107,7 @@ func TestHookCreatedOutsideWorkflowReportsErrorWhenUsed(t *testing.T) {
 		}
 		return hookResumeOutput{}, nil
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -178,7 +178,7 @@ func TestHookRejectsOtherExecution(t *testing.T) {
 					}
 					return hookResumeOutput{}, method.use(ctx, foreign)
 				}
-				world := testworld.NewManual(nil)
+				world := localtest.NewManual(t)
 				defer world.Close()
 				ctx, cancel := context.WithTimeout(workflow.NewContext(t.Context(), workflow.NewClient(world)), time.Second)
 				defer cancel()
@@ -208,10 +208,10 @@ func TestHookRejectsOtherExecution(t *testing.T) {
 }
 
 func TestHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
-	base := testworld.NewManual(nil)
+	base := localtest.NewManual(t)
 	defer base.Close()
 	storageErr := errors.New("disposal storage unavailable")
-	world := &flakyEventWorld{World: base, eventType: worlds.EventTypeHookDisposed, err: storageErr}
+	world := &flakyEventWorld{Manual: base, eventType: worlds.EventTypeHookDisposed, err: storageErr}
 	world.failures.Store(2)
 	// The step after the disposal records it: a run that ends disposes its
 	// hooks without recording a disposal.
@@ -285,7 +285,7 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 				value, err := hook.Next(ctx)
 				return hookResumeOutput{Value: value}, err
 			}
-			world := testworld.NewManual(nil)
+			world := localtest.NewManual(t)
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 			defer cancel()
@@ -337,10 +337,10 @@ func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 		return hookResumeOutput{Value: token + ":" + value}, err
 	})
 	workflow.RegisterStep(registry, echoToken)
-	base := testworld.NewManual(nil)
+	base := localtest.NewManual(t)
 	defer base.Close()
 	commitErr := errors.New("registration unavailable")
-	world := &flakyEventWorld{World: base, eventType: worlds.EventTypeHookCreated, err: commitErr}
+	world := &flakyEventWorld{Manual: base, eventType: worlds.EventTypeHookCreated, err: commitErr}
 	world.failures.Store(1)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -422,7 +422,7 @@ func TestHookGetConflictPreventsWorkBeforeOwnership(t *testing.T) {
 			workflow.Register(registry, ownerWorkflow)
 			workflow.Register(registry, duplicateWorkflow)
 			workflow.RegisterStep(registry, nothing)
-			world := testworld.New(registry)
+			world := localtest.New(t, registry)
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 			defer cancel()
@@ -492,7 +492,7 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 		}
 		return hookResumeOutput{Value: "step"}, nil
 	}
-	base := testworld.NewManual(nil)
+	base := localtest.NewManual(t)
 	defer base.Close()
 	// The worker runs no step inline, so the step runs as its own delivery.
 	t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
@@ -512,7 +512,7 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	commitErr := errors.New("registration unavailable")
-	world := &flakyEventWorld{World: base, eventType: worlds.EventTypeHookCreated, err: commitErr}
+	world := &flakyEventWorld{Manual: base, eventType: worlds.EventTypeHookCreated, err: commitErr}
 	registry2 := new(workflow.Registry)
 	workflow.Register(registry2, fn)
 	workflow.RegisterStep(registry2, nothing)
@@ -521,7 +521,7 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 	if err := execute(ctx, runtime, flow); err != nil {
 		t.Fatal(err)
 	}
-	var step testworld.QueueMessage
+	var step localtest.QueueMessage
 	for _, message := range base.QueuedMessages()[2:] {
 		if message.Message.WorkflowInvoke.StepID != "" {
 			step = message
@@ -560,7 +560,7 @@ func TestHookGetConflictRecordsTheOwningRun(t *testing.T) {
 		}
 		return hookConflictOutput{RunID: owner.ID(), Conflicts: true}, err
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -605,7 +605,7 @@ func TestGetHookAndResumeHookDeliverTheTypedValue(t *testing.T) {
 		value, err := hook.Next(ctx)
 		return hookResumeOutput{Value: value}, err
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -659,7 +659,7 @@ func TestResumeHookSpanLinksToTheTraceTheRunWasStartedIn(t *testing.T) {
 		value, err := hook.Next(ctx)
 		return hookResumeOutput{Value: value}, err
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -730,7 +730,7 @@ func TestHookRecordsItsMetadata(t *testing.T) {
 		value, err := hook.Next(ctx)
 		return hookResumeOutput{Value: value}, err
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -815,7 +815,7 @@ func TestHookLookupAndResumeRequireStepOrExternalContext(t *testing.T) {
 		return hookResumeOutput{Value: value}, err
 	})
 	workflow.RegisterStep(registry, step)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -837,7 +837,7 @@ func TestResumeHookWithRetriesUsesFixedIntervalsAndHonorsCancellation(t *testing
 		}
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				world := testworld.NewManual(nil)
+				world := localtest.NewManual(t)
 				defer world.Close()
 				ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
 				matches := func(err error) bool { _, ok := errors.AsType[*workflow.HookNotFoundError](err); return ok }
@@ -882,7 +882,7 @@ func TestHookValuesBreakAndNextShareTheReplayCursor(t *testing.T) {
 		second, err := hook.Next(ctx)
 		return hookResumeOutput{Value: first + second}, err
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -934,7 +934,7 @@ func TestOnlyTheFirstHookOpensTheStartHook(t *testing.T) {
 		value, err := first.Next(ctx)
 		return value + ":" + owner.ID(), err
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()

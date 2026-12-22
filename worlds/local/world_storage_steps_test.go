@@ -1,4 +1,4 @@
-package testworld_test
+package localworld
 
 import (
 	"context"
@@ -7,14 +7,12 @@ import (
 	"testing/synctest"
 
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 func TestListsPageStablyWithEqualTimestamps(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
-		world := testworld.NewManual(nil)
-		defer world.Close()
+		world := callWorld(t)
 		// Minted in the bubble, whose clock the World checks it against.
 		runID := worlds.NewRunID()
 		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {

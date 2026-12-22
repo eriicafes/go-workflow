@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 func TestRegistryExecutesRegisteredWorkflowsAndSteps(t *testing.T) {
@@ -25,7 +25,7 @@ func TestRegistryExecutesRegisteredWorkflowsAndSteps(t *testing.T) {
 	if step, ok := functions.Steps[worlds.StepName(registryShout)]; !ok || step.MaxRetries() != 1 {
 		t.Fatalf("step function = %+v", step)
 	}
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()

@@ -22,8 +22,8 @@ const (
 	// defaultDir is the data directory when neither Config.Dir nor
 	// WORKFLOW_LOCAL_DATA_DIR names one.
 	defaultDir = ".workflow-data"
-	// pollInterval is how often waiters read the database for writes made
-	// by other processes.
+	// pollInterval is how often waiters check the database's data version
+	// for writes made by other processes.
 	pollInterval = 100 * time.Millisecond
 )
 
@@ -296,13 +296,25 @@ func (w *World) write(ctx context.Context, fn func(*store) error) error {
 	return nil
 }
 
-// changed returns a channel closed by the next change this process commits,
-// or after pollInterval, when another process may have committed one.
-// Waiters take it before reading so a concurrent change is never missed.
-func (w *World) changed() <-chan struct{} {
+// mark is what a waiter takes before it reads, so a change made while it
+// reads is never missed: the channel the next change this process commits
+// closes, and the database's data version.
+type mark struct {
+	changed <-chan struct{}
+	version int64
+}
+
+// mark returns the waiter's mark.
+func (w *World) mark(ctx context.Context) (mark, error) {
 	w.changesMu.Lock()
-	defer w.changesMu.Unlock()
-	return w.changes
+	changed := w.changes
+	w.changesMu.Unlock()
+	db, err := w.usable()
+	if err != nil {
+		return mark{}, err
+	}
+	version, err := db.dataVersion(ctx)
+	return mark{changed: changed, version: version}, err
 }
 
 func (w *World) signal() {
@@ -312,19 +324,31 @@ func (w *World) signal() {
 	w.changesMu.Unlock()
 }
 
-// waitChange waits for a change this process commits, pollInterval, the
-// deadline's timer, or ctx.
-func waitChange(ctx context.Context, changed <-chan struct{}, timer <-chan time.Time) error {
-	poll := time.NewTimer(pollInterval)
+// waitChange waits until this process commits a change after m, the
+// timer fires or ctx ends. Every pollInterval it checks the data version
+// for a change another process committed, without reading the data.
+func (w *World) waitChange(ctx context.Context, m mark, timer <-chan time.Time) error {
+	poll := time.NewTicker(pollInterval)
 	defer poll.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer:
-	case <-changed:
-	case <-poll.C:
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer:
+			return nil
+		case <-m.changed:
+			return nil
+		case <-poll.C:
+			db, err := w.usable()
+			if err != nil {
+				return err
+			}
+			version, err := db.dataVersion(ctx)
+			if err != nil || version != m.version {
+				return err
+			}
+		}
 	}
-	return nil
 }
 
 func (w *World) BaseURL() string    { return w.baseURL }

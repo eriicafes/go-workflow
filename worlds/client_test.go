@@ -14,8 +14,9 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
+	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
 
 type clientInput struct{ Value int }
@@ -44,7 +45,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 	for _, mode := range []string{"direct resume", "HTTP resume", "webhook"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			base := testworld.NewManual(nil)
+			base := localtest.NewManual(t)
 			defer base.Close()
 			world := &hookTakeoverWorld{World: base}
 			for _, id := range []worlds.RunID{runOld, runNew} {
@@ -104,7 +105,7 @@ func TestNewClientExecutesWorkflowAndDurableStep(t *testing.T) {
 		return clientOutput{Value: value}, err
 	})
 	workflow.RegisterStep(registry, increment)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
@@ -126,7 +127,7 @@ func TestNewHTTPClientExecutesWorkflow(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
 		return clientOutput{Value: input.Value}, nil
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
@@ -226,7 +227,7 @@ func TestHTTPClientWritesAndReadsRunStreams(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
 		return clientOutput{Value: input.Value}, nil
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
@@ -262,7 +263,7 @@ func TestHTTPClientWritesAndReadsRunStreams(t *testing.T) {
 }
 
 func TestHTTPClientCachesItsSpec(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	defer world.Close()
 	var requests atomic.Int32
 	handler := worlds.HTTPHandler(world, "")
@@ -289,7 +290,7 @@ func TestHTTPClientCachesItsSpec(t *testing.T) {
 
 func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 	ctx := context.Background()
-	world := testworld.NewManual(nil)
+	world := localtest.NewManual(t)
 	defer world.Close()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runResume, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
@@ -321,7 +322,7 @@ func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 }
 
 func TestHTTPClientReadsStreamsFromAChunkIndex(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	ctx := context.Background()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStream, WorkflowName: "stream"}); err != nil {
 		t.Fatal(err)
@@ -337,7 +338,7 @@ func TestHTTPClientReadsStreamsFromAChunkIndex(t *testing.T) {
 }
 
 func TestHTTPClientReturnsWorldErrors(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
@@ -365,7 +366,7 @@ func TestHTTPClientReturnsWorldErrors(t *testing.T) {
 
 func TestCreateRunQueuesAPendingRunAgain(t *testing.T) {
 	ctx := context.Background()
-	world := testworld.NewManual(nil)
+	world := localtest.NewManual(t)
 	defer world.Close()
 	input := worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{RunID: runRetried, WorkflowName: "flow"}}
 	if _, err := worlds.CreateRun(ctx, queueOutage{world}, input); !errors.Is(err, errQueueUnavailable) {
@@ -386,7 +387,7 @@ var errQueueUnavailable = errors.New("queue unavailable")
 func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 	ctx := context.Background()
 	next := time.UnixMilli(1_700_000_005_000).UTC()
-	world := tickingWorld{World: testworld.New(nil), next: next}
+	world := tickingWorld{World: localtest.New(t, nil), next: next}
 	defer world.Close()
 	server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
 	defer server.Close()
@@ -401,7 +402,7 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 		t.Fatalf("LocksTick = %+v, %v, want %+v", result, err, want)
 	}
 
-	plain := testworld.New(nil)
+	plain := localtest.New(t, nil)
 	defer plain.Close()
 	unsupported := httptest.NewServer(worlds.HTTPHandler(untickedWorld{plain}, httpPrefix))
 	defer unsupported.Close()
@@ -418,7 +419,7 @@ func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
 		LockTick:     &worlds.LockTickRef{ID: "tick_a", At: retryAt},
 		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_b", CorrelationID: "lock_2", FencingToken: 4}},
 	}
-	world := earlyWorld{World: testworld.New(nil), err: early}
+	world := earlyWorld{World: localtest.New(t, nil), err: early}
 	defer world.Close()
 	server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
 	defer server.Close()
@@ -432,7 +433,7 @@ func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
 
 func TestHTTPClientReturnsALockRefusalByItsCode(t *testing.T) {
 	refused := &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: "lock call lock_1 does not hold fencing token 7"}
-	world := earlyWorld{World: testworld.New(nil), err: refused}
+	world := earlyWorld{World: localtest.New(t, nil), err: refused}
 	defer world.Close()
 	server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
 	defer server.Close()
@@ -445,7 +446,7 @@ func TestHTTPClientReturnsALockRefusalByItsCode(t *testing.T) {
 }
 
 // queueOutage fails every Queue call.
-type queueOutage struct{ *testworld.World }
+type queueOutage struct{ *localtest.Manual }
 
 func (queueOutage) Queue(context.Context, worlds.QueueParams) (worlds.QueueResult, error) {
 	return worlds.QueueResult{}, errQueueUnavailable
@@ -474,7 +475,7 @@ var runNew = worlds.NewRunID()
 // tickingWorld runs one lock tick, which hands a slot to wrun_a and names
 // the next tick at next.
 type tickingWorld struct {
-	*testworld.World
+	*localworld.World
 	next time.Time
 }
 
@@ -497,7 +498,7 @@ func (w untickedWorld) Capabilities() worlds.Capabilities {
 
 // earlyWorld refuses every event with err.
 type earlyWorld struct {
-	*testworld.World
+	*localworld.World
 	err error
 }
 

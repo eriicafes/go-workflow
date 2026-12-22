@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 type addArgs struct {
@@ -23,7 +23,7 @@ func TestArgsAreTheWorkflowsArgumentList(t *testing.T) {
 	Register(registry, func(_ context.Context, input addArgs) (int, error) {
 		return input.A + input.B, nil
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	// The first run in the process compiles the native core, which takes
 	// seconds under the race detector.

@@ -1,4 +1,4 @@
-// Command server serves an in-memory World over HTTP for the tests in
+// Command server serves a Local World in a temporary directory over HTTP for the tests in
 // worlds/remote/tests, which drive it through world-remote as the Workflow SDK
 // would. It prints one line of JSON with its URL and the names of its
 // workflows, then serves until it is killed. Its World serves the manifest of
@@ -17,11 +17,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
+	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
 
 // Review waits for one payload on the hook Token and returns it.
@@ -56,7 +58,25 @@ func main() {
 	if url := os.Getenv("SERVER_REMOTE_URL"); url != "" {
 		executor = worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(url), Token: token}
 	}
-	world := testworld.New(executor)
+	dir, err := os.MkdirTemp("", "remote-server-")
+	if err != nil {
+		log.Fatal(err)
+	}
+	// The directory goes when the tests kill the server.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		_ = os.RemoveAll(dir)
+		os.Exit(0)
+	}()
+	world, err := localworld.Open(localworld.Config{Dir: dir}, executor)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := world.Prepare(ctx); err != nil {
+		log.Fatal(err)
+	}
 	options := []worlds.HTTPOption{worlds.WithManifest(registry.Functions().Manifest())}
 	if token != "" {
 		options = append(options, worlds.WithClientToken(token))

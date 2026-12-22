@@ -16,9 +16,9 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/provider"
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/workflowai"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 const (
@@ -428,7 +428,7 @@ func TestSDKApprovalDurableHookTool(t *testing.T) {
 				return hook.Next(ctx)
 			})},
 		}
-		world := testworld.New(testRegistry(sdkApprovalWorkflow))
+		world := localtest.New(t, testRegistry(sdkApprovalWorkflow))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, sdkApprovalChat{Messages: []workflowai.ModelMessage{user("Do work, then wait.")}, Generate: true})
@@ -1209,7 +1209,7 @@ type sdkApprovalTurn struct {
 // "generate".
 func sdkApprovalRun(t *testing.T, mode string, messages []workflowai.ModelMessage) sdkApprovalTurn {
 	t.Helper()
-	world := testworld.New(testRegistry(sdkApprovalWorkflow))
+	world := localtest.New(t, testRegistry(sdkApprovalWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, sdkApprovalChat{Messages: messages, Generate: mode == "generate"})

@@ -121,4 +121,4 @@ A webhook can participate in [selection](/docs/concurrency#racing-operations).
 Anyone with a webhook URL can resume it. Treat the URL as a bearer capability and verify the provider's signature, timestamp, and replay protection before trusting the payload.
 </Callout>
 
-Every World except the test World exports `Webhook(world)` to expose only the webhook endpoint while keeping RPC private.
+Every World except the remote World exports `Webhook(world)` to expose only the webhook endpoint while keeping RPC private.
