@@ -761,11 +761,11 @@ func TestDeleteRunsInAStepRetriesFailures(t *testing.T) {
 		}
 		return string(result.Results[0].Outcome), nil
 	}
-	runners := new(workflow.Registry)
-	workflow.Register(runners, func(ctx context.Context, input deleteStepInput) (string, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input deleteStepInput) (string, error) {
 		return workflow.Step(ctx, deleteTarget, input.Target)
 	})
-	workflow.RegisterStep(runners, deleteTarget, workflow.StepOptions{MaxRetries: 1})
+	workflow.RegisterStep(registry, deleteTarget, workflow.StepOptions{MaxRetries: 1})
 	for _, throttle := range []bool{false, true} {
 		inner := testworld.NewManual(nil)
 		calls := 0
@@ -781,7 +781,7 @@ func TestDeleteRunsInAStepRetriesFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
+		runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 		for delivered := 0; delivered < 3 && len(inner.QueuedMessages()) > 0; delivered++ {
 			message := inner.QueuedMessages()[0]
 			err := execute(ctx, runtime, message)
@@ -984,9 +984,9 @@ type regionParentInput struct{}
 func (regionParentInput) Workflow(string) {}
 
 func TestStartRegion(t *testing.T) {
-	runners := new(workflow.Registry)
-	workflow.Register(runners, func(_ context.Context, input optionsChildInput) (string, error) { return input.Data, nil })
-	workflow.Register(runners, func(ctx context.Context, _ regionParentInput) (string, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input optionsChildInput) (string, error) { return input.Data, nil })
+	workflow.Register(registry, func(ctx context.Context, _ regionParentInput) (string, error) {
 		run, err := workflow.Start(ctx, optionsChildInput{}, workflow.StartOptions{Region: worlds.Region("syd1")})
 		if err != nil {
 			return "", err
@@ -1022,7 +1022,7 @@ func TestStartRegion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
+	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 	for _, message := range inner.QueuedMessages() {
 		if message.Message.RunID() != worlds.RunID(parent.ID()) {
 			continue
@@ -1048,8 +1048,8 @@ func (startHookInput) Workflow(string) {}
 func TestStartHook(t *testing.T) {
 	world := testworld.NewManual(nil)
 	defer world.Close()
-	runners := new(workflow.Registry)
-	workflow.Register(runners, func(ctx context.Context, input startHookInput) (string, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input startHookInput) (string, error) {
 		return workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
 	})
 	server := httptest.NewServer(worlds.HTTPHandler(world, "/v1/workflow"))
@@ -1073,7 +1073,7 @@ func TestStartHook(t *testing.T) {
 		if !errors.As(err, &conflict) || conflict.RunID != worlds.RunID(run.ID()) {
 			t.Fatalf("%s: duplicate start error = %v", name, err)
 		}
-		runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
+		runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 		for len(world.QueuedMessages()) != 0 {
 			message := world.QueuedMessages()[0]
 			if err := execute(ctx, runtime, message); err != nil {
@@ -1145,12 +1145,12 @@ func TestRegisterRejectsInvalidInputAndUnencodableOutput(t *testing.T) {
 	workflow.Register(registry, func(context.Context, unencodableInput) (unencodableOutput, error) {
 		return unencodableOutput{Values: make(chan int)}, nil
 	})
-	runner := registry.Runners()[worlds.WorkflowName[unencodableInput]()]
-	if _, err := runner.Run(context.Background(), []byte("not json")); err == nil {
-		t.Fatal("runner accepted invalid JSON input")
+	function := registry.Functions().Workflows[worlds.WorkflowName[unencodableInput]()]
+	if _, err := function.Call(context.Background(), []byte("not json")); err == nil {
+		t.Fatal("workflow function accepted invalid JSON input")
 	}
-	if _, err := runner.Run(context.Background(), []byte(`{"Value":1}`)); err == nil {
-		t.Fatal("runner accepted an unencodable output")
+	if _, err := function.Call(context.Background(), []byte(`{"Value":1}`)); err == nil {
+		t.Fatal("workflow function accepted an unencodable output")
 	}
 }
 
@@ -1319,12 +1319,12 @@ func TestStepsIgnoreInheritedClientsButUseExplicitOnes(t *testing.T) {
 	other := testworld.NewManual(nil)
 	defer other.Close()
 	clientChoice.explicit = workflow.NewClient(other)
-	runner := func(ctx context.Context, _ clientChoiceInput) (clientChoiceOutput, error) {
+	fn := func(ctx context.Context, _ clientChoiceInput) (clientChoiceOutput, error) {
 		_, err := workflow.Step(ctx, startChildren, struct{}{})
 		return clientChoiceOutput{}, err
 	}
 	registry := new(workflow.Registry)
-	workflow.Register(registry, runner)
+	workflow.Register(registry, fn)
 	world := testworld.NewManual(registry)
 	defer world.Close()
 	// The delivery runs in a context that carries a client for another
@@ -1335,7 +1335,7 @@ func TestStepsIgnoreInheritedClientsButUseExplicitOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 	registry2 := new(workflow.Registry)
-	workflow.Register(registry2, runner)
+	workflow.Register(registry2, fn)
 	workflow.RegisterStep(registry2, startChildren)
 	runtime := worlds.BoundExecutor{Executor: registry2, Runtime: core.NewRuntime(world)}
 	for range 10 {
@@ -1534,13 +1534,13 @@ func TestRunCancellationLetsRunningStepFinish(t *testing.T) {
 						return struct{}{}, errors.New("run cancelled active step")
 					}
 				}
-				runners := new(workflow.Registry)
-				workflow.Register(runners, func(ctx context.Context, _ timerInput) (timerOutput, error) {
+				registry := new(workflow.Registry)
+				workflow.Register(registry, func(ctx context.Context, _ timerInput) (timerOutput, error) {
 					_, err := workflow.Step(ctx, step, struct{}{})
 					return timerOutput{}, err
 				})
-				workflow.RegisterStep(runners, step)
-				var executor worlds.Executor = runners
+				workflow.RegisterStep(registry, step)
+				var executor worlds.Executor = registry
 				if !test.inline {
 					t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
 				}
@@ -1819,7 +1819,7 @@ func TestWorkflowNameIsTheRecordedName(t *testing.T) {
 
 func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 	routedStep := func(context.Context, string) (string, error) { return "step", nil }
-	runner := func(ctx context.Context, _ routedInput) (routedOutput, error) {
+	fn := func(ctx context.Context, _ routedInput) (routedOutput, error) {
 		value, err := workflow.Step(ctx, routedStep, "")
 		if err != nil {
 			return routedOutput{}, err
@@ -1834,7 +1834,7 @@ func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
 	// The step runs as its own delivery, so its delivery carries the name too.
 	registry := new(workflow.Registry)
-	workflow.Register(registry, runner)
+	workflow.Register(registry, fn)
 	workflow.RegisterStep(registry, routedStep)
 	t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
 	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
@@ -1951,8 +1951,8 @@ func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
 	inner := testworld.NewManual(nil)
 	defer inner.Close()
 	world := lostCreationWorld{inner}
-	runners := new(workflow.Registry)
-	workflow.Register(runners, func(_ context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
 		return pointerWorkflowOutput{Value: input.Value + 1}, nil
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1965,7 +1965,7 @@ func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
 	if _, err := inner.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Fatalf("run before its first delivery: %v, want not found", err)
 	}
-	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
+	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 	for len(inner.QueuedMessages()) != 0 {
 		message := inner.QueuedMessages()[0]
 		if err := execute(ctx, runtime, message); err != nil {
@@ -2000,8 +2000,8 @@ func TestFirstDeliveryInAnotherEnvironmentIsRefused(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			inner := testworld.NewManual(nil)
 			defer inner.Close()
-			runners := new(workflow.Registry)
-			workflow.Register(runners, func(_ context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
+			registry := new(workflow.Registry)
+			workflow.Register(registry, func(_ context.Context, input *pointerWorkflowInput) (pointerWorkflowOutput, error) {
 				return pointerWorkflowOutput{Value: input.Value + 1}, nil
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -2012,7 +2012,7 @@ func TestFirstDeliveryInAnotherEnvironmentIsRefused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(environmentWorld{lostCreationWorld{inner}, test.consumer})}
+			runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(environmentWorld{lostCreationWorld{inner}, test.consumer})}
 			for len(inner.QueuedMessages()) != 0 {
 				message := inner.QueuedMessages()[0]
 				if err := execute(ctx, runtime, message); err != nil {

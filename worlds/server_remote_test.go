@@ -19,7 +19,7 @@ import (
 func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
 	world := testworld.New(nil)
 	defer world.Close()
-	manifest := worlds.RunnerManifest(worlds.Runners(worlds.NewRunner("workflow//example.com/app//Order", nil)))
+	manifest := worlds.Functions{Workflows: map[string]worlds.WorkflowFunction{"workflow//example.com/app//Order": {}}}.Manifest()
 	handler := worlds.HTTPHandler(world, "", worlds.WithManifest(manifest))
 
 	var spec worlds.Spec
@@ -64,12 +64,16 @@ func TestClientManifestIsUnsupportedWithoutAManifest(t *testing.T) {
 	assertRPCError(t, rpcResponseOf(t, worlds.HTTPHandler(testworld.New(nil), ""), "client.manifest", nil), "unimplemented")
 }
 
-func TestRunnerManifestListsRunnersByPackage(t *testing.T) {
-	manifest := worlds.RunnerManifest(worlds.Runners(
-		worlds.NewRunner("workflow//example.com/app/flows//Order", nil),
-		worlds.NewStepRunner("step//example.com/app/flows//Publish.func1", 3, nil),
-		worlds.NewRunner("custom", nil),
-	))
+func TestManifestListsFunctionsByPackage(t *testing.T) {
+	manifest := worlds.Functions{
+		Workflows: map[string]worlds.WorkflowFunction{
+			"workflow//example.com/app/flows//Order": {},
+			"custom":                                 {},
+		},
+		Steps: map[string]worlds.StepFunction{
+			"step//example.com/app/flows//Publish.func1": {},
+		},
+	}.Manifest()
 	order := manifest.Workflows["example.com/app/flows"]["Order"]
 	if order.WorkflowID != "workflow//example.com/app/flows//Order" || order.Graph.Nodes == nil || order.Graph.Edges == nil {
 		t.Fatalf("Order = %#v", order)

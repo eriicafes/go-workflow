@@ -1,15 +1,15 @@
 ---
 title: "Composing Workflows"
-description: "Call runners directly or start child runs."
+description: "Call workflow functions directly or start child runs."
 icon: Layers
 ---
 
-Call another runner to share the current run, or start a child workflow
+Call another workflow to share the current run, or start a child workflow
 when it needs an independent lifetime.
 
-## Calling a runner directly
+## Calling a workflow directly
 
-A runner is an ordinary function, so another runner can call it. Its steps then
+A workflow is an ordinary function, so another workflow can call it. Its steps then
 run **in the current run**, as if they were written inline.
 
 ```go

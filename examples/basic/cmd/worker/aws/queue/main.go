@@ -42,7 +42,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	runners := workflow.Registered()
+	registry := workflow.Registered()
 
-	lambda.Start(awsworld.Queue(world, runners))
+	lambda.Start(awsworld.Queue(world, registry))
 }

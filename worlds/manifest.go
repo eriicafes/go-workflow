@@ -1,6 +1,7 @@
 package worlds
 
 import (
+	"maps"
 	"slices"
 	"strings"
 )
@@ -21,7 +22,7 @@ type ManifestWorkflow struct {
 }
 
 // ManifestGraph is a workflow's graph of steps. A Go workflow's graph is not
-// known before it runs, so RunnerManifest leaves it empty.
+// known before it runs, so Functions.Manifest leaves it empty.
 type ManifestGraph struct {
 	Nodes []map[string]any `cbor:"nodes" json:"nodes"`
 	Edges []map[string]any `cbor:"edges" json:"edges"`
@@ -32,32 +33,18 @@ type ManifestStep struct {
 	StepID string `cbor:"stepId" json:"stepId"`
 }
 
-// RunnerManifest returns the Manifest of runners. A runner named
+// Manifest returns the Manifest of f. A function named
 // "workflow//<package path>//<name>" or "step//<package path>//<name>" is
 // listed under its package path and name, and any other under its whole
 // name.
-func RunnerManifest(runners RunnerSet) Manifest {
+func (f Functions) Manifest() Manifest {
 	manifest := Manifest{
 		Version:   "1.0.0",
 		Workflows: map[string]map[string]ManifestWorkflow{},
 		Steps:     map[string]map[string]ManifestStep{},
 	}
-	names := slices.Sorted(func(yield func(string) bool) {
-		for name := range runners {
-			if !yield(name) {
-				return
-			}
-		}
-	})
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(f.Workflows)) {
 		file, short := manifestKeys(name)
-		if runners[name].IsStep() {
-			if manifest.Steps[file] == nil {
-				manifest.Steps[file] = map[string]ManifestStep{}
-			}
-			manifest.Steps[file][short] = ManifestStep{StepID: name}
-			continue
-		}
 		if manifest.Workflows[file] == nil {
 			manifest.Workflows[file] = map[string]ManifestWorkflow{}
 		}
@@ -65,6 +52,13 @@ func RunnerManifest(runners RunnerSet) Manifest {
 			WorkflowID: name,
 			Graph:      ManifestGraph{Nodes: []map[string]any{}, Edges: []map[string]any{}},
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(f.Steps)) {
+		file, short := manifestKeys(name)
+		if manifest.Steps[file] == nil {
+			manifest.Steps[file] = map[string]ManifestStep{}
+		}
+		manifest.Steps[file][short] = ManifestStep{StepID: name}
 	}
 	return manifest
 }

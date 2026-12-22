@@ -19,7 +19,7 @@ import (
 // decides in its place, such as by a signature or the caller's address;
 // several wrap the route in order, the first outermost.
 //
-// It panics with worlds.ErrNoRunners when executor holds no runners (see
+// It panics with worlds.ErrNoFunctions when executor holds no functions (see
 // worlds.CheckExecutor).
 func Queue(world *World, executor worlds.Executor, middleware ...func(http.Handler) http.Handler) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {

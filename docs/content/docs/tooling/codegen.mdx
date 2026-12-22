@@ -106,17 +106,17 @@ world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Reg
 
 The World entry points that execute deliveries refuse a registry that holds
 nothing, such as `workflow.Registered()` in a binary built with plain
-`go build`: `local.Open` and `postgres.Worker` return `worlds.ErrNoRunners`,
+`go build`: `local.Open` and `postgres.Worker` return `worlds.ErrNoFunctions`,
 and the `Queue` handlers of AWS, Vercel and remote, and `testworld.New`, panic
-with it. Two runners registered with one name make the registry panic.
+with it. Two workflow functions registered with one name make the registry panic.
 
 ## Clients
 
 Code that only starts and reads runs imports the same packages, for their
 input and output types, and is built with plain `go build`. Without the
-overlay, nothing references the runners, so the linker leaves them and the
+overlay, nothing references the workflow functions, so the linker leaves them and the
 code only they call out of the binary. A package's other imports are still
-linked, so keep a dependency only the runners need, such as a database driver,
+linked, so keep a dependency only the workflow functions need, such as a database driver,
 out of the client by giving it its own package.
 
 An app that also executes workflows, such as one that runs a Postgres worker
@@ -125,7 +125,7 @@ beside its handlers, is built with the `workflow` command.
 ## Registering by hand
 
 `workflow.Register` and `workflow.RegisterStep` work without directives.
-Register runners the command cannot write, such as methods whose receiver
+Register workflow functions the command cannot write, such as methods whose receiver
 holds their dependencies, in the default registry by passing a nil
 `*workflow.Registry`, beside the generated ones:
 
@@ -134,7 +134,7 @@ workflow.RegisterStep(nil, mailer.send)
 ```
 
 A registry of your own, whose zero value is ready to use, holds only the
-runners registered in it, for a test or a World that should not execute every
+workflow functions registered in it, for a test or a World that should not execute every
 linked workflow:
 
 ```go

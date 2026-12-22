@@ -1,14 +1,14 @@
-// Package workflow runs durable workflows whose runners are ordinary Go
+// Package workflow runs durable workflows whose workflow functions are ordinary Go
 // functions.
 //
-// # Workflows and runners
+// # Workflows and workflow functions
 //
 // A workflow is a struct type that embeds Struct[Out], or has its own
 // Workflow(Out) method, to declare the workflow's output. Its package path and
 // type name are the workflow name, and a value of it is the input of a run, so
 // code can Start a workflow from the type alone.
 //
-// A runner executes the workflow. It is a function func(context.Context, In)
+// A workflow function executes the workflow. It is a function func(context.Context, In)
 // (Out, error) registered with Register, and it calls steps through Step,
 // Background, Map, and All. Steps do the real work and side effects.
 //
@@ -18,11 +18,12 @@
 // recorded in a World, the backend that stores its history, queues its
 // deliveries, and holds its streams.
 //
-// A run executes in one of two contexts. In workflow context, the runner's own
-// code executes as a flow, which replays the runner from the beginning, records
+// A run executes in one of two contexts. In workflow context, the workflow's own
+// code executes as a flow, which replays the workflow from the beginning, records
 // the steps, timers, hooks, webhooks, and child runs it starts, queues the
-// steps it needs, and records the run's result once the runner returns. In step context, a step function executes as a step, which replays
-// the runner up to that step and calls the step function.
+// steps it needs, and records the run's result once the workflow returns. In
+// step context, a step function executes as a step, which replays the
+// workflow up to that step and calls the step function.
 //
 // # Replay
 //
@@ -30,10 +31,10 @@
 // recorded result instead of running it again, and awaiting a promise that has
 // not settled suspends the run until it does.
 //
-// A runner must therefore be deterministic. It does side effects only through
+// A workflow must therefore be deterministic. It does side effects only through
 // steps and reads time only through Now. Steps may retry and are executed at
 // least once, so step functions should be idempotent. Package check reports
-// runners that break these rules.
+// workflow functions that break these rules.
 //
 // # Clients
 //
@@ -613,10 +614,11 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (Stream
 	return newStreamWriter(ctx, r.client, r.id, writerOption(options).Name, frame)
 }
 
-// workflowRunner returns the Runner that executes workflow In with fn.
-func workflowRunner[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) worlds.Runner {
+// workflowFunction returns the WorkflowFunction that executes workflow In
+// with fn.
+func workflowFunction[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) worlds.WorkflowFunction {
 	name := worlds.WorkflowName[In]()
-	return worlds.NewRunner(name, func(ctx context.Context, raw []byte) ([]byte, error) {
+	return worlds.NewWorkflowFunction(name, func(ctx context.Context, raw []byte) ([]byte, error) {
 		execution, ok := core.ExecutionFromContext(ctx)
 		if !ok {
 			return nil, ErrNoWorkflow
@@ -905,7 +907,7 @@ func (settings startSettings) attributes(lineage map[string]string) map[string]s
 }
 
 // Start starts a run of workflow In with input and returns a handle to the run
-// without waiting for it. It needs only the workflow type, not its runner.
+// without waiting for it. It needs only the workflow type, not its workflow function.
 // options set its retention, attributes, and how its input is stored.
 // Attributes outside the limits of worlds.CheckAttributes return
 // worlds.ErrAttributeInvalid.

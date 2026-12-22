@@ -10,7 +10,7 @@ import "github.com/eriicafes/go-workflow/worlds"
 ```
 
 Package `worlds` defines the World contract that runs are recorded in, the
-runners a World executes, the Client, and the HTTP server that exposes a World
+workflow and step functions a World executes, the Client, and the HTTP server that exposes a World
 to clients. Package `worlds/core` holds the runtime that executes deliveries
 against a World through the Workflow SDK's native core. Full
 godoc is on
@@ -20,21 +20,29 @@ Most applications only pass a [`workflow.Registry`](/docs/reference/workflow#reg
 to a World. This page is for operators,
 tool builders, and people [implementing a World](/docs/worlds/custom).
 
-## Runners and runtime
+## Functions and runtime
 
-`Runner`, `RunnerSet`, `Runners` and `NewRunner` are in package `worlds`. The
+`WorkflowFunction`, `StepFunction` and `Functions` are in package `worlds`. The
 runtime is in package `core` (`github.com/eriicafes/go-workflow/worlds/core`).
 
-`Runners` returns a `RunnerSet` holding its values, a later value replacing an
-earlier one with its name.
+`Functions` holds an app's workflow and step functions, each map keyed by
+name. Its zero value holds none.
 
 ```go
-func Runners(values ...Runner) RunnerSet
-func NewRunner(name string, run func(context.Context, []byte) ([]byte, error)) Runner
-func NewStepRunner(name string, maxRetries int, run func(context.Context, []byte) ([]byte, error)) Runner
+func NewWorkflowFunction(name string, call func(context.Context, []byte) ([]byte, error)) WorkflowFunction
+func NewStepFunction(name string, maxRetries int, call func(context.Context, []byte) ([]byte, error)) StepFunction
+
+type Functions struct {
+	Workflows map[string]WorkflowFunction
+	Steps     map[string]StepFunction
+}
+
+func (f Functions) Len() int
+func (f Functions) Execute(ctx context.Context, runtime Runtime, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
+func (f Functions) Manifest() Manifest
 
 type Runtime interface {
-	Execute(ctx context.Context, runners RunnerSet, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
+	Execute(ctx context.Context, functions Functions, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
 }
 
 type Executor interface {
@@ -42,7 +50,7 @@ type Executor interface {
 }
 
 type BoundExecutor struct {
-	Executor Executor // nil executes as an empty RunnerSet
+	Executor Executor // nil executes as an empty Functions
 	Runtime  Runtime
 }
 
@@ -51,19 +59,18 @@ func (b BoundExecutor) Execute(ctx context.Context, message QueuePayload, meta Q
 // package core
 func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime
 func WithConcurrency(n int) RuntimeOption
-func (*Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
+func (*Runtime) Execute(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 ```
 
 `workflow.Register` and `workflow.RegisterStep` build a workflow's and a
-step's `Runner` from a typed function, in a `workflow.Registry`, whose
-`Runners` method returns them as a `RunnerSet`. `NewRunner` and
-`NewStepRunner` build them from functions of devalue text, for runners
-written without the `workflow` package: a workflow's runner receives the
-run's argument list and returns its output, and a step's receives its
+step's function from a typed function, in a `workflow.Registry`, whose
+`Functions` method returns them. `NewWorkflowFunction` and `NewStepFunction`
+build them from functions of devalue text, for functions written without the
+`workflow` package: a workflow function receives the run's argument list and returns its output, and a step's receives its
 recorded input and returns its output.
 
 A World executes each delivery its queue makes with an `Executor`. A
-`workflow.Registry` is one, and so is a `RunnerSet`: it executes the delivery
+`workflow.Registry` is one, and so is a `Functions`: it executes the delivery
 on a `Runtime` with the workflows and steps it holds, and fails a run whose workflow it does not hold
 with `ErrWorkflowNotRegistered`. A `RemoteExecutor` sends the delivery to a
 Workflow SDK app instead (see [World Remote](/docs/tooling/world-remote)).
@@ -98,7 +105,7 @@ tick message (`QueuePayload.LockTick`) runs the World's `LocksTick`.
 A flow records it as the owner of each step it starts inline, so the
 redelivery of a flow that stopped runs those steps again at once.
 
-A replay that diverges from the event log stops the runner, and the delivery
+A replay that diverges from the event log stops the workflow, and the delivery
 replays again from a fresh read of the run and its log, as the Workflow SDK
 does. When the replay after three such recoveries diverges too, it fails the
 run with an error matching `ErrCorruptedEventLog`, without running
@@ -116,7 +123,7 @@ queue for its message again a second later, without retrying the write. See
 
 A storage error while declaring a step, timer, or hook, or while cancelling a
 context or disposing a hook, ends the delivery so the queue retries it, instead of reaching
-runner code.
+workflow code.
 
 A redelivered flow message queues the messages of the steps that may have
 lost theirs: steps queued in the last 23 hours that haven't started, and
@@ -760,7 +767,7 @@ socket, are unauthenticated unless an option protects them:
 token, and refuses every client request when the token is empty, and
 `WithClientMiddleware` wraps them in middleware. Webhooks stay reachable by
 their callers. `WithManifest` serves the app's workflows and steps, which
-`RunnerManifest(runners)` builds, at `client.manifest` for the web UI. A World
+`Functions.Manifest` builds, at `client.manifest` for the web UI. A World
 can register its own routes on the returned mux.
 
 See [HTTP Endpoints](/docs/reference/http).
@@ -811,7 +818,7 @@ as `WebhookRequest`, `WebhookResponse`, and `WebhookMetadata` do to be the SDK's
 
 | Error | Meaning |
 | --- | --- |
-| `ErrWorkflowNotRegistered` | No runner is registered for the run's workflow. |
+| `ErrWorkflowNotRegistered` | No workflow function is registered for the run's workflow. |
 | `ErrRunNotFound` | No run has the ID. |
 | `ErrRunAlreadyExists` | `EventsCreateRun` with an existing ID. |
 | `*RunExpiredError` | Appending to or writing a stream of a finished run, or reading a run whose data expired. |

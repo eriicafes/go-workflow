@@ -51,7 +51,7 @@ payloads with the 32-byte key `keyFunc` returns for it, as the SDK's tests give
 a World a `getEncryptionKeyForRun`, so tests cover encrypted runs.
 
 ```go
-world := testworld.New(runners, testworld.WithEncryptionKeyFunc(func(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
+world := testworld.New(workflow.Registered(), testworld.WithEncryptionKeyFunc(func(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
 	return worlds.DeriveRunKey(key, "test", runID)
 }))
 ```
@@ -69,7 +69,7 @@ runtime := core.NewRuntime(world)
 
 for len(world.QueuedMessages()) > 0 {
 	message := world.QueuedMessages()[0]
-	result, err := runtime.Execute(ctx, registry.Runners(), message.Message, message.Meta)
+	result, err := runtime.Execute(ctx, registry.Functions(), message.Message, message.Meta)
 	if err != nil {
 		t.Fatal(err)
 	}

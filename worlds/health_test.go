@@ -13,8 +13,8 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
-func TestRunnerSetAnswersAWorkflowSDKHealthCheck(t *testing.T) {
-	world := testworld.New(worlds.Runners())
+func TestFunctionsAnswerAWorkflowSDKHealthCheck(t *testing.T) {
+	world := testworld.New(worlds.Functions{})
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -26,7 +26,7 @@ func TestRunnerSetAnswersAWorkflowSDKHealthCheck(t *testing.T) {
 		t.Fatalf("health check = %+v", probe)
 	}
 	meta := worlds.QueueMeta{QueueName: "__wkf_workflow_health_check", MessageID: "msg_01"}
-	if _, err := worlds.Runners().Execute(ctx, core.NewRuntime(world), probe, meta); err != nil {
+	if _, err := (worlds.Functions{}).Execute(ctx, core.NewRuntime(world), probe, meta); err != nil {
 		t.Fatal(err)
 	}
 	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.HealthCheckRunID("probe_01"), Name: worlds.HealthCheckStreamName("probe_01"), Wait: time.Second})

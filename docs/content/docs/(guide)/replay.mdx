@@ -14,33 +14,33 @@ everything it needs is in the log.
 The World's queue holds **deliveries**. Each delivery makes the runtime execute
 either a flow or a step of one run.
 
-- A **flow delivery** replays the runner from the beginning. Every operation
-  the runner reaches (a step, timer, hook, webhook, or child run) is looked up
+- A **flow delivery** replays the workflow from the beginning. Every operation
+  the workflow reaches (a step, timer, hook, webhook, or child run) is looked up
   in the event log. If it is already recorded, its recorded result is returned.
   If it is new, the flow records it, for example with a `wait_created` event,
-  and queues whatever must happen next. When the runner reaches a promise that
+  and queues whatever must happen next. When the workflow reaches a promise that
   has not settled and no step the flow runs inline can settle it, the flow
-  **suspends**. When the runner returns, the flow
+  **suspends**. When the workflow returns, the flow
   records `run_completed` or `run_failed`.
-- New steps and timers wait until the runner waits for a result that is not
+- New steps and timers wait until the workflow waits for a result that is not
   recorded. The flow then records them with one write. Each step's mode is
   fixed there and never changes: up to
   [the limit](/docs/steps#running-steps-inline) run inline, each created by a
   `step_started` that starts its first attempt, and the rest are recorded with
   `step_created` and queued as step deliveries once the write commits. Instead
-  of suspending, the runner waits: as each inline step finishes, the flow
-  records its result and the runner continues from where it waited. While it
+  of suspending, the workflow waits: as each inline step finishes, the flow
+  records its result and the workflow continues from where it waited. While it
   waits, the flow completes the timers that fall due and reads what others
   append to the log every two seconds, so a payload or a cancellation reaches
-  the runner. The flow suspends once nothing it runs inline is left.
+  the workflow. The flow suspends once nothing it runs inline is left.
 - A **step delivery** reads the log and decides: a finished step or run is
   acknowledged, a retry not yet due asks for its message again when it is,
   and a step whose attempts are all used fails. Otherwise it records
-  `step_started`, replays the runner up to the step, calls the step function
+  `step_started`, replays the workflow up to the step, calls the step function
   with its recorded input, and records the result with `step_completed`,
   `step_retrying`, or `step_failed`. A retry keeps the step's message: the
   delivery asks the queue for it again when the retry is due. A final result
-  queues a flow delivery so the runner can continue.
+  queues a flow delivery so the workflow can continue.
 - A failed inline attempt that may retry is handed to a step delivery: the
   flow records `step_retrying` and queues the step's message for the next
   attempt.
@@ -48,11 +48,11 @@ either a flow or a step of one run.
 ```
 Start ──► run_created ──► flow delivery
                             │  record run_started
-                            │  replay: Step(findSources) is new, the runner waits
+                            │  replay: Step(findSources) is new, the workflow waits
                             │  record step_started, creating the inline step
                             │  call findSources, record step_completed
-                            │  the runner continues with the result
-                            │  runner returns
+                            │  the workflow continues with the result
+                            │  workflow returns
                             ▼  record run_completed
 ```
 
@@ -71,13 +71,13 @@ Start ──► run_created ──► flow delivery
                             ▼
                           flow delivery
                             │  replay: Step(findSources) returns recorded result
-                            │  runner returns
+                            │  workflow returns
                             ▼  record run_completed
 ```
 
 Whether a delivery may run is decided from the event log, so duplicate and
 stale deliveries are safe: a delivery for a run or step that is already
-terminal returns without running runner or step code. A step delivery that
+terminal returns without running workflow or step code. A step delivery that
 dies before recording its result is redelivered by the queue and runs the step
 again as a new attempt. A step that ran inline in a flow that died runs again
 in the next flow that finds its attempt without a result. A flow that is not
@@ -107,7 +107,7 @@ A run's first flow message carries the run's creation, as the Workflow SDK's
 does. Its delivery writes `run_started` with that data, and when the run's
 `run_created` never landed, as when `Start` failed after queueing, the World
 creates the run from it. A flow writes each step's result before it replays
-again, so the runner never runs ahead of the log.
+again, so the workflow never runs ahead of the log.
 
 ## Identifying operations
 
@@ -118,14 +118,14 @@ correlation ULID, `step_`, `wait_`, or `hook_` and a ULID at the run's
 creation time, each one the previous plus one. A hook created without a
 token draws a 21-character Nano ID token from the same generator. Each replay
 draws the same IDs in the same order, and replay checks that the operation
-the runner reaches matches the one recorded with its ID. This is why a runner
+the workflow reaches matches the one recorded with its ID. This is why a workflow
 must declare its operations in the same order on every replay.
 
 ## Delivering results in order
 
 Replay walks the event log in order, and a result (a step finishing, a timer
-firing, a hook receiving its payload) becomes visible to the runner only once
-the walk has passed it. The walk advances only where the runner waits on a
+firing, a hook receiving its payload) becomes visible to the workflow only once
+the walk has passed it. The walk advances only where the workflow waits on a
 promise. So:
 
 - **`Select` picks the first promise to settle.** When several promises have
@@ -133,7 +133,7 @@ promise. So:
   argument order. Every replay picks the same winner.
 - **Timers fire where they are declared.** A flow that replays past a timer's
   declaration once it is due records its `wait_completed`, and so does a flow
-  that waits for an inline step when the timer falls due. The runner sees it
+  that waits for an inline step when the timer falls due. The workflow sees it
   when the walk reaches it, like any other result. `WithTimeout` and
   `WithDeadline` attach a `Then` continuation that cancels their context when
   the timer settles.
@@ -143,22 +143,22 @@ called, but `Next` and `Select` see it only when the walk reaches it.
 
 ## Replay divergence
 
-A replay **diverges** when the runner doesn't reach the operations its log
+A replay **diverges** when the workflow doesn't reach the operations its log
 records. The runtime detects:
 
 - an operation of another kind recorded with the drawn ID, such as a step
   where a timer was recorded.
 - a step that calls a different step function than the one recorded.
 - a hook with a different token than the one recorded.
-- a runner that returns without reaching a recorded operation, for example
+- a workflow that returns without reaching a recorded operation, for example
   after a step was removed.
-- a runner that waits with every recorded event delivered and a recorded
+- a workflow that waits with every recorded event delivered and a recorded
   operation it never declared, for example after one of two concurrent steps
   was removed.
 - a timer whose recorded completion names another due time than its creation.
 
 On divergence, the runtime ends the delivery instead of returning an error to
-the runner, so a runner that handles step errors can't carry on with misaligned
+the workflow, so a workflow that handles step errors can't carry on with misaligned
 results. The runtime acknowledges the delivery and queues a **recovery
 delivery** of the same flow or step right away, which replays the run from a
 fresh read of its log, possibly on another worker. Each recovery delivery
@@ -166,7 +166,7 @@ carries a count in its payload's `ReplayDivergence`. After three recovery
 deliveries diverge too, the runtime fails the run with an error matching
 `worlds.ErrCorruptedEventLog`, whose message names the operation's ID and
 the mismatch. A step that diverges records a new attempt on each recovery
-delivery. The runner never sees an error, so its deferred
+delivery. The workflow never sees an error, so its deferred
 [compensations](/docs/compensations) do **not** run, because they would replay
 against the same log.
 
@@ -185,7 +185,7 @@ to keep in-flight runs on the code that recorded them.
 
 ## Determinism rules
 
-A runner replays from the beginning on every delivery, so its code in workflow
+A workflow replays from the beginning on every delivery, so its code in workflow
 context must make the same decisions every time.
 
 - **Do side effects only in steps.** Network calls, database queries, file
@@ -203,14 +203,14 @@ context must make the same decisions every time.
 - **Don't range over maps** in a way that changes the order of operations. Go
   randomizes map iteration order.
 - **Pass state to steps as input.** A step function that captures variables
-  from the runner hides its real input from the recorded log.
+  from the workflow hides its real input from the recorded log.
 
 The [analyzer](/docs/tooling/analyzer) reports common violations of these rules.
 
 <Callout type="warn" title="Suspension uses panics">
-When a runner awaits a promise that has not settled, the runtime ends the
-replay by panicking with a value it recovers. Deferred functions in the runner
-run as usual, but a runner must not `recover()` panics it did not cause, or it
+When a workflow awaits a promise that has not settled, the runtime ends the
+replay by panicking with a value it recovers. Deferred functions in the workflow
+run as usual, but a workflow must not `recover()` panics it did not cause, or it
 will swallow the suspension.
 </Callout>
 
@@ -224,11 +224,11 @@ the services a step calls.
 
 ## Changing running workflows
 
-A run replays against the runner code that handles each delivery. If you
-change a runner so that it reaches different operations, or the same operations
+A run replays against the workflow code that handles each delivery. If you
+change a workflow so that it reaches different operations, or the same operations
 in a different order, runs that are already in flight no longer match their
 recorded events. Prefer adding new workflow types for incompatible changes, and
-let existing runs finish on the old runner.
+let existing runs finish on the old workflow.
 
 ### Pinning runs to a deployment
 

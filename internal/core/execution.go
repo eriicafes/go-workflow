@@ -42,7 +42,7 @@ func ExecutionFromContext(ctx context.Context) (*Execution, bool) {
 
 // Execution is one replay of a workflow, or one attempt of a step, within a
 // delivery. In a replay it sends the workflow's durable operations to the
-// native core as commands, and hands the runner the activation's jobs one at
+// native core as commands, and hands the workflow the activation's jobs one at
 // a time as it waits, so concurrent awaits settle in log order.
 type Execution struct {
 	ctx     context.Context

@@ -156,16 +156,16 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 	executeOnce.Lock()
 	executeOnce.counts = map[int]int{}
 	executeOnce.Unlock()
-	runners := new(workflow.Registry)
-	workflow.Register(runners, func(ctx context.Context, input countInput) (countOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input countInput) (countOutput, error) {
 		value, err := workflow.Step(ctx, executeOnceStep, input.N)
 		return countOutput{N: value}, err
 	})
-	workflow.RegisterStep(runners, executeOnceStep)
+	workflow.RegisterStep(registry, executeOnceStep)
 	workerCtx, stop := context.WithCancel(context.Background())
 	stopped := make(chan error, 2)
 	for _, world := range []*World{a, b} {
-		go func() { stopped <- Worker(workerCtx, world, runners) }()
+		go func() { stopped <- Worker(workerCtx, world, registry) }()
 	}
 
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(a)), 30*time.Second)
@@ -226,7 +226,7 @@ func TestStartBacksOffFailedDelivery(t *testing.T) {
 	}
 	workerCtx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- Worker(workerCtx, world, worlds.Runners()) }()
+	go func() { done <- Worker(workerCtx, world, worlds.Functions{}) }()
 	deadline := time.Now().Add(10 * time.Second)
 	var attempts int
 	var notBefore time.Time

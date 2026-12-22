@@ -298,7 +298,7 @@ func TestConsumerResendsAnEarlyDeliveryToItsQueue(t *testing.T) {
 	ctx := context.Background()
 	queue, schedules := &fakeSQS{}, newFakeScheduler()
 	world := routingWorld(t, queue, schedules)
-	handler := Queue(world, worlds.Runners())
+	handler := Queue(world, worlds.Functions{})
 
 	later := time.Now().Add(10 * time.Minute)
 	routed := testInput(worlds.WorkflowName[routedWorkflow](), worlds.WorkflowInvokePayload{RunID: "wrun_routed"}, worlds.QueueOptions{Delay: time.Until(later)})
@@ -331,7 +331,7 @@ func TestConsumerChangesVisibilityOnTheSourceQueue(t *testing.T) {
 	dynamo := newFakeDynamo()
 	dynamo.getErr = context.DeadlineExceeded
 	world.dynamo = dynamo
-	if _, err := Queue(world, worlds.Runners())(context.Background(), events.SQSEvent{Records: []events.SQSMessage{record}}); err != nil {
+	if _, err := Queue(world, worlds.Functions{})(context.Background(), events.SQSEvent{Records: []events.SQSMessage{record}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(queue.visibility) == 0 || awsv2.ToString(queue.visibility[len(queue.visibility)-1].QueueUrl) != backfillURL {

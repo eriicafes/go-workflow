@@ -47,11 +47,11 @@ steps or external callers, not the workflow body. The retry helper takes
 
 ## Disposal and retention
 
-Place `defer hook.Dispose(ctx)` in the workflow runner directly after creation.
+Place `defer hook.Dispose(ctx)` in the workflow function directly after creation.
 This releases the token on successful return
 or failure while preserving the hook across replay suspensions. Dispose is a
 workflow-only durable operation the flow records; it returns nothing and
-panics on failure. Call it directly to release the hook before the runner exits.
+panics on failure. Call it directly to release the hook before the workflow exits.
 Disposal stops further delivery and makes a generated webhook endpoint
 inactive. Disposing a local, unregistered hook needs no durable registration.
 
@@ -78,7 +78,7 @@ response written, so a retried attempt's response is ignored. A static
 `Response` answers every request; the default is 202.
 
 Defer disposal after checking the creation error so an abandoned webhook is
-also cleaned up when the runner exits:
+also cleaned up when the workflow exits:
 
 ```go
 webhook, err := workflow.CreateWebhook[Approval](ctx)
@@ -96,12 +96,12 @@ return workflow.Step(ctx, func(ctx context.Context, request *workflow.WebhookReq
 }, request)
 ```
 
-Keep this defer in the workflow runner, not in a helper that returns the
+Keep this defer in the workflow function, not in a helper that returns the
 webhook. Call Dispose directly if the endpoint should become inactive earlier.
 
 ## Compensation and deferred cleanup
 
-Name the runner's error result, and defer a compensation step in the runner
+Name the workflow's error result, and defer a compensation step in the workflow
 immediately after successful reversible work and its error check:
 
 ```go
@@ -121,18 +121,18 @@ func placeOrder(ctx context.Context, orderID string) (_ string, err error) {
 
 The compensation is a step marked `//use:step` like any other, so it is
 durable and retries. Compensations run in reverse acquisition order when the
-runner returns an error. A compensation that fails returns its error from
+workflow returns an error. A compensation that fails returns its error from
 `workflow.Step` and does not stop the next one, and the run keeps its original
 error. Set `err` only by returning it; keep errors you handle in other
-variables, so the check sees the runner's real result.
+variables, so the check sees the workflow's real result.
 
-| Runner exit | Deferred Dispose | Deferred compensation |
+| Workflow exit | Deferred Dispose | Deferred compensation |
 | --- | --- | --- |
 | Success | Releases the hook. | `err` is nil; nothing runs. |
 | Error | Releases the hook. | Runs as a durable step. |
 | Application panic | Releases the hook. | `err` is not set; nothing runs. |
 | Replay suspension | Skips disposal. | `err` is not set; nothing runs. |
-| Run cancellation | The runner does not run. | The runner does not run. |
+| Run cancellation | The workflow does not run. | The workflow does not run. |
 
 Arbitrary Go defers also run during replay suspension. Keep external side
 effects in durable steps rather than plain deferred callbacks.

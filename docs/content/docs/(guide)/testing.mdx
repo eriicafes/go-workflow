@@ -13,7 +13,7 @@ instantly and deterministically.
 ## Testing workflows end to end
 
 Create the World inside `synctest.Test`, start a run, and await it like in
-production. A test in the `workflows` package gets the package's runners from
+production. A test in the `workflows` package gets the package's workflow functions from
 `workflow.Registered()` when the tests run with the
 [`workflow` command](/docs/tooling/codegen), `go tool workflow test ./...`:
 
@@ -49,7 +49,7 @@ The World's delivery goroutines and timers must belong to the bubble, so call
 
 ## Sleeps and timers
 
-Inside the bubble, a runner that sleeps for 30 days completes as soon as every
+Inside the bubble, a workflow that sleeps for 30 days completes as soon as every
 goroutine is waiting: synctest moves the fake clock straight to the timer's due
 time. No `WakeUp`, polling, or short test durations are needed.
 
@@ -204,7 +204,7 @@ runtime := core.NewRuntime(world)
 
 for len(world.QueuedMessages()) > 0 {
 	message := world.QueuedMessages()[0]
-	result, err := runtime.Execute(ctx, registry.Runners(), message.Message, message.Meta)
+	result, err := runtime.Execute(ctx, registry.Functions(), message.Message, message.Meta)
 	if err != nil {
 		t.Fatal(err)
 	}

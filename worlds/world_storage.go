@@ -495,7 +495,7 @@ const (
 	// and attributes. It is always the first event of a run.
 	EventTypeRunCreated EventType = "run_created"
 	// EventTypeRunStarted records that a flow started replaying the run's
-	// runner.
+	// workflow.
 	EventTypeRunStarted EventType = "run_started"
 	// EventTypeRunCompleted records the run's output.
 	EventTypeRunCompleted EventType = "run_completed"

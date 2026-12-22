@@ -31,8 +31,8 @@ func init() {
 	workflow.RegisterStep(&steps, closeStream)
 	workflow.RegisterStep(&steps, signWorkflowToolApproval)
 	workflow.RegisterStep(&steps, verifyWorkflowToolApprovalSignature)
-	for _, runner := range steps.Runners() {
-		core.RegisterStep(runner)
+	for _, step := range steps.Functions().Steps {
+		core.RegisterStep(step)
 	}
 }
 

@@ -428,7 +428,7 @@ func TestSDKApprovalDurableHookTool(t *testing.T) {
 				return hook.Next(ctx)
 			})},
 		}
-		world := testworld.New(testRunners(sdkApprovalRunner))
+		world := testworld.New(testRegistry(sdkApprovalWorkflow))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, sdkApprovalChat{Messages: []workflowai.ModelMessage{user("Do work, then wait.")}, Generate: true})
@@ -1155,7 +1155,7 @@ type sdkApprovalChat struct {
 
 func (sdkApprovalChat) Workflow(workflowai.Result) {}
 
-func sdkApprovalRunner(ctx context.Context, input sdkApprovalChat) (workflowai.Result, error) {
+func sdkApprovalWorkflow(ctx context.Context, input sdkApprovalChat) (workflowai.Result, error) {
 	options := testOptions
 	options.Model = sdkApprovalModel{testModel}
 	agent := workflowai.NewWorkflowAgent(options)
@@ -1209,7 +1209,7 @@ type sdkApprovalTurn struct {
 // "generate".
 func sdkApprovalRun(t *testing.T, mode string, messages []workflowai.ModelMessage) sdkApprovalTurn {
 	t.Helper()
-	world := testworld.New(testRunners(sdkApprovalRunner))
+	world := testworld.New(testRegistry(sdkApprovalWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, sdkApprovalChat{Messages: messages, Generate: mode == "generate"})

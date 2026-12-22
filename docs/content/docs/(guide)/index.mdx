@@ -23,7 +23,7 @@ recorded results instead of running again. The run resumes where it left off.
     Write a workflow and run it on the local World in five steps.
   </Card>
   <Card icon={<History />} title="How replay works" href="/docs/replay">
-    The model behind durable runs, and the rules runners follow.
+    The model behind durable runs, and the rules workflow functions follow.
   </Card>
   <Card icon={<Globe />} title="Pick a World" href="/docs/worlds">
     Vercel, AWS, Postgres, or local files. Your workflows stay the same.
@@ -35,8 +35,8 @@ recorded results instead of running again. The run resumes where it left off.
 | Concept | What it is |
 | --- | --- |
 | **Workflow** | A struct type that embeds `workflow.Struct[Out]` to declare its output type. Its package path and type name form the workflow name, and a value of it is the input of a run. |
-| **Runner** | A function that takes a context and the workflow input, returns the output and an error, and executes the workflow. You register it with `workflow.Register`, or mark it `//use:workflow` for the `workflow` command to register. |
-| **Step** | A function with the same shape as a runner that does the real work and side effects. It runs at least once and retries on error. |
+| **Workflow** | A function that takes a context and the workflow input, returns the output and an error, and executes the workflow. You register it with `workflow.Register`, or mark it `//use:workflow` for the `workflow` command to register. |
+| **Step** | A function with the same shape as a workflow that does the real work and side effects. It runs at least once and retries on error. |
 | **Run** | One execution of a workflow, recorded as an append-only event log. |
 | **World** | The backend that stores runs, queues deliveries, and holds streams: Vercel, AWS, Postgres, a local SQLite file, or your own. |
 | **Client** | The API that code outside a run uses to start, read, cancel, and resume runs. |
@@ -45,16 +45,16 @@ recorded results instead of running again. The run resumes where it left off.
 
 A run executes in one of two contexts.
 
-- In **workflow context**, the runner's own code executes as a *flow*. The flow
-  replays the runner from the beginning, records the operations it starts
+- In **workflow context**, the workflow's own code executes as a *flow*. The flow
+  replays the workflow from the beginning, records the operations it starts
   (steps, timers, hooks, webhooks, and child runs), queues the steps it needs,
-  and records the run's result once the runner returns.
+  and records the run's result once the workflow returns.
 - In **step context**, a step function executes as a *step*. The step delivery
-  replays the runner up to that step and calls the step function.
+  replays the workflow up to that step and calls the step function.
 
-Because the runner replays on every delivery, it must be **deterministic**: it
+Because the workflow replays on every delivery, it must be **deterministic**: it
 does side effects only through steps and reads time only through
-`workflow.Now`. The [analyzer](/docs/tooling/analyzer) reports common ways runners
+`workflow.Now`. The [analyzer](/docs/tooling/analyzer) reports common ways workflow functions
 break these rules. [How Replay Works](/docs/replay) explains the model in detail.
 
 ## What you get
@@ -69,11 +69,11 @@ break these rules. [How Replay Works](/docs/replay) explains the model in detail
   request resumes it with a typed payload.
 - **Streams** of bytes that steps or outside code write and readers consume
   while the run is still going.
-- **Compensations**: steps a runner defers to undo completed work when it
+- **Compensations**: steps a workflow defers to undo completed work when it
   returns an error, run in reverse.
 - **Typed errors** that survive replay, so `errors.Is` and `errors.As` work on a
   failed step or run.
-- **Child runs** and direct composition of runners.
+- **Child runs** and direct composition of workflow functions.
 - **Worlds** for Vercel, AWS, PostgreSQL, and local development, plus an
   in-memory World for tests and a conformance suite for your own.
 - **Tooling**: a vet analyzer, a [go-dev](https://github.com/eriicafes/go-dev)
@@ -83,7 +83,7 @@ break these rules. [How Replay Works](/docs/replay) explains the model in detail
 
 | Package | Purpose |
 | --- | --- |
-| [`workflow`](/docs/reference/workflow) | The API runners, steps, and applications use. |
+| [`workflow`](/docs/reference/workflow) | The API workflow functions, steps, and applications use. |
 | [`worlds`](/docs/reference/worlds) | The World contract, the runtime, the client, and the HTTP server. |
 | [`worlds/vercel`](/docs/worlds/vercel) | Vercel workflow storage, Vercel Queues. |
 | [`worlds/aws`](/docs/worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler. |

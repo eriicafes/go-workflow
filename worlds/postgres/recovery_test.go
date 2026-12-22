@@ -157,7 +157,7 @@ func TestWorkerRecoversActiveRuns(t *testing.T) {
 		workerCtx, stop := context.WithCancel(ctx)
 		stopped := make(chan error, 1)
 		go func() {
-			stopped <- Worker(workerCtx, world, worlds.Runners(), WorkerOptions{Queues: []string{"none"}})
+			stopped <- Worker(workerCtx, world, worlds.Functions{}, WorkerOptions{Queues: []string{"none"}})
 		}()
 		deadline := time.Now().Add(5 * time.Second)
 		for len(recoveryFlows(t, world)) == 0 && !skip && time.Now().Before(deadline) {

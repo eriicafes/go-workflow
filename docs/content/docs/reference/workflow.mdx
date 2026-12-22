@@ -1,6 +1,6 @@
 ---
 title: "Package workflow"
-description: "The API that runners, steps, and applications use."
+description: "The API that workflows, steps, and applications use."
 icon: Package
 sidebarTitle: "workflow"
 ---
@@ -9,11 +9,11 @@ sidebarTitle: "workflow"
 import "github.com/eriicafes/go-workflow"
 ```
 
-The API that runners, steps, and applications use. Full godoc is on
+The API that workflows, steps, and applications use. Full godoc is on
 [pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow).
 
 The **Context** column says where a function can be called:
-**W** workflow context (a runner), **S** step context (a step function),
+**W** workflow context (a workflow function), **S** step context (a step function),
 **O** outside a run (with a Client in the context).
 
 ## Registration
@@ -21,7 +21,7 @@ The **Context** column says where a function can be called:
 ```go
 type Registry struct{ /* ... */ }
 
-func (*Registry) Runners() worlds.RunnerSet
+func (*Registry) Functions() worlds.Functions
 func (*Registry) Execute(ctx context.Context, runtime worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 
 func Register[In worlds.Workflow[Out], Out any](r *Registry, fn func(context.Context, In) (Out, error))
@@ -31,8 +31,8 @@ func Registered() *Registry
 
 | Function | Context | Description |
 | --- | --- | --- |
-| `Registry` | — | The workflows and steps a World executes. The zero value is an empty registry ready to use. It is a `worlds.Executor`: pass it to a World or worker. `Runners` returns what it holds, and `Execute` executes a delivery with it; a run whose workflow it does not hold fails with `worlds.ErrWorkflowNotRegistered`. |
-| `Register` | — | Registers `fn` as the runner of workflow `In` in `r`, or in the default registry when `r` is nil. The [`workflow` command](/docs/tooling/codegen) calls it for a `//use:workflow` function. Panics when `r` already holds workflow `In`. |
+| `Registry` | — | The workflows and steps a World executes. The zero value is an empty registry ready to use. It is a `worlds.Executor`: pass it to a World or worker. `Functions` returns what it holds, and `Execute` executes a delivery with it; a run whose workflow it does not hold fails with `worlds.ErrWorkflowNotRegistered`. |
+| `Register` | — | Registers `fn` as the workflow function of workflow `In` in `r`, or in the default registry when `r` is nil. The [`workflow` command](/docs/tooling/codegen) calls it for a `//use:workflow` function. Panics when `r` already holds workflow `In`. |
 | `RegisterStep` | — | Registers `fn` as a step in `r`, or in the default registry when `r` is nil, with its retries. The `workflow` command calls it for a `//use:step` function. Panics when `r` already holds a step with `fn`'s name. See [Registering steps](/docs/steps#registering-steps). |
 | `Registered` | — | Returns the default registry: everything registered with a nil `*Registry`, including the marked functions of every package the binary imports when it is built with the `workflow` command. |
 
@@ -59,8 +59,8 @@ func GetWorkflowMetadata(ctx context.Context) WorkflowMetadata
 | `Map` | W | Starts one step per input. |
 | `MapResults` | W, S, O | Converts result handles for combinators or group Add, preserving order. |
 | `All` | W | Collects values in input order. Cancels remaining steps on any failure. |
-| `FatalError` | S | Wraps an error a step returns so the step fails without retrying. Has no effect on a runner's error. |
-| `RetryableError` | S | Wraps an error a step returns so the step retries no sooner than `after`. Has no effect on a runner's error. |
+| `FatalError` | S | Wraps an error a step returns so the step fails without retrying. Has no effect on a workflow's error. |
+| `RetryableError` | S | Wraps an error a step returns so the step retries no sooner than `after`. Has no effect on a workflow's error. |
 | `IsFatal` | — | Reports whether a step failing with an error fails without retrying: one made by `FatalError`, or another fatal error, such as a `*SerializationError` or `*RunFailedError`, or one whose `Fatal() bool` method returns true. |
 | `StepID` | S | Stable step ID, usable as an idempotency key. |
 | `GetStepMetadata` | S | ID, name, start time, attempt, and maximum attempts of the current step. |

@@ -54,12 +54,12 @@ func workflowClient(mux *http.ServeMux, baseURL string) (workflow.Client, func()
 		return client, func() error { return nil }, nil
 	}
 
-	runners := workflow.Registered()
+	registry := workflow.Registered()
 
 	world, err := localworld.Open(localworld.Config{
 		Dir:     ".workflows",
 		BaseURL: cmp.Or(os.Getenv("WORKFLOWS_LOCAL_BASE_URL"), baseURL),
-	}, runners)
+	}, registry)
 	if err != nil {
 		return nil, nil, err
 	}

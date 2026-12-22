@@ -1,4 +1,4 @@
-// Package check provides Analyzer, a static analyzer that reports runners
+// Package check provides Analyzer, a static analyzer that reports workflow functions
 // that cannot replay deterministically and calls that misuse the workflow API.
 // The workflowcheck command runs it with go vet, and workflowdev runs it before
 // every go-dev start or reload.
@@ -16,15 +16,15 @@ import (
 
 const workflowPackage = "github.com/eriicafes/go-workflow"
 
-// Analyzer checks that every function passed to workflow.Register is a named runner
+// Analyzer checks that every function passed to workflow.Register is a named workflow function
 // function or method whose input type is a workflow.
 //
-// In runners, it reports operations that break replay, such as goroutines,
+// In workflow functions, it reports operations that break replay, such as goroutines,
 // select, ranging over maps, time.Now, and I/O or randomness outside steps,
 // allowing calls that read from workflow.RandReader. It also reports stream
 // access outside steps, steps that are not named functions or that capture
 // variables instead of taking them as input, deferred compensations that
-// check an error other than the runner's named error result, malformed
+// check an error other than the workflow's named error result, malformed
 // //use:workflow and //use:step directives or functions they cannot register,
 // and directives written with a space after //, which are plain comments.
 var Analyzer = &analysis.Analyzer{Name: "workflowcheck", Doc: "reports invalid or non-deterministic workflows", Run: run}
@@ -159,7 +159,7 @@ func isContextType(value types.Type) bool {
 
 func checkBody(pass *analysis.Pass, body *ast.BlockStmt) {
 	// Durable step closures are validated independently, and their bodies may
-	// perform step-only operations. Every other function literal in a runner,
+	// perform step-only operations. Every other function literal in a workflow,
 	// such as a Then callback or a local helper, runs in workflow context.
 	steps := map[*ast.FuncLit]bool{}
 	readers := seedReaders(pass, body)
@@ -206,17 +206,17 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt) {
 	})
 }
 
-// checkCompensations reports deferred compensations of runner that check an
-// error other than the runner's error result. Only a named result holds the
-// error the runner returns when its deferred functions run.
-func checkCompensations(pass *analysis.Pass, runner *ast.FuncDecl) {
+// checkCompensations reports deferred compensations of a workflow function that check an
+// error other than the workflow's error result. Only a named result holds the
+// error the workflow returns when its deferred functions run.
+func checkCompensations(pass *analysis.Pass, fn *ast.FuncDecl) {
 	var result types.Object
-	if fields := runner.Type.Results.List; len(fields) > 0 {
+	if fields := fn.Type.Results.List; len(fields) > 0 {
 		if names := fields[len(fields)-1].Names; len(names) > 0 && names[len(names)-1].Name != "_" {
 			result = pass.TypesInfo.Defs[names[len(names)-1]]
 		}
 	}
-	ast.Inspect(runner.Body, func(node ast.Node) bool {
+	ast.Inspect(fn.Body, func(node ast.Node) bool {
 		statement, ok := node.(*ast.DeferStmt)
 		if !ok {
 			return true
@@ -235,11 +235,11 @@ func checkCompensations(pass *analysis.Pass, runner *ast.FuncDecl) {
 				return true
 			}
 			if result == nil {
-				pass.Reportf(check.Cond.Pos(), "deferred compensation checks %s, not the error the runner returns; name the runner's error result, as in (_ Output, err error), and check it", checked[0].Name())
+				pass.Reportf(check.Cond.Pos(), "deferred compensation checks %s, not the error the workflow returns; name the workflow's error result, as in (_ Output, err error), and check it", checked[0].Name())
 			} else if checked[0].Name() == result.Name() {
-				pass.Reportf(check.Cond.Pos(), "deferred compensation checks a shadowed %s, not the runner's error result; check the result itself", result.Name())
+				pass.Reportf(check.Cond.Pos(), "deferred compensation checks a shadowed %s, not the workflow's error result; check the result itself", result.Name())
 			} else {
-				pass.Reportf(check.Cond.Pos(), "deferred compensation checks %s, not the error the runner returns; check the runner's error result %s", checked[0].Name(), result.Name())
+				pass.Reportf(check.Cond.Pos(), "deferred compensation checks %s, not the error the workflow returns; check the workflow's error result %s", checked[0].Name(), result.Name())
 			}
 			return true
 		})

@@ -13,10 +13,10 @@ import (
 // steps the core started and, for a flow delivery, the live feed of the run's
 // log.
 type delivery struct {
-	runtime *Runtime
-	runners worlds.RunnerSet
-	session *session
-	runID   worlds.RunID
+	runtime       *Runtime
+	stepFunctions map[string]worlds.StepFunction
+	session       *session
+	runID         worlds.RunID
 	// flow is set for an orchestrator delivery, which watches the run's log
 	// while its inline steps run.
 	flow bool
@@ -46,7 +46,7 @@ type delivery struct {
 func (d *delivery) awaitSteps(ctx, stepsCtx context.Context, await protocol.NextAwaitSteps) (protocol.HostInput, error) {
 	for _, invocation := range await.Start {
 		go func() {
-			outcome := d.runtime.runStep(stepsCtx, d.runners, d.session, invocation)
+			outcome := d.runtime.runStep(stepsCtx, d.stepFunctions, d.session, invocation)
 			d.steps.mu.Lock()
 			d.steps.done = append(d.steps.done, protocol.StepCompletion{StepID: invocation.StepID, Outcome: outcome})
 			d.steps.mu.Unlock()

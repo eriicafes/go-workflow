@@ -1,4 +1,4 @@
-// Command worker executes the runners of the packages it imports, and prints
+// Command worker executes the workflow functions of the packages it imports, and prints
 // their names.
 package main
 
@@ -14,8 +14,12 @@ import (
 
 func main() {
 	var names []string
-	for name, runner := range workflow.Registered().Runners() {
-		names = append(names, fmt.Sprintf("%s retries=%d", name, runner.MaxRetries()))
+	functions := workflow.Registered().Functions()
+	for name := range functions.Workflows {
+		names = append(names, name)
+	}
+	for name, step := range functions.Steps {
+		names = append(names, fmt.Sprintf("%s retries=%d", name, step.MaxRetries()))
 	}
 	slices.Sort(names)
 	for _, name := range names {

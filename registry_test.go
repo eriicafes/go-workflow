@@ -18,12 +18,12 @@ func TestRegistryExecutesRegisteredWorkflowsAndSteps(t *testing.T) {
 		return workflow.Step(ctx, registryShout, input.Name)
 	})
 	workflow.RegisterStep(registry, registryShout, workflow.StepOptions{MaxRetries: 1})
-	runners := registry.Runners()
-	if len(runners) != 2 {
-		t.Fatalf("Runners holds %d runners, want 2", len(runners))
+	functions := registry.Functions()
+	if len(functions.Workflows) != 1 || len(functions.Steps) != 1 {
+		t.Fatalf("Functions = %+v, want one workflow and one step", functions)
 	}
-	if step := runners[worlds.StepName(registryShout)]; !step.IsStep() || step.MaxRetries() != 1 {
-		t.Fatalf("step runner = %+v", step)
+	if step, ok := functions.Steps[worlds.StepName(registryShout)]; !ok || step.MaxRetries() != 1 {
+		t.Fatalf("step function = %+v", step)
 	}
 	world := testworld.New(registry)
 	defer world.Close()
@@ -40,7 +40,7 @@ func TestRegistryExecutesRegisteredWorkflowsAndSteps(t *testing.T) {
 
 func TestRegisterWithNilRegistryAddsToRegistered(t *testing.T) {
 	workflow.RegisterStep(nil, registryDefaultStep)
-	if _, ok := workflow.Registered().Runners()[worlds.StepName(registryDefaultStep)]; !ok {
+	if _, ok := workflow.Registered().Functions().Steps[worlds.StepName(registryDefaultStep)]; !ok {
 		t.Fatal("Registered does not hold a step registered with a nil Registry")
 	}
 }
@@ -69,12 +69,12 @@ func registryDefaultStep(context.Context, struct{}) (struct{}, error) {
 }
 
 func TestWorldsRefuseAnEmptyRegistry(t *testing.T) {
-	if err := worlds.CheckExecutor(new(workflow.Registry)); !errors.Is(err, worlds.ErrNoRunners) {
-		t.Fatalf("CheckExecutor(empty Registry) = %v, want ErrNoRunners", err)
+	if err := worlds.CheckExecutor(new(workflow.Registry)); !errors.Is(err, worlds.ErrNoFunctions) {
+		t.Fatalf("CheckExecutor(empty Registry) = %v, want ErrNoFunctions", err)
 	}
 	registry := new(workflow.Registry)
 	workflow.RegisterStep(registry, registryShout)
-	for _, executor := range []worlds.Executor{nil, (*workflow.Registry)(nil), worlds.Runners(), registry} {
+	for _, executor := range []worlds.Executor{nil, (*workflow.Registry)(nil), worlds.Functions{}, registry} {
 		if err := worlds.CheckExecutor(executor); err != nil {
 			t.Fatalf("CheckExecutor(%T) = %v", executor, err)
 		}

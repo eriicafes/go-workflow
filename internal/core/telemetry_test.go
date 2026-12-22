@@ -272,9 +272,9 @@ func TestStepSpansEachAttempt(t *testing.T) {
 	})
 	registry := new(workflow.Registry)
 	workflow.Register(registry, func(ctx context.Context, _ tracedStepInput) (tracedStepOutput, error) {
-		// The context the runner calls the step with reaches its inline
+		// The context the workflow calls the step with reaches its inline
 		// attempt, so that attempt's span is a child of the span context
-		// the runner set.
+		// the workflow set.
 		ctx = trace.ContextWithRemoteSpanContext(ctx, parent)
 		_, err := workflow.Step(ctx, tracedStep, 1)
 		return tracedStepOutput{}, err

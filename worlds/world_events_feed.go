@@ -8,7 +8,7 @@ import (
 // EventsSubscriber is implemented by a World that pushes the events appended
 // to a run as they commit. A flow that waits for a step it runs inline
 // subscribes, so a payload, a cancellation, or another step's result reaches
-// the runner without waiting for its next read of the log.
+// the workflow without waiting for its next read of the log.
 type EventsSubscriber interface {
 	// EventsSubscribe calls onEvent with each event of runID after slot
 	// afterSlot, in slot order and each at most once, until ctx is done or

@@ -109,7 +109,7 @@ func TestWorkerExpiresRuns(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan error, 1)
-	go func() { stopped <- Worker(ctx, world, worlds.Runners()) }()
+	go func() { stopped <- Worker(ctx, world, worlds.Functions{}) }()
 	deadline := time.Now().Add(10 * time.Second)
 	for !purgedData(t, world, done) {
 		if time.Now().After(deadline) {

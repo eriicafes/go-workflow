@@ -219,7 +219,7 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			world := testworld.NewManual(nil)
 			defer world.Close()
-			runner := func(ctx context.Context, _ composedInput) (composedOutput, error) {
+			fn := func(ctx context.Context, _ composedInput) (composedOutput, error) {
 				first := workflow.Background(ctx, increment, 0)
 				middle := workflow.Background(ctx, increment, 1)
 				last := workflow.Background(ctx, increment, 2)
@@ -255,7 +255,7 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			registry := new(workflow.Registry)
-			workflow.Register(registry, runner)
+			workflow.Register(registry, fn)
 			workflow.RegisterStep(registry, increment)
 			runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 			// The manual queue executes first, middle, then last before replaying

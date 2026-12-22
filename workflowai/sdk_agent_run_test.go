@@ -1379,7 +1379,7 @@ func TestSDKRunToolCallConcurrencyOrder(t *testing.T) {
 							input.Messages = sdkRunApprovalMessages()
 						}
 
-						world := testworld.New(testRunners(sdkRunRunner))
+						world := testworld.New(testRegistry(sdkRunWorkflow))
 						defer world.Close()
 						ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 						run, err := workflow.Start(ctx, input)
@@ -2244,7 +2244,7 @@ func TestSDKRunBoundaryHookPastDeadline(t *testing.T) {
 		sdkRunSetup(sdkRunNewModel(sdkRunAttemptResponse(sdkRunE2EResponse(sdkRunCall("wait-call", "wait", `{}`))), sdkRunAttemptResponse(sdkRunE2EResponse(types.TextContent{Text: "unused"}))))
 		testOptions.Tools = sdkRunHookTools()
 		testCallOptions.Timeout = 5 * time.Second
-		world := testworld.New(testRunners(sdkRunRunner))
+		world := testworld.New(testRegistry(sdkRunWorkflow))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Wait for the user."})
@@ -2282,7 +2282,7 @@ func TestSDKRunBoundaryCancelWhileHookWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sdkRunSetup(sdkRunNewModel(sdkRunE2EResponse(sdkRunCall("wait-call", "wait", `{}`)), sdkRunE2EResponse(types.TextContent{Text: "unused"})))
 		testOptions.Tools = sdkRunHookTools()
-		world := testworld.New(testRunners(sdkRunRunner))
+		world := testworld.New(testRegistry(sdkRunWorkflow))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Wait for the user."})
@@ -2330,7 +2330,7 @@ func TestSDKRunBoundaryRichResult(t *testing.T) {
 					_, err := hook.Next(ctx)
 					return err
 				}
-				world := testworld.New(testRunners(sdkRunRunner))
+				world := testworld.New(testRegistry(sdkRunWorkflow))
 				defer world.Close()
 				ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 				run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Return rich content."})
@@ -2417,7 +2417,7 @@ type sdkRunOK struct {
 	OK bool `json:"ok"`
 }
 
-// sdkRunInput is the input of sdkRunRunner. Generate selects Generate over
+// sdkRunInput is the input of sdkRunWorkflow. Generate selects Generate over
 // Stream, and a non-empty Prompt starts the call from it instead of Messages.
 type sdkRunInput struct {
 	Generate bool                      `json:"generate,omitempty"`
@@ -2428,18 +2428,18 @@ type sdkRunInput struct {
 func (sdkRunInput) Workflow(workflowai.Result) {}
 
 var (
-	// sdkRunBefore wraps the runner's context before the call, for example to
+	// sdkRunBefore wraps the workflow's context before the call, for example to
 	// cancel it, and sdkRunAfter runs after the call, for example to wait on
 	// a hook.
 	sdkRunBefore func(ctx context.Context) (context.Context, error)
 	sdkRunAfter  func(ctx context.Context) error
 	// sdkRunEvents records what callbacks and workflow-context tools see. The
-	// runner resets it, so it holds the events of the run's last replay.
+	// workflow resets it, so it holds the events of the run's last replay.
 	sdkRunEvents sdkRunLog
 )
 
-// sdkRunRunner runs the agent testOptions configures with testCallOptions.
-func sdkRunRunner(ctx context.Context, input sdkRunInput) (workflowai.Result, error) {
+// sdkRunWorkflow runs the agent testOptions configures with testCallOptions.
+func sdkRunWorkflow(ctx context.Context, input sdkRunInput) (workflowai.Result, error) {
 	sdkRunEvents.reset()
 	if sdkRunBefore != nil {
 		var err error
@@ -2464,7 +2464,7 @@ func sdkRunRunner(ctx context.Context, input sdkRunInput) (workflowai.Result, er
 	return result, err
 }
 
-// sdkRunSetup resets the agent options, the call options and the runner's
+// sdkRunSetup resets the agent options, the call options and the workflow's
 // hooks for a run with model.
 func sdkRunSetup(model *sdkRunModel) {
 	testOptions = workflowai.WorkflowAgentOptions{Model: model}
@@ -2506,11 +2506,11 @@ func (o sdkRunOutcome) partTypes() []string {
 	return types
 }
 
-// sdkRunDo runs sdkRunRunner with input in a new world and returns what it
+// sdkRunDo runs sdkRunWorkflow with input in a new world and returns what it
 // produced. It reads the stream of a Stream after the run ends.
 func sdkRunDo(t *testing.T, input sdkRunInput) sdkRunOutcome {
 	t.Helper()
-	world := testworld.New(testRunners(sdkRunRunner))
+	world := testworld.New(testRegistry(sdkRunWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, input)
@@ -2845,7 +2845,7 @@ func sdkRunCall(id, name, input string) types.ToolCallContent {
 }
 
 // sdkRunWeatherTools returns the weather tool of the SDK's fixtures. It runs
-// in workflow context, so the runner's replays run it again.
+// in workflow context, so the workflow's replays run it again.
 func sdkRunWeatherTools() workflowai.ToolSet {
 	return workflowai.ToolSet{"weather": {
 		InputSchema: sdkRunCitySchema(),
@@ -2908,7 +2908,7 @@ func sdkRunResolvesAbort(t *testing.T, err error) {
 	})
 }
 
-// sdkRunCancelBefore makes the runner cancel its context with cause before
+// sdkRunCancelBefore makes the workflow cancel its context with cause before
 // the call.
 func sdkRunCancelBefore(cause error) {
 	sdkRunBefore = func(ctx context.Context) (context.Context, error) {
@@ -3244,7 +3244,7 @@ func sdkRunE2EResponse(content ...types.ContentPart) sdkRunResponse {
 	return sdkRunResponse{content: content, finish: finish, usage: types.Usage{InputTokens: &input, OutputTokens: &output, TotalTokens: &total}}
 }
 
-// sdkRunEvents2 records model call attempts. The runner does not reset it,
+// sdkRunEvents2 records model call attempts. The workflow does not reset it,
 // since model calls run in steps.
 var sdkRunEvents2 sdkRunLog
 

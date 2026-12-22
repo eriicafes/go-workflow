@@ -10,7 +10,7 @@ them in recorded order. Each token belongs to one active hook.
 
 ## Creating a hook
 
-Define reusable hooks beside workflow types and runners, so payload producers
+Define reusable hooks beside workflow types and workflow functions, so payload producers
 outside the package can share the definition:
 
 ```go
@@ -28,7 +28,7 @@ var Approvals = workflow.DefineHook[Approval](workflow.HookOptions{
 })
 ```
 
-Create a handle in the runner and wait for a payload:
+Create a handle in the workflow and wait for a payload:
 
 ```go
 hook := Approvals.Create(ctx)

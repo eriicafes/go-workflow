@@ -427,10 +427,10 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	runners := new(workflow.Registry)
-	workflow.Register(runners, double)
-	workflow.RegisterStep(runners, doubleStep)
-	world := startWorld(t, localworld.Config{Dir: dir, Tag: "mine"}, runners)
+	registry := new(workflow.Registry)
+	workflow.Register(registry, double)
+	workflow.RegisterStep(registry, doubleStep)
+	world := startWorld(t, localworld.Config{Dir: dir, Tag: "mine"}, registry)
 	input, err := worlds.EncodePayload([1]doubleInput{{Value: 4}}, worlds.PayloadOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -453,7 +453,7 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reopened := startWorld(t, localworld.Config{Dir: dir, Tag: "mine"}, runners)
+	reopened := startWorld(t, localworld.Config{Dir: dir, Tag: "mine"}, registry)
 	run, err := reopened.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: runID, Timeout: 10 * time.Second})
 	var output doubleInput
 	if err != nil || run.Status != worlds.StatusCompleted || worlds.DecodePayload(run.Output, nil, &output) != nil || output.Value != 8 {
@@ -573,9 +573,9 @@ func TestHookRetentionIsCapped(t *testing.T) {
 	}
 }
 
-func startWorld(t *testing.T, config localworld.Config, runners worlds.Executor) *localworld.World {
+func startWorld(t *testing.T, config localworld.Config, registry worlds.Executor) *localworld.World {
 	t.Helper()
-	world, err := localworld.Open(config, runners)
+	world, err := localworld.Open(config, registry)
 	if err != nil {
 		t.Fatal(err)
 	}

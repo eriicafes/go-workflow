@@ -30,8 +30,8 @@ chat turn is one workflow run:
 
 | Path | Contents |
 | --- | --- |
-| [`workflows`](workflows) | The `Chat` workflow: its type in `chat.go`, and in `agent.go` the `chat` runner, a flight booking agent with a `searchFlights` tool and a `bookFlight` tool that needs approval, and `model.go` picks the model |
-| [`cmd/server`](cmd/server) | The chat API, with a local world in `.workflows` that runs every registered runner (`workflow.Registered()`) |
+| [`workflows`](workflows) | The `Chat` workflow: its type in `chat.go`, and in `agent.go` the `chat` workflow, a flight booking agent with a `searchFlights` tool and a `bookFlight` tool that needs approval, and `model.go` picks the model |
+| [`cmd/server`](cmd/server) | The chat API, with a local world in `.workflows` that runs every registered workflow (`workflow.Registered()`) |
 | [`cmd/dev`](cmd/dev) | Runs the API and the client with [go-dev](https://github.com/eriicafes/go-dev) |
 | [`web`](web) | The React client, built with Vite and Tailwind |
 
@@ -99,7 +99,7 @@ func chat(ctx context.Context, input Chat) (ChatResult, error) {
 }
 ```
 
-The runner builds its model with `LanguageModel`, which picks the AI
+The workflow builds its model with `LanguageModel`, which picks the AI
 Gateway or the Anthropic API from the environment. Every replay builds it
 again, so the model is never stored. The server also calls it at startup, so
 a missing API key fails there rather than in a run.

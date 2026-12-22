@@ -414,7 +414,7 @@ type DataStepCreated struct {
 	// It is always written, false included.
 	Inline bool `json:"inline" cbor:"inline"`
 	// CreatorMessageID is the queued message of the flow that created the
-	// step. A step the runner declared and never waited for, recorded as
+	// step. A step the workflow declared and never waited for, recorded as
 	// its run ends, has none: no message runs it.
 	CreatorMessageID string `json:"creatorMessageId,omitempty" cbor:"creatorMessageId,omitempty"`
 }
@@ -472,7 +472,7 @@ type DataStepResult struct {
 	// RSFS is the time from the delivery's run_started to the write of
 	// the first step's start, set with TTFS.
 	RSFS *float64 `json:"rsfs,omitempty" cbor:"rsfs,omitempty"`
-	// FinalSchedulingReplay is how long the runner ran before it
+	// FinalSchedulingReplay is how long the workflow ran before it
 	// scheduled the step.
 	FinalSchedulingReplay *float64 `json:"finalSchedulingReplay,omitempty" cbor:"finalSchedulingReplay,omitempty"`
 	// Optimizations names the ways the runtime shortened the step's

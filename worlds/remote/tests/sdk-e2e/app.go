@@ -89,10 +89,7 @@ const ManifestPath = "/.well-known/workflow/v1/manifest.json"
 // extensions, so the key has none.
 func Manifest() worlds.Manifest {
 	workflows := map[string]worlds.ManifestWorkflow{}
-	for name, runner := range Registry().Runners() {
-		if runner.IsStep() {
-			continue
-		}
+	for name := range Registry().Functions().Workflows {
 		workflows[name[strings.LastIndex(name, "//")+2:]] = worlds.ManifestWorkflow{
 			WorkflowID: name,
 			Graph:      worlds.ManifestGraph{Nodes: []map[string]any{}, Edges: []map[string]any{}},

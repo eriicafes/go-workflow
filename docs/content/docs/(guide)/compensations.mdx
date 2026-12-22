@@ -5,7 +5,7 @@ icon: Undo2
 ---
 
 A compensation undoes work a run already did when the run later fails. It is
-a step like any other, marked `//use:step`. Name the runner's error result,
+a step like any other, marked `//use:step`. Name the workflow's error result,
 and right after the work it reverses, defer a function that calls the
 compensation when the error is set.
 
@@ -49,7 +49,7 @@ func voidInvoice(ctx context.Context, invoiceID string) (struct{}, error) {
 
 ## When compensations run
 
-Go runs the deferred functions in reverse order as the runner returns, so
+Go runs the deferred functions in reverse order as the workflow returns, so
 the compensations run as durable steps, last deferred first, before the run is
 marked failed. A successful run leaves `err` nil, so they don't run.
 
@@ -58,19 +58,19 @@ compensation that still fails returns its error from `workflow.Step`, and the
 next deferred function runs as usual. Ignore the error, or record it, but
 don't assign it to `err`, so the run keeps its original error.
 
-Assign `err` only by returning it. A runner that handles a step's error and
+Assign `err` only by returning it. A workflow that handles a step's error and
 carries on should keep that error in another variable, as the `if _, err :=`
-form above does, so the check sees only the runner's result. The
+form above does, so the check sees only the workflow's result. The
 [analyzer](/docs/tooling/analyzer#compensations) reports a compensation that
 checks any error other than the named result.
 
 ## Replay and other exits
 
 Go runs deferred functions whenever their function returns or panics, and
-the runtime ends a replay by panicking through the runner: when the run waits
+the runtime ends a replay by panicking through the workflow: when the run waits
 for a result, when a targeted step delivery completes, when a delivery is
 retried, or when the replay [diverges](/docs/replay#replay-divergence). The
-runner's error result is not set on these exits, so the compensations don't
+workflow's error result is not set on these exits, so the compensations don't
 run, and the run replays them from its log once it does fail.
 
 | Exit | `Dispose` | Deferred compensation |
@@ -79,17 +79,17 @@ run, and the run replays them from its log once it does fail.
 | Error return | Disposes the hook. | Runs as a durable step. |
 | Panic in workflow code | Disposes the hook. | `err` is not set; doesn't run. |
 | Internal replay exit | Skips disposal. | `err` is not set; doesn't run. |
-| Run cancellation | The runner doesn't run. | The runner doesn't run. |
+| Run cancellation | The workflow doesn't run. | The workflow doesn't run. |
 
 A panic in workflow code fails the run with the panic's error, or
 `workflow: panic: <value>` for other values, without running compensations.
 A panic inside a step is recorded as a step failure and follows that step's
-retry policy, so the runner sees it as the step's error.
+retry policy, so the workflow sees it as the step's error.
 
 Other deferred functions also run on every internal replay exit. They follow
 the same restrictions as the workflow body: put external side effects in
 steps.
 
-Put the defers in the runner so they run as the runner exits. A defer inside
+Put the defers in the workflow so they run as the workflow exits. A defer inside
 a helper runs when the helper returns. Process termination does not
 guarantee that deferred functions run.

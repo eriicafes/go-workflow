@@ -11,7 +11,7 @@ Give external callers a client with `workflow.NewContext(ctx, client)` or wrap
 HTTP routes in `workflow.Middleware(handler, client)`. Use `NewClient(world)`
 for direct access or `NewHTTPClient(endpoint)` for a remote worker. A request
 handler imports the workflows package to `Start` its types; a binary that
-never reads `workflow.Registered()` does not link the runners' code.
+never reads `workflow.Registered()` does not link the workflow functions' code.
 
 Persistent Worlds keep finished runs forever unless retention is set. Set
 `Config.Retention`, and `Config.Retentions` built with
@@ -71,10 +71,10 @@ func TestGreeting(t *testing.T) {
 
 Import `testing`, `testing/synctest`, the root SDK, and
 `github.com/eriicafes/go-workflow/worlds/testworld`. This example is a test in
-the workflows package, with a `//use:workflow` runner `greeting` and a
+the workflows package, with a `//use:workflow` workflow `greeting` and a
 `GreetingInput` type whose marker declares a string output; adapt them to the
-application's package. `workflow.Registered()` holds every marked runner
-when the tests run with `go tool workflow test`. To test runners in isolation, register
+application's package. `workflow.Registered()` holds every marked workflow
+when the tests run with `go tool workflow test`. To test workflow functions in isolation, register
 them by hand in a registry of their own, whose zero value is ready to use:
 `registry := new(workflow.Registry)`, then `workflow.Register(registry, greeting)`
 and `workflow.RegisterStep(registry, ...)` for each step, and pass `registry`
@@ -82,7 +82,7 @@ to `testworld.New`.
 
 Use realistic timer and retry durations: synctest advances the fake clock
 when the bubble is blocked. Use `synctest.Wait()` before an external hook
-resume when the test must let the runner register its hook first. A real
+resume when the test must let the workflow register its hook first. A real
 `httptest.Server` can stall fake time through network I/O; prefer
 `httptest.NewRecorder` and direct handler calls inside the bubble.
 

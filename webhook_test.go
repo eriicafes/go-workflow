@@ -258,7 +258,7 @@ func TestWebhookRequestKeepsMethodURLAndHeaders(t *testing.T) {
 }
 
 func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
-	runner := func(ctx context.Context, _ webhookSerializationInput) (webhookSerializationOutput, error) {
+	fn := func(ctx context.Context, _ webhookSerializationInput) (webhookSerializationOutput, error) {
 		webhook, err := workflow.CreateWebhook[webhookOutput](ctx)
 		if err != nil {
 			return webhookSerializationOutput{}, err
@@ -266,7 +266,7 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 		return webhookSerializationOutput{Token: webhook.Token(), URL: webhook.URL()}, nil
 	}
 	registry := new(workflow.Registry)
-	workflow.Register(registry, runner)
+	workflow.Register(registry, fn)
 	world := &webhookWorld{
 		World:   testworld.NewManual(registry),
 		baseURL: "https://webhooks.example.com",
@@ -283,7 +283,7 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 		t.Fatalf("queued messages = %#v", queued)
 	}
 	registry2 := new(workflow.Registry)
-	workflow.Register(registry2, runner)
+	workflow.Register(registry2, fn)
 	if err := execute(ctx, worlds.BoundExecutor{Executor: registry2, Runtime: core.NewRuntime(world)}, queued[0]); err != nil {
 		t.Fatal(err)
 	}

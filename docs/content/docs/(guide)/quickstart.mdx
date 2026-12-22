@@ -24,7 +24,7 @@ go-workflow requires Go 1.26 or later.
 ### Define a workflow
 
 A workflow is a struct type that embeds `workflow.Struct[Out]` to declare its
-output `Out`. Keep workflows, their runners and their steps in a `workflows`
+output `Out`. Keep workflows, their workflow functions and their steps in a `workflows`
 package.
 
 <Files>
@@ -57,10 +57,11 @@ The workflow name is formed from the package path and type name, for example
 
 <Step>
 
-### Write a runner and its steps
+### Write a workflow and its steps
 
-A runner executes the workflow. It is a plain function that takes the workflow
-as input and calls steps, which do the real work. Keep each runner in a file
+A workflow function executes the workflow. It is a plain function that takes the
+workflow as input and calls steps, which do the real work. Keep each workflow
+function in a file
 with the steps it calls, and mark them with `//use:workflow` and
 `//use:step`.
 
@@ -95,7 +96,7 @@ func findSources(ctx context.Context, topic string) ([]string, error) {
 
 <Step>
 
-### Register runners
+### Register workflow functions
 
 The [`workflow` command](/docs/tooling/codegen) runs `go` with the
 registration of the marked functions in the default registry. Add it to your
@@ -168,13 +169,13 @@ the run finishes.
 
 <Step>
 
-### Check your runners
+### Check your workflow functions
 
-The workflow analyzer reports code in runners that would break replay, such as
+The workflow analyzer reports code in workflow functions that would break replay, such as
 goroutines, `time.Now`, or I/O outside steps, and malformed directives.
 
 The easiest way to run it is with [go-dev](https://github.com/eriicafes/go-dev),
-which builds your app with the registration and checks your runners before
+which builds your app with the registration and checks your workflow functions before
 every start or reload. Run it with `workflowdev.Package` and add
 `workflowdev.Check` as a `Prepare` hook:
 
@@ -221,7 +222,7 @@ go vet -vettool=$(which workflowcheck) ./...
 
 <Cards>
   <Card icon={<History />} title="How replay works" href="/docs/replay">
-    Why runners replay, and the rules that keep them deterministic.
+    Why workflow functions replay, and the rules that keep them deterministic.
   </Card>
   <Card icon={<TriangleAlert />} title="Errors and retries" href="/docs/errors">
     Fatal and delayed-retry errors, and errors that survive replay.

@@ -9,10 +9,10 @@ that **executes** them.
 
 - The **application** needs the workflow types and a Client. It imports the
   `workflows` package for the types, and as it never reads
-  `workflow.Registered()`, the linker leaves the runners' code out of its
+  `workflow.Registered()`, the linker leaves the workflow functions' code out of its
   binary.
 - The **worker** imports the same package, opens a World with
-  `workflow.Registered()`, which holds every runner the package registers, and
+  `workflow.Registered()`, which holds every workflow the package registers, and
   executes deliveries.
 
 They can live in one process or in many.
@@ -90,7 +90,7 @@ itself, since those Worlds are shared by any number of processes. The World
 then serves as the application's client through `workflow.NewClient`, with no
 network hop to the worker, and the application can mount the World's HTTP
 handler next to its own routes for webhooks and the web UI. It still doesn't
-need runners: only the processes that execute deliveries do.
+need workflow functions: only the processes that execute deliveries do.
 
 ```go
 // cmd/app/main.go
@@ -112,7 +112,7 @@ mux.Handle(worlds.WebhookPath, workflowHandler)
 log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, workflow.NewClient(world))))
 ```
 
-The worker then only runs `postgresworld.Worker` with the runners and doesn't
+The worker then only runs `postgresworld.Worker` with the workflow functions and doesn't
 need to serve HTTP at all. Protect the mounted RPC path if the application is
 public. See [Protecting the RPC path](/docs/worlds#protecting-the-client-endpoints).
 
@@ -128,10 +128,10 @@ a queue consumer function and the HTTP handler is a separate function:
 
 See [Vercel](/docs/worlds/vercel) and [AWS](/docs/worlds/aws).
 
-## Deploying runner changes
+## Deploying workflow changes
 
-Runs replay against the runner code that handles each delivery. Changing which
-steps, hooks, or waits a runner reaches, or their order, can break runs that
+Runs replay against the workflow code that handles each delivery. Changing which
+steps, hooks, or waits a workflow reaches, or their order, can break runs that
 are already in flight: when a replay no longer matches the recorded events, the
 runtime fails the run with `worlds.ErrCorruptedEventLog`. Other changes are not
 detected, and runs in flight continue with the new code. Add a new workflow
