@@ -13,7 +13,7 @@ A runner is an ordinary function, so another runner can call it. Its steps then
 run **in the current run**, as if they were written inline.
 
 ```go
-//workflow:workflow
+//use:workflow
 func publishReport(ctx context.Context, input PublishReport) (PublishReportResult, error) {
 	report, err := generateReport(ctx, GenerateReport{Topic: input.Topic})
 	if err != nil {
@@ -53,7 +53,7 @@ workers, and can outlive its parent.
 as a [`*workflow.Error`](/docs/errors) when it failed:
 
 ```go
-//workflow:workflow
+//use:workflow
 func parent(ctx context.Context, input Parent) (ParentResult, error) {
 	child, err := workflow.Start(ctx, Child{Item: input.Item})
 	if err != nil {
@@ -120,7 +120,7 @@ A child can also send its parent a value before it finishes, through a hook
 the parent passes it:
 
 ```go
-//workflow:workflow
+//use:workflow
 func parent(ctx context.Context, input Parent) (ParentResult, error) {
 	hook := workflow.CreateHook[string](ctx)
 	defer hook.Dispose(ctx)
@@ -139,7 +139,7 @@ func parent(ctx context.Context, input Parent) (ParentResult, error) {
 	return ParentResult{Value: value}, err
 }
 
-//workflow:workflow
+//use:workflow
 func child(ctx context.Context, input Child) (ChildResult, error) {
 	value, err := workflow.Step(ctx, work, input)
 	if err != nil {
@@ -155,7 +155,7 @@ type completion struct {
 	Value string
 }
 
-//workflow:step
+//use:step
 func resumeParent(ctx context.Context, c completion) (struct{}, error) {
 	return struct{}{}, workflow.ResumeHook(ctx, c.Token, c.Value)
 }

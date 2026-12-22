@@ -18,10 +18,11 @@ package symbol to confirm signatures against that version.
   Put shared `workflow.DefineHook[T]` definitions there too.
 - Implement a runner in the same package as a named
   `func(context.Context, Input) (Output, error)`, usually the input type's
-  name unexported (`generateReport`), and mark it `//workflow:workflow` in its
-  doc comment. Mark every step it calls `//workflow:step` (with
-  `maxRetries=N` to change its retries) and every compensation
-  `//workflow:rollback`.
+  name unexported (`generateReport`), and mark it `//use:workflow` in its
+  doc comment. Mark every step it calls `//use:step` (with
+  `maxRetries=N` to change its retries), compensations included. A
+  directive has no space after `//`: `// use:step` is a plain comment that
+  marks nothing.
   Build, run and test the binaries that execute them with the `workflow`
   command (`go get -tool github.com/eriicafes/go-workflow/cmd/workflow`, then
   `go tool workflow build|run|test ...`), or `workflowdev.Package` under
@@ -62,7 +63,7 @@ retry runs its retry as a step delivery.
 Step attempts are delivered at least once. Use `workflow.StepID(ctx)` as a
 stable external idempotency key where supported. Omitted `StepOptions` allows
 three retries; an explicit zero-valued option disables retries. In step
-functions and rollback compensations, return
+functions, compensations included, return
 `FatalError(err)` to stop retries and `RetryableError(err, delay)` to choose a
 retry delay. They have no effect on a runner's error: runs are never retried,
 and a runner that returns an error fails its run, so return it unwrapped. Step
@@ -83,9 +84,11 @@ on the latest deployment. Use it only for runs nothing waits on the output of.
 - In the workflow runner, put `defer hook.Dispose(ctx)` immediately after hook
   creation. For a webhook, check the creation error first, then put
   `defer webhook.Dispose(ctx)` directly after the error check.
-- Put `defer workflow.Rollback(ctx, undo, input)` immediately after the
-  successful step it compensates and its error check. Compensations execute on
-  workflow failure, in reverse acquisition order.
+- For a compensation, name the runner's error result and put
+  `defer func() { if err != nil { workflow.Step(ctx, undo, input) } }()`
+  immediately after the successful step it compensates and its error check.
+  Compensations execute when the runner returns an error, in reverse
+  acquisition order. Set `err` only by returning it.
 - Put `defer slot.Release(ctx)` immediately after a lock's error check.
 - Keep these defers in the runner so cleanup follows the runner's lifetime.
   SDK cleanup handles replay suspension. A defer in a helper runs when that
@@ -93,8 +96,7 @@ on the latest deployment. Use it only for runs nothing waits on the output of.
 
 Dispose releases the token when the workflow exits successfully or fails. Omit
 it when deliberately retaining the token with `MinRetention`. Calling Dispose
-directly releases the hook immediately; calling Rollback directly only
-registers compensation. See the bundled hooks reference for examples and exit
+directly releases the hook immediately. See the bundled hooks reference for examples and exit
 behavior.
 
 ## Locks and rate limits

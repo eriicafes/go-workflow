@@ -101,34 +101,38 @@ webhook. Call Dispose directly if the endpoint should become inactive earlier.
 
 ## Compensation and deferred cleanup
 
-Defer compensation in the workflow runner immediately after successful
-reversible work and its error check:
+Name the runner's error result, and defer a compensation step in the runner
+immediately after successful reversible work and its error check:
 
 ```go
-invoice, err := workflow.Step(ctx, createInvoice, orderID)
-if err != nil {
-	return "", err
+func placeOrder(ctx context.Context, orderID string) (_ string, err error) {
+	invoice, err := workflow.Step(ctx, createInvoice, orderID)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err != nil {
+			workflow.Step(ctx, voidInvoice, invoice.ID)
+		}
+	}()
+	return workflow.Step(ctx, shipOrder, invoice.ID)
 }
-defer workflow.Rollback(ctx, voidInvoice, invoice.ID)
-return workflow.Step(ctx, shipOrder, invoice.ID)
 ```
 
-The rollback function has signature `func(context.Context, In) error`, and is
-marked `//workflow:rollback` or registered with `workflow.RegisterRollback`.
-`Rollback` registers work and returns nothing; it does not execute the callback
-at the call site. Use `defer workflow.Rollback(...)` directly, so registrations
-yield reverse acquisition order. A direct call registers immediately and
-changes that order.
-Compensations run as durable, retrying steps when the workflow returns an
-error or has an application panic. They do not run after success or run
-cancellation. Exhausted compensation failures are recorded while remaining
-compensations continue, preserving the original workflow failure.
+The compensation is a step marked `//use:step` like any other, so it is
+durable and retries. Compensations run in reverse acquisition order when the
+runner returns an error. A compensation that fails returns its error from
+`workflow.Step` and does not stop the next one, and the run keeps its original
+error. Set `err` only by returning it; keep errors you handle in other
+variables, so the check sees the runner's real result.
 
-| Runner exit | Deferred Dispose | Deferred Rollback |
+| Runner exit | Deferred Dispose | Deferred compensation |
 | --- | --- | --- |
-| Success | Releases the hook. | Registers compensation; callbacks do not run. |
-| Error or application panic | Releases the hook. | Registers compensation; callbacks run as durable steps. |
-| Replay suspension | Skips disposal. | Registers compensation for replay; callbacks do not run during suspension. |
+| Success | Releases the hook. | `err` is nil; nothing runs. |
+| Error | Releases the hook. | Runs as a durable step. |
+| Application panic | Releases the hook. | `err` is not set; nothing runs. |
+| Replay suspension | Skips disposal. | `err` is not set; nothing runs. |
+| Run cancellation | The runner does not run. | The runner does not run. |
 
 Arbitrary Go defers also run during replay suspension. Keep external side
 effects in durable steps rather than plain deferred callbacks.

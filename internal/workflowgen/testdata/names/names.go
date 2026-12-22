@@ -14,5 +14,5 @@ type Job struct{ wf.Struct[int] }
 
 // Run is a workflow.
 //
-//workflow:workflow
+//use:workflow
 func Run(ctx context.Context, input Job) (int, error) { return workflow + r, nil }

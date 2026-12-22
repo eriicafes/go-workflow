@@ -17,7 +17,7 @@ import (
 //
 // Registered returns the default Registry, the one Register and RegisterStep
 // add to when given a nil Registry, and the one the functions marked with
-// //workflow: directives register into in a build with the workflow overlay.
+// //use: directives register into in a build with the workflow overlay.
 type Registry struct {
 	runners atomic.Pointer[worlds.RunnerSet]
 	// mu serializes changes to runners.
@@ -29,7 +29,7 @@ var defaultRegistry = new(Registry)
 
 // Registered returns the default Registry: the workflows and steps registered
 // with a nil Registry, including, in a build with the workflow overlay, the
-// functions every package of the build marks with //workflow: directives.
+// functions every package of the build marks with //use: directives.
 func Registered() *Registry {
 	return defaultRegistry
 }
@@ -49,15 +49,6 @@ func Register[In worlds.Workflow[Out], Out any](r *Registry, fn func(context.Con
 // panics when r already holds a step with fn's name.
 func RegisterStep[In, Out any](r *Registry, fn func(context.Context, In) (Out, error), options ...StepOptions) {
 	registryOf(r).add(stepRunner(fn, options...))
-}
-
-// RegisterRollback registers fn as a compensation in r, or in the default
-// Registry when r is nil. Every compensation a workflow passes to Rollback
-// must be registered in the Registry of each World that executes it. It is
-// named and retried like a step registered with RegisterStep, and panics when
-// r already holds a step with fn's name.
-func RegisterRollback[In any](r *Registry, fn func(context.Context, In) error, options ...StepOptions) {
-	registryOf(r).add(rollbackRunner(fn, options...))
 }
 
 // Runners returns the workflows and steps r holds.

@@ -12,7 +12,7 @@ import (
 )
 
 // Package builds and starts a Go package, as dev.Package does, with the
-// registration of the functions its build's //workflow: directives mark, as
+// registration of the functions its build's //use: directives mark, as
 // the workflow command builds it. Use it for a process that executes
 // workflows:
 //

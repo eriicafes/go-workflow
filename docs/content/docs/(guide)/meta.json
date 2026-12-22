@@ -15,7 +15,7 @@
     "---Steps---",
     "steps",
     "errors",
-    "rollbacks",
+    "compensations",
     "---Control Flow---",
     "concurrency",
     "cancellation",

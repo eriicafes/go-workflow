@@ -34,7 +34,7 @@ func TestGenerateWritesAFileForEachMarkedPackageOfTheBuild(t *testing.T) {
 		"workflow.Register(nil, Generate)\n",
 		"workflow.RegisterStep(nil, notify, workflow.StepOptions{MaxRetries: 0})\n",
 		"workflow.RegisterStep(nil, Upload, workflow.StepOptions{MaxRetries: 5})\n",
-		"workflow.RegisterRollback(nil, Revert)\n",
+		"workflow.RegisterStep(nil, Revert)\n",
 	} {
 		if !strings.Contains(flows, want) {
 			t.Fatalf("generated file lacks %q:\n%s", want, flows)

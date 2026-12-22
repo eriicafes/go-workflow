@@ -66,7 +66,7 @@ unexported:
 ```go
 package workflows
 
-//workflow:workflow
+//use:workflow
 func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
 	sources, err := workflow.Step(ctx, findSources, input.Topic)
 	if err != nil {
@@ -76,7 +76,7 @@ func generateReport(ctx context.Context, input GenerateReport) (GenerateReportRe
 	return GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
 }
 
-//workflow:step
+//use:step
 func findSources(ctx context.Context, topic string) ([]string, error) { ... }
 ```
 
@@ -84,12 +84,13 @@ The runner's code runs in **workflow context**. It replays on every delivery,
 so it must be deterministic. See [How Replay Works](/docs/replay).
 
 Returning an error fails the run. The run's error is recorded as a
-[`*workflow.Error`](/docs/errors), and any [rollbacks](/docs/rollbacks)
-registered so far run first.
+[`*workflow.Error`](/docs/errors). Deferred
+[compensations](/docs/compensations) that check the error run as the runner
+returns it.
 
 ## Registering runners
 
-The `//workflow:workflow` and `//workflow:step` directives mark the functions
+The `//use:workflow` and `//use:step` directives mark the functions
 to register. Build the binary that executes them with the
 [`workflow` command](/docs/tooling/codegen), or with
 [go-dev](/docs/tooling/dev)'s `workflowdev.Package`, which adds their

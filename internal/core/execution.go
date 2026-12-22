@@ -79,8 +79,6 @@ type Execution struct {
 	cancelReason string
 	// continuations react as jobs are applied.
 	continuations []func()
-	// rollbacks holds compensations in registration order.
-	rollbacks []func(context.Context, *Execution) error
 	// exitCause is the cause of the first runtime exit, which stands even
 	// when the workflow recovers its panic.
 	exitCause error
@@ -288,11 +286,6 @@ func (e *Execution) Suspend() {
 
 // IsSuspended reports whether the replay ended waiting.
 func (e *Execution) IsSuspended() bool { return e.suspended }
-
-// AddRollback registers a compensation that runs if the workflow fails.
-func (e *Execution) AddRollback(fn func(context.Context, *Execution) error) {
-	e.rollbacks = append(e.rollbacks, fn)
-}
 
 // EncodePayload encodes value as devalue text, which the native core wraps
 // in the run's payload envelope.

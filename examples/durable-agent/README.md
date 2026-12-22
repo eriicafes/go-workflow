@@ -81,7 +81,7 @@ the `n` UI chunks the client already received. These are the endpoints
 `WorkflowChatTransport` expects.
 
 ```go
-//workflow:workflow
+//use:workflow
 func chat(ctx context.Context, input Chat) (ChatResult, error) {
 	model, err := LanguageModel()
 	if err != nil {

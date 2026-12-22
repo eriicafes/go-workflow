@@ -1,5 +1,5 @@
-// Package directive parses the //workflow: comments that mark functions for
-// workflowgen, and checks the functions they mark. The generator and the
+// Package directive parses the //use:workflow and //use:step comments that
+// mark functions for workflowgen, and checks the functions they mark. The generator and the
 // check analyzer share it, so both accept the same directives.
 package directive
 
@@ -8,12 +8,13 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
 // Prefix starts every directive.
-const Prefix = "//workflow:"
+const Prefix = "//use:"
 
 // Kind is what a directive marks a function as.
 type Kind int
@@ -23,9 +24,6 @@ const (
 	Workflow Kind = iota
 	// Step marks a step function, registered with workflow.RegisterStep.
 	Step
-	// Rollback marks a compensation step, registered with
-	// workflow.RegisterRollback.
-	Rollback
 )
 
 // Directive is a parsed directive on a function declaration.
@@ -74,7 +72,7 @@ func File(file *ast.File) ([]Directive, []Error) {
 			found = append(found, directive)
 		}
 		if len(found) > 1 {
-			errs = append(errs, Error{found[1].Pos, fmt.Sprintf("%s has more than one workflow directive", function.Name.Name)})
+			errs = append(errs, Error{found[1].Pos, fmt.Sprintf("%s has more than one //use: directive", function.Name.Name)})
 			continue
 		}
 		if len(found) == 0 {
@@ -82,9 +80,9 @@ func File(file *ast.File) ([]Directive, []Error) {
 		}
 		switch {
 		case function.Recv != nil:
-			errs = append(errs, Error{found[0].Pos, "workflow directive must mark a function, not a method"})
+			errs = append(errs, Error{found[0].Pos, "//use: directive must mark a function, not a method"})
 		case function.Type.TypeParams != nil:
-			errs = append(errs, Error{found[0].Pos, "workflow directive must mark a non-generic function"})
+			errs = append(errs, Error{found[0].Pos, "//use: directive must mark a non-generic function"})
 		default:
 			directives = append(directives, found[0])
 		}
@@ -92,11 +90,29 @@ func File(file *ast.File) ([]Directive, []Error) {
 	for _, group := range file.Comments {
 		for _, comment := range group.List {
 			if strings.HasPrefix(comment.Text, Prefix) && !placed[comment] {
-				errs = append(errs, Error{comment.Pos(), "workflow directive must be in a function's doc comment"})
+				errs = append(errs, Error{comment.Pos(), "//use: directive must be in a function's doc comment"})
 			}
 		}
 	}
 	return directives, errs
+}
+
+// spaced matches a comment that reads as a directive with a space after
+// its //, which Go keeps as a plain comment.
+var spaced = regexp.MustCompile(`^//\s+use:(workflow|step)\b`)
+
+// Spaced returns an error for each comment of file written as a directive
+// with a space after its //, such as // use:step, which marks nothing.
+func Spaced(file *ast.File) []Error {
+	var errs []Error
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			if match := spaced.FindStringSubmatch(comment.Text); match != nil {
+				errs = append(errs, Error{comment.Pos(), fmt.Sprintf("// use:%s is a plain comment, not a directive; write //use:%s with no space", match[1], match[1])})
+			}
+		}
+	}
+	return errs
 }
 
 func parse(comment *ast.Comment) (Directive, *Error) {
@@ -105,22 +121,20 @@ func parse(comment *ast.Comment) (Directive, *Error) {
 		return Directive{}, &Error{comment.Pos(), fmt.Sprintf(format, args...)}
 	}
 	if len(fields) == 0 {
-		return fail("workflow directive must be //workflow:workflow, //workflow:step or //workflow:rollback")
+		return fail("directive must be //use:workflow or //use:step")
 	}
 	directive := Directive{Pos: comment.Pos()}
 	switch fields[0] {
 	case "workflow":
 		directive.Kind = Workflow
 		if len(fields) > 1 {
-			return fail("//workflow:workflow takes no options")
+			return fail("//use:workflow takes no options")
 		}
 		return directive, nil
 	case "step":
 		directive.Kind = Step
-	case "rollback":
-		directive.Kind = Rollback
 	default:
-		return fail("unknown workflow directive //workflow:%s, use //workflow:workflow, //workflow:step or //workflow:rollback", fields[0])
+		return fail("unknown directive //use:%s, use //use:workflow or //use:step", fields[0])
 	}
 	for _, option := range fields[1:] {
 		name, value, ok := strings.Cut(option, "=")
@@ -142,12 +156,6 @@ func parse(comment *ast.Comment) (Directive, *Error) {
 // Check returns why function cannot be registered as kind, or "" when it can.
 func Check(kind Kind, function *types.Func) string {
 	signature, _ := function.Type().(*types.Signature)
-	if kind == Rollback {
-		if !isRollbackSignature(signature) {
-			return "rollback function must be func(context.Context, Input) error"
-		}
-		return ""
-	}
 	if kind == Step {
 		if !isStepSignature(signature) {
 			return "step function must be func(context.Context, Input) (Output, error)"
@@ -177,13 +185,6 @@ func isStepSignature(signature *types.Signature) bool {
 		return false
 	}
 	return types.Identical(signature.Results().At(1).Type(), types.Universe.Lookup("error").Type())
-}
-
-func isRollbackSignature(signature *types.Signature) bool {
-	if signature == nil || signature.Variadic() || signature.Params().Len() != 2 || signature.Results().Len() != 1 || !takesContext(signature) {
-		return false
-	}
-	return types.Identical(signature.Results().At(0).Type(), types.Universe.Lookup("error").Type())
 }
 
 func takesContext(signature *types.Signature) bool {

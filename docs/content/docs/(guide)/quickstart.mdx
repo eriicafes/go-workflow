@@ -61,8 +61,8 @@ The workflow name is formed from the package path and type name, for example
 
 A runner executes the workflow. It is a plain function that takes the workflow
 as input and calls steps, which do the real work. Keep each runner in a file
-with the steps it calls, and mark them with `//workflow:workflow` and
-`//workflow:step`.
+with the steps it calls, and mark them with `//use:workflow` and
+`//use:step`.
 
 ```go
 // workflows/generate_report.go
@@ -75,7 +75,7 @@ import (
 	"github.com/eriicafes/go-workflow"
 )
 
-//workflow:workflow
+//use:workflow
 func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
 	sources, err := workflow.Step(ctx, findSources, input.Topic)
 	if err != nil {
@@ -85,7 +85,7 @@ func generateReport(ctx context.Context, input GenerateReport) (GenerateReportRe
 	return GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
 }
 
-//workflow:step
+//use:step
 func findSources(ctx context.Context, topic string) ([]string, error) {
 	return []string{"source for " + topic}, nil
 }

@@ -40,13 +40,14 @@ type GenerateReportResult struct {
 
 A runner executes a workflow. It is a plain function that takes the workflow as
 input and calls steps, which do the real work and side effects. Keep each runner
-in a file with the steps it calls, and mark them with `//workflow:workflow` and
-`//workflow:step`.
+in a file with the steps it calls, and mark them with `//use:workflow` and
+`//use:step` in their doc comments. Like `//go:` directives, these have no
+space after `//`; the analyzer reports `// use:step`, which is a plain comment.
 
 ```go
 package workflows
 
-//workflow:workflow
+//use:workflow
 func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
 	sources, err := workflow.Step(ctx, findSources, input.Topic)
 	if err != nil {
@@ -55,7 +56,7 @@ func generateReport(ctx context.Context, input GenerateReport) (GenerateReportRe
 	return GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
 }
 
-//workflow:step
+//use:step
 func findSources(ctx context.Context, topic string) ([]string, error) {
 	return search(ctx, topic)
 }
@@ -101,7 +102,7 @@ times by default. Register a step with `workflow.StepOptions{MaxRetries: n}`
 to change that, return
 `workflow.FatalError(err)` to fail without retrying, or return
 `workflow.RetryableError(err, after)` to retry after a delay. These wrappers
-only apply to errors returned by steps and rollbacks: a runner
+only apply to errors returned by steps: a runner
 that returns an error fails its run without retrying, wrapped or not. Step
 functions should be idempotent, and `workflow.StepID(ctx)` is a stable
 idempotency key.
@@ -362,18 +363,35 @@ case errors.As(err, &limit):
 }
 ```
 
-## Rollbacks
+## Compensations
 
-Defer a compensation after the work it reverses. If the run later fails, the
-compensations run as durable steps in Go's defer order, with the last defer first.
+A compensation is a step like any other, marked `//use:step`, that reverses
+work a run did. Name the runner's error result and defer a function that calls
+the compensation when it is set, right after the work it reverses. If the run
+later fails, the compensations run as durable steps in Go's defer order, with
+the last defer first, and the run fails with its original error.
 
 ```go
-invoice, err := workflow.Step(ctx, createInvoice, input)
-if err != nil {
-	return Report{}, err
+func placeOrder(ctx context.Context, input Order) (_ Receipt, err error) {
+	invoice, err := workflow.Step(ctx, createInvoice, input)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer func() {
+		if err != nil {
+			workflow.Step(ctx, voidInvoice, invoice.ID)
+		}
+	}()
+	return workflow.Step(ctx, shipOrder, invoice.ID)
 }
-defer workflow.Rollback(ctx, voidInvoice, invoice.ID)
 ```
+
+The defer runs while a replay waits on a step too, since the runtime ends a
+replay by panicking through the runner, but `err` is not set then, so the
+compensation does not run. Set `err` only by returning, so the check sees the
+runner's real result. A cancelled run ends without returning to the runner, so
+its compensations do not run, and neither do they after a panic in workflow
+code.
 
 ## Streams
 
@@ -461,7 +479,7 @@ the parent suspends on a system hook that the child resumes when it finishes,
 so a waiting parent holds no worker.
 
 ```go
-//workflow:workflow
+//use:workflow
 func parent(ctx context.Context, input Parent) (ParentResult, error) {
 	child, err := workflow.Start(ctx, Child{Item: input.Item})
 	if err != nil {
@@ -499,10 +517,9 @@ go vet -vettool=$(which workflowcheck) ./...
 ```
 
 The `workflow` command (`build`, `install`, `run`, `test`, `vet`, `list`)
-generates the registration of the functions marked `//workflow:workflow`,
-`//workflow:step [maxRetries=N]` or `//workflow:rollback` in every package of
-the build, and passes it to `go` with `-overlay`, so it is never written to
-your packages. A binary built with plain `go build` registers nothing, and the
+generates the registration of the functions marked `//use:workflow` or
+`//use:step [maxRetries=N]` in every package of the build, and passes it to
+`go` with `-overlay`, so it is never written to your packages. A binary built with plain `go build` registers nothing, and the
 Worlds refuse to execute deliveries with an empty `workflow.Registered()`.
 `workflow overlay` writes the overlay and prints its path, for tools that run
 `go` themselves.

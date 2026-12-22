@@ -19,10 +19,14 @@ var sectionTitles = []string{"Background", "Findings", "Outlook"}
 // once, waits out the providers' rate limit, summarizes each source
 // concurrently, drafts the sections concurrently, and compiles the report.
 //
-//workflow:workflow
-func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
+//use:workflow
+func generateReport(ctx context.Context, input GenerateReport) (_ GenerateReportResult, err error) {
 	// Close the progress stream if the run fails, so readers reach its end.
-	defer workflow.Rollback(ctx, failProgress, "report failed")
+	defer func() {
+		if err != nil {
+			workflow.Step(ctx, endProgress, "report failed")
+		}
+	}()
 
 	// Stage 1: search every provider at once. A failed search fails the stage.
 	queries := make([]sourceQuery, len(providers))
@@ -110,7 +114,7 @@ type sourceQuery struct {
 	Provider string
 }
 
-//workflow:step
+//use:step
 func searchSources(ctx context.Context, query sourceQuery) ([]Source, error) {
 	if err := simulateLatency(ctx, 300*time.Millisecond); err != nil {
 		return nil, err
@@ -130,7 +134,7 @@ func searchSources(ctx context.Context, query sourceQuery) ([]Source, error) {
 	}, nil
 }
 
-//workflow:step
+//use:step
 func summarizeSource(ctx context.Context, source Source) (string, error) {
 	if err := simulateLatency(ctx, 200*time.Millisecond); err != nil {
 		return "", err
@@ -144,7 +148,7 @@ type sectionInput struct {
 	Notes []string
 }
 
-//workflow:step
+//use:step
 func draftSection(ctx context.Context, input sectionInput) (Section, error) {
 	if err := simulateLatency(ctx, 400*time.Millisecond); err != nil {
 		return Section{}, err
@@ -160,7 +164,7 @@ type compileInput struct {
 	Sections []Section
 }
 
-//workflow:step
+//use:step
 func compileReport(ctx context.Context, input compileInput) (string, error) {
 	titles := make([]string, len(input.Sections))
 	for i, section := range input.Sections {
@@ -171,7 +175,7 @@ func compileReport(ctx context.Context, input compileInput) (string, error) {
 
 // writeProgress appends a line to the run's progress stream.
 //
-//workflow:step
+//use:step
 func writeProgress(ctx context.Context, line string) (struct{}, error) {
 	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: ProgressStream})
 	if err != nil {
@@ -184,7 +188,7 @@ func writeProgress(ctx context.Context, line string) (struct{}, error) {
 
 // endProgress writes a final line and closes the progress stream.
 //
-//workflow:step
+//use:step
 func endProgress(ctx context.Context, line string) (struct{}, error) {
 	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: ProgressStream})
 	if err != nil {
@@ -195,15 +199,6 @@ func endProgress(ctx context.Context, line string) (struct{}, error) {
 		return struct{}{}, err
 	}
 	return struct{}{}, writer.CloseStream()
-}
-
-// failProgress is the compensation that ends the progress stream of a run
-// that failed.
-//
-//workflow:rollback
-func failProgress(ctx context.Context, line string) error {
-	_, err := endProgress(ctx, line)
-	return err
 }
 
 // simulateLatency stands in for a call to an external service.

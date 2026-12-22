@@ -21,13 +21,6 @@ type StepOptions struct {
 	MaxRetries int
 }
 
-// rollbackRunner returns the Runner that executes the compensation fn as a
-// step named by fn's function name.
-func rollbackRunner[In any](fn func(context.Context, In) error, options ...StepOptions) worlds.Runner {
-	runner := stepRunner(func(ctx context.Context, input In) (struct{}, error) { return struct{}{}, fn(ctx, input) }, options...)
-	return worlds.NewStepRunner(worlds.StepName(fn), runner.MaxRetries(), runner.Run)
-}
-
 // stepRunner returns the Runner that executes the step fn, named by fn's
 // function name, with the retries the last of options sets.
 func stepRunner[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.Runner {
@@ -149,29 +142,6 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 			return struct{}{}, nil
 		},
 	}
-}
-
-// Rollback registers fn with input as a durable compensation for workflow
-// failure. Defer it after the work it reverses. Compensations run in
-// registration order, as steps that retry as fn's registration with
-// RegisterRollback allows. It panics with ErrNoWorkflow outside workflow
-// context.
-func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, input In) {
-	execution, ok := workflowExecutionFromContext(ctx)
-	if !ok {
-		panic(ErrNoWorkflow)
-	}
-	execution.AddRollback(func(ctx context.Context, execution *core.Execution) error {
-		result := core.DurableStep[In, struct{}](ctx, core.DurableStepOptions{
-			Execution: execution,
-			Name:      worlds.StepName(fn),
-		}, input)
-		if result.Err != nil {
-			return result.Err
-		}
-		// A compensation that fails is recorded and does not stop the others.
-		return Join(ctx, stepResult(execution, result))
-	})
 }
 
 // Now returns the current time. In workflow context it returns the replay
