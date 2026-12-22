@@ -1003,3 +1003,21 @@ func flowPayload(message worlds.WorkflowInvokePayload) worlds.QueuePayload {
 func batchInput(workflowName string, items ...worlds.QueueBatchItem) worlds.QueueBatchParams {
 	return worlds.QueueBatchParams{QueueName: worlds.WorkflowQueueName(workflowName), Items: items}
 }
+
+func TestWorldWithoutATopicPublishesToItsQueuesTopic(t *testing.T) {
+	world, err := New(Config{BaseURL: "https://app.example.com", Topics: map[string]string{"slow": "workflow-slow"}, Routes: map[string]string{"routed": "slow"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := worlds.WorkflowQueueName("workflow//example.com/app/flows//Generate.v2")
+	if got, want := world.topicOf(vqsSend{QueueName: queue}), "__wkf_workflow_workflow--example-com-app-flows--Generate-v2"; got != want {
+		t.Fatalf("topic = %q, want %q", got, want)
+	}
+	if !strings.HasPrefix(world.topicOf(vqsSend{QueueName: queue}), strings.TrimSuffix(TriggerTopic, "*")) {
+		t.Fatal("TriggerTopic does not consume the queue's topic")
+	}
+	send, err := world.prepareSend(worlds.WorkflowQueueName("routed"), flowPayload(worlds.WorkflowInvokePayload{RunID: "wrun_a"}), worlds.QueueOptions{})
+	if err != nil || world.topicOf(send) != "workflow-slow" {
+		t.Fatalf("routed topic = %q, %v", world.topicOf(send), err)
+	}
+}

@@ -2,6 +2,7 @@ package vercelworld
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -191,8 +192,11 @@ func (body cancelOnClose) Close() error {
 // vqsSend is one message ready to publish: its envelope, topic, deployment,
 // and the Vercel Queues options of its delivery.
 type vqsSend struct {
-	Body         []byte
-	Topic        string
+	Body []byte
+	// Topic is the topic of the queue's route, empty for none.
+	Topic string
+	// QueueName is the queue the message is sent to.
+	QueueName    string
 	DeploymentID string
 	// RunID and StepID name the run and step the message belongs to, by
 	// which Vercel links its invocation to them. RunID also picks the
@@ -250,16 +254,29 @@ func messageHeaders(send vqsSend) http.Header {
 	return header
 }
 
-// topicOf returns the topic send publishes to: its own, or Config.Topic.
+// TriggerTopic is the topic pattern of the queue/v2beta trigger that
+// consumes the deliveries of a World without Config.Topic, the Workflow SDK's
+// flow trigger.
+const TriggerTopic = worlds.WorkflowQueuePrefix + "*"
+
+// topicOf returns the topic send publishes to: its own, Config.Topic, or its
+// queue's.
 func (w *World) topicOf(send vqsSend) string {
-	if send.Topic != "" {
-		return send.Topic
-	}
-	return w.config.Topic
+	return cmp.Or(send.Topic, w.config.Topic, queueTopic(send.QueueName))
 }
 
-// publishVQS sends a message to send.Topic, or to Config.Topic when it is
-// empty, addressed to send.DeploymentID when it is set, and returns the
+// queueTopic returns the topic of queueName as the Workflow SDK names it.
+func queueTopic(queueName string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, queueName)
+}
+
+// publishVQS sends a message to the topic topicOf returns, addressed to
+// send.DeploymentID when it is set, and returns the
 // message ID Vercel Queues gave it: empty when it answers 202, as it does when
 // it fails over to another region and cannot name the message. A send that
 // fails transiently is sent again. A send Vercel Queues refuses because it

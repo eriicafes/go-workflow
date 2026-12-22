@@ -119,6 +119,7 @@ func (w *World) prepareSend(queueName string, message worlds.QueuePayload, opts 
 	send := vqsSend{
 		Body:           body,
 		Topic:          w.config.Topics[w.config.Routes[workflowName]],
+		QueueName:      queueName,
 		DeploymentID:   deploymentID,
 		RunID:          message.RunID(),
 		IdempotencyKey: opts.IdempotencyKey,

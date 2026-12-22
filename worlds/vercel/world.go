@@ -50,7 +50,10 @@ type Config struct {
 	// x-vercel-queue-region header.
 	QueueURL string
 	// Topic is the Vercel Queues topic that deliveries of unrouted workflows
-	// are published to. It is required.
+	// are published to. Empty publishes each to its queue's topic, as the
+	// Workflow SDK does: the queue name with every character other than a
+	// letter, digit, - or _ replaced by -, such as __wkf_workflow_<name>,
+	// which a trigger on TriggerTopic consumes.
 	Topic string
 	// Topics names further Vercel Queues topics by queue name, for Routes.
 	Topics map[string]string
@@ -162,12 +165,9 @@ type World struct {
 }
 
 // New returns a World for config without contacting Vercel. It returns an
-// error when BaseURL or Topic is missing, when a route names a queue without
-// a topic, or when Token is set without ProjectID.
+// error when a route names a queue without a topic, or when Token is set
+// without ProjectID.
 func New(config Config) (*World, error) {
-	if config.Topic == "" {
-		return nil, errors.New("workflow/vercel: topic is required")
-	}
 	for workflow, queue := range config.Routes {
 		if config.Topics[queue] == "" {
 			return nil, fmt.Errorf("workflow/vercel: workflow %s is routed to queue %q, which has no topic", workflow, queue)
@@ -343,9 +343,9 @@ func Webhook(world *World) http.Handler { return worlds.WebhookHandler(world) }
 // for its next delivery when the runtime asks for a redelivery, and answers
 // 500 to one that fails, so Vercel redelivers it.
 //
-// Deploy it only as a function with a queue/v2beta trigger for Config.Topic.
-// Vercel does not expose such functions publicly, so the handler does not
-// authenticate requests.
+// Deploy it only as a function with a queue/v2beta trigger on TriggerTopic,
+// or on Config.Topic when it is set. Vercel does not expose such functions
+// publicly, so the handler does not authenticate requests.
 //
 // It panics with worlds.ErrNoRunners when executor holds no runners (see
 // worlds.CheckExecutor).
