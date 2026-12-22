@@ -73,8 +73,9 @@ type Config struct {
 	TeamID      string
 	Environment string
 	// GitBranch is the git branch whose newest ready preview deployment
-	// ResolveLatestDeploymentID starts from outside a deployment, when
-	// Environment is preview.
+	// ResolveLatestDeploymentID starts from when Environment is preview. It
+	// is only read outside a deployment, such as from a script or a CLI: a
+	// deployment resolves from itself.
 	GitBranch string
 	// BackendURL is the root of the workflow API. Empty uses
 	// DefaultBackendURL, or DefaultProxyURL with Token, unless the

@@ -335,7 +335,8 @@ production, and the newest deployment of the same git branch in a preview.
   deployment.
 - **Outside a deployment** it starts from the newest ready deployment of
   `ProjectID` in `Environment`, listed with `Token` or `VERCEL_TOKEN`. A
-  preview needs `GitBranch`.
+  preview needs `GitBranch`. Code running in a deployment sets none of
+  these: the same code starts runs in production and in previews.
 - **Failures fail the start.** A run is not started on another deployment
   than the one asked for. A 404 usually means the token resolved to a team
   that does not own the deployment: set `TeamID`.
