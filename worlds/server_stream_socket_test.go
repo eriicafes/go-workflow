@@ -312,6 +312,47 @@ func TestHTTPClientWritesStreamsOverTheSocket(t *testing.T) {
 	}
 }
 
+func TestHTTPClientWritesThroughRPCWithoutAStreamSocket(t *testing.T) {
+	world := testworld.New(nil)
+	defer world.Close()
+	ctx := context.Background()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	upgrades := &atomic.Int32{}
+	rpc := worlds.RPCHandler(world)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			upgrades.Add(1)
+		}
+		rpc.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	client := worlds.NewHTTPClient(server.URL)
+	if _, err := client.Spec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := client.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if err := writer.Write(ctx, [][]byte{[]byte("a")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := upgrades.Load(); got != 0 {
+		t.Fatalf("client asked for %d sockets", got)
+	}
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out"})
+	if err != nil || len(chunks.Data) != 1 || !chunks.Done {
+		t.Fatalf("stream = %#v err=%v", chunks, err)
+	}
+}
+
 // scriptedSocket serves a stream socket that answers each request with the
 // meta answer returns for it, and records the requests' types and IDs.
 type scriptedSocket struct {
