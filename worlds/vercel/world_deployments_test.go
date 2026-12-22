@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -11,74 +12,62 @@ import (
 func TestResolveLatestDeploymentID(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	all, _, _ := newWorlds(t, 2)
-	old, production := all[0], all[1]
-	old.config.DeploymentID, production.config.DeploymentID = "dpl_old", "dpl_production"
-	server := httptest.NewServer(HTTP(production))
-	defer server.Close()
-	old.latestURL = server.URL + "/v1/workflow" + deploymentRouteSuffix
-	latest := func() string {
-		t.Helper()
-		id, err := old.ResolveLatestDeploymentID(ctx)
-		if err != nil {
-			t.Fatal(err)
+	all, _, _ := newWorlds(t, 1)
+	world := all[0]
+	t.Setenv("VERCEL", "1")
+	t.Setenv("VERCEL_TOKEN", "user-token")
+	world.config.OIDCToken = func(context.Context) (string, error) { return "test-oidc", nil }
+	world.config.DeploymentID, world.config.TeamID = "dpl_current", "team_1"
+	var requests []string
+	api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests = append(requests, request.Header.Get("Authorization")+" "+request.URL.String())
+		switch {
+		case request.URL.Path == "/v6/deployments":
+			_, _ = writer.Write([]byte(`{"deployments":[{"uid":"dpl_source"}]}`))
+		case request.URL.Path == "/v1/workflow/resolve-latest-deployment/dpl_missing":
+			http.Error(writer, "not found", http.StatusNotFound)
+		case strings.HasPrefix(request.URL.Path, "/v1/workflow/resolve-latest-deployment/"):
+			_, _ = writer.Write([]byte(`{"id":"dpl_latest"}`))
+		default:
+			http.NotFound(writer, request)
 		}
-		return id
+	}))
+	defer api.Close()
+	world.apiURL = api.URL
+
+	// In a deployment, Vercel's API answers for it, asked with the OIDC token,
+	// which names the deployment's own team, rather than VERCEL_TOKEN.
+	if id, err := world.ResolveLatestDeploymentID(ctx); err != nil || id != "dpl_latest" {
+		t.Fatalf("latest = %q, %v", id, err)
+	}
+	if want := "Bearer test-oidc /v1/workflow/resolve-latest-deployment/dpl_current?teamId=team_1"; len(requests) != 1 || requests[0] != want {
+		t.Fatalf("requests = %q, want %q", requests, want)
 	}
 
-	if got := latest(); got != "dpl_production" {
-		t.Fatalf("latest = %q, want the deployment serving the route", got)
+	// Outside a deployment, it starts from the project's newest ready
+	// deployment in its environment, asked with VERCEL_TOKEN.
+	t.Setenv("VERCEL", "")
+	requests = nil
+	world.config.DeploymentID, world.config.ProjectID, world.config.Environment, world.config.GitBranch = "", "prj_1", "preview", "main"
+	if id, err := world.ResolveLatestDeploymentID(ctx); err != nil || id != "dpl_latest" {
+		t.Fatalf("latest outside a deployment = %q, %v", id, err)
 	}
-	production.config.DeploymentID = "dpl_next"
-	if got := latest(); got != "dpl_production" {
-		t.Fatalf("cached latest = %q, want dpl_production until it expires", got)
+	if len(requests) != 2 || requests[0] != "Bearer user-token /v6/deployments?branch=main&limit=1&projectId=prj_1&state=READY&target=preview&teamId=team_1" || !strings.Contains(requests[1], "/resolve-latest-deployment/dpl_source") {
+		t.Fatalf("requests = %q", requests)
 	}
-	old.latestAt = time.Time{}
-	if got := latest(); got != "dpl_next" {
-		t.Fatalf("expired latest = %q, want dpl_next", got)
+	world.config.GitBranch = ""
+	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil || !strings.Contains(err.Error(), "GitBranch") {
+		t.Fatalf("latest preview without a branch = %v, want a GitBranch error", err)
+	}
+	world.config.ProjectID = ""
+	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil {
+		t.Fatal("latest without a deployment or project resolved")
 	}
 
-	// A failed request leaves the run on the deployment that starts it.
-	missing := httptest.NewServer(http.NotFoundHandler())
-	defer missing.Close()
-	old.latestURL, old.latestAt = missing.URL, time.Time{}
-	if got := latest(); got != "" {
-		t.Fatalf("latest after a failed request = %q, want none", got)
-	}
-}
-
-func TestLatestDeploymentOnlyInProduction(t *testing.T) {
-	for env, want := range map[string]bool{"production": true, "preview": false, "": false} {
-		t.Setenv("VERCEL_ENV", env)
-		world, err := New(Config{BaseURL: "https://app.example.com", Topic: "workflow", DeploymentID: "dpl_1"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := world.latestURL != ""; got != want {
-			t.Errorf("VERCEL_ENV=%q: looks up the latest deployment = %v, want %v", env, got, want)
-		}
-	}
-}
-
-func TestLatestDeploymentRouteIsOnTheProductionDomain(t *testing.T) {
-	t.Setenv("VERCEL_ENV", "production")
-	t.Setenv("VERCEL_URL", "app-abc123.vercel.app")
-	t.Setenv("VERCEL_PROJECT_PRODUCTION_URL", "app.example.com")
-	for _, test := range []struct {
-		config Config
-		want   string
-	}{
-		{Config{}, "https://app.example.com/v1/workflow/deployment"},
-		{Config{HTTPPrefix: "/internal/workflow"}, "https://app.example.com/internal/workflow/deployment"},
-		{Config{BaseURL: "https://custom.example.com/app"}, "https://custom.example.com/app/v1/workflow/deployment"},
-	} {
-		test.config.Topic, test.config.DeploymentID = "workflow", "dpl_1"
-		world, err := New(test.config)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if world.latestURL != test.want {
-			t.Errorf("%+v: deployment route = %q, want %q", test.config, world.latestURL, test.want)
-		}
+	// A deployment the token's team cannot see fails with a hint to set the
+	// team.
+	world.config.DeploymentID = "dpl_missing"
+	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil || !strings.Contains(err.Error(), "Config.TeamID") {
+		t.Fatalf("latest of a deployment of another team = %v, want a TeamID hint", err)
 	}
 }
