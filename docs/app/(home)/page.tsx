@@ -45,7 +45,7 @@ const features = [
   },
   {
     title: 'Caught at vet time',
-    body: 'workflowcheck flags goroutines, select, map iteration, time.Now, and I/O in runners before they ship.',
+    body: 'workflowcheck flags goroutines, select, map iteration, time.Now, and I/O in workflows before they ship.',
     href: '/docs/tooling/analyzer',
   },
 ];
@@ -90,7 +90,7 @@ export default async function HomePage() {
         <SectionHeading
           eyebrow="Write"
           title="Plain Go, made durable"
-          body="A runner is an ordinary function. The runtime turns each call into an event and replays it on the next delivery."
+          body="A workflow function is an ordinary function. The runtime turns each call into an event and replays it on the next delivery."
         />
         <div className="mt-10 grid gap-px overflow-hidden rounded-2xl border bg-fd-border sm:grid-cols-2 lg:grid-cols-3">
           {features.map((f) => (

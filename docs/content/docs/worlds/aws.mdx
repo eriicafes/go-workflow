@@ -45,13 +45,13 @@ if err != nil {
 Deploy two Lambda functions:
 
 ```go
-// Queue worker: SQS event source mapping, registers runners.
+// Queue worker: SQS event source mapping, registers workflow functions.
 registry := workflow.Registered()
 lambda.Start(awsworld.Queue(world, registry))
 ```
 
 ```go
-// Client-facing API: Function URL, needs no runners.
+// Client-facing API: Function URL, needs no workflow functions.
 lambdaurl.Start(awsworld.HTTP(world))
 ```
 

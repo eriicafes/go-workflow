@@ -326,7 +326,7 @@ func Webhook(world *World) http.Handler { return worlds.WebhookHandler(world) }
 // or on Config.Topic when it is set. Vercel does not expose such functions
 // publicly, so the handler does not authenticate requests.
 //
-// It panics with worlds.ErrNoRunners when executor holds no runners (see
+// It panics with worlds.ErrNoFunctions when executor holds no functions (see
 // worlds.CheckExecutor).
 func Queue(world *World, executor worlds.Executor) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {

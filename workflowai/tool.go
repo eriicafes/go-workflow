@@ -157,7 +157,7 @@ type Executor interface {
 }
 
 // ExecuteFunc is a function that executes tool calls. A call blocks the
-// runner until f returns, so ExecuteFunc calls do not overlap each other.
+// workflow until f returns, so ExecuteFunc calls do not overlap each other.
 type ExecuteFunc func(ctx context.Context, input json.RawMessage, options ToolCallOptions) (any, error)
 
 // Execute calls f and returns its settled result.

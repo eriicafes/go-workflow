@@ -1,6 +1,6 @@
 ---
 title: "Development Loop"
-description: "Reloads, runner checks, and the web UI in one local setup."
+description: "Reloads, workflow checks, and the web UI in one local setup."
 icon: RefreshCw
 ---
 
@@ -47,7 +47,7 @@ npm install --save-dev workflow @workflow/world-remote
 
 The application opens the World, runs the worker in a goroutine, and uses the
 World directly through `workflow.NewClient`. No network hop sits between the
-application and the World. The worker runs every runner the imported
+application and the World. The worker runs every workflow the imported
 `workflows` package registers, from `workflow.Registered()`. The World's HTTP handler is mounted on the
 application's own mux under `/v1/workflow/`, so the web UI can reach it, and at
 `worlds.WebhookPath`, where webhooks are served.
@@ -148,16 +148,16 @@ go run ./cmd/dev
   or reload with the registration of the functions its directives mark, as the
   [`workflow` command](/docs/tooling/codegen) does.
 - **`workflowdev.Check("./...")`** runs the analyzer before each build (see
-  [below](#_4-check-runners-on-every-reload)).
+  [below](#_4-check-workflow-functions-on-every-reload)).
 
 </Step>
 
 <Step>
 
-### Check runners on every reload
+### Check workflow functions on every reload
 
 The `Prepare` hook above runs the [analyzer](/docs/tooling/analyzer) before go-dev
-starts or reloads the application. A runner that starts a goroutine, calls
+starts or reloads the application. A workflow that starts a goroutine, calls
 `time.Now`, or does I/O outside a step stops the reload with the diagnostic,
 before the broken code can record events.
 
@@ -200,7 +200,7 @@ public routes or [protect the client endpoints](/docs/worlds#protecting-the-clie
 
 ## Splitting later
 
-Nothing here ties you to one process. When you deploy, the same runners and
+Nothing here ties you to one process. When you deploy, the same workflow functions and
 workflow types work with a separate worker, a queue-triggered function, or
 several application instances sharing one World. See
 [Application and Worker](/docs/deployment).

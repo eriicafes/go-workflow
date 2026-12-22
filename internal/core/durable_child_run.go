@@ -44,7 +44,7 @@ func AwaitChildRun(execution *Execution, child worlds.RunID, readFinished ReadFi
 	d.toCheck = append(d.toCheck, child)
 	switch {
 	case d.parked:
-		// A parked loop takes the new children once the runner waits, so
+		// A parked loop takes the new children once the workflow waits, so
 		// children awaited together are read together.
 		d.nudged = true
 	case !d.running:

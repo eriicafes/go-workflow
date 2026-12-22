@@ -21,11 +21,11 @@ type StepOptions struct {
 	MaxRetries int
 }
 
-// stepRunner returns the Runner that executes the step fn, named by fn's
-// function name, with the retries the last of options sets.
-func stepRunner[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.Runner {
+// stepFunction returns the StepFunction that executes the step fn, named by
+// fn's function name, with the retries the last of options sets.
+func stepFunction[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.StepFunction {
 	option := stepOptions(options)
-	return worlds.NewStepRunner(worlds.StepName(fn), option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
+	return worlds.NewStepFunction(worlds.StepName(fn), option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
 		var args core.StepArgs[In]
 		if err := devalue.Unmarshal(input, &args); err != nil {
 			return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
@@ -66,7 +66,7 @@ func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, e
 // promise fails with ErrNoWorkflow.
 //
 // The step is identified by fn's function name and the ID it draws from the
-// run's seed, so the runner must declare its steps in the same order on every
+// run's seed, so the workflow must declare its steps in the same order on every
 // replay. fn must be registered with RegisterStep in the Registry of the Worlds
 // that execute the run, which also sets how often it is retried on error. fn is
 // executed at least once and should be idempotent.
@@ -146,8 +146,8 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 
 // Now returns the current time. In workflow context it returns the replay
 // clock, which starts at the run's creation time and moves forward to the
-// creation time of each result as it is delivered to the runner, so every
-// replay reads the same time at the same point. A runner reads time only
+// creation time of each result as it is delivered to the workflow, so every
+// replay reads the same time at the same point. A workflow reads time only
 // through Now. Elsewhere, including step context, it returns time.Now().
 func Now(ctx context.Context) time.Time {
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
@@ -158,7 +158,7 @@ func Now(ctx context.Context) time.Time {
 
 // RandReader returns a reader of random bytes for workflow code. The bytes
 // are drawn from the run's seed, so every replay reads the same bytes in the
-// same order. A runner reads randomness only through RandReader. Outside
+// same order. A workflow reads randomness only through RandReader. Outside
 // workflow context, including step context, its Read returns ErrNoWorkflow.
 func RandReader(ctx context.Context) io.Reader {
 	execution, ok := workflowExecutionFromContext(ctx)

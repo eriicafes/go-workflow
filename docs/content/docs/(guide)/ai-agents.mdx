@@ -35,7 +35,7 @@ Each chat turn is one run:
 
 1. The client posts the conversation as UI messages, and the server starts a
    run with them.
-2. The runner builds a `WorkflowAgent` and calls `Stream`. Every model call is
+2. The workflow builds a `WorkflowAgent` and calls `Stream`. Every model call is
    a step that writes its parts to the run's [stream](/docs/streams) as they
    arrive, and every tool call runs its tool, usually as a step.
 3. The server relays the run's stream to the client as a UI message stream.
@@ -68,10 +68,10 @@ type ChatResult struct {
 }
 ```
 
-## Writing the runner
+## Writing the workflow
 
-The runner lives in the same package as the type. Build the model and the
-agent in the runner. Every replay and step delivery builds them again, so the
+The workflow lives in the same package as the type. Build the model and the
+agent in the workflow. Every replay and step delivery builds them again, so the
 model is never serialized or stored: `WorkflowAgentOptions.Model` is any go-ai
 `provider.LanguageModel`.
 
@@ -125,7 +125,7 @@ func chat(ctx context.Context, input Chat) (ChatResult, error) {
 }
 ```
 
-Building clients and models in the runner is fine as long as building does
+Building clients and models in the workflow is fine as long as building does
 no I/O. Values read while building, such as a key from the environment, are
 read again on every replay and delivery, so rotated credentials are picked up.
 Credentials that need I/O to fetch belong in a provider that resolves them per
@@ -220,7 +220,7 @@ Choose an executor by where the work should run:
 The calls of a step run concurrently, like the AI SDK's. `ExecuteStep`
 starts its steps in the background, so a step's calls run
 at the same time and their results reach the model in the order the model made
-the calls. An `ExecuteFunc` blocks the runner until it returns, so its calls
+the calls. An `ExecuteFunc` blocks the workflow until it returns, so its calls
 run one at a time. `ToolCallConcurrency` in `WorkflowAgentOptions` or `CallOptions` limits
 how many calls run at once, including approved calls; `1` runs them one at a
 time in the model's order. A custom `Executor` returns a `workflow.Result`, such as one from
@@ -470,7 +470,7 @@ itinerary := result.Output.(Itinerary)
 
 The output is parsed from the last step's text when that step did not call
 tools, so a turn that stops for approval has no output. A parse failure fails
-the call like any other error. In the runner `Result.Output` holds the
+the call like any other error. In the workflow `Result.Output` holds the
 output's type; a run's JSON result holds it as JSON.
 
 ## Failures and retries

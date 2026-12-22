@@ -84,7 +84,7 @@ Step "example.com/shop.chargeCard" failed after 3 retries: card declined
 ```
 
 `errors.Is` and `errors.As` still reach the last error through it, so a
-runner matches its own errors the same way whether a step failed at once or
+workflow matches its own errors the same way whether a step failed at once or
 after its retries:
 
 ```go
@@ -118,7 +118,7 @@ fatal when it has a `Fatal() bool` method that returns true.
 
 <Callout type="info" title="Steps only">
 `FatalError` and `RetryableError` only change how a step is retried, so return
-them from step functions, [compensations](/docs/compensations) included. Runs are never retried: a runner
+them from step functions, [compensations](/docs/compensations) included. Runs are never retried: a workflow
 that returns an error fails its run whether or not the error is wrapped.
 </Callout>
 
@@ -138,11 +138,11 @@ func sendInvoice(ctx context.Context, invoice Invoice) (struct{}, error) {
 
 ## Failing a run
 
-A runner fails its run by returning an error or panicking. Runs are not
-retried, so there is no need to wrap a runner's error in `FatalError`. Error panics preserve
+A workflow fails its run by returning an error or panicking. Runs are not
+retried, so there is no need to wrap a workflow's error in `FatalError`. Error panics preserve
 the original error; other panic values become `workflow: panic: <value>` errors.
 Before the run is marked failed, deferred [compensations](/docs/compensations)
-that check the runner's returned error run in Go's defer order, with the last
+that check the workflow's returned error run in Go's defer order, with the last
 defer first. A panic leaves that error unset, so they don't run. The run's error
 is recorded as a `*workflow.Error`, and `Run.Value` returns it as the cause
 of a `*workflow.RunFailedError`, which also holds the run's ID and error
@@ -155,7 +155,7 @@ if errors.Is(err, ErrCardDeclined) {
 }
 ```
 
-A runner may also handle a step's error and keep going, for example by
+A workflow may also handle a step's error and keep going, for example by
 retrying with different input or taking another branch.
 
 ### Failures the runtime records
@@ -166,15 +166,15 @@ and tools use to sort failures:
 
 | Error code | The run failed because | Matches |
 | --- | --- | --- |
-| `USER_ERROR` | The runner returned an error or panicked. | The runner's error |
-| `WORKFLOW_NOT_REGISTERED` | The worker has no runner for the run's workflow. | `worlds.ErrWorkflowNotRegistered` |
+| `USER_ERROR` | The workflow returned an error or panicked. | The workflow's error |
+| `WORKFLOW_NOT_REGISTERED` | The worker has no workflow for the run's workflow. | `worlds.ErrWorkflowNotRegistered` |
 | `CORRUPTED_EVENT_LOG` | Its replay kept [diverging](/docs/replay#replay-divergence) from its event log. | `worlds.ErrCorruptedEventLog` |
 | `DEPLOYMENT_MISMATCH` | Its deliveries kept reaching a deployment other than the one it is [pinned to](/docs/replay#pinning-runs-to-a-deployment). | `worlds.ErrDeploymentMismatch` |
 | `MAX_EVENTS_EXCEEDED` | Its event log reached the most events a run may hold. | `worlds.ErrMaxEventsExceeded` |
 | `REPLAY_TIMEOUT` | Replaying it kept taking longer than a delivery may replay for. | A `FatalError` |
 
 None of these run the run's [compensations](/docs/compensations), except a
-runner's own returned error.
+workflow's own returned error.
 
 A World may limit how many events a run records, and report the limit with
 the run's `run_created` and `run_started` and each page of its log
@@ -194,7 +194,7 @@ built-in Worlds set the Workflow SDK's limits:
 World that sets none.
 
 A flow delivery may spend 240 seconds replaying: reading the log, running the
-runner between steps, and writing events. `WORKFLOW_REPLAY_TIMEOUT_MS` sets
+workflow between steps, and writing events. `WORKFLOW_REPLAY_TIMEOUT_MS` sets
 another budget, from 30 seconds to 780 seconds. The time its inline steps'
 functions run and the time it waits for other work do not count. A delivery
 that passes the budget fails, so the queue delivers its message again, and the
@@ -205,7 +205,7 @@ A step's message is delivered again on purpose while the step retries, so
 the limit of 48 deliveries does not fail a step by itself. Past it, a step
 that no delivery has started, retried, or scheduled for an hour fails with
 `Step "..." failed with MAX_DELIVERIES_EXCEEDED`, a fatal error that the
-runner can handle like any step failure.
+workflow can handle like any step failure.
 
 A step whose arguments or return value cannot be encoded fails without
 retrying with a `*workflow.SerializationError`, whose message is
@@ -213,7 +213,7 @@ retrying with a `*workflow.SerializationError`, whose message is
 value` followed by the encoding error. It is recorded as an Error named
 `SerializationError`, as the Workflow SDK records it. A step function's
 failure to decode its input, and a payload that fails to decrypt, reach the
-runner as ordinary errors. The runner can handle any of them, and a run that
+workflow as ordinary errors. The workflow can handle any of them, and a run that
 returns one fails with `USER_ERROR`.
 
 ## Returned errors

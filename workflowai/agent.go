@@ -323,7 +323,7 @@ type Response struct {
 // WorkflowAgent is an agent whose loop runs as a durable workflow. Each model
 // call is a step, and each tool call runs its tool's Execute in workflow
 // context. Create the agent and call Stream or Generate inside a workflow
-// runner.
+// function.
 type WorkflowAgent struct {
 	options WorkflowAgentOptions
 }

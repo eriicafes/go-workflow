@@ -5,12 +5,12 @@ icon: GitFork
 ---
 
 Start work before waiting for its result to let steps run in parallel across
-workers. Keep the runner itself sequential so replay follows recorded event
+workers. Keep the workflow itself sequential so replay follows recorded event
 order.
 
 ## Starting work
 
-`workflow.Background` starts a step without waiting. When the runner waits,
+`workflow.Background` starts a step without waiting. When the workflow waits,
 the flow delivery runs up to three new steps at the same time and queues the
 rest for other workers. See
 [Running steps inline](/docs/steps#running-steps-inline). Read its result when
@@ -20,7 +20,7 @@ you need it:
 profile := workflow.Background(ctx, fetchProfile, userID)
 orders := workflow.Background(ctx, fetchOrders, userID)
 
-// Both steps can run while the runner waits for the profile.
+// Both steps can run while the workflow waits for the profile.
 profileValue, err := profile.Value(ctx)
 if err != nil {
 	return Output{}, err
@@ -38,7 +38,7 @@ A result's `Unwrap` method also waits, but panics on failure. Use `Value`
 when you need to handle the error. `workflow.Step` combines `Background` and
 `Value` in one call.
 
-A step or timer starts when the runner waits, so one the runner declares and
+A step or timer starts when the workflow waits, so one the workflow declares and
 then returns without waiting for anything never runs. The run records it as
 it ends, with a `step_created` or `wait_created` before its final event, so
 the log shows the work that was declared and left behind.
@@ -154,7 +154,7 @@ return Output{Profile: profile.Unwrap(ctx), Orders: orders.Unwrap(ctx)}, nil
 
 Groups start observing members when first awaited.
 After that, the first member failure cancels `groupCtx`, including when the
-runner is waiting on other work. Steps must observe their context to stop.
+workflow is waiting on other work. Steps must observe their context to stop.
 Wait returns the first failure after every member settles and cancels the
 context on return. Call Wait after adding the work.
 

@@ -99,7 +99,7 @@ run's.
 | Type | Records |
 | --- | --- |
 | `run_created` | A new run with its workflow name, input, attributes, and the `deploymentId` it is pinned to. Always the first event; its `specVersion` is the run's, which a World mints with `worlds.MintedSpecVersion`: 9, 10 when it admits rate limits, and 11 when it also admits locks. |
-| `run_started` | A flow started replaying the runner. |
+| `run_started` | A flow started replaying the workflow. |
 | `run_completed` | The run's output. |
 | `run_failed` | The run's error. |
 | `run_cancelled` | The run was cancelled, with the `cancelReason` its caller gave, if any. |

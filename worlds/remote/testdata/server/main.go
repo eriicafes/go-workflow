@@ -41,23 +41,23 @@ type Nap struct {
 }
 
 func main() {
-	runners := new(workflow.Registry)
-	workflow.Register(runners, func(ctx context.Context, input Review) (Decision, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input Review) (Decision, error) {
 		return workflow.CreateHook[Decision](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
 	})
-	workflow.Register(runners, func(ctx context.Context, _ Nap) (string, error) {
+	workflow.Register(registry, func(ctx context.Context, _ Nap) (string, error) {
 		if err := workflow.Sleep(ctx, time.Hour); err != nil {
 			return "", err
 		}
 		return "rested", nil
 	})
-	var executor worlds.Executor = runners
+	var executor worlds.Executor = registry
 	token := os.Getenv("WORKFLOW_REMOTE_TOKEN")
 	if url := os.Getenv("SERVER_REMOTE_URL"); url != "" {
 		executor = worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(url), Token: token}
 	}
 	world := testworld.New(executor)
-	options := []worlds.HTTPOption{worlds.WithManifest(worlds.RunnerManifest(runners.Runners()))}
+	options := []worlds.HTTPOption{worlds.WithManifest(registry.Functions().Manifest())}
 	if token != "" {
 		options = append(options, worlds.WithClientToken(token))
 	}

@@ -1725,10 +1725,10 @@ type SDKAgentChat struct {
 
 func (SDKAgentChat) Workflow(workflowai.Result) {}
 
-// sdkAgentContext changes the context SDKAgentChatRunner calls Stream with.
+// sdkAgentContext changes the context SDKAgentChatWorkflow calls Stream with.
 var sdkAgentContext func(ctx context.Context) (context.Context, error)
 
-func SDKAgentChatRunner(ctx context.Context, input SDKAgentChat) (workflowai.Result, error) {
+func SDKAgentChatWorkflow(ctx context.Context, input SDKAgentChat) (workflowai.Result, error) {
 	if sdkAgentContext != nil {
 		var err error
 		if ctx, err = sdkAgentContext(ctx); err != nil {
@@ -1758,7 +1758,7 @@ func sdkAgentSetup(responses ...func() ([]provider.StreamChunk, error)) {
 // stream, and the names of its steps.
 func sdkAgentStream(t *testing.T, messages []workflowai.ModelMessage) (workflowai.Result, []workflowai.ModelCallStreamPart, []string, error) {
 	t.Helper()
-	world := testworld.New(testRunners(SDKAgentChatRunner))
+	world := testworld.New(testRegistry(SDKAgentChatWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, SDKAgentChat{Messages: messages})
@@ -1793,7 +1793,7 @@ func sdkAgentStream(t *testing.T, messages []workflowai.ModelMessage) (workflowa
 // steps.
 func sdkAgentSteps(t *testing.T, messages []workflowai.ModelMessage) (workflowai.Result, []string, error) {
 	t.Helper()
-	world := testworld.New(testRunners(SDKAgentChatRunner))
+	world := testworld.New(testRegistry(SDKAgentChatWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, SDKAgentChat{Messages: messages})

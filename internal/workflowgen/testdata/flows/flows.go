@@ -29,7 +29,7 @@ func Render(ctx context.Context, name string) (string, error) { return name, nil
 //
 //use:step maxRetries=5
 func Upload(ctx context.Context, name string) (string, error) {
-	return "linked-runner-marker " + name, nil
+	return "linked-workflow-marker " + name, nil
 }
 
 // notify is an unexported step that is never retried.

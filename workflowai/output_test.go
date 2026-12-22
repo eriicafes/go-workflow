@@ -35,7 +35,7 @@ func TestStreamOutput(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// In the runner the output has the Output's type. The run's JSON
+		// In the workflow the output has the Output's type. The run's JSON
 		// result holds it as JSON.
 		mu.Lock()
 		defer mu.Unlock()

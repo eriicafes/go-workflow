@@ -123,8 +123,8 @@ func WithEncryptionKeyFunc(keyFunc worlds.EncryptionKeyFunc) Option {
 
 // New returns a World that executes deliveries with executor in-process, each
 // in its own goroutine once it is due. A nil executor fails each run as
-// unregistered. It panics with worlds.ErrNoRunners when executor holds no
-// runners (see worlds.CheckExecutor), as when a test of workflows marked with
+// unregistered. It panics with worlds.ErrNoFunctions when executor holds no
+// workflow functions (see worlds.CheckExecutor), as when a test of workflows marked with
 // //use: directives does not run through the workflow command.
 func New(executor worlds.Executor, options ...Option) *World {
 	return newWorld(true, executor, options)

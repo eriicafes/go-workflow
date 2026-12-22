@@ -23,7 +23,7 @@ type SetAttributesOptions struct {
 // message. The last options apply.
 //
 // In workflow context the write draws its ID from the run's seed, so the
-// runner must reach its writes in the same order on every replay, and it
+// workflow must reach its writes in the same order on every replay, and it
 // returns once the write is recorded. In step context it records the write
 // for the step's attempt at once. Elsewhere it returns ErrNoWorkflow.
 func SetAttributes(ctx context.Context, attributes map[string]*string, options ...SetAttributesOptions) error {

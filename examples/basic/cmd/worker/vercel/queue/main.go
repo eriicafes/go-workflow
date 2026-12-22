@@ -20,9 +20,9 @@ func main() {
 		log.Fatal(err)
 	}
 
-	runners := workflow.Registered()
+	registry := workflow.Registered()
 
 	address := cmp.Or(os.Getenv("PORT"), ":8081")
 	log.Printf("workflow queue worker listening on %s", address)
-	log.Fatal(http.ListenAndServe(address, vercelworld.Queue(world, runners)))
+	log.Fatal(http.ListenAndServe(address, vercelworld.Queue(world, registry)))
 }

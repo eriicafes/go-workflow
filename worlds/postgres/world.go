@@ -312,8 +312,8 @@ type WorkerOptions struct {
 }
 
 // Worker runs the loop that executes deliveries with executor. A nil executor
-// fails each run as unregistered, and one that holds no runners returns
-// worlds.ErrNoRunners at once (see worlds.CheckExecutor). It blocks until ctx is cancelled, waits for
+// fails each run as unregistered, and one that holds no functions returns
+// worlds.ErrNoFunctions at once (see worlds.CheckExecutor). It blocks until ctx is cancelled, waits for
 // in-flight deliveries to return, and returns ctx.Err(). Any number of workers
 // in any number of processes may share one database, and each delivery runs on
 // one worker at a time. With Config.Retention set, it also deletes expired

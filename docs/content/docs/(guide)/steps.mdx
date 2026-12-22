@@ -10,7 +10,7 @@ the recorded result.
 
 ## Calling a step
 
-Write a named function and call it from a runner with `workflow.Step`:
+Write a named function and call it from a workflow with `workflow.Step`:
 
 ```go
 func findSources(ctx context.Context, topic string) ([]string, error) {
@@ -54,18 +54,18 @@ method, is registered by hand, here in the default registry:
 workflow.RegisterStep(nil, payments.charge, workflow.StepOptions{MaxRetries: 0})
 ```
 
-The first call suspends the runner. The flow delivery then runs the step
+The first call suspends the workflow. The flow delivery then runs the step
 itself, or queues a step delivery for it, and replay continues with its
 recorded output once it finishes. To start work without waiting, use
 `workflow.Background`. See [Concurrency](/docs/concurrency).
 
 ## Running steps inline
 
-When the runner waits for a result and nothing else is recorded, the flow
+When the workflow waits for a result and nothing else is recorded, the flow
 delivery runs the new steps it declared itself, up to three at once by
-default, and queues a step delivery for each of the rest. The waiting runner
+default, and queues a step delivery for each of the rest. The waiting workflow
 does not stop: as each inline step finishes, its result is recorded and the
-runner continues from where it waited, while the others keep running. A chain
+workflow continues from where it waited, while the others keep running. A chain
 of steps that each need the previous result finishes in one delivery, with no
 queue round trip, and a `Select`, `All`, or group reacts to the first result
 as it would to a step delivery's.
@@ -105,11 +105,11 @@ deliveries with a ctx deadline before that limit, or turn inline steps off.
 
 ## Writing reliable steps
 
-Pass the state a step needs through its input. Capturing runner variables in a
+Pass the state a step needs through its input. Capturing workflow variables in a
 closure hides that state from the event log. The [analyzer](/docs/tooling/analyzer)
 reports these captures.
 
-Keep workflow operations in the runner. Calling `Step` from inside a step
+Keep workflow operations in the workflow. Calling `Step` from inside a step
 returns `workflow.ErrNoWorkflow`. A step should call services and other Go
 functions directly.
 
@@ -210,10 +210,10 @@ Each step attempt also records how long its code ran in the
 `workflow.step.status` set to `ok` or `error`. It uses the global meter
 provider, so set one with `otel.SetMeterProvider` to export it.
 
-A step runs with the context the runner passed to it. So a span context the
-runner puts in that context becomes the parent of the step's span, and the
+A step runs with the context the workflow passed to it. So a span context the
+workflow puts in that context becomes the parent of the step's span, and the
 step's own instrumented I/O nests under it. Rebuild the span context the same
 way on every replay, for example from a trace context recorded in a step.
 Only a step's first attempt, when the flow delivery runs it inline, runs under
-the runner's span: an attempt a step delivery runs is under that delivery's
+the workflow's span: an attempt a step delivery runs is under that delivery's
 span.

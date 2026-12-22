@@ -23,7 +23,7 @@ if err := workflow.Sleep(ctx, 24*time.Hour); err != nil {
 
 ## Timers
 
-Use `workflow.Timer` when the runner needs to do other work during a wait.
+Use `workflow.Timer` when the workflow needs to do other work during a wait.
 For example, race an approval hook against a reminder timer:
 
 ```go
@@ -60,12 +60,12 @@ expiry behavior.
 
 ## Reading the time
 
-Use `workflow.Now` instead of `time.Now` in a runner. In workflow context it
+Use `workflow.Now` instead of `time.Now` in a workflow. In workflow context it
 returns the **replay clock**, which records nothing:
 
 - it starts at the run's creation time, read from the run ID;
 - it moves forward to an event's creation time when the event's outcome is
-  delivered to the runner: a step's result, a timer firing, a hook's
+  delivered to the workflow: a step's result, a timer firing, a hook's
   registration, a cancellation, and a hook payload when `Next` takes it.
 
 Every replay delivers the same outcomes in the same order, so it reads the

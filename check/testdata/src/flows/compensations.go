@@ -11,7 +11,7 @@ func reserve(ctx context.Context, in Input) (string, error) { return in.Name, ni
 
 func release(ctx context.Context, id string) (struct{}, error) { return struct{}{}, nil }
 
-// A compensation that checks the named error result sees the runner's error.
+// A compensation that checks the named error result sees the workflow's error.
 func NamedResult(ctx context.Context, in Input) (_ Output, err error) {
 	id, err := workflow.Step(ctx, reserve, in)
 	if err != nil {
@@ -36,7 +36,7 @@ func NamedResult(ctx context.Context, in Input) (_ Output, err error) {
 func OtherVariable(ctx context.Context, in Input) (_ Output, err error) {
 	id, stepErr := workflow.Step(ctx, reserve, in)
 	defer func() {
-		if stepErr != nil { // want `deferred compensation checks stepErr, not the error the runner returns; check the runner's error result err`
+		if stepErr != nil { // want `deferred compensation checks stepErr, not the error the workflow returns; check the workflow's error result err`
 			workflow.Step(ctx, release, id)
 		}
 	}()
@@ -50,7 +50,7 @@ func UnnamedResult(ctx context.Context, in Input) (Output, error) {
 		return Output{}, err
 	}
 	defer func() {
-		if err != nil { // want `deferred compensation checks err, not the error the runner returns; name the runner's error result, as in \(_ Output, err error\), and check it`
+		if err != nil { // want `deferred compensation checks err, not the error the workflow returns; name the workflow's error result, as in \(_ Output, err error\), and check it`
 			workflow.Step(ctx, release, id)
 		}
 	}()
@@ -61,7 +61,7 @@ func UnnamedResult(ctx context.Context, in Input) (Output, error) {
 func BlankResult(ctx context.Context, in Input) (out Output, _ error) {
 	id, err := workflow.Step(ctx, reserve, in)
 	defer func() {
-		if err != nil { // want `deferred compensation checks err, not the error the runner returns; name the runner's error result, as in \(_ Output, err error\), and check it`
+		if err != nil { // want `deferred compensation checks err, not the error the workflow returns; name the workflow's error result, as in \(_ Output, err error\), and check it`
 			workflow.Step(ctx, release, id)
 		}
 	}()
@@ -72,7 +72,7 @@ func BlankResult(ctx context.Context, in Input) (out Output, _ error) {
 func ShadowedResult(ctx context.Context, in Input) (_ Output, err error) {
 	if id, err := workflow.Step(ctx, reserve, in); err == nil {
 		defer func() {
-			if err != nil { // want `deferred compensation checks a shadowed err, not the runner's error result; check the result itself`
+			if err != nil { // want `deferred compensation checks a shadowed err, not the workflow's error result; check the result itself`
 				workflow.Step(ctx, release, id)
 			}
 		}()

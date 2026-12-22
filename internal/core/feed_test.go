@@ -17,9 +17,9 @@ type feedOutput struct{ Payload string }
 
 func (feedInput) Workflow(feedOutput) {}
 
-// feedRunners wait for their hook's payload while a step they run inline
+// feedRegistry's workflow waits for its hook's payload while a step it runs inline
 // waits for the workflow to have it.
-func feedRunners() *workflow.Registry {
+func feedRegistry() *workflow.Registry {
 	release := make(chan struct{})
 	var once sync.Once
 	wait := func(ctx context.Context, _ struct{}) (struct{}, error) {
@@ -57,7 +57,7 @@ func TestDeliveryWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog(t *
 	core.LogPollInterval, core.FeedPollInterval = time.Hour, time.Hour
 	defer func() { core.LogPollInterval, core.FeedPollInterval = logPoll, feedPoll }()
 
-	world := testworld.New(feedRunners())
+	world := testworld.New(feedRegistry())
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
 	defer cancel()
@@ -81,8 +81,8 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 	core.LogPollInterval, core.FeedPollInterval = 20*time.Millisecond, time.Hour
 	defer func() { core.LogPollInterval, core.FeedPollInterval = logPoll, feedPoll }()
 
-	runners := feedRunners()
-	base := testworld.NewManual(runners)
+	registry := feedRegistry()
+	base := testworld.NewManual(registry)
 	defer base.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), 30*time.Second)
 	defer cancel()
@@ -95,7 +95,7 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 	// The delivery waits on its inline step until the poll brings it the
 	// payload.
 	message := base.QueuedMessages()[0]
-	if _, err := (worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(pollOnly{base})}).Execute(ctx, message.Message, message.Meta); err != nil {
+	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(pollOnly{base})}).Execute(ctx, message.Message, message.Meta); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-resumed; err != nil {

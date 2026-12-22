@@ -1,12 +1,12 @@
 ---
 name: go-workflow
-description: Build, review, and test durable Go workflows using github.com/eriicafes/go-workflow. Use for runners, steps, concurrency, locks, rate limits, hooks, webhooks, cancellation, compensation, and application or worker integration with this SDK.
+description: Build, review, and test durable Go workflows using github.com/eriicafes/go-workflow. Use for workflow functions, steps, concurrency, locks, rate limits, hooks, webhooks, cancellation, compensation, and application or worker integration with this SDK.
 ---
 
 # go-workflow
 
 Use the application's installed SDK version as the API authority. Inspect its
-`go.mod`, existing workflow definitions, runners, and World setup before making
+`go.mod`, existing workflow definitions, workflow functions, and World setup before making
 changes. Use `go doc github.com/eriicafes/go-workflow.Step` or the relevant
 package symbol to confirm signatures against that version.
 
@@ -16,7 +16,7 @@ package symbol to confirm signatures against that version.
   `workflow.Struct[Out]` to declare the output:
   `type GenerateReport struct { workflow.Struct[GenerateReportResult]; Topic string }`.
   Put shared `workflow.DefineHook[T]` definitions there too.
-- Implement a runner in the same package as a named
+- Implement a workflow in the same package as a named
   `func(context.Context, Input) (Output, error)`, usually the input type's
   name unexported (`generateReport`), and mark it `//use:workflow` in its
   doc comment. Mark every step it calls `//use:step` (with
@@ -31,17 +31,17 @@ package symbol to confirm signatures against that version.
   plain `go build` registers nothing, and the Worlds refuse to start with an
   empty `workflow.Registered()`.
 - Executing processes pass `workflow.Registered()`, the default registry
-  holding every runner registered in the binary, to their World, and import
-  the workflows package. Register runners directives cannot mark, such as
+  holding every workflow registered in the binary, to their World, and import
+  the workflows package. Register workflow functions directives cannot mark, such as
   methods whose receiver holds dependencies, by hand with
   `workflow.Register(nil, fn)` or `workflow.RegisterStep(nil, fn, options...)`;
   a nil `*workflow.Registry` means the default one. A step the registry
   doesn't hold fails as fatal. Binaries that only start and read runs import
   the same package; as they never read `workflow.Registered()`, the linker
-  leaves the runners out.
+  leaves the workflow functions out.
 - Keep step inputs and outputs serializable. Pass business data explicitly
   instead of capturing it in closures. Prefer named step functions beside the
-  runner that uses them.
+  workflow that uses them.
 
 ## Respect replay boundaries
 
@@ -55,7 +55,7 @@ schedule durable operations.
 
 `Step` waits for its result. `Background` returns `*workflow.Result[T]` without
 waiting; read it with `Value(ctx)` or `Unwrap(ctx)`. A flow delivery runs up
-to three new steps inline at once when the runner waits and queues the rest;
+to three new steps inline at once when the workflow waits and queues the rest;
 the `WORKFLOW_MAX_INLINE_STEPS` environment variable changes the limit and 0
 turns it off. A step's mode is fixed when it is recorded, and a failed inline attempt that may
 retry runs its retry as a step delivery.
@@ -65,13 +65,13 @@ stable external idempotency key where supported. Omitted `StepOptions` allows
 three retries; an explicit zero-valued option disables retries. In step
 functions, compensations included, return
 `FatalError(err)` to stop retries and `RetryableError(err, delay)` to choose a
-retry delay. They have no effect on a runner's error: runs are never retried,
-and a runner that returns an error fails its run, so return it unwrapped. Step
+retry delay. They have no effect on a workflow's error: runs are never retried,
+and a workflow that returns an error fails its run, so return it unwrapped. Step
 panics follow the step failure and retry path.
 
 Do not swallow SDK suspension panics with a blanket `recover`. Plain deferred
 side effects can repeat on replay; durable cleanup belongs in SDK operations.
-If changing an existing deployed runner, consider its in-flight event logs:
+If changing an existing deployed workflow, consider its in-flight event logs:
 reordering durable operations can break replay. Use a separate workflow type
 for incompatible changes when old runs still need to execute. On a World with
 deployment affinity, a workflow that starts its own next run, such as a daily
@@ -81,17 +81,17 @@ on the latest deployment. Use it only for runs nothing waits on the output of.
 
 ## Deferred cleanup
 
-- In the workflow runner, put `defer hook.Dispose(ctx)` immediately after hook
+- In the workflow function, put `defer hook.Dispose(ctx)` immediately after hook
   creation. For a webhook, check the creation error first, then put
   `defer webhook.Dispose(ctx)` directly after the error check.
-- For a compensation, name the runner's error result and put
+- For a compensation, name the workflow's error result and put
   `defer func() { if err != nil { workflow.Step(ctx, undo, input) } }()`
   immediately after the successful step it compensates and its error check.
-  Compensations execute when the runner returns an error, in reverse
+  Compensations execute when the workflow returns an error, in reverse
   acquisition order. Set `err` only by returning it. The analyzer reports a
   compensation that checks any error other than the named result.
 - Put `defer slot.Release(ctx)` immediately after a lock's error check.
-- Keep these defers in the runner so cleanup follows the runner's lifetime.
+- Keep these defers in the workflow so cleanup follows the workflow's lifetime.
   SDK cleanup handles replay suspension. A defer in a helper runs when that
   helper exits instead.
 

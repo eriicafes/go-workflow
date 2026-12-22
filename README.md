@@ -20,7 +20,7 @@ and [implementing World backends](skills/go-workflow-worlds/SKILL.md).
 
 A workflow is a struct type that embeds `workflow.Struct[Out]` to declare its
 output `Out`. Its package path and type name are the workflow name, and a value of it is the
-input of a run. Keep workflows, their runners and their steps in a `workflows`
+input of a run. Keep workflows, their workflow functions and their steps in a `workflows`
 package.
 
 ```go
@@ -36,11 +36,11 @@ type GenerateReportResult struct {
 }
 ```
 
-## Runners and steps
+## Workflows and steps
 
-A runner executes a workflow. It is a plain function that takes the workflow as
-input and calls steps, which do the real work and side effects. Keep each runner
-in a file with the steps it calls, and mark them with `//use:workflow` and
+A workflow function executes a workflow. It is a plain function that takes the
+workflow as input and calls steps, which do the real work and side effects. Keep
+each workflow function in a file with the steps it calls, and mark them with `//use:workflow` and
 `//use:step` in their doc comments. Like `//go:` directives, these have no
 space after `//`; the analyzer reports `// use:step`, which is a plain comment.
 
@@ -80,16 +80,16 @@ registry := workflow.Registered()
 ```
 
 A binary that only starts and reads runs imports the same package, and since
-it never reads `workflow.Registered()`, the linker leaves the runners' code out.
+it never reads `workflow.Registered()`, the linker leaves the workflow functions' code out.
 
 Each step's result is persisted once it completes, so a run continues from its
 last completed step and never repeats finished work. Waiting on a step, a
 timer, or a hook suspends the run without consuming any resources until it can
-continue. For this to work, a runner does side effects only through steps and
+continue. For this to work, a workflow does side effects only through steps and
 reads time only through `workflow.Now`, and the [analyzer](#development) checks
 these rules.
 
-If a deployed change makes a runner replay differently from what its run
+If a deployed change makes a workflow replay differently from what its run
 recorded, the runtime detects the divergence and fails the run with a
 `worlds.ErrCorruptedEventLog` instead of matching results to the wrong calls.
 Runs can also be pinned to the deployment that started them using DeploymentID,
@@ -102,7 +102,7 @@ times by default. Register a step with `workflow.StepOptions{MaxRetries: n}`
 to change that, return
 `workflow.FatalError(err)` to fail without retrying, or return
 `workflow.RetryableError(err, after)` to retry after a delay. These wrappers
-only apply to errors returned by steps: a runner
+only apply to errors returned by steps: a workflow
 that returns an error fails its run without retrying, wrapped or not. Step
 functions should be idempotent, and `workflow.StepID(ctx)` is a stable
 idempotency key.
@@ -117,7 +117,7 @@ Every run is recorded in a World. The local World stores runs as JSON files and
 delivers work in-process, so it needs no database or worker.
 
 ```go
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
+world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
 if err != nil {
 	log.Fatal(err)
 }
@@ -170,7 +170,7 @@ if err != nil {
 defer world.Close()
 
 go func() {
-	if err := postgresworld.Worker(ctx, world, runners); err != nil {
+	if err := postgresworld.Worker(ctx, world, workflow.Registered()); err != nil {
 		log.Printf("workflow worker stopped: %v", err)
 	}
 }()
@@ -222,7 +222,7 @@ if err != nil {
 }
 
 // The queue consumer function.
-lambda.Start(awsworld.Queue(world, runners))
+lambda.Start(awsworld.Queue(world, workflow.Registered()))
 
 // The client-facing function.
 lambdaurl.Start(awsworld.HTTP(world))
@@ -254,7 +254,7 @@ finishes. Each World's README describes how and when it deletes.
 ## Application and worker
 
 An application that only starts and reads runs needs the workflow types and a
-Client, not the runners. `NewHTTPClient` talks to a World served by `HTTP`, at
+Client, not the workflow functions. `NewHTTPClient` talks to a World served by `HTTP`, at
 the server's URL followed by the handler's prefix, and `Middleware` puts the
 client in every request context.
 
@@ -340,7 +340,7 @@ built-in World keeps both.
 A failed step's error is persisted with the step and comes back as a
 `*workflow.Error`, and so does a failed run's error from `Run.Value`. It keeps
 the message, type, and exported fields of every error in the original chain, so
-`errors.Is` and `errors.As` work on it in the runner and across child runs.
+`errors.Is` and `errors.As` work on it in the workflow and across child runs.
 
 ```go
 var ErrCardDeclined = errors.New("card declined")
@@ -350,7 +350,7 @@ type LimitError struct{ Limit int }
 func (e *LimitError) Error() string { return fmt.Sprintf("over limit %d", e.Limit) }
 ```
 
-Inspect the recorded error in the runner:
+Inspect the recorded error in the workflow:
 
 ```go
 _, err := workflow.Step(ctx, charge, order)
@@ -366,7 +366,7 @@ case errors.As(err, &limit):
 ## Compensations
 
 A compensation is a step like any other, marked `//use:step`, that reverses
-work a run did. Name the runner's error result and defer a function that calls
+work a run did. Name the workflow's error result and defer a function that calls
 the compensation when it is set, right after the work it reverses. If the run
 later fails, the compensations run as durable steps in Go's defer order, with
 the last defer first, and the run fails with its original error.
@@ -387,10 +387,10 @@ func placeOrder(ctx context.Context, input Order) (_ Receipt, err error) {
 ```
 
 The defer runs while a replay waits on a step too, since the runtime ends a
-replay by panicking through the runner, but `err` is not set then, so the
+replay by panicking through the workflow, but `err` is not set then, so the
 compensation does not run. Set `err` only by returning, so the check sees the
-runner's real result. The analyzer reports a compensation that checks any error
-other than the named result. A cancelled run ends without returning to the runner, so
+workflow's real result. The analyzer reports a compensation that checks any error
+other than the named result. A cancelled run ends without returning to the workflow, so
 its compensations do not run, and neither do they after a panic in workflow
 code.
 
@@ -465,10 +465,10 @@ payment, err := workflow.Step(ctx, func(ctx context.Context, request *workflow.W
 
 ## Composing workflows
 
-A runner can compose another workflow in two ways: by calling its runner
-directly, or by starting it as a child run.
+A workflow can compose another workflow in two ways: by calling its workflow
+function directly, or by starting it as a child run.
 
-Calling the other workflow's runner directly runs its steps in the current run.
+Calling the other workflow's function directly runs its steps in the current run.
 
 ```go
 report, err := generateReport(ctx, GenerateReport{Topic: input.Topic})
@@ -507,7 +507,7 @@ depth.
 
 ## Development
 
-The analyzer checks that every runner passed to `workflow.Register` is a named
+The analyzer checks that every workflow passed to `workflow.Register` is a named
 function whose input is a workflow, and reports goroutines, `select`, map
 iteration, `time.Now`, I/O outside steps, and steps that capture variables
 instead of taking them as input. Run it as a vet tool.

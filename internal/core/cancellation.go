@@ -47,8 +47,8 @@ type cancelContextInput struct {
 // under. Every Runtime registers it.
 var cancelStepName = worlds.StepName(CancelContext)
 
-// cancelStepRunner is the built-in step that cancels a context.
-var cancelStepRunner = worlds.NewStepRunner(cancelStepName, 3, func(ctx context.Context, input []byte) ([]byte, error) {
+// cancelStep is the built-in step that cancels a context.
+var cancelStep = worlds.NewStepFunction(cancelStepName, 3, func(ctx context.Context, input []byte) ([]byte, error) {
 	var args StepArgs[cancelContextInput]
 	if err := devalue.Unmarshal(input, &args); err != nil {
 		return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}

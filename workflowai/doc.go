@@ -5,7 +5,7 @@
 // A WorkflowAgent calls a language model in a loop and executes the tools the
 // model calls, until the model stops calling tools, a stop condition is met,
 // or a call waits for the user. Build it with NewWorkflowAgent inside a
-// runner and call Stream, which writes the response to the run's stream, or
+// workflow and call Stream, which writes the response to the run's stream, or
 // Generate. Its model is a go-ai provider.LanguageModel. Replay builds the
 // agent and its model again, so neither is ever serialized.
 //

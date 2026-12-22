@@ -5,7 +5,7 @@ icon: ScanSearch
 sidebarTitle: "Analyzer"
 ---
 
-The `check` package provides a static analyzer that reports runner code that
+The `check` package provides a static analyzer that reports workflow code that
 breaks deterministic replay and calls that misuse the workflow API. The
 `workflowcheck` command runs it as a `go vet` tool.
 
@@ -24,14 +24,14 @@ reload.
 
 ### Registration
 
-Every function passed to `workflow.Register` must be a valid runner: a named
+Every function passed to `workflow.Register` must be a valid workflow: a named
 function, or a method value such as `f.Report` whose receiver holds the
-runner's dependencies. Method runners' bodies are checked like functions'.
+workflow's dependencies. Method workflow functions' bodies are checked like functions'.
 
 | Diagnostic | Cause |
 | --- | --- |
 | `workflow.Register requires a named workflow function or method` | A closure or function variable passed to `Register`. |
-| `workflow function must be func(context.Context, NamedInput) (Output, error)` | Wrong runner signature. |
+| `workflow function must be func(context.Context, NamedInput) (Output, error)` | Wrong workflow function signature. |
 | `workflow input must be a named package type` | Input is not a named type. |
 | `<Input> must declare Workflow(<Output>)` | Input type does not embed `workflow.Struct[<Output>]` or have a matching `Workflow` method. |
 
@@ -55,10 +55,10 @@ The analyzer checks the `//use:` directives that the
 | `//use: directive must be in a function's doc comment` | A directive anywhere else. |
 | `step function must be func(context.Context, Input) (Output, error)` | Wrong step signature. |
 
-A function marked `//use:workflow` must also be a valid runner, and is
+A function marked `//use:workflow` must also be a valid workflow, and is
 reported with the registration diagnostics above.
 
-### Runner bodies
+### Workflow bodies
 
 | Diagnostic | Fix |
 | --- | --- |
@@ -74,21 +74,21 @@ reported with the registration diagnostics above.
 The analyzer also rejects the `context` package's cancellation and deadline
 constructors in workflow bodies. Use [durable cancellation](/docs/cancellation)
 instead. Standard context constructors remain valid inside steps. Function
-literals in a runner, such as `Then` callbacks and local helpers, follow the
+literals in a workflow, such as `Then` callbacks and local helpers, follow the
 same workflow restrictions. Only step closures passed to `Step`, `Background`,
 and the other durable operations may do I/O.
 
 ### Compensations
 
-A deferred function in a runner that calls a durable operation under an `if`
-is a [compensation](/docs/compensations). It must check the runner's named
-error result, the only variable that holds the error the runner returns.
+A deferred function in a workflow that calls a durable operation under an `if`
+is a [compensation](/docs/compensations). It must check the workflow's named
+error result, the only variable that holds the error the workflow returns.
 
 | Diagnostic | Fix |
 | --- | --- |
-| `deferred compensation checks <err>, not the error the runner returns; name the runner's error result, as in (_ Output, err error), and check it` | The runner's error result is unnamed or `_`. Name it and check that name. |
-| `deferred compensation checks <err>, not the error the runner returns; check the runner's error result <result>` | Check the named result instead of another error variable. |
-| `deferred compensation checks a shadowed <err>, not the runner's error result; check the result itself` | Defer the compensation where `err` is the result, not a variable a `:=` declared in an inner block. |
+| `deferred compensation checks <err>, not the error the workflow returns; name the workflow's error result, as in (_ Output, err error), and check it` | The workflow's error result is unnamed or `_`. Name it and check that name. |
+| `deferred compensation checks <err>, not the error the workflow returns; check the workflow's error result <result>` | Check the named result instead of another error variable. |
+| `deferred compensation checks a shadowed <err>, not the workflow's error result; check the result itself` | Defer the compensation where `err` is the result, not a variable a `:=` declared in an inner block. |
 
 ### Steps
 

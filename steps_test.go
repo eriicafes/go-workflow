@@ -244,7 +244,7 @@ func TestDeferredCompensationsRunInReverseOnFailure(t *testing.T) {
 	}
 	mutex.Lock()
 	defer mutex.Unlock()
-	// Each step suspends the replay through the runner's defers, which must
+	// Each step suspends the replay through the workflow's defers, which must
 	// not compensate, so every call appears once.
 	if want := []string{"do a", "do b", "do c", "undo b", "undo a"}; !slices.Equal(calls, want) {
 		t.Fatalf("calls = %q, want %q", calls, want)
@@ -520,15 +520,15 @@ func (w *flakyEventWorld) EventsCreateBatch(ctx context.Context, input worlds.Ev
 	return w.World.EventsCreateBatch(ctx, input)
 }
 
-// inlineStepRunners runs a step inline and then sleeps.
-func inlineStepRunners() *workflow.Registry {
+// inlineStepRegistry runs a step inline and then sleeps.
+func inlineStepRegistry() *workflow.Registry {
 	registry := new(workflow.Registry)
 	workflow.Register(registry, func(ctx context.Context, _ inlineStepInput) (inlineStepOutput, error) {
 		first, err := workflow.Step(ctx, nextInlineValue, struct{}{})
 		if err != nil {
 			return inlineStepOutput{}, err
 		}
-		// A timer makes the runner replay, and the replay must return the
+		// A timer makes the workflow replay, and the replay must return the
 		// recorded value instead of calling nextInlineValue again.
 		if err := workflow.Sleep(ctx, time.Millisecond); err != nil {
 			return inlineStepOutput{}, err
@@ -540,7 +540,7 @@ func inlineStepRunners() *workflow.Registry {
 }
 
 func TestInlineStepRecordsItsResultOnce(t *testing.T) {
-	world := testworld.New(inlineStepRunners())
+	world := testworld.New(inlineStepRegistry())
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
@@ -575,9 +575,9 @@ func TestInlineStepRecordsItsResultOnce(t *testing.T) {
 }
 
 func TestInlineStepStorageErrorRetriesDeliveryAndCompletesStep(t *testing.T) {
-	runners := inlineStepRunners()
+	registry := inlineStepRegistry()
 	storageErr := errors.New("storage unavailable")
-	world := &flakyEventWorld{World: testworld.NewManual(runners), eventType: worlds.EventTypeStepCompleted, err: storageErr}
+	world := &flakyEventWorld{World: testworld.NewManual(registry), eventType: worlds.EventTypeStepCompleted, err: storageErr}
 	world.failures.Store(1)
 	defer world.Close()
 	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
@@ -586,7 +586,7 @@ func TestInlineStepStorageErrorRetriesDeliveryAndCompletesStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	delivery := world.QueuedMessages()[0]
-	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
+	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 	before := inlineCounter.Load()
 	// fn runs, then recording step_completed fails, so the delivery returns
 	// the storage error instead of failing the run.
@@ -675,9 +675,9 @@ func TestInlineStepRetriesAFailedAttemptAndThenFails(t *testing.T) {
 }
 
 func TestInlineStepStorageErrorBeforeItIsCreatedRecordsNothing(t *testing.T) {
-	runners := inlineStepRunners()
+	registry := inlineStepRegistry()
 	storageErr := errors.New("storage unavailable")
-	world := &flakyEventWorld{World: testworld.NewManual(runners), eventType: worlds.EventTypeStepStarted, err: storageErr}
+	world := &flakyEventWorld{World: testworld.NewManual(registry), eventType: worlds.EventTypeStepStarted, err: storageErr}
 	world.failures.Store(1)
 	defer world.Close()
 	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
@@ -685,7 +685,7 @@ func TestInlineStepStorageErrorBeforeItIsCreatedRecordsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := execute(ctx, worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}, world.QueuedMessages()[0]); !retriedFor(err, storageErr) {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}, world.QueuedMessages()[0]); !retriedFor(err, storageErr) {
 		t.Fatalf("delivery error = %v, want the storage error", err)
 	}
 	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
@@ -707,14 +707,14 @@ func TestInlineStepHandsItsRetryOverOnceItIsRecorded(t *testing.T) {
 		}
 		return struct{}{}, nil
 	}
-	runners := new(workflow.Registry)
-	workflow.Register(runners, func(ctx context.Context, input flakyInlineInput) (flakyInlineOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input flakyInlineInput) (flakyInlineOutput, error) {
 		_, err := workflow.Step(ctx, step, input.Failures)
 		return flakyInlineOutput{Attempts: attempts.Load()}, err
 	})
-	workflow.RegisterStep(runners, step)
+	workflow.RegisterStep(registry, step)
 	storageErr := errors.New("storage unavailable")
-	world := &flakyEventWorld{World: testworld.NewManual(runners), eventType: worlds.EventTypeStepRetrying, err: storageErr}
+	world := &flakyEventWorld{World: testworld.NewManual(registry), eventType: worlds.EventTypeStepRetrying, err: storageErr}
 	world.failures.Store(1)
 	defer world.Close()
 	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
@@ -723,7 +723,7 @@ func TestInlineStepHandsItsRetryOverOnceItIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := world.QueuedMessages()[0]
-	runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
+	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 
 	// The attempt fails, and recording its step_retrying fails, so nothing
 	// hands the retry over.
@@ -871,9 +871,9 @@ type inlineBackgroundOutput struct{ Sum int }
 
 func (inlineBackgroundInput) Workflow(inlineBackgroundOutput) {}
 
-// inlineBackgroundRunners runs background steps inline, whose first attempt
+// inlineBackgroundRegistry runs background steps inline, whose first attempt
 // fails when the input's Fail is set.
-func inlineBackgroundRunners(calls *atomic.Int32) *workflow.Registry {
+func inlineBackgroundRegistry(calls *atomic.Int32) *workflow.Registry {
 	double := func(_ context.Context, input inlineDoubleInput) (int, error) {
 		if calls.Add(1) == 1 && input.Fail {
 			return 0, workflow.RetryableError(errors.New("try again"), time.Millisecond)
@@ -896,7 +896,7 @@ func inlineBackgroundRunners(calls *atomic.Int32) *workflow.Registry {
 		if err := group.Wait(ctx); err != nil {
 			return inlineBackgroundOutput{}, err
 		}
-		// A timer makes the runner replay with the recorded results.
+		// A timer makes the workflow replay with the recorded results.
 		if err := workflow.Sleep(ctx, time.Millisecond); err != nil {
 			return inlineBackgroundOutput{}, err
 		}
@@ -908,7 +908,7 @@ func inlineBackgroundRunners(calls *atomic.Int32) *workflow.Registry {
 
 func TestInlineBackgroundComposesWithSelectJoinAndGroups(t *testing.T) {
 	var calls atomic.Int32
-	world := testworld.New(inlineBackgroundRunners(&calls))
+	world := testworld.New(inlineBackgroundRegistry(&calls))
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -925,15 +925,15 @@ func TestInlineBackgroundComposesWithSelectJoinAndGroups(t *testing.T) {
 func TestBackgroundRunsInlineAndHandsRetriesToStepDeliveries(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		var calls atomic.Int32
-		runners := inlineBackgroundRunners(&calls)
-		world := testworld.NewManual(runners)
+		registry := inlineBackgroundRegistry(&calls)
+		world := testworld.NewManual(registry)
 		defer world.Close()
 		ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, inlineBackgroundInput{Fail: fail})
 		if err != nil {
 			t.Fatal(err)
 		}
-		runtime := worlds.BoundExecutor{Executor: runners, Runtime: core.NewRuntime(world)}
+		runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
 		stepDeliveries := 0
 		for len(world.QueuedMessages()) != 0 {
 			message := world.QueuedMessages()[0]

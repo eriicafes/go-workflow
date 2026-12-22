@@ -189,8 +189,8 @@ world, err := postgresworld.Open(ctx, postgresworld.Config{
 	Routes: worlds.Routes(worlds.Route[workflows.Backfill]("backfill")),
 })
 
-go postgresworld.Worker(ctx, world, runners, postgresworld.WorkerOptions{Queues: []string{postgresworld.DefaultQueue}})
-go postgresworld.Worker(ctx, world, runners, postgresworld.WorkerOptions{Queues: []string{"backfill"}, Concurrency: 2})
+go postgresworld.Worker(ctx, world, workflow.Registered(), postgresworld.WorkerOptions{Queues: []string{postgresworld.DefaultQueue}})
+go postgresworld.Worker(ctx, world, workflow.Registered(), postgresworld.WorkerOptions{Queues: []string{"backfill"}, Concurrency: 2})
 ```
 
 Every delivery of a routed workflow's runs is stored on its queue, and other
@@ -325,7 +325,7 @@ the World at Postgres directly or use session pooling.
 
 Run `Worker` loops across as many processes as needed. `SKIP LOCKED`
 gives each row to one worker at a time. Size `Concurrency` to the work your
-runners do, and the pool to roughly `Concurrency` plus your API traffic. Each
+workflow functions do, and the pool to roughly `Concurrency` plus your API traffic. Each
 World uses one extra connection for `LISTEN`.
 
 ## Security

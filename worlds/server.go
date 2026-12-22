@@ -42,8 +42,7 @@ type httpOptions struct {
 }
 
 // WithManifest serves manifest at client.manifest, so the Workflow SDK web UI
-// lists the app's workflows and steps. RunnerManifest builds one from a
-// RunnerSet.
+// lists the app's workflows and steps. Functions.Manifest builds one.
 func WithManifest(manifest Manifest) HTTPOption {
 	return func(o *httpOptions) { o.manifest = &manifest }
 }

@@ -62,9 +62,9 @@ type ChatResult struct {
 }
 ```
 
-### Write the runner
+### Write the workflow
 
-Build the model and the agent in the runner, and call `Stream`, which writes
+Build the model and the agent in the workflow, and call `Stream`, which writes
 the response to the run's default stream. A tool whose `Execute` is
 `ExecuteStep(fn)` runs `fn` as a durable step, like an AI SDK tool whose
 `execute` is marked `'use step'`, and `NeedsApproval` pauses the turn
@@ -147,14 +147,14 @@ func bookFlight(ctx context.Context, input booking) (Confirmation, error) {
 A tool's input schema comes from its step function's input type, derived when
 the agent first sends the tool to the model. `ExecuteStep` suits slow work,
 since steps past the inline limit run on other workers, and `ExecuteFunc`
-runs tools that combine several operations or wait durably. Mark the runner
+runs tools that combine several operations or wait durably. Mark the workflow
 like any other with `//use:workflow`, and each tool's step with
 `//use:step`, so the `workflow` command registers them and `workflow.Registered()`
 holds them; workflowai registers its own steps.
 
-Every replay and step delivery runs the runner again and builds a new model, so
+Every replay and step delivery runs the workflow again and builds a new model, so
 the model is never serialized or stored. Building clients and models in the
-runner is fine as long as building does no I/O. Values read while building,
+workflow is fine as long as building does no I/O. Values read while building,
 such as a key from the environment, are read again on every replay and
 delivery, so rotated credentials are picked up. Credentials that need I/O to
 fetch belong in a provider that resolves them per request, inside the model

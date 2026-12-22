@@ -7,9 +7,9 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// testRunners returns a Registry holding the workflow fn and every step the
+// testRegistry returns a Registry holding the workflow fn and every step the
 // tests' tools and callbacks call.
-func testRunners[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) *workflow.Registry {
+func testRegistry[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) *workflow.Registry {
 	r := new(workflow.Registry)
 	workflow.Register(r, fn)
 	workflow.RegisterStep(r, getWeather)

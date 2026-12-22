@@ -19,8 +19,8 @@ import (
 // add to when given a nil Registry, and the one the functions marked with
 // //use: directives register into in a build with the workflow overlay.
 type Registry struct {
-	runners atomic.Pointer[worlds.RunnerSet]
-	// mu serializes changes to runners.
+	functions atomic.Pointer[worlds.Functions]
+	// mu serializes changes to functions.
 	mu sync.Mutex
 }
 
@@ -34,12 +34,12 @@ func Registered() *Registry {
 	return defaultRegistry
 }
 
-// Register registers fn as the runner of workflow In in r, or in the default
+// Register registers fn as the workflow function of workflow In in r, or in the default
 // Registry when r is nil. fn replays on every delivery, so it must be
 // deterministic: it does side effects only through steps and reads time only
 // through Now. Register panics when r already holds workflow In.
 func Register[In worlds.Workflow[Out], Out any](r *Registry, fn func(context.Context, In) (Out, error)) {
-	registryOf(r).add(workflowRunner(fn))
+	registryOf(r).addWorkflow(workflowFunction(fn))
 }
 
 // RegisterStep registers fn as a step in r, or in the default Registry when r
@@ -48,38 +48,62 @@ func Register[In worlds.Workflow[Out], Out any](r *Registry, fn func(context.Con
 // function name, and the last of options sets its retries. RegisterStep
 // panics when r already holds a step with fn's name.
 func RegisterStep[In, Out any](r *Registry, fn func(context.Context, In) (Out, error), options ...StepOptions) {
-	registryOf(r).add(stepRunner(fn, options...))
+	registryOf(r).addStep(stepFunction(fn, options...))
 }
 
-// Runners returns the workflows and steps r holds.
-func (r *Registry) Runners() worlds.RunnerSet {
-	if runners := r.runners.Load(); runners != nil {
-		return *runners
+// Functions returns the workflow and step functions r holds.
+func (r *Registry) Functions() worlds.Functions {
+	if functions := r.functions.Load(); functions != nil {
+		return *functions
 	}
-	return worlds.RunnerSet{}
+	return worlds.Functions{}
 }
 
 // Execute executes message with the workflows and steps r holds on runtime.
 // A run whose workflow r does not hold fails with
 // worlds.ErrWorkflowNotRegistered.
 func (r *Registry) Execute(ctx context.Context, runtime worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-	return r.Runners().Execute(ctx, runtime, message, meta)
+	return r.Functions().Execute(ctx, runtime, message, meta)
 }
 
-// add adds runner to r. The RunnerSet a reader holds is never changed: add
-// replaces it with a copy.
-func (r *Registry) add(runner worlds.Runner) {
+// addWorkflow adds function to r.
+func (r *Registry) addWorkflow(function worlds.WorkflowFunction) {
+	r.update(function.Name(), func(functions *worlds.Functions) {
+		functions.Workflows = maps.Clone(functions.Workflows)
+		if functions.Workflows == nil {
+			functions.Workflows = map[string]worlds.WorkflowFunction{}
+		}
+		functions.Workflows[function.Name()] = function
+	})
+}
+
+// addStep adds function to r.
+func (r *Registry) addStep(function worlds.StepFunction) {
+	r.update(function.Name(), func(functions *worlds.Functions) {
+		functions.Steps = maps.Clone(functions.Steps)
+		if functions.Steps == nil {
+			functions.Steps = map[string]worlds.StepFunction{}
+		}
+		functions.Steps[function.Name()] = function
+	})
+}
+
+// update adds the function named name to r with add, which replaces the
+// map it changes with a copy, so the Functions a reader holds never changes.
+func (r *Registry) update(name string, add func(*worlds.Functions)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	runners := worlds.RunnerSet{}
-	if current := r.runners.Load(); current != nil {
-		if _, ok := (*current)[runner.Name()]; ok {
-			panic(fmt.Sprintf("workflow: %s is registered twice", runner.Name()))
-		}
-		runners = maps.Clone(*current)
+	var functions worlds.Functions
+	if current := r.functions.Load(); current != nil {
+		functions = *current
 	}
-	runners[runner.Name()] = runner
-	r.runners.Store(&runners)
+	_, workflow := functions.Workflows[name]
+	_, step := functions.Steps[name]
+	if workflow || step {
+		panic(fmt.Sprintf("workflow: %s is registered twice", name))
+	}
+	add(&functions)
+	r.functions.Store(&functions)
 }
 
 func registryOf(r *Registry) *Registry {

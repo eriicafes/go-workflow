@@ -100,7 +100,7 @@ func TestOverlayAddsTheFilesToTheirPackages(t *testing.T) {
 	}
 }
 
-func TestOnlyBuildsWithTheOverlayLinkTheRunners(t *testing.T) {
+func TestOnlyBuildsWithTheOverlayLinkTheWorkflowFunctions(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds binaries")
 	}
@@ -125,11 +125,11 @@ func TestOnlyBuildsWithTheOverlayLinkTheRunners(t *testing.T) {
 		}
 		return content
 	}
-	if bytes.Contains(build("client", "client"), []byte("linked-runner-marker")) {
-		t.Fatal("a client links the runners")
+	if bytes.Contains(build("client", "client"), []byte("linked-workflow-marker")) {
+		t.Fatal("a client links the workflow functions")
 	}
-	if bytes.Contains(build("worker", "plain-worker"), []byte("linked-runner-marker")) {
-		t.Fatal("a worker built without the overlay links the runners")
+	if bytes.Contains(build("worker", "plain-worker"), []byte("linked-workflow-marker")) {
+		t.Fatal("a worker built without the overlay links the workflow functions")
 	}
 	build("worker", "worker", "-overlay="+overlay)
 	output, err := exec.Command(filepath.Join(dir, "worker")).Output()

@@ -1023,11 +1023,11 @@ type SDKCallbacksChat struct {
 
 func (SDKCallbacksChat) Workflow(workflowai.Result) {}
 
-func SDKCallbacksChatRunner(ctx context.Context, input SDKCallbacksChat) (workflowai.Result, error) {
+func SDKCallbacksChatWorkflow(ctx context.Context, input SDKCallbacksChat) (workflowai.Result, error) {
 	sdkCallbacksState.mu.Lock()
 	sdkCallbacksState.calls = nil
 	sdkCallbacksState.mu.Unlock()
-	return ChatRunner(ctx, Chat(input))
+	return ChatWorkflow(ctx, Chat(input))
 }
 
 // sdkCallbacksState records callback calls, cleared for every execution of
@@ -1081,11 +1081,11 @@ func sdkCallbacksSetup(responses ...func() ([]provider.StreamChunk, error)) {
 	sdkCallbacksState.mu.Unlock()
 }
 
-// sdkCallbacksRun runs one turn with SDKCallbacksChatRunner and returns its
+// sdkCallbacksRun runs one turn with SDKCallbacksChatWorkflow and returns its
 // result and the UI chunks of its stream.
 func sdkCallbacksRun(t *testing.T, messages ...workflowai.ModelMessage) (workflowai.Result, []ai.UIMessageChunk, error) {
 	t.Helper()
-	world := testworld.New(testRunners(SDKCallbacksChatRunner))
+	world := testworld.New(testRegistry(SDKCallbacksChatWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, SDKCallbacksChat{Messages: messages})

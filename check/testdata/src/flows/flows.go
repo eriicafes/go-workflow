@@ -62,7 +62,7 @@ func Report(ctx context.Context, in Input) (Output, error) {
 		return Output{}, err
 	}
 
-	// A step closure still may not capture runner variables.
+	// A step closure still may not capture workflow variables.
 	_, _ = workflow.Step(ctx, func(ctx context.Context, _ struct{}) (string, error) {
 		return out.Name, nil // want `durable closure captures out, pass workflow-relevant state through its explicit input instead`
 	}, struct{}{})
@@ -76,7 +76,7 @@ func Report(ctx context.Context, in Input) (Output, error) {
 	return out, nil
 }
 
-// A method runner's body is checked like a function's.
+// A method workflow function's body is checked like a function's.
 type Flows struct{ Prefix string }
 
 func init() { workflow.Register(nil, (&Flows{}).Run) }
@@ -90,7 +90,7 @@ func (f *Flows) step(ctx context.Context, in Input) (Output, error) {
 	return Output{Name: f.Prefix + in.Name}, nil
 }
 
-// A closure is not a named runner.
+// A closure is not a named workflow function.
 func init() {
 	workflow.Register(nil, func(ctx context.Context, in Input) (Output, error) { return Output{}, nil }) // want `workflow.Register requires a named workflow function or method`
 }

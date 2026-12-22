@@ -101,7 +101,7 @@ is recorded as a `workflow.FatalError` whose message is `Aborted: ` and the
 error's, and `errors.Is` still finds `context.Canceled`. Any other error is
 retried as usual, including the cancellation's cause returned by
 `context.Cause(ctx)` and `context.DeadlineExceeded`. Pending timers using the context fail with a fatal
-cancellation error. The runner can handle these errors and continue.
+cancellation error. The workflow can handle these errors and continue.
 
 A step can request cancellation through `workflow.CancelFunc(ctx)`. It reports
 a controller when the step's context comes from a constructor such as
@@ -253,7 +253,7 @@ stop. In workflow context, `Run.Cancel` records a durable inline step. See
 
 ## Contexts in workflow code
 
-Use the workflow package's cancellation constructors in runners. The
+Use the workflow package's cancellation constructors in workflow functions. The
 [analyzer](/docs/tooling/analyzer) rejects the standard `context` package's
 cancellation and deadline constructors there because their state is not
 durable. Standard context operations remain available inside steps and

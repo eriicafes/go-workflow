@@ -1650,7 +1650,7 @@ func (m *sdkModelCallModel) prompt(i int) []types.Message {
 	return m.options(i).Prompt.Messages
 }
 
-// sdkModelCallLM is the model sdkModelCallRunner gives its agent.
+// sdkModelCallLM is the model sdkModelCallWorkflow gives its agent.
 var sdkModelCallLM *sdkModelCallModel
 
 type sdkModelCallChat struct {
@@ -1660,9 +1660,9 @@ type sdkModelCallChat struct {
 
 func (sdkModelCallChat) Workflow(workflowai.Result) {}
 
-// sdkModelCallRunner runs an agent with testOptions and sdkModelCallLM,
+// sdkModelCallWorkflow runs an agent with testOptions and sdkModelCallLM,
 // streaming unless the input asks to generate.
-func sdkModelCallRunner(ctx context.Context, input sdkModelCallChat) (workflowai.Result, error) {
+func sdkModelCallWorkflow(ctx context.Context, input sdkModelCallChat) (workflowai.Result, error) {
 	options := testOptions
 	options.Model = sdkModelCallLM
 	callOptions := testCallOptions
@@ -1674,7 +1674,7 @@ func sdkModelCallRunner(ctx context.Context, input sdkModelCallChat) (workflowai
 	return agent.Stream(ctx, callOptions)
 }
 
-// sdkModelCallResult is the outcome of a run of sdkModelCallRunner: its
+// sdkModelCallResult is the outcome of a run of sdkModelCallWorkflow: its
 // result, the raw parts of its stream, and the names of its steps.
 type sdkModelCallResult struct {
 	result workflowai.Result
@@ -1683,11 +1683,11 @@ type sdkModelCallResult struct {
 	steps  []string
 }
 
-// sdkModelCallRunAgent runs sdkModelCallRunner on messages. A streamed run's
+// sdkModelCallRunAgent runs sdkModelCallWorkflow on messages. A streamed run's
 // raw stream parts are read until the stream closes.
 func sdkModelCallRunAgent(t *testing.T, generate bool, messages []workflowai.ModelMessage) sdkModelCallResult {
 	t.Helper()
-	world := testworld.New(testRunners(sdkModelCallRunner))
+	world := testworld.New(testRegistry(sdkModelCallWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, sdkModelCallChat{Messages: messages, Generate: generate})

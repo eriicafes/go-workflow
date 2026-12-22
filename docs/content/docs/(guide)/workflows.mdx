@@ -1,6 +1,6 @@
 ---
-title: "Workflows and Runners"
-description: "Workflow types declare inputs and outputs. Runners execute them."
+title: "Workflows and workflow functions"
+description: "Workflow types declare inputs and outputs. Workflow functions execute them."
 icon: Workflow
 ---
 
@@ -37,7 +37,7 @@ func (GenerateReport) Workflow(GenerateReportResult) {}
 The struct's package path and type name form the **workflow name**, in the
 Workflow SDK's form, such as
 `workflow//example.com/app/workflows//GenerateReport`. Runs record this name to
-select their runner. Steps are named the same way from their function, such as
+select their workflow. Steps are named the same way from their function, such as
 `step//example.com/app/workflows//writeDraft`. Each value of the struct supplies a
 run's input. Inputs and outputs use JSON, so give them exported fields and
 JSON-friendly types.
@@ -56,12 +56,11 @@ type Add struct {
 }
 ```
 
-## Runners
+## Workflow functions
 
-A runner is a function that executes a workflow, kept in the workflow's
-package. Its input and output types match the workflow declaration. The input
-type already takes the workflow's name, so the runner is usually the same name
-unexported:
+A workflow function executes a workflow, kept in the workflow's package. Its
+input and output types match the workflow declaration. The input type already
+takes the workflow's name, so the function is usually the same name unexported:
 
 ```go
 package workflows
@@ -80,15 +79,15 @@ func generateReport(ctx context.Context, input GenerateReport) (GenerateReportRe
 func findSources(ctx context.Context, topic string) ([]string, error) { ... }
 ```
 
-The runner's code runs in **workflow context**. It replays on every delivery,
+The workflow's code runs in **workflow context**. It replays on every delivery,
 so it must be deterministic. See [How Replay Works](/docs/replay).
 
 Returning an error fails the run. The run's error is recorded as a
 [`*workflow.Error`](/docs/errors). Deferred
-[compensations](/docs/compensations) that check the error run as the runner
+[compensations](/docs/compensations) that check the error run as the workflow
 returns it.
 
-## Registering runners
+## Registering workflow functions
 
 The `//use:workflow` and `//use:step` directives mark the functions
 to register. Build the binary that executes them with the
@@ -108,9 +107,9 @@ to the World or worker that executes deliveries:
 world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
 ```
 
-Without directives, register runners by hand: `workflow.Register` registers a
-runner for its workflow and `workflow.RegisterStep` each step it calls. A
-runner can also be a method whose receiver holds its dependencies. Register
+Without directives, register workflow functions by hand: `workflow.Register` registers a
+workflow function for its workflow and `workflow.RegisterStep` each step it calls. A
+workflow can also be a method whose receiver holds its dependencies. Register
 into the default registry by passing a nil `*Registry`, or into a registry of
 your own, whose zero value is ready to use, to execute only what it holds:
 
@@ -122,16 +121,16 @@ workflow.RegisterStep(registry, reports.upload)
 
 Registering a name the registry already holds panics.
 
-A run that names a workflow with no registered runner fails with
-`worlds.ErrWorkflowNotRegistered`, and a step with no registered runner fails
-as fatal.
+A run that names a workflow with no registered workflow function fails with
+`worlds.ErrWorkflowNotRegistered`, and a step with no registered step function
+fails as fatal.
 
 ## Clients
 
 Code that starts and reads runs imports the workflow's package for its types,
 like any other package. A binary that never executes deliveries, such as an
 API that [starts runs](/docs/runs) on a [Client](/docs/runs#clients), is
-built with plain `go build`, and the linker leaves the runners and the code
+built with plain `go build`, and the linker leaves the workflow functions and the code
 only they call out of it.
 
 ## Suggested layout
@@ -148,7 +147,7 @@ only they call out of it.
   </Folder>
 </Files>
 
-`workflows` holds the workflow types, their runners and steps, and the
+`workflows` holds the workflow types, their workflows and steps, and the
 generated registration. `cmd/worker` opens a World with `workflow.Registered()`, and
 `cmd/app` starts runs with a Client.
 

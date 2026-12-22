@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -43,20 +44,20 @@ func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
 	return runtime
 }
 
-// Execute executes one delivery with runners: the workflows it replays and
+// Execute executes one delivery with functions: the workflows it replays and
 // the steps it runs. A result without a Timeout acknowledges the message, one
 // with a Timeout asks for it again, and an error retries it.
 //
 // Execute removes any Client NewClientContext put in ctx, so a run never
 // uses a Client it inherited from the context its delivery runs in.
-func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, message worlds.QueuePayload, meta worlds.QueueMeta) (_ worlds.QueueHandlerResult, err error) {
+func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (_ worlds.QueueHandlerResult, err error) {
 	if check := message.HealthCheck; check != nil {
 		return worlds.QueueHandlerResult{}, worlds.AnswerHealthCheck(ctx, r.world, *check)
 	}
 	ctx, span := r.startDeliverySpan(ctx, message, meta)
 	defer func() { span.end(err) }()
 	ctx = worlds.NewClientContext(ctx, nil)
-	done, err := r.deliver(ctx, runners, message, meta)
+	done, err := r.deliver(ctx, functions, message, meta)
 	if err != nil {
 		return worlds.QueueHandlerResult{}, err
 	}
@@ -78,7 +79,7 @@ func (r *Runtime) Execute(ctx context.Context, runners worlds.RunnerSet, message
 }
 
 // deliver runs one delivery through the native core and returns how it ended.
-func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, message worlds.QueuePayload, meta worlds.QueueMeta) (_ protocol.NextDone, err error) {
+func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (_ protocol.NextDone, err error) {
 	instance, err := r.instance(ctx)
 	if err != nil {
 		return protocol.NextDone{}, err
@@ -105,7 +106,7 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, message
 		DeploymentID:    r.world.DeploymentID(),
 		Capabilities:    capabilities(r.world),
 		Features:        features(r.world),
-		Registry:        registry(runners),
+		Registry:        registry(functions),
 		Limits:          limits(ctx),
 	}
 	if environments, ok := r.world.(worlds.Environments); ok {
@@ -127,7 +128,7 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, message
 	stepsCtx, stopSteps := context.WithCancel(ctx)
 	defer stopSteps()
 	invoke := message.WorkflowInvoke
-	d := &delivery{runtime: r, runners: runners, session: s, runID: message.RunID(), flow: invoke != nil && invoke.StepID == "", known: map[worlds.EventID]struct{}{}}
+	d := &delivery{runtime: r, stepFunctions: functions.Steps, session: s, runID: message.RunID(), flow: invoke != nil && invoke.StepID == "", known: map[worlds.EventID]struct{}{}}
 	d.steps.signal = make(chan struct{}, 1)
 	defer d.close()
 	for {
@@ -145,7 +146,7 @@ func (r *Runtime) deliver(ctx context.Context, runners worlds.RunnerSet, message
 			d.observe(answers)
 			d.ends = append(d.ends, runEnds(next.Effects.Effects, answers)...)
 		case next.Activate != nil:
-			result, err := r.activate(ctx, runners, s, *next.Activate)
+			result, err := r.activate(ctx, functions.Workflows, s, *next.Activate)
 			if err != nil {
 				return protocol.NextDone{}, err
 			}
@@ -194,14 +195,14 @@ func (r *Runtime) effects(ctx context.Context, effects []protocol.Effect) []prot
 
 // activate replays the run's workflow on the activation's jobs and returns
 // where it stopped.
-func (r *Runtime) activate(ctx context.Context, runners worlds.RunnerSet, s *session, activation protocol.Activation) (protocol.WorkflowYield, error) {
-	runner, ok := runners[activation.Run.WorkflowName]
-	if !ok || runner.IsStep() || len(activation.Jobs) == 0 || activation.Jobs[0].StartWorkflow == nil {
+func (r *Runtime) activate(ctx context.Context, workflows map[string]worlds.WorkflowFunction, s *session, activation protocol.Activation) (protocol.WorkflowYield, error) {
+	function, ok := workflows[activation.Run.WorkflowName]
+	if !ok || len(activation.Jobs) == 0 || activation.Jobs[0].StartWorkflow == nil {
 		return protocol.WorkflowYield{}, fmt.Errorf("workflow: the core activated workflow %q, which is not registered", activation.Run.WorkflowName)
 	}
 	ctx, span := startWorkflowRunSpan(ctx, activation)
 	execution := newExecution(ctx, r.world, activation.Run, s, activation.Jobs)
-	output, err := execution.runWorkflow(runner, activation.Jobs[0].StartWorkflow.Input)
+	output, err := execution.runWorkflow(function, activation.Jobs[0].StartWorkflow.Input)
 	endWorkflowRunSpan(span, execution, err)
 	var delivery deliveryError
 	switch {
@@ -217,9 +218,9 @@ func (r *Runtime) activate(ctx context.Context, runners worlds.RunnerSet, s *ses
 	return protocol.WorkflowYield{Completed: &protocol.WorkflowYieldCompleted{Output: output}}, nil
 }
 
-// runWorkflow runs the workflow's runner on input. A runtime exit stands even
+// runWorkflow calls the workflow function on input. A runtime exit stands even
 // when the workflow recovered its panic.
-func (e *Execution) runWorkflow(runner worlds.Runner, input []byte) (output []byte, err error) {
+func (e *Execution) runWorkflow(function worlds.WorkflowFunction, input []byte) (output []byte, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = panicError(recovered)
@@ -228,7 +229,7 @@ func (e *Execution) runWorkflow(runner worlds.Runner, input []byte) (output []by
 			output, err = nil, e.exitCause
 		}
 	}()
-	return runner.Run(e.ctx, input)
+	return function.Call(e.ctx, input)
 }
 
 // panicError returns a recovered panic value as an error.
@@ -240,8 +241,8 @@ func panicError(recovered any) error {
 }
 
 // runStep runs one attempt of a registered step.
-func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *session, invocation protocol.StepInvocation) (outcome protocol.StepOutcome) {
-	runner, ok := lookupStep(runners, invocation.StepName)
+func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunction, s *session, invocation protocol.StepInvocation) (outcome protocol.StepOutcome) {
+	function, ok := lookupStep(steps, invocation.StepName)
 	if !ok {
 		err := worlds.FatalError{Cause: fmt.Errorf("workflow: step %q is not registered", invocation.StepName)}
 		return failedOutcome(err)
@@ -291,7 +292,7 @@ func (r *Runtime) runStep(ctx context.Context, runners worlds.RunnerSet, s *sess
 	if executions, ok := r.world.(worlds.StepExecutions); ok {
 		executions.RecordStepExecution(ctx, worlds.StepID(invocation.StepID))
 	}
-	output, err := runTraced(stepCtx, func(ctx context.Context) ([]byte, error) { return runner.Run(ctx, invocation.Input) })
+	output, err := runTraced(stepCtx, func(ctx context.Context) ([]byte, error) { return function.Call(ctx, invocation.Input) })
 	if returnErr := returned.run(); returnErr != nil && err == nil {
 		err = returnErr
 	}
@@ -513,22 +514,17 @@ func active(capability *worlds.Active) *protocol.Active {
 	return &protocol.Active{Active: capability.Active}
 }
 
-// registry lists runners' workflows and steps.
-func registry(runners worlds.RunnerSet) protocol.Registry {
+// registry lists the workflows and steps of functions.
+func registry(functions worlds.Functions) protocol.Registry {
 	registry := protocol.Registry{Workflows: []string{}, Steps: []protocol.RegisteredStep{}}
-	for name, runner := range builtinSteps {
-		if _, ok := runners[name]; !ok {
-			retries := uint32(runner.MaxRetries())
-			registry.Steps = append(registry.Steps, protocol.RegisteredStep{Name: name, MaxRetries: &retries})
-		}
+	steps := maps.Clone(builtinSteps)
+	maps.Copy(steps, functions.Steps)
+	for name, step := range steps {
+		retries := uint32(step.MaxRetries())
+		registry.Steps = append(registry.Steps, protocol.RegisteredStep{Name: name, MaxRetries: &retries})
 	}
-	for name, runner := range runners {
-		if runner.IsStep() {
-			retries := uint32(runner.MaxRetries())
-			registry.Steps = append(registry.Steps, protocol.RegisteredStep{Name: name, MaxRetries: &retries})
-		} else {
-			registry.Workflows = append(registry.Workflows, name)
-		}
+	for name := range functions.Workflows {
+		registry.Workflows = append(registry.Workflows, name)
 	}
 	sort.Strings(registry.Workflows)
 	sort.Slice(registry.Steps, func(i, j int) bool { return registry.Steps[i].Name < registry.Steps[j].Name })
@@ -537,23 +533,20 @@ func registry(runners worlds.RunnerSet) protocol.Registry {
 
 // lookupStep returns the step registered as name, or the built-in step of
 // that name.
-func lookupStep(runners worlds.RunnerSet, name string) (worlds.Runner, bool) {
-	if runner, ok := runners[name]; ok {
-		return runner, runner.IsStep()
+func lookupStep(steps map[string]worlds.StepFunction, name string) (worlds.StepFunction, bool) {
+	if step, ok := steps[name]; ok {
+		return step, true
 	}
-	runner, ok := builtinSteps[name]
-	return runner, ok
+	step, ok := builtinSteps[name]
+	return step, ok
 }
 
 // builtinSteps are the steps every Runtime registers: the ones go-workflow's
 // own APIs call.
-var builtinSteps = map[string]worlds.Runner{cancelStepName: cancelStepRunner}
+var builtinSteps = map[string]worlds.StepFunction{cancelStepName: cancelStep}
 
 // RegisterStep registers a step every Runtime runs, for a step go-workflow's
 // own APIs call. It is called from package initialization.
-func RegisterStep(runner worlds.Runner) {
-	if !runner.IsStep() {
-		panic("workflow: RegisterStep takes a step runner")
-	}
-	builtinSteps[runner.Name()] = runner
+func RegisterStep(step worlds.StepFunction) {
+	builtinSteps[step.Name()] = step
 }

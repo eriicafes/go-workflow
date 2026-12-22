@@ -419,7 +419,7 @@ func TestGenerateInclude(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setup(text("21 degrees."))
 		testCallOptions.Include = &ai.IncludeOptions{RequestBody: true, ResponseBody: true, RequestMessages: true}
-		world := testworld.New(testRunners(GenerateRunner))
+		world := testworld.New(testRegistry(GenerateWorkflow))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, Generate{Prompt: "weather in Lagos?"})

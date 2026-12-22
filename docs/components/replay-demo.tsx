@@ -8,7 +8,7 @@ type Frame = { event: string; detail?: string; line: number; status: string };
 
 const frames: Frame[] = [
   { event: 'run_created', line: 0, status: 'workflow.Start records the input' },
-  { event: 'run_started', line: 0, status: 'a flow replays the runner from the top' },
+  { event: 'run_started', line: 0, status: 'a flow replays the workflow from the top' },
   { event: 'step_created', detail: 'findSources', line: 1, status: 'the step is queued for a step delivery' },
   { event: 'step_started', detail: 'findSources', line: 1, status: 'a worker runs findSources' },
   { event: 'step_completed', detail: 'findSources', line: 1, status: 'its result is recorded' },
@@ -17,7 +17,7 @@ const frames: Frame[] = [
   { event: 'step_created', detail: 'summarize', line: 11, status: 'replay: findSources returns its recorded result' },
   { event: 'step_started', detail: 'summarize', line: 11, status: 'a worker runs summarize' },
   { event: 'step_completed', detail: 'summarize', line: 11, status: 'its result is recorded' },
-  { event: 'run_completed', line: 12, status: 'the runner returns and the run finishes' },
+  { event: 'run_completed', line: 12, status: 'the workflow returns and the run finishes' },
 ];
 
 export function ReplayDemo({ lines }: { lines: Token[][] }) {

@@ -1,12 +1,12 @@
 ---
 title: "go-dev Integration"
-description: "Reload your app, built with its registered runners, on every change."
+description: "Reload your app, built with its registered workflow functions, on every change."
 icon: Terminal
 sidebarTitle: "go-dev"
 ---
 
 The `workflowdev` package integrates go-workflow with
-[go-dev](https://github.com/eriicafes/go-dev), a Go development runner with file
+[go-dev](https://github.com/eriicafes/go-dev), a Go development workflow with file
 watching and live reload.
 
 ```go
@@ -65,7 +65,7 @@ dev.Cmd{
 
 This runs an application on `:8080` that opens the World, runs the worker, and
 mounts `HTTP(world)` under `/v1/workflow/`, along with the web UI connected to
-it. It builds the app with the registration of marked runners, checks them,
+it. It builds the app with the registration of marked workflow functions, checks them,
 and reloads on changes to `cmd` and `workflows`:
 
 ```go

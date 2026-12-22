@@ -237,7 +237,7 @@ func Webhook(world *World) http.Handler { return worlds.WebhookHandler(world) }
 // executor. Attach it through an SQS event source mapping with
 // ReportBatchItemFailures enabled. It reports each failed delivery
 // individually, so SQS redelivers only those.
-// It panics with worlds.ErrNoRunners when executor holds no runners (see
+// It panics with worlds.ErrNoFunctions when executor holds no functions (see
 // worlds.CheckExecutor).
 func Queue(world *World, executor worlds.Executor) func(context.Context, events.SQSEvent) (events.SQSEventResponse, error) {
 	if err := worlds.CheckExecutor(executor); err != nil {

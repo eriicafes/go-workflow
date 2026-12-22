@@ -27,9 +27,9 @@ func main() {
 	}
 	defer world.Close()
 
-	runners := workflow.Registered()
+	registry := workflow.Registered()
 	go func() {
-		if err := postgresworld.Worker(ctx, world, runners); err != nil {
+		if err := postgresworld.Worker(ctx, world, registry); err != nil {
 			log.Printf("workflow worker stopped: %v", err)
 		}
 	}()
