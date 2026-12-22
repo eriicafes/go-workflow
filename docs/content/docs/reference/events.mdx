@@ -33,7 +33,8 @@ Event IDs encode the event's **slot**, its 1-based position in the log.
 `worlds.EventSlot(id)` and `worlds.EventIDForSlot(slot)` convert between them.
 
 The runtime and Worlds share these event data types, defined with their
-helpers in `worlds/data.go`. Event data has the Workflow SDK's fields, as a
+helpers in `worlds/event_data.go`, and the rate and lock ones in
+`worlds/rate_limits.go` and `worlds/locks.go`. Event data has the Workflow SDK's fields, as a
 JSON object, and each type keeps its payload in one named field:
 
 | Type | Events | Payload field |
@@ -47,7 +48,7 @@ JSON object, and each type keeps its payload in one named field:
 | `DataRunFailed` | `run_failed` | `error` |
 | `DataHookCreated` | `hook_created`, `hook_conflict` | `metadata` |
 | `DataHookReceived` | `hook_received` | `payload` |
-| `HookDisposedEventData` | `hook_disposed` | |
+| `DataHookDisposed` | `hook_disposed` | |
 | `DataRunCancelled` | `run_cancelled` | |
 | `DataWaitCreated` | `wait_created` | |
 | `DataAttrSet` | `attr_set` | |

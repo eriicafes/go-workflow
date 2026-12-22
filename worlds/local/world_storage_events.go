@@ -583,7 +583,7 @@ func (t *txn) materialize(event worlds.Event) (err error) {
 		}
 	case worlds.EventTypeHookDisposed:
 		id := worlds.HookID(event.CorrelationID)
-		var disposed worlds.HookDisposedEventData
+		var disposed worlds.DataHookDisposed
 		_ = json.Unmarshal(event.Data, &disposed)
 		t.disposals[id] = &disposalRecord{RunID: run.RunID, ForceClaimedBy: disposed.ForceClaimedBy}
 		hook, err := t.hook(id)

@@ -487,7 +487,7 @@ func conformSDKForceClaimRace(t *testing.T, world worlds.World) {
 			disposal = &event
 		}
 	}
-	var disposed worlds.HookDisposedEventData
+	var disposed worlds.DataHookDisposed
 	if disposal == nil || json.Unmarshal(disposal.Data, &disposed) != nil || disposed.ForceClaimedBy == nil || !slices.Contains(claimers, disposed.ForceClaimedBy.RunID) {
 		t.Fatalf("victim's disposal = %+v", disposal)
 	}

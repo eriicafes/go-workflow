@@ -173,7 +173,7 @@ func (w *World) claimToken(ctx context.Context, input worlds.EventsCreateParams,
 				} else {
 					claim := created.ForceClaimedFrom
 					claim.WorkflowName, claim.DeploymentID, claim.RunSpecVersion = owner.run.WorkflowName, owner.run.DeploymentID, owner.run.SpecVersion
-					data, _ := json.Marshal(worlds.HookDisposedEventData{Token: token, ForceClaimedBy: &worlds.HookClaimedFrom{RunID: input.RunID, HookID: worlds.HookID(input.Event.CorrelationID)}})
+					data, _ := json.Marshal(worlds.DataHookDisposed{Token: token, ForceClaimedBy: &worlds.HookClaimedFrom{RunID: input.RunID, HookID: worlds.HookID(input.Event.CorrelationID)}})
 					forced, err := owner.append(ctx, worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: string(holder.hookID), Data: data})
 					if err != nil {
 						return err

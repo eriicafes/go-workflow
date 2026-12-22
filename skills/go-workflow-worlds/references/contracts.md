@@ -51,7 +51,7 @@ from the replay, so a wait needs only its resume time.
 Use SDK payload types such as `DataStepCreated`, `DataStepResult`,
 `DataRunCreated`, `DataRunCompleted`, `DataRunFailed`, `DataHookCreated`,
 `DataHookReceived`, `DataAttrSet`, and `DataWaitCreated` from
-`worlds/data.go`. Materialize run output and error with
+`worlds/event_data.go`. Materialize run output and error with
 `worlds.DecodeRunCompleted` and `worlds.DecodeRunFailed`, decode webhook
 receipts with `worlds.DecodeHookReceived`, and build attr_set data with
 `worlds.EncodeAttrSet`. Error fields hold encoded error JSON.

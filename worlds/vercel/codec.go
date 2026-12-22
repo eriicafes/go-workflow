@@ -154,7 +154,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		setString(meta, "cancelReason", data.CancelReason)
 		return meta, nil, nil
 	case worlds.EventTypeHookDisposed:
-		var data worlds.HookDisposedEventData
+		var data worlds.DataHookDisposed
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -490,7 +490,7 @@ func eventDataFields(wire wireEvent, payload func(field string) json.RawMessage)
 		if claim == nil && token == "" {
 			return nil, nil
 		}
-		return json.Marshal(worlds.HookDisposedEventData{Token: token, ForceClaimedBy: claim})
+		return json.Marshal(worlds.DataHookDisposed{Token: token, ForceClaimedBy: claim})
 	case worlds.EventTypeWaitCreated:
 		resumeAt, ok := asTime(d["resumeAt"])
 		if !ok {

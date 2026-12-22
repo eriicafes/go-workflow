@@ -8,48 +8,6 @@ import (
 	"time"
 )
 
-// SetStartHookConfirmDelays sets the waits before a start hook candidate's
-// creation is sent again, and returns a function that restores them.
-func SetStartHookConfirmDelays(delays ...time.Duration) (restore func()) {
-	previous := startHookConfirmDelays
-	startHookConfirmDelays = delays
-	return func() { startHookConfirmDelays = previous }
-}
-
-// scriptedStartWorld answers a start's EventsCreateRun and Queue calls with
-// the errors scripted for them, in order, and then accepts them. Apart from
-// Capabilities, it implements no other part of a World.
-type scriptedStartWorld struct {
-	World
-	create, queue   []error
-	creates, queues int
-	created, queued int
-}
-
-func (w *scriptedStartWorld) Capabilities() Capabilities { return Capabilities{} }
-
-func (w *scriptedStartWorld) EventsCreateRun(context.Context, EventRunCreatedRequest) (EventResult, error) {
-	w.creates++
-	if w.creates <= len(w.create) && w.create[w.creates-1] != nil {
-		return EventResult{}, w.create[w.creates-1]
-	}
-	w.created++
-	return EventResult{}, nil
-}
-
-func (w *scriptedStartWorld) Queue(_ context.Context, input QueueParams) (QueueResult, error) {
-	w.queues++
-	if w.queues <= len(w.queue) && w.queue[w.queues-1] != nil {
-		return QueueResult{}, w.queue[w.queues-1]
-	}
-	invoke := input.Message.WorkflowInvoke
-	if invoke == nil || invoke.RunInput == nil || invoke.RunInput.StartHook == nil || input.Opts.IdempotencyKey != string(invoke.RunID) {
-		return QueueResult{}, errors.New("the delivery does not carry the candidate, keyed by its run")
-	}
-	w.queued++
-	return QueueResult{}, nil
-}
-
 func TestStartRunConfirmsAStartHookCandidatesAdmission(t *testing.T) {
 	defer SetStartHookConfirmDelays(time.Millisecond, time.Millisecond, time.Millisecond)()
 	ctx := context.Background()
@@ -95,4 +53,46 @@ func TestStartRunConfirmsAStartHookCandidatesAdmission(t *testing.T) {
 	if _, _, err := start([]error{disabled, disabled, disabled, disabled}, []error{throttled}); !errors.As(err, &unconfirmed) || unconfirmed.Stage != StartStageQueue {
 		t.Fatalf("start = %v, want a StartError for the queue", err)
 	}
+}
+
+// SetStartHookConfirmDelays sets the waits before a start hook candidate's
+// creation is sent again, and returns a function that restores them.
+func SetStartHookConfirmDelays(delays ...time.Duration) (restore func()) {
+	previous := startHookConfirmDelays
+	startHookConfirmDelays = delays
+	return func() { startHookConfirmDelays = previous }
+}
+
+// scriptedStartWorld answers a start's EventsCreateRun and Queue calls with
+// the errors scripted for them, in order, and then accepts them. Apart from
+// Capabilities, it implements no other part of a World.
+type scriptedStartWorld struct {
+	World
+	create, queue   []error
+	creates, queues int
+	created, queued int
+}
+
+func (w *scriptedStartWorld) Capabilities() Capabilities { return Capabilities{} }
+
+func (w *scriptedStartWorld) EventsCreateRun(context.Context, EventRunCreatedRequest) (EventResult, error) {
+	w.creates++
+	if w.creates <= len(w.create) && w.create[w.creates-1] != nil {
+		return EventResult{}, w.create[w.creates-1]
+	}
+	w.created++
+	return EventResult{}, nil
+}
+
+func (w *scriptedStartWorld) Queue(_ context.Context, input QueueParams) (QueueResult, error) {
+	w.queues++
+	if w.queues <= len(w.queue) && w.queue[w.queues-1] != nil {
+		return QueueResult{}, w.queue[w.queues-1]
+	}
+	invoke := input.Message.WorkflowInvoke
+	if invoke == nil || invoke.RunInput == nil || invoke.RunInput.StartHook == nil || input.Opts.IdempotencyKey != string(invoke.RunID) {
+		return QueueResult{}, errors.New("the delivery does not carry the candidate, keyed by its run")
+	}
+	w.queued++
+	return QueueResult{}, nil
 }
