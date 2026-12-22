@@ -220,7 +220,8 @@ runs.
 
 The local World does not push events: a flow polls the run's log, and does
 not linger. `RunsWaitForTerminalStatus` and `StreamsGetChunks` wake on this
-process's commits, and poll every 100 ms for other processes'.
+process's commits, and check the database's data version every 100 ms for
+other processes', reading again only when it has moved.
 
 ## Differences from world-local
 

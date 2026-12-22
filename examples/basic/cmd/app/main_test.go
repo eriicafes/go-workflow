@@ -12,11 +12,17 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/examples/basic/workflows"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
+	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
 
 func TestReportWorkflows(t *testing.T) {
-	world := testworld.New(workflow.Registered())
+	world, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, workflow.Registered())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	defer world.Close()
 
 	handler := workflow.Middleware(routes(), workflow.NewClient(world))

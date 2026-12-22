@@ -21,17 +21,17 @@ import (
 	"github.com/coder/websocket"
 	"github.com/fxamacker/cbor/v2"
 
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
-// fakeBackend imitates Vercel's workflow API over a testworld. It keeps an
+// fakeBackend imitates Vercel's workflow API over a Local World. It keeps an
 // event only as the backend does, as the metadata fields the backend knows
 // plus one payload, and answers repeats and refusals with the backend's
 // statuses, so the World's tests exercise what survives the real backend.
 type fakeBackend struct {
 	t      testing.TB
-	store  *testworld.World
+	store  *localtest.Manual
 	server *httptest.Server
 	mu     sync.Mutex
 	// requests counts requests by method and route.
@@ -52,8 +52,8 @@ type fakeBackend struct {
 	ticks []string
 }
 
-func newFakeBackend(t testing.TB, options ...testworld.Option) *fakeBackend {
-	fake := &fakeBackend{t: t, store: testworld.NewManual(nil, options...), requests: map[string]int{}, specs: map[worlds.RunID]int{}}
+func newFakeBackend(t testing.TB, options ...localtest.Option) *fakeBackend {
+	fake := &fakeBackend{t: t, store: localtest.NewManual(t, options...), requests: map[string]int{}, specs: map[worlds.RunID]int{}}
 	fake.server = httptest.NewServer(http.HandlerFunc(fake.serve))
 	t.Cleanup(func() {
 		fake.server.Close()
@@ -1224,7 +1224,7 @@ func (f *fakeBackend) eventsSocket(ctx context.Context, writer http.ResponseWrit
 	send(ack, nil)
 	var last atomic.Int64
 	last.Store(int64(after))
-	unsubscribe := f.store.EventsSubscribe(ctx, runID, uint64(after), func(event worlds.Event) {
+	unsubscribe := worlds.FeedEvents(ctx, f.store, runID, uint64(after), localtest.PollChanges, func(event worlds.Event) {
 		slot, _ := worlds.EventSlot(event.EventID)
 		last.Store(int64(slot))
 		if slot == f.dropPush {

@@ -91,12 +91,15 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	timer := time.NewTimer(input.Timeout)
 	defer timer.Stop()
 	for {
-		changed := w.changed()
+		mark, err := w.mark(ctx)
+		if err != nil {
+			return worlds.Run{}, err
+		}
 		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: input.ResolveData})
 		if err != nil || run.Status.Terminal() || !time.Now().Before(deadline) {
 			return run, err
 		}
-		if err := waitChange(ctx, changed, timer.C); err != nil {
+		if err := w.waitChange(ctx, mark, timer.C); err != nil {
 			return worlds.Run{}, err
 		}
 	}

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -52,7 +52,7 @@ type rpcResponse struct {
 }
 
 func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	ctx := context.Background()
 	created, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{
 		RunID:        runTest,
@@ -75,7 +75,7 @@ func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
 		t.Fatalf("unexpected stale writer result: %#v", started)
 	}
 	firstPage, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runTest, Pagination: worlds.PaginationOptions{Limit: 1}})
-	if err != nil || firstPage.Cursor != string(worlds.EventIDForSlot(1)) || !firstPage.HasMore {
+	if err != nil || len(firstPage.Data) != 1 || firstPage.Cursor == "" || !firstPage.HasMore {
 		t.Fatalf("first event page: %#v err=%v", firstPage, err)
 	}
 	secondPage, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runTest, Pagination: worlds.PaginationOptions{Cursor: firstPage.Cursor}})
@@ -103,7 +103,7 @@ func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
 }
 
 func TestStreamsDoNotConsumeEventSlots(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	ctx := context.Background()
 	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStream, WorkflowName: "test"})
 	if err != nil {
@@ -123,7 +123,7 @@ func TestStreamsDoNotConsumeEventSlots(t *testing.T) {
 }
 
 func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	ctx := context.Background()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStreamWriter, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
 }
 
 func TestEventResultReportsMaterializedStep(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	ctx := context.Background()
 	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStepResult, WorkflowName: "test"})
 	if err != nil {
@@ -189,7 +189,7 @@ func TestEventResultReportsMaterializedStep(t *testing.T) {
 }
 
 func TestEventsGetAndAnalyticsWaitsUseDedicatedInterfaces(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	ctx := context.Background()
 	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runWaitAnalytics, WorkflowName: "test"})
 	if err != nil {
@@ -220,7 +220,7 @@ func TestEventsGetAndAnalyticsWaitsUseDedicatedInterfaces(t *testing.T) {
 }
 
 func TestRemovedStepCancelledEventIsRejected(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	ctx := context.Background()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStepCancel, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestRemovedStepCancelledEventIsRejected(t *testing.T) {
 }
 
 func TestWebhookHandlerOnlyResumesWebhooks(t *testing.T) {
-	world := testworld.NewManual(nil)
+	world := localtest.NewManual(t)
 	defer world.Close()
 	ctx := context.Background()
 	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runWebhook, WorkflowName: "webhook"})
@@ -327,7 +327,7 @@ func TestRootPrefixServesTheClientRoutesAtTheRoot(t *testing.T) {
 	if got := worlds.HTTPPrefixPath("/"); got != "" {
 		t.Fatalf("HTTPPrefixPath(/) = %q, want the root", got)
 	}
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	defer world.Close()
 	response := httptest.NewRecorder()
 	worlds.HTTPHandler(world, "/").ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/rpc", nil))
@@ -337,7 +337,7 @@ func TestRootPrefixServesTheClientRoutesAtTheRoot(t *testing.T) {
 }
 
 func TestCBORRPCAndDefaultPrefix(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	handler := worlds.HTTPHandler(world, "")
 	data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: runRpc, WorkflowName: "rpc"})
 	if err != nil {
@@ -450,7 +450,7 @@ var runWebhook = worlds.NewRunID()
 // scriptedStartWorld answers a start's EventsCreateRun and Queue calls with
 // the errors scripted for them, in order, and then as the World would.
 type scriptedStartWorld struct {
-	*testworld.World
+	*localtest.Manual
 	create, queue   []error
 	creates, queues int
 }
@@ -460,7 +460,7 @@ func (w *scriptedStartWorld) EventsCreateRun(ctx context.Context, input worlds.E
 	if w.creates <= len(w.create) && w.create[w.creates-1] != nil {
 		return worlds.EventResult{}, w.create[w.creates-1]
 	}
-	return w.World.EventsCreateRun(ctx, input)
+	return w.Manual.EventsCreateRun(ctx, input)
 }
 
 func (w *scriptedStartWorld) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
@@ -468,7 +468,7 @@ func (w *scriptedStartWorld) Queue(ctx context.Context, input worlds.QueueParams
 	if w.queues <= len(w.queue) && w.queue[w.queues-1] != nil {
 		return worlds.QueueResult{}, w.queue[w.queues-1]
 	}
-	return w.World.Queue(ctx, input)
+	return w.Manual.Queue(ctx, input)
 }
 
 func TestStartRunDecidesAStartHookCandidateBeforeItReturns(t *testing.T) {
@@ -477,9 +477,8 @@ func TestStartRunDecidesAStartHookCandidateBeforeItReturns(t *testing.T) {
 	disabled := fmt.Errorf("%w: off", worlds.ErrStartHookDisabled)
 	throttled := &worlds.ThrottleError{}
 	start := func(create, queue []error) (*scriptedStartWorld, worlds.RunID, error) {
-		manual := testworld.NewManual(nil)
-		t.Cleanup(manual.Close)
-		world := &scriptedStartWorld{World: manual, create: create, queue: queue}
+		manual := localtest.NewManual(t)
+		world := &scriptedStartWorld{Manual: manual, create: create, queue: queue}
 		runID := worlds.NewRunID()
 		return world, runID, worlds.StartRun(ctx, world, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token-" + string(runID)}})
 	}
@@ -503,7 +502,7 @@ func TestStartRunDecidesAStartHookCandidateBeforeItReturns(t *testing.T) {
 }
 
 func TestStartQueueParamsCarriesTheRunsSpecVersion(t *testing.T) {
-	world := testworld.NewManual(nil)
+	world := localtest.NewManual(t)
 	defer world.Close()
 	minted := worlds.MintedSpecVersion(world.Capabilities())
 	for _, test := range []struct{ given, want int }{{0, minted}, {worlds.SpecVersion, worlds.SpecVersion}} {

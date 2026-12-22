@@ -182,6 +182,10 @@ CREATE TABLE lock_ticks (
 type database struct {
 	write *sql.DB
 	read  *sql.DB
+	// watch is the connection waiters read the data version on, which
+	// moves when another connection commits.
+	watch   *sql.DB
+	version *sql.Stmt
 }
 
 // openDatabase opens dir's database, configures it, and
@@ -206,7 +210,24 @@ func openDatabase(ctx context.Context, dir string) (*database, error) {
 		return nil, err
 	}
 	db.read.SetMaxOpenConns(8)
+	if db.watch, err = sql.Open("sqlite", dsn(file, "deferred")); err != nil {
+		return nil, errors.Join(err, db.close())
+	}
+	db.watch.SetMaxOpenConns(1)
+	db.watch.SetConnMaxIdleTime(0)
+	if db.version, err = db.watch.PrepareContext(ctx, "PRAGMA data_version"); err != nil {
+		return nil, errors.Join(err, db.close())
+	}
 	return db, nil
+}
+
+// dataVersion returns the database's data version as the watching
+// connection sees it: it moves when another connection, of this process or
+// another, commits a change.
+func (db *database) dataVersion(ctx context.Context) (int64, error) {
+	var version int64
+	err := db.version.QueryRowContext(ctx).Scan(&version)
+	return version, err
 }
 
 // dsn returns the connection string of file, with the pragmas every
@@ -292,11 +313,16 @@ func migrate(ctx context.Context, conn *sql.Conn) error {
 }
 
 func (db *database) close() error {
-	var err error
-	if db.read != nil {
-		err = db.read.Close()
+	var errs []error
+	if db.version != nil {
+		errs = append(errs, db.version.Close())
 	}
-	return errors.Join(err, db.write.Close())
+	for _, conns := range []*sql.DB{db.watch, db.read} {
+		if conns != nil {
+			errs = append(errs, conns.Close())
+		}
+	}
+	return errors.Join(append(errs, db.write.Close())...)
 }
 
 // update runs fn in a write transaction, which holds the database's write

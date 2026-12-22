@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 type groupInput struct{}
@@ -63,7 +63,7 @@ func TestWaitGroupTracksMixedResultsHooksAndGroups(t *testing.T) {
 		workflow.RegisterStep(registry, increment)
 		workflow.RegisterStep(registry, exclaim)
 		workflow.RegisterStep(registry, resumeWithFive)
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -108,7 +108,7 @@ func TestErrGroupWaitsForAllAndReturnsFirstRecordedFailure(t *testing.T) {
 		})
 		workflow.RegisterStep(registry, failsLater)
 		workflow.RegisterStep(registry, failsFirst)
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -180,7 +180,7 @@ func TestErrGroupCancelsAfterObservationAndStillWaitsForAll(t *testing.T) {
 		})
 		workflow.RegisterStep(registry, block)
 		workflow.RegisterStep(registry, fail)
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -215,7 +215,7 @@ func TestGroupsSelectByFinalMemberSettlement(t *testing.T) {
 			}
 			return groupOutput{Value: 1}, nil
 		})
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -247,7 +247,7 @@ func TestErrGroupWaitCancelsOnSuccess(t *testing.T) {
 			return groupOutput{Value: 1}, nil
 		})
 		workflow.RegisterStep(registry, increment)
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -283,7 +283,7 @@ func TestErrGroupSelectionWaitsForEveryMember(t *testing.T) {
 			}
 			return groupOutput{Value: 1}, nil
 		})
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -317,7 +317,7 @@ func TestGroupIncludesWorkAddedByContinuation(t *testing.T) {
 			}
 			return groupOutput{Value: chain.Unwrap(ctx)}, nil
 		})
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -352,7 +352,7 @@ func TestGroupObservesFailuresOnlyAfterFirstWait(t *testing.T) {
 			}
 			return groupOutput{Value: 1}, nil
 		})
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -401,7 +401,7 @@ func TestSettledGroupsIgnoreNewWorkWithoutCreatingSteps(t *testing.T) {
 			}
 			return groupOutput{Value: 1}, nil
 		})
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})
@@ -457,7 +457,7 @@ func TestSettledErrGroupKeepsItsOutcomeAfterHookDisposal(t *testing.T) {
 			return groupOutput{Value: value}, nil
 		})
 		workflow.RegisterStep(registry, resumeWithSeven)
-		world := testworld.New(registry)
+		world := localtest.New(t, registry)
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, groupInput{})

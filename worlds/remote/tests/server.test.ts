@@ -4,7 +4,7 @@ import { createWorld, type RemoteWorld } from "@workflow/world-remote";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eventually, startServer, text, ulid } from "./helpers.js";
 
-// These tests drive a real Go RPC server, backed by an in-memory World that
+// These tests drive a real Go RPC server, backed by a Local World that
 // executes its deliveries, through the adapter with the calls the Workflow
 // SDK's start, resumeHook, cancelRun and wakeUpRun make.
 describe("against a Go RPC server", () => {

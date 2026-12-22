@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 func TestFunctionsAnswerAWorkflowSDKHealthCheck(t *testing.T) {
-	world := testworld.New(worlds.Functions{})
+	world := localtest.New(t, worlds.Functions{})
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

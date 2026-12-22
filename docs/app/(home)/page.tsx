@@ -13,7 +13,6 @@ const worlds = [
   { name: 'AWS', href: '/docs/worlds/aws', body: 'Lambda on DynamoDB, SQS, and EventBridge.' },
   { name: 'Postgres', href: '/docs/worlds/postgres', body: 'Servers and containers. LISTEN/NOTIFY workers.' },
   { name: 'Local', href: '/docs/worlds/local', body: 'One process and a file on disk.' },
-  { name: 'Test', href: '/docs/worlds/testworld', body: 'In memory, with a fake clock.' },
   { name: 'Yours', href: '/docs/worlds/custom', body: 'Implement World, pass the conformance suite.' },
 ];
 

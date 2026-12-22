@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
-const world = process.env.HARNESS_WORLD ?? "testworld";
+const world = process.env.HARNESS_WORLD ?? "local";
 
 // On the Vercel World, two tests check what Vercel's backend does not do. The
 // fence probe writes events to a run that was never started, which the backend

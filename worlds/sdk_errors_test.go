@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 // SDK: packages/errors/src/corrupted-event-log-error.test.ts > CorruptedEventLogError > sets the name and extends WorkflowRuntimeError
@@ -310,7 +310,7 @@ func TestSDKTooEarlyCarriesTheLockTickOfAWaitingCall(t *testing.T) {
 		{RetryAfter: 900 * time.Second, RetryAt: &at, LockTick: &worlds.LockTickRef{ID: "lt:1", At: at}},
 		{RetryAfter: time.Second},
 	} {
-		world := earlyWorld{World: testworld.New(nil), err: early}
+		world := earlyWorld{World: localtest.New(t, nil), err: early}
 		server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
 		_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 		server.Close()

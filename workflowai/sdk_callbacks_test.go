@@ -18,8 +18,8 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	"github.com/digitallysavvy/go-ai/pkg/telemetry"
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/workflowai"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 // AI SDK: packages/workflow/src/workflow-agent-compat.test.ts > WorkflowAgent (ToolLoopAgent compat) > stream > should use prepareCall
@@ -1085,7 +1085,7 @@ func sdkCallbacksSetup(responses ...func() ([]provider.StreamChunk, error)) {
 // result and the UI chunks of its stream.
 func sdkCallbacksRun(t *testing.T, messages ...workflowai.ModelMessage) (workflowai.Result, []ai.UIMessageChunk, error) {
 	t.Helper()
-	world := testworld.New(testRegistry(SDKCallbacksChatWorkflow))
+	world := localtest.New(t, testRegistry(SDKCallbacksChatWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, SDKCallbacksChat{Messages: messages})

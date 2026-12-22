@@ -5,7 +5,7 @@ icon: Globe
 sidebarTitle: "Overview"
 ---
 
-import { Cloud, Database, HardDrive, Plug, Puzzle, TestTube, Triangle } from 'lucide-react';
+import { Cloud, Database, HardDrive, Plug, Puzzle, Triangle } from 'lucide-react';
 
 A **World** is the backend a run is recorded in. It provides three things:
 
@@ -25,8 +25,7 @@ Your workflow code is the same on every World. Choose one per environment.
 | [AWS](/docs/worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | any number | `awsworld.Queue` | AWS Lambda |
 | [Postgres](/docs/worlds/postgres) | PostgreSQL, LISTEN/NOTIFY workers | any number | `postgresworld.Worker` | servers and containers |
 | [Remote](/docs/worlds/remote) | another process's World, over HTTP | any number | `remote.Queue` | apps that can't hold the World's credentials |
-| [Local](/docs/worlds/local) | JSON files, in-process delivery | one per directory | `World.Prepare` | development, single-process apps |
-| [Test](/docs/worlds/testworld) | memory | one | `testworld.New` | tests |
+| [Local](/docs/worlds/local) | SQLite, in-process delivery | one per directory | `World.Prepare` | development, tests, single-process apps |
 
 <Cards>
   <Card icon={<Triangle />} title="Vercel" href="/docs/worlds/vercel">
@@ -42,10 +41,7 @@ Your workflow code is the same on every World. Choose one per environment.
     Another process's World over HTTP, for apps that can't reach its storage.
   </Card>
   <Card icon={<HardDrive />} title="Local" href="/docs/worlds/local">
-    One process on disk, for development and small apps.
-  </Card>
-  <Card icon={<TestTube />} title="Test" href="/docs/worlds/testworld">
-    In memory with a fake clock, for tests.
+    One process on disk, for development, tests and small apps.
   </Card>
   <Card icon={<Puzzle />} title="Your own" href="/docs/worlds/custom">
     Implement the World interface and run the conformance suite.
@@ -54,7 +50,7 @@ Your workflow code is the same on every World. Choose one per environment.
 
 ## HTTP handlers
 
-Every World package except the test and remote Worlds exports the same handler constructors:
+Every World package except the remote World exports the same handler constructors:
 
 | Function | Serves |
 | --- | --- |
@@ -90,7 +86,7 @@ metadata reports it as the run's `URL`, and webhook URLs are made under it as
 local World defaults it to `http://localhost:$PORT`, or `http://localhost:3000`
 when `PORT` is unset, and the Vercel World to `https://$VERCEL_URL`. The
 Postgres, AWS and remote Worlds have none unless it is set, and their runs
-then cannot create webhooks. The test World always uses `http://localhost`.
+then cannot create webhooks.
 
 `workflow.NewHTTPClient` takes the client endpoint's URL: the server's address
 followed by the prefix, such as `http://workflow-worker:8081/v1/workflow`.

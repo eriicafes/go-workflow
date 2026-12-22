@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 	"github.com/fxamacker/cbor/v2"
 )
 
 func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	defer world.Close()
 	manifest := worlds.Functions{Workflows: map[string]worlds.WorkflowFunction{"workflow//example.com/app//Order": {}}}.Manifest()
 	handler := worlds.HTTPHandler(world, "", worlds.WithManifest(manifest))
@@ -61,7 +61,7 @@ func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
 }
 
 func TestClientManifestIsUnsupportedWithoutAManifest(t *testing.T) {
-	assertRPCError(t, rpcResponseOf(t, worlds.HTTPHandler(testworld.New(nil), ""), "client.manifest", nil), "unimplemented")
+	assertRPCError(t, rpcResponseOf(t, worlds.HTTPHandler(localtest.New(t, nil), ""), "client.manifest", nil), "unimplemented")
 }
 
 func TestManifestListsFunctionsByPackage(t *testing.T) {
@@ -88,7 +88,7 @@ func TestManifestListsFunctionsByPackage(t *testing.T) {
 
 func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 	ctx := context.Background()
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "usage", Input: []byte(`"AQID"`)}); err != nil {
@@ -137,13 +137,13 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 }
 
 func TestRunUsageOfAMissingRunIsNotFound(t *testing.T) {
-	response := rpcResponseOf(t, worlds.HTTPHandler(testworld.New(nil), ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
+	response := rpcResponseOf(t, worlds.HTTPHandler(localtest.New(t, nil), ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
 	assertRPCError(t, response, "not_found")
 }
 
 func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 	ctx := context.Background()
-	world := testworld.New(nil)
+	world := localtest.New(t, nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "stream"}); err != nil {
@@ -186,7 +186,7 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 }
 
 func TestStreamReadNeedsTheClientToken(t *testing.T) {
-	handler := worlds.HTTPHandler(testworld.New(nil), "", worlds.WithClientToken("secret"))
+	handler := worlds.HTTPHandler(localtest.New(t, nil), "", worlds.WithClientToken("secret"))
 	request := httptest.NewRequest(http.MethodGet, httpPrefix+"/runs/wrun_x/streams/out", nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)

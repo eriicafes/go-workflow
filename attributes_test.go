@@ -10,8 +10,9 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
+	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
 
 type attributesInput struct{}
@@ -46,7 +47,7 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 		}, nil
 	})
 	workflow.RegisterStep(registry, tagFromStep)
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -112,7 +113,7 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 // A World may correlate a step's attribute write with the run, as the Vercel
 // backend does. Replay does not take that write for one of the workflow's own.
 func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
-	var world *testworld.World
+	var world *localworld.World
 	writeAsRun := func(ctx context.Context, _ struct{}) (struct{}, error) {
 		step := workflow.GetStepMetadata(ctx)
 		runID := worlds.RunID(workflow.GetWorkflowMetadata(ctx).RunID)
@@ -135,7 +136,7 @@ func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
 	})
 	workflow.RegisterStep(registry, writeAsRun)
 	workflow.RegisterStep(registry, tagFromStep)
-	world = testworld.New(registry)
+	world = localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
@@ -165,7 +166,7 @@ func TestSetAttributesPastTheRunLimitFailsTheRun(t *testing.T) {
 		// together they pass it.
 		return attributesOutput{}, workflow.SetAttributes(ctx, batch("b"))
 	})
-	world := testworld.New(registry)
+	world := localtest.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()

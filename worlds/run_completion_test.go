@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
 )
 
 func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 	ctx := context.Background()
-	world := testworld.NewManual(nil)
+	world := localtest.NewManual(t)
 	defer world.Close()
 	parent, child := worlds.NewRunID(), worlds.NewRunID()
 	for _, runID := range []worlds.RunID{parent, child} {

@@ -147,3 +147,24 @@ func tickInput(id string) worlds.QueueParams {
 		Message:   worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: id}},
 	}
 }
+
+// TestLocksTickServesOneDeployment checks calls of two deployments waiting on
+// one key are each named a tick of their own deployment.
+func TestLocksTickServesOneDeployment(t *testing.T) {
+	w := callWorld(t)
+	a := newCallRun(t, w)
+	b := worlds.NewRunID()
+	if _, err := w.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: b, WorkflowName: "lockWorkflow", DeploymentID: "dpl_other", Input: []byte(`[]`)}); err != nil {
+		t.Fatal(err)
+	}
+	commitCall(t, w, b, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted})
+	commitCall(t, w, a, newLockCall("db", 1, time.Hour))
+	other, err := writeCall(w, b, newLockCall("db", 1, time.Hour))
+	if err != nil || other.LockTick == nil {
+		t.Fatalf("waiting call = %+v, %v", other, err)
+	}
+	waiting, err := writeCall(w, a, newLockCall("db", 1, time.Hour))
+	if err != nil || waiting.LockTick == nil || waiting.LockTick.ID == other.LockTick.ID {
+		t.Fatalf("waiting call of another deployment = %+v, %v, want a tick of its own", waiting, err)
+	}
+}
