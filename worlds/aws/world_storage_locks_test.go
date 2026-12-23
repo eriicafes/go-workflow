@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -275,6 +277,13 @@ func TestLockRefusals(t *testing.T) {
 	checkLockRefused(t, "claim of an unknown call", err, worlds.LockCallUnknown)
 	_, err = inBand(t, world, runID, worlds.EventTypeLockReleased, "lock_unknown", worlds.DataLockReleased{FencingToken: 1})
 	checkLockRefused(t, "release of an unknown call", err, worlds.LockCallUnknown)
+	wide := call
+	wide.Concurrency = DefaultMaxLockConcurrency + 1
+	failed, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_wide", wide)
+	var refusal worlds.DataLockFailed
+	if err != nil || failed.EventType != worlds.EventTypeLockFailed || json.Unmarshal(failed.Data, &refusal) != nil || refusal.Reason != "concurrency_too_high" || refusal.MaxConcurrency == nil || *refusal.MaxConcurrency != DefaultMaxLockConcurrency {
+		t.Fatalf("wide call = %+v %s err = %v, want lock_failed concurrency_too_high", failed, failed.Data, err)
+	}
 	if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_a", call); err != nil {
 		t.Fatal(err)
 	}
@@ -285,6 +294,41 @@ func TestLockRefusals(t *testing.T) {
 	setRunSpecVersion(t, world, older, worlds.SpecVersionRateLimits)
 	if _, err := inBand(t, world, older, worlds.EventTypeLockCreated, "lock_old", call); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("spec 10 run error = %v", err)
+	}
+}
+
+// TestLockWaitlistFullAtTheDefaultLimits checks a key held by
+// DefaultMaxLockConcurrency calls with DefaultMaxLockWaiters waiting, each
+// with long names, fits its item, and that a call that would wait on it
+// too fails with waitlist_full.
+func TestLockWaitlistFullAtTheDefaultLimits(t *testing.T) {
+	world := lockWorld(t)
+	runID := lockRun(t, world, "")
+	call := worlds.DataLockCreated{Key: "crowded", Concurrency: DefaultMaxLockConcurrency, LeaseTTLMs: 60_000}
+	now := time.Now()
+	wake := worlds.LockWake{DeploymentID: "dpl_" + strings.Repeat("d", 40), WorkflowName: "workflow//./src/workflows/" + strings.Repeat("w", 40)}
+	entry := func(index int, status worlds.LockEntryStatus) worlds.LockEntry {
+		return worlds.LockEntry{RunID: worlds.NewRunID(), CorrelationID: fmt.Sprintf("lock_%026d", index), Status: status, Concurrency: DefaultMaxLockConcurrency, LeaseTTL: 24 * time.Hour, Wake: wake}
+	}
+	state := worlds.LockKeyState{LastToken: DefaultMaxLockConcurrency, LastSeq: DefaultMaxLockWaiters}
+	for index := range DefaultMaxLockConcurrency {
+		held := entry(index, worlds.LockEntryHeld)
+		held.FencingToken, held.HeldAt, held.LeaseExpiresAt = uint64(index+1), now, now.Add(time.Hour)
+		state.Entries = append(state.Entries, held)
+	}
+	for index := range DefaultMaxLockWaiters {
+		queued := entry(DefaultMaxLockConcurrency+index, worlds.LockEntryQueued)
+		queued.Seq, queued.RetryAt = uint64(index+1), now.Add(time.Minute)
+		state.Entries = append(state.Entries, queued)
+	}
+	if size := len(mustJSON(t, state)); size > 300<<10 {
+		t.Fatalf("state at the default limits = %d bytes, want under 300 KB", size)
+	}
+	putLockState(t, world, call.Key, state)
+	failed, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_late", call)
+	var refusal worlds.DataLockFailed
+	if err != nil || failed.EventType != worlds.EventTypeLockFailed || json.Unmarshal(failed.Data, &refusal) != nil || refusal.Reason != "waitlist_full" {
+		t.Fatalf("late call = %+v %s err = %v, want lock_failed waitlist_full", failed, failed.Data, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math/rand/v2"
 	"strings"
 	"time"
@@ -13,11 +14,18 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	sch "github.com/aws/aws-sdk-go-v2/service/scheduler/types"
+
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// maxBatchWrite is DynamoDB's BatchWriteItem request limit.
-const maxBatchWrite = 25
+const (
+	// maxBatchWrite is DynamoDB's BatchWriteItem request limit.
+	maxBatchWrite = 25
+	// reclaimRecoveryDelay is how long after a run's end its reclaim
+	// message is delivered.
+	reclaimRecoveryDelay = time.Minute
+)
 
 // scheduleExpiry deletes a finished run's data when its ExpiredAt has
 // passed, and otherwise queues the deletion for its ExpiredAt. A deletion that
@@ -39,11 +47,25 @@ func (w *World) scheduleExpiry(ctx context.Context, run worlds.Run) error {
 }
 
 // queueExpiry stores the expiry message of runID, due at due, and publishes
-// it. The message names the run as a flow of its workflow would, and is never
-// executed. Its ID is fixed per run, so queueing it again replaces the record,
-// and a schedule that already exists counts as published.
+// it.
 func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowName string, due time.Time) error {
-	id := "expire-" + string(runID)
+	return w.queueRunTask(ctx, "expire-"+string(runID), "expire", runID, workflowName, due)
+}
+
+// queueReclaim stores the reclaim message of the run runID, whose end is
+// about to commit, due reclaimRecoveryDelay from now, and publishes it. The
+// World deletes it once the run's release ends; when the process ending the
+// run stops first, its delivery releases what the run still holds.
+func (w *World) queueReclaim(ctx context.Context, runID worlds.RunID, workflowName string) error {
+	return w.queueRunTask(ctx, reclaimMessageID(runID), "reclaim", runID, workflowName, time.Now().Add(reclaimRecoveryDelay))
+}
+
+// queueRunTask stores message id, due at due, with the attribute kind that
+// says what its delivery does to run runID, and publishes it. The message
+// names the run as a flow of its workflow would, and is never executed. Its
+// ID is fixed per run and kind, so queueing it again replaces the record,
+// and a schedule that already exists counts as published.
+func (w *World) queueRunTask(ctx context.Context, id, kind string, runID worlds.RunID, workflowName string, due time.Time) error {
 	input := worlds.QueueParams{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}
 	queue := w.target()
 	delay := time.Until(due)
@@ -54,7 +76,7 @@ func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowNam
 	if err != nil {
 		return err
 	}
-	item["expire"] = avbool(true)
+	item[kind] = avbool(true)
 	setTime(item, "notBefore", &due)
 	if scheduled(delay) {
 		item["schedule"] = avs(scheduleName(id))
@@ -69,6 +91,24 @@ func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowNam
 	}
 	return err
 }
+
+// recoverReclaim releases what the ended run of a reclaim message still
+// holds, and wakes the runs of the waiting calls that handed slots to.
+func (w *World) recoverReclaim(ctx context.Context, record queueRecord) error {
+	handoffs, err := w.reclaim(ctx, record.message.RunID())
+	if err != nil {
+		return err
+	}
+	for _, wake := range runtime.LockHandoffWakes(handoffs) {
+		if _, err := w.Queue(ctx, wake); err != nil {
+			log.Printf("workflow/aws: wake run %s for its lock slot: %v", wake.Message.WorkflowInvoke.RunID, err)
+		}
+	}
+	return nil
+}
+
+// reclaimMessageID returns the ID of the reclaim message of run runID.
+func reclaimMessageID(runID worlds.RunID) string { return "reclaim-" + string(runID) }
 
 // When a run's data is deleted, the run, step, event, hook, and token items
 // stay, the payloads in the run's event items go, and its streams are left

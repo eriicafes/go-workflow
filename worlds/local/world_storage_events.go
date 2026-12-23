@@ -27,7 +27,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 		return worlds.EventResult{}, err
 	}
 	var result worlds.EventResult
-	err = w.decide(ctx, input.RunID, call, false, func(s *store, decision protocol.RulesDecision, _ *worlds.LockTickRef) error {
+	_, err = w.decide(ctx, input.RunID, call, false, func(s *store, decision protocol.RulesDecision, _ *worlds.LockTickRef) error {
 		var err error
 		if result, err = eventResult(s, decision); err != nil {
 			return err
@@ -60,7 +60,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		return worlds.EventResult{}, err
 	}
 	var result worlds.EventResult
-	err = w.decide(ctx, input.RunID, call, lockEvent(input.Event.EventType), func(s *store, decision protocol.RulesDecision, tick *worlds.LockTickRef) error {
+	handoffs, err := w.decide(ctx, input.RunID, call, lockEvent(input.Event.EventType), func(s *store, decision protocol.RulesDecision, tick *worlds.LockTickRef) error {
 		var err error
 		if result, err = eventResult(s, decision); err != nil {
 			return err
@@ -81,6 +81,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		}
 		return nil
 	})
+	result.LockHandoffs = append(result.LockHandoffs, handoffs...)
 	if runtime.RunAlreadyStarted(err) {
 		// A run_started of a started run appends nothing, and answers with
 		// the events after the writer's.
@@ -116,7 +117,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	}
 	locks := slices.ContainsFunc(input.Events, func(event worlds.EventsCreateRequest) bool { return lockEvent(event.EventType) })
 	var result worlds.EventBatchResult
-	err = w.decide(ctx, input.RunID, call, locks, func(s *store, decision protocol.RulesDecision, tick *worlds.LockTickRef) error {
+	handoffs, err := w.decide(ctx, input.RunID, call, locks, func(s *store, decision protocol.RulesDecision, tick *worlds.LockTickRef) error {
 		batch := decision.Result.EventBatch
 		if batch == nil {
 			return errors.New("workflow/local: the World rules answered a batch without its results")
@@ -145,6 +146,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		result.Allocated = cmp.Or(result.Allocated, allocated)
 		return nil
 	})
+	runtime.AddReclaimHandoffs(&result, handoffs)
 	return result, err
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -60,6 +61,47 @@ func Decide(ctx context.Context, store RulesStore, start protocol.RulesStart) (p
 	return decision, err
 }
 
+// RulesLimits are a World's limits on what the World rules decide.
+type RulesLimits struct {
+	// HookRetention is the longest a hook token's retention may reach past
+	// the World's clock.
+	HookRetention time.Duration
+	// MaxLockWaiters is the most calls that may wait on one lock key; a call
+	// that would wait beyond it fails with waitlist_full. Zero leaves the
+	// Workflow SDK's 100,000.
+	MaxLockWaiters int
+	// MaxLockConcurrency is the most concurrency a lock call may ask for; a
+	// call asking for more fails with concurrency_too_high. Zero sets no
+	// maximum.
+	MaxLockConcurrency int
+	// MaxRunEndRecords is the most record writes the release of an ended
+	// run adds to one decision; what doesn't fit is left to runs.reclaim,
+	// see ReclaimRun. Zero releases everything with the run's end.
+	MaxRunEndRecords int
+}
+
+// NewRulesStart returns the start of the World rules on call at now, for a
+// World of tag ("" for none) with limits.
+func NewRulesStart(call protocol.RulesCall, now time.Time, tag string, limits RulesLimits) protocol.RulesStart {
+	start := protocol.RulesStart{Call: call, Now: protocol.Timestamp(now.UnixMilli()), Limits: protocol.RulesLimits{
+		MaxEvents:         uint32(worlds.MaxEventsPerRun()),
+		HookRetentionDays: limits.HookRetention.Hours() / 24,
+	}}
+	if tag != "" {
+		start.Tag = &tag
+	}
+	if limits.MaxLockWaiters > 0 {
+		start.Limits.MaxLockWaiters = new(uint64(limits.MaxLockWaiters))
+	}
+	if limits.MaxLockConcurrency > 0 {
+		start.Limits.MaxLockConcurrency = new(uint64(limits.MaxLockConcurrency))
+	}
+	if limits.MaxRunEndRecords > 0 {
+		start.Limits.MaxRunEndRecords = new(uint32(min(limits.MaxRunEndRecords, math.MaxUint32)))
+	}
+	return start
+}
+
 // RulesCreateRun returns the World rules call that creates the run input
 // describes with its run_created, at input's SpecVersion.
 func RulesCreateRun(input worlds.EventRunCreatedRequest) (protocol.RulesCall, error) {
@@ -109,6 +151,101 @@ func RulesCreateBatch(input worlds.EventsCreateBatchParams) (protocol.RulesCall,
 		batch.Events[i] = event
 	}
 	return protocol.RulesCall{EventsCreateBatch: &protocol.RulesCallEventsCreateBatch{Input: batch}}, nil
+}
+
+// RulesLocksTick returns the World rules call that runs the lock tick
+// input names.
+func RulesLocksTick(input worlds.LocksTickParams) protocol.RulesCall {
+	return protocol.RulesCall{LocksTick: &protocol.RulesCallLocksTick{Input: protocol.LockTickParams{ID: input.ID, DeploymentID: input.DeploymentID}}}
+}
+
+// RulesReclaim returns the World rules call that continues the release of
+// the ended run runID.
+func RulesReclaim(runID worlds.RunID) protocol.RulesCall {
+	return protocol.RulesCall{RunsReclaim: &protocol.RulesCallRunsReclaim{Input: protocol.RunsReclaimParams{RunID: protocol.RunID(runID)}}}
+}
+
+// ReclaimRun continues the release of the ended run runID, which a
+// committed decision named in ReclaimPending: it calls reclaim, which
+// decides and commits a runs.reclaim call, until a decision no longer
+// names the run, and returns the slots the reclaims handed on. Each
+// reclaim releases at least one of the run's lock calls or hooks, so the
+// run's events bound the calls; past that bound it returns an error.
+func ReclaimRun(ctx context.Context, runID worlds.RunID, reclaim func(context.Context, protocol.RulesCall) (protocol.RulesDecision, error)) ([]worlds.LockHandoff, error) {
+	var handoffs []worlds.LockHandoff
+	call := RulesReclaim(runID)
+	for range worlds.MaxEventsPerRun() + 1 {
+		decision, err := reclaim(ctx, call)
+		if err != nil {
+			return handoffs, err
+		}
+		if decision.Error != nil {
+			return handoffs, RulesError(*decision.Error)
+		}
+		handoffs = append(handoffs, ToLockHandoffs(decision.LockHandoffs)...)
+		if pending := decision.ReclaimPending; pending == nil || worlds.RunID(*pending) != runID {
+			return handoffs, nil
+		}
+	}
+	return handoffs, fmt.Errorf("workflow: the release of run %s did not end after %d reclaims", runID, worlds.MaxEventsPerRun()+1)
+}
+
+// AddReclaimHandoffs adds the slots a run's reclaims handed on to the
+// batch result whose event ended the run: to that event's result, or to the
+// batch's last appended event when none ended a run.
+func AddReclaimHandoffs(result *worlds.EventBatchResult, handoffs []worlds.LockHandoff) {
+	if len(handoffs) == 0 {
+		return
+	}
+	target := -1
+	for i, item := range result.Results {
+		if item.Err != nil {
+			continue
+		}
+		target = i
+		if item.EventType == worlds.EventTypeRunCompleted || item.EventType == worlds.EventTypeRunFailed || item.EventType == worlds.EventTypeRunCancelled {
+			break
+		}
+	}
+	if target >= 0 {
+		result.Results[target].LockHandoffs = append(result.Results[target].LockHandoffs, handoffs...)
+	}
+}
+
+// LockHandoffWakes returns the deliveries that wake the runs handoffs gave
+// slots to, one per run, for a World that hands slots on outside a call's
+// answer, such as in its recovery. A run whose workflow the World did not
+// name claims its slot at its backstop.
+func LockHandoffWakes(handoffs []worlds.LockHandoff) []worlds.QueueParams {
+	var wakes []worlds.QueueParams
+	woken := map[worlds.RunID]bool{}
+	for _, handoff := range handoffs {
+		if handoff.WorkflowName == "" || woken[handoff.RunID] {
+			continue
+		}
+		woken[handoff.RunID] = true
+		wakes = append(wakes, worlds.QueueParams{
+			QueueName: worlds.WorkflowQueueName(handoff.WorkflowName),
+			Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: handoff.RunID, RunSpecVersion: worlds.SpecVersionLocks}},
+			Opts:      worlds.QueueOptions{DeploymentID: handoff.DeploymentID, SpecVersion: worlds.SpecVersionLocks},
+		})
+	}
+	return wakes
+}
+
+// LockTickRecord returns the record of a lock tick the World named for
+// the lock key key of tag.
+func LockTickRecord(key, tag string) protocol.RulesRecord {
+	return protocol.RulesRecord{LockTick: &protocol.RulesRecordLockTick{Tick: protocol.LockTickRecord{Key: key, Tag: tag}}}
+}
+
+// ToLocksTickResult returns the World's form of a lock tick's result.
+func ToLocksTickResult(result protocol.LockTickResult) worlds.LocksTickResult {
+	converted := worlds.LocksTickResult{LockHandoffs: ToLockHandoffs(result.LockHandoffs)}
+	if next := result.Next; next != nil {
+		converted.Next = &worlds.LockTickRef{ID: next.ID, At: timeOf(next.At)}
+	}
+	return converted
 }
 
 // ToEventResult returns the World's form of an event's result. StepCreated

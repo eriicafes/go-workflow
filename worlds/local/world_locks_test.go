@@ -57,13 +57,13 @@ func TestLocksTickHandsOnASlotWhoseLeaseRanOut(t *testing.T) {
 }
 
 // TestLocksTickOfAnUnknownOrMalformedID checks a tick the World never named
-// ends, and a malformed ID is refused.
+// and a malformed ID are refused.
 func TestLocksTickOfAnUnknownOrMalformedID(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	world := storageWorld(t, Config{})
-	if result, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: "lt_unknown"}); err != nil || len(result.LockHandoffs) != 0 || result.Next != nil {
-		t.Fatalf("unknown tick = %+v err=%v, want an empty result", result, err)
+	if _, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: "lt_unknown"}); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("unknown tick = %v, want ErrEventInvalid", err)
 	}
 	if _, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: "lt/../x"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("malformed tick = %v, want ErrEventInvalid", err)

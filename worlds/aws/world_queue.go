@@ -24,8 +24,10 @@ type queueRecord struct {
 	createdAt time.Time
 	notBefore *time.Time
 	schedule  string
-	// expire marks the message that deletes a finished run's data.
-	expire bool
+	// expire marks the message that deletes a finished run's data, and
+	// reclaim the one that releases what an ended run still holds.
+	expire  bool
+	reclaim bool
 	// expiresAt is when the message stops living, from its Retention. Nil
 	// keeps it until it is acknowledged.
 	expiresAt *time.Time
@@ -213,7 +215,7 @@ func (w *World) queueRecord(ctx context.Context, id string) (queueRecord, bool, 
 	if err != nil || !found {
 		return queueRecord{}, false, err
 	}
-	record := queueRecord{queueName: read(item, "queueName"), createdAt: readTime(item, "createdAt"), notBefore: readTimePtr(item, "notBefore"), schedule: read(item, "schedule"), expire: readBool(item, "expire"), expiresAt: readTimePtr(item, "expiresAt")}
+	record := queueRecord{queueName: read(item, "queueName"), createdAt: readTime(item, "createdAt"), notBefore: readTimePtr(item, "notBefore"), schedule: read(item, "schedule"), expire: readBool(item, "expire"), reclaim: readBool(item, "reclaim"), expiresAt: readTimePtr(item, "expiresAt")}
 	if err := json.Unmarshal([]byte(read(item, "message")), &record.message); err != nil {
 		return queueRecord{}, false, fmt.Errorf("workflow/aws: decode queue record %s: %w", id, err)
 	}

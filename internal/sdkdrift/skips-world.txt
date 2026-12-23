@@ -91,11 +91,16 @@ packages/errors/src/serialization-error.test.ts > SerializationError > renders t
 
 # Lock and rate limit calls, a run's creation and its spec version: the
 # native core's World rules decide them for the local, Postgres and AWS
-# Worlds, with their own tests in workflow-sdk-native. worlds keeps only
-# DecideLockRelease, which a lock tick runs, and its tests port the SDK's.
+# Worlds, with their own tests in workflow-sdk-native, as are a lock
+# release and a lock tick. Of the lock decisions, worlds keeps only
+# LockGraceRanOut, by which a World names when a tick is due, and its test
+# ports the SDK's.
 packages/world/src/locks.test.ts > validateLockCall -- the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
 packages/world/src/locks.test.ts > decideLockAcquire -- the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
 packages/world/src/locks.test.ts > the grace > lets a waiter claim its own grant however late -- a call claiming its grant is a lock_acquired, which the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/locks.test.ts > the grace > keeps a grant until its waiter's retry time, then sends it back -- a lock tick past the grace, which the native core's World rules decide (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/locks.test.ts > decideLockRelease -- the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/locks.test.ts > closed calls -- a release, and the closed call it records, which the native core's World rules decide (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
 packages/world/src/locks.test.ts > decideLockClose -- the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
 packages/world/src/locks.test.ts > lockStateEventData -- the event committed for a lock call's state; the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
 packages/world/src/rate-limits.test.ts -- the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.

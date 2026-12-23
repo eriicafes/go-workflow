@@ -118,6 +118,40 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	}
 }
 
+// TestReclaimEndedRunsReleasesWhatAnEndedRunHolds checks the retention loop
+// finishes the release of a run whose end committed without the reclaims
+// that follow it, and queues a wake of the run its slot handed on to.
+func TestReclaimEndedRunsReleasesWhatAnEndedRunHolds(t *testing.T) {
+	t.Parallel()
+	url, schema := testSchema(t)
+	world := testWorld(t, testPool(t, url, schema), Config{MaxRunEndRecords: 1})
+	holder, waiter := startRun(t, world, "dpl_1"), startRun(t, world, "dpl_1")
+	createLocksAndHooks(t, world, holder, 3)
+	if _, err := writeInBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", lockCreated("key_2", 1)); err != nil {
+		t.Fatal(err)
+	}
+	endAlone(t, world, holder)
+	if err := world.reclaimEndedRuns(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if open := count(t, world, `SELECT count(*) FROM workflow_lock_calls WHERE run_id = $1 AND closed_reason IS NULL`, holder); open == 0 {
+		t.Fatal("a run that just ended was released, want it left to its own process")
+	}
+	if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_runs SET completed_at = completed_at - interval '2 minutes' WHERE id = $1`, holder); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.reclaimEndedRuns(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	checkReleased(t, world, holder)
+	if state := lockState(t, world, "key_2"); len(state.Entries) != 1 || state.Entries[0].RunID != waiter || state.Entries[0].Status != worlds.LockEntryGranted {
+		t.Fatalf("key state = %+v, want lock_w granted", state)
+	}
+	if wakes := count(t, world, `SELECT count(*) FROM workflow_queue WHERE run_id = $1`, waiter); wakes != 1 {
+		t.Fatalf("%d wakes of the waiter queued, want 1", wakes)
+	}
+}
+
 func TestRetentionSettings(t *testing.T) {
 	t.Setenv(dataRetentionEnv, "1.5")
 	if got, err := retentionSetting("DataRetention", dataRetentionEnv, 0); err != nil || got != 36*time.Hour {

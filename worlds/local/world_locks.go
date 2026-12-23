@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -19,42 +19,24 @@ import (
 
 var _ worlds.Locks = (*World)(nil)
 
-// LocksTick runs a tick the World named: it hands the free slots of the
-// tick's key to its waiting calls, closing leases that ran out and sending
-// back grants nobody claimed, and names the next tick while the tick's
-// deployment still has calls waiting on the key. A tick the World does not
-// know ends.
+// LocksTick runs a tick the World named, as the World rules decide it: it
+// closes the calls of ended runs holding or handed a slot of the tick's
+// key, closes leases that ran out, sends back grants nobody claimed, hands
+// the free slots to the key's waiting calls, and names the next tick while
+// the tick's deployment still has calls waiting on the key. A tick the
+// World does not know is refused with worlds.ErrEventInvalid.
 func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
-	if !worlds.IsLockTickID(input.ID) {
-		return worlds.LocksTickResult{}, fmt.Errorf("%w: malformed lock tick ID %q", worlds.ErrEventInvalid, input.ID)
+	decision, err := w.commitCall(ctx, runtime.RulesLocksTick(input))
+	if err != nil {
+		return worlds.LocksTickResult{}, err
 	}
-	var result worlds.LocksTickResult
-	err := w.write(ctx, func(s *store) error {
-		result = worlds.LocksTickResult{}
-		tick, err := s.getLockTick(input.ID)
-		if err != nil || tick == nil {
-			return err
-		}
-		now := w.clock()
-		state, err := s.getLockState(tick.key, tick.tag)
-		if err != nil {
-			return err
-		}
-		// A release by no call is the key's housekeeping alone.
-		decision := worlds.DecideLockRelease(state, worlds.LockCallRef{}, 0, now)
-		if err := s.setLockState(tick.key, tick.tag, decision.State); err != nil {
-			return err
-		}
-		if err := s.closeLockCalls(decision.Closed); err != nil {
-			return err
-		}
-		result.LockHandoffs = decision.Handoffs
-		if at, waiting := lockTickAt(decision.State, tick.deploymentID, now); waiting {
-			result.Next = &worlds.LockTickRef{ID: input.ID, At: at}
-		}
-		return nil
-	})
-	return result, err
+	if decision.Error != nil {
+		return worlds.LocksTickResult{}, runtime.RulesError(*decision.Error)
+	}
+	if decision.Result == nil || decision.Result.LockTick == nil {
+		return worlds.LocksTickResult{}, errors.New("workflow/local: the World rules answered a lock tick without its result")
+	}
+	return runtime.ToLocksTickResult(*decision.Result.LockTick), nil
 }
 
 // lockTickAt returns when the key whose state is state next changes by time
@@ -99,18 +81,16 @@ func graceRunsOut(entry worlds.LockEntry) time.Time {
 	return at
 }
 
-// lockTick is a tick the World named: the key it serves and the deployment
-// whose waiting calls it wakes.
+// lockTick is a tick the World named: the key it serves.
 type lockTick struct {
-	tag          string
-	key          string
-	deploymentID string
+	tag string
+	key string
 }
 
 // getLockTick returns the tick id, or nil when the World never named it.
 func (s *store) getLockTick(id string) (*lockTick, error) {
 	var tick lockTick
-	err := s.q.QueryRowContext(s.ctx, "SELECT tag, key, deployment_id FROM lock_ticks WHERE tick_id = ?", id).Scan(&tick.tag, &tick.key, &tick.deploymentID)
+	err := s.q.QueryRowContext(s.ctx, "SELECT tag, key FROM lock_ticks WHERE tick_id = ?", id).Scan(&tick.tag, &tick.key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

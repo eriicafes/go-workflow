@@ -99,6 +99,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		}
 	}
 	result.Events = worlds.ResolveEvents(result.Events, input.ResolveData)
+	result.LockHandoffs = append(result.LockHandoffs, decided.handoffs...)
 	if decided.tick != nil {
 		result.LockTick = decided.tick
 	}
@@ -151,6 +152,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		return worlds.EventBatchResult{}, err
 	}
 	result.Allocated = cmp.Or(result.Allocated, allocated)
+	runtime.AddReclaimHandoffs(&result, decided.handoffs)
 	return result, nil
 }
 

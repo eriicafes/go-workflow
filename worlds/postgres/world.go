@@ -20,6 +20,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/flowroute"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -91,6 +92,20 @@ type Config struct {
 	// for a run. It can't be combined with EncryptionKeys or
 	// WORKFLOW_POSTGRES_ENCRYPTION_KEYS.
 	EncryptionKeyFunc worlds.EncryptionKeyFunc
+	// MaxLockWaiters is the most calls that may wait on one lock key; a
+	// call that would wait beyond it fails with lock_failed reason
+	// waitlist_full. Zero allows the Workflow SDK's 100,000.
+	MaxLockWaiters int
+	// MaxLockConcurrency is the most concurrency a lock call may ask for; a
+	// call asking for more fails with lock_failed reason
+	// concurrency_too_high. Zero sets no maximum.
+	MaxLockConcurrency int
+	// MaxRunEndRecords is the most lock calls closed, lock key states,
+	// hooks and tokens the transaction that ends a run releases; the World
+	// releases the rest in transactions of their own right after it, and a
+	// started World releases what a stopped process left. Zero releases
+	// everything in the run's end.
+	MaxRunEndRecords int
 	// SkipRecovery leaves the active runs alone when the World starts,
 	// rather than queueing a flow for each of them again.
 	SkipRecovery bool
@@ -160,8 +175,9 @@ type World struct {
 	// Config.MetadataRetention, or their environment variables.
 	dataRetention     time.Duration
 	metadataRetention time.Duration
-	// hookRetentionLimit is Config.HookRetentionLimit.
-	hookRetentionLimit time.Duration
+	// limits are the World rules' limits: Config.HookRetentionLimit, and
+	// Config's lock and run end limits.
+	limits runtime.RulesLimits
 	// skipRecovery is Config.SkipRecovery.
 	skipRecovery bool
 	// deploymentID is Config.DeploymentID, or its default.
@@ -266,7 +282,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	}
 	world := &World{
 		qualifier:          schema,
-		hookRetentionLimit: limit,
+		limits:             runtime.RulesLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords},
 		pool:               pool,
 		baseURL:            baseURL,
 		flowURL:            flowURL,

@@ -4,106 +4,42 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/jackc/pgx/v5"
 )
 
-// The World rules decide lock calls. A key's state is its
+// The World rules decide lock calls and lock ticks. A key's state is its
 // workflow_lock_keys row, and each lock call of a run a workflow_lock_calls
-// row, which keeps how the call ended for as long as its run lives. A lock
-// tick decides on the key's state with the shared rules of the worlds
-// package, under the key's lock, which a call's end is written under.
+// row, which keeps how the call ended for as long as its run lives. A
+// call's end is written under its key's lock. A lock tick's
+// workflow_lock_ticks row names the key it serves.
 
 var _ worlds.Locks = (*World)(nil)
 
 // lockTickPrefix starts the ID of every lock tick the World names.
 const lockTickPrefix = "lk:"
 
-// LocksTick runs a lock tick: under its key's lock, it closes holders whose
-// lease ran out, sends grants nobody claimed back to the queue, and hands
-// free slots to the queue's heads. It names the next tick while the tick's
-// deployment still has calls waiting on the key. An ID the World did not
-// name is refused with worlds.ErrEventInvalid.
+// LocksTick runs a lock tick as the World rules decide it, under its key's
+// lock: it closes the calls of ended runs holding or handed a slot of the
+// key, closes holders whose lease ran out, sends grants nobody claimed back
+// to the queue, and hands free slots to the queue's heads. It names the
+// next tick while the tick's deployment still has calls waiting on the key.
+// An ID the World did not name is refused with worlds.ErrEventInvalid.
 func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
-	if err := ctx.Err(); err != nil {
-		return worlds.LocksTickResult{}, err
-	}
-	if !worlds.IsLockTickID(input.ID) {
-		return worlds.LocksTickResult{}, fmt.Errorf("%w: invalid lock tick %q", worlds.ErrEventInvalid, input.ID)
-	}
-	var result worlds.LocksTickResult
-	err := w.inTx(ctx, func(tx pgx.Tx) error {
-		result = worlds.LocksTickResult{}
-		var key, deploymentID string
-		err := tx.QueryRow(ctx, w.q(`SELECT key, deployment_id FROM workflow.workflow_lock_ticks WHERE id = $1`), input.ID).Scan(&key, &deploymentID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: unknown lock tick %q", worlds.ErrEventInvalid, input.ID)
-		}
-		if err != nil {
-			return err
-		}
-		state, err := w.lockKeyState(ctx, tx, key)
-		if err != nil {
-			return err
-		}
-		at := w.now()
-		// A release of no call does only the key's housekeeping.
-		decision := worlds.DecideLockRelease(state, worlds.LockCallRef{}, 0, at)
-		if err := w.saveLockDecision(ctx, tx, key, decision.State, decision.Closed); err != nil {
-			return err
-		}
-		result.LockHandoffs = decision.Handoffs
-		if lockWaiters(decision.State, deploymentID) {
-			result.Next = &worlds.LockTickRef{ID: input.ID, At: nextLockTickAt(decision.State, at)}
-		}
-		return nil
-	})
+	decision, err := w.commitCall(ctx, runtime.RulesLocksTick(input))
 	if err != nil {
 		return worlds.LocksTickResult{}, err
 	}
-	return result, nil
-}
-
-// lockKeyState returns key's state under its lock: empty for a key with
-// no row.
-func (w *World) lockKeyState(ctx context.Context, tx pgx.Tx, key string) (worlds.LockKeyState, error) {
-	if err := w.lockRecord(ctx, tx, lockOfLockKey, key); err != nil {
-		return worlds.LockKeyState{}, err
+	if decision.Error != nil {
+		return worlds.LocksTickResult{}, runtime.RulesError(*decision.Error)
 	}
-	state, err := scanLockKeyState(tx.QueryRow(ctx, w.q(`SELECT state::text FROM workflow.workflow_lock_keys WHERE key = $1`), key), key)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return worlds.LockKeyState{}, nil
+	if decision.Result == nil || decision.Result.LockTick == nil {
+		return worlds.LocksTickResult{}, errors.New("workflow/postgres: the World rules answered a lock tick without its result")
 	}
-	return state, err
-}
-
-// saveLockDecision stores key's new state, under its lock, and how each
-// call it closed ended, on that call's row, which a read of the call reads
-// under the same lock.
-func (w *World) saveLockDecision(ctx context.Context, tx pgx.Tx, key string, state worlds.LockKeyState, closed []worlds.LockClosedCall) error {
-	encoded, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_lock_keys (key, state) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET state = excluded.state`), key, string(encoded)); err != nil {
-		return err
-	}
-	for _, call := range closed {
-		var token *int64
-		if call.FencingToken != 0 {
-			token = new(int64(call.FencingToken))
-		}
-		if _, err := tx.Exec(ctx, w.q(`UPDATE workflow.workflow_lock_calls SET closed_reason = $3, fencing_token = $4, closed_at_ms = $5 WHERE run_id = $1 AND correlation_id = $2`),
-			call.RunID, call.CorrelationID, string(call.Reason), token, call.ClosedAt.UnixMilli()); err != nil {
-			return err
-		}
-	}
-	return nil
+	return runtime.ToLocksTickResult(*decision.Result.LockTick), nil
 }
 
 // lockWaiters reports whether calls of deploymentID wait on the key: queued,
