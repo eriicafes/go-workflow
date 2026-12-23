@@ -1119,7 +1119,11 @@ func (p *commitPlan) finish(ctx context.Context, w *World, store *rulesStore) er
 		}
 	}
 	for _, run := range p.finished {
-		if due := w.firstExpiry(run, slices.Contains(p.purged, run.RunID)); due != nil {
+		due, err := w.firstExpiry(ctx, store, run, slices.Contains(p.purged, run.RunID))
+		if err != nil {
+			return err
+		}
+		if due != nil {
 			if err := w.queueExpiry(ctx, run.RunID, run.WorkflowName, *due); err != nil {
 				return err
 			}

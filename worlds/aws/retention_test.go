@@ -108,9 +108,9 @@ func TestRetentionDynamo(t *testing.T) {
 // and that the lock keys the run used stay.
 func TestMetadataRetentionDynamo(t *testing.T) {
 	clock := newTestClock()
-	world, _ := retentionWorld(t, Config{MetadataRetention: time.Hour, Now: clock.Now})
+	world, _ := retentionWorld(t, Config{MetadataRetention: 25 * time.Hour, Now: clock.Now})
 	ctx := context.Background()
-	retained := clock.Now().Add(3 * time.Hour).Truncate(time.Second)
+	retained := clock.Now().Add(27 * time.Hour).Truncate(time.Second)
 	plain := retentionRun(t, world, `{"token":"plain"}`)
 	kept := retentionRun(t, world, `{"token":"kept","tokenRetentionUntil":"`+retained.Format(time.RFC3339)+`"}`)
 	for _, runID := range []worlds.RunID{plain, kept} {
@@ -126,7 +126,7 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 		t.Fatal("the run's end deleted a hook whose token is retained")
 	}
 
-	clock.add(time.Hour - time.Millisecond)
+	clock.add(25*time.Hour - time.Millisecond)
 	for _, runID := range []worlds.RunID{plain, kept} {
 		expired, err := runtime.ExpireRun(ctx, runID, world.commitCall)
 		if err != nil || expired.Deleted || expired.NextAt == nil {
@@ -166,13 +166,110 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 	}
 }
 
+// TestRetainedHookExpiresWithoutRetention ends runs on DynamoDB Local with
+// no retention configured and checks that a run whose end kept a hook for
+// its token's retention gets an expiry at that retention's end, which
+// deletes the hook and its token and leaves the run, while a run with
+// nothing to expire gets no expiry.
+func TestRetainedHookExpiresWithoutRetention(t *testing.T) {
+	clock := newTestClock()
+	world, schedules := retentionWorld(t, Config{Now: clock.Now})
+	ctx := context.Background()
+	retained := clock.Now().Add(2 * time.Hour).Truncate(time.Second)
+	plain := retentionRun(t, world, `{"token":"plain"}`)
+	kept := retentionRun(t, world, `{"token":"kept","tokenRetentionUntil":"`+retained.Format(time.RFC3339)+`"}`)
+	completeRun(t, world, plain)
+	completeRun(t, world, kept)
+
+	if _, found, err := world.queueRecord(ctx, expiryMessageID(plain)); err != nil || found {
+		t.Fatalf("expiry of a run with nothing to expire found = %v, %v", found, err)
+	}
+	if record := expiryRecord(t, world, kept); record.notBefore == nil || !record.notBefore.Equal(retained) {
+		t.Fatalf("expiry = %+v, want it due at the token's retention end %v", record, retained)
+	}
+	if schedules.schedules[scheduleName(fmt.Sprintf("%s-%d", expiryMessageID(kept), retained.Unix()))] == nil {
+		t.Fatal("the run's end scheduled no expiry for its retained hook")
+	}
+
+	clock.add(retained.Sub(clock.Now()) - time.Millisecond)
+	if err := world.expireRun(ctx, expiryMessageID(kept), expiryRecord(t, world, kept)); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := world.item(ctx, hookKey("hook_"+string(kept))); err != nil || !found {
+		t.Fatalf("hook before its retention ended found = %v, %v", found, err)
+	}
+
+	clock.add(time.Millisecond)
+	if err := world.expireRun(ctx, expiryMessageID(kept), expiryRecord(t, world, kept)); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []map[string]ddb.AttributeValue{hookKey("hook_" + string(kept)), tokenKey("kept")} {
+		if _, found, err := world.item(ctx, k); err != nil || found {
+			t.Errorf("item %v found = %v, %v, want it deleted at the retention end", k, found, err)
+		}
+	}
+	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: kept}); err != nil || run.Status != worlds.StatusCompleted || run.Output == nil {
+		t.Fatalf("run kept without retention = %+v, %v", run, err)
+	}
+	if _, found, err := world.queueRecord(ctx, expiryMessageID(kept)); err != nil || found {
+		t.Errorf("expiry message found = %v, %v, want it deleted with nothing left to expire", found, err)
+	}
+}
+
+// TestExpiryDelayFollowsNow ends a run on DynamoDB Local with a Config.Now
+// an hour ahead of the wall clock, and checks that its expiry is published
+// with the delay from Config.Now to its due time, and that its delivery
+// expires the run once Config.Now reaches that time.
+func TestExpiryDelayFollowsNow(t *testing.T) {
+	clock := newTestClock()
+	clock.add(time.Hour)
+	world, schedules := retentionWorld(t, Config{DataRetention: 10 * time.Minute, Now: clock.Now})
+	ctx := context.Background()
+	runID := retentionRun(t, world, `{"token":"token"}`)
+	completeRun(t, world, runID)
+
+	var body string
+	for _, message := range world.sqs.(*fakeSQS).sent() {
+		var sent queueMessage
+		if err := json.Unmarshal([]byte(*message.MessageBody), &sent); err != nil {
+			t.Fatal(err)
+		}
+		if sent.ID != expiryMessageID(runID) {
+			continue
+		}
+		if message.DelaySeconds != 600 {
+			t.Fatalf("expiry sent with a delay of %ds, want 600s from Config.Now", message.DelaySeconds)
+		}
+		body = *message.MessageBody
+	}
+	if body == "" {
+		t.Fatalf("expiry not sent through SQS; schedules %v", schedules.schedules)
+	}
+
+	clock.add(10 * time.Minute)
+	sent := len(world.sqs.(*fakeSQS).sent())
+	if err := world.deliver(ctx, nil, body); err != nil {
+		t.Fatal(err)
+	}
+	if resent := len(world.sqs.(*fakeSQS).sent()) - sent; resent != 0 {
+		t.Fatalf("expiry sent again %d times once due by Config.Now", resent)
+	}
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+	if err != nil || run.Output != nil || !worlds.RunDataExpired(run, clock.Now()) {
+		t.Fatalf("run after its expiry = %+v, %v", run, err)
+	}
+	if _, found, err := world.queueRecord(ctx, expiryMessageID(runID)); err != nil || found {
+		t.Errorf("expiry message found = %v, %v, want it deleted", found, err)
+	}
+}
+
 // TestMetadataRetentionReleasesManyLocks deletes on DynamoDB Local a run
 // whose end left more lock calls and hooks than one transaction releases:
 // the expiry releases them through reclaims, deletes the run, and wakes the
 // waiter a slot handed to.
 func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
 	clock := newTestClock()
-	world, _ := retentionWorld(t, Config{MetadataRetention: time.Minute, MaxRunEndRecords: 2, Now: clock.Now})
+	world, _ := retentionWorld(t, Config{MetadataRetention: 25 * time.Hour, MaxRunEndRecords: 2, Now: clock.Now})
 	ctx := context.Background()
 	holder, waiter := lockRun(t, world, ""), lockRun(t, world, "")
 	const n = 5
@@ -181,7 +278,7 @@ func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	endAlone(t, world, holder)
-	clock.add(time.Minute)
+	clock.add(25 * time.Hour)
 	sent := len(world.sqs.(*fakeSQS).sent())
 	expired, err := runtime.ExpireRun(ctx, holder, world.commitCall)
 	if err != nil || !expired.Deleted {

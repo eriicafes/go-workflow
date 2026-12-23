@@ -18,6 +18,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 const (
@@ -45,20 +46,45 @@ const (
 // short left.
 
 // firstExpiry returns when a run that just ended first has something to
-// expire, or nil when the World keeps it: its expiredAt, unless the commit
-// that ended it purged its data, or Config.MetadataRetention after its end.
-// A hook retained longer moves the run's deletion when the delivery finds it.
-func (w *World) firstExpiry(run worlds.Run, purged bool) *time.Time {
+// expire, or nil when nothing of it ever does: the earliest of its
+// expiredAt, unless the commit that ended it purged its data,
+// Config.MetadataRetention after its end, and the end of the token
+// retention of a hook its end kept, capped at the hook retention limit
+// after its end. The expiry delivery reports each later time itself.
+func (w *World) firstExpiry(ctx context.Context, store *rulesStore, run worlds.Run, purged bool) (*time.Time, error) {
 	var due *time.Time
-	if run.ExpiredAt != nil && !purged {
-		due = run.ExpiredAt
-	}
-	if retention := w.config.MetadataRetention; retention > 0 && run.CompletedAt != nil {
-		if deleteAt := run.CompletedAt.Add(retention); due == nil || deleteAt.Before(*due) {
-			due = &deleteAt
+	earliest := func(at time.Time) {
+		if due == nil || at.Before(*due) {
+			due = &at
 		}
 	}
-	return due
+	if run.ExpiredAt != nil && !purged {
+		earliest(*run.ExpiredAt)
+	}
+	if run.CompletedAt == nil {
+		return due, nil
+	}
+	if retention := w.config.MetadataRetention; retention > 0 {
+		earliest(run.CompletedAt.Add(retention))
+	}
+	hooks, err := store.Read(ctx, protocol.RulesRead{RunHooks: &protocol.RulesReadRunHooks{RunID: protocol.RunID(run.RunID)}})
+	if err != nil {
+		return nil, err
+	}
+	if hooks.Hooks == nil {
+		return due, nil
+	}
+	limit := run.CompletedAt.Add(w.limits.HookRetention)
+	for _, hook := range hooks.Hooks.Hooks {
+		if hook.TokenRetentionUntil == nil {
+			continue
+		}
+		// A hook whose retention had ended was deleted with the run's end.
+		if until := time.UnixMilli(int64(*hook.TokenRetentionUntil)).UTC(); until.After(*run.CompletedAt) {
+			earliest(minTime(until, limit))
+		}
+	}
+	return due, nil
 }
 
 // queueExpiry stores the expiry message of runID, due at due, and publishes
@@ -93,11 +119,12 @@ func expiryMessageID(runID worlds.RunID) string { return "expire-" + string(runI
 // World deletes it once the run's release ends; when the process ending the
 // run stops first, its delivery releases what the run still holds.
 func (w *World) queueReclaim(ctx context.Context, runID worlds.RunID, workflowName string) error {
-	return w.queueRunTask(ctx, reclaimMessageID(runID), "reclaim", runID, workflowName, time.Now().Add(reclaimRecoveryDelay))
+	return w.queueRunTask(ctx, reclaimMessageID(runID), "reclaim", runID, workflowName, w.now().Add(reclaimRecoveryDelay))
 }
 
-// queueRunTask stores message id, due at due, with the attribute kind that
-// says what its delivery does to run runID, and publishes it. The message
+// queueRunTask stores message id, due at due by Config.Now, with the
+// attribute kind that says what its delivery does to run runID, and
+// publishes it, delayed until due by Config.Now. The message
 // names the run as a flow of its workflow would, and is never executed. Its
 // ID is fixed per run and kind, so queueing it again replaces the record,
 // and a schedule of the same due time that already exists counts as
@@ -107,7 +134,7 @@ func (w *World) queueReclaim(ctx context.Context, runID worlds.RunID, workflowNa
 func (w *World) queueRunTask(ctx context.Context, id, kind string, runID worlds.RunID, workflowName string, due time.Time) error {
 	input := worlds.QueueParams{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}
 	queue := w.target()
-	delay := max(time.Until(due), 0)
+	delay := max(due.Sub(w.now()), 0)
 	if w.scheduler == nil {
 		delay = min(delay, maxSQSDelay)
 	}
@@ -330,4 +357,12 @@ func (w *World) deleteItems(ctx context.Context, keys []map[string]ddb.Attribute
 		}
 	}
 	return nil
+}
+
+// minTime returns the earlier of a and b.
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }

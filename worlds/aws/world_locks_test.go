@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -79,6 +81,96 @@ func TestLocksTickRefusesMalformedAndUnknownTicks(t *testing.T) {
 	}
 	if _, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: lockTickID("never", "", "dpl_a"), DeploymentID: "dpl_a"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("unknown tick error = %v", err)
+	}
+}
+
+// TestLocksTickDrainsEndedRunsOverSeveralTicks crowds a key with the calls
+// of runs that ended without their release, and checks that with a small
+// MaxRunEndRecords each tick closes one of them and names its next tick at
+// now while some are left, that the tick the runtime arms for that time
+// goes out through SQS rather than Scheduler, and that the ticks drain the
+// key and hand a slot to its waiter.
+func TestLocksTickDrainsEndedRunsOverSeveralTicks(t *testing.T) {
+	clock := newTestClock()
+	world, schedules := retentionWorld(t, Config{MaxRunEndRecords: 1, Now: clock.Now})
+	ctx := context.Background()
+	const holders = 4
+	call := worlds.DataLockCreated{Key: "crowded", Concurrency: holders, LeaseTTLMs: 60_000, LockTicks: true}
+	var ended []worlds.RunID
+	for index := range holders {
+		holder := lockRun(t, world, "dpl_a")
+		if _, err := inBand(t, world, holder, worlds.EventTypeLockCreated, fmt.Sprintf("lock_%d", index), call); err != nil {
+			t.Fatal(err)
+		}
+		ended = append(ended, holder)
+	}
+	// A tick closes ended runs' calls while calls queue: as many waiters
+	// as holders keep the queue until the last.
+	var waiters []worlds.RunID
+	var queued worlds.EventResult
+	for index := range holders {
+		waiter := lockRun(t, world, "dpl_a")
+		result, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, fmt.Sprintf("lock_w%d", index), call)
+		if err != nil || result.LockTick == nil {
+			t.Fatalf("waiter = %+v err = %v", result, err)
+		}
+		waiters, queued = append(waiters, waiter), result
+	}
+	for _, holder := range ended {
+		endAlone(t, world, holder)
+	}
+
+	tick := worlds.LocksTickParams{ID: queued.LockTick.ID, DeploymentID: "dpl_a"}
+	var handoffs []worlds.LockHandoff
+	for index := range holders {
+		result, err := world.LocksTick(ctx, tick)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handoffs = append(handoffs, result.LockHandoffs...)
+		if index == holders-1 {
+			if result.Next != nil && !result.Next.At.After(clock.Now()) {
+				t.Fatalf("last tick's next = %+v, want none at now once the key is drained", result.Next)
+			}
+			break
+		}
+		if result.Next == nil || result.Next.ID != tick.ID || !result.Next.At.Equal(clock.Now()) {
+			t.Fatalf("tick %d next = %+v, want the tick at now while ended calls are left", index, result.Next)
+		}
+		// The runtime arms the next tick as a lock tick message due on the
+		// tick grid past now.
+		at := worlds.LockTickRearmAt(result.Next.At, clock.Now())
+		key, _ := worlds.LockTickMessageKeys(tick.ID, at)
+		sent := len(world.sqs.(*fakeSQS).sent())
+		if _, err := world.Queue(ctx, worlds.QueueParams{
+			QueueName: worlds.LockTickQueueName(worlds.WorkflowQueueName("locks")),
+			Message:   worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: tick.ID, DeploymentID: tick.DeploymentID}},
+			Opts:      worlds.QueueOptions{DeploymentID: tick.DeploymentID, IdempotencyKey: key, Delay: at.Sub(clock.Now())},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if messages := world.sqs.(*fakeSQS).sent()[sent:]; len(messages) != 1 || messages[0].DelaySeconds > int32(worlds.LockTickGrid/time.Second)+1 {
+			t.Fatalf("rearm sent %d SQS messages, want one due within the tick grid", len(messages))
+		}
+		// The rearmed tick runs when it is due.
+		clock.add(at.Sub(clock.Now()))
+	}
+	if len(schedules.schedules) != 0 {
+		t.Errorf("%d schedules created, want every rearm through SQS", len(schedules.schedules))
+	}
+	if len(handoffs) != holders {
+		t.Fatalf("handoffs = %+v, want one per waiter", handoffs)
+	}
+	for index, handoff := range handoffs {
+		if handoff.RunID != waiters[index] {
+			t.Fatalf("handoff %d = %+v, want waiter %s", index, handoff, waiters[index])
+		}
+	}
+	state := lockState(t, world, call.Key)
+	for _, entry := range state.Entries {
+		if !slices.Contains(waiters, entry.RunID) || entry.Status != worlds.LockEntryGranted {
+			t.Fatalf("key state = %+v, want only the waiters' granted entries", state)
+		}
 	}
 }
 

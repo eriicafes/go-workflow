@@ -87,7 +87,7 @@ lambdaurl.Start(mux)
 | `MaxLockConcurrency` | Optional. The most concurrency a lock call may ask for, so a key's holders fit its item. Defaults to 500. See [Limits](#limits). |
 | `MaxRunEndRecords` | Optional. The most lock calls closed, lock key states, hooks and tokens a transaction that ends a run, or releases what it still holds, writes. Defaults to 20. See [Limits](#limits). |
 | `DeploymentAffinity` | Optional. Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
-| `Now` | Optional. The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Defaults to `time.Now`; deliveries and waiting reads keep to `time.Now`. |
+| `Now` | Optional. The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Defaults to `time.Now`; a run's expiry and reclaim deliveries are due by it, and other deliveries and waiting reads keep to `time.Now`. |
 
 `SchedulerConfig` requires `Client`, `TargetARN` (the queue's ARN), and
 `RoleARN` (the role Scheduler assumes to send to the queue). `Group` defaults to
@@ -235,14 +235,17 @@ The World rules decide what to delete and when, and the World deletes it.
   runs that finish afterwards.
 - **`Config.MetadataRetention`.** The run and every item of it are deleted
   `MetadataRetention` after it finished, or at the end of a hook's token
-  retention when that is later: its partition, its hooks with their disposals
-  and tokens, its lease and its reclaim message. Lock and rate limit keys stay.
-  Nothing records a deleted run, so its ID can be used again.
+  retention or of the run ID's 24-hour creation window when that is later:
+  its partition, its hooks with their disposals and tokens, its lease and its
+  reclaim message. Lock and rate limit keys stay. Run creation already refuses
+  a deleted run's ID, so it can't be used again.
 
-A finished run with something to expire gets an expiry delivery, a
-`QUEUE#expire-<runID>` record published like any delivery (through Scheduler
-beyond 15 minutes, so `New` requires `Scheduler` for a longer retention), due
-when its data, a hook or the run itself first expires. The `Flow` handler
+A run whose end leaves something to expire, its data, the run itself or a hook
+whose token it retains, gets an expiry delivery, whether or not a retention is
+configured. It is a `QUEUE#expire-<runID>` record published like any delivery
+(through Scheduler beyond 15 minutes, so `New` requires `Scheduler` for a
+longer retention), due when its data, a hook or the run itself first expires,
+by `Config.Now`. A run with nothing to expire gets none. The `Flow` handler
 deletes what is due, a transaction per decision, releasing what the run still
 holds before deleting it, and queues the delivery again for the next expiry.
 SQS retries a deletion cut short.
@@ -368,9 +371,9 @@ Both roles need, on the table and its indexes (`<table-arn>` and
 `<table-arn>/index/*`): `dynamodb:GetItem`, `PutItem`, `UpdateItem`,
 `DeleteItem`, `Query`, and `BatchGetItem`. Both need `sqs:SendMessage` on the
 queue. Both need `dynamodb:BatchWriteItem` to delete a finished run's stream
-chunks and a deleted run's items, and with `DataRetention` or
-`MetadataRetention` the API role needs `scheduler:CreateSchedule` if it cancels
-runs, since a finished run schedules its own expiry.
+chunks and a deleted run's items, and with `Scheduler` the API role needs
+`scheduler:CreateSchedule` if it cancels runs, since a finished run with
+something to expire schedules its own expiry.
 
 The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
 `ChangeMessageVisibility`, and `GetQueueAttributes`, and, with `Scheduler`, `scheduler:CreateSchedule` and
