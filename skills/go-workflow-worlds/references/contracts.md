@@ -92,6 +92,18 @@ new hook. If the backend cannot update both runs in one transaction, use a
 recoverable protocol that preserves the same observable contract. An
 uncoordinated read-then-write token lookup is insufficient.
 
+The World rules read and write a token's owner, a hook's disposal, a
+committed resume and a refused start hook admission as records. A World may
+keep them in tables of their own, as the local World does, or in what the SDK's
+Postgres World keeps: the Postgres World answers a token's owner from the hook
+row that claims it (`workflow_hooks.claims_token`), a resume from its
+`hook_received` (`resume_id`, `resume_payload_digest`), a disposal from the
+hook's `hook_disposed`, and a refusal from a `rejected` row of
+`workflow_start_hook_admissions`. A forced claim of a token a finished run
+retains appends no `hook_disposed`, so there the old hook's disposal is not
+kept and a payload sent to it finds no hook (`*HookNotFoundError`), as in the
+SDK's Postgres World.
+
 Disposal deletes the hook and releases its token immediately, but the World
 remembers a forced claim's disposal: a delivery to a force-claimed hook gets
 *HookForceClaimedError, and one to another disposed hook *HookNotFoundError. A finished run's hooks are
@@ -197,6 +209,10 @@ Workflow SDK's World rules, run by the native core (`runtime.Decide`):
   transaction each, until none is pending (`runtime.ReclaimRun`), return its
   handoffs with the write that ended the run, and give the World a way to
   finish a release a stopped process left, such as at startup or in a sweep.
+- The World's tag (`runtime.NewRulesStart`) partitions its lock keys: a
+  lock call and a lock tick record the tag of their key, and rate limit keys
+  are kept under the World's tag. The Postgres World's tag is its schema
+  name, the `scope` of its key, call and tick rows.
 - `LocksTick` runs a tick the World named through the rules
   (`runtime.RulesLocksTick`, answering the `lockTick` read from the World's
   tick record): it closes ended runs' calls on the key, does the key's

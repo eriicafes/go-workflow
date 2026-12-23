@@ -15,7 +15,7 @@ import (
 // workflow_lock_keys row, and each lock call of a run a workflow_lock_calls
 // row, which keeps how the call ended for as long as its run lives. A
 // call's end is written under its key's lock. A lock tick's
-// workflow_lock_ticks row names the key it serves.
+// workflow_lock_ticks row names the scope and key it serves.
 
 var _ worlds.Locks = (*World)(nil)
 

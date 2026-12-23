@@ -17,7 +17,7 @@ import (
 func rejection(t *testing.T, world *World, runID worlds.RunID) string {
 	t.Helper()
 	var conflicting string
-	err := world.pool.QueryRow(context.Background(), `SELECT coalesce(max(conflicting_run_id), '') FROM workflow_start_hook_rejections WHERE run_id = $1`, runID).Scan(&conflicting)
+	err := world.pool.QueryRow(context.Background(), `SELECT coalesce(max(conflicting_run_id), '') FROM workflow_start_hook_admissions WHERE run_id = $1 AND decision = 'rejected'`, runID).Scan(&conflicting)
 	if err != nil {
 		t.Fatalf("rejection of %s: %v", runID, err)
 	}
@@ -33,8 +33,9 @@ func count(t *testing.T, world *World, query string, args ...any) int {
 	return n
 }
 
-// TestStartHookRefusalCommitsWithItsDecision checks a refused candidate's
-// refusal is recorded by the write that refuses it, which creates no run
+// TestStartHookRefusalCommitsWithItsDecision checks an admitted candidate's
+// acceptance is recorded with its run, a refused candidate's refusal is
+// recorded by the write that refuses it, which creates no run
 // and no hook, and that the candidate is refused again with it.
 func TestStartHookRefusalCommitsWithItsDecision(t *testing.T) {
 	t.Parallel()
@@ -47,6 +48,9 @@ func TestStartHookRefusalCommitsWithItsDecision(t *testing.T) {
 	}
 	if conflicting := rejection(t, world, owner); conflicting != "" {
 		t.Fatalf("owner refused by %q", conflicting)
+	}
+	if accepted := count(t, world, `SELECT count(*) FROM workflow_start_hook_admissions WHERE run_id = $1 AND decision = 'accepted' AND token = $2`, owner, start.Token); accepted != 1 {
+		t.Fatalf("owner's accepted admissions = %d", accepted)
 	}
 	for range 2 {
 		_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: refused, WorkflowName: "w", StartHook: start})
@@ -100,7 +104,7 @@ func TestConcurrentStartHookAdmissions(t *testing.T) {
 	group.Wait()
 	close(answers)
 	var winner worlds.RunID
-	if err := a.pool.QueryRow(ctx, `SELECT run_id FROM workflow_hook_tokens WHERE token = 'raced'`).Scan(&winner); err != nil {
+	if err := a.pool.QueryRow(ctx, `SELECT run_id FROM workflow_hooks WHERE token = 'raced' AND claims_token`).Scan(&winner); err != nil {
 		t.Fatal(err)
 	}
 	created := 0
@@ -182,7 +186,7 @@ func TestResumeStoresItsPayloadDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	var digest string
-	if err := world.pool.QueryRow(ctx, `SELECT coalesce(payload_digest, '') FROM workflow_hook_resumes WHERE run_id = $1 AND resume_id = 'resume_a' AND slot = $2`, runID, slotOf(new(string(first.EventID)))).Scan(&digest); err != nil || digest != worlds.ResumeDigest([]byte(`"one"`)) {
+	if err := world.pool.QueryRow(ctx, `SELECT coalesce(resume_payload_digest, '') FROM workflow_events WHERE run_id = $1 AND resume_id = 'resume_a' AND id = $2 AND type = 'hook_received'`, runID, first.EventID).Scan(&digest); err != nil || digest != worlds.ResumeDigest([]byte(`"one"`)) {
 		t.Fatalf("stored digest = %q err=%v", digest, err)
 	}
 	if repeat, err := resume(`"one"`); err != nil || repeat.EventID != first.EventID || repeat.Allocated != 0 {
@@ -311,4 +315,55 @@ func TestBatchOutcomeBarrier(t *testing.T) {
 	if open.Results[0].Err != nil || open.Results[1].Err == nil || open.Results[2].Err != nil || open.Allocated != 2 {
 		t.Fatalf("out-of-band batch = %+v", open)
 	}
+}
+
+// BenchmarkEventsCreate measures appending one event to a run's log: a
+// step_created, and a hook_received with a resume ID and payload digest.
+// Each run takes at most 1000 events.
+func BenchmarkEventsCreate(b *testing.B) {
+	world := newTestWorld(b)
+	ctx := context.Background()
+	newRun := func() worlds.RunID {
+		runID := worlds.NewRunID()
+		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "bench", Input: []byte(`"in"`)}); err != nil {
+			b.Fatal(err)
+		}
+		return runID
+	}
+	b.Run("step_created", func(b *testing.B) {
+		var runID worlds.RunID
+		i := 0
+		for b.Loop() {
+			if i%1000 == 0 {
+				b.StopTimer()
+				runID = newRun()
+				b.StartTimer()
+			}
+			data, _ := json.Marshal(worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
+			if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: fmt.Sprintf("step_%d", i), Data: data}}); err != nil {
+				b.Fatal(err)
+			}
+			i++
+		}
+	})
+	b.Run("hook_received", func(b *testing.B) {
+		var runID worlds.RunID
+		i := 0
+		for b.Loop() {
+			if i%1000 == 0 {
+				b.StopTimer()
+				runID = newRun()
+				hook := worlds.HookID(fmt.Sprintf("hook_bench_%s", runID))
+				if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hook), Data: []byte(fmt.Sprintf(`{"token":"bench-%s"}`, runID))}}); err != nil {
+					b.Fatal(err)
+				}
+				b.StartTimer()
+			}
+			data, _ := json.Marshal(worlds.DataHookReceived{Payload: []byte(`"x"`)})
+			if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: fmt.Sprintf("hook_bench_%s", runID), Data: data}, ResumeID: fmt.Sprintf("resume_%d", i), ResumePayloadDigest: "00"}); err != nil {
+				b.Fatal(err)
+			}
+			i++
+		}
+	})
 }

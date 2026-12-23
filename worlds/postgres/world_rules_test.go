@@ -2,8 +2,11 @@ package postgresworld
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -30,6 +33,61 @@ func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
 		t.Fatalf("run end handoffs = %+v, want lock_w alone", ended.LockHandoffs)
 	}
 	checkReleased(t, world, holder)
+}
+
+// TestDisposalIsItsHookDisposed checks a hook's disposal is its
+// hook_disposed: a payload sent to a hook a forced claim took from a running
+// run is redirected to the hook that took it, and one sent to a hook taken
+// from a finished run, whose log records no hook_disposed, finds no hook.
+func TestDisposalIsItsHookDisposed(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	create := func(runID worlds.RunID, hookID, token string, force bool, retention time.Duration) {
+		t.Helper()
+		data := worlds.DataHookCreated{Token: token, Force: force}
+		if retention > 0 {
+			data.TokenRetentionUntil = new(time.Now().Add(retention).UTC())
+		}
+		encoded, _ := json.Marshal(data)
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hookID, Data: encoded}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receive := func(runID worlds.RunID, hookID, token string) error {
+		data, _ := json.Marshal(worlds.DataHookReceived{Payload: []byte(`"x"`), Token: token})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: hookID, Data: data}})
+		return err
+	}
+	newRun := func() worlds.RunID {
+		t.Helper()
+		runID := worlds.NewRunID()
+		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w", Input: []byte(`"in"`)}); err != nil {
+			t.Fatal(err)
+		}
+		return runID
+	}
+
+	running, claimant := newRun(), newRun()
+	create(running, "hook_running", "token-running", false, 0)
+	create(claimant, "hook_claimant", "token-running", true, 0)
+	if claimed, ok := errors.AsType[*worlds.HookForceClaimedError](receive(running, "hook_running", "token-running")); !ok || claimed.RunID != claimant || claimed.HookID != "hook_claimant" {
+		t.Fatalf("payload to a hook taken from a running run = %v, want a redirect to the claimant", claimed)
+	}
+
+	finished, taker := newRun(), newRun()
+	create(finished, "hook_finished", "token-finished", false, time.Hour)
+	completed, _ := json.Marshal(worlds.DataRunCompleted{})
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: finished, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: completed}}); err != nil {
+		t.Fatal(err)
+	}
+	create(taker, "hook_taker", "token-finished", true, 0)
+	if disposals := count(t, world, `SELECT count(*) FROM workflow_events WHERE run_id = $1 AND type = 'hook_disposed'`, finished); disposals != 0 {
+		t.Fatalf("finished run's log has %d hook_disposed", disposals)
+	}
+	if _, ok := errors.AsType[*worlds.HookNotFoundError](receive(finished, "hook_finished", "token-finished")); !ok {
+		t.Fatal("payload to a hook taken from a finished run found a hook")
+	}
 }
 
 // helpers
@@ -73,7 +131,7 @@ func checkReleased(t *testing.T, world *World, runID worlds.RunID) {
 	if hooks := count(t, world, `SELECT count(*) FROM workflow_hooks WHERE run_id = $1`, runID); hooks != 0 {
 		t.Fatalf("%d hooks of the ended run left", hooks)
 	}
-	if tokens := count(t, world, `SELECT count(*) FROM workflow_hook_tokens WHERE run_id = $1`, runID); tokens != 0 {
+	if tokens := count(t, world, `SELECT count(*) FROM workflow_hooks WHERE run_id = $1 AND claims_token`, runID); tokens != 0 {
 		t.Fatalf("%d tokens of the ended run left", tokens)
 	}
 }
