@@ -2,7 +2,7 @@
 // through WORKFLOW_TARGET_WORLD in each app it starts. createWorld starts a Go
 // World with the harness binary at HARNESS_BINARY and returns a world-remote
 // World on it. Once the app listens, its start() hands the harness the app's
-// flow route, which the Go World's worlds.RemoteExecutor delivers to.
+// flow route, which the Go World's rpc.RemoteExecutor delivers to.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createWorld as createRemoteWorld } from "@workflow/world-remote";

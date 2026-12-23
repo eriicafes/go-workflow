@@ -1,10 +1,16 @@
-package worlds
+// Package rpc carries a World over HTTP, as the Workflow SDK's Worlds do:
+// HTTPHandler serves a World's RPC, webhook and stream routes, HTTPClient
+// calls a World served that way, NewQueueHandler and RemoteExecutor deliver
+// queue messages over HTTP, and WebhookHandler resumes webhook hooks.
+package rpc
 
 import (
 	"crypto/subtle"
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/eriicafes/go-workflow/worlds"
 )
 
 const defaultHTTPPrefix = "/v1/workflow"
@@ -38,12 +44,12 @@ type HTTPOption func(*httpOptions)
 
 type httpOptions struct {
 	client   func(http.Handler) http.Handler
-	manifest *Manifest
+	manifest *worlds.Manifest
 }
 
 // WithManifest serves manifest at client.manifest, so the Workflow SDK web UI
 // lists the app's workflows and steps. Functions.Manifest builds one.
-func WithManifest(manifest Manifest) HTTPOption {
+func WithManifest(manifest worlds.Manifest) HTTPOption {
 	return func(o *httpOptions) { o.manifest = &manifest }
 }
 
@@ -92,7 +98,7 @@ func WithClientMiddleware(middleware func(http.Handler) http.Handler) HTTPOption
 //
 // The client endpoints can read and change every run and are unauthenticated
 // unless options protect them, with WithClientToken or WithClientMiddleware.
-func HTTPHandler(world World, prefix string, options ...HTTPOption) *http.ServeMux {
+func HTTPHandler(world worlds.World, prefix string, options ...HTTPOption) *http.ServeMux {
 	var o httpOptions
 	for _, option := range options {
 		option(&o)
@@ -116,7 +122,7 @@ func HTTPHandler(world World, prefix string, options ...HTTPOption) *http.ServeM
 // RPCHandler returns the RPC endpoint for world. It accepts POST requests
 // with RPCContentType bodies holding an wireRequest and does no path routing,
 // so mount it at <prefix>/rpc to match the path HTTP clients use.
-func RPCHandler(world World) http.Handler {
+func RPCHandler(world worlds.World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)

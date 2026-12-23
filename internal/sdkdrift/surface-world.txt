@@ -5,7 +5,7 @@
 #   <Interface>.<member> = <package>.<identifier>[.<member>]
 #   <Interface>.<member> -- <reason>
 
-Queue.createQueueHandler = worlds.NewQueueHandler
+Queue.createQueueHandler = rpc.NewQueueHandler
 Queue.getDeploymentId = worlds.World.DeploymentID
 Queue.invoke -- out-of-band invocations of a run's executor; no Go World declares the invoke capability, and the runtime has no invocations to answer.
 Queue.isDeploymentUnavailableError = worlds.ErrDeploymentUnavailable

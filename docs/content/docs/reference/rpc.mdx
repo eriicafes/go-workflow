@@ -1,0 +1,115 @@
+---
+title: "Package rpc"
+description: "Serving a World over HTTP, and calling one."
+icon: Network
+sidebarTitle: "rpc"
+---
+
+```go
+import "github.com/eriicafes/go-workflow/worlds/rpc"
+```
+
+Package `rpc` carries a [World](/docs/reference/worlds) over HTTP, as the
+Workflow SDK's Worlds do. `HTTPHandler` serves a World's RPC, webhook and
+stream routes, `HTTPClient` calls a World served that way, `NewQueueHandler`
+and `RemoteExecutor` deliver queue messages over HTTP, and the stream socket's
+two ends write a stream over a WebSocket. Every World package serves itself
+with it. Full godoc is on
+[pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds/rpc).
+
+## HTTP
+
+```go
+const WebhookPath = "/.well-known/workflow/v1/webhook/"
+
+func HTTPHandler(world worlds.World, prefix string, options ...HTTPOption) *http.ServeMux // empty prefix is /v1/workflow
+func WithClientToken(token string) HTTPOption
+func WithClientMiddleware(middleware func(http.Handler) http.Handler) HTTPOption
+func WithManifest(manifest worlds.Manifest) HTTPOption
+func RPCHandler(world worlds.World) http.Handler
+func WebhookHandler(world worlds.World) http.Handler
+func StreamReadHandler(world worlds.World) http.Handler
+func StreamSocketHandler(world worlds.World) http.Handler
+func WebhookURL(baseURL, token string) string
+```
+
+`HTTPHandler` serves the client endpoints under `prefix` and `WebhookHandler`
+at `WebhookPath` followed by `{token}`, outside the prefix.
+`WebhookURL(baseURL, token)` is a webhook's URL under an app's base URL:
+`<baseURL>/.well-known/workflow/v1/webhook/<token>`.
+
+`HTTPHandler`'s client endpoints, the RPC, stream reads, and the stream
+socket, are unauthenticated unless an option protects them:
+`WithClientToken` answers 401 to a request without the token as a bearer
+token, and refuses every client request when the token is empty, and
+`WithClientMiddleware` wraps them in middleware. Webhooks stay reachable by
+their callers. `WithManifest` serves the app's workflows and steps, which
+`worlds.Functions.Manifest` builds, at `client.manifest` for the web UI. A World
+can register its own routes on the returned mux.
+
+See [HTTP Endpoints](/docs/reference/http).
+
+## HTTP client
+
+```go
+func NewHTTPClient(endpoint string, clients ...*http.Client) *HTTPClient
+```
+
+`*HTTPClient` is a [`worlds.Client`](/docs/reference/worlds#client) of a World
+served by `HTTPHandler`. `endpoint` is the server's absolute URL followed by the
+handler's prefix, such as `http://worker:8081/v1/workflow`. It also calls the
+served World's storage, queue, and stream methods, so the
+[remote World](/docs/worlds/remote) is an `HTTPClient` with what the World
+reports of itself. It asks for the World's `Spec` once and caches it.
+
+## Queue deliveries
+
+```go
+const MaxRemoteRedelivery = 15 * time.Minute
+
+type QueueHandler func(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
+
+func NewQueueHandler(prefix string, handler QueueHandler) http.Handler
+
+type RemoteExecutor struct {
+	FlowURL FlowURL     // the flow route of a deployment's app
+	Token   string      // sent as a bearer token
+	Header  http.Header // sent with every request
+	Client  *http.Client
+}
+
+type FlowURL interface {
+	FlowURL(ctx context.Context, deploymentID string) (string, error)
+}
+type FlowURLString string
+type FlowURLFunc func(ctx context.Context, deploymentID string) (string, error)
+```
+
+`NewQueueHandler` serves the deliveries of the queues whose names start with
+`prefix` as the Workflow SDK's `createQueueHandler` does: a POST of the message
+as JSON with its meta in the `x-vqs-*` headers. It answers
+`{"timeoutSeconds": n}` when the handler asks for the message again,
+`{"ok": true}` when it acknowledges it, and 500 when it fails.
+
+`RemoteExecutor` is a [`worlds.Executor`](/docs/reference/worlds#functions-and-runtime)
+that sends each delivery to a Workflow SDK app's flow route in that form,
+instead of running Go workflows (see [World Remote](/docs/tooling/world-remote)).
+A delivery goes to the route `FlowURL` returns for its deployment. An app that
+refuses the token fails the delivery with `ErrRemoteUnauthorized`, and a
+redelivery the app asks for is capped at `MaxRemoteRedelivery`.
+
+## Stream socket
+
+```go
+func StreamSocketURL(base string, runID worlds.RunID, name, writerID string) (string, error)
+func OpenStreamSocketWriter(ctx context.Context, options StreamSocketOptions) worlds.StreamWriteSession
+```
+
+`HTTPHandler` serves the Workflow SDK's stream socket protocol at
+`<prefix>/websockets/v1/runs/{runId}/streams/{name}?writerId=`, behind the same
+protection as RPC, and `HTTPClient` writes over it, falling back to RPC writes
+while it opens and when it is declined or fails. `OpenStreamSocketWriter` and
+`StreamSocketHandler` are the two ends, for a World whose backend speaks the
+protocol, as Vercel's does. A write whose socket fails before the server
+acknowledges it is sent again through `StreamSocketOptions.Fallback`, so a
+chunk may be stored twice but is never lost.

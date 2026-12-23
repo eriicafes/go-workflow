@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	workflow "github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/workflowtest"
@@ -109,7 +111,7 @@ func TestTheWorldSendsItsHeader(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	}
-	_, served := serve(t, []worlds.HTTPOption{worlds.WithClientMiddleware(session)})
+	_, served := serve(t, []rpc.HTTPOption{rpc.WithClientMiddleware(session)})
 	if _, err := remote.Connect(context.Background(), remote.Config{URL: served}); err == nil {
 		t.Fatal("connected without the session")
 	}
@@ -144,7 +146,7 @@ func TestWorldVectors(t *testing.T) {
 	t.Parallel()
 	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		served := localtest.New(t, nil, localtest.WithClock(now))
-		server := httptest.NewServer(worlds.HTTPHandler(served, "/v1/workflow"))
+		server := httptest.NewServer(rpc.HTTPHandler(served, "/v1/workflow"))
 		t.Cleanup(server.Close)
 		world, err := remote.Connect(context.Background(), remote.Config{URL: server.URL + "/v1/workflow"})
 		if err != nil {
@@ -157,15 +159,15 @@ func TestWorldVectors(t *testing.T) {
 // serve starts the app, whose handler a test sets, and a server of a test
 // World that pushes deliveries to the app, and returns the app and the
 // server's URL.
-func serve(t *testing.T, options []worlds.HTTPOption) (*httptest.Server, string) {
+func serve(t *testing.T, options []rpc.HTTPOption) (*httptest.Server, string) {
 	t.Helper()
 	app := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(app.Close)
-	world := localtest.New(t, worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(app.URL + "/.well-known/workflow/v1/flow"), Token: token})
+	world := localtest.New(t, rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(app.URL + "/.well-known/workflow/v1/flow"), Token: token})
 	if options == nil {
-		options = []worlds.HTTPOption{worlds.WithClientToken(token)}
+		options = []rpc.HTTPOption{rpc.WithClientToken(token)}
 	}
-	server := httptest.NewServer(worlds.HTTPHandler(world, "/v1/workflow", options...))
+	server := httptest.NewServer(rpc.HTTPHandler(world, "/v1/workflow", options...))
 	t.Cleanup(server.Close)
 	return app, server.URL + "/v1/workflow"
 }

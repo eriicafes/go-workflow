@@ -78,7 +78,7 @@ such as `worlds.EncodeRunFailed`, `worlds.EncodeHookReceived`, and
 Payload fields are `[]byte`, base64 in the JSON, holding payloads in the SDK's
 format, possibly encrypted (see [Data Format and Encryption](/docs/data)).
 A run's input is its argument list, a step's input `{args: [input]}`, an error
-an SDK `Error`, and a webhook's payload a `worlds.WebhookRequest`, the SDK's
+an SDK `Error`, and a webhook's payload a `rpc.WebhookRequest`, the SDK's
 `Request`. `worlds.DecodePayload` and `worlds.DecodeErrorPayload` read them;
 Worlds never do.
 

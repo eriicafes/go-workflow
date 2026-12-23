@@ -2,7 +2,7 @@
 # Runs the Workflow SDK's e2e suite against a Go World. The SDK's nitro-v3
 # workbench app runs with world-remote as its World, backed by the harness in
 # worlds/remote/testdata/harness, which delivers to the app with a
-# worlds.RemoteExecutor. With SDK_APP=go, the suite runs the Go ports of its
+# rpc.RemoteExecutor. With SDK_APP=go, the suite runs the Go ports of its
 # fixtures in worlds/remote/tests/sdk-e2e instead, which the harness runs in
 # process and declares in their e2e-conformance.json.
 #

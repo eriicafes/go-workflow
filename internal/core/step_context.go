@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -30,12 +32,12 @@ func (e *Execution) StreamFrame(value any) ([]byte, error) {
 
 // WriteWebhookResponse writes response as the response to request, a manual
 // webhook's request to the run.
-func (e *Execution) WriteWebhookResponse(ctx context.Context, request worlds.WebhookRequest, response worlds.WebhookResponse) error {
+func (e *Execution) WriteWebhookResponse(ctx context.Context, request rpc.WebhookRequest, response rpc.WebhookResponse) error {
 	keys, err := e.Keys()
 	if err != nil {
 		return err
 	}
-	return worlds.WriteWebhookResponse(ctx, e.world, worlds.RunID(e.run.RunID), request, response, keys)
+	return rpc.WriteWebhookResponse(ctx, e.world, worlds.RunID(e.run.RunID), request, response, keys)
 }
 
 type stepReturnKey struct{}

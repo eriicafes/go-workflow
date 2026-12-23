@@ -1,9 +1,10 @@
-package worlds
+package rpc
 
 import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -27,7 +28,7 @@ func TestLowerCamelSplitsWordsAsJavaScriptDoes(t *testing.T) {
 func TestMarshalRPCRenamesFieldsAndKeepsMapKeys(t *testing.T) {
 	type inner struct{ StepID string }
 	type value struct {
-		RunID      RunID
+		RunID      worlds.RunID
 		Tagged     string `cbor:"custom,omitempty"`
 		Skipped    string `cbor:"-"`
 		Attributes map[string]string

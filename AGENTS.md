@@ -12,7 +12,9 @@ read them.
 - `*.go` at the root: the `workflow` package that workflow code calls
   (`Register`, `RegisterStep`, `Start`, `Step`, `Sleep`, hooks, webhooks,
   streams, cancellation, `CreateLock`, `CreateRateLimit`).
-- `worlds/`: the `World` interface, client, RPC server and runtime pieces.
+- `worlds/`: the `World` interface, the logic Worlds share, and the client.
+  - `worlds/rpc`: a World over HTTP: the RPC, webhook and stream handlers, the
+    HTTP client, the queue handler and `RemoteExecutor`.
   - `worlds/core`: the Runtime that executes deliveries through the
     Workflow SDK's native core, which lives in `internal/core`.
   - World backends: `local` (SQLite, which the module's tests run on through
@@ -35,8 +37,8 @@ read them.
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
   skipped, and that the SDK's World interfaces and exports are mirrored).
 - `worlds/remote/`: the remote World, a World another process serves with
-  `worlds.HTTPHandler`, and its flow route. It also holds the tests that drive
-  a Go World served by `worlds.HTTPHandler` through `@workflow/world-remote`, the JS World of the world-remote protocol,
+  `rpc.HTTPHandler`, and its flow route. It also holds the tests that drive
+  a Go World served by `rpc.HTTPHandler` through `@workflow/world-remote`, the JS World of the world-remote protocol,
   which lives in `../workflow-sdk-native/js/world-remote`. `testdata/` holds the
   Go server and the harness of the SDK's suites, `tests/` the vitest tests, the
   SDK's World test suite and the Go ports of the SDK's e2e fixtures.

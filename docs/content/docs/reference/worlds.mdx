@@ -1,6 +1,6 @@
 ---
 title: "Package worlds"
-description: "The World contract, runtime, client, and HTTP server."
+description: "The World contract, runtime, and client."
 icon: Package
 sidebarTitle: "worlds"
 ---
@@ -10,9 +10,10 @@ import "github.com/eriicafes/go-workflow/worlds"
 ```
 
 Package `worlds` defines the World contract that runs are recorded in, the
-workflow and step functions a World executes, the Client, and the HTTP server that exposes a World
-to clients. Package `worlds/core` holds the runtime that executes deliveries
-against a World through the Workflow SDK's native core. Full
+workflow and step functions a World executes, and the Client. Package
+[`worlds/rpc`](/docs/reference/rpc) serves a World over HTTP and calls one, and
+package `worlds/core` holds the runtime that executes deliveries against a
+World through the Workflow SDK's native core. Full
 godoc is on
 [pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds).
 
@@ -72,7 +73,7 @@ recorded input and returns its output.
 A World executes each delivery its queue makes with an `Executor`. A
 `workflow.Registry` is one, and so is a `Functions`: it executes the delivery
 on a `Runtime` with the workflows and steps it holds, and fails a run whose workflow it does not hold
-with `ErrWorkflowNotRegistered`. A `RemoteExecutor` sends the delivery to a
+with `ErrWorkflowNotRegistered`. An [`rpc.RemoteExecutor`](/docs/reference/rpc#queue-deliveries) sends the delivery to a
 Workflow SDK app instead (see [World Remote](/docs/tooling/world-remote)).
 `BoundExecutor` is an Executor with the Runtime it executes on, which a World
 builds from the executor it is given and `core.NewRuntime(world)`.
@@ -215,7 +216,7 @@ A capability or feature being off does not remove a method. Without
 `Features().SetAttributes`, attribute writes are successful no-ops, and
 without `Features().Analytics`, `Analytics` returns nil. Without
 `CreateBatch`, the runtime writes events one at a time with `EventsCreate`.
-`Manifest`, `StreamRead`, and `Usage` describe what `HTTPHandler` serves, and
+`Manifest`, `StreamRead`, and `Usage` describe what `rpc.HTTPHandler` serves, and
 `Client.Spec` reports them.
 
 The capabilities a World declares choose the spec version of the runs it
@@ -533,14 +534,12 @@ type QueueHandlerResult struct {
 }
 
 func RedeliverAfter(timeout time.Duration) QueueHandlerResult
-func NewQueueHandler(prefix string, handler QueueHandler) http.Handler
 ```
 
 A `Timeout` of zero is a handoff: the message is delivered again at once, and
-the redelivery does not count as an `Attempt`. `NewQueueHandler` serves the
-deliveries of the queues whose names start with `prefix` as the Workflow SDK's
-`createQueueHandler` does: a POST of the message as JSON with its meta in the
-`x-vqs-*` headers, which `RemoteExecutor` sends.
+the redelivery does not count as an `Attempt`.
+[`rpc.NewQueueHandler`](/docs/reference/rpc#queue-deliveries) serves deliveries
+over HTTP.
 
 ```go
 type QueueResult struct {
@@ -655,12 +654,10 @@ type StreamWriteSession interface {
 ```
 
 A World implements `StreamWriteSessionCreator` to hold a connection for a writer's
-lifetime. `HTTPHandler` serves the Workflow SDK's stream socket protocol at
-`<prefix>/websockets/v1/runs/{runId}/streams/{name}?writerId=`, behind the same
-RPC protection, and `NewHTTPClient` writes over it, falling back to RPC writes
-while it opens and when it is declined or fails. `OpenStreamSocketWriter` and
-`StreamSocketHandler` are the two ends, for a World whose backend speaks the
-protocol, as Vercel's does.
+lifetime. `NewDirectStreamWriteSession` returns a writer through a World's
+`StreamsWriteMulti` and `StreamsClose`, which `CreateStreamWriteSession` uses
+for a World that holds no connection. Package rpc serves and writes the
+Workflow SDK's [stream socket](/docs/reference/rpc#stream-socket).
 
 ## Analytics
 
@@ -724,53 +721,27 @@ World for it over RPC. The HTTP client caches a successful result.
 
 ```go
 func NewClient(world World) Client
-func NewHTTPClient(endpoint string, clients ...*http.Client) *HTTPClient
 func NewClientContext(ctx context.Context, client Client) context.Context
 func ClientFromContext(ctx context.Context) (Client, bool)
+func SpecOf(world World) Spec
 ```
 
-`*HTTPClient` is a Client that also calls the served World's storage, queue,
-and stream methods, so the [remote World](/docs/worlds/remote) is an
-`HTTPClient` with what the World reports of itself.
+`NewClient` is the Client of a World in the same process, and
+[`rpc.NewHTTPClient`](/docs/reference/rpc#http-client) the Client of a World
+served over HTTP. `SpecOf` is the `Spec` of a World as a server of no manifest
+and no stream reads reports it.
 
-## HTTP
+## Base URL and health checks
 
 ```go
-const WebhookPath = "/.well-known/workflow/v1/webhook/"
-
-func HTTPHandler(world World, prefix string, options ...HTTPOption) *http.ServeMux // empty prefix is /v1/workflow
-func WithClientToken(token string) HTTPOption
-func WithClientMiddleware(middleware func(http.Handler) http.Handler) HTTPOption
-func WithManifest(manifest Manifest) HTTPOption
-func RPCHandler(world World) http.Handler
-func WebhookHandler(world World) http.Handler
-func StreamReadHandler(world World) http.Handler
-func StreamSocketHandler(world World) http.Handler
-func WithHealthCheck(handler http.Handler) http.Handler
-func WebhookURL(baseURL, token string) string
 func NormalizeBaseURL(value string) (string, error)
+func WithHealthCheck(handler http.Handler) http.Handler
 ```
-
-`HTTPHandler` serves the client endpoints under `prefix` and `WebhookHandler`
-at `WebhookPath` followed by `{token}`, outside the prefix.
-`WebhookURL(baseURL, token)` is a webhook's URL under an app's base URL:
-`<baseURL>/.well-known/workflow/v1/webhook/<token>`.
 
 `WithHealthCheck` wraps an app's flow route, `/.well-known/workflow/v1/flow`,
 to answer a request with a `__health` query parameter as a Workflow SDK app
 does: `{"healthy": true, "endpoint": <path>, "specVersion": ...}` with CORS
 headers. A nil handler answers other requests with 404.
-
-`HTTPHandler`'s client endpoints, the RPC, stream reads, and the stream
-socket, are unauthenticated unless an option protects them:
-`WithClientToken` answers 401 to a request without the token as a bearer
-token, and refuses every client request when the token is empty, and
-`WithClientMiddleware` wraps them in middleware. Webhooks stay reachable by
-their callers. `WithManifest` serves the app's workflows and steps, which
-`Functions.Manifest` builds, at `client.manifest` for the web UI. A World
-can register its own routes on the returned mux.
-
-See [HTTP Endpoints](/docs/reference/http).
 
 ## Payloads
 
@@ -811,7 +782,7 @@ is the dated root key list the Postgres and AWS Worlds take as
 its ID, and `DeriveRunKey(root, label, runID)`. `RunKeysFor` resolves and caches a run's
 keys. `EncodeStreamFrame` and `SplitStreamFrames` write and read stream frames,
 and `PayloadMarshaler` and `PayloadUnmarshaler` let a type choose its encoding,
-as `WebhookRequest`, `WebhookResponse`, and `WebhookMetadata` do to be the SDK's
+as `rpc.WebhookRequest`, `rpc.WebhookResponse`, and `rpc.WebhookMetadata` do to be the SDK's
 `Request`, `Response`, and `{respondWith}`.
 
 ## Errors

@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/core"
 )
@@ -303,19 +305,19 @@ func OIDCTokenFromEnv(name string) func(context.Context) (string, error) {
 }
 
 // HTTP returns a handler serving the client endpoints under
-// Config.HTTPPrefix and the webhook endpoint at worlds.WebhookPath. Its client
+// Config.HTTPPrefix and the webhook endpoint at rpc.WebhookPath. Its client
 // endpoints are unauthenticated unless options protect them, such as
-// worlds.WithClientToken.
-func HTTP(world *World, options ...worlds.HTTPOption) http.Handler {
-	return worlds.HTTPHandler(world, world.config.HTTPPrefix, options...)
+// rpc.WithClientToken.
+func HTTP(world *World, options ...rpc.HTTPOption) http.Handler {
+	return rpc.HTTPHandler(world, world.config.HTTPPrefix, options...)
 }
 
 // RPC returns a handler serving only the RPC endpoint.
-func RPC(world *World) http.Handler { return worlds.RPCHandler(world) }
+func RPC(world *World) http.Handler { return rpc.RPCHandler(world) }
 
 // Webhook returns a handler serving only the webhook endpoint, authorized by
 // the hook token in its URL.
-func Webhook(world *World) http.Handler { return worlds.WebhookHandler(world) }
+func Webhook(world *World) http.Handler { return rpc.WebhookHandler(world) }
 
 // Queue returns the Vercel Queues push consumer, which executes deliveries
 // with executor. It acknowledges a delivery that succeeds, leaves the message

@@ -87,11 +87,11 @@ func TestCheckSurfaceReportsWhatIsNotAccountedFor(t *testing.T) {
 }
 
 func TestGoIdentifiersNamesMembersAndEmbeddedMethods(t *testing.T) {
-	identifiers, err := GoIdentifiers(map[string]string{"worlds": filepath.Join("..", "..", "worlds")})
+	identifiers, err := GoIdentifiers(map[string]string{"worlds": filepath.Join("..", "..", "worlds"), "rpc": filepath.Join("..", "..", "worlds", "rpc")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"worlds.World", "worlds.World.RunsGet", "worlds.Storage.EventsCreate", "worlds.Capabilities.Locks", "worlds.NewQueueHandler", "worlds.SpecVersion"} {
+	for _, name := range []string{"worlds.World", "worlds.World.RunsGet", "worlds.Storage.EventsCreate", "worlds.Capabilities.Locks", "rpc.NewQueueHandler", "worlds.SpecVersion"} {
 		if !identifiers[name] {
 			t.Errorf("%s not found", name)
 		}
@@ -112,6 +112,7 @@ func TestSDKSurfaceIsAccountedFor(t *testing.T) {
 	identifiers, err := GoIdentifiers(map[string]string{
 		"workflow": filepath.Join("..", ".."),
 		"worlds":   filepath.Join("..", "..", "worlds"),
+		"rpc":      filepath.Join("..", "..", "worlds", "rpc"),
 	})
 	if err != nil {
 		t.Fatal(err)

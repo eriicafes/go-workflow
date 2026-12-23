@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/internal/localtest"
@@ -117,7 +119,7 @@ func TestWebhookTakesEveryRequest(t *testing.T) {
 	hook := waitForWebhook(t, ctx, world)
 	for _, body := range []string{`{"Value":40}`, `{"Value":2}`} {
 		response := httptest.NewRecorder()
-		worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, worlds.WebhookPath+hook.Token, bytes.NewBufferString(body)))
+		rpc.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, rpc.WebhookPath+hook.Token, bytes.NewBufferString(body)))
 		if response.Code != http.StatusAccepted {
 			t.Fatalf("webhook response = %d %s", response.Code, response.Body)
 		}
@@ -155,7 +157,7 @@ func TestStaticWebhookResponseAnswersEveryRequest(t *testing.T) {
 	hook := waitForWebhook(t, ctx, world)
 	for range 2 {
 		response := httptest.NewRecorder()
-		worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodGet, worlds.WebhookPath+hook.Token, nil))
+		rpc.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodGet, rpc.WebhookPath+hook.Token, nil))
 		if response.Code != http.StatusOK || response.Header().Get("X-Static") != "yes" || response.Body.String() != "thanks" {
 			t.Fatalf("static response = %d %v %q", response.Code, response.Header(), response.Body)
 		}
@@ -212,7 +214,7 @@ func testManualWebhook(t *testing.T, encrypted bool) {
 	}
 	hook := waitForWebhook(t, ctx, world)
 	response := httptest.NewRecorder()
-	worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, worlds.WebhookPath+hook.Token, bytes.NewBufferString(`{"Value":42}`)))
+	rpc.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, rpc.WebhookPath+hook.Token, bytes.NewBufferString(`{"Value":42}`)))
 	if response.Code != http.StatusCreated || response.Header().Get("X-Workflow") != "done" || response.Body.String() != "accepted" {
 		t.Fatalf("manual response = %d %q %q", response.Code, response.Header().Get("X-Workflow"), response.Body.String())
 	}
@@ -248,9 +250,9 @@ func TestWebhookRequestKeepsMethodURLAndHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	hook := waitForWebhook(t, ctx, world)
-	request := httptest.NewRequest(http.MethodPut, worlds.WebhookPath+hook.Token+"?a=b", bytes.NewBufferString("raw body"))
+	request := httptest.NewRequest(http.MethodPut, rpc.WebhookPath+hook.Token+"?a=b", bytes.NewBufferString("raw body"))
 	request.Header.Set("X-Test", "header")
-	worlds.HTTPHandler(world, "").ServeHTTP(httptest.NewRecorder(), request)
+	rpc.HTTPHandler(world, "").ServeHTTP(httptest.NewRecorder(), request)
 	output, err := run.Value(ctx)
 	if err != nil || output.Method != http.MethodPut || output.Header != "header" || output.Body != "raw body" {
 		t.Fatalf("request output = %#v, %v", output, err)
@@ -386,7 +388,7 @@ func TestWebhookJSONRejectsMalformedPayload(t *testing.T) {
 	}
 	hook := waitForWebhook(t, ctx, world)
 	response := httptest.NewRecorder()
-	worlds.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, worlds.WebhookPath+hook.Token, bytes.NewBufferString("not JSON")))
+	rpc.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, rpc.WebhookPath+hook.Token, bytes.NewBufferString("not JSON")))
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("webhook response = %d", response.Code)
 	}

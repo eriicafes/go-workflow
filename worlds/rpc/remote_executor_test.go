@@ -1,4 +1,4 @@
-package worlds_test
+package rpc_test
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -49,7 +51,7 @@ func TestRemoteExecutorSendsTheMessageAsAFlowRouteReadsIt(t *testing.T) {
 	}
 	created := time.Date(2026, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
 	meta := worlds.QueueMeta{QueueName: "__wkf_workflow_workflow//./workflows/a//a", MessageID: "msg_1", Attempt: 2, DeliveryCount: 3, CreatedAt: created}
-	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL), Token: "secret"}).Execute(context.Background(), nil, payload, meta); err != nil {
+	if _, err := (rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(server.URL), Token: "secret"}).Execute(context.Background(), nil, payload, meta); err != nil {
 		t.Fatal(err)
 	}
 	got := (*requests)[0]
@@ -77,7 +79,7 @@ func TestRemoteExecutorSendsTheMessageAsAFlowRouteReadsIt(t *testing.T) {
 
 func TestRemoteExecutorSendsNoTokenItDoesNotHave(t *testing.T) {
 	server, requests := remoteApp(t, http.StatusOK, `{"ok":true}`)
-	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err != nil {
+	if _, err := (rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err != nil {
 		t.Fatal(err)
 	}
 	got := (*requests)[0]
@@ -89,7 +91,7 @@ func TestRemoteExecutorSendsNoTokenItDoesNotHave(t *testing.T) {
 func TestRemoteExecutorSendsItsHeader(t *testing.T) {
 	server, requests := remoteApp(t, http.StatusOK, `{"ok":true}`)
 	header := http.Header{"x-proxy-key": {"key"}, "X-Vqs-Message-Id": {"overridden"}}
-	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL), Header: header}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err != nil {
+	if _, err := (rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(server.URL), Header: header}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err != nil {
 		t.Fatal(err)
 	}
 	got := (*requests)[0].header
@@ -110,15 +112,15 @@ func TestRemoteExecutorMapsTheHandlerResult(t *testing.T) {
 		{"ok acknowledges", `{"ok":true}`, nil},
 		{"null acknowledges", `null`, nil},
 		{"nothing acknowledges", ``, nil},
-		{"timeoutSeconds redelivers", `{"timeoutSeconds":5}`, ptr(5 * time.Second)},
-		{"fractional timeoutSeconds", `{"timeoutSeconds":1.5}`, ptr(1500 * time.Millisecond)},
-		{"zero is a handoff", `{"timeoutSeconds":0}`, ptr(time.Duration(0))},
-		{"a long delay is capped", `{"timeoutSeconds":86400}`, ptr(worlds.MaxRemoteRedelivery)},
+		{"timeoutSeconds redelivers", `{"timeoutSeconds":5}`, new(5 * time.Second)},
+		{"fractional timeoutSeconds", `{"timeoutSeconds":1.5}`, new(1500 * time.Millisecond)},
+		{"zero is a handoff", `{"timeoutSeconds":0}`, new(time.Duration(0))},
+		{"a long delay is capped", `{"timeoutSeconds":86400}`, new(rpc.MaxRemoteRedelivery)},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			server, _ := remoteApp(t, http.StatusOK, test.body)
-			result, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"})
+			result, err := (rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"})
 			switch {
 			case err != nil:
 				t.Fatal(err)
@@ -133,11 +135,11 @@ func TestRemoteExecutorMapsTheHandlerResult(t *testing.T) {
 
 func TestRemoteExecutorFailsOnRefusals(t *testing.T) {
 	server, _ := remoteApp(t, http.StatusUnauthorized, `{"error":"no"}`)
-	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); !errors.Is(err, worlds.ErrRemoteUnauthorized) {
+	if _, err := (rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); !errors.Is(err, rpc.ErrRemoteUnauthorized) {
 		t.Fatalf("401: err = %v, want ErrRemoteUnauthorized", err)
 	}
 	server, _ = remoteApp(t, http.StatusInternalServerError, `"Error: boom"`)
-	if _, err := (worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err == nil {
+	if _, err := (rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(server.URL)}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err == nil {
 		t.Fatalf("500: err = %v, want an error the World retries", err)
 	}
 }
@@ -145,12 +147,12 @@ func TestRemoteExecutorFailsOnRefusals(t *testing.T) {
 func TestRemoteExecutorDeliversToTheDeploymentsFlowURL(t *testing.T) {
 	server, requests := remoteApp(t, http.StatusOK, `{}`)
 	var asked []string
-	flowURL := worlds.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
+	flowURL := rpc.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
 		asked = append(asked, deploymentID)
 		return server.URL + "/" + deploymentID, nil
 	})
 	paths := []string{}
-	executor := worlds.RemoteExecutor{FlowURL: flowURL}
+	executor := rpc.RemoteExecutor{FlowURL: flowURL}
 	for _, deployment := range []string{"dpl_1", ""} {
 		if _, err := executor.Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1", DeploymentID: deployment}); err != nil {
 			t.Fatal(err)
@@ -168,11 +170,11 @@ func TestRemoteExecutorDeliversToTheDeploymentsFlowURL(t *testing.T) {
 }
 
 func TestRemoteExecutorFailsWithoutAFlowURL(t *testing.T) {
-	failing := worlds.FlowURLFunc(func(context.Context, string) (string, error) { return "", errors.New("unknown deployment") })
-	if _, err := (worlds.RemoteExecutor{FlowURL: failing}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1", DeploymentID: "dpl_gone"}); err == nil || !strings.Contains(err.Error(), "unknown deployment") {
+	failing := rpc.FlowURLFunc(func(context.Context, string) (string, error) { return "", errors.New("unknown deployment") })
+	if _, err := (rpc.RemoteExecutor{FlowURL: failing}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1", DeploymentID: "dpl_gone"}); err == nil || !strings.Contains(err.Error(), "unknown deployment") {
 		t.Fatalf("err = %v, want the FlowURL error", err)
 	}
-	if _, err := (worlds.RemoteExecutor{}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err == nil {
+	if _, err := (rpc.RemoteExecutor{}).Execute(context.Background(), nil, remoteFlow(), worlds.QueueMeta{MessageID: "msg_1"}); err == nil {
 		t.Fatal("a RemoteExecutor without a FlowURL delivered")
 	}
 }

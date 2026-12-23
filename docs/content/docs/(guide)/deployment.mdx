@@ -107,7 +107,7 @@ mux := http.NewServeMux()
 mux.HandleFunc("POST /reports", createReport)
 workflowHandler := postgresworld.HTTP(world)
 mux.Handle("/v1/workflow/", workflowHandler)
-mux.Handle(worlds.WebhookPath, workflowHandler)
+mux.Handle(rpc.WebhookPath, workflowHandler)
 
 log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, workflow.NewClient(world))))
 ```

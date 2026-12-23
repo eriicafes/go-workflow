@@ -5,14 +5,16 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
-// Queue returns the app's flow route, worlds.NewQueueHandler for the
+// Queue returns the app's flow route, rpc.NewQueueHandler for the
 // Workflow SDK's queues, which executes the deliveries the server pushes with
 // executor. Mount it at POST /.well-known/workflow/v1/flow, or where the
-// server's worlds.RemoteExecutor posts.
+// server's rpc.RemoteExecutor posts.
 //
 // Without middleware, the route serves only deliveries that carry the
 // World's token, or every delivery when the World has none. Middleware
@@ -26,7 +28,7 @@ func Queue(world *World, executor worlds.Executor, middleware ...func(http.Handl
 		panic(err)
 	}
 	bound := worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world)}
-	route := worlds.NewQueueHandler(worlds.WorkflowQueuePrefix, bound.Execute)
+	route := rpc.NewQueueHandler(worlds.WorkflowQueuePrefix, bound.Execute)
 	if len(middleware) == 0 {
 		middleware = []func(http.Handler) http.Handler{requireToken(world.token)}
 	}

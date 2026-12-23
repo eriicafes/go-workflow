@@ -142,7 +142,7 @@ type World interface {
   `core.NewRuntime(world)`, and have whatever consumes your queue call
   `executor.Execute(ctx, runtime, message, meta)` for each delivery
   (`worlds.BoundExecutor` pairs the two). A `workflow.Registry` executor runs
-  Go workflows, and a `worlds.RemoteExecutor` sends the delivery to a Workflow
+  Go workflows, and a `rpc.RemoteExecutor` sends the delivery to a Workflow
   SDK app. Acknowledge the delivery when `Execute` returns a nil error and a
   `QueueHandlerResult` without a `Timeout`. A `Timeout` asks for the same
   message again after it, with the next `DeliveryCount`, counting an
@@ -171,16 +171,16 @@ See the [Event Log](/docs/reference/events) reference for event types and the
 ## Serving it
 
 ```go
-handler := worlds.HTTPHandler(world, "") // serves /v1/workflow/rpc and /.well-known/workflow/v1/webhook/{token}
-rpc := worlds.RPCHandler(world)
-webhooks := worlds.WebhookHandler(world)
+handler := rpc.HTTPHandler(world, "") // serves /v1/workflow/rpc and /.well-known/workflow/v1/webhook/{token}
+rpcHandler := rpc.RPCHandler(world)
+webhooks := rpc.WebhookHandler(world)
 ```
 
-`HTTPHandler` takes `worlds.HTTPOption`s after the prefix:
-`worlds.WithClientToken` and `worlds.WithClientMiddleware` protect the client
-endpoints, and `worlds.WithManifest` serves a manifest. Webhooks are served at
-`worlds.WebhookPath`, outside the prefix, and authorized by the token in their
-URL, `worlds.WebhookURL(world.BaseURL(), token)`. A World whose `BaseURL()` is
+`HTTPHandler` takes `rpc.HTTPOption`s after the prefix:
+`rpc.WithClientToken` and `rpc.WithClientMiddleware` protect the client
+endpoints, and `rpc.WithManifest` serves a manifest. Webhooks are served at
+`rpc.WebhookPath`, outside the prefix, and authorized by the token in their
+URL, `rpc.WebhookURL(world.BaseURL(), token)`. A World whose `BaseURL()` is
 "" runs workflows that cannot create webhooks.
 
 ## Conformance
@@ -238,5 +238,5 @@ func TestConformanceDelivery(t *testing.T) {
 
 ## Using it from JavaScript
 
-Any World served by `worlds.HTTPHandler` can be used by the Workflow SDK through
+Any World served by `rpc.HTTPHandler` can be used by the Workflow SDK through
 [`@workflow/world-remote`](/docs/tooling/world-remote).

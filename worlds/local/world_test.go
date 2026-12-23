@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	_ "modernc.org/sqlite"
 
 	"github.com/eriicafes/go-workflow"
@@ -527,7 +529,7 @@ func TestDeploymentAffinityDeliversToTheRunsDeployment(t *testing.T) {
 		_, _ = io.WriteString(w, `{}`)
 	}))
 	t.Cleanup(app.Close)
-	executor := worlds.RemoteExecutor{FlowURL: worlds.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
+	executor := rpc.RemoteExecutor{FlowURL: rpc.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
 		return app.URL + "/" + deploymentID, nil
 	})}
 	world, err := localworld.Open(localworld.Config{Dir: t.TempDir(), DeploymentAffinity: true}, executor)

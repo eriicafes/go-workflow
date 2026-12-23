@@ -137,8 +137,8 @@ runtime fails a step whose message is delivered more than 48 times without the
 step starting with a fatal `MAX_DELIVERIES_EXCEEDED` error. The `worlds.QueueHandlerResult` acknowledges
 the message without a `Timeout`, and asks for it again after one, a handoff
 when zero. An error is retried as the queue retries failures.
-`worlds.RemoteExecutor` sends deliveries to a Workflow SDK app's flow route,
-and `worlds.NewQueueHandler(prefix, handler)` serves that route.
+`rpc.RemoteExecutor` sends deliveries to a Workflow SDK app's flow route,
+and `rpc.NewQueueHandler(prefix, handler)` serves that route.
 
 Deliver one serialized flow of a run at a time (`QueuePayload.SerializedFlow`),
 and one delivery of a lock tick at a time (`worlds.LockTickConcurrencyKey`).

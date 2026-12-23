@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/oklog/ulid/v2"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -256,7 +258,7 @@ func (w *World) StreamsCreateWriteSession(ctx context.Context, input worlds.Stre
 	if w.api.proxy || declined || w.streamsOverHTTP {
 		return direct, nil
 	}
-	target, err := worlds.StreamSocketURL(w.api.baseURL, input.RunID, input.Name, input.WriterID)
+	target, err := rpc.StreamSocketURL(w.api.baseURL, input.RunID, input.Name, input.WriterID)
 	if err != nil {
 		return direct, nil
 	}
@@ -267,7 +269,7 @@ func (w *World) StreamsCreateWriteSession(ctx context.Context, input worlds.Stre
 	if w.api.userAgent != "" {
 		header.Set("User-Agent", w.api.userAgent)
 	}
-	return worlds.OpenStreamSocketWriter(ctx, worlds.StreamSocketOptions{
+	return rpc.OpenStreamSocketWriter(ctx, rpc.StreamSocketOptions{
 		URL:        target,
 		Header:     header,
 		HTTPClient: w.api.http,

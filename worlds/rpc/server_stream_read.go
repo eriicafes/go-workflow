@@ -1,4 +1,4 @@
-package worlds
+package rpc
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/eriicafes/go-workflow/worlds"
 )
 
 // A stream read is a GET of <prefix>/runs/{runId}/streams/{name}, with an
@@ -48,7 +50,7 @@ type streamReadChunks struct {
 // StreamReadHandler returns the stream read endpoint for world. Mount it at
 // GET <prefix>/runs/{runId}/streams/{name...}, the path HTTPHandler serves it
 // at.
-func StreamReadHandler(world World) http.Handler {
+func StreamReadHandler(world worlds.World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		startIndex := 0
 		if value := r.URL.Query().Get("startIndex"); value != "" {
@@ -63,8 +65,8 @@ func StreamReadHandler(world World) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(http.StatusOK)
-		readStream(r.Context(), w, world, StreamsGetChunksOptions{
-			RunID:      RunID(r.PathValue("runId")),
+		readStream(r.Context(), w, world, worlds.StreamsGetChunksOptions{
+			RunID:      worlds.RunID(r.PathValue("runId")),
 			Name:       r.PathValue("name"),
 			StartIndex: startIndex,
 			Wait:       streamReadPing,
@@ -72,7 +74,7 @@ func StreamReadHandler(world World) http.Handler {
 	})
 }
 
-func readStream(ctx context.Context, w http.ResponseWriter, world World, input StreamsGetChunksOptions) {
+func readStream(ctx context.Context, w http.ResponseWriter, world worlds.World, input worlds.StreamsGetChunksOptions) {
 	controller := http.NewResponseController(w)
 	lastSent := time.Now()
 	send := func(meta any, body []byte) bool {

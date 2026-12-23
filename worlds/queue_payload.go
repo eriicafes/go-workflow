@@ -219,7 +219,7 @@ func (p QueuePayload) MarshalCBOR() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return rpcEncoding.Marshal(wire)
+	return cborEncoding.Marshal(wire)
 }
 
 // UnmarshalCBOR reads a message as World Remote's RPC carries it.
@@ -485,7 +485,7 @@ func (b *wireBytes) UnmarshalJSON(data []byte) error {
 }
 
 func (b wireBytes) MarshalCBOR() ([]byte, error) {
-	return rpcEncoding.Marshal(b.data)
+	return cborEncoding.Marshal(b.data)
 }
 
 func (b *wireBytes) UnmarshalCBOR(data []byte) error {
@@ -524,7 +524,7 @@ func (t *wireTime) UnmarshalJSON(data []byte) error {
 }
 
 func (t wireTime) MarshalCBOR() ([]byte, error) {
-	return rpcEncoding.Marshal(t.at)
+	return cborEncoding.Marshal(t.at)
 }
 
 func (t *wireTime) UnmarshalCBOR(data []byte) error {
@@ -546,7 +546,7 @@ func (d *wireDate) UnmarshalJSON(data []byte) error {
 }
 
 func (d wireDate) MarshalCBOR() ([]byte, error) {
-	return rpcEncoding.Marshal(d.at)
+	return cborEncoding.Marshal(d.at)
 }
 
 func (d *wireDate) UnmarshalCBOR(data []byte) error {
@@ -622,7 +622,7 @@ func (o *QueueOptions) UnmarshalJSON(data []byte) error {
 
 // MarshalCBOR writes the options as World Remote's RPC carries them.
 func (o QueueOptions) MarshalCBOR() ([]byte, error) {
-	return rpcEncoding.Marshal(o.wire())
+	return cborEncoding.Marshal(o.wire())
 }
 
 // UnmarshalCBOR reads options as World Remote's RPC carries them.
@@ -655,3 +655,13 @@ func (o wireOptions) options() QueueOptions {
 func seconds(s float64) time.Duration {
 	return time.Duration(math.Round(s*1000)) * time.Millisecond
 }
+
+// cborEncoding writes times as tagged RFC 3339 strings with nanoseconds, so
+// JavaScript readers decode them as Dates and Go readers keep full precision.
+var cborEncoding = func() cbor.EncMode {
+	mode, err := cbor.EncOptions{Time: cbor.TimeRFC3339Nano, TimeTag: cbor.EncTagRequired}.EncMode()
+	if err != nil {
+		panic(err)
+	}
+	return mode
+}()

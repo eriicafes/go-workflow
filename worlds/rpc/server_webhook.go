@@ -1,4 +1,4 @@
-package worlds
+package rpc
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
+	"github.com/eriicafes/go-workflow/worlds"
 )
 
 // A webhook's metadata says how it responds: 202 Accepted, a static Response,
@@ -62,7 +63,7 @@ func streamRefOf(value any) (*StreamRef, error) {
 		if value == nil {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("%w: stream reference is %T", ErrPayloadInvalid, value)
+		return nil, fmt.Errorf("%w: stream reference is %T", worlds.ErrPayloadInvalid, value)
 	}
 	fields, _ := reduced.Value.(map[string]any)
 	ref := &StreamRef{}
@@ -114,7 +115,7 @@ func (r *WebhookRequest) UnmarshalPayload(decode func(any) error) error {
 	}
 	fields, ok := reduced.Value.(map[string]any)
 	if reduced.Type != "Request" || !ok {
-		return fmt.Errorf("%w: %s is not a Request", ErrPayloadInvalid, reduced.Type)
+		return fmt.Errorf("%w: %s is not a Request", worlds.ErrPayloadInvalid, reduced.Type)
 	}
 	r.Method, _ = fields["method"].(string)
 	r.URL, _ = fields["url"].(string)
@@ -167,7 +168,7 @@ func (r *WebhookResponse) UnmarshalPayload(decode func(any) error) error {
 	}
 	fields, ok := reduced.Value.(map[string]any)
 	if reduced.Type != "Response" || !ok {
-		return fmt.Errorf("%w: %s is not a Response", ErrPayloadInvalid, reduced.Type)
+		return fmt.Errorf("%w: %s is not a Response", worlds.ErrPayloadInvalid, reduced.Type)
 	}
 	if status, ok := fields["status"].(float64); ok {
 		r.Status = int(status)
@@ -209,7 +210,7 @@ func (m *WebhookMetadata) UnmarshalPayload(decode func(any) error) error {
 	case nil:
 	case string:
 		if respondWith != "manual" {
-			return fmt.Errorf("%w: respondWith %q", ErrPayloadInvalid, respondWith)
+			return fmt.Errorf("%w: respondWith %q", worlds.ErrPayloadInvalid, respondWith)
 		}
 		m.Manual = true
 	case devalue.Reduced:
@@ -218,7 +219,7 @@ func (m *WebhookMetadata) UnmarshalPayload(decode func(any) error) error {
 			RespondWith *WebhookResponse `json:"respondWith"`
 		}{m.Response})
 	default:
-		return fmt.Errorf("%w: respondWith is %T", ErrPayloadInvalid, respondWith)
+		return fmt.Errorf("%w: respondWith is %T", worlds.ErrPayloadInvalid, respondWith)
 	}
 	return nil
 }
@@ -234,7 +235,7 @@ func (m *WebhookMetadata) UnmarshalPayload(decode func(any) error) error {
 // with one, otherwise from a path ending in WebhookPath and the token, under
 // any prefix. Mount it at WebhookPath+"{token}" on the app's base URL, where
 // WebhookURL points.
-func WebhookHandler(world World) http.Handler {
+func WebhookHandler(world worlds.World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := r.PathValue("token")
 		if token == "" {
@@ -243,30 +244,30 @@ func WebhookHandler(world World) http.Handler {
 			}
 		}
 		if token == "" || token == "." || token == ".." || strings.Contains(token, "/") {
-			http.Error(w, (&HookNotFoundError{}).Error(), http.StatusNotFound)
+			http.Error(w, (&worlds.HookNotFoundError{}).Error(), http.StatusNotFound)
 			return
 		}
-		ctx, span := StartHookResumeSpan(r.Context(), token)
+		ctx, span := worlds.StartHookResumeSpan(r.Context(), token)
 		var err error
-		defer func() { EndHookResumeSpan(span, err) }()
-		hook, err := world.HooksGetByToken(ctx, HooksGetByTokenParams{Token: token})
-		if is[*HookNotFoundError](err) || err == nil && !hook.IsWebhook {
-			err = &HookNotFoundError{Token: token}
-			http.Error(w, (&HookNotFoundError{}).Error(), http.StatusNotFound)
+		defer func() { worlds.EndHookResumeSpan(span, err) }()
+		hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
+		if isError[*worlds.HookNotFoundError](err) || err == nil && !hook.IsWebhook {
+			err = &worlds.HookNotFoundError{Token: token}
+			http.Error(w, (&worlds.HookNotFoundError{}).Error(), http.StatusNotFound)
 			return
 		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		TraceHookResume(span, hook)
-		keys, err := RunKeysFor(ctx, world, hook.RunID, hook.ResumeContext.DeploymentID)
+		worlds.TraceHookResume(span, hook)
+		keys, err := worlds.RunKeysFor(ctx, world, hook.RunID, hook.ResumeContext.DeploymentID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		var metadata WebhookMetadata
-		if err := DecodePayload(hook.Metadata, keys, &metadata); err != nil {
+		if err := worlds.DecodePayload(hook.Metadata, keys, &metadata); err != nil {
 			http.Error(w, fmt.Errorf("workflow: decode webhook metadata: %w", err).Error(), http.StatusInternalServerError)
 			return
 		}
@@ -274,7 +275,7 @@ func WebhookHandler(world World) http.Handler {
 		if err != nil {
 			var maxBytesError *http.MaxBytesError
 			if errors.As(err, &maxBytesError) {
-				http.Error(w, ErrWebhookRequestTooLarge.Error(), http.StatusRequestEntityTooLarge)
+				http.Error(w, worlds.ErrWebhookRequestTooLarge.Error(), http.StatusRequestEntityTooLarge)
 				return
 			}
 			http.Error(w, fmt.Errorf("workflow: read webhook body: %w", err).Error(), http.StatusBadRequest)
@@ -285,39 +286,39 @@ func WebhookHandler(world World) http.Handler {
 		// body that is not coming. A resume that is refused leaves the
 		// stream unreferenced in the run.
 		if len(body) > 0 {
-			request.Body = &StreamRef{Name: NewStreamName(), Type: "bytes", Framing: byteStreamFraming}
+			request.Body = &StreamRef{Name: worlds.NewStreamName(), Type: "bytes", Framing: byteStreamFraming}
 			if err := writeByteStream(ctx, world, hook.RunID, request.Body.Name, body); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
 		}
 		if metadata.Manual {
-			request.ResponseWritable = &StreamRef{Name: NewStreamName()}
+			request.ResponseWritable = &StreamRef{Name: worlds.NewStreamName()}
 		}
-		options, err := HookPayloadOptions(ctx, NewClient(world), hook)
+		options, err := worlds.HookPayloadOptions(ctx, worlds.NewClient(world), hook)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		payload, err := EncodePayload(request, options)
+		payload, err := worlds.EncodePayload(request, options)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if _, err = ResumeHook(ctx, world, hook, payload, ""); err != nil {
+		if _, err = worlds.ResumeHook(ctx, world, hook, payload, ""); err != nil {
 			status := http.StatusInternalServerError
 			switch {
-			case is[*HookForceClaimedError](err):
+			case isError[*worlds.HookForceClaimedError](err):
 				status = http.StatusServiceUnavailable
-			case is[*RunExpiredError](err), is[*HookNotFoundError](err), errors.Is(err, ErrHookNotActive):
+			case isError[*worlds.RunExpiredError](err), isError[*worlds.HookNotFoundError](err), errors.Is(err, worlds.ErrHookNotActive):
 				// Another run that took the token over is served by its own
 				// requests, so this one is refused rather than redirected.
-				status, err = http.StatusNotFound, &HookNotFoundError{Token: token}
-				owner, lookupErr := world.HooksGetByToken(ctx, HooksGetByTokenParams{Token: token})
+				status, err = http.StatusNotFound, &worlds.HookNotFoundError{Token: token}
+				owner, lookupErr := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
 				switch {
 				case lookupErr == nil && owner.HookID != hook.HookID:
-					status, err = http.StatusServiceUnavailable, &HookForceClaimedError{Token: token, RunID: owner.RunID, HookID: owner.HookID}
-				case lookupErr != nil && !is[*HookNotFoundError](lookupErr):
+					status, err = http.StatusServiceUnavailable, &worlds.HookForceClaimedError{Token: token, RunID: owner.RunID, HookID: owner.HookID}
+				case lookupErr != nil && !isError[*worlds.HookNotFoundError](lookupErr):
 					status, err = http.StatusInternalServerError, lookupErr
 				}
 			}
@@ -365,12 +366,12 @@ func requestURL(r *http.Request) string {
 
 // writeByteStream writes data to a new byte stream of runID in one framed
 // chunk, and closes it.
-func writeByteStream(ctx context.Context, world World, runID RunID, name string, data []byte) error {
+func writeByteStream(ctx context.Context, world worlds.World, runID worlds.RunID, name string, data []byte) error {
 	frame := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(data)), uint32(len(data)))
-	if err := world.StreamsWrite(ctx, StreamsWriteParams{RunID: runID, Name: name, Chunk: append(frame, data...)}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: append(frame, data...)}); err != nil {
 		return err
 	}
-	return world.StreamsClose(ctx, StreamsCloseParams{RunID: runID, Name: name})
+	return world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: name})
 }
 
 // WriteWebhookResponse writes response as the response to a manual
@@ -378,42 +379,42 @@ func writeByteStream(ctx context.Context, world World, runID RunID, name string,
 // when it has one, as a byte stream of runID, then the Response as the
 // stream's frame, encrypted with keys. The request answers with the first
 // response written.
-func WriteWebhookResponse(ctx context.Context, world World, runID RunID, request WebhookRequest, response WebhookResponse, keys *RunKeys) error {
+func WriteWebhookResponse(ctx context.Context, world worlds.World, runID worlds.RunID, request WebhookRequest, response WebhookResponse, keys *worlds.RunKeys) error {
 	if request.ResponseWritable == nil {
 		return errors.New("workflow: webhook does not use a manual response")
 	}
-	frame, err := EncodeStreamFrame(response, keys, nil)
+	frame, err := worlds.EncodeStreamFrame(response, keys, nil)
 	if err != nil {
 		return err
 	}
 	name := request.ResponseWritable.Name
-	if err := world.StreamsWrite(ctx, StreamsWriteParams{RunID: runID, Name: name, Chunk: frame}); err != nil {
-		if errors.Is(err, ErrStreamClosed) {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: frame}); err != nil {
+		if errors.Is(err, worlds.ErrStreamClosed) {
 			// An earlier attempt responded.
 			return nil
 		}
 		return err
 	}
-	return world.StreamsClose(ctx, StreamsCloseParams{RunID: runID, Name: name})
+	return world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: name})
 }
 
 // readWebhookResponse waits for the first response written to a manual
 // webhook request's response stream.
-func readWebhookResponse(ctx context.Context, world World, runID RunID, name string, keys *RunKeys) (WebhookResponse, error) {
+func readWebhookResponse(ctx context.Context, world worlds.World, runID worlds.RunID, name string, keys *worlds.RunKeys) (WebhookResponse, error) {
 	cursor := ""
 	for {
-		page, err := world.StreamsGetChunks(ctx, StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, Wait: webhookStreamPollWait})
+		page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, Wait: webhookStreamPollWait})
 		if err != nil {
 			return WebhookResponse{}, err
 		}
 		for _, chunk := range page.Data {
-			payloads, err := SplitStreamFrames(chunk.Data)
+			payloads, err := worlds.SplitStreamFrames(chunk.Data)
 			if err != nil {
 				return WebhookResponse{}, err
 			}
 			for _, payload := range payloads {
 				var response WebhookResponse
-				if err := DecodePayload(payload, keys, &response); err != nil {
+				if err := worlds.DecodePayload(payload, keys, &response); err != nil {
 					return WebhookResponse{}, fmt.Errorf("workflow: decode webhook response: %w", err)
 				}
 				return response, nil
@@ -438,7 +439,7 @@ func readWebhookResponse(ctx context.Context, world World, runID RunID, name str
 	}
 }
 
-func writeWebhookResponse(ctx context.Context, w http.ResponseWriter, world World, runID RunID, response WebhookResponse) {
+func writeWebhookResponse(ctx context.Context, w http.ResponseWriter, world worlds.World, runID worlds.RunID, response WebhookResponse) {
 	var body []byte
 	if response.Body != nil {
 		if response.Body.Name == "" {
@@ -468,15 +469,15 @@ func writeWebhookResponse(ctx context.Context, w http.ResponseWriter, world Worl
 // closed, unframing a framed one, or the body of a ReadableStream made from
 // one in memory.
 func ReadByteStream(ctx context.Context, reader interface {
-	StreamsGetChunks(context.Context, StreamsGetChunksOptions) (StreamChunksResponse, error)
-}, runID RunID, ref StreamRef) ([]byte, error) {
+	StreamsGetChunks(context.Context, worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error)
+}, runID worlds.RunID, ref StreamRef) ([]byte, error) {
 	if ref.Name == "" {
 		return bytes.Clone(ref.BodyInit), nil
 	}
 	var out []byte
 	cursor := ""
 	for {
-		page, err := reader.StreamsGetChunks(ctx, StreamsGetChunksOptions{RunID: runID, Name: ref.Name, Cursor: cursor, Wait: webhookStreamPollWait})
+		page, err := reader.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: ref.Name, Cursor: cursor, Wait: webhookStreamPollWait})
 		if err != nil {
 			return nil, err
 		}
@@ -488,11 +489,11 @@ func ReadByteStream(ctx context.Context, reader interface {
 			}
 			for len(data) > 0 {
 				if len(data) < 4 {
-					return nil, fmt.Errorf("%w: truncated byte stream frame", ErrPayloadInvalid)
+					return nil, fmt.Errorf("%w: truncated byte stream frame", worlds.ErrPayloadInvalid)
 				}
 				size := binary.BigEndian.Uint32(data)
 				if int(size) > len(data)-4 {
-					return nil, fmt.Errorf("%w: byte stream frame of %d bytes", ErrPayloadInvalid, size)
+					return nil, fmt.Errorf("%w: byte stream frame of %d bytes", worlds.ErrPayloadInvalid, size)
 				}
 				out = append(out, data[4:4+size]...)
 				data = data[4+size:]

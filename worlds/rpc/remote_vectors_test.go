@@ -1,4 +1,4 @@
-package worlds_test
+package rpc_test
 
 import (
 	"bytes"
@@ -14,8 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow/internal/localtest"
-	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -54,7 +55,7 @@ func TestRemoteVectorScripts(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			world := localtest.New(t, nil)
 			defer world.Close()
-			handler := worlds.HTTPHandler(world, "")
+			handler := rpc.HTTPHandler(world, "")
 			vars := map[string]any{}
 			for index, step := range vector["script"].([]any) {
 				step := step.(map[string]any)
@@ -71,7 +72,7 @@ func TestRemoteVectorScripts(t *testing.T) {
 					t.Fatal(err)
 				}
 				httpRequest := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-				httpRequest.Header.Set("Content-Type", worlds.RPCContentType)
+				httpRequest.Header.Set("Content-Type", rpc.RPCContentType)
 				response := httptest.NewRecorder()
 				handler.ServeHTTP(response, httpRequest)
 				var envelope map[string]any
