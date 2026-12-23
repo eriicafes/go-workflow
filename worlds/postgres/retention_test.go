@@ -141,12 +141,11 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	if rowCounts(t, world, retainedRun)["workflow_runs"] != 1 || rowCounts(t, world, alive)["workflow_runs"] != 1 {
 		t.Fatal("deleted a run with a retained hook or a live run")
 	}
-	// A late write to the deleted run is refused as one to a finished run,
-	// creating it again is refused as its ID is too old, and its queued
-	// start does not create it again.
+	// A late write to the deleted run is refused as one to a finished run
+	// (see TestSweptRunRefusals), creating it again is refused as its ID is
+	// too old, and its queued start does not create it again.
 	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":"MQ=="}`)}})
-	var expired *worlds.RunExpiredError
-	if !errors.Is(err, worlds.ErrEntityConflict) || !errors.As(err, &expired) {
+	if !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("write to a deleted run: %v", err)
 	}
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: done, WorkflowName: "retention"}); !errors.Is(err, worlds.ErrEventInvalid) {
@@ -171,6 +170,146 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 		if count != 0 {
 			t.Errorf("%s kept %d rows of the run once its hook's retention ended", table, count)
 		}
+	}
+}
+
+// TestSweptRunRefusals checks a run Config.MetadataRetention deleted is
+// answered as the Workflow SDK's world-postgres answers it: each event with
+// the refusal it gets on a finished run, a *RunExpiredError for a
+// run_started, a resilient start, a hook_received and a step_started that
+// does not create its step, and ErrEntityConflict alone for every other
+// event, and a run_created as one whose ID is too old.
+func TestSweptRunRefusals(t *testing.T) {
+	t.Parallel()
+	world, runID := sweptRun(t)
+	ctx := context.Background()
+	expired := func(err error) bool {
+		_, ok := errors.AsType[*worlds.RunExpiredError](err)
+		return ok && !errors.Is(err, worlds.ErrEntityConflict)
+	}
+	conflict := func(err error) bool {
+		_, ok := errors.AsType[*worlds.RunExpiredError](err)
+		return errors.Is(err, worlds.ErrEntityConflict) && !ok
+	}
+	cases := []struct {
+		event   worlds.EventsCreateRequest
+		inBand  bool
+		refused func(error) bool
+	}{
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, refused: expired},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: json.RawMessage(`{"deploymentId":"dpl_1","workflowName":"retention","input":"MQ=="}`)}, refused: expired},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_late", Data: json.RawMessage(`{"payload":"MQ=="}`)}, refused: expired},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_late", Data: json.RawMessage(`{}`)}, refused: expired},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":"MQ==","inline":true}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":"MQ=="}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_late", Data: json.RawMessage(`{"result":"MQ=="}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepFailed, CorrelationID: "step_late", Data: json.RawMessage(`{}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_late", Data: json.RawMessage(`{}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_late", Data: json.RawMessage(`{"token":"token_late"}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_late"}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_late", Data: json.RawMessage(`{"resumeAt":"2030-01-01T00:00:00Z"}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_late"}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: json.RawMessage(`{"output":"MQ=="}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunFailed, Data: json.RawMessage(`{}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: json.RawMessage(`{"changes":[{"key":"k","value":"v"}],"writer":{"type":"workflow"}}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: "lock_late", Data: mustJSON(t, lockCreated("key_late", 1))}, inBand: true, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate_late", Data: mustJSON(t, rateCreated("key_late", time.Hour, time.Now().Add(time.Hour)))}, inBand: true, refused: conflict},
+	}
+	for _, c := range cases {
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: c.event, InBand: c.inBand})
+		if !c.refused(err) {
+			t.Errorf("%s %s to the deleted run: %v", c.event.EventType, c.event.Data, err)
+		}
+	}
+	// A batch is refused as its first event alone.
+	_, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_late", Data: json.RawMessage(`{}`)},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_late", Data: json.RawMessage(`{"result":"MQ=="}`)},
+	}})
+	if !expired(err) {
+		t.Errorf("batch to the deleted run: %v", err)
+	}
+	_, err = world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_late", Data: json.RawMessage(`{"result":"MQ=="}`)},
+	}})
+	if !conflict(err) {
+		t.Errorf("step_completed batch to the deleted run: %v", err)
+	}
+	// Creating it again is refused as its ID is too old.
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention"}); !errors.Is(err, worlds.ErrEventInvalid) || errors.Is(err, worlds.ErrRunNotFound) {
+		t.Errorf("creating the deleted run again: %v", err)
+	}
+	for table, count := range rowCounts(t, world, runID) {
+		if count != 0 {
+			t.Errorf("%s holds %d rows of the deleted run after its late writes", table, count)
+		}
+	}
+	// Reads find it missing.
+	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); !errors.Is(err, worlds.ErrRunNotFound) {
+		t.Errorf("reading the deleted run: %v", err)
+	}
+}
+
+// TestSweptRunStreams checks a stream of a run Config.MetadataRetention
+// deleted takes no write, not even a close, reads as a stream with no
+// chunks, and serves no data of a chunk that outlived the deletion.
+func TestSweptRunStreams(t *testing.T) {
+	t.Parallel()
+	world, runID := sweptRun(t)
+	ctx := context.Background()
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "late", Chunk: []byte("chunk")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: "late"}); err != nil {
+		t.Fatal(err)
+	}
+	if chunks := count(t, world, `SELECT count(*) FROM workflow_stream_chunks WHERE run_id = $1`, runID); chunks != 0 {
+		t.Fatalf("%d chunks written to the deleted run", chunks)
+	}
+	for _, name := range []string{"out", "late"} {
+		page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name})
+		if err != nil || len(page.Data) != 0 || page.Done {
+			t.Errorf("chunks of the deleted run's stream %s = %+v, %v", name, page, err)
+		}
+		info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: name})
+		if err != nil || info.TailIndex != -1 || info.Done {
+			t.Errorf("info of the deleted run's stream %s = %+v, %v", name, info, err)
+		}
+	}
+	if names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: runID}); err != nil || len(names) != 0 {
+		t.Errorf("streams of the deleted run = %v, %v", names, err)
+	}
+	// A chunk that outlived the deletion is served without its data.
+	if _, err := world.pool.Exec(ctx, world.q(`INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES ('chnk_01JAAAAAAAAAAAAAAAAAAAAAAA', 'stray', $1, 'secret', false)`), runID); err != nil {
+		t.Fatal(err)
+	}
+	page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "stray"})
+	if err != nil || len(page.Data) != 1 || len(page.Data[0].Data) != 0 {
+		t.Fatalf("stray chunk of the deleted run = %+v, %v", page, err)
+	}
+}
+
+// TestSweptRunsAreKept checks the records of deleted runs are never
+// deleted.
+func TestSweptRunsAreKept(t *testing.T) {
+	t.Parallel()
+	clock := newTestClock()
+	url, schema := testSchema(t)
+	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: 25 * time.Hour, DataRetention: time.Hour, Now: clock.Now})
+	runID := retentionRun(t, world, "kept")
+	complete(t, world, runID)
+	clock.add(25*time.Hour + time.Millisecond)
+	world.expireDue(context.Background())
+	for range 3 {
+		clock.add(365 * 24 * time.Hour)
+		world.expireDue(context.Background())
+		if err := world.reclaimEndedRuns(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if swept := count(t, world, `SELECT count(*) FROM workflow_swept_runs WHERE run_id = $1`, runID); swept != 1 {
+		t.Fatalf("%d records of the deleted run, want it kept", swept)
 	}
 }
 
@@ -452,3 +591,33 @@ func storedEvents(t *testing.T, world *World, runID worlds.RunID) []worlds.Event
 // runRetentionStartHook is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runRetentionStartHook = worlds.NewRunID()
+
+// sweptRun returns a World and a run of it Config.MetadataRetention
+// deleted, which wrote to the stream "out" before it ended.
+func sweptRun(t *testing.T) (*World, worlds.RunID) {
+	t.Helper()
+	clock := newTestClock()
+	url, schema := testSchema(t)
+	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: 25 * time.Hour, Now: clock.Now})
+	runID := retentionRun(t, world, "swept")
+	if err := world.StreamsWrite(context.Background(), worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("chunk")}); err != nil {
+		t.Fatal(err)
+	}
+	complete(t, world, runID)
+	clock.add(25*time.Hour + time.Millisecond)
+	world.expireDue(context.Background())
+	if rowCounts(t, world, runID)["workflow_runs"] != 0 || count(t, world, `SELECT count(*) FROM workflow_swept_runs WHERE run_id = $1`, runID) != 1 {
+		t.Fatal("the run was not deleted")
+	}
+	return world, runID
+}
+
+// mustJSON returns value as JSON.
+func mustJSON(t *testing.T, value any) json.RawMessage {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}

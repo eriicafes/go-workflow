@@ -17,8 +17,8 @@ import (
 // EventsCreateRun creates the run input describes, as the World rules
 // decide it. A run without a SpecVersion is created at the newest one the
 // World's capabilities allow, so its calls can use them. A run
-// Config.MetadataRetention deleted is not created again: its queued start
-// may outlive it.
+// Config.MetadataRetention deleted is not created again: it is deleted only
+// once run creation refuses its ID as too old.
 func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	if input.RunID == "" {
 		return worlds.EventResult{}, fmt.Errorf("%w: a run needs an ID", worlds.ErrEventInvalid)
@@ -32,7 +32,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 		return worlds.EventResult{}, err
 	}
 	var result worlds.EventResult
-	_, err = w.decide(ctx, input.RunID, call, worlds.ErrRunNotFound, false, func(s *rulesStore, decision protocol.RulesDecision, _ *worlds.LockTickRef) error {
+	_, err = w.decide(ctx, input.RunID, call, nil, false, func(s *rulesStore, decision protocol.RulesDecision, _ *worlds.LockTickRef) error {
 		var err error
 		if result, err = eventResult(ctx, s, decision); err != nil {
 			return err
@@ -47,8 +47,8 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 // events after SinceCursor are those the writer skipped, unless it gives
 // EventCount. A resume sent without its payload's digest is recorded with
 // it, so a repeat of the resume with another payload is refused. A write to
-// a run Config.MetadataRetention deleted is refused as one to a finished
-// run.
+// a run Config.MetadataRetention deleted, a resilient start included, is
+// refused as one to a finished run (see sweptRunError).
 func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if err := checkRequest(input.RunID, input.Event); err != nil {
 		return worlds.EventResult{}, err
@@ -71,7 +71,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		return worlds.EventResult{}, err
 	}
 	var result worlds.EventResult
-	handoffs, err := w.decide(ctx, input.RunID, call, sweptRunError(input.RunID), lockEvent(input.Event.EventType), func(s *rulesStore, decision protocol.RulesDecision, tick *worlds.LockTickRef) error {
+	handoffs, err := w.decide(ctx, input.RunID, call, sweptRunError(input.RunID, input.Event), lockEvent(input.Event.EventType), func(s *rulesStore, decision protocol.RulesDecision, tick *worlds.LockTickRef) error {
 		var err error
 		if result, err = eventResult(ctx, s, decision); err != nil {
 			return err
@@ -108,7 +108,8 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 }
 
 // EventsCreateBatch appends input's events as the World rules decide them,
-// in one transaction.
+// in one transaction. A batch to a run Config.MetadataRetention deleted is
+// refused as its first event alone would be.
 func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
 	for _, event := range input.Events {
 		if lockEvent(event.EventType) {
@@ -125,7 +126,11 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		return worlds.EventBatchResult{}, err
 	}
 	var result worlds.EventBatchResult
-	handoffs, err := w.decide(ctx, input.RunID, call, sweptRunError(input.RunID), false, func(s *rulesStore, decision protocol.RulesDecision, _ *worlds.LockTickRef) error {
+	var first worlds.EventsCreateRequest
+	if len(input.Events) > 0 {
+		first = input.Events[0]
+	}
+	handoffs, err := w.decide(ctx, input.RunID, call, sweptRunError(input.RunID, first), false, func(s *rulesStore, decision protocol.RulesDecision, _ *worlds.LockTickRef) error {
 		batch := decision.Result.EventBatch
 		if batch == nil {
 			return errors.New("workflow/postgres: the World rules answered a batch without its results")

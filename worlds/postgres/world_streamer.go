@@ -39,9 +39,8 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 	return w.inTx(ctx, func(tx pgx.Tx) error {
 		// The run's row lock orders the write against a purge of its data,
 		// and a deleted run's streams take no more data.
-		var expired bool
-		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= $2, false) FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), input.RunID, w.now()).Scan(&expired)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		expired, swept, err := w.streamRun(ctx, tx, input.RunID)
+		if err != nil || swept {
 			return err
 		}
 		last, closed, err := w.lockStream(ctx, tx, input.Name)
@@ -90,6 +89,9 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParam
 		return err
 	}
 	return w.inTx(ctx, func(tx pgx.Tx) error {
+		if _, swept, err := w.streamRun(ctx, tx, input.RunID); err != nil || swept {
+			return err
+		}
 		last, closed, err := w.lockStream(ctx, tx, input.Name)
 		if err != nil || closed {
 			return err
@@ -100,6 +102,21 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParam
 		}
 		return notifyChunk(tx, input.Name, id)
 	})
+}
+
+// streamRun takes the share lock of the row of the run runID, a stream
+// write's, and reports whether the run's data has expired, and whether
+// Config.MetadataRetention deleted the run. A deleted run's streams take
+// nothing, not even a close, and the write is dropped, as the Workflow
+// SDK's world-postgres drops it. A write that waited for the run's
+// deletion finds no row, and the deletion's tombstone, read by a statement
+// of its own, which sees the deletion's commit.
+func (w *World) streamRun(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (expired, swept bool, err error) {
+	err = tx.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= $2, false) FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), runID, w.now()).Scan(&expired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		swept, err = w.runSwept(ctx, tx, runID)
+	}
+	return expired, swept, err
 }
 
 // lockStream takes the stream's write lock and returns its last chunk ID and
@@ -200,7 +217,10 @@ func (w *World) readChunks(ctx context.Context, name string, start, limit int) (
 			return nil
 		}
 		end := min(start+limit, total)
-		rows, err := tx.Query(ctx, w.q(`SELECT data FROM workflow.workflow_stream_chunks WHERE stream_id = $1 AND NOT eof ORDER BY id OFFSET $2 LIMIT $3`),
+		// A chunk of a run Config.MetadataRetention deleted reads as empty,
+		// should one have outlived the deletion.
+		rows, err := tx.Query(ctx, w.q(`SELECT CASE WHEN EXISTS (SELECT 1 FROM workflow.workflow_swept_runs t WHERE t.run_id = c.run_id) THEN ''::bytea ELSE c.data END
+			FROM workflow.workflow_stream_chunks c WHERE c.stream_id = $1 AND NOT c.eof ORDER BY c.id OFFSET $2 LIMIT $3`),
 			name, start, end-start)
 		if err != nil {
 			return err

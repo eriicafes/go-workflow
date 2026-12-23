@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/oklog/ulid/v2"
 )
 
 func TestRetentionRequiresScheduler(t *testing.T) {
@@ -125,6 +127,18 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 	if _, found, _ := world.item(ctx, hookKey("hook_"+string(kept))); !found {
 		t.Fatal("the run's end deleted a hook whose token is retained")
 	}
+	// Each run's end queues its first expiry for its deletion: its metadata
+	// retention's end, or its retained token's when that is later.
+	ended, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: plain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record := expiryRecord(t, world, plain); record.notBefore == nil || !record.notBefore.Equal(ended.CompletedAt.Add(25*time.Hour)) {
+		t.Fatalf("plain run's first expiry = %+v, want it due %v", record, ended.CompletedAt.Add(25*time.Hour))
+	}
+	if record := expiryRecord(t, world, kept); record.notBefore == nil || !record.notBefore.Equal(retained) {
+		t.Fatalf("retained run's first expiry = %+v, want it due at its token's retention end %v", record, retained)
+	}
 
 	clock.add(25*time.Hour - time.Millisecond)
 	for _, runID := range []worlds.RunID{plain, kept} {
@@ -164,6 +178,32 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 			t.Errorf("expiry message of a deleted run found = %v, %v", found, err)
 		}
 	}
+}
+
+// TestShortMetadataRetentionWaitsForRunIDDynamo ends a run on DynamoDB
+// Local under a metadata retention shorter than the run ID's window and
+// checks that its first expiry is queued for when run creation refuses the
+// ID, which deletes the run.
+func TestShortMetadataRetentionWaitsForRunIDDynamo(t *testing.T) {
+	clock := newTestClock()
+	world, _ := retentionWorld(t, Config{MetadataRetention: time.Minute, Now: clock.Now})
+	ctx := context.Background()
+	runID := retentionRun(t, world, `{"token":"token"}`)
+	completeRun(t, world, runID)
+	id, err := ulid.ParseStrict(strings.TrimPrefix(string(runID), "wrun_"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedFrom := ulid.Time(id.Time()).UTC().Add(24*time.Hour + time.Millisecond)
+	record := expiryRecord(t, world, runID)
+	if record.notBefore == nil || !record.notBefore.Equal(refusedFrom) {
+		t.Fatalf("first expiry = %+v, want it due when the run ID is refused, %v", record, refusedFrom)
+	}
+	clock.add(refusedFrom.Sub(clock.Now()))
+	if err := world.expireRun(ctx, expiryMessageID(runID), record); err != nil {
+		t.Fatal(err)
+	}
+	checkRunDeleted(t, world, runID, "run")
 }
 
 // TestRetainedHookExpiresWithoutRetention ends runs on DynamoDB Local with

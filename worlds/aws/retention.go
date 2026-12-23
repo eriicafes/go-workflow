@@ -18,7 +18,6 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 const (
@@ -44,48 +43,6 @@ const (
 // unreadable before they are deleted, and the META item's dataPurged is set
 // once its items are, so runs.expire deletes again what a deletion cut
 // short left.
-
-// firstExpiry returns when a run that just ended first has something to
-// expire, or nil when nothing of it ever does: the earliest of its
-// expiredAt, unless the commit that ended it purged its data,
-// Config.MetadataRetention after its end, and the end of the token
-// retention of a hook its end kept, capped at the hook retention limit
-// after its end. The expiry delivery reports each later time itself.
-func (w *World) firstExpiry(ctx context.Context, store *rulesStore, run worlds.Run, purged bool) (*time.Time, error) {
-	var due *time.Time
-	earliest := func(at time.Time) {
-		if due == nil || at.Before(*due) {
-			due = &at
-		}
-	}
-	if run.ExpiredAt != nil && !purged {
-		earliest(*run.ExpiredAt)
-	}
-	if run.CompletedAt == nil {
-		return due, nil
-	}
-	if retention := w.config.MetadataRetention; retention > 0 {
-		earliest(run.CompletedAt.Add(retention))
-	}
-	hooks, err := store.Read(ctx, protocol.RulesRead{RunHooks: &protocol.RulesReadRunHooks{RunID: protocol.RunID(run.RunID)}})
-	if err != nil {
-		return nil, err
-	}
-	if hooks.Hooks == nil {
-		return due, nil
-	}
-	limit := run.CompletedAt.Add(w.limits.HookRetention)
-	for _, hook := range hooks.Hooks.Hooks {
-		if hook.TokenRetentionUntil == nil {
-			continue
-		}
-		// A hook whose retention had ended was deleted with the run's end.
-		if until := time.UnixMilli(int64(*hook.TokenRetentionUntil)).UTC(); until.After(*run.CompletedAt) {
-			earliest(minTime(until, limit))
-		}
-	}
-	return due, nil
-}
 
 // queueExpiry stores the expiry message of runID, due at due, and publishes
 // it.
@@ -357,12 +314,4 @@ func (w *World) deleteItems(ctx context.Context, keys []map[string]ddb.Attribute
 		}
 	}
 	return nil
-}
-
-// minTime returns the earlier of a and b.
-func minTime(a, b time.Time) time.Time {
-	if b.Before(a) {
-		return b
-	}
-	return a
 }

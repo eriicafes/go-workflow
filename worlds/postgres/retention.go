@@ -3,6 +3,7 @@ package postgresworld
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -42,9 +43,13 @@ const (
 // runs.expire also deletes a run's hooks whose token retention has ended,
 // and, Config.MetadataRetention after the run ended, or once its last
 // retained token's retention ends, the run with every row of it. Its ID is
-// then recorded in workflow_swept_runs: a late message for the run, such as
-// a step settling after the run ended, is refused instead of creating the
-// run again.
+// then recorded in workflow_swept_runs, as the Workflow SDK's world-postgres
+// records it: a late message for the run, such as a step settling after the
+// run ended, is refused as on a finished run (sweptRunError) instead of
+// creating the run again, and a write to one of its streams is dropped.
+// Reads find the run missing, as any other. The records are never deleted:
+// what they refuse can arrive at any time, such as a message whose
+// deployment's workers are down.
 
 // retentionSetting returns a retention: configured, or the days the
 // environment variable env holds, or zero to keep. A value that is set but
@@ -192,10 +197,27 @@ func (w *World) runSwept(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (bo
 	return swept, err
 }
 
-// sweptRunError is the refusal of a write to a run Config.MetadataRetention
-// deleted: the refusal of a write to a finished run.
-func sweptRunError(runID worlds.RunID) error {
-	return fmt.Errorf("%w: run %s was deleted by retention: %w", worlds.ErrEntityConflict, runID, &worlds.RunExpiredError{RunID: runID})
+// sweptRunError is the refusal of event, written to the run runID once
+// Config.MetadataRetention deleted it, as the Workflow SDK's world-postgres
+// refuses it. Only finished runs are deleted, so it is the refusal event
+// gets on a finished run: a *RunExpiredError for a run_started, a
+// hook_received and a step_started that does not create its step, which
+// the runtime drops rather than retries, and ErrEntityConflict for every
+// other event.
+func sweptRunError(runID worlds.RunID, event worlds.EventsCreateRequest) error {
+	switch {
+	case event.EventType == worlds.EventTypeRunStarted, event.EventType == worlds.EventTypeHookReceived,
+		event.EventType == worlds.EventTypeStepStarted && !startCreatesStep(event.Data):
+		return &worlds.RunExpiredError{RunID: runID}
+	}
+	return fmt.Errorf("%w: run %s was deleted by retention", worlds.ErrEntityConflict, runID)
+}
+
+// startCreatesStep reports whether a step_started's data creates its step,
+// as the World rules read it: it names the step and carries its input.
+func startCreatesStep(data []byte) bool {
+	var started worlds.DataStepStarted
+	return len(data) != 0 && json.Unmarshal(data, &started) == nil && started.StepName != "" && started.Input != nil
 }
 
 // purgeRunData deletes a run's data in tx, which holds the run's lock,
