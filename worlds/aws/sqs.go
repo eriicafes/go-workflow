@@ -50,35 +50,19 @@ type executor interface {
 
 var _ executor = worlds.BoundExecutor{}
 
-// target is a queue deliveries are published to: the default queue, with an
-// empty name, or a queue in Config.Queues.
+// target is the queue deliveries are published to.
 type target struct {
-	name string
-	url  string
-	arn  string
+	url string
+	arn string
 }
 
-// target returns the queue named name, or the default queue for "".
-func (w *World) target(name string) target {
-	if queue, ok := w.config.Queues[name]; ok && name != "" {
-		return target{name: name, url: queue.URL, arn: queue.ARN}
-	}
-	defaultTarget := target{url: w.config.QueueURL}
+// target returns the World's queue.
+func (w *World) target() target {
+	queue := target{url: w.config.QueueURL}
 	if w.config.Scheduler != nil {
-		defaultTarget.arn = w.config.Scheduler.TargetARN
+		queue.arn = w.config.Scheduler.TargetARN
 	}
-	return defaultTarget
-}
-
-// sourceURL returns the URL of the queue whose ARN is eventSourceARN, or the
-// default queue's.
-func (w *World) sourceURL(eventSourceARN string) string {
-	for _, queue := range w.config.Queues {
-		if eventSourceARN != "" && queue.ARN == eventSourceARN {
-			return queue.URL
-		}
-	}
-	return w.config.QueueURL
+	return queue
 }
 
 // publish sends message id to queue: through SQS when it is due within 15
@@ -137,7 +121,7 @@ func (w *World) consume(ctx context.Context, runtime executor, event events.SQSE
 		cutoff = now.Add(deadline.Sub(now) / 2)
 	}
 	for i, record := range event.Records {
-		queueURL := w.sourceURL(record.EventSourceARN)
+		queueURL := w.config.QueueURL
 		if i > 0 && !cutoff.IsZero() && !time.Now().Before(cutoff) {
 			log.Printf("workflow/aws: delivery %s left to another invocation near the deadline", record.MessageId)
 			w.setVisibility(ctx, queueURL, record.ReceiptHandle, 0)
@@ -280,7 +264,7 @@ func (w *World) deliver(ctx context.Context, runtime executor, body string) erro
 // delay. A new schedule name keeps it apart from a schedule that already
 // fired.
 func (w *World) resend(ctx context.Context, id string, record queueRecord, delay time.Duration) error {
-	queue := w.target(record.queue)
+	queue := w.target()
 	if w.scheduler == nil {
 		delay = min(delay, maxSQSDelay)
 	}

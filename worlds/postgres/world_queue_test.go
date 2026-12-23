@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -52,7 +51,7 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := world.claim(ctx, 10, nil)
+	claimed, err := world.claim(ctx, 10)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
@@ -83,7 +82,7 @@ func TestQueueHoldsAMessageForItsDelay(t *testing.T) {
 	if _, err := world.Queue(ctx, input); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := world.claim(ctx, 10, nil); err != nil || len(claimed) != 0 {
+	if claimed, err := world.claim(ctx, 10); err != nil || len(claimed) != 0 {
 		t.Fatalf("claimed before the delay = %#v err=%v", claimed, err)
 	}
 }
@@ -103,7 +102,7 @@ func TestQueueDeduplicatesByIdempotencyKey(t *testing.T) {
 		t.Fatalf("same key in another run = %#v err=%v", other, err)
 	}
 	// An executing message still deduplicates.
-	claimed, err := world.claim(ctx, 10, nil)
+	claimed, err := world.claim(ctx, 10)
 	if err != nil || !slices.ContainsFunc(claimed, func(item delivery) bool { return item.id == first.MessageID }) {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
@@ -134,17 +133,26 @@ func TestQueueKeepsAMessagePastItsRetention(t *testing.T) {
 	if repeat, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{IdempotencyKey: "key"})); err != nil || repeat.MessageID != queued.MessageID {
 		t.Fatalf("key past the retention = %#v err=%v, want message %s", repeat, err, queued.MessageID)
 	}
-	claimed, err := world.claim(ctx, 10, nil)
+	claimed, err := world.claim(ctx, 10)
 	if err != nil || len(claimed) != 1 || claimed[0].id != queued.MessageID || claimed[0].stored.Opts.Retention != time.Millisecond {
 		t.Fatalf("claimed past the retention = %#v err=%v", claimed, err)
 	}
 }
 
 // executorFunc executes deliveries with a function.
-type executorFunc func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
+// executorFunc executes a delivery in place of the World's executor.
+type executorFunc = func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 
-func (f executorFunc) Execute(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-	return f(ctx, message, meta)
+// runWork runs world's delivery loop with execute and concurrency until ctx
+// ends, and closes the returned channel when it has returned.
+func runWork(ctx context.Context, world *World, execute executorFunc, concurrency int) <-chan struct{} {
+	world.execute, world.concurrency = execute, concurrency
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		world.work(ctx)
+	}()
+	return stopped
 }
 
 // outcome is a delivery's result.
@@ -191,8 +199,7 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 		return result.result, result.err
 	})
 	workerCtx, stop := context.WithCancel(ctx)
-	stopped := make(chan error, 1)
-	go func() { stopped <- world.work(workerCtx, execute, WorkerOptions{Concurrency: 2}) }()
+	stopped := runWork(workerCtx, world, execute, 2)
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
@@ -231,7 +238,7 @@ func TestClaimHoldsAFlowWhileAnotherOfItsRunRuns(t *testing.T) {
 		}
 		ids[queued.MessageID] = name
 	}
-	claimed, err := world.claim(ctx, 10, nil)
+	claimed, err := world.claim(ctx, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,13 +253,13 @@ func TestClaimHoldsAFlowWhileAnotherOfItsRunRuns(t *testing.T) {
 	if len(claimed) != 4 || !names["stepA"] || !names["hopA"] || !names["flowB"] || names["flowA1"] == names["flowA2"] {
 		t.Fatalf("first claim = %v", names)
 	}
-	if again, err := world.claim(ctx, 10, nil); err != nil || len(again) != 0 {
+	if again, err := world.claim(ctx, 10); err != nil || len(again) != 0 {
 		t.Fatalf("flow claimed while another flow of its run executes: %#v err=%v", again, err)
 	}
-	world.deliver(ctx, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	deliverWith(ctx, world, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	}), flowA)
-	again, err := world.claim(ctx, 10, nil)
+	again, err := world.claim(ctx, 10)
 	if err != nil || len(again) != 1 || again[0].id == flowA.id || !again[0].stored.Message.SerializedFlow() || again[0].stored.Message.RunID() != runA {
 		t.Fatalf("claim after flow finished = %#v err=%v", again, err)
 	}
@@ -306,18 +313,15 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	workerCtx, stop := context.WithCancel(ctx)
-	stopped := make(chan error, 2)
-	for _, world := range []*World{a, b} {
-		go func() { stopped <- world.work(workerCtx, execute, WorkerOptions{Concurrency: 4}) }()
-	}
+	stoppedA, stoppedB := runWork(workerCtx, a, execute, 4), runWork(workerCtx, b, execute, 4)
 	select {
 	case <-done:
 	case <-time.After(20 * time.Second):
 		t.Fatal("deliveries did not finish")
 	}
 	stop()
-	<-stopped
-	<-stopped
+	<-stoppedA
+	<-stoppedB
 	if maxFlows != 1 || maxSteps < 2 {
 		t.Fatalf("most flows at once = %d, steps = %d", maxFlows, maxSteps)
 	}
@@ -347,17 +351,17 @@ func TestQueueDeliversOneMessageOfALockTickAtATime(t *testing.T) {
 	if _, err := world.pool.Exec(ctx, `UPDATE workflow_queue SET not_before = now() - interval '1 second'`); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := world.claim(ctx, 10, nil)
+	claimed, err := world.claim(ctx, 10)
 	if err != nil || len(claimed) != 1 || claimed[0].stored.Message.LockTick == nil || claimed[0].stored.Message.LockTick.ID != id {
 		t.Fatalf("claimed = %+v err=%v", claimed, err)
 	}
-	if again, err := world.claim(ctx, 10, nil); err != nil || len(again) != 0 {
+	if again, err := world.claim(ctx, 10); err != nil || len(again) != 0 {
 		t.Fatalf("claimed while the tick runs = %+v err=%v", again, err)
 	}
-	world.deliver(ctx, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	deliverWith(ctx, world, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	}), claimed[0])
-	if next, err := world.claim(ctx, 10, nil); err != nil || len(next) != 1 || next[0].id == claimed[0].id {
+	if next, err := world.claim(ctx, 10); err != nil || len(next) != 1 || next[0].id == claimed[0].id {
 		t.Fatalf("claimed after the tick ran = %+v err=%v", next, err)
 	}
 }
@@ -371,7 +375,7 @@ func deliverDue(t *testing.T, world *World, id string, result outcome) (worlds.Q
 	if _, err := world.pool.Exec(ctx, `UPDATE workflow_queue SET not_before = now() - interval '1 second' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := world.claim(ctx, 10, nil)
+	claimed, err := world.claim(ctx, 10)
 	if err != nil || len(claimed) > 1 {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
@@ -379,7 +383,7 @@ func deliverDue(t *testing.T, world *World, id string, result outcome) (worlds.Q
 		return worlds.QueueMeta{}, false
 	}
 	var seen worlds.QueueMeta
-	world.deliver(ctx, executorFunc(func(_ context.Context, _ worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	deliverWith(ctx, world, executorFunc(func(_ context.Context, _ worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		seen = meta
 		return result.result, result.err
 	}), claimed[0])
@@ -522,35 +526,9 @@ func TestFailedDeliveryIsDroppedAfterTheJobsAttempts(t *testing.T) {
 // of a new run.
 var runA = worlds.NewRunID()
 
-type routedWorkflow struct {
-	workflow.Struct[string]
-}
-
-func TestQueueRoutesWorkflowsToTheQueuesWorkersClaim(t *testing.T) {
-	t.Parallel()
-	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{Routes: worlds.Routes(worlds.Route[routedWorkflow]("backfill"))})
-	ctx := context.Background()
-
-	routedInput := flowInput("wrun_routed", worlds.QueueOptions{})
-	routedInput.QueueName = worlds.WorkflowQueueName(worlds.WorkflowName[routedWorkflow]())
-	routed, err := world.Queue(ctx, routedInput)
-	if err != nil {
-		t.Fatal(err)
-	}
-	unroutedInput := flowInput("wrun_other", worlds.QueueOptions{})
-	unroutedInput.QueueName = worlds.WorkflowQueueName("example.com/other.Workflow")
-	unrouted, err := world.Queue(ctx, unroutedInput)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	claimed, err := world.claim(ctx, 10, []string{DefaultQueue})
-	if err != nil || len(claimed) != 1 || claimed[0].id != unrouted.MessageID {
-		t.Fatalf("default queue claimed %#v err=%v, want only the unrouted delivery", claimed, err)
-	}
-	claimed, err = world.claim(ctx, 10, []string{"backfill"})
-	if err != nil || len(claimed) != 1 || claimed[0].id != routed.MessageID || claimed[0].meta.QueueName != routedInput.QueueName {
-		t.Fatalf("backfill queue claimed %#v err=%v, want the routed delivery", claimed, err)
-	}
+// deliverWith executes the claimed item with execute in place of the World's
+// executor.
+func deliverWith(ctx context.Context, world *World, execute executorFunc, item delivery) {
+	world.execute = execute
+	world.deliver(ctx, item)
 }

@@ -16,45 +16,42 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
 // Config configures the AWS World.
 type Config struct {
 	// BaseURL is the app's absolute public URL, its origin and any base
-	// path, which webhook URLs are made under. Without it, runs cannot
-	// create webhooks.
+	// path, which webhook URLs are made under. It is required.
 	BaseURL string
-	// HTTPPrefix is the path HTTP serves the client endpoints under, such as
+	// HTTPPrefix is the path RPC serves the client endpoints under, such as
 	// /internal/workflow. Empty uses /v1/workflow, and / serves them at the
 	// root.
 	HTTPPrefix string
 	// TableName is the DynamoDB table, laid out as CreateTable creates it. It
 	// is required.
 	TableName string
-	// QueueURL is the URL of the SQS standard queue that carries deliveries of
-	// workflows Routes doesn't route. It is required.
+	// QueueURL is the URL of the SQS standard queue that carries the
+	// World's deliveries. It is required.
 	QueueURL string
-	// Queues are further SQS queues, by name, that Routes can route
-	// workflows to.
-	Queues map[string]QueueConfig
-	// Routes maps a workflow name to the name of the queue in Queues that
-	// carries its runs' deliveries. Build it with Routes and Route.
-	Routes map[string]string
 	// Scheduler, when set, delivers work due more than 15 minutes ahead, beyond
 	// the SQS delay limit. Without it, such a delivery is sent with a 15-minute
 	// delay and sent again on each early arrival until it is due.
 	Scheduler *SchedulerConfig
-	// Retention is how long a run's data is kept after the run completes,
-	// fails, or is cancelled. Zero keeps the data. A run created with
-	// $retention "0" loses its data as it finishes, whatever Retention is.
-	// Retention over 15 minutes requires Scheduler.
-	Retention time.Duration
-	// Retentions overrides Retention for the workflows it names, by workflow
-	// name, as worlds.Retentions builds it. Zero keeps that workflow's runs
-	// forever. Any retention over 15 minutes requires Scheduler.
-	Retentions map[string]time.Duration
+	// DataRetention is how long after a run finishes its data is deleted:
+	// its inputs, outputs, errors, event payloads, hook metadata and stream
+	// chunks. The run's items are kept and read as expired. Zero keeps the
+	// data. A run created with $retention "0" loses its data as it finishes,
+	// whatever DataRetention is. DataRetention over 15 minutes requires
+	// Scheduler.
+	DataRetention time.Duration
+	// MetadataRetention is how long after a run finishes the run and every
+	// item of it are deleted, by the table's DynamoDB TTL on the ttl
+	// attribute, which deletes expired items within about 48 hours. A run
+	// with a hook whose token is still retained keeps its items until that
+	// retention ends. Zero keeps the runs.
+	MetadataRetention time.Duration
 	// EncryptionKeys are the root keys run payloads are encrypted with, each
 	// from the run creation time its From names, so a key is rotated by
 	// adding an entry. A run uses the newest entry at or before its creation
@@ -71,7 +68,7 @@ type Config struct {
 	EncryptionKeyFunc worlds.EncryptionKeyFunc
 	// DeploymentAffinity declares that the World's executor delivers each
 	// delivery to the deployment its QueueOptions.DeploymentID names, as a
-	// rpc.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
+	// remoteworld.Executor with a FlowURLFunc does. Runs then replay only on
 	// the deployment they are pinned to. Leave it unset when the World's
 	// deliveries all execute in one place.
 	DeploymentAffinity bool
@@ -79,15 +76,6 @@ type Config struct {
 	// records an event at or a lock's lease expires by. Nil uses time.Now.
 	// Deliveries and waiting reads keep to time.Now.
 	Now func() time.Time
-}
-
-// QueueConfig is an SQS standard queue that deliveries can be routed to.
-type QueueConfig struct {
-	// URL is the queue URL. It is required.
-	URL string
-	// ARN is the queue ARN, the Scheduler target for deliveries due later. It
-	// is required when Config.Scheduler is set.
-	ARN string
 }
 
 // SchedulerConfig configures EventBridge Scheduler to deliver work due more
@@ -99,7 +87,6 @@ type SchedulerConfig struct {
 	// Group is the schedule group. Empty uses "default".
 	Group string
 	// TargetARN is the ARN of the SQS queue at Config.QueueURL. It is required.
-	// Deliveries to a queue in Config.Queues target that queue's ARN.
 	TargetARN string
 	// RoleARN is the IAM role Scheduler assumes to send to TargetARN. It is
 	// required.
@@ -132,41 +119,24 @@ func New(config Config, dynamoClient *dynamodb.Client, sqsClient *sqs.Client) (*
 }
 
 func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, schedulerClient schedulerAPI) (*World, error) {
-	if config.TableName == "" || config.QueueURL == "" {
-		return nil, errors.New("workflow/aws: table name and queue URL are required")
+	if config.TableName == "" || config.QueueURL == "" || config.BaseURL == "" {
+		return nil, errors.New("workflow/aws: base URL, table name and queue URL are required")
 	}
 	encryptionKey, err := keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyFunc)
 	if err != nil {
 		return nil, err
 	}
-	if config.BaseURL != "" {
-		if config.BaseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
-			return nil, fmt.Errorf("workflow/aws: invalid base URL: %w", err)
-		}
+	if config.BaseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
+		return nil, fmt.Errorf("workflow/aws: invalid base URL: %w", err)
 	}
 	if config.Scheduler != nil && (schedulerClient == nil || config.Scheduler.TargetARN == "" || config.Scheduler.RoleARN == "") {
 		return nil, errors.New("workflow/aws: scheduler requires a client, target ARN, and role ARN")
 	}
-	for name, queue := range config.Queues {
-		switch {
-		case name == "":
-			return nil, errors.New("workflow/aws: a queue name is empty")
-		case queue.URL == "":
-			return nil, fmt.Errorf("workflow/aws: queue %q requires a URL", name)
-		case config.Scheduler != nil && queue.ARN == "":
-			return nil, fmt.Errorf("workflow/aws: queue %q requires an ARN as the Scheduler target", name)
-		}
-	}
-	for workflowName, queue := range config.Routes {
-		if _, ok := config.Queues[queue]; !ok {
-			return nil, fmt.Errorf("workflow/aws: route for %s names unknown queue %q", workflowName, queue)
-		}
-	}
-	switch longest, negative := worlds.MaxRetention(config.Retention, config.Retentions); {
-	case negative:
+	switch {
+	case config.DataRetention < 0 || config.MetadataRetention < 0:
 		return nil, errors.New("workflow/aws: retention cannot be negative")
-	case longest > maxSQSDelay && config.Scheduler == nil:
-		return nil, errors.New("workflow/aws: retention over 15 minutes requires Scheduler")
+	case config.DataRetention > maxSQSDelay && config.Scheduler == nil:
+		return nil, errors.New("workflow/aws: DataRetention over 15 minutes requires Scheduler")
 	}
 	if config.Now == nil {
 		config.Now = time.Now
@@ -180,7 +150,6 @@ func (w *World) now() time.Time { return w.config.Now().UTC() }
 // Close does nothing, because the World holds no resources beyond the
 // supplied clients, which the caller keeps owning.
 func (*World) Close()               {}
-func (w *World) BaseURL() string    { return w.config.BaseURL }
 func (*World) DeploymentID() string { return "" }
 func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
@@ -220,32 +189,30 @@ func (w *World) Features() worlds.Features {
 	return features
 }
 
-// HTTP returns a handler serving the client endpoints under
-// Config.HTTPPrefix and the webhook endpoint at rpc.WebhookPath. Its client
-// endpoints are unauthenticated unless options protect them, such as
+// RPC returns a handler serving the World's RPC and stream endpoints under
+// Config.HTTPPrefix, which clients such as world-remote and the web UI call.
+// They are unauthenticated unless options protect them, such as
 // rpc.WithClientToken.
-func HTTP(world *World, options ...rpc.HTTPOption) http.Handler {
-	return rpc.HTTPHandler(world, world.config.HTTPPrefix, options...)
+func RPC(world *World, options ...rpc.Option) http.Handler {
+	return rpc.Handler(world, world.config.HTTPPrefix, options...)
 }
 
-// RPC returns a handler serving only the RPC endpoint.
-func RPC(world *World) http.Handler { return rpc.RPCHandler(world) }
+// Webhook returns the handler of the app's webhook route, core.Webhook,
+// authorized by the hook token in its URL. Mount it at
+// core.WebhookPath+"{token}".
+func Webhook(world *World) http.Handler { return core.Webhook(world) }
 
-// Webhook returns a handler serving only the webhook endpoint, authorized by
-// the hook token in its URL.
-func Webhook(world *World) http.Handler { return rpc.WebhookHandler(world) }
-
-// Queue returns the SQS Lambda handler, which executes deliveries with
+// Flow returns the SQS Lambda handler, which executes deliveries with
 // executor. Attach it through an SQS event source mapping with
 // ReportBatchItemFailures enabled. It reports each failed delivery
 // individually, so SQS redelivers only those.
 // It panics with worlds.ErrNoFunctions when executor holds no functions (see
 // worlds.CheckExecutor).
-func Queue(world *World, executor worlds.Executor) func(context.Context, events.SQSEvent) (events.SQSEventResponse, error) {
+func Flow(world *World, executor worlds.Executor) func(context.Context, events.SQSEvent) (events.SQSEventResponse, error) {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	bound := worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world, core.WithBaseURL(world.config.BaseURL))}
 	return func(ctx context.Context, event events.SQSEvent) (events.SQSEventResponse, error) {
 		return world.consume(ctx, bound, event), nil
 	}

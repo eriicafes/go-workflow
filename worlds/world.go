@@ -33,11 +33,6 @@ type World interface {
 	Storage
 	Queue
 	Streamer
-	// BaseURL returns the app's absolute public URL, its origin and any base
-	// path, without a trailing slash: the Workflow SDK's workflow URL, which
-	// a run's metadata reports and webhook URLs are made under. It is "" when
-	// the World has none, and runs then cannot create webhooks.
-	BaseURL() string
 	// Analytics returns the Analytics interface when analytics are enabled,
 	// otherwise nil.
 	Analytics() Analytics
@@ -624,17 +619,6 @@ retry:
 	return result, queueErr
 }
 
-// RunDeploymentID returns the deployment run runID is pinned to, so a delivery
-// queued from outside the run can be addressed to it. It returns "" without
-// reading the run when world does not report DeploymentAffinity.
-func RunDeploymentID(ctx context.Context, world World, runID RunID) (string, error) {
-	if !world.Capabilities().DeploymentAffinity {
-		return "", nil
-	}
-	run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
-	return run.DeploymentID, err
-}
-
 // Deployment is the deployment a new run starts on. Its zero value is the
 // deployment that starts the run.
 type Deployment struct {
@@ -712,11 +696,11 @@ func HookPayloadOptions(ctx context.Context, client Client, hook Hook) (PayloadO
 	return PayloadOptions{Keys: keys}, nil
 }
 
-// RunIDTime returns the time a run ID was minted at: the time of its ULID,
+// runIDTime returns the time a run ID was minted at: the time of its ULID,
 // with the region tag bit cleared. It reports false for a run ID that is not
 // wrun_ and a ULID, and for one whose ULID is the body of an event slot's ID,
 // which holds no time.
-func RunIDTime(id RunID) (time.Time, bool) {
+func runIDTime(id RunID) (time.Time, bool) {
 	rest, ok := strings.CutPrefix(string(id), "wrun_")
 	if !ok || isSlotBody(rest) {
 		return time.Time{}, false

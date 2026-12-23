@@ -16,11 +16,11 @@ symbols (`StorageEvents`, `QueueParams`, `QueuePayload`, `Streamer`, `Locks`, or
 `Runtime`) to inspect the installed contract.
 `go doc github.com/eriicafes/go-workflow/workflowtest` describes the public conformance test entry points.
 
-`World` embeds `Storage`, `Queue`, and `Streamer` and exposes BaseURL,
-Analytics, Capabilities, Features, and DeploymentID. `BaseURL()` is the app's
-public URL, without a trailing slash, which run metadata reports and webhook
-URLs are made under (`rpc.WebhookURL`), or "" when the World has none, so
-runs cannot create webhooks. `Capabilities()` returns
+`World` embeds `Storage`, `Queue`, and `Streamer` and exposes Analytics,
+Capabilities, Features, and DeploymentID. A World passes the app's public URL
+to its runtime with `core.WithBaseURL`; run metadata reports it and webhook
+URLs are made under it, `<BaseURL>/.well-known/workflow/v1/webhook/<token>`.
+`Capabilities()` returns
 `worlds.Capabilities`, the Workflow SDK's WorldCapabilities, which the runtime
 adapts to; `Features()` returns `worlds.Features`, the optional members the
 World implements, such as `CreateBatch`, `DeleteData` and `MaxQueueDelay`.
@@ -32,11 +32,13 @@ with `workflow.LatestDeployment` start on its newest deployment, and
 A World that declares `LockTicks` implements `worlds.Locks`. Unsupported
 attribute writes are successful no-ops; unsupported analytics returns nil.
 
-`rpc.HTTPHandler` serves a World's RPC under a prefix and its webhooks at
-`rpc.WebhookPath`, and `rpc.NewHTTPClient` returns
-a `*rpc.HTTPClient` that calls it; its `Spec` returns the World's
-`worlds.Spec`: spec version, capabilities and features. `worlds/remote` is a
-World over that RPC.
+`rpc.Handler(world, prefix, options...)` serves a World's RPC and stream
+routes under a prefix, and `rpc.NewClient` returns a `*rpc.Client` that calls
+it; its `Spec` returns the World's `worlds.Spec`: spec version, capabilities
+and features. `worlds/remote` (`remoteworld`) is a World over that RPC. Each
+World package exports `RPC(world, options...)`, its `rpc.Handler` under
+`Config.HTTPPrefix`, `Webhook(world)`, which is `core.Webhook` mounted at
+`core.WebhookPath+"{token}"`, and `Flow`, which executes its deliveries.
 
 Read [backend contracts](references/contracts.md) for the transaction,
 ownership, delivery, lock, rate limit, stream, and retention invariants. Reuse
@@ -70,8 +72,9 @@ one `core.NewRuntime(world)` (`worlds.BoundExecutor` pairs them), setting
 `CreatedAt` and `DeploymentID` in the meta. It acknowledges a
 `worlds.QueueHandlerResult` without a Timeout, delivers the same message
 again after a Timeout (a handoff when zero), and retries on an error.
-`rpc.NewQueueHandler(prefix, handler)` serves that exchange over HTTP as
-the Workflow SDK's queue route does. Store the message and its
+A World that delivers over HTTP posts each delivery to the app's flow route,
+`core.FlowPath`, as the Workflow SDK's queue does, and its `Flow` serves that
+route and answers `?__health` as `core.WithHealthCheck` does. Store the message and its
 `QueueOptions` unchanged, and keep the same message ID on every redelivery.
 
 Run the adapter's tests and relevant conformance tests; use `-race` for local

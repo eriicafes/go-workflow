@@ -14,19 +14,19 @@ handler imports the workflows package to `Start` its types; a binary that
 never reads `workflow.Registered()` does not link the workflow functions' code.
 
 Persistent Worlds keep finished runs forever unless retention is set. Set
-`Config.Retention`, and `Config.Retentions` built with
-`worlds.Retentions(worlds.Retain[W](d), ...)` for per-workflow overrides,
-where zero keeps that workflow's runs. Keep it at least a few minutes, since
+`Config.DataRetention`, which deletes a finished run's data and keeps the run,
+and `Config.MetadataRetention`, which deletes the run. Keep them at least a few minutes, since
 callers read a run's result and streams after it finishes, and longer for
 workflows whose finished runs are inspected or read later. Check the selected
 World's documentation for whether it supports retention and what it needs.
 
-Mount the World's HTTP handler when providing webhooks or remote RPC: it
-serves RPC under `/v1/workflow` (or `Config.HTTPPrefix`) and webhooks at
-`rpc.WebhookPath`, `/.well-known/workflow/v1/webhook/{token}`, so mount it
-at both when it isn't served at the root. Set BaseURL to the app's absolute
-public URL, without the prefix. Follow the
-selected adapter's setup for its worker. The RPC handler has no built-in
+Mount the World's handlers when providing webhooks or remote RPC:
+`Webhook(world)` at `core.WebhookPath+"{token}"`
+(`/.well-known/workflow/v1/webhook/{token}`) and `RPC(world)` under
+`/v1/workflow` (or `Config.HTTPPrefix`). Set BaseURL to the app's absolute
+public URL. A World opened without an executor posts deliveries to the app's
+flow route, which `Flow(world, workflow.Registered())` serves at
+`core.FlowPath`. Follow the selected adapter's setup for its worker. The RPC handler has no built-in
 application authorization, so preserve the application's access controls when
 mounting it.
 

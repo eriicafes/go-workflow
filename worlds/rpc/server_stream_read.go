@@ -47,10 +47,10 @@ type streamReadChunks struct {
 	NumChunks int    `cbor:"numChunks"`
 }
 
-// StreamReadHandler returns the stream read endpoint for world. Mount it at
-// GET <prefix>/runs/{runId}/streams/{name...}, the path HTTPHandler serves it
+// streamReadHandler returns the stream read endpoint for world. Mount it at
+// GET <prefix>/runs/{runId}/streams/{name...}, the path Handler serves it
 // at.
-func StreamReadHandler(world worlds.World) http.Handler {
+func streamReadHandler(world worlds.World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		startIndex := 0
 		if value := r.URL.Query().Get("startIndex"); value != "" {

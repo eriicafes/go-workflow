@@ -131,7 +131,7 @@ func (l EncryptionKeyList) Resolver(entries []EncryptionKeyEntry) (EncryptionKey
 	return func(_ context.Context, runID RunID, _ string) ([]byte, error) {
 		// An ID without a ULID time can't have been encrypted by this
 		// resolver either, so it reads as unencrypted.
-		createdAt, ok := RunIDTime(runID)
+		createdAt, ok := runIDTime(runID)
 		if !ok {
 			return nil, nil
 		}

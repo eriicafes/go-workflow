@@ -12,11 +12,12 @@ read them.
 - `*.go` at the root: the `workflow` package that workflow code calls
   (`Register`, `RegisterStep`, `Start`, `Step`, `Sleep`, hooks, webhooks,
   streams, cancellation, `CreateLock`, `CreateRateLimit`).
+- `core/`: the Runtime that executes deliveries through the Workflow SDK's
+  native core (`internal/runtime`), the webhook route's handler and the flow
+  route's health check (`internal/flowroute` holds the flow route's format).
 - `worlds/`: the `World` interface, the logic Worlds share, and the client.
-  - `worlds/rpc`: a World over HTTP: the RPC, webhook and stream handlers, the
-    HTTP client, the queue handler and `RemoteExecutor`.
-  - `worlds/core`: the Runtime that executes deliveries through the
-    Workflow SDK's native core, which lives in `internal/core`.
+  - `worlds/rpc`: a World's RPC over HTTP: the handler of its RPC and stream
+    routes, and the client that calls them.
   - World backends: `local` (SQLite, which the module's tests run on through
     `internal/localtest`), `postgres`, `aws` (DynamoDB, SQS, Scheduler),
     `vercel`, `remote`.
@@ -37,8 +38,9 @@ read them.
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
   skipped, and that the SDK's World interfaces and exports are mirrored).
 - `worlds/remote/`: the remote World, a World another process serves with
-  `rpc.HTTPHandler`, and its flow route. It also holds the tests that drive
-  a Go World served by `rpc.HTTPHandler` through `@workflow/world-remote`, the JS World of the world-remote protocol,
+  `rpc.Handler`, its flow route, and `Executor`, which posts deliveries to a
+  Workflow SDK app's flow route. It also holds the tests that drive
+  a Go World served by `rpc.Handler` through `@workflow/world-remote`, the JS World of the world-remote protocol,
   which lives in `../workflow-sdk-native/js/world-remote`. `testdata/` holds the
   Go server and the harness of the SDK's suites, `tests/` the vitest tests, the
   SDK's World test suite and the Go ports of the SDK's e2e fixtures.

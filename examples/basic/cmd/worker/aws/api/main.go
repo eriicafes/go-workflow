@@ -4,12 +4,14 @@ package main
 import (
 	"context"
 	"log"
+	"net/http"
 	"os"
 
 	"github.com/aws/aws-lambda-go/lambdaurl"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/eriicafes/go-workflow/core"
 	awsworld "github.com/eriicafes/go-workflow/worlds/aws"
 )
 
@@ -33,5 +35,9 @@ func main() {
 		log.Fatal(err)
 	}
 
-	lambdaurl.Start(awsworld.HTTP(world))
+	// The World's RPC serves the app's client, and webhooks reach their runs.
+	mux := http.NewServeMux()
+	mux.Handle("/v1/workflow/", awsworld.RPC(world))
+	mux.Handle(core.WebhookPath+"{token}", awsworld.Webhook(world))
+	lambdaurl.Start(mux)
 }

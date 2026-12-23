@@ -113,8 +113,9 @@ like any step's.
 
 ## Running workflows
 
-Every run is recorded in a World. The local World stores runs as JSON files and
-delivers work in-process, so it needs no database or worker.
+Every run is recorded in a World. The local World stores runs in a SQLite
+database in a local directory and delivers work in-process, so it needs no
+database server or worker.
 
 ```go
 world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
@@ -142,39 +143,40 @@ handle reads and controls the run with `Value`, `Status`, `Cancel`, and
 
 | Package | Storage and delivery | Entry points |
 | --- | --- | --- |
-| [`worlds/local`](worlds/local) | JSON files, in-process delivery | `World.Prepare` |
-| [`worlds/postgres`](worlds/postgres) | PostgreSQL, LISTEN/NOTIFY workers | `postgresworld.Worker` |
-| [`worlds/vercel`](worlds/vercel) | Vercel workflow storage, Vercel Queues | `vercelworld.Queue` |
-| [`worlds/aws`](worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | `awsworld.Queue` |
+| [`worlds/local`](worlds/local) | SQLite, in-process delivery | `World.Prepare` |
+| [`worlds/postgres`](worlds/postgres) | PostgreSQL, LISTEN/NOTIFY workers | `World.Start` |
+| [`worlds/vercel`](worlds/vercel) | Vercel workflow storage, Vercel Queues | `vercelworld.Flow` |
+| [`worlds/aws`](worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | `awsworld.Flow` |
 
-Every World package also exports `HTTP(world)`, which serves the RPC endpoint
+Every World package also exports `RPC(world)`, which serves the RPC endpoint
 that clients and the web UI use under `/v1/workflow`, or `Config.HTTPPrefix`,
-and the webhook endpoint at the Workflow SDK's
-`/.well-known/workflow/v1/webhook/{token}`. `RPC(world)` and `Webhook(world)`
-serve each endpoint on its own. `Config.BaseURL` is the app's public URL, such
-as `https://app.example.com`, which webhook URLs are made under. The local
-World defaults it to `http://localhost:$PORT`, or port 3000, and the Vercel
-World to `https://$VERCEL_URL`. Without one, the other Worlds serve webhooks
-but their runs cannot create them.
+and `Webhook(world)`, which serves webhook requests; mount it at the Workflow
+SDK's `/.well-known/workflow/v1/webhook/{token}`, `core.WebhookPath+"{token}"`.
+`Flow` executes the deliveries of a World that delivers over HTTP or a queue.
+`Config.BaseURL` is the app's public URL, such as `https://app.example.com`,
+which webhook URLs are made under. The local and Postgres Worlds default it to
+`http://localhost:$PORT`, or port 3000, the Vercel World to
+`https://$VERCEL_URL`, and the AWS and remote Worlds require it.
 
 ### Postgres
 
-Any number of application and worker processes share one database. `Worker`
-runs the loop that executes deliveries.
+Any number of application and worker processes share one database. `Start`
+executes deliveries in the background until ctx ends or the World closes.
 
 ```go
-world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: os.Getenv("WORKFLOW_BASE_URL"), URL: os.Getenv("DATABASE_URL")})
+world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: "https://app.example.com", URL: os.Getenv("DATABASE_URL")}, workflow.Registered())
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
+if err := world.Start(ctx); err != nil {
+	log.Fatal(err)
+}
 
-go func() {
-	if err := postgresworld.Worker(ctx, world, workflow.Registered()); err != nil {
-		log.Printf("workflow worker stopped: %v", err)
-	}
-}()
-log.Fatal(http.ListenAndServe(":8081", postgresworld.HTTP(world)))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", postgresworld.RPC(world))
+mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
 ### Vercel
@@ -185,9 +187,7 @@ Vercel Queues, to the Workflow SDK's topics. `OIDCToken` defaults to reading
 World to `workflow.NewClient`:
 
 ```go
-world, err := vercelworld.New(vercelworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-})
+world, err := vercelworld.New(vercelworld.Config{})
 if err != nil {
 	log.Fatal(err)
 }
@@ -210,8 +210,8 @@ timers due later in hops of up to 23 hours.
 
 ### AWS
 
-Install `Queue` as the SQS handler of one Lambda function and `HTTP` behind a
-Function URL of another. The [Terraform module](worlds/aws/terraform) creates
+Install `Flow` as the SQS handler of one Lambda function, and `RPC` and
+`Webhook` behind a Function URL of another. The [Terraform module](worlds/aws/terraform) creates
 the table, queues, scheduler group, and IAM policies, and
 `awsworld.CreateTable` creates the table for tests and DynamoDB Local.
 
@@ -222,10 +222,13 @@ if err != nil {
 }
 
 // The queue consumer function.
-lambda.Start(awsworld.Queue(world, workflow.Registered()))
+lambda.Start(awsworld.Flow(world, workflow.Registered()))
 
 // The client-facing function.
-lambdaurl.Start(awsworld.HTTP(world))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", awsworld.RPC(world))
+mux.Handle(core.WebhookPath+"{token}", awsworld.Webhook(world))
+lambdaurl.Start(mux)
 ```
 
 SQS delays deliveries by at most 15 minutes. Set `Config.Scheduler` to deliver
@@ -233,17 +236,14 @@ work due later through EventBridge Scheduler.
 
 ### Retention
 
-Runs are kept forever by default. A World that supports retention deletes a
-run's data `Config.Retention` after it completes, fails, or is cancelled, so
-storage stays bounded. `Config.Retentions` sets it per workflow, where zero
-keeps that workflow's runs forever:
+Runs are kept forever by default. The Postgres and AWS Worlds delete a
+finished run's data, its inputs, outputs, errors, event payloads and stream
+chunks, `Config.DataRetention` after it completes, fails, or is cancelled, and
+the run itself `Config.MetadataRetention` after, so storage stays bounded:
 
 ```go
-config.Retention = 24 * time.Hour
-config.Retentions = worlds.Retentions(
-	worlds.Retain[workflows.Chat](10 * time.Minute),
-	worlds.Retain[workflows.Invoice](0),
-)
+config.DataRetention = 24 * time.Hour
+config.MetadataRetention = 30 * 24 * time.Hour
 ```
 
 Runs still pending or running are never deleted, and a hook's token retention
@@ -254,7 +254,7 @@ finishes. Each World's README describes how and when it deletes.
 ## Application and worker
 
 An application that only starts and reads runs needs the workflow types and a
-Client, not the workflow functions. `NewHTTPClient` talks to a World served by `HTTP`, at
+Client, not the workflow functions. `NewHTTPClient` talks to a World served by `RPC`, at
 the server's URL followed by the handler's prefix, and `Middleware` puts the
 client in every request context.
 
@@ -529,7 +529,7 @@ The [`workflowdev`](workflowdev) package integrates with
 [go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Package` builds a
 process with the registration, `workflowdev.Check` runs the analyzer before
 every start or reload, and `workflowdev.Web` runs the Workflow
-SDK web UI against a World served by `HTTP`. The web UI needs the Workflow SDK
+SDK web UI against a World served by `RPC`. The web UI needs the Workflow SDK
 CLI and `@workflow/world-remote`, installed in the directory go-dev runs from.
 
 ```sh

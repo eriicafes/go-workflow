@@ -42,7 +42,7 @@ func Registered() *Registry
 func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error)
 func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out]
 func Map[In, Out any](ctx context.Context, step func(context.Context, In) (Out, error), inputs []In) []*Result[Out]
-func MapResults[T any](results []*Result[T]) []promise
+func MapResults[T any](results []*Result[T]) []Promise
 func All[In, Out any](ctx context.Context, step func(context.Context, In) (Out, error), inputs []In) ([]Out, error)
 func FatalError(cause error) error
 func RetryableError(cause error, after time.Duration) error
@@ -83,7 +83,7 @@ type WorkflowMetadata struct {
 	Name      string
 	RunID     string
 	StartedAt time.Time
-	URL       string // the World's BaseURL
+	URL       string // the World's Config.BaseURL
 	Features  WorkflowFeatures
 }
 
@@ -98,17 +98,18 @@ type WorkflowFeatures struct {
 method waits for the value and error, and `Unwrap` waits for the value and
 panics on failure.
 
-The signatures below use `promise` for results, hooks, webhooks, and groups.
-Selection returns the original input handle, which can be compared by identity.
+`Promise` is what these wait on: a `*Result`, a `*Hook`, a `*Webhook`, a
+`*WaitGroup` or an `*ErrGroup`. Its methods are unexported, so only the
+package's types implement it. Selection returns the original input handle, which can be compared by identity.
 
 ```go
 func (p *Result[T]) Value(ctx context.Context) (T, error)
 func (p *Result[T]) Unwrap(ctx context.Context) T
 
-func Join(ctx context.Context, results ...promise) error
-func JoinOk(ctx context.Context, results ...promise) error
-func Select(ctx context.Context, results ...promise) (promise, error)
-func SelectOk(ctx context.Context, results ...promise) (promise, error)
+func Join(ctx context.Context, results ...Promise) error
+func JoinOk(ctx context.Context, results ...Promise) error
+func Select(ctx context.Context, results ...Promise) (Promise, error)
+func SelectOk(ctx context.Context, results ...Promise) (Promise, error)
 func NewResult[T any](value T, err error) *Result[T]
 func Then[T, U any](ctx context.Context, source *Result[T], fn func(T, error) *Result[U]) *Result[U]
 ```
@@ -127,17 +128,17 @@ None of these functions cancel inputs they stop waiting for.
 
 ## Groups
 
-WaitGroup and ErrGroup wait for all members. Their zero values are ready to
-use. WaitGroup ignores operation failures; ErrGroup returns the first recorded
+WaitGroup and ErrGroup wait for all members, and both are a `Group`, which `Go`
+adds its step to. Their zero values are ready to use. WaitGroup ignores operation failures; ErrGroup returns the first recorded
 failure. Groups begin observing members when first awaited.
 Completed groups ignore new work: Add does nothing and Go returns nil without
 starting a step.
 
 ```go
-func Go[In, Out any](ctx context.Context, g group, step func(context.Context, In) (Out, error), input In) *Result[Out]
-func (g *WaitGroup) Add(members ...promise)
+func Go[In, Out any](ctx context.Context, g Group, step func(context.Context, In) (Out, error), input In) *Result[Out]
+func (g *WaitGroup) Add(members ...Promise)
 func (g *WaitGroup) Wait(ctx context.Context) error
-func (g *ErrGroup) Add(members ...promise)
+func (g *ErrGroup) Add(members ...Promise)
 func (g *ErrGroup) Wait(ctx context.Context) error
 func ErrGroupWithContext(ctx context.Context) (*ErrGroup, context.Context, error)
 ```
@@ -512,7 +513,7 @@ func Middleware(handler http.Handler, client Client) http.Handler
 | Function | Description |
 | --- | --- |
 | `NewClient` | Client that calls a World in the same process. |
-| `NewHTTPClient` | Client for a World served by `rpc.HTTPHandler`. `endpoint` includes the handler's prefix, such as `/v1/workflow`. |
+| `NewHTTPClient` | Client for a World served by `rpc.Handler`, such as a World package's `RPC`. `endpoint` includes the handler's prefix, such as `/v1/workflow`. |
 | `NewContext` | Context carrying `client`. |
 | `Middleware` | Adds `client` to every request context. |
 
@@ -541,7 +542,7 @@ Match a variable with `errors.Is`, and a `*...Error` type with `errors.As`.
 | `*StartError` | `Start` with a `Hook` could not confirm the run's admission or its first delivery. |
 | `*RunExpiredError` | `Run.Value` on a run whose data was deleted, such as one started with `RetainNone`. |
 | `*StreamExpiredError` | Reading a stream whose data the World deleted. |
-| `ErrInvalidStartOptions` | `Start` with `StartOptions` it cannot use, such as a `ReplayedFromRunID` that is not a run ID. |
+| `ErrStartOptionsInvalid` | `Start` with `StartOptions` it cannot use, such as a `ReplayedFromRunID` that is not a run ID. |
 | `ErrStartHookOptions` | A hook that opens its run's start hook with `Metadata`, `MinRetention`, or `Force`, which only `StartOptions.Hook` sets. |
 | `ErrResumeNotQueued` | `ResumeHook` recorded the payload but could not queue its run. |
 | `ErrNilResult` | A nil result where an operation's result was expected. |

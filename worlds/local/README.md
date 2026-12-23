@@ -3,7 +3,9 @@
 `localworld` is the Go implementation of the Workflow SDK's Local World
 (`@workflow/world-local`), for development and single-machine deployments. It stores runs, events, steps,
 waits, hooks, and stream chunks in a SQLite database, `world.db` in its data
-directory, and delivers queued work in-process from an in-memory queue.
+directory, and delivers queued work from an in-memory queue: in process with
+the executor `Open` is given, or, with a nil executor, to the app's flow route,
+which `Flow` serves at `core.FlowPath`.
 
 ```go
 registry := workflow.Registered()

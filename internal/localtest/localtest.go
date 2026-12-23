@@ -14,10 +14,13 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
+
+// BaseURL is the base URL of the test Worlds' runs.
+const BaseURL = "http://localhost:3000"
 
 // Option sets up a World's Config.
 type Option func(*localworld.Config)
@@ -28,8 +31,8 @@ func WithClock(now func() time.Time) Option {
 	return func(config *localworld.Config) { config.Now = now }
 }
 
-// New returns a Local World that executes deliveries with executor,
-// closed when the test ends. It fails the test when the World doesn't
+// New returns a Local World that executes deliveries with executor, nil
+// failing each run as unregistered, closed when the test ends. It fails the test when the World doesn't
 // open, as for an executor without workflow functions.
 func New(t testing.TB, executor worlds.Executor, options ...Option) *localworld.World {
 	t.Helper()
@@ -189,7 +192,7 @@ func NewKeyed(t testing.TB, executor worlds.Executor, key worlds.EncryptionKeyFu
 	keyed := &Keyed{key: key}
 	// Deliveries execute on a runtime of the Keyed World, which reads the
 	// run's key.
-	runtime := core.NewRuntime(keyed)
+	runtime := core.NewRuntime(keyed, core.WithBaseURL(BaseURL))
 	bound := executorFunc(func(ctx context.Context, _ worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		return worlds.BoundExecutor{Executor: executor, Runtime: runtime}.Execute(ctx, message, meta)
 	})
@@ -221,7 +224,7 @@ type Pushing struct {
 func NewPushing(t testing.TB, executor worlds.Executor, options ...Option) *Pushing {
 	t.Helper()
 	pushing := &Pushing{}
-	runtime := core.NewRuntime(pushing)
+	runtime := core.NewRuntime(pushing, core.WithBaseURL(BaseURL))
 	bound := executorFunc(func(ctx context.Context, _ worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		return worlds.BoundExecutor{Executor: executor, Runtime: runtime}.Execute(ctx, message, meta)
 	})
@@ -256,11 +259,16 @@ func (f executorFunc) Execute(ctx context.Context, runtime worlds.Runtime, messa
 }
 
 func open(t testing.TB, executor worlds.Executor, options []Option) (*localworld.World, error) {
-	// Everything but the directory is the Local World's default, read from
-	// the environment as it reads it.
-	config := localworld.Config{Dir: t.TempDir()}
+	// Everything but the directory and base URL is the Local World's
+	// default, read from the environment as it reads it.
+	config := localworld.Config{Dir: t.TempDir(), BaseURL: BaseURL}
 	for _, option := range options {
 		option(&config)
+	}
+	if executor == nil {
+		// A nil executor would deliver to an app's flow route; a test's World
+		// executes in process, failing each run as unregistered.
+		executor = worlds.Functions{}
 	}
 	world, err := localworld.Open(config, executor)
 	if err != nil {

@@ -7,28 +7,34 @@ many processes at once: API servers, workers, or both in one binary.
 
 ```go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com
+	BaseURL: "https://app.example.com",
 	URL:     os.Getenv("DATABASE_URL"),
-})
+}, workflow.Registered())
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
+if err := world.Start(ctx); err != nil {
+	log.Fatal(err)
+}
 
-registry := workflow.Registered()
-go func() {
-	if err := postgresworld.Worker(ctx, world, registry); err != nil && !errors.Is(err, context.Canceled) {
-		log.Printf("workflow worker stopped: %v", err)
-	}
-}()
-log.Fatal(http.ListenAndServe(":8081", postgresworld.HTTP(world)))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", postgresworld.RPC(world))
+mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
-`Open` creates and owns a `pgxpool`. `New(ctx, pool, config)` uses an existing
-pool and leaves it open on `Close`.
+`Open` creates and owns a `pgxpool`. `New(ctx, pool, config, executor)` uses an
+existing pool and leaves it open on `Close`. `Start` recovers the active runs,
+then executes deliveries in the background until ctx ends or `Close`. A
+process that only starts and reads runs need not call it.
+
+With a nil executor, the World posts each delivery to the app's flow route at
+`Config.FlowURL` (default `core.FlowPath` under `http://localhost:$PORT`), which
+`Flow(world, workflow.Registered())` serves at `core.FlowPath`.
 
 When the application and worker share a process, pass the world directly to
-`workflow.NewClient`. When they are separate, serve `HTTP(world)` from the
+`workflow.NewClient`. When they are separate, serve `RPC(world)` from the
 worker and use `workflow.NewHTTPClient(workerURL)` in the application, or
 open the same database from both.
 
@@ -57,7 +63,7 @@ for JavaScript, for its queue, or for data written by older releases:
 - **`workflow_runs.spec_version` is an `integer`**, as world-postgres's model
   declares it. Its migrations still create the column as `varchar`.
 - **`workflow_runs` has a `data_purged` column,** which world-postgres does
-  not: `Config.Retention`'s background deletion finds the expired runs whose
+  not: `Config.DataRetention`'s background deletion finds the expired runs whose
   data is still there by it.
 - **Hooks fill in `resume_context`,** which world-postgres declares but never
   writes, so a resume queues its delivery without reading the run. The empty

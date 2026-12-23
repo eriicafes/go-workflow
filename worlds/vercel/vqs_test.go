@@ -279,7 +279,7 @@ func TestQueueBatchSendsOneRequestPerDestination(t *testing.T) {
 		_ = json.NewEncoder(writer).Encode(map[string]any{"results": results})
 	}))
 	t.Cleanup(server.Close)
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", QueueURL: server.URL + "/api/v3", Topic: "workflow", Topics: map[string]string{"slow": "workflow-slow"}, Routes: map[string]string{"routed": "slow"}, OIDCToken: staticOIDCToken("static-token"), DeploymentID: "dpl_1"})
+	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", QueueURL: server.URL + "/api/v3", Topic: "workflow", OIDCToken: staticOIDCToken("static-token"), DeploymentID: "dpl_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,12 +325,6 @@ func TestQueueBatchSendsOneRequestPerDestination(t *testing.T) {
 			t.Errorf("batch names deployment %q", sent.deployment)
 		}
 	}
-	// A routed workflow's messages go to its queue's topic.
-	batches = nil
-	if _, err := world.QueueBatch(ctx, batchInput("routed", worlds.QueueBatchItem{Message: flowPayload(worlds.WorkflowInvokePayload{RunID: "wrun_d"})})); err != nil || len(batches) != 1 || batches[0].path != "/api/v3/topic/workflow-slow/batch" {
-		t.Fatalf("routed batch = %+v, %v", batches, err)
-	}
-
 	// More messages than one request takes go in several.
 	batches = nil
 	many := make([]worlds.QueueBatchItem, vqsBatchMax+1)
@@ -532,7 +526,7 @@ func TestOIDCTokenFromEnv(t *testing.T) {
 func TestQueueConsumerPaths(t *testing.T) {
 	server := newRecorder(t, func(recorded) (int, string) { return http.StatusOK, `{"success":true}` })
 	world := newQueueWorld(t, server)
-	handler := Queue(world, nil)
+	handler := Flow(world, nil)
 	lease := "/api/v3/topic/workflow/consumer/api-queue/lease/rh%2F1"
 
 	// A message this World did not publish is acknowledged without running.
@@ -593,7 +587,7 @@ func TestQueueConsumerReceivesByID(t *testing.T) {
 		return http.StatusNoContent, ""
 	})
 	world := newQueueWorld(t, server)
-	handler := Queue(world, nil)
+	handler := Flow(world, nil)
 
 	event := `{"type":"com.vercel.queue.v1beta","data":{"queueName":"workflow","consumerGroup":"group","messageId":"msg_1"}}`
 	request := httptest.NewRequest(http.MethodPost, "/queue", strings.NewReader(event))
@@ -661,7 +655,7 @@ func TestQueueConsumerExecutes(t *testing.T) {
 		t.Fatalf("published = %q", published)
 	}
 	response := httptest.NewRecorder()
-	Queue(world[0], nil).ServeHTTP(response, deliveryRequest("msg_1", string(published[0])))
+	Flow(world[0], nil).ServeHTTP(response, deliveryRequest("msg_1", string(published[0])))
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d %s", response.Code, response.Body)
 	}
@@ -887,7 +881,7 @@ func TestVQSRoutesByRegion(t *testing.T) {
 	// A delivery's lease is released in the region that delivered it.
 	request := deliveryRequest("msg_1", `{"id":"foreign"}`)
 	request.Header.Set("Ce-Vqsregion", "hnd1")
-	Queue(world, nil).ServeHTTP(httptest.NewRecorder(), request)
+	Flow(world, nil).ServeHTTP(httptest.NewRecorder(), request)
 	requests := server.all()
 	if ack := requests[len(requests)-1]; ack.Method != http.MethodDelete || ack.Header.Get("X-Vercel-Queue-Region") != "hnd1" {
 		t.Fatalf("ack = %+v", ack)
@@ -930,7 +924,7 @@ func TestQueueConsumerRetriesAThrottle(t *testing.T) {
 	defer backend.Close()
 	world.api.baseURL = backend.URL
 	response := httptest.NewRecorder()
-	Queue(world, nil).ServeHTTP(response, deliveryRequest("msg_1", flowBody(t, worlds.WorkflowInvokePayload{RunID: "wrun_1"})))
+	Flow(world, nil).ServeHTTP(response, deliveryRequest("msg_1", flowBody(t, worlds.WorkflowInvokePayload{RunID: "wrun_1"})))
 	retry := server.all()[0]
 	if response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch || retry.Body != `{"visibilityTimeoutSeconds":5}` {
 		t.Fatalf("throttled delivery: status %d request %+v", response.Code, retry)
@@ -1005,7 +999,7 @@ func batchInput(workflowName string, items ...worlds.QueueBatchItem) worlds.Queu
 }
 
 func TestWorldWithoutATopicPublishesToItsQueuesTopic(t *testing.T) {
-	world, err := New(Config{BaseURL: "https://app.example.com", Topics: map[string]string{"slow": "workflow-slow"}, Routes: map[string]string{"routed": "slow"}})
+	world, err := New(Config{BaseURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1015,9 +1009,5 @@ func TestWorldWithoutATopicPublishesToItsQueuesTopic(t *testing.T) {
 	}
 	if !strings.HasPrefix(world.topicOf(vqsSend{QueueName: queue}), strings.TrimSuffix(TriggerTopic, "*")) {
 		t.Fatal("TriggerTopic does not consume the queue's topic")
-	}
-	send, err := world.prepareSend(worlds.WorkflowQueueName("routed"), flowPayload(worlds.WorkflowInvokePayload{RunID: "wrun_a"}), worlds.QueueOptions{})
-	if err != nil || world.topicOf(send) != "workflow-slow" {
-		t.Fatalf("routed topic = %q, %v", world.topicOf(send), err)
 	}
 }

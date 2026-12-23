@@ -19,14 +19,14 @@ func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := world.claim(ctx, 10, nil)
+	claimed, err := world.claim(ctx, 10)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		world.deliver(ctx, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		deliverWith(ctx, world, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 			time.Sleep(1200 * time.Millisecond)
 			return worlds.QueueHandlerResult{}, nil
 		}), claimed[0])
@@ -34,7 +34,7 @@ func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 	// The delivery outlives its lease four times over, and no other worker
 	// claims it meanwhile.
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if again, err := world.claim(ctx, 10, nil); err != nil || len(again) != 0 {
+		if again, err := world.claim(ctx, 10); err != nil || len(again) != 0 {
 			t.Fatalf("claimed while the delivery runs = %#v err=%v", again, err)
 		}
 	}
@@ -54,7 +54,7 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := world.claim(ctx, 10, nil)
+	claimed, err := world.claim(ctx, 10)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
@@ -62,7 +62,7 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		world.deliver(ctx, executorFunc(func(ctx context.Context, _ worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		deliverWith(ctx, world, executorFunc(func(ctx context.Context, _ worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 			// Another worker takes the delivery over, as after this one
 			// stalled past its lease.
 			if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_queue SET deliveries = deliveries + 1, lease_until = now() + interval '1 minute' WHERE id = $1`, queued.MessageID); err != nil {

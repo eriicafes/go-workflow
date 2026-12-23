@@ -63,7 +63,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -80,12 +80,12 @@ type (
 func NewClient(world World) Client { return worlds.NewClient(world) }
 
 // NewHTTPClient returns a Client that calls a World served by
-// rpc.HTTPHandler. endpoint is the absolute URL of the server followed by
+// rpc.Handler. endpoint is the absolute URL of the server followed by
 // the handler's prefix, such as http://worker:8081/v1/workflow. It panics when
 // endpoint is not an absolute HTTP URL. Requests use the last of clients, or
 // http.DefaultClient when none is given.
 func NewHTTPClient(endpoint string, clients ...*http.Client) Client {
-	return rpc.NewHTTPClient(endpoint, clients...)
+	return rpc.NewClient(endpoint, clients...)
 }
 
 // Status is the state of a run or step.
@@ -125,7 +125,7 @@ type Run[Out any] struct {
 	// returned is the promise ReturnValue returned for a child run in the
 	// execution returnedIn.
 	returned   *Result[Out]
-	returnedIn *core.Execution
+	returnedIn *runtime.Execution
 }
 
 // ID returns the run ID.
@@ -312,7 +312,7 @@ func (r *Run[Out]) WakeUp(ctx context.Context, options ...StopSleepOptions) (Sto
 // runPendingWaits returns the pending waits of input.RunID that WakeUp would
 // wake, in workflow context, where the run is in the execution's World.
 func runPendingWaits(ctx context.Context, input worlds.ClientRunsWakeParams) ([]string, error) {
-	execution, ok := core.ExecutionFromContext(ctx)
+	execution, ok := runtime.ExecutionFromContext(ctx)
 	if !ok {
 		return nil, ErrNoWorkflow
 	}
@@ -382,7 +382,7 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 		if read == nil {
 			if child {
 				if released == nil {
-					released = core.AwaitChildRun(execution, r.id, readFinishedRuns)
+					released = runtime.AwaitChildRun(execution, r.id, readFinishedRuns)
 				}
 				if !released() {
 					return false
@@ -621,7 +621,7 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (Stream
 func workflowFunction[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) worlds.WorkflowFunction {
 	name := worlds.WorkflowName[In]()
 	return worlds.NewWorkflowFunction(name, func(ctx context.Context, raw []byte) ([]byte, error) {
-		execution, ok := core.ExecutionFromContext(ctx)
+		execution, ok := runtime.ExecutionFromContext(ctx)
 		if !ok {
 			return nil, ErrNoWorkflow
 		}
@@ -773,18 +773,18 @@ func (options StartOptions) settings() (startSettings, error) {
 		// It names a run, so it must be shaped as a run ID.
 		rest, ok := strings.CutPrefix(id, "wrun_")
 		if _, err := ulid.ParseStrict(rest); !ok || err != nil {
-			return startSettings{}, fmt.Errorf("%w: ReplayedFromRunID %.64q is not wrun_ and a ULID", ErrInvalidStartOptions, id)
+			return startSettings{}, fmt.Errorf("%w: ReplayedFromRunID %.64q is not wrun_ and a ULID", ErrStartOptionsInvalid, id)
 		}
 	}
 	if v := options.SpecVersion; v < 0 || v > worlds.SpecVersionLocks {
-		return startSettings{}, fmt.Errorf("%w: SpecVersion %d is outside 1 to %d", ErrInvalidStartOptions, v, worlds.SpecVersionLocks)
+		return startSettings{}, fmt.Errorf("%w: SpecVersion %d is outside 1 to %d", ErrStartOptionsInvalid, v, worlds.SpecVersionLocks)
 	}
 	var hookToken string
 	var hookRetention time.Duration
 	var hookMetadata []byte
 	if hook := options.Hook; hook != nil {
 		if hook.Token == "" {
-			return startSettings{}, fmt.Errorf("%w: Hook needs a token", ErrInvalidStartOptions)
+			return startSettings{}, fmt.Errorf("%w: Hook needs a token", ErrStartOptionsInvalid)
 		}
 		hookToken, hookRetention = hook.Token, hook.MinRetention
 		if hook.Metadata != nil {
@@ -824,10 +824,10 @@ const (
 func (settings startSettings) forSpecVersion(world int) (startSettings, error) {
 	specVersion := cmp.Or(settings.SpecVersion, world)
 	if settings.HookToken != "" && specVersion < specVersionStartHooks {
-		return settings, fmt.Errorf("%w: Hook needs spec version %d or later, but the run would be stamped %d", ErrInvalidStartOptions, specVersionStartHooks, specVersion)
+		return settings, fmt.Errorf("%w: Hook needs spec version %d or later, but the run would be stamped %d", ErrStartOptionsInvalid, specVersionStartHooks, specVersion)
 	}
 	if (len(settings.Attributes) > 0 || settings.Retention != "") && specVersion < specVersionAttributes {
-		return settings, fmt.Errorf("%w: Attributes and Retention need spec version %d or later, but the run would be stamped %d", ErrInvalidStartOptions, specVersionAttributes, specVersion)
+		return settings, fmt.Errorf("%w: Attributes and Retention need spec version %d or later, but the run would be stamped %d", ErrStartOptionsInvalid, specVersionAttributes, specVersion)
 	}
 	if specVersion < specVersionCompression {
 		settings.NoCompression = true
@@ -876,7 +876,7 @@ func (settings startSettings) runExecutionContext(ctx context.Context, encrypted
 	if settings.ReplayedFrom != "" {
 		executionContext[worlds.ExecutionContextReplayedFromRunID] = settings.ReplayedFrom
 	}
-	if execution, ok := core.ExecutionFromContext(ctx); ok {
+	if execution, ok := runtime.ExecutionFromContext(ctx); ok {
 		executionContext[worlds.ExecutionContextCompletionParentRunID] = string(execution.Run().RunID)
 	}
 	return executionContext
@@ -943,7 +943,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		}
 		return &Run[Out]{id: id, client: client, parent: execution.Run().RunID}, nil
 	}
-	ctx, span := worlds.StartRunSpan(ctx, name)
+	ctx, span := runtime.StartRunSpan(ctx, name)
 	defer func() { worlds.EndSpan(span, err) }()
 	// The client caches the World's capabilities, so this costs a request
 	// once per client.
@@ -1033,11 +1033,11 @@ type childStartInput struct {
 // earlier attempt created and queues its first delivery again while it has not
 // started.
 func startChild(ctx context.Context, input childStartInput) (_ worlds.RunID, err error) {
-	execution, ok := core.ExecutionFromContext(ctx)
+	execution, ok := runtime.ExecutionFromContext(ctx)
 	if !ok {
 		return "", ErrNoWorkflow
 	}
-	ctx, span := worlds.StartRunSpan(ctx, input.WorkflowName)
+	ctx, span := runtime.StartRunSpan(ctx, input.WorkflowName)
 	defer func() { worlds.EndSpan(span, err) }()
 	parent := execution.Run()
 	root := parent.Attributes[worlds.RootRunIDAttribute]

@@ -264,7 +264,7 @@ func TestConformanceDelivery(t *testing.T) {
 		stopped := make(chan struct{})
 		go func() {
 			defer close(stopped)
-			deliverAll(ctx, t, queue, Queue(all[0], executor))
+			deliverAll(ctx, t, queue, Flow(all[0], executor))
 		}()
 		t.Cleanup(func() {
 			stop()
@@ -287,8 +287,8 @@ func TestBaseURLDefaultsToTheDeploymentURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if world.BaseURL() != "https://app-abc123.vercel.app" {
-		t.Fatalf("BaseURL = %q", world.BaseURL())
+	if world.config.BaseURL != "https://app-abc123.vercel.app" {
+		t.Fatalf("BaseURL = %q", world.config.BaseURL)
 	}
 }
 
@@ -299,9 +299,6 @@ func TestNewValidatesConfig(t *testing.T) {
 		"missing base URL":      func(c *Config) { c.BaseURL = "" },
 		"relative base URL":     func(c *Config) { c.BaseURL = "/v1/workflow" },
 		"token without project": func(c *Config) { c.Token = "token" },
-		"route without topic": func(c *Config) {
-			c.Routes = map[string]string{"example.com/a.Workflow": "backfill"}
-		},
 	} {
 		config := valid
 		mutate(&config)
@@ -432,35 +429,6 @@ func waitFor(t *testing.T, condition func() bool) {
 	}
 }
 
-func TestRetention(t *testing.T) {
-	ctx := context.Background()
-	all, _, _ := newWorlds(t, 1)
-	world := all[0]
-	world.config.Retention = worlds.RetainNone
-	world.config.Retentions = Retentions(WorkflowRetention{Workflow: "kept", Retention: worlds.RetainDefault})
-	for _, test := range []struct {
-		runID, workflow string
-		attributes      map[string]string
-		want            string
-	}{
-		{string(worlds.NewRunID()), "deleted", nil, worlds.RetainNone.String()},
-		{string(worlds.NewRunID()), "kept", nil, ""},
-		{string(worlds.NewRunID()), "deleted", map[string]string{worlds.RetentionAttribute: "default"}, "default"},
-	} {
-		_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: worlds.RunID(test.runID), WorkflowName: test.workflow, Attributes: test.attributes, AllowReservedAttributes: true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(test.runID)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := run.Attributes[worlds.RetentionAttribute]; got != test.want {
-			t.Errorf("%s: %s = %q, want %q", test.workflow, worlds.RetentionAttribute, got, test.want)
-		}
-	}
-}
-
 func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	all, _, backend := newWorlds(t, 1)
 	world := all[0]
@@ -535,18 +503,6 @@ func TestRunFilterRefusals(t *testing.T) {
 	start := time.Now()
 	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{StartTime: &start}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("analytics RunsList with one bound: %v", err)
-	}
-}
-
-func TestNewRejectsARouteWithoutATopic(t *testing.T) {
-	_, err := New(Config{
-		BaseURL:  "https://app.example.com/v1/workflow",
-		QueueURL: "https://iad1.vercel-queue.com/api/v3",
-		Topic:    "workflow",
-		Routes:   worlds.Routes(worlds.Route[routedWorkflow]("backfill")),
-	})
-	if err == nil || !strings.Contains(err.Error(), "has no topic") {
-		t.Fatalf("New = %v, want an error for the queue without a topic", err)
 	}
 }
 

@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 )
 
 // Go starts a background step and adds its result to group.
 // It returns nil without starting a step if the group has completed.
-func Go[In, Out any](ctx context.Context, g group, step func(context.Context, In) (Out, error), input In) *Result[Out] {
+func Go[In, Out any](ctx context.Context, g Group, step func(context.Context, In) (Out, error), input In) *Result[Out] {
 	if g.isSettled() {
 		return nil
 	}
@@ -18,8 +18,10 @@ func Go[In, Out any](ctx context.Context, g group, step func(context.Context, In
 	return result
 }
 
-type group interface {
-	Add(...promise)
+// Group is a group Go adds its step to: a *WaitGroup or an *ErrGroup. Its
+// isSettled method is unexported, so only this package's types implement it.
+type Group interface {
+	Add(...Promise)
 	isSettled() bool
 }
 
@@ -70,8 +72,8 @@ func (g *ErrGroup) Wait(ctx context.Context) error {
 
 // groupState holds the shared settlement state of WaitGroup and ErrGroup.
 type groupState struct {
-	members    []promise
-	execution  *core.Execution
+	members    []Promise
+	execution  *runtime.Execution
 	settled    bool
 	id         string
 	err        error
@@ -83,7 +85,7 @@ type groupState struct {
 
 // Add includes existing results, hooks, webhooks, or groups in the wait.
 // It does not change their cancellation contexts and ignores new members after settlement.
-func (g *groupState) Add(members ...promise) {
+func (g *groupState) Add(members ...Promise) {
 	if !g.isSettled() {
 		g.members = append(g.members, members...)
 	}

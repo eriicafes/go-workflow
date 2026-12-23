@@ -44,5 +44,5 @@ func main() {
 
 	registry := workflow.Registered()
 
-	lambda.Start(awsworld.Queue(world, registry))
+	lambda.Start(awsworld.Flow(world, registry))
 }

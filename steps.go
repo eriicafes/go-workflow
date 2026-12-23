@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/internal/devalue"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -26,7 +26,7 @@ type StepOptions struct {
 func stepFunction[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.StepFunction {
 	option := stepOptions(options)
 	return worlds.NewStepFunction(worlds.StepName(fn), option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
-		var args core.StepArgs[In]
+		var args runtime.StepArgs[In]
 		if err := devalue.Unmarshal(input, &args); err != nil {
 			return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
 		}
@@ -75,7 +75,7 @@ func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (
 	if !ok {
 		return &Result[Out]{err: ErrNoWorkflow}
 	}
-	durable := core.DurableStep[In, Out](ctx, core.DurableStepOptions{
+	durable := runtime.DurableStep[In, Out](ctx, runtime.DurableStepOptions{
 		Execution: execution,
 		Name:      worlds.StepName(fn),
 	}, input)
@@ -83,13 +83,13 @@ func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (
 }
 
 // stepResult returns the Result of the step durable declared.
-func stepResult[Out any](execution *core.Execution, durable core.DurableStepResult[Out]) *Result[Out] {
+func stepResult[Out any](execution *runtime.Execution, durable runtime.DurableStepResult[Out]) *Result[Out] {
 	return &Result[Out]{
 		err:     durable.Err,
 		id:      string(durable.StepID),
 		settled: func() bool { return execution.Settled(string(durable.StepID)) },
 		outcome: func() (Out, error) {
-			return core.StepOutcome[Out](execution, durable.StepID)
+			return runtime.StepOutcome[Out](execution, durable.StepID)
 		},
 	}
 }
@@ -106,7 +106,7 @@ func inlineBackground[In, Out any](ctx context.Context, fn func(context.Context,
 	if !ok {
 		return &Result[Out]{err: ErrNoWorkflow}
 	}
-	durable := core.DurableInlineStep[In, Out](ctx, core.DurableInlineStepOptions{
+	durable := runtime.DurableInlineStep[In, Out](ctx, runtime.DurableInlineStepOptions{
 		Execution: execution,
 		Name:      worlds.StepName(fn),
 	}, input)
@@ -127,7 +127,7 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 	if !ok {
 		return &Result[struct{}]{err: ErrNoWorkflow}
 	}
-	wait := core.DurableWait(core.DurableWaitOptions{
+	wait := runtime.DurableWait(runtime.DurableWaitOptions{
 		Execution: execution,
 		DueAt:     execution.Now().Add(duration),
 	})
@@ -183,8 +183,8 @@ func Map[In, Out any](ctx context.Context, step func(context.Context, In) (Out, 
 }
 
 // MapResults converts results to promise inputs, preserving their order.
-func MapResults[T any](results []*Result[T]) []promise {
-	inputs := make([]promise, len(results))
+func MapResults[T any](results []*Result[T]) []Promise {
+	inputs := make([]Promise, len(results))
 	for i, result := range results {
 		inputs[i] = result
 	}
@@ -222,7 +222,7 @@ func All[In, Out any](ctx context.Context, step func(context.Context, In) (Out, 
 }
 
 // Join waits for every input to settle, ignoring operation failures.
-func Join(ctx context.Context, results ...promise) error {
+func Join(ctx context.Context, results ...Promise) error {
 	for _, result := range results {
 		winner, err := Select(ctx, result)
 		if err != nil && winner == nil {
@@ -234,8 +234,8 @@ func Join(ctx context.Context, results ...promise) error {
 
 // JoinOk waits for every input to succeed and returns the first recorded failure.
 // It does not cancel the remaining inputs when one fails.
-func JoinOk(ctx context.Context, results ...promise) error {
-	pending := append([]promise(nil), results...)
+func JoinOk(ctx context.Context, results ...Promise) error {
+	pending := append([]Promise(nil), results...)
 	for len(pending) != 0 {
 		winner, err := Select(ctx, pending...)
 		if err != nil {
@@ -248,22 +248,22 @@ func JoinOk(ctx context.Context, results ...promise) error {
 }
 
 // Select waits for the first recorded settlement and returns the original input.
-func Select(ctx context.Context, results ...promise) (promise, error) {
+func Select(ctx context.Context, results ...Promise) (Promise, error) {
 	return selectPromise(ctx, false, results...)
 }
 
 // SelectOk skips failed inputs until one succeeds or every input fails.
-func SelectOk(ctx context.Context, results ...promise) (promise, error) {
+func SelectOk(ctx context.Context, results ...Promise) (Promise, error) {
 	return selectPromise(ctx, true, results...)
 }
 
-func selectPromise(ctx context.Context, successful bool, results ...promise) (promise, error) {
+func selectPromise(ctx context.Context, successful bool, results ...Promise) (Promise, error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
 		return nil, ErrNoWorkflow
 	}
 	for {
-		var winner promise
+		var winner Promise
 		var winnerErr, firstErr error
 		var earliest int
 		pending := false

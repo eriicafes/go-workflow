@@ -27,7 +27,7 @@ if err != nil {
 }
 
 world, err := awsworld.New(awsworld.Config{
-	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"), // https://api.example.com, where webhooks are served
+	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"), // required: https://api.example.com, where webhooks are served
 	TableName: os.Getenv("WORKFLOW_TABLE"),
 	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 	Scheduler: &awsworld.SchedulerConfig{ // optional
@@ -47,39 +47,40 @@ Deploy two Lambda functions:
 ```go
 // Queue worker: SQS event source mapping, registers workflow functions.
 registry := workflow.Registered()
-lambda.Start(awsworld.Queue(world, registry))
+lambda.Start(awsworld.Flow(world, registry))
 ```
 
 ```go
 // Client-facing API: Function URL, needs no workflow functions.
-lambdaurl.Start(awsworld.HTTP(world))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", awsworld.RPC(world))
+mux.Handle(core.WebhookPath+"{token}", awsworld.Webhook(world))
+lambdaurl.Start(mux)
 ```
 
 ## Entry points
 
 | Function | Purpose |
 | --- | --- |
-| `Queue(world, executor)` | SQS Lambda handler that executes deliveries with `executor`, such as a `workflow.Registry` |
-| `HTTP(world, options...)` | the RPC endpoint under `Config.HTTPPrefix` and the webhook endpoint at `/.well-known/workflow/v1/webhook/{token}` |
-| `RPC(world)` | the RPC endpoint only |
-| `Webhook(world)` | the webhook endpoint only |
+| `Flow(world, executor)` | SQS Lambda handler that executes deliveries with `executor`, such as a `workflow.Registry` |
+| `RPC(world, options...)` | the RPC and stream endpoints under `Config.HTTPPrefix` |
+| `Webhook(world)` | the webhook endpoint; mount it at `core.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`) |
 | `CreateTable(ctx, client, name)` | creates the table and waits until it is active |
 
 ## Configuration
 
 | Field | Meaning |
 | --- | --- |
-| `BaseURL` | Optional. The app's public URL, without `/v1/workflow`, which webhook URLs are made under. Without it, runs cannot create webhooks. See [webhooks](#webhooks). |
-| `HTTPPrefix` | Optional. Path `HTTP(world)` serves the client endpoints under. Defaults to `/v1/workflow`; `/` is the root. |
+| `BaseURL` | Required. The app's public URL, without `/v1/workflow`, which webhook URLs are made under. See [webhooks](#webhooks). |
+| `HTTPPrefix` | Optional. Path `RPC(world)` serves the client endpoints under. Defaults to `/v1/workflow`; `/` is the root. |
 | `EncryptionKeys` | Optional. Dated root keys that encrypt runs' payloads, read from `WORKFLOW_AWS_ENCRYPTION_KEYS` when unset. See [encryption](#encryption). |
 | `EncryptionKeyFunc` | Optional. Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `TableName` | Required. DynamoDB table, laid out as `CreateTable` creates it. |
-| `QueueURL` | Required. SQS standard queue that carries deliveries of unrouted workflows. |
-| `Queues` | Optional. Further standard queues by name. See [Queue routing](#queue-routing). |
-| `Routes` | Optional. Workflow name to queue name, built with `Routes` and `Route`. |
+| `QueueURL` | Required. SQS standard queue that carries the World's deliveries. |
 | `Scheduler` | Optional. Delivers work due more than 15 minutes ahead. |
-| `Retention`, `Retentions` | Optional. How long finished runs keep their data, by default and per workflow. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
-| `DeploymentAffinity` | Optional. Declares that the executor delivers each delivery to its deployment, as a `rpc.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `DataRetention` | Optional. How long after a run finishes its data is deleted. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
+| `MetadataRetention` | Optional. How long after a run finishes the run and every item of it are deleted, by the table's TTL. See [Retention](#retention). |
+| `DeploymentAffinity` | Optional. Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | Optional. The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Defaults to `time.Now`; deliveries and waiting reads keep to `time.Now`. |
 
 `SchedulerConfig` requires `Client`, `TargetARN` (the queue's ARN), and
@@ -113,40 +114,6 @@ entries: `from` is an ISO 8601 time with `Z` or an offset, a `YYYY-MM-DD` date,
 or epoch milliseconds, and `key` is base64 or `null`. A malformed list makes
 `New` fail. See [Data Format and Encryption](/docs/data) for what is encrypted.
 
-## Queue routing
-
-`QueueURL` carries every workflow by default. `Queues` adds further queues by
-name, and `Routes` sends the runs of a workflow to one of them, such as a queue
-with its own worker concurrency for heavy work:
-
-```go
-world, err := awsworld.New(awsworld.Config{
-	// BaseURL, TableName, QueueURL, Scheduler...
-	Queues: map[string]awsworld.QueueConfig{
-		"backfill": {URL: backfillURL, ARN: backfillARN},
-		"reports":  {URL: reportsURL, ARN: reportsARN},
-	},
-	Routes: worlds.Routes(
-		worlds.Route[workflows.Backfill]("backfill"),
-		worlds.Route[workflows.Report]("reports"),
-	),
-}, dynamoClient, sqsClient)
-```
-
-`worlds.Route[W]` names the workflow with `worlds.WorkflowName[W]()`, the name
-its runs are recorded under. Every delivery of a run, flow or step, goes to its
-workflow's queue: the Runtime queues it on `worlds.WorkflowQueueName(name)`, `ResumeHook`
-takes the name from the hook's `ResumeContext`, and wake-ups and cancellation read the run for it. The record keeps the
-queue name, so a message that arrives early is sent again to the same queue.
-The worker reads messages from every queue; give each its own event source
-mapping.
-
-A `QueueConfig` is an SQS standard queue. It needs its `URL`, and its `ARN`
-when `Scheduler` is set; the ARN is the Scheduler target for deliveries due
-later. `New` rejects a route to a queue not in `Queues`. A run never has two
-flows running at once on any queue: the flow lease (see below) serializes
-them.
-
 ## Queue delivery
 
 `Queue` writes a `QUEUE#<id>` record holding the delivery, its payload and
@@ -174,7 +141,7 @@ message's ID. A claim whose window has passed, or whose message was
 acknowledged or never published, is taken over by the next message. A delivery
 without a key is never deduplicated.
 
-**Delivery.** The `Queue` handler loads the record for each SQS message. A
+**Delivery.** The `Flow` handler loads the record for each SQS message. A
 missing record (already done or cancelled) or a body that is not a queue
 message is acknowledged, and so is a record past its `Retention`, counted from
 when the message is first due, without executing it. A message that arrives
@@ -230,7 +197,7 @@ Lambda ignores the reported failures, treats the batch as successful, and
 deletes every message, so failed deliveries are not retried.
 </Callout>
 
-`Scheduler` can be omitted when the World only serves HTTP requests, or when no
+`Scheduler` can be omitted when the World only serves `RPC` and `Webhook`, or when no
 delay is longer than 15 minutes.
 
 ## Start hooks
@@ -252,15 +219,20 @@ payloads read as gone before they are deleted, and `dataPurged` is set last.
   and the process that appended it deletes the data right after. If that
   fails, it queues an expiry delivery to finish it.
 - **`RunsDeleteDataMany`.** Deletes a finished run's data on demand.
-- **`Config.Retention`.** The commit that finishes the run sets `expiredAt` to
-  its completion time plus its workflow's retention (`Config.Retentions`, else
-  `Retention`), and the append queues an expiry delivery due then, as a
+- **`Config.DataRetention`.** The commit that finishes the run sets `expiredAt` to
+  its completion time plus `DataRetention`, and the append queues an expiry delivery due then, as a
   `QUEUE#expire-<runID>` record published like any delivery (through Scheduler
   beyond 15 minutes, so `New` requires `Scheduler` for a longer retention). Its
   ID is fixed per run, so a retried append schedules it again rather than
-  twice. The `Queue` handler deletes the data when it is due, and SQS retries a
+  twice. The `Flow` handler deletes the data when it is due, and SQS retries a
   deletion cut short. Changing the retention applies to runs that finish
   afterwards.
+
+`Config.MetadataRetention` sets the `ttl` attribute of every item of a
+finished run to its completion time plus `MetadataRetention`, or to the end of
+a hook's token retention when that is later, so the table's DynamoDB TTL on
+`ttl` deletes the run and everything recorded for it, within about 48 hours of
+that time.
 
 A step that settles after its run's data was deleted has its result scrubbed as
 it lands, and a deleted run's streams refuse writes.
@@ -307,6 +279,7 @@ ends, and their items are replaced when their token is next claimed.
 Claims and leases carry a `ttl` attribute (epoch seconds) after which they are
 no longer needed. The World checks their expiry itself, so enabling the table's
 TTL on `ttl`, as the Terraform module does, only reclaims their space.
+`Config.MetadataRetention` relies on it to delete finished runs.
 
 Create the table with the [Terraform module](#terraform), or with
 `awsworld.CreateTable(ctx, dynamoClient, name)` for tests and DynamoDB Local.
@@ -320,9 +293,7 @@ provisions:
 - the DynamoDB table with its indexes (on-demand, encrypted, point-in-time
   recovery and deletion protection on by default).
 - the task queue and its dead-letter queue.
-- further queues for `Routes`, each with its own
-  dead-letter queue (`queues`).
-- optionally, the SQS event source mappings for the worker, with
+- optionally, the SQS event source mapping for the worker, with
   `ReportBatchItemFailures`.
 - the EventBridge Scheduler group and the role Scheduler assumes.
 - least-privilege managed policies for the worker and the API, optionally
@@ -354,14 +325,14 @@ resource "aws_lambda_function" "worker" {
 ```
 
 The `environment` output holds `WORKFLOW_TABLE`, `WORKFLOW_QUEUE_URL`,
-`WORKFLOW_QUEUES` (JSON: `{"<name>":{"url":"...","arn":"..."}}`),
-`WORKFLOW_BASE_URL` with `base_url` set, and, with the scheduler enabled, `WORKFLOW_QUEUE_ARN`, `WORKFLOW_SCHEDULER_GROUP`, and
+`WORKFLOW_BASE_URL`, and, with the scheduler enabled, `WORKFLOW_QUEUE_ARN`, `WORKFLOW_SCHEDULER_GROUP`, and
 `WORKFLOW_SCHEDULER_ROLE_ARN`.
 
 | Input | Default | Description |
 | --- | --- | --- |
 | `name` | `"workflow"` | Prefix for every resource name. |
 | `tags` | `{}` | Tags for every resource. |
+| `base_url` | required | The app's public URL that webhook URLs are made under, passed as `WORKFLOW_BASE_URL`. |
 | `point_in_time_recovery` | `true` | Table point-in-time recovery. |
 | `deletion_protection` | `true` | Table deletion protection. |
 | `visibility_timeout_seconds` | `360` | Keep above the worker Lambda timeout. |
@@ -373,7 +344,6 @@ The `environment` output holds `WORKFLOW_TABLE`, `WORKFLOW_QUEUE_URL`,
 | `maximum_concurrency` | `null` | Cap on concurrent worker invocations (2–1000). |
 | `worker_role_name` | `null` | Attach the worker policy to this role. |
 | `api_role_name` | `null` | Attach the API policy to this role. |
-| `queues` | `{}` | Routed queues by name: `batch_size` (10), `maximum_concurrency`, `visibility_timeout_seconds`, `max_receive_count`. |
 
 ## IAM
 
@@ -381,7 +351,7 @@ Both roles need, on the table and its indexes (`<table-arn>` and
 `<table-arn>/index/*`): `dynamodb:GetItem`, `PutItem`, `UpdateItem`,
 `DeleteItem`, `Query`, and `BatchGetItem`. Both need `sqs:SendMessage` on the
 queue. Both need `dynamodb:BatchWriteItem` to delete a finished run's stream
-chunks, and with `Retention` the API role needs `scheduler:CreateSchedule` if
+chunks, and with `DataRetention` the API role needs `scheduler:CreateSchedule` if
 it cancels runs, since a finished run schedules its own expiry.
 
 The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
@@ -411,9 +381,8 @@ The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
 
 Webhook URLs are `<BaseURL>/.well-known/workflow/v1/webhook/<token>`. The
 queue worker runs the workflows that create them, so it needs `BaseURL`: the
-public URL the route is served under. The Terraform module's `base_url`
-passes it to the worker as `WORKFLOW_BASE_URL`. A World without one serves
-webhooks, but its runs cannot create them.
+public URL the route is served under, and `New` requires it. The Terraform
+module's `base_url` passes it to the worker as `WORKFLOW_BASE_URL`.
 
 Serve the route from a function running `awsworld.Webhook(world)`, publicly
 and with no authorizer: the token in the URL is its authorization. On an API
@@ -462,16 +431,16 @@ execute-api endpoint, a named stage is part of it, as in
 `/prod/.well-known/...`, and through a custom domain, an API mapping's path
 is, as in `/payments/.well-known/...`. Include that prefix in `base_url`.
 `Webhook(world)` reads the token after
-`/.well-known/workflow/v1/webhook/`, so it serves any prefix. `HTTP(world)`
+`/.well-known/workflow/v1/webhook/`, so it serves any prefix. `RPC(world)`
 routes by path, so serve it with
-`http.StripPrefix("/payments", awsworld.HTTP(world))`.
+`http.StripPrefix("/payments", awsworld.RPC(world))`.
 
 ## Security
 
-- `Queue` is an SQS event-source handler, not an HTTP handler. Attach it only
+- `Flow` is an SQS event-source handler, not an HTTP handler. Attach it only
   through an event source mapping.
-- The HTTP handlers do not authenticate requests unless options such as
-  `rpc.WithClientToken` protect their client endpoints. Prefer an internal
+- `RPC` and `Webhook` do not authenticate requests unless options such as
+  `rpc.WithClientToken` protect the client endpoints. Prefer an internal
   Function URL with `AWS_IAM` auth or an API Gateway route with an IAM or JWT
   authorizer, and enforce workflow and run ownership there.
 - Webhooks at `/.well-known/workflow/v1/webhook/{token}` are authorized only by the token.

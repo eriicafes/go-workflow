@@ -270,10 +270,10 @@ func (w *World) StreamsCreateWriteSession(ctx context.Context, input worlds.Stre
 		header.Set("User-Agent", w.api.userAgent)
 	}
 	return rpc.OpenStreamSocketWriter(ctx, rpc.StreamSocketOptions{
-		URL:        target,
-		Header:     header,
-		HTTPClient: w.api.http,
-		Fallback:   direct,
+		URL:      target,
+		Header:   header,
+		Client:   w.api.http,
+		Fallback: direct,
 		OnDecline: func() {
 			w.socketMutex.Lock()
 			w.socketDeclinedUntil = time.Now().Add(streamSocketRetryAfter)

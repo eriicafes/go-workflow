@@ -19,9 +19,9 @@ var (
 	// ErrRunCancelled is matched by the *RunCancelledError returned when
 	// awaiting a run that was cancelled.
 	ErrRunCancelled = worlds.ErrRunCancelled
-	// ErrInvalidStartOptions is returned by Start for StartOptions it cannot
+	// ErrStartOptionsInvalid is returned by Start for StartOptions it cannot
 	// use, such as a ReplayedFromRunID that is not a run ID.
-	ErrInvalidStartOptions = errors.New("workflow: invalid start options")
+	ErrStartOptionsInvalid = errors.New("workflow: invalid start options")
 	// ErrStartHookOptions matches the error of a hook that opens its run's
 	// start hook with HookOptions.Metadata, MinRetention or Force, which only
 	// StartOptions.Hook can set.

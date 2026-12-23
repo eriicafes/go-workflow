@@ -16,45 +16,45 @@ many processes at once: API servers, workers, or both in one binary.
 
 ```go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com
+	BaseURL: "https://app.example.com",
 	URL:     os.Getenv("DATABASE_URL"),
-})
+}, workflow.Registered())
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
+if err := world.Start(ctx); err != nil {
+	log.Fatal(err)
+}
 
-registry := workflow.Registered()
-go func() {
-	if err := postgresworld.Worker(ctx, world, registry); err != nil && !errors.Is(err, context.Canceled) {
-		log.Printf("workflow worker stopped: %v", err)
-	}
-}()
-log.Fatal(http.ListenAndServe(":8081", postgresworld.HTTP(world)))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", postgresworld.RPC(world))
+mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
-`Open` creates and owns a `pgxpool`. `New(ctx, pool, config)` uses an existing
-pool and leaves it open on `Close`. Stop `Worker` loops by cancelling their
-context before calling `Close`.
+`Open` creates and owns a `pgxpool`. `New(ctx, pool, config, executor)` uses an
+existing pool and leaves it open on `Close`.
 
 ## Configuration
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `BaseURL` | none | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. Without it, runs cannot create webhooks. |
-| `HTTPPrefix` | `/v1/workflow` | Path `HTTP(world)` serves the client endpoints under; `/` is the root. |
+| `BaseURL` | `http://localhost:$PORT`, or port 3000 | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
+| `FlowURL` | `core.FlowPath` under `WORKFLOW_LOCAL_BASE_URL`, or under `http://localhost:$PORT` and `BaseURL`'s path | The absolute URL of the app's flow route, which a World opened without an executor posts deliveries to. |
+| `HTTPPrefix` | `/v1/workflow` | Path `RPC(world)` serves the client endpoints under; `/` is the root. |
 | `EncryptionKeys` | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, or none | Dated root keys that encrypt runs' payloads. See [encryption](#encryption). |
 | `EncryptionKeyFunc` | none | Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `URL` | `WORKFLOW_POSTGRES_URL`, or `DATABASE_URL` | Connection string, used by `Open`. |
 | `Schema` | `workflow` | The schema the World's tables live in, created when missing. |
 | `HookRetentionLimit` | `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
-| `PollInterval` | `WORKFLOW_POSTGRES_POLL_INTERVAL_MS`, or 500 ms | Longest sleep of workers and waiters when no notification arrives. |
-| `Concurrency` | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`, or 50 | Deliveries one `Worker` call executes at once. A step that waits for a child run holds its delivery meanwhile, so a low limit starves workflows that fan out. |
-| `LeaseDuration` | 1 min | How long a claimed delivery is hidden from other workers. Workers renew it while executing, so it only bounds how quickly a crashed worker's delivery is retried. |
-| `Routes` | none | The queue of each routed workflow. See [routing](#routing-workflows-to-queues). |
-| `Retention`, `Retentions` | keep forever | How long finished runs keep their data, by default and per workflow. See [retention](#retention). |
-| `SkipRecovery` | false | Leaves active runs alone when `Worker` starts. See [recovery](#recovery). |
-| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `rpc.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `PollInterval` | `WORKFLOW_POSTGRES_POLL_INTERVAL_MS`, or 500 ms | Longest sleep of the delivery loop and waiters when no notification arrives. |
+| `Concurrency` | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`, or 50 | Deliveries a started World executes at once. A step that waits for a child run holds its delivery meanwhile, so a low limit starves workflows that fan out. |
+| `LeaseDuration` | 1 min | How long a claimed delivery is hidden from other processes. The process renews it while executing, so it only bounds how quickly a crashed process's delivery is retried. |
+| `DataRetention` | `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS`, or keep | How long after a run finishes its data is deleted. See [retention](#retention). |
+| `MetadataRetention` | `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS`, or keep | How long after a run finishes the run and every row of it are deleted. See [retention](#retention). |
+| `SkipRecovery` | false | Leaves active runs alone when the World starts. See [recovery](#recovery). |
+| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to the database's clock and `time.Now`. |
 
 ## Encryption
@@ -70,11 +70,11 @@ key, are stored unencrypted.
 
 ```go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
+	BaseURL: "https://app.example.com",
 	EncryptionKeys: []worlds.EncryptionKeyEntry{
 		{ID: "2027-01", From: time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC), Key: key}, // openssl rand 32
 	},
-})
+}, workflow.Registered())
 ```
 
 Without `EncryptionKeys` or `EncryptionKeyFunc`, the World reads the list from
@@ -86,21 +86,30 @@ encrypted.
 
 ## Entry points
 
-- **`Worker(ctx, world, executor, options...)`**: the queue worker, which
-  executes deliveries with `executor`, such as the application's
-  `workflow.Registry`. It blocks
-  until `ctx` is cancelled, waits for in-flight deliveries, and returns
-  `ctx.Err()`. `WorkerOptions.Queues` limits the queues it claims, and
-  `WorkerOptions.Concurrency` overrides `Config.Concurrency`. The World's first
-  `Worker` recovers active runs as it starts (see [recovery](#recovery)), and
-  returns an error when it cannot list them.
-- **`HTTP(world, options...)`**: the RPC endpoint under `Config.HTTPPrefix`
-  and the webhook endpoint at `/.well-known/workflow/v1/webhook/{token}`
-  (`rpc.WebhookPath`), with the `rpc.HTTPOption`s that protect them.
-- **`RPC(world)`** and **`Webhook(world)`**: each endpoint alone.
+- **`Open(ctx, config, executor)`** and **`New(ctx, pool, config, executor)`**:
+  a World that, once started, executes deliveries in process with
+  `executor`, such as the application's `workflow.Registry`, or posts them to
+  `Config.FlowURL` when `executor` is nil.
+- **`world.Start(ctx)`**: recovers active runs unless `Config.SkipRecovery`
+  (see [recovery](#recovery)), returning an error when it cannot list them,
+  then executes deliveries in the background and enforces retention until
+  `ctx` is cancelled or the World closes. `Close` stops it and waits for
+  in-flight deliveries. A process that only starts and reads runs need not
+  call `Start`.
+- **`RPC(world, options...)`**: the RPC and stream endpoints under
+  `Config.HTTPPrefix`, with the `rpc.Option`s that protect them.
+- **`Webhook(world)`**: the webhook endpoint; mount it at
+  `core.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`).
+- **`Flow(world, executor)`**: the app's flow route, which a World opened
+  without an executor posts deliveries to; mount it at `core.FlowPath`. It
+  serves only deliveries that carry the app's queue key in the
+  `x-workflow-auth` header, a key the World generates once and keeps in the
+  database for every process sharing it, and answers others with 401.
+  `WORKFLOW_QUEUE_AUTH=off` serves every delivery. It answers a request with
+  a `__health` query parameter as `core.WithHealthCheck` does.
 
 When the application and worker share a process, pass the World to
-`workflow.NewClient`. When they are separate, serve `HTTP(world)` from the
+`workflow.NewClient`. When they are separate, serve `RPC(world)` from the
 worker and use `workflow.NewHTTPClient` in the application, or open the same
 database from both.
 
@@ -129,6 +138,8 @@ The tables are world-postgres's, with its names and columns:
 | `workflow_lock_keys` | Each lock key's holders and queue, never deleted, so a key's fencing tokens only go up. |
 | `workflow_lock_calls` | Each lock call of a run, so the run's end closes them, kept while its run lives. |
 | `workflow_lock_ticks` | The lock ticks the World named: the key and deployment each serves. |
+| `workflow_swept_runs` | The runs `Config.MetadataRetention` deleted, so a late write to one is refused instead of creating it again. |
+| `workflow_settings` | Values the World keeps once per database, such as the app's queue key. |
 
 They differ from world-postgres's where Go needs it:
 - Payloads are stored once, in the events. The run, step, and hook rows name
@@ -139,7 +150,7 @@ They differ from world-postgres's where Go needs it:
   its run. That key leads with the run, so there is no
   `workflow_steps_run_id_index`.
 - `workflow_runs.spec_version` is an `integer`, and `data_purged` serves
-  `Config.Retention`.
+  `Config.DataRetention`.
 - Hooks fill in `resume_context`, which world-postgres leaves empty, with the
   run's workflow, deployment, public key, and spec version, so a resume
   queues its delivery without reading the run. There are no `owner_id`,
@@ -181,21 +192,6 @@ the owner's run, taking run locks in run ID order to avoid deadlocks. Exactly
 one concurrent claimant wins a free token. Transactions are retried on
 serialization failures and deadlocks.
 
-## Routing workflows to queues
-
-```go
-world, err := postgresworld.Open(ctx, postgresworld.Config{
-	// BaseURL, URL...
-	Routes: worlds.Routes(worlds.Route[workflows.Backfill]("backfill")),
-})
-
-go postgresworld.Worker(ctx, world, workflow.Registered(), postgresworld.WorkerOptions{Queues: []string{postgresworld.DefaultQueue}})
-go postgresworld.Worker(ctx, world, workflow.Registered(), postgresworld.WorkerOptions{Queues: []string{"backfill"}, Concurrency: 2})
-```
-
-Every delivery of a routed workflow's runs is stored on its queue, and other
-workflows' on `DefaultQueue`. A worker without `Queues` claims every queue.
-
 ## Worker model
 
 `Queue` inserts a row holding the whole delivery and, once that commits,
@@ -210,11 +206,11 @@ its job runs out of attempts, since a dropped message would leave its step or
 flow with nothing to run it. `QueueOptions.Retention` is a limit of queues that
 expire messages, and is stored with the delivery but not enforced.
 
-A message's ID is `msg_<ULID>`. `Worker` claims due rows with
+A message's ID is `msg_<ULID>`. A started World claims due rows with
 `FOR UPDATE SKIP LOCKED`, sets `lease_until`, and increments `deliveries`, which
 fences the lease. Every delivery of a message has the row's ID as its
 `QueueMeta.MessageID`, `deliveries` as its `DeliveryCount`, and
-`deliveries - handoffs` as its `Attempt`. The worker executes each:
+`deliveries - handoffs` as its `Attempt`. The World executes each:
 
 - success deletes the row.
 - a result with a `Timeout` keeps the row and makes it due again after it, as
@@ -234,13 +230,13 @@ fences the lease. Every delivery of a message has the row's ID as its
   crashed worker left with no attempts
   is deleted when it is next claimed. Every redelivery starts a new job with
   all 73.
-- shutdown releases the lease so another worker picks the row up immediately.
+- shutdown releases the lease so another process picks the row up immediately.
 
-Flows of one run execute one at a time across every worker. A claimed
+Flows of one run execute one at a time across every process. A claimed
 serialized flow (`QueuePayload.SerializedFlow`) is marked `running`, and the claim skips a
 serialized flow while another of its run is running, taking at most one per
-run. A unique index on the run's running flow turns a race between two workers
-into a retried claim. A running flow whose worker crashed holds the run's other
+run. A unique index on the run's running flow turns a race between two processes
+into a retried claim. A running flow whose process crashed holds the run's other
 flows back until its lease expires and it is claimed again. Step deliveries and
 intermediate hops of a wait's timer are never held back.
 
@@ -249,9 +245,9 @@ make duplicate deliveries inert.
 
 ## Recovery
 
-The first `Worker` of a World queues a flow for every pending or running run
-before it claims anything, so a run whose process exited before it queued the
-run's delivery resumes. A process that runs no `Worker` recovers nothing, and
+`Start` queues a flow for every pending or running run before the World claims
+anything, so a run whose process exited before it queued the run's delivery
+resumes. A process that does not start its World recovers nothing, and
 `Config.SkipRecovery` turns recovery off.
 
 Recovery leaves out a running run that is parked: one of spec 2 or later with a
@@ -259,7 +255,7 @@ hook or an open wait, no pending or running step, no open wait that is due, and
 no flow of its run in the queue that is due or leased. Its next wake is a hook
 delivery or a wait timer that queues its own flow. Each recovery flow carries
 the run's spec version and is keyed `startup-recovery:<run ID>`, so starting
-more workers while it is queued or executing queues nothing more. The queue
+more Worlds while it is queued or executing queues nothing more. The queue
 persists, so the flow is not a `Recovery` flow: the run's queued messages still
 arrive.
 
@@ -290,12 +286,20 @@ data. Reads hide a run's payloads once `expired_at` has passed.
   the same transaction, before waiters are notified.
 - **`RunsDeleteDataMany`.** Deletes a finished run's data on demand, one
   transaction per run.
-- **`Config.Retention`.** When a run finishes, its `expired_at` is set to its
-  completion time plus its workflow's retention (`Config.Retentions`, else
-  `Retention`). Each `Worker` deletes the data of runs past it in the
-  background: at start and then every minute, in batches of 100 with
-  `FOR UPDATE SKIP LOCKED`, so workers sharing the database do not wait on
-  each other. Changing the retention applies to runs that finish afterwards.
+- **`Config.DataRetention`.** When a run finishes, its `expired_at` is set to
+  its completion time plus `DataRetention`. Each started World deletes the
+  data of runs past it in the background: at start and then every minute, in
+  batches of 100 with `FOR UPDATE SKIP LOCKED`, so processes sharing the
+  database do not wait on each other. Changing the retention applies to runs
+  that finish afterwards.
+- **`Config.MetadataRetention`.** Each started World also deletes, on the
+  same schedule, the runs that finished longer ago than `MetadataRetention`,
+  with every row of them, and records each in `workflow_swept_runs`, so a late
+  write to one is refused. A run with a hook whose token is still retained is
+  kept until that retention ends.
+
+Started Worlds enforce both, so every process sharing the database should set
+the same values.
 
 Every writer takes the run's row lock first, so a step that settles after its
 run's data was deleted has its result scrubbed as it lands, and a stream write
@@ -306,8 +310,8 @@ to a deleted run is refused.
 Each World opens one dedicated connection on first use and listens on
 world-postgres's channels, `workflow_run_events` (the run ID of every committed
 write), `workflow_run_status` (sent when a run ends), and `workflow_event_chunk`
-(each written chunk's `{streamId, chunkId}`), and on `workflow_queue`. Workers,
-flows waiting on their inline steps, `RunsWaitForTerminalStatus`, and
+(each written chunk's `{streamId, chunkId}`), and on `workflow_queue`. Started
+Worlds, flows waiting on their inline steps, `RunsWaitForTerminalStatus`, and
 `StreamsGetChunks` wake on these notifications and also re-check every
 `PollInterval`, so a lost notification only adds latency. A write sends its
 notifications after its transaction commits, since a `NOTIFY` inside the
@@ -323,8 +327,8 @@ the World at Postgres directly or use session pooling.
 
 ## Scaling
 
-Run `Worker` loops across as many processes as needed. `SKIP LOCKED`
-gives each row to one worker at a time. Size `Concurrency` to the work your
+Start the World in as many processes as needed. `SKIP LOCKED`
+gives each row to one process at a time. Size `Concurrency` to the work your
 workflow functions do, and the pool to roughly `Concurrency` plus your API traffic. Each
 World uses one extra connection for `LISTEN`.
 
@@ -333,7 +337,7 @@ World uses one extra connection for `LISTEN`.
 - Give the database role only the permissions it needs on the World's schema (plus `CREATE` on the schema for migrations, or migrate with a
   separate role), require TLS, and keep the database reachable only from your
   application and worker network.
-- `HTTP(world)` performs no authentication or per-run authorization unless
+- `RPC(world)` performs no authentication or per-run authorization unless
   `rpc.WithClientToken` or `rpc.WithClientMiddleware` protects it.
   Prefer a private route from the application to the worker as well.
 - The webhook route is authorized only by its token.

@@ -3,6 +3,7 @@ package postgresworld
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,11 +11,11 @@ import (
 )
 
 // retentionTables are the tables that hold rows of a run.
-var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_queue", "workflow_stream_chunks"}
+var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_queue", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_admissions"}
 
 func TestExpireRuns(t *testing.T) {
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{Retention: time.Hour})
+	world := testWorld(t, testPool(t, url, schema), Config{DataRetention: time.Hour})
 	ctx := context.Background()
 
 	done := retentionRun(t, world, "done")
@@ -75,51 +76,85 @@ func TestExpireRuns(t *testing.T) {
 	}
 }
 
-func TestExpireRunsByWorkflow(t *testing.T) {
+func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{
-		Retention:  time.Hour,
-		Retentions: map[string]time.Duration{"short": time.Minute, "kept": 0},
-	})
+	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: time.Hour})
 	ctx := context.Background()
-	for workflow, want := range map[string]time.Duration{"short": time.Minute, "kept": 0, "other": time.Hour} {
-		runID := retentionRunOf(t, world, workflow+"_run", workflow)
-		complete(t, world, runID)
-		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
-		if err != nil {
-			t.Fatal(err)
+
+	done := retentionRun(t, world, "swept")
+	complete(t, world, done)
+	retainedRun := retentionRun(t, world, "retained")
+	retained := time.Now().Add(2 * time.Hour)
+	writeEvent(t, world, retainedRun, worlds.EventTypeHookCreated, "hook_retained", worlds.DataHookCreated{Token: "token_retained", Metadata: []byte(`"m"`), TokenRetentionUntil: &retained})
+	complete(t, world, retainedRun)
+	alive := retentionRun(t, world, "alive")
+
+	if n, err := world.sweepRuns(ctx); err != nil || n != 0 {
+		t.Fatalf("sweepRuns before retention = %d, %v", n, err)
+	}
+	if _, err := world.pool.Exec(ctx, `UPDATE workflow_runs SET completed_at = now() - interval '2 hours' WHERE id = ANY($1)`, []string{string(done), string(retainedRun)}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := world.sweepRuns(ctx); err != nil || n != 1 {
+		t.Fatalf("sweepRuns = %d, %v; want the finished run without a retained hook", n, err)
+	}
+	for table, count := range rowCounts(t, world, done) {
+		if count != 0 {
+			t.Errorf("%s kept %d rows of the deleted run", table, count)
 		}
-		switch {
-		case want == 0 && run.ExpiredAt != nil:
-			t.Errorf("%s run expires at %v; want kept", workflow, run.ExpiredAt)
-		case want > 0 && (run.ExpiredAt == nil || run.ExpiredAt.Sub(*run.CompletedAt) != want):
-			t.Errorf("%s run expires at %v; want %v after it completed", workflow, run.ExpiredAt, want)
-		}
+	}
+	if rowCounts(t, world, retainedRun)["workflow_runs"] != 1 || rowCounts(t, world, alive)["workflow_runs"] != 1 {
+		t.Fatal("sweepRuns deleted a run with a retained hook or a live run")
+	}
+	// A late write to the deleted run is refused as one to a finished run,
+	// and its queued start does not create it again.
+	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":1}`)}})
+	var expired *worlds.RunExpiredError
+	if !errors.Is(err, worlds.ErrEntityConflict) || !errors.As(err, &expired) {
+		t.Fatalf("write to a deleted run: %v", err)
+	}
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: done, WorkflowName: "retention"}); !errors.Is(err, worlds.ErrRunNotFound) {
+		t.Fatalf("creating a deleted run again: %v", err)
 	}
 }
 
-func TestWorkerExpiresRuns(t *testing.T) {
+func TestRetentionSettings(t *testing.T) {
+	t.Setenv(dataRetentionEnv, "1.5")
+	if got, err := retentionSetting("DataRetention", dataRetentionEnv, 0); err != nil || got != 36*time.Hour {
+		t.Fatalf("from the environment = %v, %v", got, err)
+	}
+	if got, err := retentionSetting("DataRetention", dataRetentionEnv, time.Minute); err != nil || got != time.Minute {
+		t.Fatalf("configured = %v, %v", got, err)
+	}
+	for _, raw := range []string{"0", "-1", "days"} {
+		t.Setenv(dataRetentionEnv, raw)
+		if _, err := retentionSetting("DataRetention", dataRetentionEnv, 0); err == nil {
+			t.Errorf("%q was accepted", raw)
+		}
+	}
+	if _, err := retentionSetting("DataRetention", dataRetentionEnv, -time.Second); err == nil {
+		t.Error("a negative retention was accepted")
+	}
+}
+
+func TestStartedWorldExpiresRuns(t *testing.T) {
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{Retention: time.Millisecond})
+	world := testWorld(t, testPool(t, url, schema), Config{DataRetention: time.Millisecond})
 	done := retentionRun(t, world, "worker")
 	complete(t, world, done)
-	// Let the retention pass, since Worker checks once at start and then
-	// every minute.
+	// Let the retention pass, since a started World checks once at start and
+	// then every minute.
 	time.Sleep(20 * time.Millisecond)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan error, 1)
-	go func() { stopped <- Worker(ctx, world, worlds.Functions{}) }()
+	if err := world.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	deadline := time.Now().Add(10 * time.Second)
 	for !purgedData(t, world, done) {
 		if time.Now().After(deadline) {
-			t.Fatal("Worker did not delete the finished run's data")
+			t.Fatal("the started World did not delete the finished run's data")
 		}
 		time.Sleep(50 * time.Millisecond)
-	}
-	cancel()
-	if err := <-stopped; err != context.Canceled {
-		t.Fatalf("Worker returned %v", err)
 	}
 }
 

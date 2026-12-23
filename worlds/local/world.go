@@ -1,8 +1,9 @@
 // Package localworld implements a World on a SQLite database in a local
-// directory, for development and single-machine deployments. It delivers
-// queued work in-process from an in-memory queue, and keeps every run across
-// restarts. Several processes may share a directory: the database serializes
-// their writes.
+// directory, for development and single-machine deployments. It queues
+// deliveries in memory and executes them in process with the executor Open
+// is given, or, without one, posts them to the app's flow route, which Flow
+// serves. It keeps every run across restarts. Several processes may share a
+// directory: the database serializes their writes.
 package localworld
 
 import (
@@ -14,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eriicafes/go-workflow/worlds/rpc"
-
+	"github.com/eriicafes/go-workflow/core"
+	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
+	"github.com/eriicafes/go-workflow/worlds/rpc"
 )
 
 const (
@@ -52,7 +53,12 @@ type Config struct {
 	// path, which webhook URLs are made under. Empty uses
 	// http://localhost:$PORT, or port 3000 when PORT is unset.
 	BaseURL string
-	// HTTPPrefix is the path HTTP serves the client endpoints under, such as
+	// FlowURL is the absolute URL of the app's flow route, which a World
+	// opened without an executor posts deliveries to. Empty uses
+	// core.FlowPath under WORKFLOW_LOCAL_BASE_URL, or under
+	// http://localhost:$PORT and BaseURL's path.
+	FlowURL string
+	// HTTPPrefix is the path RPC serves the client endpoints under, such as
 	// /internal/workflow. Empty uses /v1/workflow, and / serves them at the
 	// root.
 	HTTPPrefix string
@@ -67,7 +73,7 @@ type Config struct {
 	SkipRecovery bool
 	// DeploymentAffinity declares that the World's executor delivers each
 	// delivery to the deployment its QueueMeta.DeploymentID names, as a
-	// rpc.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
+	// remoteworld.Executor with a FlowURLFunc does. Runs then replay only on
 	// the deployment they are pinned to. Leave it unset when the World's
 	// deliveries all execute in one place.
 	DeploymentAffinity bool
@@ -85,6 +91,7 @@ type World struct {
 	dir                string
 	tag                string
 	baseURL            string
+	flowURL            string
 	httpPrefix         string
 	db                 *database
 	prepared           bool
@@ -108,16 +115,16 @@ type World struct {
 	changes   chan struct{}
 
 	queue *queue
-	// execute executes a delivery with the World's executor, or a test's
-	// stand-in.
+	// execute executes a delivery with the World's executor, posts it to
+	// the flow route, or is a test's stand-in.
 	execute func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 }
 
-// Open returns a World on config.Dir that executes deliveries with executor.
-// A nil executor fails each run as unregistered, and Open returns
-// worlds.ErrNoFunctions for one that holds no functions (see
-// worlds.CheckExecutor). Open reads no state, so call
-// Prepare before using the World.
+// Open returns a World on config.Dir that executes deliveries in process
+// with executor, or posts them to Config.FlowURL when executor is nil. It
+// returns worlds.ErrNoFunctions for an executor that holds no functions (see
+// worlds.CheckExecutor). Open reads no state, so call Prepare before using
+// the World.
 func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		return nil, err
@@ -130,6 +137,10 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 		}
 		baseURL = normalized
 	}
+	flowURL, err := flowroute.LocalURL(config.FlowURL, baseURL)
+	if err != nil {
+		return nil, err
+	}
 	dir := config.Dir
 	if dir == "" {
 		dir = os.Getenv("WORKFLOW_LOCAL_DATA_DIR")
@@ -141,12 +152,15 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, httpPrefix: config.HTTPPrefix, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, httpPrefix: config.HTTPPrefix, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
 	if world.now == nil {
 		world.now = time.Now
 	}
-	world.runtime = core.NewRuntime(world)
+	world.runtime = core.NewRuntime(world, core.WithBaseURL(baseURL))
 	world.execute = worlds.BoundExecutor{Executor: executor, Runtime: world.runtime}.Execute
+	if executor == nil {
+		world.execute = world.post
+	}
 	world.queue = newQueue(world, queueConcurrency(config.Concurrency))
 	return world, nil
 }
@@ -353,7 +367,6 @@ func (w *World) waitChange(ctx context.Context, m mark, timer <-chan time.Time) 
 	}
 }
 
-func (w *World) BaseURL() string    { return w.baseURL }
 func (*World) DeploymentID() string { return "" }
 func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
@@ -388,17 +401,51 @@ func (w *World) Features() worlds.Features {
 	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true}
 }
 
-// HTTP returns a handler serving the client endpoints under
-// Config.HTTPPrefix and the webhook endpoint at rpc.WebhookPath. Its client
-// endpoints are unauthenticated unless options protect them, such as
+// RPC returns a handler serving the World's RPC and stream endpoints under
+// Config.HTTPPrefix, which clients such as world-remote and the web UI call.
+// They are unauthenticated unless options protect them, such as
 // rpc.WithClientToken.
-func HTTP(world *World, options ...rpc.HTTPOption) http.Handler {
-	return rpc.HTTPHandler(world, world.httpPrefix, options...)
+func RPC(world *World, options ...rpc.Option) http.Handler {
+	return rpc.Handler(world, world.httpPrefix, options...)
 }
 
-// RPC returns a handler serving only the RPC endpoint.
-func RPC(world *World) http.Handler { return rpc.RPCHandler(world) }
+// Webhook returns the handler of the app's webhook route, core.Webhook,
+// authorized by the hook token in its URL. Mount it at
+// core.WebhookPath+"{token}".
+func Webhook(world *World) http.Handler { return core.Webhook(world) }
 
-// Webhook returns a handler serving only the webhook endpoint, authorized by
-// the hook token in its URL.
-func Webhook(world *World) http.Handler { return rpc.WebhookHandler(world) }
+// Flow returns the app's flow route, which executes deliveries with
+// executor. Mount it at core.FlowPath, where a World opened without an
+// executor posts them. It serves only deliveries that carry the app's queue
+// key, which it writes to the file queue-auth-key in the data directory for
+// the app's other processes to send, as the Workflow SDK's Local World does;
+// WORKFLOW_QUEUE_AUTH=off serves every delivery. It answers a request with a
+// __health query parameter as core.WithHealthCheck does.
+//
+// It panics with worlds.ErrNoFunctions when executor holds no functions (see
+// worlds.CheckExecutor).
+func Flow(world *World, executor worlds.Executor) http.Handler {
+	if err := worlds.CheckExecutor(executor); err != nil {
+		panic(err)
+	}
+	key := queueKeyOf(world.dir)
+	key.regenerate()
+	bound := worlds.BoundExecutor{Executor: executor, Runtime: world.runtime}
+	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
+	return core.WithHealthCheck(flowroute.RequireKey(route, key.verify))
+}
+
+// post delivers message to the flow route with the app's queue key, reading
+// the key again when the route refuses it.
+func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	key := queueKeyOf(w.dir)
+	header := http.Header{}
+	if current := key.current(); current != "" {
+		header.Set(flowroute.AuthHeader, current)
+	}
+	result, err := flowroute.Send(ctx, nil, w.flowURL, header, message, meta)
+	if errors.Is(err, flowroute.ErrUnauthorized) {
+		key.refresh()
+	}
+	return result, err
+}

@@ -12,30 +12,6 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-type routedWorkflow struct {
-	workflow.Struct[string]
-}
-
-func TestQueuePublishesRoutedWorkflowsToTheirTopic(t *testing.T) {
-	server := newRecorder(t, nil)
-	world := newQueueWorld(t, server)
-	world.config.Topics = map[string]string{"backfill": "workflow-backfill"}
-	world.config.Routes = worlds.Routes(worlds.Route[routedWorkflow]("backfill"))
-
-	_, err := world.Queue(context.Background(), flowInput(worlds.WorkflowName[routedWorkflow](), worlds.WorkflowInvokePayload{RunID: "wrun_1"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := world.Queue(context.Background(), flowInput("example.com/other.Workflow", worlds.WorkflowInvokePayload{RunID: "wrun_2"})); err != nil {
-		t.Fatal(err)
-	}
-
-	requests := server.all()
-	if len(requests) != 2 || requests[0].Path != "/api/v3/topic/workflow-backfill" || requests[1].Path != "/api/v3/topic/workflow" {
-		t.Fatalf("published to %+v, want the routed topic then the default topic", requests)
-	}
-}
-
 func TestQueueConsumerNamesTheStepsAFlowRan(t *testing.T) {
 	all, _, _ := newWorlds(t, 1)
 	world := all[0]
@@ -146,7 +122,7 @@ func TestFlowDeliveryNamesTheInlineStepTheRuntimeRan(t *testing.T) {
 		return namedStepOutput{}, err
 	})
 	workflow.RegisterStep(registry, namedStep)
-	consumer := Queue(world, registry)
+	consumer := Flow(world, registry)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, namedStepInput{})

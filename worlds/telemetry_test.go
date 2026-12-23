@@ -19,12 +19,3 @@ func TestDisplayNameIsTheFunctionsShortName(t *testing.T) {
 		}
 	}
 }
-
-func TestTraceModeFromEnvDefaultsToLinked(t *testing.T) {
-	for value, want := range map[string]worlds.TraceMode{"": worlds.TraceLinked, "linked": worlds.TraceLinked, "continous": worlds.TraceLinked, "continuous": worlds.TraceContinuous} {
-		t.Setenv("WORKFLOW_TRACE_MODE", value)
-		if got := worlds.TraceModeFromEnv(); got != want {
-			t.Errorf("WORKFLOW_TRACE_MODE=%q gives %q, want %q", value, got, want)
-		}
-	}
-}

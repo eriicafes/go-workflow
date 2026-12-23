@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
@@ -42,14 +43,14 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 			world.takeover.Store(true)
 			if mode == "webhook" {
 				response := httptest.NewRecorder()
-				rpc.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, rpc.WebhookPath+"racing-token", bytes.NewBufferString(`{"value":42}`)))
+				core.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, core.WebhookPath+"racing-token", bytes.NewBufferString(`{"value":42}`)))
 				if response.Code != http.StatusServiceUnavailable {
 					t.Fatalf("takeover response=%d body=%s", response.Code, response.Body.String())
 				}
 			} else {
 				client := worlds.NewClient(world)
 				if mode == "HTTP resume" {
-					client = rpc.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.HTTPHandler(world, "")))
+					client = rpc.NewClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
 				}
 				if err := client.HooksResume(ctx, worlds.ClientHooksResumeParams{Token: "racing-token", Data: []byte(`42`)}); err == nil || !strings.Contains(err.Error(), "hook token was force claimed") {
 					t.Fatalf("resume race error=%v", err)
@@ -82,7 +83,7 @@ func TestNewHTTPClientExecutesWorkflow(t *testing.T) {
 	})
 	world := localtest.New(t, registry)
 	defer world.Close()
-	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.HTTPHandler(world, "")))
+	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, clientInput{Value: 7})
@@ -105,7 +106,7 @@ func TestHTTPClientWritesAndReadsRunStreams(t *testing.T) {
 	})
 	world := localtest.New(t, registry)
 	defer world.Close()
-	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.HTTPHandler(world, "")))
+	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, clientInput{Value: 1})
@@ -142,14 +143,14 @@ func TestHTTPClientCachesItsSpec(t *testing.T) {
 	world := localtest.New(t, nil)
 	defer world.Close()
 	var requests atomic.Int32
-	handler := rpc.HTTPHandler(world, "")
+	handler := rpc.Handler(world, "")
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests.Add(1)
 		handler.ServeHTTP(writer, request)
 	}))
 	defer server.Close()
 
-	client := rpc.NewHTTPClient(server.URL + "/v1/workflow")
+	client := rpc.NewClient(server.URL + "/v1/workflow")
 	for range 3 {
 		spec, err := client.Spec(context.Background())
 		if err != nil {
@@ -173,7 +174,7 @@ func TestHTTPClientReadsStreamsFromAChunkIndex(t *testing.T) {
 	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runStream, Name: "s", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}); err != nil {
 		t.Fatal(err)
 	}
-	client := rpc.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.HTTPHandler(world, "")))
+	client := rpc.NewClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
 	chunks, err := client.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runStream, Name: "s", StartIndex: -2})
 	if err != nil || len(chunks.Data) != 2 || chunks.Data[0].Index != 1 || string(chunks.Data[1].Data) != "c" {
 		t.Fatalf("last two chunks over HTTP = %#v err=%v", chunks, err)
@@ -183,7 +184,7 @@ func TestHTTPClientReadsStreamsFromAChunkIndex(t *testing.T) {
 func TestHTTPClientReturnsWorldErrors(t *testing.T) {
 	world := localtest.New(t, nil)
 	defer world.Close()
-	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.HTTPHandler(world, "")))
+	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
 	defer cancel()
 
@@ -212,9 +213,9 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 	next := time.UnixMilli(1_700_000_005_000).UTC()
 	world := tickingWorld{World: localtest.New(t, nil), next: next}
 	defer world.Close()
-	server := httptest.NewServer(rpc.HTTPHandler(world, httpPrefix))
+	server := httptest.NewServer(rpc.Handler(world, httpPrefix))
 	defer server.Close()
-	client := rpc.NewHTTPClient(server.URL + httpPrefix)
+	client := rpc.NewClient(server.URL + httpPrefix)
 
 	result, err := client.LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a", DeploymentID: "dpl_a"})
 	want := worlds.LocksTickResult{
@@ -227,9 +228,9 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 
 	plain := localtest.New(t, nil)
 	defer plain.Close()
-	unsupported := httptest.NewServer(rpc.HTTPHandler(untickedWorld{plain}, httpPrefix))
+	unsupported := httptest.NewServer(rpc.Handler(untickedWorld{plain}, httpPrefix))
 	defer unsupported.Close()
-	if _, err := rpc.NewHTTPClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
+	if _, err := rpc.NewClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("LocksTick of a World without ticks = %v, want errors.ErrUnsupported", err)
 	}
 }
@@ -244,10 +245,10 @@ func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
 	}
 	world := earlyWorld{World: localtest.New(t, nil), err: early}
 	defer world.Close()
-	server := httptest.NewServer(rpc.HTTPHandler(world, httpPrefix))
+	server := httptest.NewServer(rpc.Handler(world, httpPrefix))
 	defer server.Close()
 
-	_, err := rpc.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
+	_, err := rpc.NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 	got, ok := errors.AsType[*worlds.TooEarlyError](err)
 	if !ok || !reflect.DeepEqual(got, early) {
 		t.Fatalf("EventsCreate = %#v, want %#v", err, early)
@@ -258,10 +259,10 @@ func TestHTTPClientReturnsALockRefusalByItsCode(t *testing.T) {
 	refused := &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: "lock call lock_1 does not hold fencing token 7"}
 	world := earlyWorld{World: localtest.New(t, nil), err: refused}
 	defer world.Close()
-	server := httptest.NewServer(rpc.HTTPHandler(world, httpPrefix))
+	server := httptest.NewServer(rpc.Handler(world, httpPrefix))
 	defer server.Close()
 
-	_, err := rpc.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
+	_, err := rpc.NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 	got, ok := errors.AsType[*worlds.LockRefusedError](err)
 	if !ok || *got != *refused || !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("EventsCreate = %#v, want %#v matching ErrEventInvalid", err, refused)
@@ -275,8 +276,8 @@ func TestSDKTooEarlyCarriesTheLockTickOfAWaitingCall(t *testing.T) {
 		{RetryAfter: time.Second},
 	} {
 		world := earlyWorld{World: localtest.New(t, nil), err: early}
-		server := httptest.NewServer(rpc.HTTPHandler(world, httpPrefix))
-		_, err := rpc.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
+		server := httptest.NewServer(rpc.Handler(world, httpPrefix))
+		_, err := rpc.NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 		server.Close()
 		world.Close()
 		got, ok := errors.AsType[*worlds.TooEarlyError](err)

@@ -18,9 +18,9 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
@@ -784,10 +784,10 @@ func TestDeleteRunsInAStepRetriesFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+		bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 		for delivered := 0; delivered < 3 && len(inner.QueuedMessages()) > 0; delivered++ {
 			message := inner.QueuedMessages()[0]
-			err := execute(ctx, runtime, message)
+			err := execute(ctx, bound, message)
 			if _, retry := redeliveryOf(err); retry {
 				// The step's retry waits for its message to come again.
 				break
@@ -918,7 +918,7 @@ func TestStartOptions(t *testing.T) {
 	if replayed.ExecutionContext[worlds.ExecutionContextWorkflowCoreVersion] != workflow.Version || features["encryption"] != false {
 		t.Fatalf("execution context = %+v", replayed.ExecutionContext)
 	}
-	if _, err := workflow.Start(ctx, optionsChildInput{}, workflow.StartOptions{ReplayedFromRunID: "wrun_missing"}); !errors.Is(err, workflow.ErrInvalidStartOptions) {
+	if _, err := workflow.Start(ctx, optionsChildInput{}, workflow.StartOptions{ReplayedFromRunID: "wrun_missing"}); !errors.Is(err, workflow.ErrStartOptionsInvalid) {
 		t.Fatalf("Start replaying a non-run ID error = %v", err)
 	}
 
@@ -937,7 +937,7 @@ func TestStartOptions(t *testing.T) {
 		{SpecVersion: 3, Attributes: map[string]string{"tier": "x"}},
 		{SpecVersion: 2, Hook: &workflow.StartHook{Token: "spec2"}},
 	} {
-		if _, err := workflow.Start(ctx, optionsChildInput{}, options); !errors.Is(err, workflow.ErrInvalidStartOptions) {
+		if _, err := workflow.Start(ctx, optionsChildInput{}, options); !errors.Is(err, workflow.ErrStartOptionsInvalid) {
 			t.Fatalf("Start with %+v error = %v", options, err)
 		}
 	}
@@ -1000,7 +1000,7 @@ func TestStartRegion(t *testing.T) {
 	inner := localtest.NewManual(t)
 	defer inner.Close()
 	world := regionalWorld{inner, &sync.Map{}}
-	server := httptest.NewServer(rpc.HTTPHandler(world, "/v1/workflow"))
+	server := httptest.NewServer(rpc.Handler(world, "/v1/workflow"))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1025,12 +1025,12 @@ func TestStartRegion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 	for _, message := range inner.QueuedMessages() {
 		if message.Message.RunID() != worlds.RunID(parent.ID()) {
 			continue
 		}
-		if err := execute(ctx, runtime, message); err != nil {
+		if err := execute(ctx, bound, message); err != nil {
 			t.Fatal(err)
 		}
 		_ = inner.Acknowledge(ctx, message.ID)
@@ -1055,7 +1055,7 @@ func TestStartHook(t *testing.T) {
 	workflow.Register(registry, func(ctx context.Context, input startHookInput) (string, error) {
 		return workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
 	})
-	server := httptest.NewServer(rpc.HTTPHandler(world, "/v1/workflow"))
+	server := httptest.NewServer(rpc.Handler(world, "/v1/workflow"))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1076,10 +1076,10 @@ func TestStartHook(t *testing.T) {
 		if !errors.As(err, &conflict) || conflict.RunID != worlds.RunID(run.ID()) {
 			t.Fatalf("%s: duplicate start error = %v", name, err)
 		}
-		runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+		bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 		for len(world.QueuedMessages()) != 0 {
 			message := world.QueuedMessages()[0]
-			if err := execute(ctx, runtime, message); err != nil {
+			if err := execute(ctx, bound, message); err != nil {
 				t.Fatal(err)
 			}
 			_ = world.Acknowledge(ctx, message.ID)
@@ -1340,14 +1340,14 @@ func TestStepsIgnoreInheritedClientsButUseExplicitOnes(t *testing.T) {
 	registry2 := new(workflow.Registry)
 	workflow.Register(registry2, fn)
 	workflow.RegisterStep(registry2, startChildren)
-	runtime := worlds.BoundExecutor{Executor: registry2, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry2, Runtime: runtime.NewRuntime(world)}
 	for range 10 {
 		executed := false
 		for _, message := range world.QueuedMessages() {
 			if string(message.Message.RunID()) != parent.ID() {
 				continue
 			}
-			if err := execute(ctx, runtime, message); err != nil {
+			if err := execute(ctx, bound, message); err != nil {
 				t.Fatal(err)
 			}
 			_ = world.Acknowledge(ctx, message.ID)
@@ -1701,7 +1701,7 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 	client := workflow.NewClient(world)
 	if overHTTP {
 		// The client reads the run's key over RPC, and seals what it sends.
-		server := httptest.NewServer(rpc.HTTPHandler(world, ""))
+		server := httptest.NewServer(rpc.Handler(world, ""))
 		defer server.Close()
 		client = workflow.NewHTTPClient(server.URL+"/v1/workflow", server.Client())
 	}
@@ -1840,7 +1840,7 @@ func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 	workflow.Register(registry, fn)
 	workflow.RegisterStep(registry, routedStep)
 	t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
-	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 
 	run, err := workflow.Start(ctx, routedInput{})
 	if err != nil {
@@ -1850,7 +1850,7 @@ func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 	drain := func() {
 		t.Helper()
 		for ; executed < len(world.QueuedMessages()); executed++ {
-			if err := execute(ctx, runtime, world.QueuedMessages()[executed]); err != nil {
+			if err := execute(ctx, bound, world.QueuedMessages()[executed]); err != nil {
 				t.Fatalf("delivery %d: %v", executed, err)
 			}
 		}
@@ -1968,10 +1968,10 @@ func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
 	if _, err := inner.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Fatalf("run before its first delivery: %v, want not found", err)
 	}
-	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 	for len(inner.QueuedMessages()) != 0 {
 		message := inner.QueuedMessages()[0]
-		if err := execute(ctx, runtime, message); err != nil {
+		if err := execute(ctx, bound, message); err != nil {
 			t.Fatal(err)
 		}
 		_ = inner.Acknowledge(ctx, message.ID)
@@ -2015,10 +2015,10 @@ func TestFirstDeliveryInAnotherEnvironmentIsRefused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(environmentWorld{lostCreationWorld{inner}, test.consumer})}
+			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(environmentWorld{lostCreationWorld{inner}, test.consumer})}
 			for len(inner.QueuedMessages()) != 0 {
 				message := inner.QueuedMessages()[0]
-				if err := execute(ctx, runtime, message); err != nil {
+				if err := execute(ctx, bound, message); err != nil {
 					t.Fatal(err)
 				}
 				_ = inner.Acknowledge(ctx, message.ID)

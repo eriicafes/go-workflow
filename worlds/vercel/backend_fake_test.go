@@ -141,9 +141,7 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 			writeError(writer, http.StatusNotFound, "not_found", "no stream sockets")
 			return
 		}
-		mux := http.NewServeMux()
-		mux.Handle("GET /websockets/v1/runs/{runId}/streams/{name}", rpc.StreamSocketHandler(f.store))
-		mux.ServeHTTP(writer, request)
+		rpc.Handler(f.store, "/").ServeHTTP(writer, request)
 	case len(parts) == 2 && parts[0] == "v5" && parts[1] == "lock-ticks" && request.Method == http.MethodPost:
 		f.lockTick(ctx, writer, request)
 	case len(parts) == 3 && parts[0] == "v4" && parts[1] == "runs" && parts[2] == "purge" && request.Method == http.MethodPost:

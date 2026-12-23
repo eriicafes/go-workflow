@@ -23,7 +23,7 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/schema"
 	"github.com/digitallysavvy/go-ai/pkg/telemetry"
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 )
 
 // GenerationSettings are the model call settings of an agent.
@@ -1077,7 +1077,7 @@ type modelCallKey struct{}
 // withModelCall returns ctx carrying m for the model call step it starts,
 // which runs inline to read it.
 func withModelCall(ctx context.Context, m modelCall) context.Context {
-	return core.WithInlineSteps(context.WithValue(ctx, modelCallKey{}, m))
+	return runtime.WithInlineSteps(context.WithValue(ctx, modelCallKey{}, m))
 }
 
 // modelCallFrom returns the modelCall ctx carries.

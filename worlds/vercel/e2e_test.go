@@ -126,7 +126,7 @@ func TestRunInputSurvivesReplay(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 20*time.Second)
 	defer cancel()
-	go deliverAll(ctx, t, queue, Queue(world, registry))
+	go deliverAll(ctx, t, queue, Flow(world, registry))
 
 	run, err := workflow.Start(ctx, mailboxInput{ChatID: 948721655})
 	if err != nil {
@@ -193,7 +193,7 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 	})
 	workflow.RegisterStep(registry, double)
 	workflow.RegisterStep(registry, writeText)
-	consumer := Queue(world, registry)
+	consumer := Flow(world, registry)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), timeout)
 	defer cancel()
 	go deliverAll(ctx, t, queue, consumer)
@@ -368,7 +368,7 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
 	defer cancel()
-	go deliverAll(ctx, t, queue, Queue(world, registry))
+	go deliverAll(ctx, t, queue, Flow(world, registry))
 
 	var runs []*workflow.Run[lockedOutput]
 	for range 2 {

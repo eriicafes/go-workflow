@@ -193,8 +193,6 @@ func (body cancelOnClose) Close() error {
 // and the Vercel Queues options of its delivery.
 type vqsSend struct {
 	Body []byte
-	// Topic is the topic of the queue's route, empty for none.
-	Topic string
 	// QueueName is the queue the message is sent to.
 	QueueName    string
 	DeploymentID string
@@ -259,10 +257,9 @@ func messageHeaders(send vqsSend) http.Header {
 // flow trigger.
 const TriggerTopic = worlds.WorkflowQueuePrefix + "*"
 
-// topicOf returns the topic send publishes to: its own, Config.Topic, or its
-// queue's.
+// topicOf returns the topic send publishes to: Config.Topic, or its queue's.
 func (w *World) topicOf(send vqsSend) string {
-	return cmp.Or(send.Topic, w.config.Topic, queueTopic(send.QueueName))
+	return cmp.Or(w.config.Topic, queueTopic(send.QueueName))
 }
 
 // queueTopic returns the topic of queueName as the Workflow SDK names it.

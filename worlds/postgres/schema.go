@@ -35,7 +35,7 @@ const schemaLockKey int64 = 0x676f5f776f726b66
 //     empty, and have no owner_id, project_id, or environment. A hook's row
 //     goes when it is disposed or done with its token.
 //   - workflow_runs.data_purged records that a run's rows no longer hold its
-//     data, for Config.Retention's background purge.
+//     data, for Config.DataRetention's background purge.
 //   - There are no snapshot, invocation, dynamic workflow code, or
 //     graphile-worker tables. workflow_queue is Go's own queue.
 //   - Rate limit and lock keys have no scope column: every World sharing a
@@ -181,7 +181,6 @@ CREATE INDEX workflow_stream_chunks_run_id_index ON workflow.workflow_stream_chu
 
 CREATE TABLE workflow.workflow_queue (
 	id text PRIMARY KEY,
-	queue_name text NOT NULL DEFAULT '',
 	run_id text NOT NULL,
 	step_id text,
 	idempotency_key text NOT NULL DEFAULT '',
@@ -195,7 +194,6 @@ CREATE TABLE workflow.workflow_queue (
 	created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX workflow_queue_claim_index ON workflow.workflow_queue (not_before, id);
-CREATE INDEX workflow_queue_routed_claim_index ON workflow.workflow_queue (queue_name, not_before, id);
 CREATE INDEX workflow_queue_run_id_index ON workflow.workflow_queue (run_id);
 CREATE UNIQUE INDEX workflow_queue_idempotency_key_unique ON workflow.workflow_queue (run_id, idempotency_key) WHERE idempotency_key <> '';
 CREATE UNIQUE INDEX workflow_queue_running_unique ON workflow.workflow_queue (run_id) WHERE running;
@@ -237,6 +235,19 @@ CREATE TABLE workflow.workflow_lock_ticks (
 	id varchar PRIMARY KEY,
 	key varchar NOT NULL,
 	deployment_id varchar NOT NULL
+);
+`, `
+-- The runs Config.MetadataRetention deleted, so a late message for one is
+-- refused instead of creating it again.
+CREATE TABLE workflow.workflow_swept_runs (
+	run_id varchar PRIMARY KEY,
+	swept_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX workflow_runs_completed_index ON workflow.workflow_runs (completed_at) WHERE completed_at IS NOT NULL;
+-- Values the World keeps once per database, such as the app's queue key.
+CREATE TABLE workflow.workflow_settings (
+	name varchar PRIMARY KEY,
+	value text NOT NULL
 );
 `}
 

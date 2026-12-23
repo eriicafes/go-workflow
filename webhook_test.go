@@ -13,11 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow/worlds/rpc"
-
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -36,13 +35,6 @@ type webhookSerializationOutput struct {
 }
 type webhookResponseInput struct{}
 type webhookResponseOutput struct{ Rejected bool }
-
-type webhookWorld struct {
-	*localtest.Manual
-	baseURL string
-}
-
-func (w *webhookWorld) BaseURL() string { return w.baseURL }
 
 func (webhookInput) Workflow(webhookOutput)                           {}
 func (webhookRequestInput) Workflow(webhookRequestOutput)             {}
@@ -119,7 +111,7 @@ func TestWebhookTakesEveryRequest(t *testing.T) {
 	hook := waitForWebhook(t, ctx, world)
 	for _, body := range []string{`{"Value":40}`, `{"Value":2}`} {
 		response := httptest.NewRecorder()
-		rpc.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, rpc.WebhookPath+hook.Token, bytes.NewBufferString(body)))
+		core.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, core.WebhookPath+hook.Token, bytes.NewBufferString(body)))
 		if response.Code != http.StatusAccepted {
 			t.Fatalf("webhook response = %d %s", response.Code, response.Body)
 		}
@@ -157,7 +149,7 @@ func TestStaticWebhookResponseAnswersEveryRequest(t *testing.T) {
 	hook := waitForWebhook(t, ctx, world)
 	for range 2 {
 		response := httptest.NewRecorder()
-		rpc.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodGet, rpc.WebhookPath+hook.Token, nil))
+		core.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodGet, core.WebhookPath+hook.Token, nil))
 		if response.Code != http.StatusOK || response.Header().Get("X-Static") != "yes" || response.Body.String() != "thanks" {
 			t.Fatalf("static response = %d %v %q", response.Code, response.Header(), response.Body)
 		}
@@ -214,7 +206,7 @@ func testManualWebhook(t *testing.T, encrypted bool) {
 	}
 	hook := waitForWebhook(t, ctx, world)
 	response := httptest.NewRecorder()
-	rpc.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, rpc.WebhookPath+hook.Token, bytes.NewBufferString(`{"Value":42}`)))
+	core.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, core.WebhookPath+hook.Token, bytes.NewBufferString(`{"Value":42}`)))
 	if response.Code != http.StatusCreated || response.Header().Get("X-Workflow") != "done" || response.Body.String() != "accepted" {
 		t.Fatalf("manual response = %d %q %q", response.Code, response.Header().Get("X-Workflow"), response.Body.String())
 	}
@@ -250,9 +242,9 @@ func TestWebhookRequestKeepsMethodURLAndHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	hook := waitForWebhook(t, ctx, world)
-	request := httptest.NewRequest(http.MethodPut, rpc.WebhookPath+hook.Token+"?a=b", bytes.NewBufferString("raw body"))
+	request := httptest.NewRequest(http.MethodPut, core.WebhookPath+hook.Token+"?a=b", bytes.NewBufferString("raw body"))
 	request.Header.Set("X-Test", "header")
-	rpc.HTTPHandler(world, "").ServeHTTP(httptest.NewRecorder(), request)
+	core.Webhook(world).ServeHTTP(httptest.NewRecorder(), request)
 	output, err := run.Value(ctx)
 	if err != nil || output.Method != http.MethodPut || output.Header != "header" || output.Body != "raw body" {
 		t.Fatalf("request output = %#v, %v", output, err)
@@ -269,10 +261,7 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 	}
 	registry := new(workflow.Registry)
 	workflow.Register(registry, fn)
-	world := &webhookWorld{
-		Manual:  localtest.NewManual(t),
-		baseURL: "https://webhooks.example.com",
-	}
+	world := localtest.NewManual(t)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -286,7 +275,7 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 	}
 	registry2 := new(workflow.Registry)
 	workflow.Register(registry2, fn)
-	if err := execute(ctx, worlds.BoundExecutor{Executor: registry2, Runtime: core.NewRuntime(world)}, queued[0]); err != nil {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry2, Runtime: runtime.NewRuntime(world, runtime.WithBaseURL("https://webhooks.example.com"))}, queued[0]); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)
@@ -301,7 +290,7 @@ func TestCreateWebhookNeedsABaseURL(t *testing.T) {
 		_, err := workflow.CreateWebhook[webhookOutput](ctx)
 		return webhookSerializationOutput{}, err
 	})
-	world := &webhookWorld{Manual: localtest.NewManual(t)}
+	world := localtest.NewManual(t)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -313,7 +302,7 @@ func TestCreateWebhookNeedsABaseURL(t *testing.T) {
 	if len(queued) != 1 {
 		t.Fatalf("queued messages = %#v", queued)
 	}
-	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}, queued[0]); err != nil {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}, queued[0]); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run.Value(ctx); err == nil || !strings.Contains(err.Error(), "no base URL") {
@@ -388,7 +377,7 @@ func TestWebhookJSONRejectsMalformedPayload(t *testing.T) {
 	}
 	hook := waitForWebhook(t, ctx, world)
 	response := httptest.NewRecorder()
-	rpc.HTTPHandler(world, "").ServeHTTP(response, httptest.NewRequest(http.MethodPost, rpc.WebhookPath+hook.Token, bytes.NewBufferString("not JSON")))
+	core.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, core.WebhookPath+hook.Token, bytes.NewBufferString("not JSON")))
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("webhook response = %d", response.Code)
 	}

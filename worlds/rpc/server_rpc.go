@@ -14,11 +14,11 @@ import (
 	"github.com/fxamacker/cbor/v2"
 )
 
-// RPCContentType is the content type accepted and returned by HTTPHandler's
+// RPCContentType is the content type accepted and returned by Handler's
 // RPC endpoint.
 const RPCContentType = "application/cbor"
 
-// wireRequest is the CBOR envelope sent to an HTTPHandler RPC endpoint.
+// wireRequest is the CBOR envelope sent to an Handler RPC endpoint.
 type wireRequest struct {
 	// Method names the operation, such as "runs.get".
 	Method string `cbor:"method"`
@@ -29,7 +29,7 @@ type wireRequest struct {
 	RPCVersion *int `cbor:"rpcVersion,omitempty"`
 }
 
-// wireResponse is the CBOR envelope returned by an HTTPHandler RPC endpoint.
+// wireResponse is the CBOR envelope returned by an Handler RPC endpoint.
 type wireResponse struct {
 	Output cbor.RawMessage `cbor:"output,omitempty"`
 	Error  *wireError      `cbor:"error,omitempty"`
@@ -57,12 +57,12 @@ type wireError struct {
 	RetryAfter time.Duration `cbor:"retryAfter,omitempty"`
 	// Also names the other errors in the failure's chain, after the one
 	// Sentinel names, so a Go client matches each of them too.
-	Also []RPCErrorKind `cbor:"also,omitempty"`
+	Also []rpcFailureKind `cbor:"also,omitempty"`
 }
 
-// RPCErrorKind names one error of an RPC failure's chain, with the CBOR
+// rpcFailureKind names one error of an RPC failure's chain, with the CBOR
 // encoding of its fields when it is an error type.
-type RPCErrorKind struct {
+type rpcFailureKind struct {
 	Sentinel string          `cbor:"sentinel"`
 	Details  cbor.RawMessage `cbor:"details,omitempty"`
 }
@@ -197,7 +197,7 @@ func (e rpcVersionMismatchError) Error() string {
 }
 
 // rpcServer is what an RPC endpoint serves: a World, and the optional parts
-// of the RPC its HTTPHandler offers.
+// of the RPC its Handler offers.
 type rpcServer struct {
 	world      worlds.World
 	manifest   *worlds.Manifest
@@ -996,7 +996,7 @@ func newRPCError(err error) *wireError {
 		failure := &wireError{Code: kind.code, Message: err.Error(), Sentinel: kind.name, Details: details}
 		for _, other := range rpcErrors[index+1:] {
 			if details, ok := other.find(err); ok {
-				failure.Also = append(failure.Also, RPCErrorKind{Sentinel: other.name, Details: details})
+				failure.Also = append(failure.Also, rpcFailureKind{Sentinel: other.name, Details: details})
 			}
 		}
 		if conflict, ok := errors.AsType[*worlds.HookConflictError](err); ok {

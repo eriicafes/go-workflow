@@ -11,9 +11,10 @@ import "github.com/eriicafes/go-workflow/worlds"
 
 Package `worlds` defines the World contract that runs are recorded in, the
 workflow and step functions a World executes, and the Client. Package
-[`worlds/rpc`](/docs/reference/rpc) serves a World over HTTP and calls one, and
-package `worlds/core` holds the runtime that executes deliveries against a
-World through the Workflow SDK's native core. Full
+[`worlds/rpc`](/docs/reference/rpc) serves a World's RPC over HTTP and calls
+one, and package `core` holds the runtime that executes deliveries against a
+World through the Workflow SDK's native core, and the handlers of an app's
+webhook and flow routes. Full
 godoc is on
 [pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds).
 
@@ -24,7 +25,7 @@ tool builders, and people [implementing a World](/docs/worlds/custom).
 ## Functions and runtime
 
 `WorkflowFunction`, `StepFunction` and `Functions` are in package `worlds`. The
-runtime is in package `core` (`github.com/eriicafes/go-workflow/worlds/core`).
+runtime is in package `core` (`github.com/eriicafes/go-workflow/core`).
 
 `Functions` holds an app's workflow and step functions, each map keyed by
 name. Its zero value holds none.
@@ -58,8 +59,14 @@ type BoundExecutor struct {
 func (b BoundExecutor) Execute(ctx context.Context, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
 
 // package core
+const FlowPath = "/.well-known/workflow/v1/flow"
+const WebhookPath = "/.well-known/workflow/v1/webhook/"
+
 func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime
 func WithConcurrency(n int) RuntimeOption
+func WithBaseURL(baseURL string) RuntimeOption
+func Webhook(world worlds.World) http.Handler
+func WithHealthCheck(handler http.Handler) http.Handler
 func (*Runtime) Execute(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 ```
 
@@ -73,7 +80,7 @@ recorded input and returns its output.
 A World executes each delivery its queue makes with an `Executor`. A
 `workflow.Registry` is one, and so is a `Functions`: it executes the delivery
 on a `Runtime` with the workflows and steps it holds, and fails a run whose workflow it does not hold
-with `ErrWorkflowNotRegistered`. An [`rpc.RemoteExecutor`](/docs/reference/rpc#queue-deliveries) sends the delivery to a
+with `ErrWorkflowNotRegistered`. A [`remoteworld.Executor`](/docs/worlds/remote) sends the delivery to a
 Workflow SDK app instead (see [World Remote](/docs/tooling/world-remote)).
 `BoundExecutor` is an Executor with the Runtime it executes on, which a World
 builds from the executor it is given and `core.NewRuntime(world)`.
@@ -81,7 +88,16 @@ builds from the executor it is given and `core.NewRuntime(world)`.
 A Runtime runs each delivery through the native core, which reads the run,
 decides, and records events, while the Runtime makes the World calls it asks
 for, replays the registered workflow, and runs registered steps.
-`WithConcurrency` sets how many instances of the core it keeps for reuse.
+`WithConcurrency` sets how many instances of the core it keeps for reuse, and
+`WithBaseURL` the app's absolute public URL, which runs make webhook URLs
+under, `<BaseURL>/.well-known/workflow/v1/webhook/<token>`, and report in
+their metadata. Each World passes its own `Config.BaseURL`.
+
+`Webhook` serves the webhook requests of a World's runs; mount it at
+`WebhookPath+"{token}"`. `WithHealthCheck` wraps an app's flow route, mounted
+at `FlowPath`, to answer a request with a `__health` query parameter as the
+Workflow SDK's `withHealthCheck` does. Each World package's `Webhook` and
+`Flow` are built on them.
 
 `Runtime.Execute` handles one delivery of a `QueuePayload`, with the
 `QueueMeta` the World reports for it. A run's message whose `StepID` is empty
@@ -96,10 +112,10 @@ run never uses a Client it inherited.
 
 A health check message (`QueuePayload.HealthCheck`), the probe of the SDK's
 `healthCheck` and `workflow health`, belongs to no run: `Execute` answers it
-with `AnswerHealthCheck` as an SDK app does, writing `{"healthy": true,
+as an SDK app does, writing `{"healthy": true,
 "correlationId": ..., "specVersion": ..., "timestamp": ...}`, with the
 probe run's `encryptionPublicKey` when the World encrypts runs, to the stream
-`HealthCheckStreamName(id)` of `HealthCheckRunID(id)` and closing it. A lock
+`__health_check__<id>` of the run ID `wrun_hc_<id>` and closing it. A lock
 tick message (`QueuePayload.LockTick`) runs the World's `LocksTick`.
 
 `QueueMeta.MessageID` is the message's ID, the same on every delivery of it.
@@ -146,7 +162,6 @@ type World interface {
 	Storage
 	Queue
 	Streamer
-	BaseURL() string
 	Analytics() Analytics
 	Capabilities() Capabilities
 	Features() Features
@@ -216,7 +231,7 @@ A capability or feature being off does not remove a method. Without
 `Features().SetAttributes`, attribute writes are successful no-ops, and
 without `Features().Analytics`, `Analytics` returns nil. Without
 `CreateBatch`, the runtime writes events one at a time with `EventsCreate`.
-`Manifest`, `StreamRead`, and `Usage` describe what `rpc.HTTPHandler` serves, and
+`Manifest`, `StreamRead`, and `Usage` describe what `rpc.Handler` serves, and
 `Client.Spec` reports them.
 
 The capabilities a World declares choose the spec version of the runs it
@@ -537,9 +552,8 @@ func RedeliverAfter(timeout time.Duration) QueueHandlerResult
 ```
 
 A `Timeout` of zero is a handoff: the message is delivered again at once, and
-the redelivery does not count as an `Attempt`.
-[`rpc.NewQueueHandler`](/docs/reference/rpc#queue-deliveries) serves deliveries
-over HTTP.
+the redelivery does not count as an `Attempt`. A World package's `Flow`
+serves deliveries over HTTP, at `core.FlowPath`.
 
 ```go
 type QueueResult struct {
@@ -582,41 +596,36 @@ MAX_DELIVERIES_EXCEEDED`. A World with
 deployment affinity returns an error wrapping `ErrDeploymentUnavailable` when
 the addressed deployment no longer exists.
 
-### Routing
+### Workflow names
 
 ```go
 type Workflow[Out any] interface{ Workflow(Out) }
 
 func WorkflowName[In Workflow[Out], Out any]() string
-func Route[In Workflow[Out], Out any](queue string) QueueRoute
-func Routes(routes ...QueueRoute) map[string]string
 ```
 
 `Workflow` is satisfied by a workflow type, such as one embedding
 `workflow.Struct`. `WorkflowName` returns the name its runs are recorded under,
 `workflow//<package path>//<type name>`, and `StepName(fn)` the name a step
-function is recorded under, `step//<package path>//<name>`. `Routes(Route[W](queue), ...)` builds the
-`Config.Routes` of a World that routes deliveries by workflow.
+function is recorded under, `step//<package path>//<name>`.
 
 ### Retention
 
 ```go
-type WorkflowRetention struct {
-	Workflow  string
-	Retention time.Duration
-}
+type Retention struct{ /* unexported */ }
 
-func Retain[In Workflow[Out], Out any](retention time.Duration) WorkflowRetention
-func Retentions(retentions ...WorkflowRetention) map[string]time.Duration
-func RetentionFor(fallback time.Duration, retentions map[string]time.Duration, workflow string) time.Duration
-func MaxRetention(fallback time.Duration, retentions map[string]time.Duration) (longest time.Duration, negative bool)
+var RetainDefault, RetainNone Retention
+
+func ReadRunRetention(attributes map[string]string) Retention
+func RunDataExpired(run Run, now time.Time) bool
 ```
 
-`Retentions(Retain[W](retention), ...)` builds the `Config.Retentions` of a
-World that supports [retention](/docs/worlds#retention). `RetentionFor` returns how
-long finished runs of a workflow are kept, its entry or else the fallback, where
-zero keeps them. `MaxRetention` returns the longest retention and whether any
-is negative, for validating a configuration.
+`Retention` is how long a finished run's data is kept, as its `$retention`
+attribute records it: `RetainNone` (`"0"`) deletes the data as the run
+finishes, and `RetainDefault` leaves it to the World's
+[retention](/docs/worlds#retention), such as the Postgres and AWS Worlds'
+`Config.DataRetention`. `ReadRunRetention` reads it from a run's attributes,
+and `RunDataExpired` reports whether a run's data is gone at a time.
 
 ## Streamer
 
@@ -727,7 +736,7 @@ func SpecOf(world World) Spec
 ```
 
 `NewClient` is the Client of a World in the same process, and
-[`rpc.NewHTTPClient`](/docs/reference/rpc#http-client) the Client of a World
+[`rpc.NewClient`](/docs/reference/rpc#client) the Client of a World
 served over HTTP. `SpecOf` is the `Spec` of a World as a server of no manifest
 and no stream reads reports it.
 
@@ -735,10 +744,13 @@ and no stream reads reports it.
 
 ```go
 func NormalizeBaseURL(value string) (string, error)
+
+// package core
 func WithHealthCheck(handler http.Handler) http.Handler
 ```
 
-`WithHealthCheck` wraps an app's flow route, `/.well-known/workflow/v1/flow`,
+`NormalizeBaseURL` validates an app's base URL and removes its trailing slash.
+`core.WithHealthCheck` wraps an app's flow route, `/.well-known/workflow/v1/flow`,
 to answer a request with a `__health` query parameter as a Workflow SDK app
 does: `{"healthy": true, "endpoint": <path>, "specVersion": ...}` with CORS
 headers. A nil handler answers other requests with 404.
@@ -782,7 +794,7 @@ is the dated root key list the Postgres and AWS Worlds take as
 its ID, and `DeriveRunKey(root, label, runID)`. `RunKeysFor` resolves and caches a run's
 keys. `EncodeStreamFrame` and `SplitStreamFrames` write and read stream frames,
 and `PayloadMarshaler` and `PayloadUnmarshaler` let a type choose its encoding,
-as `rpc.WebhookRequest`, `rpc.WebhookResponse`, and `rpc.WebhookMetadata` do to be the SDK's
+as the webhook route's request, response, and metadata do to be the SDK's
 `Request`, `Response`, and `{respondWith}`.
 
 ## Errors

@@ -12,8 +12,9 @@ import localworld "github.com/eriicafes/go-workflow/worlds/local"
 The local World is the Go implementation of the Workflow SDK's local World,
 `@workflow/world-local`, for development and single-machine deployments. It
 stores runs, events, steps, waits, hooks, and stream chunks in a SQLite
-database, `world.db` in its data directory, and delivers queued work in-process
-from an in-memory queue. It needs no worker, queue service, or database server,
+database, `world.db` in its data directory, and delivers queued work from an
+in-memory queue, in process or to the app's flow route. It needs no worker,
+queue service, or database server,
 and keeps every run across restarts. The SQLite driver is `modernc.org/sqlite`,
 which needs no cgo.
 
@@ -35,6 +36,24 @@ if err := world.Prepare(ctx); err != nil {
 client := workflow.NewClient(world)
 ```
 
+To serve webhooks, and clients such as the [web UI](/docs/tooling/web-ui),
+mount the World's handlers:
+
+```go
+mux.Handle(core.WebhookPath+"{token}", localworld.Webhook(world))
+mux.Handle("/v1/workflow/", localworld.RPC(world)) // optional: clients and the web UI
+```
+
+Opened with a nil executor, the World posts each delivery to the app's flow
+route instead, as the Workflow SDK's local World does, and `Flow` executes
+it:
+
+```go
+world, err := localworld.Open(localworld.Config{}, nil)
+// ...
+mux.Handle(core.FlowPath, localworld.Flow(world, workflow.Registered()))
+```
+
 ## Configuration
 
 | Field | Default | Meaning |
@@ -42,17 +61,19 @@ client := workflow.NewClient(world)
 | `Dir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | Data directory, created with `0700` permissions. It holds `world.db`. |
 | `Tag` | untagged | Scopes the runs, hooks, and streams this World writes, such as a test's. See [Tags](#tags). |
 | `BaseURL` | `http://localhost:$PORT`, or port 3000 | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
-| `HTTPPrefix` | `/v1/workflow` | Path `HTTP(world)` serves the client endpoints under; `/` is the root. |
+| `FlowURL` | `core.FlowPath` under `WORKFLOW_LOCAL_BASE_URL`, or under `http://localhost:$PORT` and `BaseURL`'s path | The absolute URL of the app's flow route, which a World opened without an executor posts deliveries to. |
+| `HTTPPrefix` | `/v1/workflow` | Path `RPC(world)` serves the client endpoints under; `/` is the root. |
 | `Concurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `SkipRecovery` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
-| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `rpc.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to `time.Now`. |
 
 ## Lifecycle
 
-- **`Open(config, executor)`** returns a World that executes deliveries with
-  `executor`, such as the application's `workflow.Registry`. It reads no state.
+- **`Open(config, executor)`** returns a World that executes deliveries in
+  process with `executor`, such as the application's `workflow.Registry`, or
+  posts them to `Config.FlowURL` when `executor` is nil. It reads no state.
 - **`Prepare(ctx)`** opens the database, creating its schema in a new
   directory, begins delivering queued work, and queues the active runs of the
   World's tag again. Cancelling `ctx` stops delivery.
@@ -73,13 +94,21 @@ directory and tag.
 
 ## HTTP
 
-`localworld.HTTP(world, options...)` serves the RPC endpoint under
-`Config.HTTPPrefix` and the webhook endpoint at
-`/.well-known/workflow/v1/webhook/{token}` (`rpc.WebhookPath`), and `RPC`
-and `Webhook` return each endpoint on its own. The client
-endpoints are unauthenticated unless an option such as
-`rpc.WithClientToken` protects them. Serve
-`HTTP` to use the [web UI](/docs/tooling/web-ui) or a separate application process.
+`localworld.RPC(world, options...)` serves the RPC and stream endpoints under
+`Config.HTTPPrefix`, and `localworld.Webhook(world)` the webhook endpoint;
+mount it at `core.WebhookPath+"{token}"`
+(`/.well-known/workflow/v1/webhook/{token}`). The client endpoints are
+unauthenticated unless an option such as `rpc.WithClientToken` protects them.
+Serve `RPC` to use the [web UI](/docs/tooling/web-ui) or a separate
+application process.
+
+`localworld.Flow(world, executor)` serves the app's flow route; mount it at
+`core.FlowPath`. It serves only deliveries that carry the app's queue key in
+the `x-workflow-auth` header, which it writes to `queue-auth-key` in the data
+directory for the app's other processes to send, as the Workflow SDK's local
+World does, and answers others with 401. `WORKFLOW_QUEUE_AUTH=off` serves
+every delivery. It answers a request with a `__health` query parameter as
+`core.WithHealthCheck` does.
 
 ## Database
 

@@ -72,7 +72,7 @@ type Runtime interface {
 
 // Executor executes each delivery a World's queue makes, as the Workflow
 // SDK's queue handler does. Functions executes it with Go workflows on
-// runtime, and a RemoteExecutor sends it to a Workflow SDK app instead.
+// runtime, and a remoteworld.Executor sends it to a Workflow SDK app instead.
 //
 // Execute's result is the delivery's outcome: a result without a Timeout
 // acknowledges the message, one with a Timeout asks for it again, and an

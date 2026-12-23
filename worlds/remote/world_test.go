@@ -1,4 +1,4 @@
-package remote_test
+package remoteworld_test
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/remote"
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 )
 
 const token = "secret"
@@ -41,11 +41,11 @@ var greeter = func() *workflow.Registry {
 
 func TestAWorkflowRunsOnARemoteWorld(t *testing.T) {
 	app, served := serve(t, nil)
-	world, err := remote.Connect(context.Background(), remote.Config{URL: served, Token: token})
+	world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served, Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.Config.Handler = remote.Queue(world, greeter)
+	app.Config.Handler = remoteworld.Flow(world, greeter)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, greetInput{Name: "ada"})
@@ -60,7 +60,7 @@ func TestAWorkflowRunsOnARemoteWorld(t *testing.T) {
 
 func TestTheFlowRouteServesOnlyTheServer(t *testing.T) {
 	_, served := serve(t, nil)
-	world, err := remote.Connect(context.Background(), remote.Config{URL: served, Token: token})
+	world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served, Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestTheFlowRouteServesOnlyTheServer(t *testing.T) {
 	}
 	// By default a delivery must carry the World's token. One that does gets
 	// as far as reading the delivery.
-	flow := remote.Queue(world, greeter)
+	flow := remoteworld.Flow(world, greeter)
 	if code := post(flow, nil); code != http.StatusUnauthorized {
 		t.Fatalf("without the token: %d", code)
 	}
@@ -92,7 +92,7 @@ func TestTheFlowRouteServesOnlyTheServer(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	}
-	flow = remote.Queue(world, greeter, signed)
+	flow = remoteworld.Flow(world, greeter, signed)
 	if code := post(flow, map[string]string{"Authorization": "Bearer " + token}); code != http.StatusForbidden {
 		t.Fatalf("with the token alone: %d", code)
 	}
@@ -111,22 +111,22 @@ func TestTheWorldSendsItsHeader(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	}
-	_, served := serve(t, []rpc.HTTPOption{rpc.WithClientMiddleware(session)})
-	if _, err := remote.Connect(context.Background(), remote.Config{URL: served}); err == nil {
+	_, served := serve(t, []rpc.Option{rpc.WithClientMiddleware(session)})
+	if _, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served}); err == nil {
 		t.Fatal("connected without the session")
 	}
-	if _, err := remote.Connect(context.Background(), remote.Config{URL: served, Header: http.Header{"X-Session": {"ok"}}}); err != nil {
+	if _, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served, Header: http.Header{"X-Session": {"ok"}}}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestRunsRecordTheAppsDeployment(t *testing.T) {
 	app, served := serve(t, nil)
-	world, err := remote.Connect(context.Background(), remote.Config{URL: served, Token: token, DeploymentID: "dpl_a"})
+	world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served, Token: token, DeploymentID: "dpl_a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.Config.Handler = remote.Queue(world, greeter)
+	app.Config.Handler = remoteworld.Flow(world, greeter)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, greetInput{Name: "bo"})
@@ -146,9 +146,9 @@ func TestWorldVectors(t *testing.T) {
 	t.Parallel()
 	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		served := localtest.New(t, nil, localtest.WithClock(now))
-		server := httptest.NewServer(rpc.HTTPHandler(served, "/v1/workflow"))
+		server := httptest.NewServer(rpc.Handler(served, "/v1/workflow"))
 		t.Cleanup(server.Close)
-		world, err := remote.Connect(context.Background(), remote.Config{URL: server.URL + "/v1/workflow"})
+		world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: server.URL + "/v1/workflow"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,15 +159,15 @@ func TestWorldVectors(t *testing.T) {
 // serve starts the app, whose handler a test sets, and a server of a test
 // World that pushes deliveries to the app, and returns the app and the
 // server's URL.
-func serve(t *testing.T, options []rpc.HTTPOption) (*httptest.Server, string) {
+func serve(t *testing.T, options []rpc.Option) (*httptest.Server, string) {
 	t.Helper()
 	app := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(app.Close)
-	world := localtest.New(t, rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(app.URL + "/.well-known/workflow/v1/flow"), Token: token})
+	world := localtest.New(t, remoteworld.Executor{FlowURL: remoteworld.FlowURLString(app.URL + "/.well-known/workflow/v1/flow"), Token: token})
 	if options == nil {
-		options = []rpc.HTTPOption{rpc.WithClientToken(token)}
+		options = []rpc.Option{rpc.WithClientToken(token)}
 	}
-	server := httptest.NewServer(rpc.HTTPHandler(world, "/v1/workflow", options...))
+	server := httptest.NewServer(rpc.Handler(world, "/v1/workflow", options...))
 	t.Cleanup(server.Close)
 	return app, server.URL + "/v1/workflow"
 }

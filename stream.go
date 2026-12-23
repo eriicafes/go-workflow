@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/internal/envelope"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -73,7 +73,7 @@ func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
 	if err != nil {
 		return nil, err
 	}
-	core.OnStepReturn(ctx, writer.Close)
+	runtime.OnStepReturn(ctx, writer.Close)
 	return writer, nil
 }
 
@@ -494,6 +494,6 @@ func keyLookupError(runID worlds.RunID, err error) error {
 // runID, from start until now.
 func recordStreamSpan(ctx context.Context, name string, start time.Time, runID worlds.RunID, stream string, attributes ...attribute.KeyValue) {
 	attributes = append(attributes, attribute.String("workflow.run.id", string(runID)), attribute.String("workflow.stream.name", stream))
-	_, span := worlds.Tracer().Start(ctx, name, trace.WithTimestamp(start), trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attributes...))
+	_, span := runtime.Tracer().Start(ctx, name, trace.WithTimestamp(start), trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attributes...))
 	span.End()
 }

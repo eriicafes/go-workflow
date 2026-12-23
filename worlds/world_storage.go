@@ -976,10 +976,10 @@ func NewDeleteDataResult(results []RunsDeleteDataResult) RunsDeleteDataManyResul
 	return RunsDeleteDataManyResult{Summary: summary, Results: results}
 }
 
-// WaitFrom returns the wait correlationID of run runID as its events record
+// waitFrom returns the wait correlationID of run runID as its events record
 // it: created is its wait_created and completed its wait_completed, either
 // nil when the log has none.
-func WaitFrom(runID RunID, correlationID string, created, completed *Event) *Wait {
+func waitFrom(runID RunID, correlationID string, created, completed *Event) *Wait {
 	if created == nil && completed == nil {
 		return nil
 	}
@@ -1026,5 +1026,5 @@ func WaitOfEvents(runID RunID, correlationID string, events []Event) *Wait {
 			}
 		}
 	}
-	return WaitFrom(runID, correlationID, created, completed)
+	return waitFrom(runID, correlationID, created, completed)
 }

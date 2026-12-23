@@ -24,9 +24,6 @@ type queueRecord struct {
 	createdAt time.Time
 	notBefore *time.Time
 	schedule  string
-	// queue is the name of the queue in Config.Queues the message was routed
-	// to, or empty for the default queue.
-	queue string
 	// expire marks the message that deletes a finished run's data.
 	expire bool
 	// expiresAt is when the message stops living, from its Retention. Nil
@@ -34,7 +31,7 @@ type queueRecord struct {
 	expiresAt *time.Time
 }
 
-// Queue sends a message to the queue Config.Routes names for its workflow. A
+// Queue sends a message to the World's SQS queue. A
 // message with an IdempotencyKey is stored once while it lives, for
 // worlds.MinDeduplicationWindow from its first send, and a repeat returns the
 // first message's ID.
@@ -44,7 +41,7 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.Que
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
-	queue := w.target(w.route(input.QueueName))
+	queue := w.target()
 	delay := input.Opts.Delay
 	publishDelay := delay
 	if w.scheduler == nil {
@@ -70,9 +67,6 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.Que
 	}
 	if scheduled(publishDelay) {
 		item["schedule"] = avs(scheduleName(id))
-	}
-	if queue.name != "" {
-		item["queue"] = avs(queue.name)
 	}
 	if err := checkItemSize(item); err != nil {
 		return worlds.QueueResult{}, err
@@ -134,16 +128,6 @@ func queueItem(id string, input worlds.QueueParams, now time.Time) (map[string]d
 		"opts":      avs(string(opts)),
 		"createdAt": avs(stamp(now.Truncate(time.Millisecond))),
 	}), nil
-}
-
-// route returns the name of the queue in Config.Queues a message of
-// queueName is routed to: its workflow's route, or empty for the default
-// queue.
-func (w *World) route(queueName string) string {
-	if name, ok := worlds.QueueWorkflowName(queueName); ok {
-		return w.config.Routes[name]
-	}
-	return ""
 }
 
 // maxKeyAttempts bounds how often claimKey retries a claim that races with
@@ -229,7 +213,7 @@ func (w *World) queueRecord(ctx context.Context, id string) (queueRecord, bool, 
 	if err != nil || !found {
 		return queueRecord{}, false, err
 	}
-	record := queueRecord{queueName: read(item, "queueName"), createdAt: readTime(item, "createdAt"), notBefore: readTimePtr(item, "notBefore"), schedule: read(item, "schedule"), queue: read(item, "queue"), expire: readBool(item, "expire"), expiresAt: readTimePtr(item, "expiresAt")}
+	record := queueRecord{queueName: read(item, "queueName"), createdAt: readTime(item, "createdAt"), notBefore: readTimePtr(item, "notBefore"), schedule: read(item, "schedule"), expire: readBool(item, "expire"), expiresAt: readTimePtr(item, "expiresAt")}
 	if err := json.Unmarshal([]byte(read(item, "message")), &record.message); err != nil {
 		return queueRecord{}, false, fmt.Errorf("workflow/aws: decode queue record %s: %w", id, err)
 	}

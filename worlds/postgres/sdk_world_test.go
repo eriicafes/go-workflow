@@ -15,7 +15,7 @@ func TestSDKOpenReadsTheURLFromTheEnvironment(t *testing.T) {
 	url, schema := testSchema(t)
 	open := func() error {
 		t.Helper()
-		world, err := Open(context.Background(), Config{BaseURL: testBaseURL, Schema: schema})
+		world, err := Open(context.Background(), Config{BaseURL: testBaseURL, Schema: schema}, nil)
 		if err == nil {
 			world.Close()
 		}
@@ -42,7 +42,7 @@ func TestSDKPollIntervalDefaultsAndOverride(t *testing.T) {
 	pool := testPool(t, url, schema)
 	t.Setenv("WORKFLOW_POSTGRES_POLL_INTERVAL_MS", "")
 	for configured, want := range map[time.Duration]time.Duration{0: 500 * time.Millisecond, 2 * time.Second: 2 * time.Second} {
-		world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema, PollInterval: configured})
+		world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema, PollInterval: configured}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +58,7 @@ func TestSDKCloseLeavesACallerOwnedPoolOpen(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
 	pool := testPool(t, url, schema)
-	world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema})
+	world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

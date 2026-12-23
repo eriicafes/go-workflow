@@ -55,7 +55,7 @@ func TestRemoteVectorScripts(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			world := localtest.New(t, nil)
 			defer world.Close()
-			handler := rpc.HTTPHandler(world, "")
+			handler := rpc.Handler(world, "")
 			vars := map[string]any{}
 			for index, step := range vector["script"].([]any) {
 				step := step.(map[string]any)

@@ -22,7 +22,7 @@ func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
 	world := localtest.New(t, nil)
 	defer world.Close()
 	manifest := worlds.Functions{Workflows: map[string]worlds.WorkflowFunction{"workflow//example.com/app//Order": {}}}.Manifest()
-	handler := rpc.HTTPHandler(world, "", rpc.WithManifest(manifest))
+	handler := rpc.Handler(world, "", rpc.WithManifest(manifest))
 
 	var spec worlds.Spec
 	if err := cbor.Unmarshal(rpcOutput(t, handler, "world.spec", nil), &spec); err != nil {
@@ -63,7 +63,7 @@ func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
 }
 
 func TestClientManifestIsUnsupportedWithoutAManifest(t *testing.T) {
-	assertRPCError(t, rpcResponseOf(t, rpc.HTTPHandler(localtest.New(t, nil), ""), "client.manifest", nil), "unimplemented")
+	assertRPCError(t, rpcResponseOf(t, rpc.Handler(localtest.New(t, nil), ""), "client.manifest", nil), "unimplemented")
 }
 
 func TestManifestListsFunctionsByPackage(t *testing.T) {
@@ -115,7 +115,7 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 	}
 
 	var usage worlds.RunUsageAggregates
-	if err := cbor.Unmarshal(rpcOutput(t, rpc.HTTPHandler(world, ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: runID}), &usage); err != nil {
+	if err := cbor.Unmarshal(rpcOutput(t, rpc.Handler(world, ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: runID}), &usage); err != nil {
 		t.Fatal(err)
 	}
 	if usage.RunID != runID || usage.WorkflowName != "usage" || usage.StreamBytes != 5 || usage.Calls.Wait != 1 {
@@ -139,7 +139,7 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 }
 
 func TestRunUsageOfAMissingRunIsNotFound(t *testing.T) {
-	response := rpcResponseOf(t, rpc.HTTPHandler(localtest.New(t, nil), ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
+	response := rpcResponseOf(t, rpc.Handler(localtest.New(t, nil), ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
 	assertRPCError(t, response, "not_found")
 }
 
@@ -154,7 +154,7 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(rpc.HTTPHandler(world, ""))
+	server := httptest.NewServer(rpc.Handler(world, ""))
 	defer server.Close()
 
 	response, err := http.Get(server.URL + httpPrefix + "/runs/" + string(runID) + "/streams/out?startIndex=1")
@@ -188,7 +188,7 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 }
 
 func TestStreamReadNeedsTheClientToken(t *testing.T) {
-	handler := rpc.HTTPHandler(localtest.New(t, nil), "", rpc.WithClientToken("secret"))
+	handler := rpc.Handler(localtest.New(t, nil), "", rpc.WithClientToken("secret"))
 	request := httptest.NewRequest(http.MethodGet, httpPrefix+"/runs/wrun_x/streams/out", nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 )
 
 // LockOptions holds the options of a CreateLock call.
@@ -103,7 +103,7 @@ func CreateLock(ctx context.Context, key string, options ...LockOptions) *Result
 	if option.Concurrency < 0 {
 		return &Result[*LockSlot]{err: errors.New("workflow: lock concurrency must be at least 1")}
 	}
-	call := core.DurableLock(core.DurableLockOptions{
+	call := runtime.DurableLock(runtime.DurableLockOptions{
 		Execution:        execution,
 		Key:              key,
 		Concurrency:      uint64(option.Concurrency),
@@ -143,7 +143,7 @@ func (s *LockSlot) Release(ctx context.Context) (LockRelease, error) {
 		s.released = true
 		execution.ReleaseLock(s.lockID)
 	}
-	id := core.ReleaseID(s.lockID)
+	id := runtime.ReleaseID(s.lockID)
 	release := &Result[LockRelease]{
 		id:      id,
 		settled: func() bool { return execution.Settled(id) },
@@ -197,7 +197,7 @@ func CreateRateLimit(ctx context.Context, options RateLimitOptions) *Result[stru
 	if !ok {
 		return &Result[struct{}]{err: ErrNoWorkflow}
 	}
-	call := core.DurableRateLimit(core.DurableRateLimitOptions{
+	call := runtime.DurableRateLimit(runtime.DurableRateLimitOptions{
 		Execution:        execution,
 		Key:              options.Key,
 		Limit:            uint64(max(options.Limit, 0)),
