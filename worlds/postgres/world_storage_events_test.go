@@ -2,6 +2,7 @@ package postgresworld
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -11,14 +12,16 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// admission returns the decision recorded for a start hook candidate.
-func admission(t *testing.T, world *World, runID worlds.RunID) (decision, conflicting string) {
+// rejection returns the run a start hook candidate's recorded refusal
+// names, or "" when none is recorded.
+func rejection(t *testing.T, world *World, runID worlds.RunID) string {
 	t.Helper()
-	err := world.pool.QueryRow(context.Background(), `SELECT decision, coalesce(conflicting_run_id, '') FROM workflow_start_hook_admissions WHERE run_id = $1`, runID).Scan(&decision, &conflicting)
+	var conflicting string
+	err := world.pool.QueryRow(context.Background(), `SELECT coalesce(max(conflicting_run_id), '') FROM workflow_start_hook_rejections WHERE run_id = $1`, runID).Scan(&conflicting)
 	if err != nil {
-		t.Fatalf("decision of %s: %v", runID, err)
+		t.Fatalf("rejection of %s: %v", runID, err)
 	}
-	return decision, conflicting
+	return conflicting
 }
 
 func count(t *testing.T, world *World, query string, args ...any) int {
@@ -31,9 +34,8 @@ func count(t *testing.T, world *World, query string, args ...any) int {
 }
 
 // TestStartHookRefusalCommitsWithItsDecision checks a refused candidate's
-// decision is recorded by the write that refuses it, which creates no run
-// and no hook, and that an admission deletes the decisions past every
-// candidate's window.
+// refusal is recorded by the write that refuses it, which creates no run
+// and no hook, and that the candidate is refused again with it.
 func TestStartHookRefusalCommitsWithItsDecision(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
@@ -43,28 +45,21 @@ func TestStartHookRefusalCommitsWithItsDecision(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: owner, WorkflowName: "w", StartHook: start}); err != nil {
 		t.Fatal(err)
 	}
-	if decision, _ := admission(t, world, owner); decision != "accepted" {
-		t.Fatalf("owner's decision = %q", decision)
+	if conflicting := rejection(t, world, owner); conflicting != "" {
+		t.Fatalf("owner refused by %q", conflicting)
 	}
-	// Decisions older and younger than the window plus an hour.
-	for id, age := range map[string]time.Duration{"wrun_lapsed": 26 * time.Hour, "wrun_kept": 24*time.Hour + 30*time.Minute} {
-		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_start_hook_admissions (run_id, token, decision, created_at) VALUES ($1, 'old', 'accepted', now() - make_interval(secs => $2))`, id, age.Seconds()); err != nil {
-			t.Fatal(err)
+	for range 2 {
+		_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: refused, WorkflowName: "w", StartHook: start})
+		conflict, ok := errors.AsType[*worlds.HookConflictError](err)
+		if !ok || conflict.RunID != owner || conflict.Token != start.Token {
+			t.Fatalf("conflicting start = %v, want a conflict naming %s", err, owner)
 		}
-	}
-	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: refused, WorkflowName: "w", StartHook: start})
-	conflict, ok := errors.AsType[*worlds.HookConflictError](err)
-	if !ok || conflict.RunID != owner || conflict.Token != start.Token {
-		t.Fatalf("conflicting start = %v, want a conflict naming %s", err, owner)
-	}
-	if decision, conflicting := admission(t, world, refused); decision != "rejected" || conflicting != string(owner) {
-		t.Fatalf("refused candidate's decision = %q by %q", decision, conflicting)
+		if conflicting := rejection(t, world, refused); conflicting != string(owner) {
+			t.Fatalf("refused candidate's refusal names %q", conflicting)
+		}
 	}
 	if runs, hooks := count(t, world, `SELECT count(*) FROM workflow_runs WHERE id = $1`, refused), count(t, world, `SELECT count(*) FROM workflow_hooks WHERE run_id = $1`, refused); runs != 0 || hooks != 0 {
 		t.Fatalf("refused candidate left %d runs and %d hooks", runs, hooks)
-	}
-	if lapsed, kept := count(t, world, `SELECT count(*) FROM workflow_start_hook_admissions WHERE run_id = 'wrun_lapsed'`), count(t, world, `SELECT count(*) FROM workflow_start_hook_admissions WHERE run_id = 'wrun_kept'`); lapsed != 0 || kept != 1 {
-		t.Fatalf("decisions after an admission: lapsed %d, within the window %d", lapsed, kept)
 	}
 }
 
@@ -105,7 +100,7 @@ func TestConcurrentStartHookAdmissions(t *testing.T) {
 	group.Wait()
 	close(answers)
 	var winner worlds.RunID
-	if err := a.pool.QueryRow(ctx, `SELECT run_id FROM workflow_hooks WHERE token = 'raced' AND claims_token`).Scan(&winner); err != nil {
+	if err := a.pool.QueryRow(ctx, `SELECT run_id FROM workflow_hook_tokens WHERE token = 'raced'`).Scan(&winner); err != nil {
 		t.Fatal(err)
 	}
 	created := 0
@@ -125,9 +120,9 @@ func TestConcurrentStartHookAdmissions(t *testing.T) {
 		t.Fatalf("copies of the accepted candidate created %d runs", created)
 	}
 	for _, runID := range runs {
-		decision, conflicting := admission(t, a, runID)
-		if want := runID == winner; (decision == "accepted") != want || !want && conflicting != string(winner) {
-			t.Fatalf("decision of %s = %q by %q, winner %s", runID, decision, conflicting, winner)
+		conflicting := rejection(t, a, runID)
+		if want := runID == winner; want && conflicting != "" || !want && conflicting != string(winner) {
+			t.Fatalf("%s refused by %q, winner %s", runID, conflicting, winner)
 		}
 	}
 	if n := count(t, a, `SELECT count(*) FROM workflow_runs`); n != 1 {
@@ -135,9 +130,8 @@ func TestConcurrentStartHookAdmissions(t *testing.T) {
 	}
 }
 
-// TestResumeOfAFinishedRun checks a resume carrying a resume ID finds its
-// run finished before it looks for the hook, which went with the run, while
-// a hook_received without one looks for its hook first.
+// TestResumeOfAFinishedRun checks a resume of a hook its finished run
+// deleted is refused as the hook's, with or without a resume ID.
 func TestResumeOfAFinishedRun(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
@@ -157,8 +151,8 @@ func TestResumeOfAFinishedRun(t *testing.T) {
 	data, _ := worlds.EncodeHookReceived([]byte(`"late"`), "w")
 	received := worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_a", Data: data}
 	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: received, ResumeID: "resume_late"})
-	if _, ok := errors.AsType[*worlds.RunExpiredError](err); !ok {
-		t.Fatalf("resume of a finished run = %v, want a *RunExpiredError", err)
+	if _, ok := errors.AsType[*worlds.HookNotFoundError](err); !ok {
+		t.Fatalf("resume of a finished run = %v, want a *HookNotFoundError", err)
 	}
 	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: received})
 	if _, ok := errors.AsType[*worlds.HookNotFoundError](err); !ok {
@@ -188,14 +182,14 @@ func TestResumeStoresItsPayloadDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	var digest string
-	if err := world.pool.QueryRow(ctx, `SELECT coalesce(resume_payload_digest, '') FROM workflow_events WHERE run_id = $1 AND id = $2`, runID, first.EventID).Scan(&digest); err != nil || digest != worlds.ResumeDigest([]byte(`"one"`)) {
+	if err := world.pool.QueryRow(ctx, `SELECT coalesce(payload_digest, '') FROM workflow_hook_resumes WHERE run_id = $1 AND resume_id = 'resume_a' AND slot = $2`, runID, slotOf(new(string(first.EventID)))).Scan(&digest); err != nil || digest != worlds.ResumeDigest([]byte(`"one"`)) {
 		t.Fatalf("stored digest = %q err=%v", digest, err)
 	}
 	if repeat, err := resume(`"one"`); err != nil || repeat.EventID != first.EventID || repeat.Allocated != 0 {
 		t.Fatalf("repeated resume = %#v err=%v", repeat, err)
 	}
-	if _, err := resume(`"two"`); !errors.Is(err, worlds.ErrEventInvalid) {
-		t.Fatalf("resume repeated with another payload = %v, want ErrEventInvalid", err)
+	if _, err := resume(`"two"`); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("resume repeated with another payload = %v, want ErrEntityConflict", err)
 	}
 }
 
@@ -216,7 +210,7 @@ func TestForceClaimedRefusalNamesTheTokensHolder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	data, _ := worlds.EncodeHookReceived([]byte(`"late"`), "w")
+	data, _ := json.Marshal(worlds.DataHookReceived{Payload: []byte(`"late"`), WorkflowName: "w", Token: "chained"})
 	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runs[0], Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_0", Data: data}})
 	claimed, ok := errors.AsType[*worlds.HookForceClaimedError](err)
 	if !ok || claimed.Token != "chained" || claimed.RunID != runs[2] || claimed.HookID != "hook_2" {
@@ -269,7 +263,7 @@ func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
 	step := batchEvent(t, worlds.EventTypeStepCreated, "step", worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
 	step.ConsumedThrough = new(uint64(3))
 	batch, err := batchInBand(t, world, runID, step, batchEvent(t, worlds.EventTypeWaitCreated, "wait_in", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)}))
-	if err != nil || batch.Results[0].Err != nil || batch.Results[0].Event == nil || batch.Results[0].Step == nil || batch.Results[1].Event != nil {
+	if err != nil || batch.Results[0].Err != nil || batch.Results[0].Event == nil || batch.Results[0].Step == nil || batch.Results[1].Wait == nil {
 		t.Fatalf("batch = %+v err=%v", batch, err)
 	}
 	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})

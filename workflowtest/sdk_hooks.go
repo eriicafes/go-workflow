@@ -697,7 +697,7 @@ func conformSDKStartHook(t *testing.T, world worlds.World) {
 	t.Run("resilient run_started", func(t *testing.T) {
 		runID := conformRunID("sdk_start_resilient")
 		token := fmt.Sprintf("order:%s", runID)
-		data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "conformance", Input: []byte(`"input"`), StartHook: &worlds.StartHook{Token: token}})
+		data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "conformance", DeploymentID: "conformance", Input: []byte(`"input"`), StartHook: &worlds.StartHook{Token: token}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -260,7 +260,7 @@ func TestRateEventsInABatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		expectRefusal(t, out.Results[0].Err, worlds.ErrEventInvalid, "in band")
+		expectRefusal(t, out.Results[0].Err, worlds.ErrEventInvalid, "(in-band)")
 		// Lock writes are not batched.
 		_, err = w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{newLockCall("db", 1, time.Hour)}})
 		expectRefusal(t, err, worlds.ErrEventInvalid, "cannot be written in a batch")
@@ -275,7 +275,7 @@ func lateTwice(t *testing.T, w *World, expiresAt time.Time) (worlds.RunID, world
 	commitCall(t, w, runID, newRateCall(nil))
 	waiting := commitCall(t, w, runID, newRateCall(map[string]any{"expiresAt": expiresAt}))
 	for _, lateWakes := range []uint32{1, 2} {
-		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(worlds.RateGrace(time.Minute, lateWakes-1) + time.Millisecond)))
+		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(rateGrace(time.Minute, lateWakes-1) + time.Millisecond)))
 		commitCall(t, w, runID, newRateCall(nil))
 		waiting = commitCall(t, w, runID, rateAcquired(t, w, runID, waiting))
 		if waiting.EventType != worlds.EventTypeRateCreated || decode[rateData](t, waiting.Data).LateWakes != lateWakes {

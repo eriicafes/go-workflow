@@ -24,7 +24,7 @@ func conformConcurrentAppends(t *testing.T, a, b worlds.World) {
 		group.Go(func() {
 			for i := range perWriter {
 				correlation := fmt.Sprintf("wait_%d_%d", writer, i)
-				if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: correlation}}); err != nil {
+				if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: correlation, Data: conformWaitData}}); err != nil {
 					errs <- err
 				}
 			}

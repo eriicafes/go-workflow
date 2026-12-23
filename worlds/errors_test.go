@@ -165,26 +165,6 @@ func TestSDKErrorsAreRecordedAsTheSDKsTypes(t *testing.T) {
 	}
 }
 
-func TestIsEventRefusalMatchesRefusalsOnly(t *testing.T) {
-	for _, test := range []struct {
-		err  error
-		want bool
-	}{
-		{nil, false},
-		{worlds.ErrEntityConflict, true},
-		{fmt.Errorf("wrapped: %w", &worlds.RunExpiredError{}), true},
-		{errors.Join(errors.New("storage"), worlds.ErrStepNotFound), true},
-		{&worlds.HookConflictError{RunID: "wrun_1"}, true},
-		{&worlds.TooEarlyError{RetryAfter: time.Second}, true},
-		{errors.New("storage"), false},
-		{worlds.ErrRunNotFound, false},
-	} {
-		if got := worlds.IsEventRefusal(test.err); got != test.want {
-			t.Errorf("IsEventRefusal(%v) = %v, want %v", test.err, got, test.want)
-		}
-	}
-}
-
 func TestHookErrorsAreRecordedAsTheSDKsTypes(t *testing.T) {
 	conflict := roundTripError(t, &worlds.HookConflictError{Token: "tok", RunID: "wrun_1", Start: true})
 	var gotConflict *worlds.HookConflictError

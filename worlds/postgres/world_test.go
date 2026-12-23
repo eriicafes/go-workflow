@@ -47,11 +47,7 @@ func TestWorldVectors(t *testing.T) {
 	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		url, schema := testSchema(t)
 		return testWorld(t, testPool(t, url, schema), Config{Now: now})
-	}, workflowtest.Divergences{
-		// The vector's digest is a placeholder, which the SDK's Postgres World
-		// refuses as it does not match the payload.
-		"a hook is created, receives and is disposed": {4: "a resume digest that does not match its payload is refused"},
-	})
+	}, nil)
 }
 
 // TestOpenRequiresAURL clears the environment Open falls back to, so it
@@ -308,7 +304,7 @@ func TestConcurrentForcedClaims(t *testing.T) {
 	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_events WHERE type = $1`, worlds.EventTypeHookDisposed).Scan(&forced); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_hooks WHERE token = 'forced' AND claims_token`).Scan(&holders); err != nil {
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_hook_tokens WHERE token = 'forced'`).Scan(&holders); err != nil {
 		t.Fatal(err)
 	}
 	if forced != claimants-1 || holders != 1 {

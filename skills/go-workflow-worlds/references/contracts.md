@@ -12,26 +12,30 @@ the batch with the same correlation ID is refused too.
 An event that repeats a creation the log holds is refused with
 `ErrEntityConflict`: a second `step_created`, `wait_created`,
 `wait_completed`, or `hook_created`, an inline step's creating `step_started`
-(`worlds.StartCreatesStep`), or a workflow `attr_set`
-(`worlds.WorkflowAttrSet`) with a recorded correlation ID. A `run_started` of
+(`worlds.StartCreatesStep`), or a workflow `attr_set` with a recorded
+correlation ID. A `run_started` of
 a running run appends nothing and returns no event (or `ErrEntityConflict`), a
 `run_cancelled` of a cancelled run is appended without changing the run, and
 a `step_started` for a started step is a new attempt, not a repeat.
-A finished run refuses events as `worlds.FinishedRunRefusal` says: a
+A finished run refuses events: a
 transition or a new step, wait, hook, or attribute with `ErrEntityConflict`
 (also matching a `*RunExpiredError`), another attempt or a result of a step that
 is not running with a `*RunExpiredError`, and a `wait_completed` with
 `ErrEventNotFound`. It records a running step's result or retry. A
 `wait_completed` needs its `wait_created` (`ErrEventNotFound`), and on a run
 of spec version 9 or later only an in-band one is accepted
-(`worlds.CheckWaitCompletion`, `ErrWaitCompletionOutOfBand`). Step events
-follow `worlds.CheckStepEvent` (`ErrStepNotFound`, `ErrEntityConflict` for a
-finished step, `*worlds.TooEarlyError` before a retry is due). A new run
-follows `worlds.CheckRunCreation` (a ULID run ID minted within a day before
-and five minutes after now, and attribute limits), an `attr_set` follows
-`worlds.CheckAttrSet` (`ErrAttributeInvalid`). A World may refuse a resume
-whose digest does not match its payload (`worlds.CheckResumeDigest`), as the
-SDK's Postgres World does and the Postgres and AWS Worlds do. `hook_disposed`
+(`ErrWaitCompletionOutOfBand`). A step event needs its step
+(`ErrStepNotFound`), is refused with `ErrEntityConflict` for a finished step,
+and a `step_started` before a retry is due with a `*worlds.TooEarlyError`. A
+new run needs a ULID run ID minted within `worlds.RunIDMaxAge` (a day) before
+and `worlds.RunIDMaxLead` (five minutes) after now, and attributes within
+`worlds.CheckAttributes`' limits; an `attr_set` follows `worlds.CheckAttrSet`
+(`ErrAttributeInvalid`). A World may refuse a resume whose digest is not
+`worlds.ResumeDigest` of its payload, as the SDK's Postgres World does and the
+Postgres and AWS Worlds do. The local, Postgres and AWS Worlds decide all of
+this with the Workflow SDK's World rules, run by the native core
+(`runtime.Decide` in `internal/runtime/rules.go`), inside the transaction
+they commit in. `hook_disposed`
 and `hook_received` need a hook of the same run (`*HookNotFoundError`), so a repeated disposal is refused.
 
 Preserve event order, correlation IDs, timestamps, pagination, ResolveData,
@@ -163,31 +167,33 @@ lock files as references.
 
 The World decides each call and commits the decision in place of the
 request, atomically with the event write, in one transaction or under one
-lock on the key. It applies the shared sans-IO rules rather than its own:
+lock on the key. The local, Postgres and AWS Worlds decide them with the
+Workflow SDK's World rules, run by the native core (`runtime.Decide`):
 
-- Rate limits (`worlds/rate_limits.go`): store each key's tat. A
-  `rate_created` is checked with `ValidateRateLimitCall` and
-  `CheckRateLimitKeyAllowed`, reserved with `DecideRateLimit`, and commits
-  `rate_acquired` when the slot is now, `rate_created` with `AcquireAt` when
-  it is later, or `rate_failed` past the call's deadline, which reserves
-  nothing. A `rate_acquired` before its slot is a `*worlds.TooEarlyError`;
-  after it, `DecideRateWake` admits it, reserves it again, or fails it.
+- Rate limits: store each key's tat. A `rate_created` is checked
+  (`ErrRateLimitCallInvalid`, and a key in the reserved `$` namespace unless
+  the call allows it), reserved by GCRA, and commits `rate_acquired` when the
+  slot is now, `rate_created` with `AcquireAt` when it is later, or
+  `rate_failed` past the call's deadline, which reserves nothing. A
+  `rate_acquired` before its slot is a `*worlds.TooEarlyError`; after it, the
+  call goes ahead within its grace, is reserved again, or fails.
 - Locks (`worlds/locks.go`): store each key's `LockKeyState`, and each
-  call's `LockClosedCall` with its run. A `lock_created` is checked with
-  `ValidateLockCall` and decided with `DecideLockAcquire`; commit what
-  `LockStateEventData` returns. A `lock_acquired` while the call still waits
-  keeps the key's new state but commits nothing: refuse it with a
+  call's `LockClosedCall` with its run. A `lock_created` is checked
+  (`ErrLockCallInvalid`) and holds a slot, waits in the key's queue, or fails
+  with a full waitlist. A `lock_acquired` while the call still waits keeps
+  the key's new state but commits nothing: refuse it with a
   `*worlds.TooEarlyError` carrying `RetryAt`, `LockTick` and `LockHandoffs`.
-  A `lock_released` is decided with `DecideLockRelease`.
+  A `lock_released` gives the slot back, or reports a lease that ran out.
 - Refuse a lock write for good, committing nothing, with a
   `*worlds.LockRefusedError` and its SDK code: `LockRequestMismatch`,
   `LockAcquiredWithoutCreated`, `LockNotHeld` or `LockCallUnknown`.
 - Return the decision's handoffs on the write's result (`LockHandoffs`), and
   with `LockTicks` the tick that serves the key's queue (`LockTick`), so the
   runtime wakes the waiters' runs.
-- When a run ends, reclaim its lock calls with `DecideLockClose` and
-  `LockClosedReclaimed`, in the transaction that ends it.
-- `LocksTick` runs a tick the World named: it does the key's housekeeping,
+- When a run ends, reclaim its lock calls as `LockClosedReclaimed`, in the
+  transaction that ends it.
+- `LocksTick` runs a tick the World named: it does the key's housekeeping
+  (`worlds.DecideLockRelease` with no call),
   returns the handoffs, and names the next tick while calls of the
   deployment still wait. Tick IDs pass `worlds.IsLockTickID`; refuse one the
   World never named with an error matching `ErrEventInvalid`. The tick
@@ -203,8 +209,8 @@ is dropped (a deleted run's new stream is closed as it is first written), or
 refused with `ErrStreamClosed` where the backend refuses it, as Vercel's does. Closing a closed stream does nothing. Lists take their defaults
 from `Pagination.WithDefaults`: newest first for runs and steps, oldest first
 for hooks and events, with each World's own default page size. Refuse
-events on a run of a newer spec version with a `*RunNotSupportedError`
-(`worlds.CheckRunSpecVersion`). A `StreamWriteSession` from `StreamsCreateWriteSession` keeps its
+events on a run of a spec version newer than `worlds.SpecVersionLocks` with a
+`*RunNotSupportedError`. A `StreamWriteSession` from `StreamsCreateWriteSession` keeps its
 writes in order; Release ends the writer without closing the stream, Dispose
 does so after a failed write, and Close closes it for every writer.
 
@@ -221,8 +227,8 @@ finishes its data is deleted: its inputs, outputs, errors, event payloads,
 hook metadata and stream chunks, while the run reads as expired
 (`worlds.RunDataExpired`). `MetadataRetention` is how long until the run and
 everything recorded for it are deleted. Zero keeps them. A run whose
-`$retention` attribute is `"0"` (`worlds.ReadRunRetention`) loses its data as
-it finishes.
+`$retention` attribute is `"0"` (`worlds.RetainNone`) loses its data as it
+finishes.
 
 Delete a run only once it is terminal and its retention has passed since
 `CompletedAt`. Never delete a pending or running run, however old. A hook whose

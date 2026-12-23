@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -17,11 +18,6 @@ import (
 
 // maxBatchWrite is DynamoDB's BatchWriteItem request limit.
 const maxBatchWrite = 25
-
-// finishes reports whether an event of type t makes its run terminal.
-func finishes(t worlds.EventType) bool {
-	return t == worlds.EventTypeRunCompleted || t == worlds.EventTypeRunFailed || t == worlds.EventTypeRunCancelled
-}
 
 // scheduleExpiry deletes a finished run's data when its ExpiredAt has
 // passed, and otherwise queues the deletion for its ExpiredAt. A deletion that
@@ -116,6 +112,7 @@ func (w *World) expireMetadata(ctx context.Context, run worlds.Run) error {
 		if err != nil {
 			return err
 		}
+		keys = append(keys, disposalKey(id))
 		if !found {
 			continue
 		}
@@ -175,9 +172,9 @@ func (w *World) purgeRun(ctx context.Context, runID worlds.RunID) (alreadyExpire
 		if _, err := w.dynamo.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 			TableName:                 awsv2.String(w.config.TableName),
 			Key:                       runKey(string(runID)),
-			UpdateExpression:          awsv2.String("SET expiredAt = :now"),
+			UpdateExpression:          awsv2.String("SET expiredAt = :now, version = :version"),
 			ConditionExpression:       awsv2.String("attribute_exists(pk)"),
-			ExpressionAttributeValues: map[string]ddb.AttributeValue{":now": avs(stamp(now))},
+			ExpressionAttributeValues: map[string]ddb.AttributeValue{":now": avs(stamp(now)), ":version": avn(rand.Int64())},
 		}); err != nil {
 			return false, err
 		}

@@ -21,8 +21,8 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "orphans"}); err != nil {
 		t.Fatal(err)
 	}
-	resumeAt := time.Now().Add(200 * time.Millisecond).UTC()
-	inline, _ := json.Marshal(worlds.DataStepStarted{StepName: "inline", Inline: true})
+	resumeAt := time.Now().Add(200 * time.Millisecond).UTC().Truncate(time.Millisecond)
+	inline, _ := json.Marshal(worlds.DataStepStarted{StepName: "inline", Input: []byte(`[]`), Inline: true})
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		// An inline step a dead process was running, and a queued step,

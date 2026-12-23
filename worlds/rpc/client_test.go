@@ -52,7 +52,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 				if mode == "HTTP resume" {
 					client = rpc.NewClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
 				}
-				if err := client.HooksResume(ctx, worlds.ClientHooksResumeParams{Token: "racing-token", Data: []byte(`42`)}); err == nil || !strings.Contains(err.Error(), "hook token was force claimed") {
+				if err := client.HooksResume(ctx, worlds.ClientHooksResumeParams{Token: "racing-token", Data: []byte(`42`)}); err == nil || !strings.Contains(err.Error(), "was force-claimed by another workflow") {
 					t.Fatalf("resume race error=%v", err)
 				}
 			}

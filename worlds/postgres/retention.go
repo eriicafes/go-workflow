@@ -83,14 +83,15 @@ func (w *World) retentionLoop(ctx context.Context) {
 }
 
 // expireRuns deletes the data of up to expireBatch runs whose expired_at has
-// passed and whose rows still hold it, in one transaction. Runs another
-// worker is purging are skipped. It returns how many runs it purged.
+// passed and whose rows still hold it, in one transaction, each under its
+// run's lock. A run another worker purged meanwhile is left alone. It
+// returns how many runs it found due.
 func (w *World) expireRuns(ctx context.Context) (int, error) {
-	purged := 0
+	due := 0
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, w.q(`SELECT id FROM workflow.workflow_runs
 			WHERE expired_at <= $2 AND NOT data_purged
-			ORDER BY expired_at LIMIT $1 FOR UPDATE SKIP LOCKED`), expireBatch, w.now())
+			ORDER BY id LIMIT $1`), expireBatch, w.now())
 		if err != nil {
 			return err
 		}
@@ -99,14 +100,23 @@ func (w *World) expireRuns(ctx context.Context) (int, error) {
 			return err
 		}
 		for _, id := range ids {
-			if err := w.purgeRunData(ctx, tx, id); err != nil {
+			if err := w.lockRecord(ctx, tx, lockOfRun, string(id)); err != nil {
 				return err
 			}
+			var still bool
+			if err := tx.QueryRow(ctx, w.q(`SELECT EXISTS (SELECT 1 FROM workflow.workflow_runs WHERE id = $1 AND expired_at <= $2 AND NOT data_purged)`), id, w.now()).Scan(&still); err != nil {
+				return err
+			}
+			if still {
+				if err := w.purgeRunData(ctx, tx, id); err != nil {
+					return err
+				}
+			}
 		}
-		purged = len(ids)
+		due = len(ids)
 		return nil
 	})
-	return purged, err
+	return due, err
 }
 
 // drain calls batch until it handles fewer than expireBatch runs or fails.
@@ -127,33 +137,43 @@ func (w *World) drain(ctx context.Context, what string, batch func(context.Conte
 
 // sweepRuns deletes up to expireBatch runs that finished more than
 // Config.MetadataRetention ago, with every row of them, in one transaction,
-// recording each in workflow_swept_runs. A run with a hook whose token is
-// still retained is kept, and runs another worker is deleting are skipped.
-// It returns how many runs it deleted.
+// each under its run's lock, recording each in workflow_swept_runs. A run
+// with a hook whose token is still retained is kept. It returns how many
+// runs it deleted.
 func (w *World) sweepRuns(ctx context.Context) (int, error) {
 	deleted := 0
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
 		now := w.now()
-		rows, err := tx.Query(ctx, w.q(`SELECT r.id FROM workflow.workflow_runs r
-			WHERE r.completed_at < $2 AND r.status IN ('completed', 'failed', 'cancelled')
-				AND NOT EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id AND h.token_retention_until > $3)
-			ORDER BY r.completed_at LIMIT $1 FOR UPDATE OF r SKIP LOCKED`), expireBatch, now.Add(-w.metadataRetention), now)
+		const finished = `r.completed_at < $1 AND r.status IN ('completed', 'failed', 'cancelled')
+			AND NOT EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id AND h.token_retention_until > $2)`
+		rows, err := tx.Query(ctx, w.q(`SELECT r.id FROM workflow.workflow_runs r WHERE `+finished+` ORDER BY r.id LIMIT $3`), now.Add(-w.metadataRetention), now, expireBatch)
 		if err != nil {
 			return err
 		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil || len(ids) == 0 {
+		candidates, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
 			return err
+		}
+		var ids []string
+		for _, id := range candidates {
+			if err := w.lockRecord(ctx, tx, lockOfRun, id); err != nil {
+				return err
+			}
+			var still bool
+			if err := tx.QueryRow(ctx, w.q(`SELECT EXISTS (SELECT 1 FROM workflow.workflow_runs r WHERE r.id = $3 AND `+finished+`)`), now.Add(-w.metadataRetention), now, id).Scan(&still); err != nil {
+				return err
+			}
+			if still {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			return nil
 		}
 		if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_swept_runs (run_id) SELECT unnest($1::varchar[]) ON CONFLICT DO NOTHING`), ids); err != nil {
 			return err
 		}
-		// Steps, hooks and waits go before events: a late write to a
-		// finished run updates its step, hook or wait row and then inserts
-		// its event in one transaction, so deleting the entity rows first
-		// waits for such a write, and the later events deletion sees its
-		// event.
-		for _, table := range []string{"workflow_steps", "workflow_hooks", "workflow_waits", "workflow_events", "workflow_event_slots", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_admissions", "workflow_queue", "workflow_runs"} {
+		for _, table := range []string{"workflow_steps", "workflow_hooks", "workflow_hook_tokens", "workflow_hook_disposals", "workflow_hook_resumes", "workflow_waits", "workflow_events", "workflow_event_slots", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_rejections", "workflow_queue", "workflow_runs"} {
 			column := "run_id"
 			if table == "workflow_runs" {
 				column = "id"
@@ -181,7 +201,7 @@ func sweptRunError(runID worlds.RunID) error {
 	return fmt.Errorf("%w: run %s was deleted by retention: %w", worlds.ErrEntityConflict, runID, &worlds.RunExpiredError{RunID: runID})
 }
 
-// purgeRunData deletes a run's data in tx, which holds the run's row lock:
+// purgeRunData deletes a run's data in tx, which holds the run's lock:
 // the payloads in its events, which are also its run, step, and hook
 // payloads, and its streams' chunks, leaving each stream empty and closed.
 // It sets the run's expired_at unless it has already passed. The run's row
@@ -216,7 +236,7 @@ func (w *World) purgeRunData(ctx context.Context, tx pgx.Tx, runID worlds.RunID)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, w.q(`UPDATE workflow.workflow_events SET payload_cbor = $3, resume_payload_digest = NULL WHERE run_id = $1 AND id = $2`), runID, event.EventID, data); err != nil {
+		if _, err := tx.Exec(ctx, w.q(`UPDATE workflow.workflow_events SET payload_cbor = $3 WHERE run_id = $1 AND id = $2`), runID, event.EventID, data); err != nil {
 			return err
 		}
 	}

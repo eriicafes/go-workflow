@@ -18,7 +18,7 @@ func TestEventsListCursor(t *testing.T) {
 	ctx := context.Background()
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
-	appendEvent(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", nil)
+	appendEvent(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", waitData)
 	first, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 1}})
 	if err != nil || len(first.Data) != 1 || !first.HasMore {
 		t.Fatalf("first page = %#v err=%v", first, err)
@@ -42,7 +42,7 @@ func TestEventsListCursor(t *testing.T) {
 		t.Fatalf("page after an invalid cursor = %#v err=%v", restarted, err)
 	}
 	// A write's SinceCursor takes a page's cursor too.
-	since, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b"}, SinceCursor: "key:" + string(worlds.EventIDForSlot(2))})
+	since, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: waitData}, SinceCursor: "key:" + string(worlds.EventIDForSlot(2))})
 	if err != nil || len(since.Events) != 1 || since.Events[0].CorrelationID != "wait_a" {
 		t.Fatalf("SinceCursor delta = %#v err=%v", since.Events, err)
 	}
@@ -65,7 +65,7 @@ func TestUnsafeIDsAreRefused(t *testing.T) {
 			return err
 		},
 		"append correlation": func() error {
-			_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: `wait\a`}})
+			_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: `wait\a`, Data: waitData}})
 			return err
 		},
 		"create hook": func() error {
@@ -73,7 +73,7 @@ func TestUnsafeIDsAreRefused(t *testing.T) {
 			return err
 		},
 		"batch correlation": func() error {
-			_, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait\x00a"}}})
+			_, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait\x00a", Data: waitData}}})
 			return err
 		},
 		"get run": func() error {
@@ -165,7 +165,7 @@ func TestForceClaimedDeliveryNamesTheTokensOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	deliver := func(runID worlds.RunID, hookID string) error {
-		data, _ := worlds.EncodeHookReceived([]byte("payload"), "storage")
+		data, _ := json.Marshal(worlds.DataHookReceived{Payload: []byte("payload"), WorkflowName: "storage", Token: "shared-token"})
 		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: hookID, Data: data}})
 		return err
 	}
@@ -252,7 +252,7 @@ func TestNewRunsAreMintedAtTheirCapabilities(t *testing.T) {
 	}
 	created := startedRun(t, world)
 	started := worlds.NewRunID()
-	data, _ := json.Marshal(worlds.DataRunCreated{WorkflowName: "storage", Input: []byte(`[]`)})
+	data, _ := json.Marshal(worlds.DataRunCreated{WorkflowName: "storage", DeploymentID: "storage", Input: []byte(`[]`)})
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: started, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}}); err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestConsumedThroughIsKeptInBand(t *testing.T) {
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
 	through := uint64(2)
-	single := worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{}`), ConsumedThrough: &through}
+	single := worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: waitData, ConsumedThrough: &through}
 	written, err := writeInBand(t, world, runID, single)
 	if err != nil {
 		t.Fatal(err)
@@ -285,7 +285,7 @@ func TestConsumedThroughIsKeptInBand(t *testing.T) {
 	outOfBand := single
 	outOfBand.CorrelationID = "wait_b"
 	unfenced := appendWith(t, world, runID, outOfBand)
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{}`), ConsumedThrough: &through}}})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: waitData, ConsumedThrough: &through}}})
 	if err != nil || batch.Results[0].Err != nil {
 		t.Fatalf("batch = %+v err=%v", batch, err)
 	}
@@ -310,9 +310,9 @@ func TestInBandBatchStopsAtARefusedOutcome(t *testing.T) {
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
 	events := []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_before", Data: []byte(`{}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_before", Data: waitData},
 		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: []byte(`{}`)},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_after", Data: []byte(`{}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_after", Data: waitData},
 	}
 	fenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: events})
 	if err != nil || fenced.Results[0].Err != nil || fenced.Results[1].Err == nil || !errors.Is(fenced.Results[2].Err, worlds.ErrStepNotStartable) || fenced.Allocated != 1 {
@@ -411,7 +411,7 @@ func TestEventsByCorrelationIDHonourDescendingOrder(t *testing.T) {
 	}
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{}`)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a"}`)},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a"},
 		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a"},
 	} {

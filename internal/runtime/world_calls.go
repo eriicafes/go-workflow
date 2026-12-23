@@ -49,7 +49,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 			return protocol.WorldResult{}, err
 		}
 		traceRun(ctx, run)
-		converted := fromRun(run)
+		converted := FromRun(run)
 		return protocol.WorldResult{Run: &converted}, nil
 	case request.EventsList != nil:
 		input := request.EventsList.Input
@@ -71,7 +71,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		}
 		result := protocol.EventsPage{Data: make([]protocol.Event, 0, len(page.Data)), HasMore: page.HasMore}
 		for _, event := range page.Data {
-			converted, err := fromEvent(event)
+			converted, err := FromEvent(event)
 			if err != nil {
 				return protocol.WorldResult{}, err
 			}
@@ -89,7 +89,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
-		converted, err := fromEvent(event)
+		converted, err := FromEvent(event)
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
@@ -251,7 +251,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 		if err != nil {
 			return err
 		}
-		converted := fromRun(run)
+		converted := FromRun(run)
 		result.Run = &converted
 	case worlds.EventTypeStepCreated, worlds.EventTypeStepStarted, worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying:
 		if result.Step != nil {
@@ -261,7 +261,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 		if err != nil {
 			return err
 		}
-		converted := fromStep(step)
+		converted := FromStep(step)
 		result.Step = &converted
 	case worlds.EventTypeHookReceived:
 		if result.Hook != nil {
@@ -271,7 +271,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 		if err != nil {
 			return err
 		}
-		converted := fromHook(hook)
+		converted := FromHook(hook)
 		result.Hook = &converted
 	}
 	return nil
@@ -314,7 +314,7 @@ func createEventBatch(ctx context.Context, world worlds.World, input protocol.Ev
 		result.Results[i].Ok = &converted
 	}
 	for _, event := range created.Events {
-		converted, err := fromEvent(event)
+		converted, err := FromEvent(event)
 		if err != nil {
 			return protocol.EventBatchResult{}, err
 		}
@@ -361,30 +361,30 @@ func fromEventResult(runID worlds.RunID, event worlds.EventsCreateRequest, creat
 		result.LockTick = &protocol.LockTickRef{ID: tick.ID, At: timestamp(tick.At)}
 	}
 	var err error
-	if result.Event, err = fromEvent(written); err != nil {
+	if result.Event, err = FromEvent(written); err != nil {
 		return protocol.EventResult{}, err
 	}
 	for _, event := range created.Events {
-		converted, err := fromEvent(event)
+		converted, err := FromEvent(event)
 		if err != nil {
 			return protocol.EventResult{}, err
 		}
 		result.Events = append(result.Events, converted)
 	}
 	if created.Run != nil {
-		run := fromRun(*created.Run)
+		run := FromRun(*created.Run)
 		result.Run = &run
 	}
 	if created.Step != nil {
-		step := fromStep(*created.Step)
+		step := FromStep(*created.Step)
 		result.Step = &step
 	}
 	if created.Hook != nil {
-		hook := fromHook(*created.Hook)
+		hook := FromHook(*created.Hook)
 		result.Hook = &hook
 	}
 	if created.Wait != nil {
-		wait := fromWait(*created.Wait)
+		wait := FromWait(*created.Wait)
 		result.Wait = &wait
 	}
 	return result, nil
@@ -392,6 +392,12 @@ func fromEventResult(runID worlds.RunID, event worlds.EventsCreateRequest, creat
 
 // worldError returns the protocol's form of a World error.
 func worldError(err error) *protocol.WorldError {
+	var refusal *rulesError
+	if errors.As(err, &refusal) {
+		// The World rules' own refusal.
+		failure := refusal.failure
+		return &failure
+	}
 	failure := &protocol.WorldError{Code: "internal", Message: err.Error()}
 	var throttle *worlds.ThrottleError
 	var early *worlds.TooEarlyError
@@ -474,8 +480,9 @@ var sdkErrorNames = map[string]string{
 	"in_band_superseded":  "InBandSupersededError",
 }
 
-func fromRun(run worlds.Run) protocol.Run {
-	return protocol.Run{
+// FromRun returns the protocol's form of a run.
+func FromRun(run worlds.Run) protocol.Run {
+	converted := protocol.Run{
 		RunID: protocol.RunID(run.RunID), WorkflowName: run.WorkflowName, Status: protocol.Status(run.Status),
 		Input: run.Input, Output: run.Output, Error: run.Error, ErrorCode: run.ErrorCode,
 		Attributes: run.Attributes, DeploymentID: run.DeploymentID, EncryptionPublicKey: run.EncryptionPublicKey,
@@ -484,9 +491,14 @@ func fromRun(run worlds.Run) protocol.Run {
 		StartedAt: optionalTimestamp(run.StartedAt), CompletedAt: optionalTimestamp(run.CompletedAt),
 		ExecutionContext: run.ExecutionContext, ExpiredAt: optionalTimestamp(run.ExpiredAt),
 	}
+	if run.StartHook != nil {
+		converted.StartHook = fromStartHook(run.StartHook)
+	}
+	return converted
 }
 
-func fromStep(step worlds.Step) protocol.Step {
+// FromStep returns the protocol's form of a step.
+func FromStep(step worlds.Step) protocol.Step {
 	return protocol.Step{
 		RunID: protocol.RunID(step.RunID), StepID: protocol.StepID(step.StepID), StepName: step.StepName, Status: protocol.Status(step.Status),
 		Input: step.Input, Output: step.Output, Error: step.Error, Attempt: uint32(step.Attempt), SpecVersion: uint32(step.SpecVersion),
@@ -495,7 +507,8 @@ func fromStep(step worlds.Step) protocol.Step {
 	}
 }
 
-func fromHook(hook worlds.Hook) protocol.Hook {
+// FromHook returns the protocol's form of a hook.
+func FromHook(hook worlds.Hook) protocol.Hook {
 	converted := protocol.Hook{
 		RunID: protocol.RunID(hook.RunID), HookID: protocol.HookID(hook.HookID), Token: hook.Token,
 		IsWebhook: hook.IsWebhook, IsSystem: hook.IsSystem, Metadata: hook.Metadata, SpecVersion: uint32(hook.SpecVersion),
@@ -516,7 +529,8 @@ func fromHook(hook worlds.Hook) protocol.Hook {
 	return converted
 }
 
-func fromWait(wait worlds.Wait) protocol.Wait {
+// FromWait returns the protocol's form of a wait.
+func FromWait(wait worlds.Wait) protocol.Wait {
 	return protocol.Wait{
 		WaitID: wait.WaitID, RunID: protocol.RunID(wait.RunID), Status: protocol.WaitStatus(wait.Status),
 		CreatedAt: timestamp(wait.CreatedAt), UpdatedAt: timestamp(wait.UpdatedAt), SpecVersion: uint32(wait.SpecVersion),
@@ -524,14 +538,15 @@ func fromWait(wait worlds.Wait) protocol.Wait {
 	}
 }
 
-func fromEvent(event worlds.Event) (protocol.Event, error) {
+// FromEvent returns the protocol's form of an event.
+func FromEvent(event worlds.Event) (protocol.Event, error) {
 	data, err := fromEventData("Event", string(event.EventType), event.Data)
 	if err != nil {
 		return protocol.Event{}, fmt.Errorf("event %s: %w", event.EventID, err)
 	}
 	converted := protocol.Event{
 		RunID: protocol.RunID(event.RunID), EventID: protocol.EventID(event.EventID), EventType: string(event.EventType),
-		Data: data, CorrelationID: event.CorrelationID, CreatedAt: timestamp(event.CreatedAt),
+		Data: coreEventData(string(event.EventType), data), CorrelationID: event.CorrelationID, CreatedAt: timestamp(event.CreatedAt),
 		OccurredAt: optionalTimestamp(event.OccurredAt), SpecVersion: uint32(event.SpecVersion),
 	}
 	if event.ConsumedThrough != nil {

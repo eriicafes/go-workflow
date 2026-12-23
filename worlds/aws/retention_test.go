@@ -183,7 +183,7 @@ func seedRun(t *testing.T, dynamo *fakeDynamo, runID, hookID, token string, expi
 		eventItem(worlds.Event{RunID: worlds.RunID(runID), EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: created, CreatedAt: now}, 1),
 		stepItem(stepView{Step: worlds.Step{RunID: worlds.RunID(runID), StepID: "step", StepName: "step", Status: worlds.StatusCompleted, CreatedAt: now, UpdatedAt: now}}),
 		hook,
-		tokenItem(token, tokenView{hookID: worlds.HookID(hookID), runID: worlds.RunID(runID)}),
+		merge(tokenKey(token), map[string]ddb.AttributeValue{"hookId": avs(hookID), "runId": avs(runID)}),
 		merge(streamKey(runID, "out"), map[string]ddb.AttributeValue{"name": avs("out"), "count": avn(1), "closed": avbool(false)}),
 		merge(chunkKey(runID, "out", 0), map[string]ddb.AttributeValue{"data": avb([]byte("chunk"))}),
 	}
@@ -200,7 +200,8 @@ func seedRun(t *testing.T, dynamo *fakeDynamo, runID, hookID, token string, expi
 
 // TestMetadataRetentionDynamo finishes runs on DynamoDB Local and checks
 // that every item of a run gets the ttl that deletes it, held to a retained
-// hook token's end.
+// hook token's end. The run's end deletes a hook whose token is not
+// retained.
 func TestMetadataRetentionDynamo(t *testing.T) {
 	client := dynamoClient(t)
 	world, err := newWorld(Config{BaseURL: testBaseURL, TableName: newTable(t, client), QueueURL: testQueueURL, MetadataRetention: time.Hour}, client, &fakeSQS{}, nil)
@@ -212,9 +213,12 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 	for _, tc := range []struct {
 		hook string
 		want func(completed time.Time) time.Time
+		// kept reports a hook its run's end leaves while its token is
+		// retained.
+		kept bool
 	}{
-		{`{"token":"plain"}`, func(completed time.Time) time.Time { return completed.Add(time.Hour) }},
-		{`{"token":"kept","tokenRetentionUntil":"` + retained.Format(time.RFC3339) + `"}`, func(time.Time) time.Time { return retained }},
+		{`{"token":"plain"}`, func(completed time.Time) time.Time { return completed.Add(time.Hour) }, false},
+		{`{"token":"kept","tokenRetentionUntil":"` + retained.Format(time.RFC3339) + `"}`, func(time.Time) time.Time { return retained }, true},
 	} {
 		runID := worlds.NewRunID()
 		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention", Input: []byte(`"input"`)}); err != nil {
@@ -245,8 +249,11 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 		}
 		for _, k := range []map[string]ddb.AttributeValue{hookKey("hook_" + string(runID))} {
 			item, found, err := world.item(ctx, k)
-			if err != nil || !found {
-				t.Fatalf("hook item: found %v, %v", found, err)
+			if err != nil || found != tc.kept {
+				t.Fatalf("hook item: found %v, %v, want %v", found, err, tc.kept)
+			}
+			if !found {
+				continue
 			}
 			items = append(items, item)
 			token, found, err := world.item(ctx, tokenKey(read(item, "token")))

@@ -99,7 +99,7 @@ func conformRunLifecycle(t *testing.T, world worlds.World) {
 	if err != nil || stripped.Output != nil || stripped.Input != nil {
 		t.Fatalf("ResolveDataNone run = %#v err=%v", stripped, err)
 	}
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait"}})
+	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait", Data: conformWaitData}})
 	conformExpectType[*worlds.RunExpiredError](t, err, "append after completion")
 	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
 	conformExpectType[*worlds.RunExpiredError](t, err, "cancel completed run")
@@ -504,7 +504,7 @@ func conformExpectDataDeleted(t *testing.T, world worlds.World, runID worlds.Run
 func conformResilientStart(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformRunID("resilient")
-	data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "conformance", Input: []byte(`"input"`), Attributes: map[string]string{"seed": "x"}})
+	data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "conformance", DeploymentID: "conformance", Input: []byte(`"input"`), Attributes: map[string]string{"seed": "x"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +539,7 @@ func conformRunInputInLog(t *testing.T, world worlds.World) {
 		t.Fatal(err)
 	}
 	started := conformRunID("input_started")
-	data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: started, WorkflowName: "conformance", Input: input})
+	data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: started, WorkflowName: "conformance", DeploymentID: "conformance", Input: input})
 	if err != nil {
 		t.Fatal(err)
 	}

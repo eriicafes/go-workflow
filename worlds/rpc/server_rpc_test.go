@@ -319,7 +319,7 @@ func TestRPCBatchDoesNotReappendAfterAnInternalError(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := rpc.Handler(failingBatchWorld{world}, "")
-	encoded, _ := cbor.Marshal(worlds.EventsCreateBatchParams{RunID: runBatch, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeAttrSet, Data: []byte(`{"changes":[]}`)}}})
+	encoded, _ := cbor.Marshal(worlds.EventsCreateBatchParams{RunID: runBatch, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeAttrSet, Data: []byte(`{"changes":[],"writer":{"type":"workflow"}}`)}}})
 	body, _ := cbor.Marshal(rpcRequest{Method: "events.createBatch", Input: encoded})
 	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
 	request.Header.Set("Content-Type", rpc.RPCContentType)
@@ -342,7 +342,8 @@ func TestRPCCreatedEventKeepsItsDataWithoutResolveData(t *testing.T) {
 	stepData, _ := json.Marshal(worlds.DataStepCreated{StepName: "pkg.step", Input: json.RawMessage(`"in"`)})
 	step := callRPC(t, handler, "events.create", worlds.EventsCreateParams{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}, ResolveData: worlds.EventsResolveDataNone})
 	var event worlds.Event
-	if err := cbor.Unmarshal(step["event"], &event); err != nil || string(event.Data) != string(stepData) {
+	var data worlds.DataStepCreated
+	if err := cbor.Unmarshal(step["event"], &event); err != nil || json.Unmarshal(event.Data, &data) != nil || data.StepName != "pkg.step" || string(data.Input) != `"in"` {
 		t.Fatalf("created event data = %s, err = %v, want %s", event.Data, err, stepData)
 	}
 }
@@ -587,7 +588,9 @@ func TestRPCFailuresCarryEveryErrorOfTheirChain(t *testing.T) {
 		return client.RunsCancel(context.Background(), worlds.ClientRunsCancelParams{RunID: "wrun_x"})
 	}
 
-	err := cancel(worlds.FinishedRunRefusal(worlds.StatusCompleted, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}))
+	// A finished run's refusal, as the World rules make it.
+	finished := fmt.Errorf("%w: cannot transition a run: %w", worlds.ErrEntityConflict, &worlds.RunExpiredError{RunStatus: worlds.StatusCompleted})
+	err := cancel(finished)
 	if expired, ok := errors.AsType[*worlds.RunExpiredError](err); !ok || expired.RunStatus != worlds.StatusCompleted || !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("finished run refusal = %v, want ErrEntityConflict and a *RunExpiredError", err)
 	}

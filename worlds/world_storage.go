@@ -2,7 +2,6 @@ package worlds
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"strconv"
@@ -73,12 +72,15 @@ type StorageEvents interface {
 	// when the target hook does not allow the event, and a *HookConflictError when
 	// a hook_created token is taken.
 	//
-	// A finished run refuses events as FinishedRunRefusal says. It still
-	// records a running step's step_completed, step_failed, and
+	// A finished run refuses a transition, and a new step, wait, hook, or
+	// attribute, with ErrEntityConflict, also matching a *RunExpiredError.
+	// It still records a running step's step_completed, step_failed, and
 	// step_retrying. A wait_completed without its wait_created is refused
 	// with ErrEventNotFound.
 	//
-	// A step event is checked as CheckStepEvent says. An inline step's first
+	// A step event needs its unfinished step: ErrStepNotFound without it,
+	// ErrEntityConflict once it finished, and a *TooEarlyError for a
+	// step_started before its retry is due. An inline step's first
 	// step_started, whose DataStepStarted has Inline, StepName, and Input,
 	// creates the step. An attr_set's changes are checked as CheckAttrSet
 	// says.
@@ -482,11 +484,6 @@ type Wait struct {
 	SpecVersion int
 }
 
-// waitID returns the ID of the wait correlationID of run runID.
-func waitID(runID RunID, correlationID string) string {
-	return string(runID) + "-" + correlationID
-}
-
 // EventType names the kind of an event and determines the shape of its Data.
 type EventType string
 
@@ -606,10 +603,6 @@ type (
 		// ReservedAttributePrefix, which framework code sets, such as a
 		// child run's lineage and a run's retention. run_created records it.
 		AllowReservedAttributes bool
-		// FromRunStarted reports that a first delivery's run_started creates the
-		// run, because the start's run_created never landed. The World does
-		// not check the run ID's time then.
-		FromRunStarted bool
 		// SpecVersion is the spec version of the run's creator, which the
 		// World records on the run and its run_created. Zero records
 		// MintedSpecVersion.
@@ -974,57 +967,4 @@ func NewDeleteDataResult(results []RunsDeleteDataResult) RunsDeleteDataManyResul
 		}
 	}
 	return RunsDeleteDataManyResult{Summary: summary, Results: results}
-}
-
-// waitFrom returns the wait correlationID of run runID as its events record
-// it: created is its wait_created and completed its wait_completed, either
-// nil when the log has none.
-func waitFrom(runID RunID, correlationID string, created, completed *Event) *Wait {
-	if created == nil && completed == nil {
-		return nil
-	}
-	wait := &Wait{WaitID: waitID(runID, correlationID), RunID: runID, Status: WaitStatusWaiting}
-	if created != nil {
-		var data DataWaitCreated
-		if json.Unmarshal(created.Data, &data) == nil && !data.ResumeAt.IsZero() {
-			resumeAt := data.ResumeAt
-			wait.ResumeAt = &resumeAt
-		}
-		wait.CreatedAt, wait.UpdatedAt, wait.SpecVersion = created.CreatedAt, created.CreatedAt, EventSpecVersion(created.SpecVersion)
-	}
-	if completed != nil {
-		completedAt := completed.CreatedAt
-		wait.Status, wait.CompletedAt, wait.UpdatedAt = WaitStatusCompleted, &completedAt, completedAt
-		if created == nil {
-			var data DataWaitCompleted
-			if json.Unmarshal(completed.Data, &data) == nil {
-				wait.ResumeAt = data.ResumeAt
-			}
-			wait.CreatedAt, wait.SpecVersion = completedAt, EventSpecVersion(completed.SpecVersion)
-		}
-	}
-	return wait
-}
-
-// WaitOfEvents returns the wait correlationID of run runID from its events,
-// or nil when they record none.
-func WaitOfEvents(runID RunID, correlationID string, events []Event) *Wait {
-	var created, completed *Event
-	for index := range events {
-		event := &events[index]
-		if event.CorrelationID != correlationID {
-			continue
-		}
-		switch event.EventType {
-		case EventTypeWaitCreated:
-			if created == nil {
-				created = event
-			}
-		case EventTypeWaitCompleted:
-			if completed == nil {
-				completed = event
-			}
-		}
-	}
-	return waitFrom(runID, correlationID, created, completed)
 }

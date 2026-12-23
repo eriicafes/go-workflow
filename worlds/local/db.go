@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"modernc.org/sqlite"
@@ -182,6 +183,8 @@ CREATE TABLE lock_ticks (
 type database struct {
 	write *sql.DB
 	read  *sql.DB
+	// writes and reads are the statements prepared on write and read.
+	writes, reads *statements
 	// watch is the connection waiters read the data version on, which
 	// moves when another connection commits.
 	watch   *sql.DB
@@ -210,6 +213,7 @@ func openDatabase(ctx context.Context, dir string) (*database, error) {
 		return nil, err
 	}
 	db.read.SetMaxOpenConns(8)
+	db.writes, db.reads = &statements{db: write}, &statements{db: db.read}
 	if db.watch, err = sql.Open("sqlite", dsn(file, "deferred")); err != nil {
 		return nil, errors.Join(err, db.close())
 	}
@@ -314,6 +318,11 @@ func migrate(ctx context.Context, conn *sql.Conn) error {
 
 func (db *database) close() error {
 	var errs []error
+	for _, prepared := range []*statements{db.writes, db.reads} {
+		if prepared != nil {
+			errs = append(errs, prepared.close())
+		}
+	}
 	if db.version != nil {
 		errs = append(errs, db.version.Close())
 	}
@@ -443,4 +452,102 @@ func hookRetentionLimit(configured time.Duration) (time.Duration, error) {
 		return time.Duration(days * float64(24*time.Hour)), nil
 	}
 	return 30 * 24 * time.Hour, nil
+}
+
+// maxStatements is the most statements a pool keeps prepared. A query
+// beyond it is prepared each time it runs.
+const maxStatements = 512
+
+// statements keeps a pool's statements prepared, by their SQL, so a query
+// is parsed once rather than each time it runs. A query a transaction runs
+// unprepared is prepared once the transaction ends, when the pool has a
+// connection free for it.
+type statements struct {
+	db      *sql.DB
+	mu      sync.Mutex
+	byQuery map[string]*sql.Stmt
+	missed  map[string]struct{}
+	closed  bool
+}
+
+// in returns a querier that runs tx's queries through the statements.
+func (p *statements) in(tx *sql.Tx) querier { return preparedTx{tx: tx, statements: p} }
+
+// get returns query's statement, or nil when it is not prepared yet.
+func (p *statements) get(query string) *sql.Stmt {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	stmt, ok := p.byQuery[query]
+	if !ok && !p.closed && len(p.byQuery)+len(p.missed) < maxStatements {
+		if p.missed == nil {
+			p.missed = map[string]struct{}{}
+		}
+		p.missed[query] = struct{}{}
+	}
+	return stmt
+}
+
+// prepare prepares the queries transactions ran unprepared. It holds no
+// connection when called: preparing waits for one. A query that does not
+// prepare is left to run unprepared.
+func (p *statements) prepare(ctx context.Context) {
+	p.mu.Lock()
+	missed := p.missed
+	p.missed = nil
+	p.mu.Unlock()
+	for query := range missed {
+		stmt, err := p.db.PrepareContext(ctx, query)
+		if err != nil {
+			continue
+		}
+		p.mu.Lock()
+		if _, ok := p.byQuery[query]; ok || p.byQuery == nil && p.closed {
+			_ = stmt.Close()
+		} else {
+			if p.byQuery == nil {
+				p.byQuery = map[string]*sql.Stmt{}
+			}
+			p.byQuery[query] = stmt
+		}
+		p.mu.Unlock()
+	}
+}
+
+func (p *statements) close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var errs []error
+	for _, stmt := range p.byQuery {
+		errs = append(errs, stmt.Close())
+	}
+	p.byQuery, p.missed, p.closed = nil, nil, true
+	return errors.Join(errs...)
+}
+
+// preparedTx runs a transaction's queries through its pool's prepared
+// statements.
+type preparedTx struct {
+	tx         *sql.Tx
+	statements *statements
+}
+
+func (q preparedTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if stmt := q.statements.get(query); stmt != nil {
+		return q.tx.StmtContext(ctx, stmt).ExecContext(ctx, args...)
+	}
+	return q.tx.ExecContext(ctx, query, args...)
+}
+
+func (q preparedTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if stmt := q.statements.get(query); stmt != nil {
+		return q.tx.StmtContext(ctx, stmt).QueryContext(ctx, args...)
+	}
+	return q.tx.QueryContext(ctx, query, args...)
+}
+
+func (q preparedTx) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if stmt := q.statements.get(query); stmt != nil {
+		return q.tx.StmtContext(ctx, stmt).QueryRowContext(ctx, args...)
+	}
+	return q.tx.QueryRowContext(ctx, query, args...)
 }

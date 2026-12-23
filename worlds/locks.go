@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
-	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // A lock key admits at most N calls at once, shared by every run of the
@@ -17,15 +14,15 @@ import (
 // the key's queue, first come first served, until a slot is handed to it.
 //
 // A World that admits lock events keeps each key's holders and queue, and
-// commits what it decided for a call in place of the request. The Decide
-// functions are those decisions on one key's whole state: each takes the
-// key's state and returns the new state, never changing its argument, and a
-// World stores the result atomically, in one transaction or under one lock on
-// the key.
+// commits what the runtime's World rules decided for a call in place of the
+// request. A World stores each key's state, LockKeyState, atomically, in one
+// transaction or under one lock on the key. DecideLockRelease is the one
+// decision a World makes itself, with no call, on a lock tick: it does a
+// key's housekeeping and returns the new state, never changing its argument.
 //
 // A key's state holds only its open calls, its holders, grants and waiters,
 // and its counters, so a write costs the same however many calls the key has
-// seen. A call that ends leaves the key's state: the decision returns it in
+// seen. A call that ends leaves the key's state: a decision returns it in
 // LockDecision.Closed, and the World keeps it with the call for as long as
 // the call's run lives, and passes it back on a later write of that call.
 // That is how a retry, a replay or a late release still learns how its call
@@ -45,20 +42,6 @@ import (
 // the write that made them, and the runtime wakes the waiters' runs.
 
 const (
-	// MaxLockKeyBytes is the longest key a lock call may use, in UTF-8 bytes.
-	MaxLockKeyBytes = 512
-	// ReservedLockKeyPrefix starts the keys reserved for the Workflow SDK's
-	// own utilities and libraries, the same namespace as rate limit keys. A
-	// call may use one only when it allows reserved keys, see
-	// ValidateLockCall.
-	ReservedLockKeyPrefix = ReservedRateLimitKeyPrefix
-	// MinLockLease and MaxLockLease bound a lock call's lease.
-	MinLockLease = time.Minute
-	MaxLockLease = 24 * time.Hour
-	// DefaultLockLease is the lease of a call that asks for none.
-	DefaultLockLease = time.Hour
-	// MaxLockWaiters is the most calls that may wait on one key at once.
-	MaxLockWaiters = 100_000
 	// LockGrantGrace is how long a waiter handed a slot has to claim it
 	// before the slot moves on.
 	LockGrantGrace = time.Minute
@@ -69,17 +52,14 @@ const (
 	// LockRetrySlack is how long past its retry time a waiter's grant is
 	// still kept for it.
 	LockRetrySlack = 5 * time.Second
-	// LockFarBackstop is the backstop of a waiter further back: 5 minutes,
-	// plus 5 minutes for every LockBackstopSpread places from the head, up to
-	// LockMaxBackstop. A waiter far back cannot be served before the ones
-	// ahead of it.
-	LockFarBackstop    = 5 * time.Minute
-	LockBackstopSpread = 1_000
-	LockMaxBackstop    = time.Hour
+	// LockFarBackstop is the shortest backstop of a waiter further back, and
+	// LockMaxBackstop the longest. A waiter far back cannot be served before
+	// the ones ahead of it.
+	LockFarBackstop = 5 * time.Minute
+	LockMaxBackstop = time.Hour
 )
 
-// ErrLockCallInvalid matches the error of a lock call a World refuses, see
-// ValidateLockCall.
+// ErrLockCallInvalid matches the error of a lock call a World refuses.
 var ErrLockCallInvalid = errors.New("workflow: invalid lock call")
 
 // LockCall is what a lock call asks for.
@@ -90,36 +70,6 @@ type LockCall struct {
 	// LeaseTTL is how long a held slot lasts, a whole number of
 	// milliseconds.
 	LeaseTTL time.Duration
-}
-
-// ValidateLockCall returns an error matching ErrLockCallInvalid unless call
-// is one a World accepts. It is checked on the call's lock_created request,
-// by the runtime and by the World. A key in the reserved namespace, see
-// ReservedLockKeyPrefix, is refused unless allowReservedKey is set; a call
-// asking again for its slot was checked when it was made.
-//
-// Concurrency has no upper bound here: a World that has a maximum refuses a
-// call above it in band, with a lock_failed of reason concurrency_too_high.
-func ValidateLockCall(call LockCall, allowReservedKey bool) error {
-	if call.Key == "" {
-		return invalidLockCall("lock key must be a non-empty string")
-	}
-	if !utf8.ValidString(call.Key) {
-		return invalidLockCall("lock key must be well-formed, it holds a lone surrogate or invalid UTF-8")
-	}
-	if len(call.Key) > MaxLockKeyBytes {
-		return invalidLockCall(fmt.Sprintf("lock key is %d bytes, over the limit of %d", len(call.Key), MaxLockKeyBytes))
-	}
-	if !allowReservedKey && strings.HasPrefix(call.Key, ReservedLockKeyPrefix) {
-		return invalidLockCall(reservedKeyMessage("lock", call.Key))
-	}
-	if call.Concurrency < 1 || call.Concurrency > maxSafeInteger {
-		return invalidLockCall(fmt.Sprintf("lock concurrency must be a whole number of at least 1, got %d", call.Concurrency))
-	}
-	if call.LeaseTTL < MinLockLease || call.LeaseTTL > MaxLockLease || call.LeaseTTL%time.Millisecond != 0 {
-		return invalidLockCall("lock lease must be from 1 minute to 1 day, got " + formatMs(call.LeaseTTL) + " ms")
-	}
-	return nil
 }
 
 // LockWake is where to wake a waiter's run: its deployment and workflow.
@@ -205,34 +155,6 @@ type LockClosedCall struct {
 	ClosedAt     time.Time
 }
 
-// LockCallStatus is where a call stands after a write.
-type LockCallStatus string
-
-const (
-	// LockCallHeld is a call holding a slot.
-	LockCallHeld LockCallStatus = "held"
-	// LockCallQueued is a call waiting for a slot.
-	LockCallQueued LockCallStatus = "queued"
-	// LockCallWaitlistFull is a new call refused because the key's queue is
-	// full.
-	LockCallWaitlistFull LockCallStatus = "waitlist_full"
-	// LockCallClosed is a call that ended.
-	LockCallClosed LockCallStatus = "closed"
-)
-
-// LockCallState is what a call learns about itself from a write.
-type LockCallState struct {
-	Status LockCallStatus
-	// FencingToken, HeldAt and LeaseExpiresAt describe a held slot.
-	FencingToken   uint64
-	HeldAt         time.Time
-	LeaseExpiresAt time.Time
-	// RetryAt is when a queued call comes back.
-	RetryAt time.Time
-	// Reason is how a closed call ended.
-	Reason LockClosedReason
-}
-
 // LockDecision is the outcome of one write on a key.
 type LockDecision[R any] struct {
 	// State is the key's new state.
@@ -244,20 +166,6 @@ type LockDecision[R any] struct {
 	// ran out. They have left State; the World keeps each with its call in
 	// the same transaction as State.
 	Closed []LockClosedCall
-}
-
-// LockAcquireRequest is a call asking its key for a slot.
-type LockAcquireRequest struct {
-	RunID         RunID
-	CorrelationID string
-	Concurrency   uint64
-	LeaseTTL      time.Duration
-	Wake          LockWake
-	// Closed is how the call ended, if the World kept that for it.
-	Closed *LockClosedCall
-	// MaxWaiters is the most calls that may wait on the key, MaxLockWaiters
-	// when 0.
-	MaxWaiters int
 }
 
 // LockCallRef names a call releasing or closing its slot.
@@ -290,61 +198,6 @@ func (entries LockEntries) Get(id string) (LockEntry, bool) {
 		return entries[index], true
 	}
 	return LockEntry{}, false
-}
-
-// DecideLockAcquire decides a call asking for a slot: a new call, its
-// lock_created, or one asking again after a wake, its lock_acquired. A call
-// that is still open claims its grant or keeps waiting; one that ended,
-// closed as the World kept it or by this write, learns how; a new one holds
-// a slot at once, waits, or is refused with a full waitlist. Decisions work
-// in whole milliseconds.
-func DecideLockAcquire(state LockKeyState, request LockAcquireRequest, now time.Time) LockDecision[LockCallState] {
-	draft := newLockDraft(state, now)
-	id := LockEntryID(request.RunID, request.CorrelationID)
-	// Never answer held on its own lease that ran out.
-	if own := draft.entry(id); own != nil && own.Status == LockEntryHeld && leaseRanOut(*own, draft.now) {
-		draft.close(id, LockClosedExpired)
-	}
-	draft.housekeep(id)
-	ended := draft.closedOf(id)
-	if ended == nil {
-		ended = request.Closed
-	}
-	if open := draft.entry(id); open != nil {
-		if open.Status == LockEntryGranted {
-			draft.hold(id)
-		}
-		return lockDecision(draft, draft.stateOf(id))
-	}
-	if ended != nil {
-		return lockDecision(draft, LockCallState{Status: LockCallClosed, Reason: ended.Reason})
-	}
-	entry := LockEntry{
-		RunID:         request.RunID,
-		CorrelationID: request.CorrelationID,
-		Status:        LockEntryQueued,
-		Concurrency:   request.Concurrency,
-		LeaseTTL:      request.LeaseTTL,
-		Wake:          request.Wake,
-	}
-	queued := len(draft.queue())
-	if queued == 0 && draft.used() < entry.Concurrency {
-		draft.state.LastToken++
-		entry.FencingToken = draft.state.LastToken
-		draft.state.Entries = append(draft.state.Entries, entry)
-		draft.hold(id)
-		return lockDecision(draft, draft.stateOf(id))
-	}
-	maxWaiters := request.MaxWaiters
-	if maxWaiters == 0 {
-		maxWaiters = MaxLockWaiters
-	}
-	if queued >= maxWaiters {
-		return lockDecision(draft, LockCallState{Status: LockCallWaitlistFull})
-	}
-	draft.state.Entries = append(draft.state.Entries, entry)
-	draft.enqueue(id)
-	return lockDecision(draft, draft.stateOf(id))
 }
 
 // DecideLockRelease decides a holder giving its slot back by fencing token.
@@ -380,28 +233,6 @@ func DecideLockRelease(state LockKeyState, call LockCallRef, fencingToken uint64
 	return lockDecision(draft, result)
 }
 
-// DecideLockClose ends a call in any state, with reason LockClosedReclaimed
-// when its run ended or LockClosedWithdrawn. A call with no entry yet gets a
-// closed one, so an acquire that lands after it takes no slot.
-func DecideLockClose(state LockKeyState, call LockCallRef, reason LockClosedReason, now time.Time) LockDecision[struct{}] {
-	draft := newLockDraft(state, now)
-	id := LockEntryID(call.RunID, call.CorrelationID)
-	if draft.entry(id) != nil {
-		draft.close(id, reason)
-	} else if draft.closedOf(id) == nil && call.Closed == nil {
-		// No entry yet: a closed result, so an acquire landing after it,
-		// which the World passes it to, takes no slot.
-		draft.closed = append(draft.closed, LockClosedCall{
-			RunID:         call.RunID,
-			CorrelationID: call.CorrelationID,
-			Reason:        reason,
-			ClosedAt:      draft.now,
-		})
-	}
-	draft.housekeep("")
-	return lockDecision(draft, struct{}{})
-}
-
 // LockGraceRanOut reports whether an unclaimed grant may go back to the end
 // of the queue: once the grace has run out and the earlier of two deadlines
 // has passed, the retry time its waiter was last given or a near-head
@@ -428,52 +259,6 @@ func LockGraceRanOut(entry LockEntry, now time.Time) bool {
 		comesBy = entry.RetryAt
 	}
 	return !comesBy.Add(LockRetrySlack).After(now)
-}
-
-// LockBackstop returns the backstop of a waiter position places behind the
-// head of a queue, for a call of the given concurrency.
-func LockBackstop(position int, concurrency uint64) time.Duration {
-	if position < 0 || uint64(position) < 2*max(1, concurrency) {
-		return LockNearHeadBackstop
-	}
-	return min(LockMaxBackstop, LockFarBackstop*time.Duration(1+position/LockBackstopSpread))
-}
-
-// LockStateEventData returns the event a World commits for a call's state,
-// and its Data: a DataLockAcquired for a held call, a DataLockCreated with
-// RetryAt for a queued one, and a DataLockFailed otherwise.
-func LockStateEventData(call LockCall, state LockCallState) (EventType, any) {
-	key, concurrency, leaseTTLMs := call.Key, call.Concurrency, uint64(call.LeaseTTL.Milliseconds())
-	switch state.Status {
-	case LockCallHeld:
-		token, heldAt, leaseExpiresAt := state.FencingToken, state.HeldAt, state.LeaseExpiresAt
-		return EventTypeLockAcquired, DataLockAcquired{
-			Key:            &key,
-			Concurrency:    &concurrency,
-			LeaseTTLMs:     &leaseTTLMs,
-			FencingToken:   &token,
-			HeldAt:         &heldAt,
-			LeaseExpiresAt: &leaseExpiresAt,
-		}
-	case LockCallQueued:
-		retryAt := state.RetryAt
-		return EventTypeLockCreated, DataLockCreated{
-			Key:         key,
-			Concurrency: concurrency,
-			LeaseTTLMs:  leaseTTLMs,
-			RetryAt:     &retryAt,
-		}
-	}
-	reason := string(state.Reason)
-	if state.Status == LockCallWaitlistFull {
-		reason = string(LockCallWaitlistFull)
-	}
-	return EventTypeLockFailed, DataLockFailed{
-		Reason:      reason,
-		Key:         &key,
-		Concurrency: &concurrency,
-		LeaseTTLMs:  &leaseTTLMs,
-	}
 }
 
 // MarshalJSON encodes the entries as a JSON object keyed by LockEntryID, in
@@ -763,19 +548,6 @@ func (d *lockDraft) grant(id string) {
 	})
 }
 
-func (d *lockDraft) hold(id string) {
-	entry := d.entry(id)
-	entry.Status = LockEntryHeld
-	entry.HeldAt = d.now
-	entry.LeaseExpiresAt = d.now.Add(entry.LeaseTTL)
-	entry.GrantedAt = time.Time{}
-	entry.RetryAt = time.Time{}
-	// Claiming its own grant is not a handoff to anyone.
-	d.handoffs = slices.DeleteFunc(d.handoffs, func(handoff LockHandoff) bool {
-		return LockEntryID(handoff.RunID, handoff.CorrelationID) == id
-	})
-}
-
 func (d *lockDraft) enqueue(id string) {
 	d.state.LastSeq++
 	entry := d.entry(id)
@@ -818,54 +590,6 @@ func (d *lockDraft) housekeep(claimingID string) {
 		}
 		d.grant(head)
 	}
-}
-
-// retryAt returns when the queued call id comes back.
-func (d *lockDraft) retryAt(id string) time.Time {
-	entry := d.entry(id)
-	position := slices.Index(d.queue(), id)
-	backstop := d.now.Add(LockBackstop(max(0, position), entry.Concurrency))
-	// Near the front, a lease that runs out sooner could free a slot for it.
-	if position >= 0 && uint64(position) < entry.Concurrency {
-		var nextExpiry time.Time
-		for _, held := range d.state.Entries {
-			if held.Status == LockEntryHeld && !held.LeaseExpiresAt.IsZero() &&
-				(nextExpiry.IsZero() || held.LeaseExpiresAt.Before(nextExpiry)) {
-				nextExpiry = held.LeaseExpiresAt
-			}
-		}
-		if !nextExpiry.IsZero() {
-			soonest := nextExpiry
-			if soonest.Before(d.now) {
-				soonest = d.now
-			}
-			soonest = soonest.Add(time.Second)
-			if soonest.Before(backstop) {
-				return soonest
-			}
-		}
-	}
-	return backstop
-}
-
-// stateOf returns what the open call id learns about itself, recording a
-// queued call's retry time.
-func (d *lockDraft) stateOf(id string) LockCallState {
-	entry := d.entry(id)
-	switch entry.Status {
-	case LockEntryHeld:
-		return LockCallState{
-			Status:         LockCallHeld,
-			FencingToken:   entry.FencingToken,
-			HeldAt:         entry.HeldAt,
-			LeaseExpiresAt: entry.LeaseExpiresAt,
-		}
-	case LockEntryQueued:
-		at := d.retryAt(id)
-		entry.RetryAt = at
-		return LockCallState{Status: LockCallQueued, RetryAt: at}
-	}
-	panic("workflow: a granted lock entry is claimed first")
 }
 
 // index returns the position of the open call id, or -1.
@@ -927,9 +651,4 @@ func timeOfMs(ms *int64) time.Time {
 // wholeMs returns t to the whole millisecond.
 func wholeMs(t time.Time) time.Time {
 	return time.UnixMilli(t.UnixMilli()).UTC()
-}
-
-// invalidLockCall returns the error refusing a lock call.
-func invalidLockCall(message string) error {
-	return callError{message: "workflow: " + message, kind: ErrLockCallInvalid}
 }

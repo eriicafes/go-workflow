@@ -242,9 +242,10 @@ run of spec version 10 or later can call `workflow.CreateRateLimit`, and one of
 11 `workflow.CreateLock`. Every built-in World declares both. A World that
 reports `LockTicks` implements `Locks`, whose `LocksTick` runs a lock tick:
 it hands the free slots of a key to its waiting calls, and names the next
-tick while calls still wait. `DecideLockAcquire`, `DecideLockRelease`,
-`DecideLockClose`, and `DecideRateLimit` hold the SDK's lock and rate limit
-rules, for a World to apply in the write that records a call.
+tick while calls still wait. The built-in Worlds decide lock and rate limit
+calls with the SDK's World rules, run by the native core, in the write that
+records a call. `DecideLockRelease` does a key's housekeeping, which a lock
+tick runs with no call, on the `LockKeyState` a World stores.
 
 `DeploymentID` returns the deployment whose code the World's deliveries
 execute, or `""`. Runs created through the World's Client record it on
@@ -296,7 +297,7 @@ ticks go to the lock tick queue, `LockTickQueueName(queue)`.
 | `RunsSetAttributes` | Applies attribute changes as one `attr_set` event. |
 | `RunsDeleteDataMany` | Deletes the data of up to 100 finished runs: their payloads, the payloads in their events, their hooks' metadata, and their streams' chunks. Records stay, and the run's `ExpiredAt` is set. Without `Features().DeleteData`, it returns an error wrapping `errors.ErrUnsupported`. |
 | `StepsGet`, `StepsList` | Step views of a run. |
-| `EventsCreateRun` | Creates a run and its `run_created` event, recording `SpecVersion`. The run ID and attributes are checked as `CheckRunCreation` says. `ErrRunAlreadyExists` if it exists, except a repeat of a start whose start hook was accepted, which returns its `run_created`. A start hook's decision is permanent for the run ID: a refused candidate keeps returning the same `*HookConflictError`, and one older than `StartHookCandidateMaxAge` gets `ErrStartHookRejected`. |
+| `EventsCreateRun` | Creates a run and its `run_created` event, recording `SpecVersion`. The run ID must be a ULID minted within `RunIDMaxAge` before now and `RunIDMaxLead` after it, and its attributes within the limits of `CheckAttributes`. `ErrRunAlreadyExists` if it exists, except a repeat of a start whose start hook was accepted, which returns its `run_created`. A start hook's decision is permanent for the run ID: a refused candidate keeps returning the same `*HookConflictError`, and one older than `StartHookCandidateMaxAge` gets `ErrStartHookRejected`. |
 | `EventsCreate` | Appends one event, enforcing transition rules. Hook creation atomically claims or records conflict, returning committed event data and the created Hook. |
 | `EventsCreateBatch` | Appends events in order, fenced as one block. An invalid event, a missing run, or a stale fence appends none of them. Otherwise each event has its own outcome in `Results`, and a refused event refuses the later events of its correlation ID. |
 | `EventsList` | Reads the event log. Every page carries the run's counters in `Snapshot`, read before the page. |
@@ -348,8 +349,8 @@ with `EventsCreateParams.ResumeID` and `ResumePayloadDigest`
 records the payload once. `workflow.ResumeHook` sends a new ULID from
 `NewResumeID` per call, and `ResumeHookWithRetries` one ID for all its
 attempts. A repeat with a different payload or hook is refused with
-`ErrEntityConflict` (`CheckResumeReplay`), and a digest that is not its
-payload's with `ErrEventInvalid` (`CheckResumeDigest`).
+`ErrEntityConflict`, and a digest that is not its payload's with
+`ErrEventInvalid`.
 
 Hook token ownership is acquired through `EventsCreate(hook_created)`, with conflict and takeover metadata in the same commit. There is no separate public claim operation. A hook's `TokenRetentionUntil` comes from its `hook_created` data. Explicit disposal releases immediately. Run, step, and hook views retain their timestamps. Step `StartedAt` is the first attempt. Step metadata describes the current attempt.
 
@@ -460,7 +461,7 @@ Every event records the `SpecVersion` of its writer (`EventsCreateRequest.SpecVe
 `worlds.SpecVersion` when zero), and a World that stores the time an event
 occurred apart from its creation returns it as `Event.OccurredAt`. A
 `wait_created` or `wait_completed` write returns the wait in
-`EventResult.Wait`; `worlds.WaitOfEvents` derives it from the wait's events.
+`EventResult.Wait`.
 Run attributes are never nil.
 
 A view's payloads are in the Workflow SDK's format and may be encrypted; a
@@ -616,7 +617,6 @@ type Retention struct{ /* unexported */ }
 
 var RetainDefault, RetainNone Retention
 
-func ReadRunRetention(attributes map[string]string) Retention
 func RunDataExpired(run Run, now time.Time) bool
 ```
 
@@ -624,8 +624,8 @@ func RunDataExpired(run Run, now time.Time) bool
 attribute records it: `RetainNone` (`"0"`) deletes the data as the run
 finishes, and `RetainDefault` leaves it to the World's
 [retention](/docs/worlds#retention), such as the Postgres and AWS Worlds'
-`Config.DataRetention`. `ReadRunRetention` reads it from a run's attributes,
-and `RunDataExpired` reports whether a run's data is gone at a time.
+`Config.DataRetention`. `RunDataExpired` reports whether a run's data is
+gone at a time.
 
 ## Streamer
 
@@ -819,7 +819,7 @@ as the webhook route's request, response, and metadata do to be the SDK's
 | `*HookForceClaimedError` | Another hook took the token with `Force`. |
 | `ErrStartHookRejected` | A start hook candidate the World will never admit, such as one whose run ID is older than `StartHookCandidateMaxAge`. |
 | `ErrStartHookDisabled` | A start hook candidate on a World whose start hook admission is switched off. Nothing is recorded, so a later copy can still be admitted. |
-| `ErrWaitCompletionOutOfBand` | A `wait_completed` written out of band to a run of spec version 9 or later, whose waits only its orchestrator completes (`CheckWaitCompletion`). Waking the run asks the orchestrator to complete the wait instead. |
+| `ErrWaitCompletionOutOfBand` | A `wait_completed` written out of band to a run of spec version 9 or later, whose waits only its orchestrator completes. Waking the run asks the orchestrator to complete the wait instead. |
 | `ErrResumeNotQueued` | A hook payload was recorded but its run could not be queued. |
 | `ErrStreamClosed` | Writing to a closed stream, on a World that refuses it. |
 | `*RunNotSupportedError` | An event on a run created under a newer spec version than this release supports. |
@@ -829,7 +829,7 @@ as the webhook route's request, response, and metadata do to be the SDK's
 | `ErrDeploymentUnavailable` | `Queue` addressed a deployment that no longer exists. |
 | `*InBandSupersededError` | An in-band write's count is stale because another flow wrote to the run first. |
 | `ErrWebhookRequestTooLarge` | Webhook body over 128 KiB (`413`). |
-| `ErrLockCallInvalid`, `ErrRateLimitCallInvalid` | A lock or rate limit call the World refuses, as `ValidateLockCall` and `ValidateRateLimitCall` check it. |
+| `ErrLockCallInvalid`, `ErrRateLimitCallInvalid` | A lock or rate limit call the World refuses, such as one with a key over 512 bytes or a lease, period, or limit out of bounds. |
 | `*LockRefusedError` | A lock write the World refuses for good, with nothing committed. Its `Code` says why. Matches `ErrEventInvalid`. |
 
 A lock or rate limit call that does not get its slot fails with the error the

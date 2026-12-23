@@ -235,6 +235,12 @@ func chunkKey(runID, name string, index int) map[string]ddb.AttributeValue {
 
 func hookKey(hookID string) map[string]ddb.AttributeValue { return key("HOOK#"+hookID, "META") }
 
+// disposalKey is the item recording that a hook was disposed, which refuses
+// the hook's later deliveries.
+func disposalKey(hookID string) map[string]ddb.AttributeValue {
+	return key("HOOK#"+hookID, "DISPOSAL")
+}
+
 func tokenKey(token string) map[string]ddb.AttributeValue { return key("TOKEN#"+token, "META") }
 
 func queueKey(id string) map[string]ddb.AttributeValue { return key("QUEUE#"+id, "META") }

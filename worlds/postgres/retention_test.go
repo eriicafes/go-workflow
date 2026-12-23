@@ -11,7 +11,7 @@ import (
 )
 
 // retentionTables are the tables that hold rows of a run.
-var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_queue", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_admissions"}
+var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_queue", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_rejections", "workflow_hook_tokens", "workflow_hook_disposals", "workflow_hook_resumes"}
 
 func TestExpireRuns(t *testing.T) {
 	url, schema := testSchema(t)
@@ -108,7 +108,7 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	}
 	// A late write to the deleted run is refused as one to a finished run,
 	// and its queued start does not create it again.
-	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":1}`)}})
+	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":"MQ=="}`)}})
 	var expired *worlds.RunExpiredError
 	if !errors.Is(err, worlds.ErrEntityConflict) || !errors.As(err, &expired) {
 		t.Fatalf("write to a deleted run: %v", err)

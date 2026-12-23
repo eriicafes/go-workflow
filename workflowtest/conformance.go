@@ -347,3 +347,10 @@ func conformIdentity(t *testing.T, world worlds.World) {
 		t.Fatalf("Features().RegionalRunIDs = %v but implements worlds.RegionalRunIDs = %v", world.Features().RegionalRunIDs, regional)
 	}
 }
+
+// conformWait is the data of a wait_created due long after any test ends,
+// and conformWaitData the same encoded.
+var (
+	conformWait     = worlds.DataWaitCreated{ResumeAt: time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)}
+	conformWaitData = []byte(`{"resumeAt":"2099-01-01T00:00:00.000Z"}`)
+)

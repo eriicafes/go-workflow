@@ -68,17 +68,6 @@ var (
 // RetainDefault, which is recorded by leaving the attribute out.
 func (r Retention) String() string { return r.value }
 
-// ReadRunRetention returns the retention a run's attributes ask for:
-// RetainNone for a RetentionAttribute of "0", and RetainDefault otherwise.
-// Any other value, such as another duration, keeps the run's data rather
-// than deleting it.
-func ReadRunRetention(attributes map[string]string) Retention {
-	if attributes[RetentionAttribute] == RetainNone.value {
-		return RetainNone
-	}
-	return RetainDefault
-}
-
 // RunDataExpired reports whether run's data is gone at now: its ExpiredAt
 // is set and has passed. A World stops returning a run's payloads once it
 // has, even before it deletes them.

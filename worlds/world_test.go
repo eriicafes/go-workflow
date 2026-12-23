@@ -169,7 +169,7 @@ func TestEventsGetAndAnalyticsWaitsUseDedicatedInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dueAt := time.Now().Add(time.Minute).UTC()
+	dueAt := time.Now().Add(time.Minute).UTC().Truncate(time.Millisecond)
 	payload, err := json.Marshal(worlds.DataWaitCreated{ResumeAt: dueAt})
 	if err != nil {
 		t.Fatal(err)

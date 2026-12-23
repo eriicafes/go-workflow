@@ -68,7 +68,7 @@ World.specVersion = worlds.SpecVersion
 World.start -- each Go World starts its queue when constructed or when its queue function runs; the interface needs no start.
 World.telemetry -- the SDK's write namespace for observability signals; Go records spans and metrics with OpenTelemetry (worlds.Tracer, worlds.Meter).
 World.uploadDynamicWorkflowCode -- dynamic workflow code; Go workflows are compiled in.
-World.validateRunExecutionContext -- a World's check of the executionContext a start passes; Go Worlds check run creation in CheckRunCreation.
+World.validateRunExecutionContext -- a World's check of the executionContext a start passes; Go Worlds check run creation with the native core's World rules.
 
 WorldCapabilities.atomicStartHook = worlds.Capabilities.AtomicStartHook
 WorldCapabilities.batchOutcomeBarrier = worlds.Capabilities.BatchOutcomeBarrier

@@ -4,6 +4,7 @@
 package awsworld
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,10 @@ import (
 	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds"
 )
+
+// DefaultDeploymentID is the deployment the World reports when
+// Config.DeploymentID is empty.
+const DefaultDeploymentID = "aws"
 
 // Config configures the AWS World.
 type Config struct {
@@ -66,6 +71,10 @@ type Config struct {
 	// for a run. It can't be combined with EncryptionKeys or
 	// WORKFLOW_AWS_ENCRYPTION_KEYS.
 	EncryptionKeyFunc worlds.EncryptionKeyFunc
+	// DeploymentID is the deployment the World reports: runs started without
+	// one record it, and with DeploymentAffinity their deliveries are
+	// addressed to it. Empty uses "aws".
+	DeploymentID string
 	// DeploymentAffinity declares that the World's executor delivers each
 	// delivery to the deployment its QueueOptions.DeploymentID names, as a
 	// remoteworld.Executor with a FlowURLFunc does. Runs then replay only on
@@ -141,6 +150,7 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 	if config.Now == nil {
 		config.Now = time.Now
 	}
+	config.DeploymentID = cmp.Or(config.DeploymentID, DefaultDeploymentID)
 	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient, encryptionKey: encryptionKey}, nil
 }
 
@@ -149,8 +159,8 @@ func (w *World) now() time.Time { return w.config.Now().UTC() }
 
 // Close does nothing, because the World holds no resources beyond the
 // supplied clients, which the caller keeps owning.
-func (*World) Close()               {}
-func (*World) DeploymentID() string { return "" }
+func (*World) Close()                 {}
+func (w *World) DeploymentID() string { return w.config.DeploymentID }
 func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }

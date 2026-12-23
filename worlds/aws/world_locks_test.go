@@ -77,7 +77,7 @@ func TestLocksTickRefusesMalformedAndIgnoresUnknownTicks(t *testing.T) {
 	if _, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: "tick/a"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("malformed tick error = %v", err)
 	}
-	result, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: lockTickID("never", "dpl_a"), DeploymentID: "dpl_a"})
+	result, err := world.LocksTick(ctx, worlds.LocksTickParams{ID: lockTickID("never", "", "dpl_a"), DeploymentID: "dpl_a"})
 	if err != nil || len(result.LockHandoffs) != 0 || result.Next != nil {
 		t.Fatalf("unknown tick = %+v err = %v", result, err)
 	}

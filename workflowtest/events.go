@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func conformEventDeltas(t *testing.T, world worlds.World) {
 	if started.EventID != worlds.EventIDForSlot(2) || started.Allocated != 1 || len(started.Events) != 1 || started.Events[0].EventType != worlds.EventTypeRunCreated {
 		t.Fatalf("started = %#v", started)
 	}
-	plain := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", nil)
+	plain := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", conformWait)
 	if plain.EventID != worlds.EventIDForSlot(3) || len(plain.Events) != 0 {
 		t.Fatalf("delta without options = %#v", plain)
 	}
@@ -39,7 +40,7 @@ func conformEventDeltas(t *testing.T, world worlds.World) {
 			t.Fatalf("result %s CreatedAt = %v, want the stored event's", result.EventID, result.CreatedAt)
 		}
 	}
-	since, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b"}, SinceCursor: string(worlds.EventIDForSlot(1))})
+	since, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: conformWaitData}, SinceCursor: string(worlds.EventIDForSlot(1))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,15 +48,15 @@ func conformEventDeltas(t *testing.T, world worlds.World) {
 		t.Fatalf("SinceCursor delta = %#v", since.Events)
 	}
 	two := 2
-	none, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{"x":1}`)}, EventCount: &two, ResolveData: worlds.EventsResolveDataNone})
+	none, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: conformWaitData}, EventCount: &two, ResolveData: worlds.EventsResolveDataNone})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(none.Events) != 2 || none.Events[0].EventID != worlds.EventIDForSlot(3) || none.Events[0].Data != nil {
+	if len(none.Events) != 2 || none.Events[0].EventID != worlds.EventIDForSlot(3) || !strings.Contains(string(none.Events[0].Data), "resumeAt") {
 		t.Fatalf("EventCount delta with ResolveDataNone = %#v", none.Events)
 	}
 	large := 100
-	beyond, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_d"}, EventCount: &large})
+	beyond, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_d", Data: conformWaitData}, EventCount: &large})
 	if err != nil || len(beyond.Events) != 0 {
 		t.Fatalf("EventCount beyond log = %#v err=%v", beyond, err)
 	}
@@ -119,34 +120,34 @@ func conformInBandFence(t *testing.T, world worlds.World) {
 	}
 
 	zero, one, two, four := 0, 1, 2, 4
-	first, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_a"}, InBand: true, ExpectedSeqInBand: one})
+	first, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_a", Data: conformWaitData}, InBand: true, ExpectedSeqInBand: one})
 	if err != nil || first.Allocated != 1 || inBandCount() != 2 {
 		t.Fatalf("fenced append = %#v err=%v, SeqInBand %d", first, err, inBandCount())
 	}
 
 	before := eventCount()
 	for _, stale := range []int{zero, one} {
-		_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_stale"}, InBand: true, ExpectedSeqInBand: stale})
+		_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_stale", Data: conformWaitData}, InBand: true, ExpectedSeqInBand: stale})
 		conformExpectType[*worlds.InBandSupersededError](t, err, "stale in-band append")
 	}
 	if eventCount() != before || inBandCount() != 2 {
 		t.Fatalf("stale in-band append wrote events %d -> %d, SeqInBand %d", before, eventCount(), inBandCount())
 	}
 
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_out"}}); err != nil || inBandCount() != 2 || eventCount() != before+1 {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_out", Data: conformWaitData}}); err != nil || inBandCount() != 2 || eventCount() != before+1 {
 		t.Fatalf("out-of-band append err=%v, SeqInBand %d, events %d", err, inBandCount(), eventCount())
 	}
 
 	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: two, Events: []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_b"},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_c"},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_b", Data: conformWaitData},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_c", Data: conformWaitData},
 	}})
 	if err != nil || batch.Allocated != 2 || inBandCount() != 4 {
 		t.Fatalf("fenced batch = %#v err=%v, SeqInBand %d", batch, err, inBandCount())
 	}
 
 	before = eventCount()
-	_, err = world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: two, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_d"}}})
+	_, err = world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: two, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_fence_d", Data: conformWaitData}}})
 	conformExpectType[*worlds.InBandSupersededError](t, err, "stale in-band batch")
 	// The refusal carries the run's counters as the World read them.
 	if superseded, _ := errors.AsType[*worlds.InBandSupersededError](err); superseded.Seq != before || superseded.SeqInBand != 4 {
@@ -217,11 +218,11 @@ func conformSkippedSlots(t *testing.T, world worlds.World) {
 	}
 	held := 1
 	// Two out-of-band writes land after the position the writer holds.
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_skipped_a", nil)
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_skipped_b", nil)
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_skipped_a", conformWait)
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_skipped_b", conformWait)
 	occurred := time.Now().Add(-time.Hour).Truncate(time.Millisecond).UTC()
 	one := 1
-	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_skipped_c", OccurredAt: occurred}, InBand: true, ExpectedSeqInBand: one, EventCount: &held})
+	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_skipped_c", Data: conformWaitData, OccurredAt: occurred}, InBand: true, ExpectedSeqInBand: one, EventCount: &held})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +237,7 @@ func conformSkippedSlots(t *testing.T, world worlds.World) {
 		t.Fatalf("stored in-band CreatedAt = %v err=%v, want %v", stored.CreatedAt, err, occurred)
 	}
 	// An out-of-band write takes the World's clock.
-	out := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_skipped_d", nil)
+	out := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_skipped_d", conformWait)
 	if time.Since(out.CreatedAt) > time.Minute {
 		t.Fatalf("out-of-band CreatedAt = %v", out.CreatedAt)
 	}
@@ -245,8 +246,8 @@ func conformSkippedSlots(t *testing.T, world worlds.World) {
 	// and stores each item at its own OccurredAt.
 	four, two := 4, 2
 	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: two, EventCount: &four, Events: []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_skipped_e", OccurredAt: occurred},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_skipped_f", OccurredAt: occurred.Add(time.Millisecond)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_skipped_e", Data: conformWaitData, OccurredAt: occurred},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_skipped_f", Data: conformWaitData, OccurredAt: occurred.Add(time.Millisecond)},
 	}})
 	if err != nil || len(batch.Results) != 2 || batch.HasMore || len(batch.Events) != 1 || batch.Events[0].CorrelationID != "wait_skipped_d" {
 		t.Fatalf("batch report = %#v err=%v", batch, err)
@@ -291,7 +292,7 @@ func conformBatch(t *testing.T, world worlds.World) {
 
 	// An invalid batch appends nothing.
 	before := len(conformAllEvents(t, world, runID))
-	_, err = world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w"}, {EventType: worlds.EventTypeRunCreated}}})
+	_, err = world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: conformWaitData}, {EventType: worlds.EventTypeRunCreated}}})
 	conformExpect(t, err, worlds.ErrEventInvalid, "batch with run_created")
 	if events := conformAllEvents(t, world, runID); len(events) != before {
 		t.Fatalf("events after invalid batch = %d, want %d", len(events), before)
@@ -302,7 +303,7 @@ func conformBatch(t *testing.T, world worlds.World) {
 	// A refused event refuses the later events of its correlation ID, and
 	// leaves the others to their own outcomes.
 	mixed, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_batch"},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_batch", Data: conformWaitData},
 		{EventType: worlds.EventTypeRunStarted},
 		conformEvent(t, worlds.EventTypeStepCompleted, "step_a", worlds.DataStepResult{StepName: "a", Result: []byte(`"out"`)}),
 		{EventType: worlds.EventTypeRunStarted},
@@ -318,7 +319,7 @@ func conformBatch(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_x", worlds.DataStepStarted{StepName: "x", Attempt: 1})
 	completed, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"Im91dCI="}`)},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "late"},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "late", Data: conformWaitData},
 	}})
 	if err != nil || completed.Results[0].Err != nil || !is[*worlds.RunExpiredError](completed.Results[1].Err) {
 		t.Fatalf("batch appending after its own terminal event = %#v err=%v", completed, err)
@@ -340,7 +341,7 @@ func conformEventsList(t *testing.T, world worlds.World) {
 	runID := conformCreateRun(t, world, "events")
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
 	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)})
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_b", nil)
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_b", conformWait)
 	conformCompleteWait(t, world, runID, "wait_a", nil)
 
 	var ascending []worlds.EventID
@@ -373,7 +374,7 @@ func conformEventsList(t *testing.T, world worlds.World) {
 	if err != nil || last.HasMore || last.Cursor == "" {
 		t.Fatalf("last page = %+v err = %v, want a cursor", last, err)
 	}
-	conformAppend(t, world, resumed, worlds.EventTypeWaitCreated, "wait_after", nil)
+	conformAppend(t, world, resumed, worlds.EventTypeWaitCreated, "wait_after", conformWait)
 	next, err := world.EventsList(ctx, worlds.EventsListParams{RunID: resumed, Pagination: worlds.PaginationOptions{Cursor: last.Cursor}})
 	if err != nil || len(next.Data) != 1 || next.Data[0].CorrelationID != "wait_after" {
 		t.Fatalf("page after the last = %+v err = %v, want the new event", next, err)
@@ -480,7 +481,7 @@ func conformEventsSubscribe(t *testing.T, world worlds.World) {
 	}
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "subscribe")
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_before", nil)
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_before", conformWait)
 	var mu sync.Mutex
 	var slots []uint64
 	stopped := false
@@ -496,7 +497,7 @@ func conformEventsSubscribe(t *testing.T, world worlds.World) {
 		pushed <- struct{}{}
 	}, func(err error) { t.Errorf("feed stopped: %v", err) })
 	for _, id := range []string{"wait_a", "wait_b", "wait_c"} {
-		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, id, nil)
+		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, id, conformWait)
 	}
 	deadline := time.After(10 * time.Second)
 	for range 3 {
@@ -515,7 +516,7 @@ func conformEventsSubscribe(t *testing.T, world worlds.World) {
 		t.Fatalf("pushed slots = %v, want 3, 4, 5", slots)
 	}
 	mu.Unlock()
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_after", nil)
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_after", conformWait)
 }
 
 // conformEventShapes checks the shapes of events and the entities writes

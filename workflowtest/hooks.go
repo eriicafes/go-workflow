@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/oklog/ulid/v2"
 	"maps"
 	"testing"
 	"time"
+
+	"github.com/oklog/ulid/v2"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -161,10 +162,11 @@ func conformHooksForce(t *testing.T, world worlds.World) {
 		t.Fatalf("token owner after force = %#v err=%v", hook, err)
 	}
 	// A takeover within one run returns the induced disposal in the delta and
-	// counts both writes, so replay cannot omit a slot or reuse a stale fence.
+	// advances the fence by what it allocated: the claim, as the SDK's Local
+	// World counts it, or the disposal too.
 	seen, fence := 2, 1
 	self, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: claimant, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_self", worlds.DataHookCreated{Token: token, Force: true}), EventCount: &seen, InBand: true, ExpectedSeqInBand: fence})
-	if err != nil || self.Allocated != 2 || conformSnapshot(t, world, claimant).SeqInBand != 3 || len(self.Events) != 1 || self.Events[0].EventType != worlds.EventTypeHookDisposed || self.Events[0].CorrelationID != "hook_claimant" {
+	if err != nil || (self.Allocated != 1 && self.Allocated != 2) || conformSnapshot(t, world, claimant).SeqInBand != fence+self.Allocated || len(self.Events) != 1 || self.Events[0].EventType != worlds.EventTypeHookDisposed || self.Events[0].CorrelationID != "hook_claimant" {
 		t.Fatalf("same-run takeover = %#v err=%v", self, err)
 	}
 
@@ -471,7 +473,7 @@ func conformStartHookDecisions(t *testing.T, world worlds.World) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: refused, WorkflowName: "conformance", StartHook: &worlds.StartHook{Token: token}}); !errors.As(err, &conflict) || conflict.RunID != owner {
 		t.Fatalf("repeated refused start = %v, want the same conflict", err)
 	}
-	data, _ := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: refused, WorkflowName: "conformance", StartHook: &worlds.StartHook{Token: token}})
+	data, _ := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: refused, WorkflowName: "conformance", DeploymentID: "conformance", StartHook: &worlds.StartHook{Token: token}})
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: refused, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}}); !errors.As(err, &conflict) || conflict.RunID != owner {
 		t.Fatalf("refused candidate's run_started = %v, want the same conflict", err)
 	}

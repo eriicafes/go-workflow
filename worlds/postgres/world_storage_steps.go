@@ -84,11 +84,3 @@ func scanStep(row pgx.Row) (worlds.Step, error) {
 	step.StartedAt, step.CompletedAt, step.RetryAfter = utc(step.StartedAt), utc(step.CompletedAt), utc(step.RetryAfter)
 	return step, nil
 }
-
-func (w *World) getStep(ctx context.Context, db pgx.Tx, runID worlds.RunID, stepID worlds.StepID) (worlds.Step, error) {
-	step, err := scanStep(db.QueryRow(ctx, w.q(stepSelect(worlds.ResolveDataAll, "$3")+` WHERE s.run_id = $1 AND s.step_id = $2`), runID, stepID, w.now()))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return worlds.Step{}, worlds.ErrStepNotFound
-	}
-	return step, err
-}

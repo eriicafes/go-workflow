@@ -38,6 +38,12 @@ var (
 	ErrClosed = errors.New("workflow/local: world is closed")
 )
 
+// DefaultDeploymentID is the deployment the local World reports when
+// Config.DeploymentID is empty, as the Workflow SDK's local World reports
+// dpl_local@<version>, without the version so that runs keep their
+// deployment across upgrades.
+const DefaultDeploymentID = "dpl_local"
+
 // Config configures the local World.
 type Config struct {
 	// Dir is the data directory, which holds the database world.db. Empty
@@ -71,6 +77,10 @@ type Config struct {
 	// SkipRecovery leaves the active runs of the World's tag alone when it
 	// is prepared, rather than queueing each of them again.
 	SkipRecovery bool
+	// DeploymentID is the deployment the World reports: runs started without
+	// one record it, and with DeploymentAffinity their deliveries are
+	// addressed to it. Empty uses "dpl_local".
+	DeploymentID string
 	// DeploymentAffinity declares that the World's executor delivers each
 	// delivery to the deployment its QueueMeta.DeploymentID names, as a
 	// remoteworld.Executor with a FlowURLFunc does. Runs then replay only on
@@ -98,6 +108,8 @@ type World struct {
 	closed             bool
 	hookRetentionLimit time.Duration
 	skipRecovery       bool
+	// deploymentID is Config.DeploymentID, or its default.
+	deploymentID string
 	// deploymentAffinity is Config.DeploymentAffinity.
 	deploymentAffinity bool
 	// now is Config.Now.
@@ -152,7 +164,7 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, httpPrefix: config.HTTPPrefix, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, httpPrefix: config.HTTPPrefix, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentID: cmp.Or(config.DeploymentID, DefaultDeploymentID), deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
 	if world.now == nil {
 		world.now = time.Now
 	}
@@ -292,7 +304,9 @@ func (w *World) read(ctx context.Context, fn func(*store) error) error {
 	if err != nil {
 		return err
 	}
-	return db.view(ctx, func(tx *sqlTx) error { return fn(&store{ctx: ctx, q: tx, tag: w.tag, now: w.now}) })
+	err = db.view(ctx, func(tx *sqlTx) error { return fn(&store{ctx: ctx, q: db.reads.in(tx), tag: w.tag, now: w.now}) })
+	db.reads.prepare(ctx)
+	return err
 }
 
 // write runs fn in a write transaction, which commits when fn returns nil,
@@ -305,7 +319,9 @@ func (w *World) write(ctx context.Context, fn func(*store) error) error {
 	if err != nil {
 		return err
 	}
-	if err := db.update(ctx, func(tx *sqlTx) error { return fn(&store{ctx: ctx, q: tx, tag: w.tag, now: w.now}) }); err != nil {
+	err = db.update(ctx, func(tx *sqlTx) error { return fn(&store{ctx: ctx, q: db.writes.in(tx), tag: w.tag, now: w.now}) })
+	db.writes.prepare(ctx)
+	if err != nil {
 		return err
 	}
 	w.signal()
@@ -367,7 +383,7 @@ func (w *World) waitChange(ctx context.Context, m mark, timer <-chan time.Time) 
 	}
 }
 
-func (*World) DeploymentID() string { return "" }
+func (w *World) DeploymentID() string { return w.deploymentID }
 func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }
