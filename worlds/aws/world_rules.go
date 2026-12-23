@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -64,7 +65,9 @@ type decision struct {
 // calls waiting on, for the run's deployment. When the decision ended a run
 // whose release Config.MaxRunEndRecords left unfinished, decide queues a
 // delivery that releases the rest before it commits, then releases the rest
-// itself once it committed, a transaction per runs.reclaim.
+// itself once it committed, a transaction per runs.reclaim. A runs.expire
+// leaves the release it names to ExpireRun, and its own delivery recovers
+// it.
 func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.RulesCall, locks bool) (decision, error) {
 	recovery := false
 	for attempt := 0; ; attempt++ {
@@ -85,7 +88,8 @@ func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.Ru
 		}
 		result := decision{RulesDecision: decided, store: store}
 		pending := decided.ReclaimPending
-		if pending != nil && call.RunsReclaim == nil && !recovery {
+		releases := call.RunsReclaim == nil && call.RunsExpire == nil
+		if pending != nil && releases && !recovery {
 			// A process that stops before the release ends leaves it to
 			// this delivery.
 			workflowName := ""
@@ -119,11 +123,11 @@ func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.Ru
 				return decision{}, err
 			}
 			result.plan, result.tick = plan, plan.tick
-			if err := plan.finish(ctx, w); err != nil {
+			if err := plan.finish(ctx, w, store); err != nil {
 				return decision{}, err
 			}
 		}
-		if pending != nil && call.RunsReclaim == nil {
+		if pending != nil && releases {
 			if result.handoffs, err = w.reclaim(ctx, worlds.RunID(*pending)); err != nil {
 				return decision{}, err
 			}
@@ -167,6 +171,16 @@ func (w *World) reclaim(ctx context.Context, runID worlds.RunID) ([]worlds.LockH
 		return handoffs, err
 	}
 	return handoffs, w.deleteQueueRecord(ctx, reclaimMessageID(runID))
+}
+
+// commitCall decides and commits call, and returns the World rules'
+// decision, a refusal in its Error.
+func (w *World) commitCall(ctx context.Context, call protocol.RulesCall) (protocol.RulesDecision, error) {
+	decided, err := w.decide(ctx, "", call, false)
+	if err != nil && decided.Error == nil {
+		return protocol.RulesDecision{}, err
+	}
+	return decided.RulesDecision, nil
 }
 
 // appended returns the positions a decision allocated to the event of the
@@ -257,7 +271,7 @@ func (s *rulesStore) Read(ctx context.Context, read protocol.RulesRead) (protoco
 		return none, nil
 	case read.Run != nil, read.RunAnyTag != nil:
 		view := runFromItem(item)
-		return protocol.RulesRecord{Run: &protocol.RulesRecordRun{Record: protocol.RunRecord{Run: runtime.FromRun(view.Run), EventCount: uint64(view.eventCount), SeqInBand: uint64(view.seqInBand)}}}, nil
+		return protocol.RulesRecord{Run: &protocol.RulesRecordRun{Record: protocol.RunRecord{Run: runtime.FromRun(view.Run), EventCount: uint64(view.eventCount), SeqInBand: uint64(view.seqInBand), DataPurged: view.dataPurged}}}, nil
 	case read.LastSlot != nil:
 		count := readInt(item, "eventCount")
 		if count == 0 {
@@ -629,8 +643,11 @@ type commitPlan struct {
 	events map[eventRef]worlds.Event
 	// finished are the runs the commit ended.
 	finished []worlds.Run
-	// purged are the runs whose data the commit deleted.
-	purged []worlds.RunID
+	// purged are the runs whose data the commit deleted, and deleted the
+	// runs it deleted with every item of them. Their items go once it
+	// committed.
+	purged  []worlds.RunID
+	deleted []worlds.RunID
 	// clearWaits are the runs whose waits the rules deleted.
 	clearWaits []worlds.RunID
 	// tick is the lock tick named for the call's run.
@@ -884,6 +901,12 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 			pending.put, pending.delete = versioned(merge(key, map[string]ddb.AttributeValue{"tat": avn(write.PutRateKey.State.TatUs)})), false
 		case write.PurgeRun != nil:
 			p.purged = append(p.purged, worlds.RunID(write.PurgeRun.RunID))
+		case write.DeleteRun != nil:
+			// The run's META item changes, so a decision read from it before
+			// the deletion commits only after deciding again.
+			runID := worlds.RunID(write.DeleteRun.RunID)
+			meta(runID)
+			p.deleted = append(p.deleted, runID)
 		case write.PurgeStepWrite != nil:
 			ref := eventRef{worlds.RunID(write.PurgeStepWrite.RunID), worlds.EventIDForSlot(write.PurgeStepWrite.Slot)}
 			if !scrub[ref] {
@@ -906,8 +929,7 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 		}
 	}
 
-	// Each run the events append to takes their slots, and the commit that
-	// ends a run sets when its data expires.
+	// Each run the events append to takes their slots.
 	for runID, slot := range lastSlot {
 		meta(runID)
 		if view := metas[runID]; view != nil {
@@ -920,9 +942,6 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 		}
 		before := s.runView(runID)
 		if view.Status.Terminal() && (before == nil || !before.Status.Terminal()) {
-			if view.ExpiredAt == nil && s.w.config.DataRetention > 0 && view.CompletedAt != nil {
-				view.ExpiredAt = new(view.CompletedAt.Add(s.w.config.DataRetention))
-			}
 			p.finished = append(p.finished, view.Run)
 		}
 		p.runs[runID] = *view
@@ -1053,10 +1072,12 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 }
 
 // finish does what follows a committed decision: the deletion of the
-// waits of the runs it ended, the expiry of their data, and the deletion of
-// the data it purged. Deleting waits is best effort: the rules treat an
-// ended run's waits as deleted.
-func (p *commitPlan) finish(ctx context.Context, w *World) error {
+// waits of the runs it ended, the deletion of the items of the runs whose
+// data it purged or that it deleted, and the expiry delivery of each run it
+// ended, due when the run first has something to expire. Deleting waits is
+// best effort: the rules treat an ended run's waits as deleted. A purge or
+// deletion that fails is queued to run again through the run's expiry.
+func (p *commitPlan) finish(ctx context.Context, w *World, store *rulesStore) error {
 	for _, runID := range p.clearWaits {
 		var keys []map[string]ddb.AttributeValue
 		err := w.query(ctx, &dynamodb.QueryInput{
@@ -1072,17 +1093,36 @@ func (p *commitPlan) finish(ctx context.Context, w *World) error {
 			_ = w.deleteItems(ctx, keys)
 		}
 	}
-	for _, run := range p.finished {
-		if err := w.scheduleExpiry(ctx, run); err != nil {
-			return err
+	workflowName := func(runID worlds.RunID) string {
+		if view, ok := p.runs[runID]; ok {
+			return view.WorkflowName
 		}
+		if view := store.runView(runID); view != nil {
+			return view.WorkflowName
+		}
+		return ""
 	}
 	for _, runID := range p.purged {
-		if slices.ContainsFunc(p.finished, func(run worlds.Run) bool { return run.RunID == runID }) {
-			continue
+		if err := w.purgeRunItems(ctx, runID); err != nil {
+			log.Printf("workflow/aws: delete the data of run %s: %v", runID, err)
+			if err := w.queueExpiry(ctx, runID, workflowName(runID), w.now()); err != nil {
+				return err
+			}
 		}
-		if _, err := w.purgeRun(ctx, runID); err != nil {
-			return err
+	}
+	for _, runID := range p.deleted {
+		if err := w.deleteRunItems(ctx, runID); err != nil {
+			log.Printf("workflow/aws: delete run %s: %v", runID, err)
+			if err := w.queueExpiry(ctx, runID, workflowName(runID), w.now()); err != nil {
+				return err
+			}
+		}
+	}
+	for _, run := range p.finished {
+		if due := w.firstExpiry(run, slices.Contains(p.purged, run.RunID)); due != nil {
+			if err := w.queueExpiry(ctx, run.RunID, run.WorkflowName, *due); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

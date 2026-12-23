@@ -72,10 +72,10 @@ type Config struct {
 	// Scheduler.
 	DataRetention time.Duration
 	// MetadataRetention is how long after a run finishes the run and every
-	// item of it are deleted, by the table's DynamoDB TTL on the ttl
-	// attribute, which deletes expired items within about 48 hours. A run
-	// with a hook whose token is still retained keeps its items until that
-	// retention ends. Zero keeps the runs.
+	// item of it are deleted, by the run's expiry delivery. A run with a hook
+	// whose token is still retained keeps its items until that retention
+	// ends. Zero keeps the runs. MetadataRetention over 15 minutes requires
+	// Scheduler.
 	MetadataRetention time.Duration
 	// EncryptionKeys are the root keys run payloads are encrypted with, each
 	// from the run creation time its From names, so a key is rotated by
@@ -185,6 +185,8 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 		return nil, errors.New("workflow/aws: retention cannot be negative")
 	case config.DataRetention > maxSQSDelay && config.Scheduler == nil:
 		return nil, errors.New("workflow/aws: DataRetention over 15 minutes requires Scheduler")
+	case config.MetadataRetention > maxSQSDelay && config.Scheduler == nil:
+		return nil, errors.New("workflow/aws: MetadataRetention over 15 minutes requires Scheduler")
 	case config.MaxLockWaiters < 0 || config.MaxLockConcurrency < 0 || config.MaxRunEndRecords < 0:
 		return nil, errors.New("workflow/aws: lock and run end limits cannot be negative")
 	}
@@ -195,7 +197,7 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 	config.MaxLockWaiters = cmp.Or(config.MaxLockWaiters, DefaultMaxLockWaiters)
 	config.MaxLockConcurrency = cmp.Or(config.MaxLockConcurrency, DefaultMaxLockConcurrency)
 	config.MaxRunEndRecords = cmp.Or(config.MaxRunEndRecords, DefaultMaxRunEndRecords)
-	limits := runtime.RulesLimits{HookRetention: hookRetentionDays * 24 * time.Hour, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords}
+	limits := runtime.RulesLimits{HookRetention: hookRetentionDays * 24 * time.Hour, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: config.DataRetention, MetadataRetention: config.MetadataRetention}
 	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient, encryptionKey: encryptionKey, limits: limits}, nil
 }
 

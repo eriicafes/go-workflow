@@ -20,12 +20,15 @@ import (
 // runView is the META item of a run partition. Its Run holds no payloads,
 // which its events hold: the run's input is in run_created, and its output
 // or error in the event resultEventID names. The item also holds the IDs of
-// the run's hooks (hookIds), so the run's hooks are read without a query.
+// the run's hooks (hookIds), so the run's hooks are read without a query,
+// and dataPurged, which only the deletion of the run's data sets, once its
+// items are gone, so a write of the view leaves it.
 type runView struct {
 	worlds.Run
 	eventCount    int
 	seqInBand     int
 	resultEventID worlds.EventID
+	dataPurged    bool
 }
 
 // stepView is a STEP# item. Its Step holds no payloads, which the events
@@ -205,6 +208,7 @@ func runFromItem(item map[string]ddb.AttributeValue) runView {
 		eventCount:    int(readInt(item, "eventCount")),
 		seqInBand:     int(readInt(item, "inBandCount")),
 		resultEventID: worlds.EventID(read(item, "resultEventId")),
+		dataPurged:    readBool(item, "dataPurged"),
 	}
 }
 

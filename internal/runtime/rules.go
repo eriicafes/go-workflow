@@ -15,9 +15,9 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// The World rules are the native core's decision of an events.create or
-// events.createBatch call. A World runs them inside the transaction it
-// commits in: Decide answers the reads they ask for from the World's
+// The World rules are the native core's decision of an events.create,
+// events.createBatch, locks.tick, runs.reclaim, runs.deleteData or
+// runs.expire call. A World runs them inside the transaction it commits in: Decide answers the reads they ask for from the World's
 // RulesStore, and the World appends the decision's events, applies its
 // writes in order, and answers with its result or its refusal. A refusal's
 // events and writes commit too.
@@ -78,6 +78,15 @@ type RulesLimits struct {
 	// run adds to one decision; what doesn't fit is left to runs.reclaim,
 	// see ReclaimRun. Zero releases everything with the run's end.
 	MaxRunEndRecords int
+	// DataRetention is how long after a run ends its data is kept: the write
+	// that ends a run sets its ExpiredAt that long after its end, and
+	// runs.expire deletes the data once that has passed, see ExpireRun. Zero
+	// keeps the data.
+	DataRetention time.Duration
+	// MetadataRetention is how long after a run ends runs.expire deletes the
+	// run with every record of it, or later, once the token retention of its
+	// last retained hook ends. Zero keeps the runs.
+	MetadataRetention time.Duration
 }
 
 // NewRulesStart returns the start of the World rules on call at now, for a
@@ -98,6 +107,12 @@ func NewRulesStart(call protocol.RulesCall, now time.Time, tag string, limits Ru
 	}
 	if limits.MaxRunEndRecords > 0 {
 		start.Limits.MaxRunEndRecords = new(uint32(min(limits.MaxRunEndRecords, math.MaxUint32)))
+	}
+	if limits.DataRetention > 0 {
+		start.Limits.DataRetentionMs = new(retentionMs(limits.DataRetention))
+	}
+	if limits.MetadataRetention > 0 {
+		start.Limits.MetadataRetentionMs = new(retentionMs(limits.MetadataRetention))
 	}
 	return start
 }
@@ -164,6 +179,126 @@ func RulesLocksTick(input worlds.LocksTickParams) protocol.RulesCall {
 func RulesReclaim(runID worlds.RunID) protocol.RulesCall {
 	return protocol.RulesCall{RunsReclaim: &protocol.RulesCallRunsReclaim{Input: protocol.RunsReclaimParams{RunID: protocol.RunID(runID)}}}
 }
+
+// RulesDeleteData returns the World rules call that deletes the data of the
+// run runID, one run of RunsDeleteDataMany.
+func RulesDeleteData(runID worlds.RunID) protocol.RulesCall {
+	return protocol.RulesCall{RunsDeleteData: &protocol.RulesCallRunsDeleteData{Input: protocol.RunsDeleteDataParams{RunID: protocol.RunID(runID)}}}
+}
+
+// RulesExpire returns the World rules call that does what retention has
+// made due for the run runID.
+func RulesExpire(runID worlds.RunID) protocol.RulesCall {
+	return protocol.RulesCall{RunsExpire: &protocol.RulesCallRunsExpire{Input: protocol.RunsExpireParams{RunID: protocol.RunID(runID)}}}
+}
+
+// DeleteRunsData deletes the data of the runs input names, as
+// RunsDeleteDataMany does: it checks input, then calls commit, which
+// decides and commits a World rules call in a transaction of its own, with
+// runs.deleteData for each run in order, and counts the outcomes. A run whose
+// commit fails is failed with internal_error, retryable, and the others are
+// deleted still. It returns ctx's error once ctx is done.
+func DeleteRunsData(ctx context.Context, input worlds.RunsDeleteDataManyRequest, commit func(context.Context, protocol.RulesCall) (protocol.RulesDecision, error)) (worlds.RunsDeleteDataManyResult, error) {
+	if err := worlds.CheckDeleteDataInput(input); err != nil {
+		return worlds.RunsDeleteDataManyResult{}, err
+	}
+	results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
+	for i, id := range input.RunIDs {
+		decision, err := commit(ctx, RulesDeleteData(id))
+		if err == nil && decision.Error != nil {
+			err = RulesError(*decision.Error)
+		}
+		if err == nil && (decision.Result == nil || decision.Result.RunDataDeleted == nil) {
+			err = errors.New("workflow: the World rules answered runs.deleteData without its outcome")
+		}
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return worlds.RunsDeleteDataManyResult{}, ctxErr
+			}
+			results[i] = worlds.RunsDeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: true}
+			continue
+		}
+		results[i] = ToDeleteRunDataResult(*decision.Result.RunDataDeleted)
+	}
+	return worlds.NewDeleteDataResult(results), nil
+}
+
+// ToDeleteRunDataResult returns the World's form of one run's outcome of
+// runs.deleteData.
+func ToDeleteRunDataResult(result protocol.DeleteRunDataResult) worlds.RunsDeleteDataResult {
+	converted := worlds.RunsDeleteDataResult{RunID: worlds.RunID(result.RunID), Outcome: worlds.DeleteDataOutcome(result.Outcome)}
+	if result.Reason != nil {
+		converted.Reason = *result.Reason
+	}
+	if result.Status != nil {
+		converted.Status = worlds.Status(*result.Status)
+	}
+	if result.Code != nil {
+		converted.Code = *result.Code
+	}
+	if result.Retryable != nil {
+		converted.Retryable = *result.Retryable
+	}
+	return converted
+}
+
+// RunExpired is what ExpireRun did to a run.
+type RunExpired struct {
+	// Purged reports that the run's data was deleted.
+	Purged bool
+	// HooksDeleted counts the run's hooks deleted with their tokens, their
+	// token retention over.
+	HooksDeleted int
+	// Deleted reports that the run was deleted with every record of it.
+	Deleted bool
+	// NextAt is when the run next has something due, or nil when nothing is
+	// left to expire or the run hasn't ended.
+	NextAt *time.Time
+	// LockHandoffs are the slots the run's release handed on, whose runs
+	// the World wakes.
+	LockHandoffs []worlds.LockHandoff
+}
+
+// ExpireRun does what retention has made due for the run runID at the
+// World's clock: it calls commit, which decides and commits a World rules
+// call in a transaction of its own, with runs.expire. When the decision
+// leaves the run's release unfinished, it continues it with ReclaimRun and
+// calls runs.expire again, which then finds the release done.
+func ExpireRun(ctx context.Context, runID worlds.RunID, commit func(context.Context, protocol.RulesCall) (protocol.RulesDecision, error)) (RunExpired, error) {
+	var expired RunExpired
+	for range maxExpireRounds {
+		decision, err := commit(ctx, RulesExpire(runID))
+		if err != nil {
+			return expired, err
+		}
+		if decision.Error != nil {
+			return expired, RulesError(*decision.Error)
+		}
+		if decision.Result == nil || decision.Result.RunExpired == nil {
+			return expired, errors.New("workflow: the World rules answered runs.expire without its result")
+		}
+		result := decision.Result.RunExpired
+		expired.Purged = expired.Purged || result.Purged
+		expired.HooksDeleted += int(result.HooksDeleted)
+		expired.Deleted = expired.Deleted || result.Deleted
+		expired.NextAt = optionalTime(result.NextAt)
+		expired.LockHandoffs = append(expired.LockHandoffs, ToLockHandoffs(decision.LockHandoffs)...)
+		if pending := decision.ReclaimPending; pending == nil || worlds.RunID(*pending) != runID {
+			return expired, nil
+		}
+		handoffs, err := ReclaimRun(ctx, runID, commit)
+		expired.LockHandoffs = append(expired.LockHandoffs, handoffs...)
+		if err != nil {
+			return expired, err
+		}
+	}
+	return expired, fmt.Errorf("workflow: the expiry of run %s left its release unfinished after %d rounds", runID, maxExpireRounds)
+}
+
+// maxExpireRounds bounds the runs.expire calls of one ExpireRun: the
+// release a first call leaves is done by ReclaimRun, so the second finds
+// none.
+const maxExpireRounds = 4
 
 // ReclaimRun continues the release of the ended run runID, which a
 // committed decision named in ReclaimPending: it calls reclaim, which
@@ -769,6 +904,13 @@ func quoted(message string, index int) string {
 		return ""
 	}
 	return parts[2*index+1]
+}
+
+// retentionMs returns a retention in whole milliseconds, rounded up, so a
+// retention under a millisecond keeps the data rather than purging it as
+// the run ends.
+func retentionMs(retention time.Duration) uint64 {
+	return uint64((retention + time.Millisecond - 1) / time.Millisecond)
 }
 
 func optionalCount(count *int) *uint64 {

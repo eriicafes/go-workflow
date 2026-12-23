@@ -244,3 +244,15 @@ tokens those hooks still own, streams, queued deliveries, and index entries,
 so a read finds the whole run or none of it. Make the deletion safe to repeat
 and to interrupt, since it runs at least once, and keep late writes to a
 finished run from extending or escaping its expiry.
+
+The built-in Worlds let the World rules decide retention: they pass the
+retentions as `runtime.RulesLimits`, which sets `ExpiredAt` in the write
+that ends a run, and decide each candidate run with `runtime.ExpireRun`
+(`runs.expire`, followed by `runs.reclaim` while the run still holds more than
+one transaction releases) and each run of `RunsDeleteDataMany` with
+`runtime.DeleteRunsData` (`runs.deleteData`), one transaction per decision.
+The World applies `PurgeRun` by deleting the run's payloads and stream chunks
+and setting the run record's `DataPurged`, and `DeleteRun` by deleting every
+record of the run except lock and rate limit keys and lock ticks. The rules
+keep no memory of a deleted run, so a World that refuses a deleted run's ID
+records it itself, as the Postgres World's `workflow_swept_runs` does.

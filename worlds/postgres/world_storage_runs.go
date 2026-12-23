@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/jackc/pgx/v5"
 )
@@ -186,46 +187,9 @@ func statusStrings(values []worlds.Status) []string {
 	return result
 }
 
+// RunsDeleteDataMany deletes the data of each run as the World rules decide
+// it, in a transaction per run, so a failure leaves the other runs of the
+// request deleted.
 func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
-	if err := worlds.CheckDeleteDataInput(input); err != nil {
-		return worlds.RunsDeleteDataManyResult{}, err
-	}
-	results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
-	for index, id := range input.RunIDs {
-		results[index] = w.deleteRunData(ctx, id)
-	}
-	return worlds.NewDeleteDataResult(results), nil
-}
-
-// deleteRunData deletes one run's data in its own transaction, so a failure
-// leaves the other runs of the request deleted.
-func (w *World) deleteRunData(ctx context.Context, id worlds.RunID) worlds.RunsDeleteDataResult {
-	result := worlds.RunsDeleteDataResult{RunID: id}
-	err := w.inTx(ctx, func(tx pgx.Tx) error {
-		if err := w.lockRecord(ctx, tx, lockOfRun, string(id)); err != nil {
-			return err
-		}
-		var status worlds.Status
-		var expired, purged bool
-		err := tx.QueryRow(ctx, w.q(`SELECT status::text, coalesce(expired_at <= $2, false), data_purged FROM workflow.workflow_runs WHERE id = $1`), id, w.now()).Scan(&status, &expired, &purged)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			result.Outcome = worlds.DeleteDataNotFound
-			return nil
-		case err != nil:
-			return err
-		case !status.Terminal():
-			result.Outcome, result.Reason, result.Status = worlds.DeleteDataSkipped, worlds.DeleteDataRunNotTerminal, status
-			return nil
-		}
-		result.Outcome = worlds.DeleteDataDeleted
-		if expired {
-			result.Outcome = worlds.DeleteDataAlreadyDeleted
-		}
-		return w.purgeRunData(ctx, tx, id)
-	})
-	if err != nil {
-		return worlds.RunsDeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: ctx.Err() == nil}
-	}
-	return result
+	return runtime.DeleteRunsData(ctx, input, w.commitCall)
 }

@@ -164,7 +164,9 @@ func (r rulesStore) Read(_ context.Context, read protocol.RulesRead) (protocol.R
 		if err != nil {
 			return none, err
 		}
-		return protocol.RulesRecord{Run: &protocol.RulesRecordRun{Record: protocol.RunRecord{Run: runtime.FromRun(record.Run), EventCount: uint64(record.EventCount), SeqInBand: uint64(record.SeqInBand)}}}, nil
+		// The World has no time-based retention: a run's ExpiredAt is set
+		// only by the write that purges its data.
+		return protocol.RulesRecord{Run: &protocol.RulesRecordRun{Record: protocol.RunRecord{Run: runtime.FromRun(record.Run), EventCount: uint64(record.EventCount), SeqInBand: uint64(record.SeqInBand), DataPurged: record.ExpiredAt != nil}}}, nil
 	case read.LastSlot != nil:
 		record, err := s.getRunAnyTag(worlds.RunID(read.LastSlot.RunID))
 		if errors.Is(err, worlds.ErrRunNotFound) || err == nil && record.EventCount == 0 {
