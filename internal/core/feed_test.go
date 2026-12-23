@@ -47,9 +47,6 @@ func feedRegistry() *workflow.Registry {
 	return registry
 }
 
-// The timeouts leave room for compiling the native core, which the first
-// delivery of the process does.
-
 func TestDeliveryWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog(t *testing.T) {
 	// The delivery would read the log only after an hour, so the payload can
 	// only reach it through the World's push.
@@ -95,7 +92,12 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 	// payload.
 	message := base.QueuedMessages()[0]
 	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(pollOnly{base})}).Execute(ctx, message.Message, message.Meta); err != nil {
-		t.Fatal(err)
+		select {
+		case resumeErr := <-resumed:
+			t.Fatalf("delivery: %v; resume: %v", err, resumeErr)
+		default:
+			t.Fatalf("delivery: %v; resume still retrying", err)
+		}
 	}
 	if err := <-resumed; err != nil {
 		t.Fatal(err)
