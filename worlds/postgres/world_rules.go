@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log"
+	"math"
 	"slices"
 	"time"
 
@@ -63,7 +64,7 @@ func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.Ru
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
 		refusal, pending = nil, nil
 		s := w.newRulesStore(tx, runID, swept)
-		decision, err := runtime.Decide(ctx, s, runtime.NewRulesStart(call, w.now(), "", w.limits))
+		decision, err := runtime.Decide(ctx, s, runtime.NewRulesStart(call, w.now(), w.scope, w.limits))
 		if err != nil {
 			return err
 		}
@@ -128,7 +129,7 @@ func (w *World) commitCall(ctx context.Context, call protocol.RulesCall) (protoc
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
 		s := w.newRulesStore(tx, "", nil)
 		var err error
-		if decision, err = runtime.Decide(ctx, s, runtime.NewRulesStart(call, w.now(), "", w.limits)); err != nil {
+		if decision, err = runtime.Decide(ctx, s, runtime.NewRulesStart(call, w.now(), w.scope, w.limits)); err != nil {
 			return err
 		}
 		if err := s.commit(ctx, decision); err != nil {
@@ -255,12 +256,12 @@ func (s *rulesStore) Read(ctx context.Context, read protocol.RulesRead) (protoco
 			return protocol.RulesRecord{LockCalls: &protocol.RulesRecordLockCalls{Calls: calls}}, err
 		case read.LockTick != nil:
 			// A tick's row names its key once and is never changed.
-			var key string
-			found, err := s.query(ctx, nil, func(row pgx.Row) error { return row.Scan(&key) }, `SELECT key FROM workflow.workflow_lock_ticks WHERE id = $1`, read.LockTick.ID)
+			var scope, key string
+			found, err := s.query(ctx, nil, func(row pgx.Row) error { return row.Scan(&scope, &key) }, `SELECT scope, key FROM workflow.workflow_lock_ticks WHERE id = $1`, read.LockTick.ID)
 			if err != nil || !found {
 				return protocol.RulesRecord{None: &protocol.RulesRecordNone{}}, err
 			}
-			return runtime.LockTickRecord(key, ""), nil
+			return runtime.LockTickRecord(key, scope), nil
 		}
 		return record, errors.New("workflow/postgres: the World rules read a record the World does not know")
 	}
@@ -350,7 +351,7 @@ func (s *rulesStore) plan(read protocol.RulesRead) (readPlan, bool) {
 				return protocol.RulesRecord{Hooks: &protocol.RulesRecordHooks{Hooks: hooks}}, rows.Err()
 			}}, true
 	case read.Token != nil:
-		return readPlan{lockOfToken, read.Token.Token, `SELECT hook_id, run_id, retention_until FROM workflow.workflow_hook_tokens WHERE token = $1`, []any{read.Token.Token},
+		return readPlan{lockOfToken, read.Token.Token, `SELECT hook_id, run_id, token_retention_until FROM workflow.workflow_hooks WHERE token = $1 AND claims_token`, []any{read.Token.Token},
 			one(func(row pgx.Rows) (protocol.RulesRecord, error) {
 				var owner protocol.TokenOwner
 				var until *time.Time
@@ -359,31 +360,33 @@ func (s *rulesStore) plan(read protocol.RulesRead) (readPlan, bool) {
 				return protocol.RulesRecord{Token: &protocol.RulesRecordToken{Owner: owner}}, err
 			})}, true
 	case read.Disposal != nil:
-		return readPlan{lockOfHook, string(read.Disposal.HookID), `SELECT run_id, force_claimed_by FROM workflow.workflow_hook_disposals WHERE hook_id = $1`, []any{read.Disposal.HookID},
+		// A hook's disposal is its hook_disposed.
+		return readPlan{lockOfHook, string(read.Disposal.HookID), `SELECT run_id, payload_cbor FROM workflow.workflow_events WHERE correlation_id = $1 AND type = 'hook_disposed' ORDER BY created_at DESC, id DESC LIMIT 1`, []any{read.Disposal.HookID},
 			one(func(row pgx.Rows) (protocol.RulesRecord, error) {
 				var disposal protocol.HookDisposal
-				var claimed []byte
-				if err := row.Scan(&disposal.RunID, &claimed); err != nil {
+				var payload []byte
+				if err := row.Scan(&disposal.RunID, &payload); err != nil {
 					return protocol.RulesRecord{}, err
 				}
-				if len(claimed) > 0 {
-					var by worlds.HookClaimedFrom
-					if err := cborDecoding.Unmarshal(claimed, &by); err != nil {
-						return protocol.RulesRecord{}, err
-					}
-					disposal.ForceClaimedBy = runtime.FromHookClaim(by)
+				by, err := forceClaimedBy(payload)
+				if err != nil {
+					return protocol.RulesRecord{}, fmt.Errorf("workflow/postgres: hook %s disposal: %w", read.Disposal.HookID, err)
 				}
+				disposal.ForceClaimedBy = by
 				return protocol.RulesRecord{Disposal: &protocol.RulesRecordDisposal{Disposal: disposal}}, nil
 			})}, true
 	case read.Resume != nil:
-		return readPlan{lockOfRun, string(read.Resume.RunID), `SELECT hook_id, slot, payload_digest FROM workflow.workflow_hook_resumes WHERE run_id = $1 AND resume_id = $2`, []any{read.Resume.RunID, read.Resume.ResumeID},
+		// A committed resume is its hook_received.
+		return readPlan{lockOfRun, string(read.Resume.RunID), `SELECT correlation_id, id, resume_payload_digest FROM workflow.workflow_events WHERE run_id = $1 AND resume_id = $2 AND type = 'hook_received'`, []any{read.Resume.RunID, read.Resume.ResumeID},
 			one(func(row pgx.Rows) (protocol.RulesRecord, error) {
 				var resume protocol.HookResume
-				err := row.Scan(&resume.HookID, &resume.Slot, &resume.PayloadDigest)
+				var id string
+				err := row.Scan(&resume.HookID, &id, &resume.PayloadDigest)
+				resume.Slot = slotOf(&id)
 				return protocol.RulesRecord{Resume: &protocol.RulesRecordResume{Resume: resume}}, err
 			})}, true
 	case read.StartHookRejection != nil:
-		return readPlan{lockOfRun, string(read.StartHookRejection.RunID), `SELECT token, conflicting_run_id FROM workflow.workflow_start_hook_rejections WHERE run_id = $1`, []any{read.StartHookRejection.RunID},
+		return readPlan{lockOfRun, string(read.StartHookRejection.RunID), `SELECT token, conflicting_run_id FROM workflow.workflow_start_hook_admissions WHERE run_id = $1 AND decision = 'rejected'`, []any{read.StartHookRejection.RunID},
 			one(func(row pgx.Rows) (protocol.RulesRecord, error) {
 				var rejection protocol.StartHookRejection
 				err := row.Scan(&rejection.Token, &rejection.ConflictingRunID)
@@ -423,7 +426,7 @@ func (s *rulesStore) plan(read protocol.RulesRead) (readPlan, bool) {
 			}}, true
 	case read.LockKey != nil:
 		key := read.LockKey.Key
-		return readPlan{lockOfLockKey, key, `SELECT state::text FROM workflow.workflow_lock_keys WHERE key = $1`, []any{key},
+		return readPlan{lockOfLockKey, lockKeyRecord(read.LockKey.Tag, key), `SELECT state::text FROM workflow.workflow_lock_keys WHERE scope = $1 AND key = $2`, []any{read.LockKey.Tag, key},
 			func(rows pgx.Rows) (protocol.RulesRecord, error) {
 				var state worlds.LockKeyState
 				if rows.Next() {
@@ -435,7 +438,7 @@ func (s *rulesStore) plan(read protocol.RulesRead) (readPlan, bool) {
 				return protocol.RulesRecord{LockKey: &protocol.RulesRecordLockKey{State: runtime.FromLockKeyState(state)}}, rows.Err()
 			}}, true
 	case read.RateKey != nil:
-		return readPlan{lockOfRateKey, read.RateKey.Key, `SELECT tat_us FROM workflow.workflow_rate_limits WHERE key = $1 AND tat_us IS NOT NULL`, []any{read.RateKey.Key},
+		return readPlan{lockOfRateKey, read.RateKey.Key, `SELECT tat_us FROM workflow.workflow_rate_limits WHERE scope = $1 AND key = $2 AND tat_us IS NOT NULL`, []any{s.w.scope, read.RateKey.Key},
 			one(func(row pgx.Rows) (protocol.RulesRecord, error) {
 				var tatUs int64
 				err := row.Scan(&tatUs)
@@ -507,13 +510,22 @@ func scanEventRecord(row pgx.Rows) (protocol.RulesRecord, error) {
 func (s *rulesStore) commit(ctx context.Context, decision protocol.RulesDecision) error {
 	batch := &pgx.Batch{}
 	slots := payloadSlots{}
+	// digests holds the payload digest of each resume, by its event, which
+	// the event's row records.
+	digests := map[resumeEvent]*string{}
 	for _, write := range decision.Writes {
 		// A hook created with its run takes its resume context from it.
 		if write.PutRun != nil {
 			run := runtime.ToRun(write.PutRun.Record.Run)
 			s.runs[run.RunID] = run
 		}
+		if resume := write.PutResume; resume != nil {
+			digests[resumeEvent{worlds.RunID(resume.RunID), worlds.EventIDForSlot(min(resume.Resume.Slot, maxSlot))}] = resume.Resume.PayloadDigest
+		}
 	}
+	// tokens holds the statements of the token writes, which update the
+	// hook rows the decision's hook writes leave, so they run after them.
+	tokens := &pgx.Batch{}
 	for _, value := range decision.Events {
 		event, err := runtime.ToEvent(value)
 		if err != nil {
@@ -525,13 +537,28 @@ func (s *rulesStore) commit(ctx context.Context, decision protocol.RulesDecision
 		if err != nil {
 			return err
 		}
-		var consumedThrough *int64
+		var consumedThrough *int32
 		if through := event.ConsumedThrough; through != nil {
-			consumedThrough = new(int64(min(*through, maxSlot)))
+			consumedThrough = new(int32(min(*through, math.MaxInt32)))
+		}
+		var digest *string
+		if event.EventType == worlds.EventTypeHookReceived {
+			key := resumeEvent{event.RunID, event.EventID}
+			if recorded, ok := digests[key]; ok {
+				digest = recorded
+				delete(digests, key)
+			}
 		}
 		s.lock(batch, lockOfRun, string(event.RunID))
-		batch.Queue(s.w.q(`INSERT INTO workflow.workflow_events (run_id, id, type, correlation_id, payload_cbor, created_at, spec_version, resume_id, consumed_through) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`),
-			event.RunID, event.EventID, event.EventType, nullable(event.CorrelationID), data, event.CreatedAt, event.SpecVersion, nullable(event.ResumeID), consumedThrough)
+		batch.Queue(s.w.q(`INSERT INTO workflow.workflow_events (run_id, id, type, correlation_id, payload_cbor, created_at, spec_version, resume_id, resume_payload_digest, consumed_through) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`),
+			event.RunID, event.EventID, event.EventType, nullable(event.CorrelationID), data, event.CreatedAt, event.SpecVersion, nullable(event.ResumeID), digest, consumedThrough)
+		if event.EventType == worlds.EventTypeRunCreated {
+			// A run admitted with a start hook records its admission.
+			if run, ok := s.runs[event.RunID]; ok && run.StartHook != nil {
+				batch.Queue(s.w.q(`INSERT INTO workflow.workflow_start_hook_admissions (run_id, token, decision) VALUES ($1, $2, 'accepted') ON CONFLICT (run_id) DO NOTHING`),
+					event.RunID, run.StartHook.Token)
+			}
+		}
 		notify(s.tx, channelEvents, string(event.RunID))
 	}
 	for _, write := range decision.Writes {
@@ -561,43 +588,44 @@ func (s *rulesStore) commit(ctx context.Context, decision protocol.RulesDecision
 			s.lock(batch, lockOfHook, string(hookID))
 			batch.Queue(s.w.q(`DELETE FROM workflow.workflow_hooks WHERE hook_id = $1`), hookID)
 		case write.PutToken != nil:
+			// The token's owner is the hook row that claims it: any other
+			// row lets go of it first, as at most one row claims a token.
 			owner := write.PutToken.Owner
 			s.lock(batch, lockOfToken, write.PutToken.Token)
-			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_hook_tokens (token, hook_id, run_id, retention_until) VALUES ($1, $2, $3, $4)
-				ON CONFLICT (token) DO UPDATE SET hook_id = excluded.hook_id, run_id = excluded.run_id, retention_until = excluded.retention_until`),
-				write.PutToken.Token, owner.HookID, owner.RunID, optionalTime(owner.RetentionUntil))
+			tokens.Queue(s.w.q(`UPDATE workflow.workflow_hooks SET claims_token = false WHERE token = $1 AND claims_token AND hook_id <> $2`), write.PutToken.Token, owner.HookID)
+			tokens.Queue(s.w.q(`UPDATE workflow.workflow_hooks SET claims_token = true, token_retention_until = $3 WHERE hook_id = $2 AND token = $1`),
+				write.PutToken.Token, owner.HookID, optionalTime(owner.RetentionUntil))
 		case write.DeleteToken != nil:
 			s.lock(batch, lockOfToken, write.DeleteToken.Token)
-			batch.Queue(s.w.q(`DELETE FROM workflow.workflow_hook_tokens WHERE token = $1`), write.DeleteToken.Token)
+			tokens.Queue(s.w.q(`UPDATE workflow.workflow_hooks SET claims_token = false WHERE token = $1 AND claims_token`), write.DeleteToken.Token)
 		case write.PutDisposal != nil:
-			disposal := write.PutDisposal.Disposal
-			var claimed []byte
-			if by := disposal.ForceClaimedBy; by != nil {
-				if claimed, err = cbor.Marshal(runtime.ToHookClaim(*by)); err != nil {
-					return err
-				}
-			}
+			// A disposal is its hook's hook_disposed, which the decision
+			// appended. A forced claim of a token a finished run retains
+			// appends none, and its disposal is not kept.
 			s.lock(batch, lockOfHook, string(write.PutDisposal.HookID))
-			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_hook_disposals (hook_id, run_id, force_claimed_by) VALUES ($1, $2, $3)
-				ON CONFLICT (hook_id) DO UPDATE SET run_id = excluded.run_id, force_claimed_by = excluded.force_claimed_by`),
-				write.PutDisposal.HookID, disposal.RunID, claimed)
 		case write.PutResume != nil:
+			// A resume is its hook_received, which records the digest when
+			// the decision appended it.
 			resume := write.PutResume.Resume
 			s.lock(batch, lockOfRun, string(write.PutResume.RunID))
-			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_hook_resumes (run_id, resume_id, hook_id, slot, payload_digest) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`),
-				write.PutResume.RunID, write.PutResume.ResumeID, resume.HookID, int64(min(resume.Slot, maxSlot)), resume.PayloadDigest)
+			id := worlds.EventIDForSlot(min(resume.Slot, maxSlot))
+			if digest, ok := digests[resumeEvent{worlds.RunID(write.PutResume.RunID), id}]; ok {
+				batch.Queue(s.w.q(`UPDATE workflow.workflow_events SET resume_id = $3, resume_payload_digest = $4 WHERE run_id = $1 AND id = $2`),
+					write.PutResume.RunID, id, write.PutResume.ResumeID, digest)
+			}
 		case write.PutStartHookRejection != nil:
 			rejection := write.PutStartHookRejection.Rejection
 			s.lock(batch, lockOfRun, string(write.PutStartHookRejection.RunID))
-			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_start_hook_rejections (run_id, token, conflicting_run_id) VALUES ($1, $2, $3) ON CONFLICT (run_id) DO NOTHING`),
+			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_start_hook_admissions (run_id, token, decision, conflicting_run_id) VALUES ($1, $2, 'rejected', $3) ON CONFLICT (run_id) DO NOTHING`),
 				write.PutStartHookRejection.RunID, rejection.Token, rejection.ConflictingRunID)
 		case write.PutLockKey != nil:
 			var encoded []byte
 			if encoded, err = json.Marshal(runtime.ToLockKeyState(write.PutLockKey.State)); err != nil {
 				return err
 			}
-			s.lock(batch, lockOfLockKey, write.PutLockKey.Key)
-			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_lock_keys (key, state) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET state = excluded.state`), write.PutLockKey.Key, string(encoded))
+			s.lock(batch, lockOfLockKey, lockKeyRecord(write.PutLockKey.Tag, write.PutLockKey.Key))
+			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_lock_keys (scope, key, state) VALUES ($1, $2, $3) ON CONFLICT (scope, key) DO UPDATE SET state = excluded.state`),
+				write.PutLockKey.Tag, write.PutLockKey.Key, string(encoded))
 		case write.PutLockCall != nil:
 			call := write.PutLockCall.Call
 			var reason *string
@@ -609,16 +637,17 @@ func (s *rulesStore) commit(ctx context.Context, decision protocol.RulesDecision
 				}
 			}
 			s.lock(batch, lockOfRun, string(call.RunID))
-			s.lock(batch, lockOfLockKey, call.Key)
-			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_lock_calls (run_id, correlation_id, key, concurrency, lease_ttl_ms, closed_reason, fencing_token, closed_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			s.lock(batch, lockOfLockKey, lockKeyRecord(call.Tag, call.Key))
+			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_lock_calls (run_id, correlation_id, scope, key, concurrency, lease_ttl_ms, closed_reason, fencing_token, closed_at_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 				ON CONFLICT (run_id, correlation_id) DO UPDATE SET closed_reason = excluded.closed_reason, fencing_token = excluded.fencing_token, closed_at_ms = excluded.closed_at_ms`),
-				call.RunID, call.CorrelationID, call.Key, int64(call.Concurrency), int64(call.LeaseTtlMs), reason, token, closedAtMs)
+				call.RunID, call.CorrelationID, call.Tag, call.Key, int64(call.Concurrency), int64(call.LeaseTtlMs), reason, token, closedAtMs)
 		case write.PutRateKey != nil:
 			s.lock(batch, lockOfRateKey, write.PutRateKey.Key)
-			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_rate_limits (key, tat_us) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET tat_us = excluded.tat_us`), write.PutRateKey.Key, write.PutRateKey.State.TatUs)
+			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_rate_limits (scope, key, tat_us) VALUES ($1, $2, $3) ON CONFLICT (scope, key) DO UPDATE SET tat_us = excluded.tat_us`), s.w.scope, write.PutRateKey.Key, write.PutRateKey.State.TatUs)
 		case write.PurgeRun != nil:
 			runID := worlds.RunID(write.PurgeRun.RunID)
 			s.lock(batch, lockOfRun, string(runID))
+			appendBatch(batch, tokens)
 			if err = s.send(ctx, batch); err == nil {
 				batch = &pgx.Batch{}
 				err = s.w.purgeRunData(ctx, s.tx, runID)
@@ -626,6 +655,7 @@ func (s *rulesStore) commit(ctx context.Context, decision protocol.RulesDecision
 		case write.DeleteRun != nil:
 			runID := worlds.RunID(write.DeleteRun.RunID)
 			s.lock(batch, lockOfRun, string(runID))
+			appendBatch(batch, tokens)
 			if err = s.send(ctx, batch); err == nil {
 				batch = &pgx.Batch{}
 				err = s.deleteRun(ctx, runID)
@@ -633,6 +663,7 @@ func (s *rulesStore) commit(ctx context.Context, decision protocol.RulesDecision
 		case write.PurgeStepWrite != nil:
 			runID := worlds.RunID(write.PurgeStepWrite.RunID)
 			s.lock(batch, lockOfRun, string(runID))
+			appendBatch(batch, tokens)
 			if err = s.send(ctx, batch); err == nil {
 				batch = &pgx.Batch{}
 				err = s.scrubEvent(ctx, runID, min(write.PurgeStepWrite.Slot, maxSlot))
@@ -644,6 +675,7 @@ func (s *rulesStore) commit(ctx context.Context, decision protocol.RulesDecision
 			return err
 		}
 	}
+	appendBatch(batch, tokens)
 	s.pending = batch
 	return nil
 }
@@ -871,7 +903,7 @@ func (s *rulesStore) nameLockTick(ctx context.Context, runID worlds.RunID, write
 		if s.pending == nil {
 			s.pending = &pgx.Batch{}
 		}
-		s.pending.Queue(s.w.q(`INSERT INTO workflow.workflow_lock_ticks (id, key, deployment_id) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`), id, key, run.DeploymentID)
+		s.pending.Queue(s.w.q(`INSERT INTO workflow.workflow_lock_ticks (id, scope, key, deployment_id) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`), id, write.PutLockKey.Tag, key, run.DeploymentID)
 		if tick == nil {
 			tick = &worlds.LockTickRef{ID: id, At: nextLockTickAt(state, s.w.now())}
 		}
@@ -904,9 +936,9 @@ func (s *rulesStore) loadRun(ctx context.Context, runID worlds.RunID) error {
 // under its key's lock, so the calls are read again once their keys are
 // locked, in key order.
 func (s *rulesStore) lockCalls(ctx context.Context, runID worlds.RunID, correlationID string) ([]protocol.LockCallRecord, error) {
-	query, args := `SELECT correlation_id, key, concurrency, lease_ttl_ms, closed_reason, fencing_token, closed_at_ms FROM workflow.workflow_lock_calls WHERE run_id = $1 ORDER BY correlation_id`, []any{runID}
+	query, args := `SELECT correlation_id, scope, key, concurrency, lease_ttl_ms, closed_reason, fencing_token, closed_at_ms FROM workflow.workflow_lock_calls WHERE run_id = $1 ORDER BY correlation_id`, []any{runID}
 	if correlationID != "" {
-		query, args = `SELECT correlation_id, key, concurrency, lease_ttl_ms, closed_reason, fencing_token, closed_at_ms FROM workflow.workflow_lock_calls WHERE run_id = $1 AND correlation_id = $2`, []any{runID, correlationID}
+		query, args = `SELECT correlation_id, scope, key, concurrency, lease_ttl_ms, closed_reason, fencing_token, closed_at_ms FROM workflow.workflow_lock_calls WHERE run_id = $1 AND correlation_id = $2`, []any{runID, correlationID}
 	}
 	locks := s.locks(lockOfRun, string(runID))
 	for {
@@ -916,7 +948,7 @@ func (s *rulesStore) lockCalls(ctx context.Context, runID worlds.RunID, correlat
 			var concurrency, leaseTTLMs int64
 			var reason *string
 			var token, closedAtMs *int64
-			if err := row.Scan(&call.CorrelationID, &call.Key, &concurrency, &leaseTTLMs, &reason, &token, &closedAtMs); err != nil {
+			if err := row.Scan(&call.CorrelationID, &call.Tag, &call.Key, &concurrency, &leaseTTLMs, &reason, &token, &closedAtMs); err != nil {
 				return err
 			}
 			call.Concurrency, call.LeaseTtlMs = uint64(concurrency), uint64(leaseTTLMs)
@@ -936,7 +968,7 @@ func (s *rulesStore) lockCalls(ctx context.Context, runID worlds.RunID, correlat
 		}
 		var keys []string
 		for _, call := range calls {
-			keys = append(keys, call.Key)
+			keys = append(keys, lockKeyRecord(call.Tag, call.Key))
 		}
 		slices.Sort(keys)
 		locks = nil
@@ -950,7 +982,7 @@ func (s *rulesStore) lockCalls(ctx context.Context, runID worlds.RunID, correlat
 }
 
 // deleteRun deletes the run runID and every row of it, under the locks of
-// its hooks' disposals and of the tokens that name it, and records its ID in
+// the hooks it disposed and of the tokens its hooks claim, and records its ID in
 // workflow_swept_runs, so a late write to it is refused rather than creating
 // it again. Lock keys, rate limit keys and lock ticks stay. The run's row is
 // locked first: a stream write holds its share lock until it commits, so
@@ -969,8 +1001,8 @@ func (s *rulesStore) deleteRun(ctx context.Context, runID worlds.RunID) error {
 			tokens = append(tokens, key)
 		}
 		return nil
-	}, `SELECT 'hook', hook_id FROM workflow.workflow_hook_disposals WHERE run_id = $1
-		UNION ALL SELECT 'token', token FROM workflow.workflow_hook_tokens WHERE run_id = $1`, runID); err != nil {
+	}, `SELECT DISTINCT 'hook', correlation_id FROM workflow.workflow_events WHERE run_id = $1 AND type = 'hook_disposed' AND correlation_id IS NOT NULL
+		UNION ALL SELECT 'token', token FROM workflow.workflow_hooks WHERE run_id = $1 AND claims_token`, runID); err != nil {
 		return err
 	}
 	slices.Sort(hooks)
@@ -984,7 +1016,7 @@ func (s *rulesStore) deleteRun(ctx context.Context, runID worlds.RunID) error {
 	}
 	batch.Queue(s.w.q(`SELECT 1 FROM workflow.workflow_runs WHERE id = $1 FOR UPDATE`), runID)
 	batch.Queue(s.w.q(`INSERT INTO workflow.workflow_swept_runs (run_id) VALUES ($1) ON CONFLICT DO NOTHING`), runID)
-	for _, table := range []string{"workflow_steps", "workflow_hooks", "workflow_hook_tokens", "workflow_hook_disposals", "workflow_hook_resumes", "workflow_waits", "workflow_events", "workflow_event_slots", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_rejections", "workflow_queue", "workflow_runs"} {
+	for _, table := range []string{"workflow_steps", "workflow_hooks", "workflow_waits", "workflow_events", "workflow_event_slots", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_admissions", "workflow_queue", "workflow_runs"} {
 		column := "run_id"
 		if table == "workflow_runs" {
 			column = "id"
@@ -1146,7 +1178,7 @@ func (p *payloadSlots) record(event worlds.Event, slot int) {
 
 // runRecordColumns are the columns scanRunRecord reads from runs as r and
 // event_slots as es.
-const runRecordColumns = `r.id, r.name, r.status::text, r.attributes, r.deployment_id, coalesce(r.encryption_public_key, ''), coalesce(r.error_code, ''), r.spec_version,
+const runRecordColumns = `r.id, r.name, r.status::text, r.attributes, r.deployment_id, coalesce(r.encryption_public_key, ''), coalesce(r.error_code, ''), coalesce(r.spec_version, 0),
 	r.created_at, r.updated_at, r.started_at, r.completed_at, r.expired_at, r.execution_context_cbor, r.start_hook_cbor, es.seq_in_band,
 	(SELECT max(e.id) FROM workflow.workflow_events e WHERE e.run_id = r.id), r.data_purged`
 
@@ -1203,6 +1235,41 @@ func scanLockKeyState(row pgx.Row, key string) (worlds.LockKeyState, error) {
 		return worlds.LockKeyState{}, fmt.Errorf("workflow/postgres: lock key %q: %w", key, err)
 	}
 	return state, nil
+}
+
+// resumeEvent names the hook_received of a resume.
+type resumeEvent struct {
+	runID   worlds.RunID
+	eventID worlds.EventID
+}
+
+// forceClaimedBy returns the hook that took a disposed hook's token, from
+// its hook_disposed's data, keeping only its run and hook IDs.
+func forceClaimedBy(payload []byte) (*protocol.HookForceClaim, error) {
+	data, err := eventData(worlds.EventTypeHookDisposed, payload)
+	if err != nil || len(data) == 0 {
+		return nil, err
+	}
+	var disposed worlds.DataHookDisposed
+	if err := json.Unmarshal(data, &disposed); err != nil {
+		return nil, err
+	}
+	if disposed.ForceClaimedBy == nil {
+		return nil, nil
+	}
+	return runtime.FromHookClaim(worlds.HookClaimedFrom{RunID: disposed.ForceClaimedBy.RunID, HookID: disposed.ForceClaimedBy.HookID}), nil
+}
+
+// lockKeyRecord returns the record key of a lock key in scope, which its
+// advisory lock is taken on.
+func lockKeyRecord(scope, key string) string {
+	return scope + "\x00" + key
+}
+
+// appendBatch moves the statements queued on from to the end of batch.
+func appendBatch(batch, from *pgx.Batch) {
+	batch.QueuedQueries = append(batch.QueuedQueries, from.QueuedQueries...)
+	from.QueuedQueries = nil
 }
 
 // waitKey returns the wait_id of the run's wait of correlationID.

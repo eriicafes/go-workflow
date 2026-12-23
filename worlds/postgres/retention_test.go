@@ -13,7 +13,7 @@ import (
 )
 
 // retentionTables are the tables that hold rows of a run.
-var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_queue", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_rejections", "workflow_hook_tokens", "workflow_hook_disposals", "workflow_hook_resumes"}
+var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_queue", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_admissions"}
 
 // TestExpireRuns checks a finished run's data is deleted once
 // Config.DataRetention has passed since it ended, and not before, while its
@@ -93,7 +93,7 @@ func TestExpireRuns(t *testing.T) {
 	if hooks := count(t, world, `SELECT count(*) FROM workflow_hooks WHERE run_id = $1`, done); hooks != 0 {
 		t.Fatalf("%d hooks left once their retention ended", hooks)
 	}
-	if tokens := count(t, world, `SELECT count(*) FROM workflow_hook_tokens WHERE run_id = $1`, done); tokens != 0 {
+	if tokens := count(t, world, `SELECT count(*) FROM workflow_hooks WHERE run_id = $1 AND claims_token`, done); tokens != 0 {
 		t.Fatalf("%d tokens left once their retention ended", tokens)
 	}
 }

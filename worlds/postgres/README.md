@@ -60,8 +60,12 @@ for JavaScript, for its queue, or for data written by older releases:
   invocations, QuickJS snapshots, or dynamic workflow code.
 - **The schema name is configurable** with `Config.Schema`, which
   world-postgres hardcodes, so tests can each use their own.
-- **`workflow_runs.spec_version` is an `integer`**, as world-postgres's model
-  declares it. Its migrations still create the column as `varchar`.
+- **Rate limit and lock keys are scoped by `Config.Schema`,** where
+  world-postgres scopes them by its `jobPrefix`. A lock key's `state` is
+  `json` rather than `jsonb`, which keeps the order of its entries.
+- **There is no `workflow_events_entity_creation_unique`.** An `attr_set` from
+  a step is appended whatever its correlation ID, which that index would
+  refuse.
 - **`workflow_runs` has a `data_purged` column,** which world-postgres does
   not: `Config.DataRetention`'s background deletion finds the expired runs whose
   data is still there by it.

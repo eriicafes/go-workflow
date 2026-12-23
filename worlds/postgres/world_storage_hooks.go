@@ -26,11 +26,10 @@ func hookAvailable(at string) string {
 }
 
 func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
-	// The token's owner answers while its hook is readable. An expired
-	// retention counts as released without writing: the token's row goes
-	// with the next claim of it.
-	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hook_tokens t
-		JOIN workflow.workflow_hooks h ON h.hook_id = t.hook_id`+hookJoin(input.ResolveData, "$2")+` WHERE t.token = $1 AND `+hookAvailable("$2")), input.Token, w.now()))
+	// The hook that claims the token answers while it is readable. An
+	// expired retention counts as released without writing: the hook's row
+	// goes with the next claim of its token.
+	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData, "$2")+` WHERE h.token = $1 AND h.claims_token AND `+hookAvailable("$2")), input.Token, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: input.Token}
 	}
@@ -85,11 +84,13 @@ func scanHook(row pgx.Row) (worlds.Hook, error) {
 	if err := row.Scan(&hook.HookID, &hook.RunID, &resume, &hook.Token, &metadataType, &metadata, &hook.IsWebhook, &hook.IsSystem, &hook.CreatedAt, &hook.TokenRetentionUntil, &claimed, &hook.SpecVersion); err != nil {
 		return worlds.Hook{}, err
 	}
-	var decoded resumeContext
-	if err := cbor.Unmarshal(resume, &decoded); err != nil {
-		return worlds.Hook{}, fmt.Errorf("workflow/postgres: hook %s resume_context: %w", hook.HookID, err)
+	if len(resume) > 0 {
+		var decoded resumeContext
+		if err := cbor.Unmarshal(resume, &decoded); err != nil {
+			return worlds.Hook{}, fmt.Errorf("workflow/postgres: hook %s resume_context: %w", hook.HookID, err)
+		}
+		hook.ResumeContext = worlds.HookResumeContext(decoded)
 	}
-	hook.ResumeContext = worlds.HookResumeContext(decoded)
 	if metadataType != nil && metadata != nil {
 		data, err := eventData(*metadataType, metadata)
 		if err != nil {

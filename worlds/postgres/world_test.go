@@ -304,7 +304,7 @@ func TestConcurrentForcedClaims(t *testing.T) {
 	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_events WHERE type = $1`, worlds.EventTypeHookDisposed).Scan(&forced); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_hook_tokens WHERE token = 'forced'`).Scan(&holders); err != nil {
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_hooks WHERE token = 'forced' AND claims_token`).Scan(&holders); err != nil {
 		t.Fatal(err)
 	}
 	if forced != claimants-1 || holders != 1 {
@@ -315,7 +315,7 @@ func TestConcurrentForcedClaims(t *testing.T) {
 // testSchema connects to DATABASE_URL, defaulting to a local Postgres on
 // port 5432, and creates an empty schema dropped at cleanup, so tests sharing
 // one database run in parallel without seeing each other's rows.
-func testSchema(t *testing.T) (string, string) {
+func testSchema(t testing.TB) (string, string) {
 	t.Helper()
 	url := cmp.Or(os.Getenv("DATABASE_URL"), "postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable")
 	ctx := context.Background()
@@ -342,7 +342,7 @@ func testSchema(t *testing.T) (string, string) {
 	return url, schema
 }
 
-func testPool(t *testing.T, url, schema string) *pgxpool.Pool {
+func testPool(t testing.TB, url, schema string) *pgxpool.Pool {
 	t.Helper()
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -360,7 +360,7 @@ func testPool(t *testing.T, url, schema string) *pgxpool.Pool {
 
 // testWorld returns a World on pool that fails each run it executes as
 // unregistered, once started.
-func testWorld(t *testing.T, pool *pgxpool.Pool, config Config) *World {
+func testWorld(t testing.TB, pool *pgxpool.Pool, config Config) *World {
 	t.Helper()
 	return openWorld(t, pool, config, worlds.Functions{})
 }
@@ -376,7 +376,7 @@ func startedWorld(t *testing.T, pool *pgxpool.Pool, config Config, executor worl
 	return world
 }
 
-func openWorld(t *testing.T, pool *pgxpool.Pool, config Config, executor worlds.Executor) *World {
+func openWorld(t testing.TB, pool *pgxpool.Pool, config Config, executor worlds.Executor) *World {
 	t.Helper()
 	config.BaseURL = testBaseURL
 	if config.Schema == "" {
@@ -394,7 +394,7 @@ func openWorld(t *testing.T, pool *pgxpool.Pool, config Config, executor worlds.
 	return world
 }
 
-func newTestWorld(t *testing.T) *World {
+func newTestWorld(t testing.TB) *World {
 	url, schema := testSchema(t)
 	return testWorld(t, testPool(t, url, schema), Config{})
 }

@@ -129,18 +129,18 @@ The tables are world-postgres's, with its names and columns:
 | Table | Contents |
 | --- | --- |
 | `workflow_runs` | Runs, keyed by `id`, with `status` as the `status` enum, `name`, `attributes`, `error_code`, `execution_context_cbor`, `start_hook_cbor`, and the slot of the run's result. |
-| `workflow_events` | The event log, keyed by `(run_id, id)`, where `id` is the slot's `evnt_` ID. `payload_cbor` holds the event's data. |
+| `workflow_events` | The event log, keyed by `(run_id, id)`, where `id` is the slot's `evnt_` ID. `payload_cbor` holds the event's data. A `hook_received` records its `resume_id` and `resume_payload_digest`, which deduplicate a resume, and a `hook_disposed` is its hook's disposal. |
 | `workflow_event_slots` | Each run's in-band fence, `seq_in_band`. |
 | `workflow_steps` | Steps, keyed by `(run_id, step_id)`, with the slots of their input and result. |
-| `workflow_hooks` | Hooks. `claims_token` marks the hook that holds its token, unique per token. A hook's row is deleted when it is disposed, and when its run ends unless its token is retained, then when its token is next claimed. |
+| `workflow_hooks` | Hooks. `claims_token` marks the hook that holds its token, unique per token, with `token_retention_until`. A hook's row is deleted when it is disposed, and when its run ends unless its token is retained, then once its retention ends or its token is next claimed. |
 | `workflow_waits` | A run's waits, deleted when it ends. |
-| `workflow_start_hook_admissions` | Each start hook candidate's decision, kept for 25 hours. |
+| `workflow_start_hook_admissions` | Each start hook candidate's decision: `accepted`, written with the run it admits, or `rejected`, with the run that held its token. |
 | `workflow_stream_chunks` | Stream chunks, ordered by their `chnk_` ID. An `eof` chunk closes a stream. |
 | `workflow_queue` | Live messages: the whole delivery in `payload`, with `not_before`, `deliveries`, `handoffs`, `lease_until`, and `running`. |
-| `workflow_rate_limits` | Each rate limit key's next free slot. |
-| `workflow_lock_keys` | Each lock key's holders and queue, never deleted, so a key's fencing tokens only go up. |
+| `workflow_rate_limits` | Each rate limit key's next free slot, by `(scope, key)`. |
+| `workflow_lock_keys` | Each lock key's holders and queue, by `(scope, key)`, never deleted, so a key's fencing tokens only go up. |
 | `workflow_lock_calls` | Each lock call of a run, so the run's end closes them, kept while its run lives. |
-| `workflow_lock_ticks` | The lock ticks the World named: the key and deployment each serves. |
+| `workflow_lock_ticks` | The lock ticks the World named: the scope, key, and deployment each serves. |
 | `workflow_swept_runs` | The runs `Config.MetadataRetention` deleted, so a late write to one is refused instead of creating it again. |
 | `workflow_settings` | Values the World keeps once per database, such as the app's queue key. |
 
@@ -152,8 +152,15 @@ They differ from world-postgres's where Go needs it:
 - Steps are keyed by run and step, since a step ID is unique only within
   its run. That key leads with the run, so there is no
   `workflow_steps_run_id_index`.
-- `workflow_runs.spec_version` is an `integer`, and `data_purged` serves
-  `Config.DataRetention`.
+- `workflow_runs.data_purged` serves `Config.DataRetention`.
+- The `scope` of rate limit keys, lock keys, lock calls, and lock ticks is
+  `Config.Schema`, where world-postgres uses its `jobPrefix`.
+- A lock key's `state` is `json` rather than `jsonb`, which keeps the order
+  of its entries.
+- There is no `workflow_events_entity_creation_unique`: an `attr_set` from a
+  step is appended whatever its correlation ID, which that index would
+  refuse. An index on `(run_id, correlation_id, id)` sits beside
+  world-postgres's on `correlation_id`.
 - Hooks fill in `resume_context`, which world-postgres leaves empty, with the
   run's workflow, deployment, public key, and spec version, so a resume
   queues its delivery without reading the run. There are no `owner_id`,
@@ -163,7 +170,9 @@ They differ from world-postgres's where Go needs it:
 
 Indexes have world-postgres's names (`workflow_runs_name_index`,
 `workflow_hooks_token_claim_unique`, and so on). The World's own are
-`workflow_runs_expired_index` and those of `workflow_queue`.
+`workflow_runs_data_expiry_idx`, which finds the runs whose `expired_at` has
+passed with their data still there, `workflow_events_correlation_index`, and
+those of `workflow_queue`.
 
 ## Lists
 

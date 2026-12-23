@@ -18,7 +18,7 @@ type analytics struct {
 	world *World
 }
 
-const analyticsRunColumns = "id, name, status::text, deployment_id, spec_version, coalesce(error_code, ''), attributes, created_at, updated_at, started_at, completed_at"
+const analyticsRunColumns = "id, name, status::text, deployment_id, coalesce(spec_version, 0), coalesce(error_code, ''), attributes, created_at, updated_at, started_at, completed_at"
 
 func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
 	run, err := scanAnalyticsRun(a.world.pool.QueryRow(ctx, a.world.q(`SELECT `+analyticsRunColumns+` FROM workflow.workflow_runs WHERE id = $1`), input.RunID))
