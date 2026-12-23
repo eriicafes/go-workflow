@@ -210,7 +210,12 @@ func (w *World) deliver(ctx context.Context, runtime executor, body string) erro
 		return w.deleteQueueRecord(ctx, message.ID)
 	}
 	if record.notBefore != nil {
-		if delay := time.Until(*record.notBefore); delay > 0 {
+		now := time.Now()
+		if record.expire || record.reclaim {
+			// A run task is due by the time the World decides calls by.
+			now = w.now()
+		}
+		if delay := record.notBefore.Sub(now); delay > 0 {
 			return w.resend(ctx, message.ID, record, delay)
 		}
 	}

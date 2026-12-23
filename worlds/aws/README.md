@@ -202,14 +202,18 @@ deleted, leaving each `STREAM#` item empty and closed. `expiredAt` is set
 first and `dataPurged` last. `$retention: "0"` deletes the data right after the
 commit that finishes the run, `RunsDeleteDataMany` deletes it on demand, a
 transaction per run, and `Config.DataRetention` sets `expiredAt` when the run
-finishes. A finished run's `QUEUE#expire-<runID>` delivery, due when it first
-has something to expire (through Scheduler beyond 15 minutes), deletes its data
-once `expiredAt` has passed, its hooks once their token retention ends, and,
-`Config.MetadataRetention` after the run finished, or at the end of a hook's
-token retention when that is later, every item of the run: its partition, its
+finishes. A run whose end leaves something to expire, its data, the run itself
+or a hook whose token it retains, gets a `QUEUE#expire-<runID>` delivery, due
+when the first of them expires (through Scheduler beyond 15 minutes), whether
+or not a retention is configured; a run with nothing to expire gets none. The
+delivery deletes the run's data once `expiredAt` has passed, its hooks once
+their token retention ends, and, `Config.MetadataRetention` after the run
+finished, or at the end of a hook's token retention or of the run ID's 24-hour
+creation window when that is later, every item of the run: its partition, its
 hooks, their disposals and tokens, its lease and its reclaim message. Lock and
 rate limit keys stay. The delivery is queued again for the run's next expiry.
-Nothing records a deleted run, so its ID can be used again.
+A deleted run's ID can't be used again, since run creation already refuses it.
+Its due times, and the delays they are published with, follow `Config.Now`.
 See the [docs](https://go-workflow.vercel.app/docs/worlds/aws#retention).
 
 ## Infrastructure
@@ -246,9 +250,8 @@ Both Lambda roles need, on the table and its indexes (`<table-arn>` and
 `DeleteItem`, `Query` and `BatchGetItem` (transactions are authorized per
 action). Both need `sqs:SendMessage` on the queue, and `dynamodb:BatchWriteItem` to
 delete a finished run's stream chunks and the items of a deleted run. With
-`DataRetention` or `MetadataRetention`, the API role needs
-`scheduler:CreateSchedule` if it cancels runs, since a finished run schedules
-its own expiry.
+`Scheduler`, the API role needs `scheduler:CreateSchedule` if it cancels runs,
+since a finished run with something to expire schedules its own expiry.
 
 The queue worker additionally needs `sqs:ReceiveMessage`, `DeleteMessage`
 and `GetQueueAttributes` (for the event source mapping), and, with

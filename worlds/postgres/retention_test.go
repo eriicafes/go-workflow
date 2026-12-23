@@ -105,7 +105,7 @@ func TestExpireRuns(t *testing.T) {
 func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	url, schema := testSchema(t)
 	clock := newTestClock()
-	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: time.Hour, Now: clock.Now})
+	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: 25 * time.Hour, Now: clock.Now})
 	ctx := context.Background()
 
 	done := retentionRun(t, world, "swept")
@@ -119,12 +119,12 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	}
 	complete(t, world, done)
 	retainedRun := retentionRun(t, world, "retained")
-	retained := clock.Now().Add(2 * time.Hour)
+	retained := clock.Now().Add(26 * time.Hour)
 	writeEvent(t, world, retainedRun, worlds.EventTypeHookCreated, "hook_retained", worlds.DataHookCreated{Token: "token_retained", Metadata: []byte(`"m"`), TokenRetentionUntil: &retained})
 	complete(t, world, retainedRun)
 	alive := retentionRun(t, world, "alive")
 
-	clock.add(time.Hour)
+	clock.add(25 * time.Hour)
 	if due := dueRuns(t, world); len(due) != 0 {
 		t.Fatalf("runs due as the retention ends = %v", due)
 	}
@@ -142,13 +142,14 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 		t.Fatal("deleted a run with a retained hook or a live run")
 	}
 	// A late write to the deleted run is refused as one to a finished run,
-	// and its queued start does not create it again.
+	// creating it again is refused as its ID is too old, and its queued
+	// start does not create it again.
 	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":"MQ=="}`)}})
 	var expired *worlds.RunExpiredError
 	if !errors.Is(err, worlds.ErrEntityConflict) || !errors.As(err, &expired) {
 		t.Fatalf("write to a deleted run: %v", err)
 	}
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: done, WorkflowName: "retention"}); !errors.Is(err, worlds.ErrRunNotFound) {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: done, WorkflowName: "retention"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("creating a deleted run again: %v", err)
 	}
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: json.RawMessage(`{"workflowName":"retention","input":"MQ=="}`)}}); err == nil {
@@ -180,14 +181,14 @@ func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
 	clock := newTestClock()
-	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: time.Minute, MaxRunEndRecords: 1, Now: clock.Now})
+	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: 25 * time.Hour, MaxRunEndRecords: 1, Now: clock.Now})
 	holder, waiter := startRun(t, world, "dpl_1"), startRun(t, world, "dpl_1")
 	createLocksAndHooks(t, world, holder, 5)
 	if _, err := writeInBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", lockCreated("key_4", 1)); err != nil {
 		t.Fatal(err)
 	}
 	endAlone(t, world, holder)
-	clock.add(time.Minute + time.Millisecond)
+	clock.add(25*time.Hour + time.Millisecond)
 	expired, err := world.expire(context.Background(), holder)
 	if err != nil || !expired.Deleted {
 		t.Fatalf("expiry = %+v, %v; want the run deleted", expired, err)

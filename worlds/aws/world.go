@@ -74,7 +74,8 @@ type Config struct {
 	// MetadataRetention is how long after a run finishes the run and every
 	// item of it are deleted, by the run's expiry delivery. A run with a hook
 	// whose token is still retained keeps its items until that retention
-	// ends. Zero keeps the runs. MetadataRetention over 15 minutes requires
+	// ends, and every run until its ID's 24-hour creation window has closed.
+	// Zero keeps the runs. MetadataRetention over 15 minutes requires
 	// Scheduler.
 	MetadataRetention time.Duration
 	// EncryptionKeys are the root keys run payloads are encrypted with, each
@@ -120,7 +121,9 @@ type Config struct {
 	DeploymentAffinity bool
 	// Now returns the time the World decides calls by, such as the time it
 	// records an event at or a lock's lease expires by. Nil uses time.Now.
-	// Deliveries and waiting reads keep to time.Now.
+	// A run's expiry and reclaim deliveries are due by it, and published
+	// with delays from it; other deliveries and waiting reads keep to
+	// time.Now.
 	Now func() time.Time
 }
 
