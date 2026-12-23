@@ -402,7 +402,13 @@ func lockCallOf(t *testing.T, w *World, runID worlds.RunID, correlationID string
 // closeLockCall records that a lock call ended as closed says.
 func closeLockCall(t *testing.T, w *World, closed worlds.LockClosedCall) {
 	t.Helper()
-	if err := w.write(context.Background(), func(s *store) error { return s.closeLockCalls([]worlds.LockClosedCall{closed}) }); err != nil {
+	doc, err := json.Marshal(closed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.write(context.Background(), func(s *store) error {
+		return s.exec("UPDATE lock_calls SET closed = ? WHERE run_id = ? AND correlation_id = ?", string(doc), string(closed.RunID), closed.CorrelationID)
+	}); err != nil {
 		t.Fatal(err)
 	}
 }

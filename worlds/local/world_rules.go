@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
@@ -28,17 +29,16 @@ import (
 // returns their refusal. A batch with an event refused because its run
 // does not exist is refused whole, committing nothing. locks names the tick
 // of each lock key the call left calls waiting on, for the run's
-// deployment, which answer receives.
-func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.RulesCall, locks bool, answer func(*store, protocol.RulesDecision, *worlds.LockTickRef) error) error {
+// deployment, which answer receives. When the decision ended a run whose
+// release Config.MaxRunEndRecords left unfinished, decide releases the
+// rest once it committed, and returns the slots that handed on.
+func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.RulesCall, locks bool, answer func(*store, protocol.RulesDecision, *worlds.LockTickRef) error) ([]worlds.LockHandoff, error) {
 	var refusal *protocol.WorldError
+	var pending *protocol.RunID
 	purged, seq := false, 0
 	err := w.write(ctx, func(s *store) error {
-		refusal, purged = nil, false
-		start := protocol.RulesStart{Call: call, Now: protocol.Timestamp(s.clock().UnixMilli()), Limits: protocol.RulesLimits{MaxEvents: uint32(worlds.MaxEventsPerRun()), HookRetentionDays: w.hookRetentionLimit.Hours() / 24}}
-		if s.tag != "" {
-			start.Tag = &s.tag
-		}
-		decision, err := runtime.Decide(ctx, rulesStore{s}, start)
+		refusal, pending, purged = nil, nil, false
+		decision, err := runtime.Decide(ctx, rulesStore{s}, runtime.NewRulesStart(call, s.clock(), s.tag, w.limits))
 		if err != nil {
 			return err
 		}
@@ -53,6 +53,7 @@ func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.Ru
 		if purged, err = s.commit(decision); err != nil {
 			return err
 		}
+		pending = decision.ReclaimPending
 		var tick *worlds.LockTickRef
 		if locks {
 			if tick, err = s.nameLockTick(runID, decision.Writes); err != nil {
@@ -82,13 +83,48 @@ func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.Ru
 	if purged {
 		w.maintain(ctx)
 	}
+	var handoffs []worlds.LockHandoff
+	if err == nil && pending != nil {
+		handoffs = w.reclaim(ctx, worlds.RunID(*pending))
+	}
 	if err == nil && refusal != nil {
 		err = runtime.RulesError(*refusal)
 		if superseded, ok := errors.AsType[*worlds.InBandSupersededError](err); ok {
 			superseded.Seq = seq
 		}
 	}
-	return err
+	return handoffs, err
+}
+
+// commitCall runs the World rules on call in a write transaction, commits
+// what they decided, and returns their decision. A refusal is in its
+// Error.
+func (w *World) commitCall(ctx context.Context, call protocol.RulesCall) (protocol.RulesDecision, error) {
+	var decision protocol.RulesDecision
+	purged := false
+	err := w.write(ctx, func(s *store) error {
+		var err error
+		if decision, err = runtime.Decide(ctx, rulesStore{s}, runtime.NewRulesStart(call, s.clock(), s.tag, w.limits)); err != nil {
+			return err
+		}
+		purged, err = s.commit(decision)
+		return err
+	})
+	if purged {
+		w.maintain(ctx)
+	}
+	return decision, err
+}
+
+// reclaim releases what the ended run runID still holds, a transaction per
+// runs.reclaim, and returns the slots that handed on. Its error is logged:
+// the run's end has committed, and the World's recovery releases the rest.
+func (w *World) reclaim(ctx context.Context, runID worlds.RunID) []worlds.LockHandoff {
+	handoffs, err := runtime.ReclaimRun(ctx, runID, w.commitCall)
+	if err != nil {
+		log.Printf("workflow/local: release the lock calls and hooks of run %s: %v", runID, err)
+	}
+	return handoffs
 }
 
 // appended returns the positions a decision allocated to the event of the
@@ -255,6 +291,12 @@ func (r rulesStore) Read(_ context.Context, read protocol.RulesRead) (protocol.R
 			converted[i] = fromLockCall(runID, call)
 		}
 		return protocol.RulesRecord{LockCalls: &protocol.RulesRecordLockCalls{Calls: converted}}, nil
+	case read.LockTick != nil:
+		tick, err := s.getLockTick(read.LockTick.ID)
+		if err != nil || tick == nil {
+			return none, err
+		}
+		return runtime.LockTickRecord(tick.key, tick.tag), nil
 	case read.RateKey != nil:
 		tatUs, ok, err := s.getRateKey(read.RateKey.Key)
 		if err != nil || !ok {

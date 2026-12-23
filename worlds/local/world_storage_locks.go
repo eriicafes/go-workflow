@@ -12,10 +12,9 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// The World rules decide lock calls. A key's state is a row of locks, and
-// every call a run made a row of lock_calls, both written in the
-// transaction of the event that changed them. A lock tick decides on the
-// key's state with the shared rules of the worlds package.
+// The World rules decide lock calls and lock ticks. A key's state is a row
+// of locks, and every call a run made a row of lock_calls, both written in
+// the transaction of the call or tick that changed them.
 
 // lockCall is a run's lock call as lock_calls keeps it: the key it is on,
 // the tag that key is scoped to, what it asked for, and how it ended once it
@@ -65,21 +64,6 @@ func (s *store) getLockCall(runID worlds.RunID, correlationID string) (*lockCall
 // listLockCalls returns every lock call the run made.
 func (s *store) listLockCalls(runID worlds.RunID) ([]lockCall, error) {
 	return s.queryLockCalls("SELECT correlation_id, tag, key, concurrency, lease_ttl_ms, closed FROM lock_calls WHERE run_id = ? ORDER BY correlation_id", string(runID))
-}
-
-// closeLockCalls keeps how the calls ended, each with its run. A call whose
-// run is gone has no row, and is skipped.
-func (s *store) closeLockCalls(closed []worlds.LockClosedCall) error {
-	for _, call := range closed {
-		doc, err := json.Marshal(call)
-		if err != nil {
-			return err
-		}
-		if err := s.exec("UPDATE lock_calls SET closed = ? WHERE run_id = ? AND correlation_id = ?", string(doc), string(call.RunID), call.CorrelationID); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (s *store) queryLockCalls(query string, args ...any) ([]lockCall, error) {

@@ -65,6 +65,9 @@ mux.Handle(core.FlowPath, localworld.Flow(world, workflow.Registered()))
 | `HTTPPrefix` | `/v1/workflow` | Path `RPC(world)` serves the client endpoints under; `/` is the root. |
 | `Concurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
+| `MaxLockWaiters` | 100,000 | The most calls that may wait on one lock key. A call that would wait beyond it fails with `lock_failed` reason `waitlist_full`. |
+| `MaxLockConcurrency` | no maximum | The most concurrency a lock call may ask for. A call asking for more fails with `lock_failed` reason `concurrency_too_high`. |
+| `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and `Prepare` releases what a stopped process left. |
 | `SkipRecovery` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to `time.Now`. |

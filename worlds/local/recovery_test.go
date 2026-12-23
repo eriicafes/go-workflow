@@ -3,9 +3,11 @@ package localworld
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -96,5 +98,57 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	wake := receive(t, deliveries)
 	if wake.invoke().Recovery || wake.Message.RunID() != runID || wake.QueueName != queueName || time.Now().Before(resumeAt) {
 		t.Fatalf("second delivery = %+v, want the wait's backstop", wake)
+	}
+}
+
+// TestRecoveryReleasesWhatAnEndedRunHolds checks recovery finishes the
+// release of a run whose end committed without the reclaims that follow
+// it, and wakes the run its slot handed on to.
+func TestRecoveryReleasesWhatAnEndedRunHolds(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	deliveries := make(chan delivery, 10)
+	world := queueWorld(t, Config{MaxRunEndRecords: 1}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+		deliveries <- input
+		return worlds.QueueHandlerResult{}, nil
+	})
+	holder, waiter := newCallRun(t, world), newCallRun(t, world)
+	for index := range 3 {
+		commitCall(t, world, holder, newLockCall(fmt.Sprintf("key_%d", index), 1, time.Hour))
+	}
+	waiting := commitCall(t, world, waiter, newLockCall("key_2", 1, time.Hour))
+	if _, err := claimToken(world, holder, "hook_a", "token_a", worlds.DataHookCreated{}, worlds.EventsCreateParams{}); err != nil {
+		t.Fatal(err)
+	}
+	// The end commits alone, as if its process stopped right after.
+	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: holder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":null}`)}, InBand: true, ExpectedSeqInBand: page.Snapshot.SeqInBand})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision, err := world.commitCall(ctx, call); err != nil || decision.ReclaimPending == nil {
+		t.Fatalf("end = %+v err = %v, want a reclaim pending", decision, err)
+	}
+	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open == 0 {
+		t.Fatal("the end released every call, want some left to recovery")
+	}
+	if err := world.recoverReclaims(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open != 0 {
+		t.Fatalf("%d calls of the ended run left open", open)
+	}
+	if hooks := scalar[int](t, world, "SELECT count(*) FROM hooks WHERE run_id = ?", string(holder)); hooks != 0 {
+		t.Fatalf("%d hooks of the ended run left", hooks)
+	}
+	woken := receive(t, deliveries)
+	if invoke := woken.Message.WorkflowInvoke; invoke == nil || invoke.RunID != waiter {
+		t.Fatalf("delivered %+v, want a wake of the waiter", woken.Message)
+	}
+	if _, err := writeCall(world, waiter, lockAcquired(t, world, waiter, waiting)); err != nil {
+		t.Fatalf("claim of the handed slot: %v", err)
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -78,6 +79,11 @@ func (w *World) retentionLoop(ctx context.Context) {
 		if w.metadataRetention > 0 {
 			w.drain(ctx, "delete runs", w.sweepRuns)
 		}
+		if w.limits.MaxRunEndRecords > 0 {
+			if err := w.reclaimEndedRuns(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("workflow/postgres: release ended runs: %v", err)
+			}
+		}
 		timer.Reset(retentionInterval)
 	}
 }
@@ -117,6 +123,37 @@ func (w *World) expireRuns(ctx context.Context) (int, error) {
 		return nil
 	})
 	return due, err
+}
+
+// reclaimEndedRuns continues the release of up to expireBatch runs that
+// ended more than retentionInterval ago and still hold an open lock call,
+// or a hook whose token is not retained, and wakes the waiting calls that
+// handed slots to. Those are runs whose process stopped between their end
+// and its release; a run that ended since is left to the process ending
+// it.
+func (w *World) reclaimEndedRuns(ctx context.Context) error {
+	now := w.now()
+	rows, err := w.pool.Query(ctx, w.q(`SELECT r.id FROM workflow.workflow_runs r
+		WHERE r.status IN ('completed', 'failed', 'cancelled') AND r.completed_at < $1 AND r.id IN (
+			SELECT c.run_id FROM workflow.workflow_lock_calls c WHERE c.closed_reason IS NULL
+			UNION
+			SELECT h.run_id FROM workflow.workflow_hooks h WHERE h.token_retention_until IS NULL OR h.token_retention_until <= $2)
+		ORDER BY r.id LIMIT $3`), now.Add(-retentionInterval), now, expireBatch)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[worlds.RunID])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		for _, wake := range runtime.LockHandoffWakes(w.reclaim(ctx, id)) {
+			if _, err := w.Queue(ctx, wake); err != nil {
+				log.Printf("workflow/postgres: wake run %s for its lock slot: %v", wake.Message.WorkflowInvoke.RunID, err)
+			}
+		}
+	}
+	return nil
 }
 
 // drain calls batch until it handles fewer than expireBatch runs or fails.

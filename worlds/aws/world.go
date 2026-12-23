@@ -18,12 +18,32 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/eriicafes/go-workflow/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
 // DefaultDeploymentID is the deployment the World reports when
 // Config.DeploymentID is empty.
 const DefaultDeploymentID = "aws"
+
+const (
+	// DefaultMaxLockWaiters is Config.MaxLockWaiters's default. A lock key's
+	// state is one item, holding an entry of each holder and waiter, of up
+	// to about 450 bytes with long run, call, workflow and deployment names:
+	// with Config.MaxLockConcurrency's default of holders and this many
+	// waiters, it stays under 300 KB, short of DynamoDB's 400 KB item limit.
+	DefaultMaxLockWaiters = 150
+	// DefaultMaxLockConcurrency is Config.MaxLockConcurrency's default.
+	DefaultMaxLockConcurrency = 500
+	// DefaultMaxRunEndRecords is Config.MaxRunEndRecords's default. Each
+	// record the release of an ended run writes is an item of its
+	// transaction, and a lock call's release writes its key's state too, of
+	// up to 300 KB: this many records write at most 10 key states, 3 MB of
+	// DynamoDB's 4 MB a transaction, and 20 of its 100 items, leaving the
+	// rest to the events of the call that ended the run and the run's own
+	// items.
+	DefaultMaxRunEndRecords = 20
+)
 
 // Config configures the AWS World.
 type Config struct {
@@ -71,6 +91,23 @@ type Config struct {
 	// for a run. It can't be combined with EncryptionKeys or
 	// WORKFLOW_AWS_ENCRYPTION_KEYS.
 	EncryptionKeyFunc worlds.EncryptionKeyFunc
+	// MaxLockWaiters is the most calls that may wait on one lock key, so
+	// the key's state fits its item; a call that would wait beyond it fails
+	// with lock_failed reason waitlist_full. Zero uses
+	// DefaultMaxLockWaiters.
+	MaxLockWaiters int
+	// MaxLockConcurrency is the most concurrency a lock call may ask for, so
+	// a key's holders fit its item; a call asking for more fails with
+	// lock_failed reason concurrency_too_high. Zero uses
+	// DefaultMaxLockConcurrency.
+	MaxLockConcurrency int
+	// MaxRunEndRecords is the most lock calls closed, lock key states,
+	// hooks and tokens a transaction that ends a run, or releases what it
+	// still holds, writes, so it fits DynamoDB's transaction limits. The
+	// World releases the rest in transactions of their own right after the
+	// end, and a delivery queued with the end releases what a stopped
+	// process left. Zero uses DefaultMaxRunEndRecords.
+	MaxRunEndRecords int
 	// DeploymentID is the deployment the World reports: runs started without
 	// one record it, and with DeploymentAffinity their deliveries are
 	// addressed to it. Empty uses "aws".
@@ -112,6 +149,8 @@ type World struct {
 	// encryptionKey resolves a run's key, or is nil when runs are stored
 	// unencrypted.
 	encryptionKey worlds.EncryptionKeyFunc
+	// limits are the World rules' limits, from Config.
+	limits runtime.RulesLimits
 }
 
 // New returns a World that uses the supplied clients, which carry the region,
@@ -146,12 +185,18 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 		return nil, errors.New("workflow/aws: retention cannot be negative")
 	case config.DataRetention > maxSQSDelay && config.Scheduler == nil:
 		return nil, errors.New("workflow/aws: DataRetention over 15 minutes requires Scheduler")
+	case config.MaxLockWaiters < 0 || config.MaxLockConcurrency < 0 || config.MaxRunEndRecords < 0:
+		return nil, errors.New("workflow/aws: lock and run end limits cannot be negative")
 	}
 	if config.Now == nil {
 		config.Now = time.Now
 	}
 	config.DeploymentID = cmp.Or(config.DeploymentID, DefaultDeploymentID)
-	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient, encryptionKey: encryptionKey}, nil
+	config.MaxLockWaiters = cmp.Or(config.MaxLockWaiters, DefaultMaxLockWaiters)
+	config.MaxLockConcurrency = cmp.Or(config.MaxLockConcurrency, DefaultMaxLockConcurrency)
+	config.MaxRunEndRecords = cmp.Or(config.MaxRunEndRecords, DefaultMaxRunEndRecords)
+	limits := runtime.RulesLimits{HookRetention: hookRetentionDays * 24 * time.Hour, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords}
+	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient, encryptionKey: encryptionKey, limits: limits}, nil
 }
 
 // now returns the time the World decides calls by, Config.Now, in UTC.

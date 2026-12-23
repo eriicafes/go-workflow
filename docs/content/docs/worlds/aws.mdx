@@ -83,6 +83,9 @@ lambdaurl.Start(mux)
 | `Scheduler` | Optional. Delivers work due more than 15 minutes ahead. |
 | `DataRetention` | Optional. How long after a run finishes its data is deleted. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
 | `MetadataRetention` | Optional. How long after a run finishes the run and every item of it are deleted, by the table's TTL. See [Retention](#retention). |
+| `MaxLockWaiters` | Optional. The most calls that may wait on one lock key, so its state fits its item. Defaults to 150. See [Limits](#limits). |
+| `MaxLockConcurrency` | Optional. The most concurrency a lock call may ask for, so a key's holders fit its item. Defaults to 500. See [Limits](#limits). |
+| `MaxRunEndRecords` | Optional. The most lock calls closed, lock key states, hooks and tokens a transaction that ends a run, or releases what it still holds, writes. Defaults to 20. See [Limits](#limits). |
 | `DeploymentAffinity` | Optional. Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | Optional. The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Defaults to `time.Now`; deliveries and waiting reads keep to `time.Now`. |
 
@@ -180,8 +183,9 @@ visibility limit:
 expired. The lease lasts two minutes and is renewed every 30 seconds while the
 flow executes, then deleted. A flow that finds the lease taken is sent again
 two seconds later without counting a delivery. Step deliveries, intermediate
-hops of a wait's timer, and retention deliveries never take the lease. The
-lease makes overlapping flows rare and the run's in-band fence keeps them safe.
+hops of a wait's timer, and retention and reclaim deliveries never take the
+lease. The lease makes overlapping flows rare and the run's in-band fence
+keeps them safe.
 
 Lambda runs the handler with the invocation's deadline. Once a batch is
 halfway to it, the handler starts no further messages and reports them in
@@ -379,12 +383,18 @@ The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
 - **100 actions per transaction (4 MB).** One append writes each event and each
   item the World rules change in one transaction, with a condition check of
   each item they read and did not change. A decision that needs more returns
-  an error wrapping `worlds.ErrEventInvalid` and appends nothing, except that
-  deletes of a finished run's hooks and tokens follow the transaction when
-  they do not fit it. A run's end releases all of its hooks and lock calls in
-  one decision, so a run that ends holding many of them can exceed the limit.
-  A lock key's state is one item, so its holders and waiters must fit 400 KB.
-  A stream write holds at most 99 chunks.
+  an error wrapping `worlds.ErrEventInvalid` and appends nothing. The
+  transaction that ends a run releases at most `Config.MaxRunEndRecords`
+  (default 20) of the lock calls, lock key states, hooks and tokens it holds;
+  the World releases the rest right after, a transaction each, and a reclaim
+  message queued with the end, delivered a minute later, releases what a
+  process that stopped first left.
+- **Lock keys.** A lock key's state is one item holding its holders and
+  waiters, so a call may ask for a concurrency up to
+  `Config.MaxLockConcurrency` (default 500) and at most `Config.MaxLockWaiters`
+  (default 150) calls wait on a key; past them a call fails with `lock_failed`
+  reason `concurrency_too_high` or `waitlist_full`. At both defaults the state
+  stays under 300 KB. A stream write holds at most 99 chunks.
 - **15-minute SQS delay.** Queueing a longer delay needs `Scheduler`.
   Without it, the runtime reaches its timers in 15-minute hops, and a longer
   redelivery waits in 15-minute hops too.

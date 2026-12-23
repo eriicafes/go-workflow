@@ -17,6 +17,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/flowroute"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 )
@@ -74,6 +75,20 @@ type Config struct {
 	// HookRetentionLimit caps a hook's token retention. Zero uses
 	// WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS, or 30 days.
 	HookRetentionLimit time.Duration
+	// MaxLockWaiters is the most calls that may wait on one lock key; a
+	// call that would wait beyond it fails with lock_failed reason
+	// waitlist_full. Zero allows the Workflow SDK's 100,000.
+	MaxLockWaiters int
+	// MaxLockConcurrency is the most concurrency a lock call may ask for; a
+	// call asking for more fails with lock_failed reason
+	// concurrency_too_high. Zero sets no maximum.
+	MaxLockConcurrency int
+	// MaxRunEndRecords is the most lock calls closed, lock key states,
+	// hooks and tokens the transaction that ends a run releases; the World
+	// releases the rest in transactions of their own right after it, and
+	// Prepare releases what a stopped process left. Zero releases
+	// everything in the run's end.
+	MaxRunEndRecords int
 	// SkipRecovery leaves the active runs of the World's tag alone when it
 	// is prepared, rather than queueing each of them again.
 	SkipRecovery bool
@@ -97,17 +112,19 @@ type Config struct {
 // views, and streams in a SQLite database, and queues deliveries in memory.
 type World struct {
 	// mu guards the lifecycle fields.
-	mu                 sync.RWMutex
-	dir                string
-	tag                string
-	baseURL            string
-	flowURL            string
-	httpPrefix         string
-	db                 *database
-	prepared           bool
-	closed             bool
-	hookRetentionLimit time.Duration
-	skipRecovery       bool
+	mu           sync.RWMutex
+	dir          string
+	tag          string
+	baseURL      string
+	flowURL      string
+	httpPrefix   string
+	db           *database
+	prepared     bool
+	closed       bool
+	skipRecovery bool
+	// limits are the World rules' limits: the hook retention limit and
+	// Config's lock and run end limits.
+	limits runtime.RulesLimits
 	// deploymentID is Config.DeploymentID, or its default.
 	deploymentID string
 	// deploymentAffinity is Config.DeploymentAffinity.
@@ -164,7 +181,7 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, httpPrefix: config.HTTPPrefix, hookRetentionLimit: limit, skipRecovery: config.SkipRecovery, deploymentID: cmp.Or(config.DeploymentID, DefaultDeploymentID), deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, httpPrefix: config.HTTPPrefix, limits: runtime.RulesLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords}, skipRecovery: config.SkipRecovery, deploymentID: cmp.Or(config.DeploymentID, DefaultDeploymentID), deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
 	if world.now == nil {
 		world.now = time.Now
 	}

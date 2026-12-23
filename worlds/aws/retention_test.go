@@ -164,6 +164,50 @@ func TestRetentionDynamo(t *testing.T) {
 	}
 }
 
+// TestRecoverReclaimReleasesWhatAnEndedRunHolds checks the reclaim message
+// queued with a run's end releases what the run still holds when the
+// process that ended it stopped before its reclaims, wakes the waiter a
+// slot handed to, and is deleted once the release ended.
+func TestRecoverReclaimReleasesWhatAnEndedRunHolds(t *testing.T) {
+	world := lockWorld(t)
+	ctx := context.Background()
+	holder, waiter := lockRun(t, world, ""), lockRun(t, world, "")
+	const n = 15
+	createLocksAndHooks(t, world, holder, n)
+	// lock_9's call is released last, by the reclaims.
+	if _, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", worlds.DataLockCreated{Key: "key_9", Concurrency: 1, LeaseTTLMs: 60_000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.queueReclaim(ctx, holder, "locks"); err != nil {
+		t.Fatal(err)
+	}
+	endAlone(t, world, holder)
+	record, found, err := world.queueRecord(ctx, reclaimMessageID(holder))
+	if err != nil || !found || !record.reclaim {
+		t.Fatalf("reclaim message = %+v found = %v err = %v", record, found, err)
+	}
+	sent := len(world.sqs.(*fakeSQS).sent())
+	if err := world.recoverReclaim(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	checkReleased(t, world, holder, n)
+	if _, found, err := world.queueRecord(ctx, reclaimMessageID(holder)); err != nil || found {
+		t.Fatalf("reclaim message found = %v err = %v, want it deleted", found, err)
+	}
+	wakes := world.sqs.(*fakeSQS).sent()[sent:]
+	if len(wakes) != 1 {
+		t.Fatalf("%d messages sent, want the waiter's wake", len(wakes))
+	}
+	var woken queueMessage
+	if err := json.Unmarshal([]byte(*wakes[0].MessageBody), &woken); err != nil {
+		t.Fatal(err)
+	}
+	wake, found, err := world.queueRecord(ctx, woken.ID)
+	if err != nil || !found || wake.message.RunID() != waiter {
+		t.Fatalf("wake = %+v found = %v err = %v, want the waiter's run", wake, found, err)
+	}
+}
+
 // seedRun stores a finished run's view, its run_created event with a
 // payload, a step, a hook, its token, and a stream chunk, and returns their
 // item IDs: the run's view first, then its event.

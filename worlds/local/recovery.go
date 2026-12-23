@@ -8,6 +8,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -29,8 +30,15 @@ const maxBackstopDelay = 2147483647 * time.Millisecond
 // first, its recovery flow sends again its step messages and wait timers,
 // and each of its open waits due within the longest timer gets a backstop
 // wake. Recovery assumes no other live process runs workflows on the
-// directory and tag.
+// directory and tag. With Config.MaxRunEndRecords, it first releases what
+// the ended runs of its tag still hold: a process that stopped between a
+// run's end and its release left that to it.
 func (w *World) recoverActiveRuns(ctx context.Context) error {
+	if w.limits.MaxRunEndRecords > 0 {
+		if err := w.recoverReclaims(ctx); err != nil {
+			return err
+		}
+	}
 	var runs []runRecord
 	if err := w.read(ctx, func(s *store) error {
 		var err error
@@ -69,6 +77,47 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 			wake := runMessage(run, worlds.QueueOptions{Delay: delay, IdempotencyKey: fmt.Sprintf("recovery-wait:%s:%s:%d", run.RunID, wait.WaitID, resumeAt.UnixMilli())})
 			if _, err := w.Queue(ctx, wake); err != nil {
 				log.Printf("workflow/local: re-arm wait %s of run %s: %v", wait.WaitID, run.RunID, err)
+			}
+		}
+	}
+	return nil
+}
+
+// recoverReclaims continues the release of every ended run of the World's
+// tag that still holds an open lock call, or a hook whose token is not
+// retained, and wakes the waiting calls that handed slots to.
+func (w *World) recoverReclaims(ctx context.Context) error {
+	var runIDs []worlds.RunID
+	if err := w.read(ctx, func(s *store) error {
+		tag, args := "tag IS NULL", []any{}
+		if s.tag != "" {
+			tag, args = "tag = ?", []any{s.tag}
+		}
+		args = append(args, millis(s.clock()))
+		rows, err := s.q.QueryContext(s.ctx, `SELECT run_id FROM runs WHERE `+tag+` AND status IN ('completed', 'failed', 'cancelled') AND run_id IN (
+  SELECT run_id FROM lock_calls WHERE closed IS NULL
+  UNION
+  SELECT h.run_id FROM hooks h LEFT JOIN hook_tokens t ON t.token = h.token AND t.hook_id = h.hook_id WHERE t.retention_until IS NULL OR t.retention_until <= ?
+)`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var runID string
+			if err := rows.Scan(&runID); err != nil {
+				return err
+			}
+			runIDs = append(runIDs, worlds.RunID(runID))
+		}
+		return rows.Err()
+	}); err != nil {
+		return err
+	}
+	for _, runID := range runIDs {
+		for _, wake := range runtime.LockHandoffWakes(w.reclaim(ctx, runID)) {
+			if _, err := w.Queue(ctx, wake); err != nil {
+				log.Printf("workflow/local: wake run %s for its lock slot: %v", wake.Message.WorkflowInvoke.RunID, err)
 			}
 		}
 	}

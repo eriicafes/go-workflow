@@ -14,19 +14,16 @@ import (
 // the key's queue, first come first served, until a slot is handed to it.
 //
 // A World that admits lock events keeps each key's holders and queue, and
-// commits what the runtime's World rules decided for a call in place of the
-// request. A World stores each key's state, LockKeyState, atomically, in one
-// transaction or under one lock on the key. DecideLockRelease is the one
-// decision a World makes itself, with no call, on a lock tick: it does a
-// key's housekeeping and returns the new state, never changing its argument.
+// commits what the runtime's World rules decided for a call or a lock tick
+// in place of the request. A World stores each key's state, LockKeyState,
+// atomically, in one transaction or under one lock on the key.
 //
 // A key's state holds only its open calls, its holders, grants and waiters,
 // and its counters, so a write costs the same however many calls the key has
-// seen. A call that ends leaves the key's state: a decision returns it in
-// LockDecision.Closed, and the World keeps it with the call for as long as
-// the call's run lives, and passes it back on a later write of that call.
-// That is how a retry, a replay or a late release still learns how its call
-// ended.
+// seen. A call that ends leaves the key's state: the World keeps how it
+// ended, a LockClosedCall, with the call for as long as the call's run
+// lives. That is how a retry, a replay or a late release still learns how
+// its call ended.
 //
 // Every write on a key first does its housekeeping:
 //
@@ -155,38 +152,6 @@ type LockClosedCall struct {
 	ClosedAt     time.Time
 }
 
-// LockDecision is the outcome of one write on a key.
-type LockDecision[R any] struct {
-	// State is the key's new state.
-	State  LockKeyState
-	Result R
-	// Handoffs are the slots the write handed to waiting calls.
-	Handoffs []LockHandoff
-	// Closed are the calls the write ended, its own or others' whose lease
-	// ran out. They have left State; the World keeps each with its call in
-	// the same transaction as State.
-	Closed []LockClosedCall
-}
-
-// LockCallRef names a call releasing or closing its slot.
-type LockCallRef struct {
-	RunID         RunID
-	CorrelationID string
-	// Closed is how the call ended, if the World kept that for it.
-	Closed *LockClosedCall
-}
-
-// LockReleaseResult is the outcome of a release, see DecideLockRelease.
-type LockReleaseResult struct {
-	// NotHeld reports a token the call never held. Released and
-	// LeaseExpired are then false.
-	NotHeld bool
-	// Released reports that the slot was still held.
-	Released bool
-	// LeaseExpired reports that the slot's lease had run out.
-	LeaseExpired bool
-}
-
 // LockEntryID returns the ID of a call in its key's state.
 func LockEntryID(runID RunID, correlationID string) string {
 	return string(runID) + "#" + correlationID
@@ -194,43 +159,13 @@ func LockEntryID(runID RunID, correlationID string) string {
 
 // Get returns the open call with the LockEntryID id.
 func (entries LockEntries) Get(id string) (LockEntry, bool) {
-	if index := entries.index(id); index >= 0 {
+	index := slices.IndexFunc(entries, func(entry LockEntry) bool {
+		return LockEntryID(entry.RunID, entry.CorrelationID) == id
+	})
+	if index >= 0 {
 		return entries[index], true
 	}
 	return LockEntry{}, false
-}
-
-// DecideLockRelease decides a holder giving its slot back by fencing token.
-// Released reports whether the slot was still held: a token whose lease ran
-// out, or that was released already, releases nothing and says so, however
-// long ago that was, as long as the World passes the call's Closed back. A
-// token the call never held is refused with NotHeld.
-func DecideLockRelease(state LockKeyState, call LockCallRef, fencingToken uint64, now time.Time) LockDecision[LockReleaseResult] {
-	draft := newLockDraft(state, now)
-	id := LockEntryID(call.RunID, call.CorrelationID)
-	ended := draft.closedOf(id)
-	if ended == nil {
-		ended = call.Closed
-	}
-	result := LockReleaseResult{NotHeld: true}
-	if own := draft.entry(id); own != nil {
-		if own.Status == LockEntryHeld && own.FencingToken == fencingToken {
-			ranOut := leaseRanOut(*own, draft.now)
-			reason := LockClosedReleased
-			if ranOut {
-				reason = LockClosedExpired
-			}
-			draft.close(id, reason)
-			result = LockReleaseResult{Released: !ranOut, LeaseExpired: ranOut}
-		}
-	} else if ended != nil && ended.FencingToken != 0 && ended.FencingToken == fencingToken &&
-		(ended.Reason == LockClosedReleased || ended.Reason == LockClosedExpired) {
-		// A release already made under this token, its retry, or a lease
-		// that ran out and was closed by another write since.
-		result = LockReleaseResult{Released: ended.Reason == LockClosedReleased, LeaseExpired: ended.Reason == LockClosedExpired}
-	}
-	draft.housekeep("")
-	return lockDecision(draft, result)
 }
 
 // LockGraceRanOut reports whether an unclaimed grant may go back to the end
@@ -448,162 +383,6 @@ type DataLockFailed struct {
 	MaxConcurrency *uint64 `json:"maxConcurrency,omitempty" cbor:"maxConcurrency,omitempty"`
 }
 
-// lockDraft is the working copy one write decides on.
-type lockDraft struct {
-	state    LockKeyState
-	handoffs []LockHandoff
-	closed   []LockClosedCall
-	now      time.Time
-}
-
-func newLockDraft(state LockKeyState, now time.Time) *lockDraft {
-	state.Entries = slices.Clone(state.Entries)
-	return &lockDraft{state: state, now: wholeMs(now)}
-}
-
-func lockDecision[R any](draft *lockDraft, result R) LockDecision[R] {
-	return LockDecision[R]{State: draft.state, Result: result, Handoffs: draft.handoffs, Closed: draft.closed}
-}
-
-// entry returns the open call id, or nil.
-func (d *lockDraft) entry(id string) *LockEntry {
-	if index := d.state.Entries.index(id); index >= 0 {
-		return &d.state.Entries[index]
-	}
-	return nil
-}
-
-// closedOf returns how the call id ended, if this write ended it.
-func (d *lockDraft) closedOf(id string) *LockClosedCall {
-	for index, call := range d.closed {
-		if LockEntryID(call.RunID, call.CorrelationID) == id {
-			return &d.closed[index]
-		}
-	}
-	return nil
-}
-
-// used returns the number of slots held or granted.
-func (d *lockDraft) used() uint64 {
-	var used uint64
-	for _, entry := range d.state.Entries {
-		if entry.Status == LockEntryHeld || entry.Status == LockEntryGranted {
-			used++
-		}
-	}
-	return used
-}
-
-// queue returns the IDs of the waiters, first first.
-func (d *lockDraft) queue() []string {
-	var queued []LockEntry
-	for _, entry := range d.state.Entries {
-		if entry.Status == LockEntryQueued {
-			queued = append(queued, entry)
-		}
-	}
-	slices.SortStableFunc(queued, func(a, b LockEntry) int {
-		switch {
-		case a.Seq < b.Seq:
-			return -1
-		case a.Seq > b.Seq:
-			return 1
-		}
-		return 0
-	})
-	ids := make([]string, len(queued))
-	for index, entry := range queued {
-		ids[index] = LockEntryID(entry.RunID, entry.CorrelationID)
-	}
-	return ids
-}
-
-// close ends the open call id: it leaves the key's state for closed.
-func (d *lockDraft) close(id string, reason LockClosedReason) {
-	index := d.state.Entries.index(id)
-	entry := d.state.Entries[index]
-	d.state.Entries = slices.Delete(d.state.Entries, index, index+1)
-	d.closed = append(d.closed, LockClosedCall{
-		RunID:         entry.RunID,
-		CorrelationID: entry.CorrelationID,
-		Reason:        reason,
-		FencingToken:  entry.FencingToken,
-		ClosedAt:      d.now,
-	})
-}
-
-func (d *lockDraft) grant(id string) {
-	d.state.LastToken++
-	entry := d.entry(id)
-	entry.Status = LockEntryGranted
-	entry.FencingToken = d.state.LastToken
-	entry.GrantedAt = d.now
-	entry.Seq = 0
-	d.handoffs = append(d.handoffs, LockHandoff{
-		RunID:         entry.RunID,
-		CorrelationID: entry.CorrelationID,
-		FencingToken:  entry.FencingToken,
-		WorkflowName:  entry.Wake.WorkflowName,
-		DeploymentID:  entry.Wake.DeploymentID,
-	})
-}
-
-func (d *lockDraft) enqueue(id string) {
-	d.state.LastSeq++
-	entry := d.entry(id)
-	entry.Status = LockEntryQueued
-	entry.Seq = d.state.LastSeq
-	entry.FencingToken = 0
-	entry.GrantedAt = time.Time{}
-}
-
-// housekeep closes holders whose lease ran out, sends grants whose grace ran
-// out back to the end of the queue, except the claiming call's, and hands
-// free slots to the queue's heads.
-func (d *lockDraft) housekeep(claimingID string) {
-	var expired []string
-	for _, entry := range d.state.Entries {
-		if entry.Status == LockEntryHeld && leaseRanOut(entry, d.now) {
-			expired = append(expired, LockEntryID(entry.RunID, entry.CorrelationID))
-		}
-	}
-	for _, id := range expired {
-		d.close(id, LockClosedExpired)
-	}
-	if len(d.queue()) > 0 {
-		var lapsed []string
-		for _, entry := range d.state.Entries {
-			id := LockEntryID(entry.RunID, entry.CorrelationID)
-			if entry.Status == LockEntryGranted && id != claimingID && LockGraceRanOut(entry, d.now) {
-				lapsed = append(lapsed, id)
-			}
-		}
-		for _, id := range lapsed {
-			d.enqueue(id)
-		}
-	}
-	// Hand free slots to the heads in order; the first head that does not
-	// fit under its own limit stops the line.
-	for _, head := range d.queue() {
-		if d.used() >= d.entry(head).Concurrency {
-			break
-		}
-		d.grant(head)
-	}
-}
-
-// index returns the position of the open call id, or -1.
-func (entries LockEntries) index(id string) int {
-	return slices.IndexFunc(entries, func(entry LockEntry) bool {
-		return LockEntryID(entry.RunID, entry.CorrelationID) == id
-	})
-}
-
-// leaseRanOut reports whether a held call's lease has run out at now.
-func leaseRanOut(entry LockEntry, now time.Time) bool {
-	return !entry.LeaseExpiresAt.IsZero() && !entry.LeaseExpiresAt.After(now)
-}
-
 // lockEntryJSON is a LockEntry as a World stores it.
 type lockEntryJSON struct {
 	RunID            RunID           `json:"runId"`
@@ -646,9 +425,4 @@ func timeOfMs(ms *int64) time.Time {
 		return time.Time{}
 	}
 	return time.UnixMilli(*ms).UTC()
-}
-
-// wholeMs returns t to the whole millisecond.
-func wholeMs(t time.Time) time.Time {
-	return time.UnixMilli(t.UnixMilli()).UTC()
 }

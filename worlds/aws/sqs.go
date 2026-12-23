@@ -220,6 +220,10 @@ func (w *World) deliver(ctx context.Context, runtime executor, body string) erro
 		}
 		return w.deleteQueueRecord(ctx, message.ID)
 	}
+	if record.reclaim {
+		// The release deletes the record once it ends.
+		return w.recoverReclaim(ctx, record)
+	}
 	var lease *flowLease
 	if record.message.SerializedFlow() {
 		lease, err = w.acquireLease(ctx, record.message.RunID())

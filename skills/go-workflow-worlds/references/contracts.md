@@ -190,15 +190,21 @@ Workflow SDK's World rules, run by the native core (`runtime.Decide`):
 - Return the decision's handoffs on the write's result (`LockHandoffs`), and
   with `LockTicks` the tick that serves the key's queue (`LockTick`), so the
   runtime wakes the waiters' runs.
-- When a run ends, reclaim its lock calls as `LockClosedReclaimed`, in the
-  transaction that ends it.
-- `LocksTick` runs a tick the World named: it does the key's housekeeping
-  (`worlds.DecideLockRelease` with no call),
-  returns the handoffs, and names the next tick while calls of the
-  deployment still wait. Tick IDs pass `worlds.IsLockTickID`; refuse one the
-  World never named with an error matching `ErrEventInvalid`. The tick
-  helpers in `worlds/world_locks.go` place ticks on the grid and build their
-  queue keys.
+- When a run ends, release its lock calls as `LockClosedReclaimed`, and its
+  hooks and their tokens, in the transaction that ends it. With a
+  `MaxRunEndRecords` limit the rules release only that many records there
+  and leave `ReclaimPending`: call `runs.reclaim` after the commit, a
+  transaction each, until none is pending (`runtime.ReclaimRun`), return its
+  handoffs with the write that ended the run, and give the World a way to
+  finish a release a stopped process left, such as at startup or in a sweep.
+- `LocksTick` runs a tick the World named through the rules
+  (`runtime.RulesLocksTick`, answering the `lockTick` read from the World's
+  tick record): it closes ended runs' calls on the key, does the key's
+  housekeeping, returns the handoffs, and names the next tick while calls of
+  the deployment still wait. Tick IDs pass `worlds.IsLockTickID`; the rules
+  refuse one the World never named with an error matching `ErrEventInvalid`.
+  The tick helpers in `worlds/world_locks.go` place ticks on the grid and
+  build their queue keys.
 
 ## Streams
 

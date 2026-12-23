@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log"
 	"slices"
 	"time"
 
@@ -51,15 +52,17 @@ const (
 // refused whole, committing nothing. swept is the error of a call to a run
 // Config.MetadataRetention deleted. locks names the tick of each lock key
 // the call left calls waiting on, for the run's deployment, which answer
-// receives.
-func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.RulesCall, swept error, locks bool, answer func(*rulesStore, protocol.RulesDecision, *worlds.LockTickRef) error) error {
+// receives. When the decision ended a run whose release
+// Config.MaxRunEndRecords left unfinished, decide releases the rest once it
+// committed, and returns the slots that handed on.
+func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.RulesCall, swept error, locks bool, answer func(*rulesStore, protocol.RulesDecision, *worlds.LockTickRef) error) ([]worlds.LockHandoff, error) {
 	var refusal *protocol.WorldError
+	var pending *protocol.RunID
 	seq := 0
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
-		refusal = nil
-		s := &rulesStore{w: w, tx: tx, runID: runID, swept: swept, held: map[int64]bool{}, runs: map[worlds.RunID]worlds.Run{}, hookRuns: map[worlds.HookID]worlds.RunID{}}
-		start := protocol.RulesStart{Call: call, Now: protocol.Timestamp(w.now().UnixMilli()), Limits: protocol.RulesLimits{MaxEvents: uint32(worlds.MaxEventsPerRun()), HookRetentionDays: w.hookRetentionLimit.Hours() / 24}}
-		decision, err := runtime.Decide(ctx, s, start)
+		refusal, pending = nil, nil
+		s := w.newRulesStore(tx, runID, swept)
+		decision, err := runtime.Decide(ctx, s, runtime.NewRulesStart(call, w.now(), "", w.limits))
 		if err != nil {
 			return err
 		}
@@ -74,6 +77,7 @@ func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.Ru
 		if err := s.commit(ctx, decision); err != nil {
 			return err
 		}
+		pending = decision.ReclaimPending
 		var tick *worlds.LockTickRef
 		if locks {
 			if tick, err = s.nameLockTick(ctx, runID, decision.Writes); err != nil {
@@ -103,13 +107,52 @@ func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.Ru
 		}
 		return s.flush(ctx)
 	})
+	var handoffs []worlds.LockHandoff
+	if err == nil && pending != nil {
+		handoffs = w.reclaim(ctx, worlds.RunID(*pending))
+	}
 	if err == nil && refusal != nil {
 		err = runtime.RulesError(*refusal)
 		if superseded, ok := errors.AsType[*worlds.InBandSupersededError](err); ok {
 			superseded.Seq = seq
 		}
 	}
-	return err
+	return handoffs, err
+}
+
+// commitCall runs the World rules on call in a transaction, commits what
+// they decided, and returns their decision. A refusal is in its Error.
+func (w *World) commitCall(ctx context.Context, call protocol.RulesCall) (protocol.RulesDecision, error) {
+	var decision protocol.RulesDecision
+	err := w.inTx(ctx, func(tx pgx.Tx) error {
+		s := w.newRulesStore(tx, "", nil)
+		var err error
+		if decision, err = runtime.Decide(ctx, s, runtime.NewRulesStart(call, w.now(), "", w.limits)); err != nil {
+			return err
+		}
+		if err := s.commit(ctx, decision); err != nil {
+			return err
+		}
+		return s.flush(ctx)
+	})
+	return decision, err
+}
+
+// reclaim releases what the ended run runID still holds, a transaction per
+// runs.reclaim, and returns the slots that handed on. Its error is logged:
+// the run's end has committed, and reclaimEndedRuns releases the rest.
+func (w *World) reclaim(ctx context.Context, runID worlds.RunID) []worlds.LockHandoff {
+	handoffs, err := runtime.ReclaimRun(ctx, runID, w.commitCall)
+	if err != nil && ctx.Err() == nil {
+		log.Printf("workflow/postgres: release the lock calls and hooks of run %s: %v", runID, err)
+	}
+	return handoffs
+}
+
+// newRulesStore returns the store of a decision in tx on a call to run
+// runID, refused with swept once Config.MetadataRetention deleted the run.
+func (w *World) newRulesStore(tx pgx.Tx, runID worlds.RunID, swept error) *rulesStore {
+	return &rulesStore{w: w, tx: tx, runID: runID, swept: swept, held: map[int64]bool{}, runs: map[worlds.RunID]worlds.Run{}, hookRuns: map[worlds.HookID]worlds.RunID{}}
 }
 
 // appended returns the positions a decision allocated to the event of the
@@ -209,6 +252,14 @@ func (s *rulesStore) Read(ctx context.Context, read protocol.RulesRead) (protoco
 		case read.RunLockCalls != nil:
 			calls, err := s.lockCalls(ctx, worlds.RunID(read.RunLockCalls.RunID), "")
 			return protocol.RulesRecord{LockCalls: &protocol.RulesRecordLockCalls{Calls: calls}}, err
+		case read.LockTick != nil:
+			// A tick's row names its key once and is never changed.
+			var key string
+			found, err := s.query(ctx, nil, func(row pgx.Row) error { return row.Scan(&key) }, `SELECT key FROM workflow.workflow_lock_ticks WHERE id = $1`, read.LockTick.ID)
+			if err != nil || !found {
+				return protocol.RulesRecord{None: &protocol.RulesRecordNone{}}, err
+			}
+			return runtime.LockTickRecord(key, ""), nil
 		}
 		return record, errors.New("workflow/postgres: the World rules read a record the World does not know")
 	}

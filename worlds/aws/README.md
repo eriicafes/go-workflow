@@ -121,9 +121,9 @@ visibility limit:
 has expired. The lease lasts two minutes and is renewed every 30 seconds
 while the flow executes, then deleted. A flow that finds the lease taken is
 sent again two seconds later without counting a delivery. Step deliveries,
-intermediate hops of a wait's timer, and retention deliveries never take the
-lease. The lease makes overlapping flows rare and the run's in-band fence
-keeps them safe.
+intermediate hops of a wait's timer, and retention and reclaim deliveries
+never take the lease. The lease makes overlapping flows rare and the run's
+in-band fence keeps them safe.
 
 ## Table
 
@@ -262,12 +262,19 @@ and `GetQueueAttributes` (for the event source mapping), and, with
 - **100 actions per transaction (4 MB total).** One append writes each event
   and each item the World rules change in one transaction, with a condition
   check of each item they read and did not change. A decision that needs more
-  than 100 actions returns `worlds.ErrEventInvalid` and appends nothing,
-  except that deletes of a finished run's hooks and tokens follow the
-  transaction when they do not fit it. A run's end releases all of its hooks
-  and lock calls in one decision, so a run that ends holding many of them can
-  exceed the limit. A lock key's state is one item, so its holders and
-  waiters must fit 400 KB. A stream write holds at most 99 chunks.
+  than 100 actions returns `worlds.ErrEventInvalid` and appends nothing. The
+  transaction that ends a run releases at most `Config.MaxRunEndRecords`
+  (default 20) of the lock calls, lock key states, hooks and tokens it holds;
+  the World releases the rest right after, a transaction each, and a reclaim
+  message queued with the end, delivered a minute later, releases what a
+  process that stopped first left.
+- **Lock keys.** A lock key's state is one item holding its holders and
+  waiters, so a call may ask for a concurrency up to
+  `Config.MaxLockConcurrency` (default 500) and at most
+  `Config.MaxLockWaiters` (default 150) calls wait on a key; past them a call
+  fails with `lock_failed` reason `concurrency_too_high` or `waitlist_full`.
+  At both defaults the state stays under 300 KB. A stream write holds at most
+  99 chunks.
 - **15-minute SQS delay.** Queueing a longer delay needs `Scheduler`.
   Without it, the runtime reaches its timers in 15-minute hops, and a longer
   redelivery waits in 15-minute hops too.
