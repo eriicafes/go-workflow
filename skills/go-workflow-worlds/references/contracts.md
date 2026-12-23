@@ -255,4 +255,7 @@ The World applies `PurgeRun` by deleting the run's payloads and stream chunks
 and setting the run record's `DataPurged`, and `DeleteRun` by deleting every
 record of the run except lock and rate limit keys and lock ticks. The rules
 keep no memory of a deleted run, so a World that refuses a deleted run's ID
-records it itself, as the Postgres World's `workflow_swept_runs` does.
+records it itself, as the Postgres World's `workflow_swept_runs` does. The
+decision that ends a run reports in `ExpireAt` when `runs.expire` first has
+something to do for it, or nil when nothing ever will, so a World that
+schedules each run's expiry, as the AWS World does, queues the first then.

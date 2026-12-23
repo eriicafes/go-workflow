@@ -50,11 +50,12 @@ const (
 // transaction is open, unless they refused the call. It returns their
 // refusal. A batch with an event refused because its run does not exist is
 // refused whole, committing nothing. swept is the error of a call to a run
-// Config.MetadataRetention deleted. locks names the tick of each lock key
-// the call left calls waiting on, for the run's deployment, which answer
-// receives. When the decision ended a run whose release
-// Config.MaxRunEndRecords left unfinished, decide releases the rest once it
-// committed, and returns the slots that handed on.
+// Config.MetadataRetention deleted, or nil for a call that does not check
+// for one. locks names the tick of each lock key the call left calls
+// waiting on, for the run's deployment, which answer receives. When the
+// decision ended a run whose release Config.MaxRunEndRecords left
+// unfinished, decide releases the rest once it committed, and returns the
+// slots that handed on.
 func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.RulesCall, swept error, locks bool, answer func(*rulesStore, protocol.RulesDecision, *worlds.LockTickRef) error) ([]worlds.LockHandoff, error) {
 	var refusal *protocol.WorldError
 	var pending *protocol.RunID
@@ -265,7 +266,8 @@ func (s *rulesStore) Read(ctx context.Context, read protocol.RulesRead) (protoco
 	}
 	if record.None != nil && s.swept != nil && (read.Run != nil && worlds.RunID(read.Run.RunID) == s.runID || read.RunAnyTag != nil && worlds.RunID(read.RunAnyTag.RunID) == s.runID) {
 		// The call's run, once Config.MetadataRetention deleted it, is
-		// refused with swept.
+		// refused with swept. The World rules' first read of every event
+		// asks for its run, a step_completed's and step_retrying's too.
 		if swept, err := s.w.runSwept(ctx, s.tx, s.runID); err != nil || swept {
 			return record, cmp.Or(err, s.swept)
 		}
@@ -950,7 +952,10 @@ func (s *rulesStore) lockCalls(ctx context.Context, runID worlds.RunID, correlat
 // deleteRun deletes the run runID and every row of it, under the locks of
 // its hooks' disposals and of the tokens that name it, and records its ID in
 // workflow_swept_runs, so a late write to it is refused rather than creating
-// it again. Lock keys, rate limit keys and lock ticks stay.
+// it again. Lock keys, rate limit keys and lock ticks stay. The run's row is
+// locked first: a stream write holds its share lock until it commits, so
+// the chunk deletion, a later statement, sees what the write appended, and
+// a write that waits for the deletion finds the run gone (see streamRun).
 func (s *rulesStore) deleteRun(ctx context.Context, runID worlds.RunID) error {
 	var hooks, tokens []string
 	if _, err := s.query(ctx, nil, func(row pgx.Row) error {
@@ -977,6 +982,7 @@ func (s *rulesStore) deleteRun(ctx context.Context, runID worlds.RunID) error {
 	for _, token := range tokens {
 		s.lock(batch, lockOfToken, token)
 	}
+	batch.Queue(s.w.q(`SELECT 1 FROM workflow.workflow_runs WHERE id = $1 FOR UPDATE`), runID)
 	batch.Queue(s.w.q(`INSERT INTO workflow.workflow_swept_runs (run_id) VALUES ($1) ON CONFLICT DO NOTHING`), runID)
 	for _, table := range []string{"workflow_steps", "workflow_hooks", "workflow_hook_tokens", "workflow_hook_disposals", "workflow_hook_resumes", "workflow_waits", "workflow_events", "workflow_event_slots", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_rejections", "workflow_queue", "workflow_runs"} {
 		column := "run_id"

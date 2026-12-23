@@ -294,9 +294,15 @@ data. Reads hide a run's payloads once `expired_at` has passed.
   runs that finish afterwards.
 - **`Config.MetadataRetention`.** The runs that finished longer ago than
   `MetadataRetention` are deleted with every row of them, and each is recorded
-  in `workflow_swept_runs`, so a late write to one is refused. A run with a
-  hook whose token is still retained is kept until that retention ends. Lock
-  and rate limit keys stay.
+  in `workflow_swept_runs`, which is never pruned. A run with a hook whose
+  token is still retained is kept until that retention ends, and every run
+  until its ID is too old to be created again. Lock and rate limit keys stay.
+  As in the SDK's Postgres World, a late event to a deleted run is refused as
+  one to a finished run: a `run_started` (a resilient start included), a
+  `hook_received` and a `step_started` that does not create its step with a
+  `*worlds.RunExpiredError`, and every other event with
+  `worlds.ErrEntityConflict`. Writes and closes of its streams are dropped,
+  and reads find the run missing.
 
 The World rules decide what to delete and when. Each started World finds the
 runs with something due, at start and then every minute, 100 at a time: data

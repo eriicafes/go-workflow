@@ -641,8 +641,10 @@ type commitPlan struct {
 	hooks map[worlds.HookID]hookRef
 	// events are the events the commit appended, by run and event ID.
 	events map[eventRef]worlds.Event
-	// finished are the runs the commit ended.
+	// finished are the runs the commit ended, and expireAt when runs.expire
+	// first has something to do for them, or nil when nothing ever is.
 	finished []worlds.Run
+	expireAt *time.Time
 	// purged are the runs whose data the commit deleted, and deleted the
 	// runs it deleted with every item of them. Their items go once it
 	// committed.
@@ -683,7 +685,7 @@ type pendingOp struct {
 // item's last write conditioned on the item as the rules read it, and a
 // ConditionCheck of every other item read.
 func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, callRun worlds.RunID, locks bool) (*commitPlan, error) {
-	p := &commitPlan{runs: map[worlds.RunID]runView{}, steps: map[string]stepView{}, hooks: map[worlds.HookID]hookRef{}, events: map[eventRef]worlds.Event{}}
+	p := &commitPlan{runs: map[worlds.RunID]runView{}, steps: map[string]stepView{}, hooks: map[worlds.HookID]hookRef{}, events: map[eventRef]worlds.Event{}, expireAt: optionalTime(decided.ExpireAt)}
 	ops := map[string]*pendingOp{}
 	var order []string
 	op := func(key map[string]ddb.AttributeValue) *pendingOp {
@@ -1074,7 +1076,8 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 // finish does what follows a committed decision: the deletion of the
 // waits of the runs it ended, the deletion of the items of the runs whose
 // data it purged or that it deleted, and the expiry delivery of each run it
-// ended, due when the run first has something to expire. Deleting waits is
+// ended, due at the decision's ExpireAt, when the run first has something
+// to expire, and not queued when nothing of it ever does. Deleting waits is
 // best effort: the rules treat an ended run's waits as deleted. A purge or
 // deletion that fails is queued to run again through the run's expiry.
 func (p *commitPlan) finish(ctx context.Context, w *World, store *rulesStore) error {
@@ -1118,15 +1121,12 @@ func (p *commitPlan) finish(ctx context.Context, w *World, store *rulesStore) er
 			}
 		}
 	}
+	if p.expireAt == nil {
+		return nil
+	}
 	for _, run := range p.finished {
-		due, err := w.firstExpiry(ctx, store, run, slices.Contains(p.purged, run.RunID))
-		if err != nil {
+		if err := w.queueExpiry(ctx, run.RunID, run.WorkflowName, *p.expireAt); err != nil {
 			return err
-		}
-		if due != nil {
-			if err := w.queueExpiry(ctx, run.RunID, run.WorkflowName, *due); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
