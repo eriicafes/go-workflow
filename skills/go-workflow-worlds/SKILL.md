@@ -19,7 +19,7 @@ symbols (`StorageEvents`, `QueueParams`, `QueuePayload`, `Streamer`, `Locks`, or
 `World` embeds `Storage`, `Queue`, and `Streamer` and exposes BaseURL,
 Analytics, Capabilities, Features, and DeploymentID. `BaseURL()` is the app's
 public URL, without a trailing slash, which run metadata reports and webhook
-URLs are made under (`worlds.WebhookURL`), or "" when the World has none, so
+URLs are made under (`rpc.WebhookURL`), or "" when the World has none, so
 runs cannot create webhooks. `Capabilities()` returns
 `worlds.Capabilities`, the Workflow SDK's WorldCapabilities, which the runtime
 adapts to; `Features()` returns `worlds.Features`, the optional members the
@@ -32,9 +32,9 @@ with `workflow.LatestDeployment` start on its newest deployment, and
 A World that declares `LockTicks` implements `worlds.Locks`. Unsupported
 attribute writes are successful no-ops; unsupported analytics returns nil.
 
-`worlds.HTTPHandler` serves a World's RPC under a prefix and its webhooks at
-`worlds.WebhookPath`, and `worlds.NewHTTPClient` returns
-a `*worlds.HTTPClient` that calls it; its `Spec` returns the World's
+`rpc.HTTPHandler` serves a World's RPC under a prefix and its webhooks at
+`rpc.WebhookPath`, and `rpc.NewHTTPClient` returns
+a `*rpc.HTTPClient` that calls it; its `Spec` returns the World's
 `worlds.Spec`: spec version, capabilities and features. `worlds/remote` is a
 World over that RPC.
 
@@ -70,7 +70,7 @@ one `core.NewRuntime(world)` (`worlds.BoundExecutor` pairs them), setting
 `CreatedAt` and `DeploymentID` in the meta. It acknowledges a
 `worlds.QueueHandlerResult` without a Timeout, delivers the same message
 again after a Timeout (a handoff when zero), and retries on an error.
-`worlds.NewQueueHandler(prefix, handler)` serves that exchange over HTTP as
+`rpc.NewQueueHandler(prefix, handler)` serves that exchange over HTTP as
 the Workflow SDK's queue route does. Store the message and its
 `QueueOptions` unchanged, and keep the same message ID on every redelivery.
 

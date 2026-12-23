@@ -80,22 +80,24 @@ func CreateStreamWriteSession(ctx context.Context, streamer Streamer, input Stre
 	if writers, ok := streamer.(StreamWriteSessionCreator); ok {
 		return writers.StreamsCreateWriteSession(ctx, input)
 	}
-	return newDirectStreamWriter(streamer, input), nil
+	return NewDirectStreamWriteSession(streamer, input), nil
 }
 
-// streamAppender is the part of a Streamer a direct writer uses.
-type streamAppender interface {
+// StreamAppender is the part of a Streamer a direct write session uses.
+type StreamAppender interface {
 	StreamsWriteMulti(context.Context, StreamsWriteMultiParams) error
 	StreamsClose(context.Context, StreamsCloseParams) error
 }
 
-func newDirectStreamWriter(streamer streamAppender, input StreamsCreateWriteSessionOptions) *directStreamWriter {
+// NewDirectStreamWriteSession returns a writer for a stream that writes
+// through streamer's StreamsWriteMulti and StreamsClose.
+func NewDirectStreamWriteSession(streamer StreamAppender, input StreamsCreateWriteSessionOptions) StreamWriteSession {
 	return &directStreamWriter{streamer: streamer, runID: input.RunID, name: input.Name}
 }
 
 // directStreamWriter writes through a Streamer's stateless methods.
 type directStreamWriter struct {
-	streamer streamAppender
+	streamer StreamAppender
 	runID    RunID
 	name     string
 	mu       sync.Mutex
@@ -106,7 +108,7 @@ func (w *directStreamWriter) Write(ctx context.Context, chunks [][]byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.done {
-		return errStreamWriterDone
+		return ErrStreamWriterDone
 	}
 	if len(chunks) == 0 {
 		return nil
@@ -133,9 +135,9 @@ func (w *directStreamWriter) Close(ctx context.Context) error {
 	return nil
 }
 
-// errStreamWriterDone is returned by a StreamWriteSession used after Release or
+// ErrStreamWriterDone is returned by a StreamWriteSession used after Release or
 // Close.
-var errStreamWriterDone = errors.New("workflow: stream writer is released")
+var ErrStreamWriterDone = errors.New("workflow: stream writer is released")
 
 type (
 	// StreamsCreateWriteSessionOptions holds the arguments to StreamsCreateWriteSession.

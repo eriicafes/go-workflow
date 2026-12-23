@@ -181,11 +181,11 @@ without a topic.
 - **`HTTP(world, options...)`**: the RPC endpoint under
   `Config.HTTPPrefix`, and token webhooks at
   `/.well-known/workflow/v1/webhook/{token}`. Options
-  such as `worlds.WithClientToken` protect the client endpoints.
+  such as `rpc.WithClientToken` protect the client endpoints.
 - **`RPC(world)`**: the RPC endpoint alone. Mount it at
   `POST <Config.HTTPPrefix>/rpc`.
 - **`Webhook(world)`**: the token webhooks alone. Mount it at
-  `/.well-known/workflow/v1/webhook/{token}` (`worlds.WebhookPath`).
+  `/.well-known/workflow/v1/webhook/{token}` (`rpc.WebhookPath`).
 
 ## Storage
 
@@ -429,8 +429,8 @@ Where it differs, it is for one of these reasons:
   not expose such functions publicly, so the handler does not authenticate
   deliveries.
 - **The client endpoints** (RPC and the stream socket) are unauthenticated
-  unless `HTTP` is given `worlds.WithClientToken` or
-  `worlds.WithClientMiddleware`. Without them, keep them internal or put your
+  unless `HTTP` is given `rpc.WithClientToken` or
+  `rpc.WithClientMiddleware`. Without them, keep them internal or put your
   own authentication in front of them.
 - **Webhooks** are authorized only by the token in the URL.
 - **Storage** is reachable only with the deployment's OIDC token or a Vercel

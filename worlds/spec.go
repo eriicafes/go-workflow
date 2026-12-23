@@ -6,6 +6,10 @@ import (
 	"github.com/fxamacker/cbor/v2"
 )
 
+// RPCVersion is the version of the RPC protocol HTTPHandler serves and the
+// HTTP client speaks.
+const RPCVersion = 1
+
 // Spec describes a World: what HTTPHandler answers world.spec with, the
 // handshake a client makes before it calls the World.
 type Spec struct {
@@ -21,13 +25,12 @@ type Spec struct {
 	Features Features `cbor:"features"`
 }
 
-// spec returns the Spec of world. manifest and streamRead report whether
-// the server serves client.manifest and stream reads.
-func spec(world World, manifest, streamRead bool) Spec {
+// SpecOf returns the Spec of world, as a server of no manifest and no
+// stream reads reports it.
+func SpecOf(world World) Spec {
 	features := world.Features()
 	features.Analytics = features.Analytics && world.Analytics() != nil
 	features.Usage = true
-	features.Manifest, features.StreamRead = manifest, streamRead
 	return Spec{
 		RPCVersion:   RPCVersion,
 		SpecVersion:  MintedSpecVersion(world.Capabilities()),

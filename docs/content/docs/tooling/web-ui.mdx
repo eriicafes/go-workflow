@@ -36,6 +36,6 @@ talks to your handler's RPC endpoint. You don't import it yourself.
 <Callout type="warn">
 The RPC endpoint is unauthenticated unless you protect it. To point the web UI
 at a deployed World, [protect the client endpoints](/docs/worlds#protecting-the-client-endpoints)
-with `worlds.WithClientToken` and export the same `WORKFLOW_REMOTE_TOKEN` before
+with `rpc.WithClientToken` and export the same `WORKFLOW_REMOTE_TOKEN` before
 running `npx workflow web`.
 </Callout>

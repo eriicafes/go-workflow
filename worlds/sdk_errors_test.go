@@ -1,21 +1,18 @@
 package worlds_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"net/http/httptest"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
 // SDK: packages/errors/src/corrupted-event-log-error.test.ts > CorruptedEventLogError > sets the name and extends WorkflowRuntimeError
+
 func TestSDKCorruptedEventLogIsRecordedUnderItsClassName(t *testing.T) {
 	for _, err := range []error{worlds.ErrCorruptedEventLog, fmt.Errorf("%w: event mismatch", worlds.ErrCorruptedEventLog)} {
 		if recorded := roundTripError(t, err); recorded.Name != "CorruptedEventLogError" {
@@ -25,6 +22,7 @@ func TestSDKCorruptedEventLogIsRecordedUnderItsClassName(t *testing.T) {
 }
 
 // SDK: packages/errors/src/corrupted-event-log-error.test.ts > CorruptedEventLogError > preserves cause for debugging
+
 func TestSDKCorruptedEventLogKeepsItsCause(t *testing.T) {
 	cause := errors.New("underlying mismatch")
 	recorded := roundTripError(t, fmt.Errorf("%w: event mismatch: %w", worlds.ErrCorruptedEventLog, cause))
@@ -34,6 +32,7 @@ func TestSDKCorruptedEventLogKeepsItsCause(t *testing.T) {
 }
 
 // SDK: packages/errors/src/corrupted-event-log-error.test.ts > CorruptedEventLogError > CorruptedEventLogError.is discriminates by name
+
 func TestSDKCorruptedEventLogMatchesOnlyItsOwnErrors(t *testing.T) {
 	if recorded := roundTripError(t, fmt.Errorf("%w: event mismatch", worlds.ErrCorruptedEventLog)); !errors.Is(recorded, worlds.ErrCorruptedEventLog) {
 		t.Fatalf("recorded = %+v, want it to match ErrCorruptedEventLog", recorded)
@@ -47,6 +46,7 @@ func TestSDKCorruptedEventLogMatchesOnlyItsOwnErrors(t *testing.T) {
 }
 
 // SDK: packages/errors/src/serialization-error.test.ts > SerializationError > sets the name and extends WorkflowError
+
 func TestSDKSerializationErrorIsRecordedUnderItsClassName(t *testing.T) {
 	recorded := roundTripError(t, &worlds.SerializationError{Message: "boom"})
 	var serialization *worlds.SerializationError
@@ -56,6 +56,7 @@ func TestSDKSerializationErrorIsRecordedUnderItsClassName(t *testing.T) {
 }
 
 // SDK: packages/errors/src/serialization-error.test.ts > SerializationError > renders just the title when no hint is provided
+
 func TestSDKSerializationErrorWithoutACauseIsItsMessage(t *testing.T) {
 	if err := (&worlds.SerializationError{Message: "boom"}); err.Error() != "boom" {
 		t.Fatalf("message = %q, want boom", err.Error())
@@ -63,6 +64,7 @@ func TestSDKSerializationErrorWithoutACauseIsItsMessage(t *testing.T) {
 }
 
 // SDK: packages/errors/src/serialization-error.test.ts > SerializationError > preserves cause for debugging
+
 func TestSDKSerializationErrorKeepsItsCause(t *testing.T) {
 	cause := errors.New("underlying")
 	err := &worlds.SerializationError{Message: "boom", Cause: cause}
@@ -77,6 +79,7 @@ func TestSDKSerializationErrorKeepsItsCause(t *testing.T) {
 }
 
 // SDK: packages/errors/src/serialization-error.test.ts > SerializationError > SerializationError.is discriminates by name
+
 func TestSDKSerializationErrorMatchesOnlyItsOwnErrors(t *testing.T) {
 	var serialization *worlds.SerializationError
 	if recorded := roundTripError(t, &worlds.SerializationError{Message: "boom"}); !errors.As(recorded, &serialization) {
@@ -91,6 +94,7 @@ func TestSDKSerializationErrorMatchesOnlyItsOwnErrors(t *testing.T) {
 }
 
 // SDK: packages/errors/src/serialization-error.test.ts > SerializationError > is fatal — FatalError.is() short-circuits retry loop
+
 func TestSDKSerializationErrorIsFatal(t *testing.T) {
 	if !worlds.IsFatal(&worlds.SerializationError{Message: "boom"}) {
 		t.Fatal("a SerializationError is not fatal")
@@ -98,6 +102,7 @@ func TestSDKSerializationErrorIsFatal(t *testing.T) {
 }
 
 // SDK: packages/errors/src/encryption-key-lookup-error.test.ts > EncryptionKeyLookupError > sets the name and extends WorkflowRuntimeError
+
 func TestSDKEncryptionKeyLookupErrorIsRecordedUnderItsClassName(t *testing.T) {
 	recorded := roundTripError(t, &worlds.EncryptionKeyLookupError{RunID: "wrun_1", Cause: errors.New("404 Not Found")})
 	var lookup *worlds.EncryptionKeyLookupError
@@ -107,6 +112,7 @@ func TestSDKEncryptionKeyLookupErrorIsRecordedUnderItsClassName(t *testing.T) {
 }
 
 // SDK: packages/errors/src/encryption-key-lookup-error.test.ts > EncryptionKeyLookupError > is fatal
+
 func TestSDKEncryptionKeyLookupErrorIsFatal(t *testing.T) {
 	if !worlds.IsFatal(&worlds.EncryptionKeyLookupError{RunID: "wrun_1"}) {
 		t.Fatal("an EncryptionKeyLookupError is not fatal")
@@ -114,6 +120,7 @@ func TestSDKEncryptionKeyLookupErrorIsFatal(t *testing.T) {
 }
 
 // SDK: packages/errors/src/encryption-key-lookup-error.test.ts > EncryptionKeyLookupError > preserves cause for debugging
+
 func TestSDKEncryptionKeyLookupErrorKeepsItsCause(t *testing.T) {
 	cause := errors.New("404 Not Found")
 	err := &worlds.EncryptionKeyLookupError{RunID: "wrun_1", Cause: cause}
@@ -123,6 +130,7 @@ func TestSDKEncryptionKeyLookupErrorKeepsItsCause(t *testing.T) {
 }
 
 // SDK: packages/errors/src/terminal-run-error.test.ts > terminal run errors are non-retryable > marks WorkflowRunFailedError fatal
+
 func TestSDKRunFailedErrorIsFatal(t *testing.T) {
 	err := &worlds.RunFailedError{RunID: "wrun_1", ErrorCode: "USER_ERROR", Cause: errors.New("boom")}
 	if !worlds.IsFatal(err) {
@@ -139,6 +147,7 @@ func TestSDKRunFailedErrorIsFatal(t *testing.T) {
 }
 
 // SDK: packages/errors/src/terminal-run-error.test.ts > terminal run errors are non-retryable > marks WorkflowRunCancelledError fatal
+
 func TestSDKRunCancelledErrorIsFatal(t *testing.T) {
 	err := &worlds.RunCancelledError{RunID: "wrun_1"}
 	if !worlds.IsFatal(err) || !errors.Is(err, worlds.ErrRunCancelled) {
@@ -152,6 +161,7 @@ func TestSDKRunCancelledErrorIsFatal(t *testing.T) {
 }
 
 // SDK: packages/errors/src/fatal-error.test.ts > FatalError.is > returns true for any error with fatal: true
+
 func TestSDKAnErrorWithAFatalMethodIsFatal(t *testing.T) {
 	if !worlds.IsFatal(fmt.Errorf("step: %w", contextViolation{fatal: true})) {
 		t.Fatal("an error whose Fatal method returns true is not fatal")
@@ -159,6 +169,7 @@ func TestSDKAnErrorWithAFatalMethodIsFatal(t *testing.T) {
 }
 
 // SDK: packages/errors/src/fatal-error.test.ts > FatalError.is > returns false when fatal is not strictly true
+
 func TestSDKAnErrorWhoseFatalMethodReturnsFalseIsNotFatal(t *testing.T) {
 	if worlds.IsFatal(contextViolation{}) {
 		t.Fatal("an error whose Fatal method returns false is fatal")
@@ -166,6 +177,7 @@ func TestSDKAnErrorWhoseFatalMethodReturnsFalseIsNotFatal(t *testing.T) {
 }
 
 // SDK: packages/errors/src/fatal-error.test.ts > FatalError.is > returns false for plain errors
+
 func TestSDKARecordedNamedFatalErrorIsNotFatal(t *testing.T) {
 	// The SDK revives an error recorded with a class name as a plain Error.
 	if recorded := roundTripError(t, &worlds.SerializationError{Message: "boom"}); worlds.IsFatal(recorded) {
@@ -179,9 +191,11 @@ func TestSDKARecordedNamedFatalErrorIsNotFatal(t *testing.T) {
 type contextViolation struct{ fatal bool }
 
 func (e contextViolation) Error() string { return "context violation" }
-func (e contextViolation) Fatal() bool   { return e.fatal }
+
+func (e contextViolation) Fatal() bool { return e.fatal }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > carries the key, the concurrency asked for and the World's maximum
+
 func TestSDKLockConcurrencyTooHighCarriesItsKeyConcurrencyAndMaximum(t *testing.T) {
 	want := worlds.LockConcurrencyTooHighError{Key: "stripe", Concurrency: 300, MaxConcurrency: 256}
 	recorded := roundTripError(t, &want)
@@ -192,6 +206,7 @@ func TestSDKLockConcurrencyTooHighCarriesItsKeyConcurrencyAndMaximum(t *testing.
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > says what was asked for and what the World accepts
+
 func TestSDKLockConcurrencyTooHighSaysWhatWasAskedForAndWhatTheWorldAccepts(t *testing.T) {
 	err := &worlds.LockConcurrencyTooHighError{Key: "stripe", Concurrency: 300, MaxConcurrency: 256}
 	if want := `workflow: lock "stripe" asked for concurrency 300, but the World accepts at most 256`; err.Error() != want {
@@ -200,6 +215,7 @@ func TestSDKLockConcurrencyTooHighSaysWhatWasAskedForAndWhatTheWorldAccepts(t *t
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > leaves maxConcurrency unset when the World did not send it
+
 func TestSDKLockConcurrencyTooHighWithoutTheWorldsMaximum(t *testing.T) {
 	err := &worlds.LockConcurrencyTooHighError{Key: "stripe", Concurrency: 300}
 	if want := `workflow: lock "stripe" asked for concurrency 300, which is more than the World accepts`; err.Error() != want {
@@ -212,7 +228,9 @@ func TestSDKLockConcurrencyTooHighWithoutTheWorldsMaximum(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > is() recognizes it by name, across realms
+
 // SDK: packages/errors/src/lock-errors.test.ts > LockConcurrencyTooHighError > is registered on globalThis for revivers
+
 func TestSDKLockConcurrencyTooHighIsRecognizedByName(t *testing.T) {
 	if _, ok := errors.AsType[*worlds.LockConcurrencyTooHighError](roundTripError(t, &worlds.LockConcurrencyTooHighError{Key: "k", Concurrency: 2})); !ok {
 		t.Fatal("a recorded LockConcurrencyTooHighError is not read back as one")
@@ -225,6 +243,7 @@ func TestSDKLockConcurrencyTooHighIsRecognizedByName(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockLostError > carries the key, the fencing token and when the lease ran out
+
 func TestSDKLockLostCarriesItsKeyTokenAndLeaseExpiry(t *testing.T) {
 	want := worlds.LockLostError{Key: "stripe", FencingToken: 7, LeaseExpiresAt: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)}
 	recorded := roundTripError(t, &want)
@@ -235,6 +254,7 @@ func TestSDKLockLostCarriesItsKeyTokenAndLeaseExpiry(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockLostError > says when the lease ran out, and that nothing more runs under it
+
 func TestSDKLockLostSaysWhenTheLeaseRanOut(t *testing.T) {
 	err := &worlds.LockLostError{Key: "stripe", FencingToken: 7, LeaseExpiresAt: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)}
 	if want := `workflow: lock "stripe" lease expired at 2026-12-11T10:00:00Z while held, so nothing more can run under it`; err.Error() != want {
@@ -243,6 +263,7 @@ func TestSDKLockLostSaysWhenTheLeaseRanOut(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockLostError > names no time it cannot read
+
 func TestSDKLockLostNamesNoTimeItDoesNotKnow(t *testing.T) {
 	err := &worlds.LockLostError{Key: "stripe", FencingToken: 7}
 	if want := `workflow: lock "stripe" lease expired at an unknown time while held`; !strings.HasPrefix(err.Error(), want) {
@@ -251,6 +272,7 @@ func TestSDKLockLostNamesNoTimeItDoesNotKnow(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockLostError > is() recognizes it by name, and not the other lock errors
+
 func TestSDKLockLostIsRecognizedByName(t *testing.T) {
 	if _, ok := errors.AsType[*worlds.LockLostError](roundTripError(t, &worlds.LockLostError{Key: "k", FencingToken: 1, LeaseExpiresAt: time.UnixMilli(0)})); !ok {
 		t.Fatal("a recorded LockLostError is not read back as one")
@@ -261,6 +283,7 @@ func TestSDKLockLostIsRecognizedByName(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockFailedError > carries the key and the World's reason
+
 func TestSDKLockFailedCarriesItsKeyAndReason(t *testing.T) {
 	want := worlds.LockFailedError{Key: "stripe", Reason: "some_future_reason"}
 	if message := want.Error(); !strings.HasPrefix(message, `workflow: lock "stripe" failed before it was held: some_future_reason`) {
@@ -277,6 +300,7 @@ func TestSDKLockFailedCarriesItsKeyAndReason(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > LockFailedError > is() recognizes it by name, and not the other lock errors
+
 func TestSDKLockFailedIsRecognizedByName(t *testing.T) {
 	if _, ok := errors.AsType[*worlds.LockFailedError](roundTripError(t, &worlds.LockFailedError{Key: "k", Reason: "r"})); !ok {
 		t.Fatal("a recorded LockFailedError is not read back as one")
@@ -287,6 +311,7 @@ func TestSDKLockFailedIsRecognizedByName(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > a lock key in an error message > is escaped, so a key with line breaks forges no log line
+
 func TestSDKALockKeyIsEscapedInErrorMessages(t *testing.T) {
 	key := "k\n[workflow-sdk] forged\r\x1b[2K"
 	for _, err := range []error{
@@ -304,20 +329,3 @@ func TestSDKALockKeyIsEscapedInErrorMessages(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > TooEarlyError lockTick > carries the lock tick of a waiting call, and none without one
-func TestSDKTooEarlyCarriesTheLockTickOfAWaitingCall(t *testing.T) {
-	at := time.UnixMilli(1_900_000_000_000).UTC()
-	for _, early := range []*worlds.TooEarlyError{
-		{RetryAfter: 900 * time.Second, RetryAt: &at, LockTick: &worlds.LockTickRef{ID: "lt:1", At: at}},
-		{RetryAfter: time.Second},
-	} {
-		world := earlyWorld{World: localtest.New(t, nil), err: early}
-		server := httptest.NewServer(worlds.HTTPHandler(world, httpPrefix))
-		_, err := worlds.NewHTTPClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
-		server.Close()
-		world.Close()
-		got, ok := errors.AsType[*worlds.TooEarlyError](err)
-		if !ok || !reflect.DeepEqual(got.LockTick, early.LockTick) {
-			t.Errorf("EventsCreate = %#v, want the lock tick %+v", err, early.LockTick)
-		}
-	}
-}

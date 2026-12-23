@@ -22,7 +22,7 @@ client ── starts a run ──▶ World ── queues a delivery ──▶ ex
 ```
 
 Usually all three run in one process. The remote World splits them: a server
-holds the World and serves it with `worlds.HTTPHandler`, and the app reaches
+holds the World and serves it with `rpc.HTTPHandler`, and the app reaches
 it over HTTP. Use it when the app can't hold the World's credentials or
 libraries, such as a service that may start runs but not reach the database.
 
@@ -49,17 +49,17 @@ handshake.
 ## Client and executor
 
 The server holds only the World, and executes each delivery with a
-`worlds.RemoteExecutor`, which posts it to the app's flow route:
+`rpc.RemoteExecutor`, which posts it to the app's flow route:
 
 ```go
-world, err := localworld.Open(localworld.Config{Dir: ".workflow-data"}, worlds.RemoteExecutor{
-	FlowURL: worlds.FlowURLString("https://app.internal/.well-known/workflow/v1/flow"),
+world, err := localworld.Open(localworld.Config{Dir: ".workflow-data"}, rpc.RemoteExecutor{
+	FlowURL: rpc.FlowURLString("https://app.internal/.well-known/workflow/v1/flow"),
 	Token:   token,
 })
 if err != nil {
 	log.Fatal(err)
 }
-log.Fatal(http.ListenAndServe(":8080", worlds.HTTPHandler(world, "/v1/workflow", worlds.WithClientToken(token))))
+log.Fatal(http.ListenAndServe(":8080", rpc.HTTPHandler(world, "/v1/workflow", rpc.WithClientToken(token))))
 ```
 
 The app runs the workflows. `remote.Queue` returns its flow route, which runs
@@ -73,7 +73,7 @@ if err != nil {
 }
 mux := http.NewServeMux()
 mux.Handle("POST /.well-known/workflow/v1/flow", remote.Queue(world, workflow.Registered()))
-mux.Handle(worlds.WebhookPath+"{token}", worlds.WebhookHandler(world))
+mux.Handle(rpc.WebhookPath+"{token}", rpc.WebhookHandler(world))
 ```
 
 The runs and messages the app's runtime writes go through the World's RPC. A
@@ -97,8 +97,8 @@ server's.
 
 ## Authentication
 
-The server protects its client endpoints with `worlds.WithClientToken`,
-`worlds.WithClientMiddleware`, or both, as
+The server protects its client endpoints with `rpc.WithClientToken`,
+`rpc.WithClientMiddleware`, or both, as
 [Protecting the client endpoints](/docs/worlds#protecting-the-client-endpoints)
 describes. The app sends the token, its `Header`, and whatever its `Client`
 adds.
@@ -123,7 +123,7 @@ flow := remote.Queue(world, workflow.Registered(), func(next http.Handler) http.
 ## Deployments
 
 Set `DeploymentID` to the app's image tag or commit, and give the server's
-executor a `worlds.FlowURLFunc` with `DeploymentAffinity` set on its World, so
+executor a `rpc.FlowURLFunc` with `DeploymentAffinity` set on its World, so
 each run's deliveries reach the deployment that started it. See
 [Deployments](/docs/tooling/world-remote#deployments).
 

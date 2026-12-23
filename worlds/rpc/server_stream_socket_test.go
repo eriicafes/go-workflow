@@ -1,4 +1,4 @@
-package worlds_test
+package rpc_test
 
 import (
 	"context"
@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/coder/websocket"
 	"github.com/eriicafes/go-workflow"
@@ -37,10 +39,10 @@ func (w *countingWriter) Close(ctx context.Context) error {
 }
 
 // socketServer serves world's HTTP handler, counting socket upgrades.
-func socketServer(t *testing.T, world worlds.World, options ...worlds.HTTPOption) (*httptest.Server, *atomic.Int32) {
+func socketServer(t *testing.T, world worlds.World, options ...rpc.HTTPOption) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	upgrades := &atomic.Int32{}
-	handler := worlds.HTTPHandler(world, "", options...)
+	handler := rpc.HTTPHandler(world, "", options...)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			upgrades.Add(1)
@@ -62,24 +64,24 @@ func openSocketWriter(t *testing.T, world worlds.World, server *httptest.Server,
 		t.Fatal(err)
 	}
 	fallback := &countingWriter{StreamWriteSession: direct}
-	target, err := worlds.StreamSocketURL(server.URL+"/v1/workflow", runID, name, input.WriterID)
+	target, err := rpc.StreamSocketURL(server.URL+"/v1/workflow", runID, name, input.WriterID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer := worlds.OpenStreamSocketWriter(ctx, worlds.StreamSocketOptions{URL: target, Header: header, Fallback: fallback})
+	writer := rpc.OpenStreamSocketWriter(ctx, rpc.StreamSocketOptions{URL: target, Header: header, Fallback: fallback})
 	return writer, fallback
 }
 
 func TestStreamSocketURL(t *testing.T) {
-	got, err := worlds.StreamSocketURL("https://example.com/v1/workflow/", "wrun_1", "a b/c", "wrtr_1")
+	got, err := rpc.StreamSocketURL("https://example.com/v1/workflow/", "wrun_1", "a b/c", "wrtr_1")
 	if err != nil || got != "wss://example.com/v1/workflow/websockets/v1/runs/wrun_1/streams/a%20b%2Fc?writerId=wrtr_1" {
 		t.Fatalf("url = %q err=%v", got, err)
 	}
-	got, err = worlds.StreamSocketURL("http://localhost:8080/v1/workflow", "wrun_1", "", "wrtr_1")
+	got, err = rpc.StreamSocketURL("http://localhost:8080/v1/workflow", "wrun_1", "", "wrtr_1")
 	if err != nil || got != "ws://localhost:8080/v1/workflow/websockets/v1/runs/wrun_1/streams/?writerId=wrtr_1" {
 		t.Fatalf("default stream url = %q err=%v", got, err)
 	}
-	if _, err := worlds.StreamSocketURL("ftp://example.com", "wrun_1", "", "wrtr_1"); err == nil {
+	if _, err := rpc.StreamSocketURL("ftp://example.com", "wrun_1", "", "wrtr_1"); err == nil {
 		t.Fatal("ftp base accepted")
 	}
 }
@@ -170,13 +172,13 @@ func TestStreamSocketFallsBack(t *testing.T) {
 
 	t.Run("Declined", func(t *testing.T) {
 		// The RPC protection guards the socket too.
-		server, upgrades := socketServer(t, world, worlds.WithClientToken("secret"))
+		server, upgrades := socketServer(t, world, rpc.WithClientToken("secret"))
 		var declined sync.WaitGroup
 		declined.Add(1)
 		input := worlds.StreamsCreateWriteSessionOptions{RunID: "wrun_declined", Name: "declined", WriterID: worlds.NewWriterID()}
 		direct, _ := worlds.CreateStreamWriteSession(ctx, world, input)
-		target, _ := worlds.StreamSocketURL(server.URL+"/v1/workflow", input.RunID, input.Name, input.WriterID)
-		writer := worlds.OpenStreamSocketWriter(ctx, worlds.StreamSocketOptions{URL: target, Fallback: direct, OnDecline: declined.Done})
+		target, _ := rpc.StreamSocketURL(server.URL+"/v1/workflow", input.RunID, input.Name, input.WriterID)
+		writer := rpc.OpenStreamSocketWriter(ctx, rpc.StreamSocketOptions{URL: target, Fallback: direct, OnDecline: declined.Done})
 		declined.Wait()
 		if err := writer.Write(ctx, [][]byte{[]byte("via fallback")}); err != nil {
 			t.Fatal(err)
@@ -229,8 +231,8 @@ func TestStreamSocketFallsBack(t *testing.T) {
 		input := worlds.StreamsCreateWriteSessionOptions{RunID: "wrun_failed", Name: "failed", WriterID: worlds.NewWriterID()}
 		direct, _ := worlds.CreateStreamWriteSession(ctx, world, input)
 		fallback := &countingWriter{StreamWriteSession: direct}
-		target, _ := worlds.StreamSocketURL(server.URL, input.RunID, input.Name, input.WriterID)
-		writer := worlds.OpenStreamSocketWriter(ctx, worlds.StreamSocketOptions{URL: target, Fallback: fallback})
+		target, _ := rpc.StreamSocketURL(server.URL, input.RunID, input.Name, input.WriterID)
+		writer := rpc.OpenStreamSocketWriter(ctx, rpc.StreamSocketOptions{URL: target, Fallback: fallback})
 		for deadline := time.Now().Add(5 * time.Second); messages.Load() == 0; time.Sleep(10 * time.Millisecond) {
 			if err := writer.Write(ctx, [][]byte{[]byte("x")}); err != nil {
 				t.Fatal(err)
@@ -323,15 +325,15 @@ func TestHTTPClientWritesThroughRPCWithoutAStreamSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	upgrades := &atomic.Int32{}
-	rpc := worlds.RPCHandler(world)
+	handler := rpc.RPCHandler(world)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			upgrades.Add(1)
 		}
-		rpc.ServeHTTP(w, r)
+		handler.ServeHTTP(w, r)
 	}))
 	defer server.Close()
-	client := worlds.NewHTTPClient(server.URL)
+	client := rpc.NewHTTPClient(server.URL)
 	if _, err := client.Spec(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -418,8 +420,8 @@ func (s *scriptedSocket) open(t *testing.T, world worlds.World, runID worlds.Run
 		t.Fatal(err)
 	}
 	fallback := &countingWriter{StreamWriteSession: direct}
-	target, _ := worlds.StreamSocketURL(server.URL, input.RunID, input.Name, input.WriterID)
-	writer := worlds.OpenStreamSocketWriter(ctx, worlds.StreamSocketOptions{URL: target, Fallback: fallback})
+	target, _ := rpc.StreamSocketURL(server.URL, input.RunID, input.Name, input.WriterID)
+	writer := rpc.OpenStreamSocketWriter(ctx, rpc.StreamSocketOptions{URL: target, Fallback: fallback})
 	for deadline := time.Now().Add(5 * time.Second); len(s.seen()) == 0; time.Sleep(5 * time.Millisecond) {
 		if err := writer.Write(ctx, [][]byte{[]byte("opening")}); err != nil {
 			t.Fatal(err)
@@ -432,7 +434,7 @@ func (s *scriptedSocket) open(t *testing.T, world worlds.World, runID worlds.Run
 }
 
 func TestStreamSocketWriterWaitsOutARateLimit(t *testing.T) {
-	defer worlds.SetStreamSocketThrottle(time.Millisecond, 20*time.Millisecond)()
+	defer rpc.SetStreamSocketThrottle(time.Millisecond, 20*time.Millisecond)()
 	ctx := context.Background()
 	world := localtest.NewManual(t)
 	defer world.Close()
@@ -559,7 +561,7 @@ func (w *throttledStreamWorld) StreamsWriteMulti(ctx context.Context, input worl
 }
 
 func TestStreamSocketServerRefusesAThrottledWriteAsRetryable(t *testing.T) {
-	defer worlds.SetStreamSocketThrottle(time.Millisecond, time.Hour)()
+	defer rpc.SetStreamSocketThrottle(time.Millisecond, time.Hour)()
 	ctx := context.Background()
 	manual := localtest.NewManual(t)
 	defer manual.Close()
@@ -568,7 +570,7 @@ func TestStreamSocketServerRefusesAThrottledWriteAsRetryable(t *testing.T) {
 
 	// The server answers the World's rate limit with a 429 naming the wait
 	// in whole seconds, which a writer waits out and sends again.
-	target, _ := worlds.StreamSocketURL(server.URL+"/v1/workflow", "wrun_limited", "out", worlds.NewWriterID())
+	target, _ := rpc.StreamSocketURL(server.URL+"/v1/workflow", "wrun_limited", "out", worlds.NewWriterID())
 	conn, _, err := websocket.Dial(ctx, target, nil)
 	if err != nil {
 		t.Fatal(err)

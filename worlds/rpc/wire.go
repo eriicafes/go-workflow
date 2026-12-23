@@ -1,7 +1,8 @@
-package worlds
+package rpc
 
 import (
 	"encoding"
+	"errors"
 	"reflect"
 	"strings"
 	"time"
@@ -223,4 +224,19 @@ func (m wireMap) MarshalCBOR() ([]byte, error) {
 		out = append(append(out, key...), value...)
 	}
 	return out, nil
+}
+
+// genericDecoding decodes CBOR maps as map[string]any.
+var genericDecoding = func() cbor.DecMode {
+	mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any]()}.DecMode()
+	if err != nil {
+		panic(err)
+	}
+	return mode
+}()
+
+// isError reports whether err's chain has an error of type E.
+func isError[E error](err error) bool {
+	_, ok := errors.AsType[E](err)
+	return ok
 }

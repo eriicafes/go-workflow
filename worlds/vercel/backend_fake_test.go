@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/coder/websocket"
 	"github.com/fxamacker/cbor/v2"
 
@@ -140,7 +142,7 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 			return
 		}
 		mux := http.NewServeMux()
-		mux.Handle("GET /websockets/v1/runs/{runId}/streams/{name}", worlds.StreamSocketHandler(f.store))
+		mux.Handle("GET /websockets/v1/runs/{runId}/streams/{name}", rpc.StreamSocketHandler(f.store))
 		mux.ServeHTTP(writer, request)
 	case len(parts) == 2 && parts[0] == "v5" && parts[1] == "lock-ticks" && request.Method == http.MethodPost:
 		f.lockTick(ctx, writer, request)

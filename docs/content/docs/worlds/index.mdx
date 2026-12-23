@@ -66,13 +66,13 @@ Every World package except the remote World exports the same handler constructor
 | `/.well-known/workflow/v1/webhook/{token}` | [webhook](/docs/webhooks) requests |
 
 The webhook route is outside the prefix, at the Workflow SDK's path
-(`worlds.WebhookPath`). An app that mounts `HTTP(world)` under `/v1/workflow/`
-mounts it at `worlds.WebhookPath` too:
+(`rpc.WebhookPath`). An app that mounts `HTTP(world)` under `/v1/workflow/`
+mounts it at `rpc.WebhookPath` too:
 
 ```go
 handler := postgresworld.HTTP(world)
 mux.Handle("/v1/workflow/", handler)
-mux.Handle(worlds.WebhookPath, handler)
+mux.Handle(rpc.WebhookPath, handler)
 ```
 
 See [HTTP Endpoints](/docs/reference/http) for details.
@@ -82,7 +82,7 @@ See [HTTP Endpoints](/docs/reference/http) for details.
 `Config.BaseURL` is the app's absolute public URL, its origin and any base
 path, **without** `/v1/workflow`, for example `https://app.example.com`. Run
 metadata reports it as the run's `URL`, and webhook URLs are made under it as
-`<BaseURL>/.well-known/workflow/v1/webhook/<token>` (`worlds.WebhookURL`). The
+`<BaseURL>/.well-known/workflow/v1/webhook/<token>` (`rpc.WebhookURL`). The
 local World defaults it to `http://localhost:$PORT`, or `http://localhost:3000`
 when `PORT` is unset, and the Vercel World to `https://$VERCEL_URL`. The
 Postgres, AWS and remote Worlds have none unless it is set, and their runs
@@ -148,25 +148,25 @@ The RPC and webhook handlers don't authenticate requests.
 - **Client endpoints** (RPC and the stream socket) can start runs and read
   every run's input, output, and events. Keep them on a private network, or
   [protect them](#protecting-the-client-endpoints) with
-  `worlds.WithClientToken`.
+  `rpc.WithClientToken`.
 - **Webhooks** are authorized only by the token in the URL. Treat webhook URLs
   as bearer capabilities and verify provider signatures in the workflow.
 - **Queue consumers** must only be reachable by the queue infrastructure.
 
 ### Protecting the client endpoints
 
-Pass `worlds.WithClientToken` to `HTTP(world)` to require a bearer token on the
+Pass `rpc.WithClientToken` to `HTTP(world)` to require a bearer token on the
 client endpoints, RPC and the stream socket. Webhook requests still pass, since webhook callers can't send your
 credentials:
 
 ```go
-handler := postgresworld.HTTP(world, worlds.WithClientToken(os.Getenv("WORKFLOW_REMOTE_TOKEN")))
+handler := postgresworld.HTTP(world, rpc.WithClientToken(os.Getenv("WORKFLOW_REMOTE_TOKEN")))
 log.Fatal(http.ListenAndServe(":8081", handler))
 ```
 
 An empty token refuses every client request, so an unset secret never leaves
 them open. For other checks, such as a session or an IP allowlist,
-`worlds.WithClientMiddleware(middleware)` wraps only the client endpoints in
+`rpc.WithClientMiddleware(middleware)` wraps only the client endpoints in
 your own middleware.
 
 The [world-remote](/docs/tooling/world-remote), and so the

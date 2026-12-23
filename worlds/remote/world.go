@@ -1,5 +1,5 @@
 // Package remote is a World that another process serves over HTTP with
-// worlds.HTTPHandler, and the flow route that executes the deliveries that
+// rpc.HTTPHandler, and the flow route that executes the deliveries that
 // process pushes to the app.
 //
 // A process plays one or more of three roles: the World, which stores runs
@@ -7,7 +7,7 @@
 // the client, which starts runs and reads them. An app that can't hold the
 // World's credentials or libraries reaches the World through Connect, and
 // executes its deliveries with the handler Queue returns, which the
-// server's worlds.RemoteExecutor posts to. The app also serves its webhooks,
+// server's rpc.RemoteExecutor posts to. The app also serves its webhooks,
 // whose URLs are made under Config.BaseURL:
 //
 //	world, err := remote.Connect(ctx, remote.Config{URL: "https://workflows.internal/v1/workflow", Token: token})
@@ -15,7 +15,7 @@
 //		return err
 //	}
 //	mux.Handle("POST /.well-known/workflow/v1/flow", remote.Queue(world, workflow.Registered()))
-//	mux.Handle(worlds.WebhookPath+"{token}", worlds.WebhookHandler(world))
+//	mux.Handle(rpc.WebhookPath+"{token}", rpc.WebhookHandler(world))
 package remote
 
 import (
@@ -27,6 +27,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -59,9 +61,9 @@ type Config struct {
 }
 
 // World is a World that a server serves over HTTP: the server's
-// worlds.HTTPClient, and what the handshake reported of the server's World.
+// rpc.HTTPClient, and what the handshake reported of the server's World.
 type World struct {
-	*worlds.HTTPClient
+	*rpc.HTTPClient
 	endpoint     string
 	baseURL      string
 	token        string
@@ -106,7 +108,7 @@ func Connect(ctx context.Context, config Config) (*World, error) {
 		}
 	}
 	endpoint := strings.TrimRight(config.URL, "/")
-	world := &World{HTTPClient: worlds.NewHTTPClient(endpoint, client), endpoint: endpoint, baseURL: baseURL, token: config.Token, deploymentID: config.DeploymentID}
+	world := &World{HTTPClient: rpc.NewHTTPClient(endpoint, client), endpoint: endpoint, baseURL: baseURL, token: config.Token, deploymentID: config.DeploymentID}
 	if world.spec, err = world.Spec(ctx); err != nil {
 		return nil, fmt.Errorf("workflow: connect to %s: %w", endpoint, err)
 	}

@@ -1,4 +1,4 @@
-package worlds_test
+package rpc_test
 
 import (
 	"bytes"
@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
@@ -18,7 +20,7 @@ import (
 )
 
 func TestRPCRejectsUnsupportedContentAndReportsEnvelopeErrors(t *testing.T) {
-	handler := worlds.HTTPHandler(localtest.New(t, nil), "")
+	handler := rpc.HTTPHandler(localtest.New(t, nil), "")
 	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewBufferString("not cbor"))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -27,7 +29,7 @@ func TestRPCRejectsUnsupportedContentAndReportsEnvelopeErrors(t *testing.T) {
 	}
 
 	request = httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewBufferString("not cbor"))
-	request.Header.Set("Content-Type", worlds.RPCContentType)
+	request.Header.Set("Content-Type", rpc.RPCContentType)
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	assertRPCError(t, response, "invalid_argument")
@@ -37,7 +39,7 @@ func TestRPCRejectsUnsupportedContentAndReportsEnvelopeErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	request = httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", worlds.RPCContentType)
+	request.Header.Set("Content-Type", rpc.RPCContentType)
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	assertRPCError(t, response, "invalid_argument")
@@ -53,9 +55,9 @@ func TestRPCClassifiesMissingWorldRecordsAsNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", worlds.RPCContentType)
+	request.Header.Set("Content-Type", rpc.RPCContentType)
 	response := httptest.NewRecorder()
-	worlds.HTTPHandler(localtest.New(t, nil), "").ServeHTTP(response, request)
+	rpc.HTTPHandler(localtest.New(t, nil), "").ServeHTTP(response, request)
 	assertRPCError(t, response, "not_found")
 }
 
@@ -66,9 +68,9 @@ func TestRPCRejectsMismatchedRPCVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", worlds.RPCContentType)
+	request.Header.Set("Content-Type", rpc.RPCContentType)
 	response := httptest.NewRecorder()
-	worlds.HTTPHandler(localtest.New(t, nil), "").ServeHTTP(response, request)
+	rpc.HTTPHandler(localtest.New(t, nil), "").ServeHTTP(response, request)
 	assertRPCError(t, response, "invalid_argument")
 }
 
@@ -88,7 +90,7 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := worlds.HTTPHandler(world, "")
+	handler := rpc.HTTPHandler(world, "")
 
 	call := func(method string, input any, output any) {
 		t.Helper()
@@ -101,7 +103,7 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-		request.Header.Set("Content-Type", worlds.RPCContentType)
+		request.Header.Set("Content-Type", rpc.RPCContentType)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
 		if response.Code != http.StatusOK {
@@ -165,9 +167,9 @@ func TestRPCEncodesTimesAsTaggedRFC3339(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", worlds.RPCContentType)
+	request.Header.Set("Content-Type", rpc.RPCContentType)
 	response := httptest.NewRecorder()
-	worlds.HTTPHandler(world, "").ServeHTTP(response, request)
+	rpc.HTTPHandler(world, "").ServeHTTP(response, request)
 	var envelope rpcResponse
 	if err := cbor.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
@@ -194,7 +196,9 @@ func TestRPCEncodesTimesAsTaggedRFC3339(t *testing.T) {
 }
 
 // callRPC sends one RPC request to handler and decodes its output into a map
+
 // keyed as the wire carries it.
+
 func callRPC(t *testing.T, handler http.Handler, method string, input any) map[string]cbor.RawMessage {
 	t.Helper()
 	encoded, err := cbor.Marshal(input)
@@ -206,7 +210,7 @@ func callRPC(t *testing.T, handler http.Handler, method string, input any) map[s
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", worlds.RPCContentType)
+	request.Header.Set("Content-Type", rpc.RPCContentType)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	var envelope rpcResponse
@@ -224,7 +228,9 @@ func callRPC(t *testing.T, handler http.Handler, method string, input any) map[s
 }
 
 // createRunRPC creates the run input describes with an events.create RPC
+
 // call of its run_created.
+
 func createRunRPC(t *testing.T, handler http.Handler, input worlds.EventRunCreatedRequest) map[string]cbor.RawMessage {
 	t.Helper()
 	data, err := worlds.RunCreatedData(input)
@@ -236,7 +242,7 @@ func createRunRPC(t *testing.T, handler http.Handler, input worlds.EventRunCreat
 }
 
 func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
-	handler := worlds.HTTPHandler(localtest.New(t, nil), "")
+	handler := rpc.HTTPHandler(localtest.New(t, nil), "")
 
 	// A run created without an ID gets one, and the result carries the run.
 	created := createRunRPC(t, handler, worlds.EventRunCreatedRequest{WorkflowName: "rpc", Input: []byte(`"in"`)})
@@ -293,7 +299,9 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 }
 
 // failingBatchWorld commits a batch and then reports an internal error, as a
+
 // World whose connection drops after the commit would.
+
 type failingBatchWorld struct{ *localworld.World }
 
 func (w failingBatchWorld) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
@@ -310,11 +318,11 @@ func TestRPCBatchDoesNotReappendAfterAnInternalError(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runBatch, WorkflowName: "rpc"}); err != nil {
 		t.Fatal(err)
 	}
-	handler := worlds.HTTPHandler(failingBatchWorld{world}, "")
+	handler := rpc.HTTPHandler(failingBatchWorld{world}, "")
 	encoded, _ := cbor.Marshal(worlds.EventsCreateBatchParams{RunID: runBatch, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeAttrSet, Data: []byte(`{"changes":[]}`)}}})
 	body, _ := cbor.Marshal(rpcRequest{Method: "events.createBatch", Input: encoded})
 	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", worlds.RPCContentType)
+	request.Header.Set("Content-Type", rpc.RPCContentType)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	assertRPCError(t, response, "internal")
@@ -325,7 +333,7 @@ func TestRPCBatchDoesNotReappendAfterAnInternalError(t *testing.T) {
 }
 
 func TestRPCCreatedEventKeepsItsDataWithoutResolveData(t *testing.T) {
-	handler := worlds.HTTPHandler(localtest.New(t, nil), "")
+	handler := rpc.HTTPHandler(localtest.New(t, nil), "")
 	created := createRunRPC(t, handler, worlds.EventRunCreatedRequest{WorkflowName: "rpc"})
 	var run worlds.Run
 	if err := cbor.Unmarshal(created["run"], &run); err != nil {
@@ -340,6 +348,7 @@ func TestRPCCreatedEventKeepsItsDataWithoutResolveData(t *testing.T) {
 }
 
 // recordingWaitWorld records the waits it is asked for.
+
 type recordingWaitWorld struct {
 	*localworld.World
 	timeout, wait time.Duration
@@ -362,7 +371,7 @@ func TestRPCCapsWaits(t *testing.T) {
 	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runWait, WorkflowName: "rpc"}); err != nil {
 		t.Fatal(err)
 	}
-	handler := worlds.HTTPHandler(world, "")
+	handler := rpc.HTTPHandler(world, "")
 	callRPC(t, handler, "runs.waitForTerminalStatus", worlds.RunsWaitForTerminalStatusParams{RunID: runWait, Timeout: time.Hour})
 	callRPC(t, handler, "streams.getChunks", worlds.StreamsGetChunksOptions{RunID: runWait, Name: "s", Wait: time.Hour})
 	if world.timeout != 30*time.Second || world.wait != 30*time.Second {
@@ -375,9 +384,9 @@ func TestHTTPHandlerWithClientTokenProtectsClientEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rpc := func(handler http.Handler, authorization string) int {
+	call := func(handler http.Handler, authorization string) int {
 		request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-		request.Header.Set("Content-Type", worlds.RPCContentType)
+		request.Header.Set("Content-Type", rpc.RPCContentType)
 		if authorization != "" {
 			request.Header.Set("Authorization", authorization)
 		}
@@ -386,24 +395,24 @@ func TestHTTPHandlerWithClientTokenProtectsClientEndpoints(t *testing.T) {
 		return response.Code
 	}
 
-	handler := worlds.HTTPHandler(localtest.New(t, nil), "", worlds.WithClientToken("secret"))
+	handler := rpc.HTTPHandler(localtest.New(t, nil), "", rpc.WithClientToken("secret"))
 	for authorization, want := range map[string]int{
 		"":              http.StatusUnauthorized,
 		"Bearer wrong":  http.StatusUnauthorized,
 		"secret":        http.StatusUnauthorized,
 		"Bearer secret": http.StatusOK,
 	} {
-		if got := rpc(handler, authorization); got != want {
+		if got := call(handler, authorization); got != want {
 			t.Errorf("Authorization %q: status = %d, want %d", authorization, got, want)
 		}
 	}
-	if got := rpc(worlds.HTTPHandler(localtest.New(t, nil), "", worlds.WithClientToken("")), "Bearer "); got != http.StatusUnauthorized {
+	if got := call(rpc.HTTPHandler(localtest.New(t, nil), "", rpc.WithClientToken("")), "Bearer "); got != http.StatusUnauthorized {
 		t.Errorf("empty token: status = %d, want 401", got)
 	}
 
 	// Webhooks stay reachable: an unknown token is a 404, not a 401.
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, worlds.WebhookPath+"missing", nil))
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, rpc.WebhookPath+"missing", nil))
 	if response.Code != http.StatusNotFound {
 		t.Errorf("webhook status = %d, want 404", response.Code)
 	}
@@ -419,19 +428,20 @@ func TestHTTPHandlerWithClientMiddlewareWrapsInOrder(t *testing.T) {
 			})
 		}
 	}
-	handler := worlds.HTTPHandler(localtest.New(t, nil), "", worlds.WithClientMiddleware(mark("outer")), worlds.WithClientMiddleware(mark("inner")))
+	handler := rpc.HTTPHandler(localtest.New(t, nil), "", rpc.WithClientMiddleware(mark("outer")), rpc.WithClientMiddleware(mark("inner")))
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", nil))
 	if len(order) != 2 || order[0] != "outer" || order[1] != "inner" {
 		t.Fatalf("order = %v", order)
 	}
 	order = nil
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, worlds.WebhookPath+"missing", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, rpc.WebhookPath+"missing", nil))
 	if len(order) != 0 {
 		t.Fatalf("webhook ran RPC middleware: %v", order)
 	}
 }
 
 // noDeleteWorld is a World that does not delete run data.
+
 type noDeleteWorld struct{ *localtest.Manual }
 
 func (noDeleteWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
@@ -441,7 +451,7 @@ func (noDeleteWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataMa
 func TestRPCDeletesRunData(t *testing.T) {
 	ctx := context.Background()
 	world := localtest.NewManual(t)
-	client := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(world, "")))
+	client := rpc.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.HTTPHandler(world, "")))
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runDelete, WorkflowName: "wf", Input: []byte(`"input"`)}); err != nil {
 		t.Fatal(err)
 	}
@@ -465,13 +475,14 @@ func TestRPCDeletesRunData(t *testing.T) {
 	if _, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
 		t.Fatalf("empty delete error = %v", err)
 	}
-	unsupported := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(noDeleteWorld{world}, "")))
+	unsupported := rpc.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.HTTPHandler(noDeleteWorld{world}, "")))
 	if _, err := unsupported.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runDelete}}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("unsupported delete error = %v", err)
 	}
 }
 
 // throttledWorld is a World that refuses deletions for its rate limit.
+
 type throttledWorld struct{ *localtest.Manual }
 
 func (throttledWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
@@ -479,7 +490,7 @@ func (throttledWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataM
 }
 
 func TestRPCCarriesThrottling(t *testing.T) {
-	client := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(throttledWorld{localtest.NewManual(t)}, "")))
+	client := rpc.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.HTTPHandler(throttledWorld{localtest.NewManual(t)}, "")))
 	_, err := client.RunsDeleteDataMany(context.Background(), worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{"wrun_1"}})
 	var throttle *worlds.ThrottleError
 	if !errors.As(err, &throttle) || throttle.After != 3*time.Second {
@@ -488,29 +499,39 @@ func TestRPCCarriesThrottling(t *testing.T) {
 }
 
 // runBatch is a run ID minted when the tests start, as a World requires
+
 // of a new run.
+
 var runBatch = worlds.NewRunID()
 
 // runDelete is a run ID minted when the tests start, as a World requires
+
 // of a new run.
+
 var runDelete = worlds.NewRunID()
 
 // runRpcInterfaces is a run ID minted when the tests start, as a World requires
+
 // of a new run.
+
 var runRpcInterfaces = worlds.NewRunID()
 
 // runTime is a run ID minted when the tests start, as a World requires
+
 // of a new run.
+
 var runTime = worlds.NewRunID()
 
 // runWait is a run ID minted when the tests start, as a World requires
+
 // of a new run.
+
 var runWait = worlds.NewRunID()
 
 func TestRPCQueueBatchCarriesEachItemsOutcome(t *testing.T) {
 	manual := localtest.NewManual(t)
 	defer manual.Close()
-	handler := worlds.HTTPHandler(refusingQueue{Manual: manual, refuse: "wrun_b", cause: &worlds.ThrottleError{}}, httpPrefix)
+	handler := rpc.HTTPHandler(refusingQueue{Manual: manual, refuse: "wrun_b", cause: &worlds.ThrottleError{}}, httpPrefix)
 	encoded, err := cbor.Marshal(worlds.QueueBatchParams{QueueName: worlds.WorkflowQueueName("w"), Items: []worlds.QueueBatchItem{
 		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_a"}}},
 		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_b"}}},
@@ -520,7 +541,7 @@ func TestRPCQueueBatchCarriesEachItemsOutcome(t *testing.T) {
 	}
 	body, _ := cbor.Marshal(rpcRequest{Method: "queue.queueBatch", Input: encoded})
 	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", worlds.RPCContentType)
+	request.Header.Set("Content-Type", rpc.RPCContentType)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	var envelope rpcResponse
@@ -538,6 +559,7 @@ func TestRPCQueueBatchCarriesEachItemsOutcome(t *testing.T) {
 }
 
 // undecidedStartWorld is a World whose start hook admission is switched off.
+
 type undecidedStartWorld struct{ *localtest.Manual }
 
 func (undecidedStartWorld) EventsCreateRun(context.Context, worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
@@ -545,10 +567,10 @@ func (undecidedStartWorld) EventsCreateRun(context.Context, worlds.EventRunCreat
 }
 
 func TestRPCCarriesAnUnconfirmedStart(t *testing.T) {
-	defer worlds.SetStartHookConfirmDelays()()
+	t.Parallel()
 	manual := localtest.NewManual(t)
 	defer manual.Close()
-	client := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(worlds.HTTPHandler(undecidedStartWorld{manual}, "")))
+	client := rpc.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.HTTPHandler(undecidedStartWorld{manual}, "")))
 	runID := worlds.NewRunID()
 	_, err := client.RunsCreate(context.Background(), worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token"}}})
 	var unconfirmed *worlds.StartError
@@ -558,6 +580,7 @@ func TestRPCCarriesAnUnconfirmedStart(t *testing.T) {
 }
 
 // refusingWorld refuses every event with err.
+
 type refusingWorld struct {
 	worlds.World
 	err error
@@ -571,8 +594,8 @@ func TestRPCFailuresCarryEveryErrorOfTheirChain(t *testing.T) {
 	world := localtest.New(t, nil)
 	defer world.Close()
 	cancel := func(refusal error) error {
-		handler := worlds.HTTPHandler(refusingWorld{World: world, err: refusal}, "")
-		client := worlds.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(handler))
+		handler := rpc.HTTPHandler(refusingWorld{World: world, err: refusal}, "")
+		client := rpc.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(handler))
 		return client.RunsCancel(context.Background(), worlds.ClientRunsCancelParams{RunID: "wrun_x"})
 	}
 
@@ -586,4 +609,21 @@ func TestRPCFailuresCarryEveryErrorOfTheirChain(t *testing.T) {
 	if !ok || start.Stage != worlds.StartStageAdmission || !errors.Is(start.Cause, worlds.ErrStartHookDisabled) {
 		t.Fatalf("start refusal = %v, want a *StartError wrapping ErrStartHookDisabled", err)
 	}
+}
+
+type refusingQueue struct {
+	*localtest.Manual
+	refuse worlds.RunID
+	cause  error
+}
+
+func (q refusingQueue) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
+	if input.Message.RunID() == q.refuse {
+		return worlds.QueueResult{}, q.cause
+	}
+	return q.Manual.Queue(ctx, input)
+}
+
+func (q refusingQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
+	return worlds.QueueEach(ctx, q.Queue, input), nil
 }

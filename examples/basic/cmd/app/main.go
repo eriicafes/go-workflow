@@ -14,9 +14,10 @@ import (
 	"os"
 	"strconv"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/examples/basic/workflows"
-	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
 
@@ -69,7 +70,7 @@ func workflowClient(mux *http.ServeMux, baseURL string) (workflow.Client, func()
 	}
 	handler := localworld.HTTP(world)
 	mux.Handle("/v1/workflow/", handler)
-	mux.Handle(worlds.WebhookPath, handler)
+	mux.Handle(rpc.WebhookPath, handler)
 
 	log.Print("using local workflow world at .workflows")
 	return workflow.NewClient(world), world.Close, nil

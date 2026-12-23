@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/core"
 )
@@ -65,7 +67,7 @@ type Config struct {
 	SkipRecovery bool
 	// DeploymentAffinity declares that the World's executor delivers each
 	// delivery to the deployment its QueueMeta.DeploymentID names, as a
-	// worlds.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
+	// rpc.RemoteExecutor with a FlowURLFunc does. Runs then replay only on
 	// the deployment they are pinned to. Leave it unset when the World's
 	// deliveries all execute in one place.
 	DeploymentAffinity bool
@@ -387,16 +389,16 @@ func (w *World) Features() worlds.Features {
 }
 
 // HTTP returns a handler serving the client endpoints under
-// Config.HTTPPrefix and the webhook endpoint at worlds.WebhookPath. Its client
+// Config.HTTPPrefix and the webhook endpoint at rpc.WebhookPath. Its client
 // endpoints are unauthenticated unless options protect them, such as
-// worlds.WithClientToken.
-func HTTP(world *World, options ...worlds.HTTPOption) http.Handler {
-	return worlds.HTTPHandler(world, world.httpPrefix, options...)
+// rpc.WithClientToken.
+func HTTP(world *World, options ...rpc.HTTPOption) http.Handler {
+	return rpc.HTTPHandler(world, world.httpPrefix, options...)
 }
 
 // RPC returns a handler serving only the RPC endpoint.
-func RPC(world *World) http.Handler { return worlds.RPCHandler(world) }
+func RPC(world *World) http.Handler { return rpc.RPCHandler(world) }
 
 // Webhook returns a handler serving only the webhook endpoint, authorized by
 // the hook token in its URL.
-func Webhook(world *World) http.Handler { return worlds.WebhookHandler(world) }
+func Webhook(world *World) http.Handler { return rpc.WebhookHandler(world) }

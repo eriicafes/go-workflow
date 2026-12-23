@@ -15,6 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/internal/envelope"
@@ -998,7 +1000,7 @@ func TestStartRegion(t *testing.T) {
 	inner := localtest.NewManual(t)
 	defer inner.Close()
 	world := regionalWorld{inner, &sync.Map{}}
-	server := httptest.NewServer(worlds.HTTPHandler(world, "/v1/workflow"))
+	server := httptest.NewServer(rpc.HTTPHandler(world, "/v1/workflow"))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1053,7 +1055,7 @@ func TestStartHook(t *testing.T) {
 	workflow.Register(registry, func(ctx context.Context, input startHookInput) (string, error) {
 		return workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
 	})
-	server := httptest.NewServer(worlds.HTTPHandler(world, "/v1/workflow"))
+	server := httptest.NewServer(rpc.HTTPHandler(world, "/v1/workflow"))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -1699,7 +1701,7 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 	client := workflow.NewClient(world)
 	if overHTTP {
 		// The client reads the run's key over RPC, and seals what it sends.
-		server := httptest.NewServer(worlds.HTTPHandler(world, ""))
+		server := httptest.NewServer(rpc.HTTPHandler(world, ""))
 		defer server.Close()
 		client = workflow.NewHTTPClient(server.URL+"/v1/workflow", server.Client())
 	}

@@ -46,7 +46,7 @@ client := workflow.NewClient(world)
 | `Concurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `SkipRecovery` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
-| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `rpc.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to `time.Now`. |
 
 ## Lifecycle
@@ -75,10 +75,10 @@ directory and tag.
 
 `localworld.HTTP(world, options...)` serves the RPC endpoint under
 `Config.HTTPPrefix` and the webhook endpoint at
-`/.well-known/workflow/v1/webhook/{token}` (`worlds.WebhookPath`), and `RPC`
+`/.well-known/workflow/v1/webhook/{token}` (`rpc.WebhookPath`), and `RPC`
 and `Webhook` return each endpoint on its own. The client
 endpoints are unauthenticated unless an option such as
-`worlds.WithClientToken` protects them. Serve
+`rpc.WithClientToken` protects them. Serve
 `HTTP` to use the [web UI](/docs/tooling/web-ui) or a separate application process.
 
 ## Database

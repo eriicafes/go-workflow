@@ -1,4 +1,4 @@
-package worlds
+package rpc
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/eriicafes/go-workflow/worlds"
 )
 
 // maxDelivery is the largest delivery body a queue handler reads.
@@ -15,7 +17,7 @@ const maxDelivery = 8 << 20
 
 // QueueHandler executes a delivered message, as an Executor bound to a
 // Runtime does.
-type QueueHandler func(ctx context.Context, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
+type QueueHandler func(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 
 // NewQueueHandler returns the route that serves the deliveries of the queues
 // whose names start with prefix, as the Workflow SDK's createQueueHandler
@@ -29,7 +31,7 @@ func NewQueueHandler(prefix string, handler QueueHandler) http.Handler {
 			respondJSON(writer, http.StatusMethodNotAllowed, map[string]any{"error": "deliveries are POST requests"})
 			return
 		}
-		meta := QueueMeta{QueueName: request.Header.Get("x-vqs-queue-name"), MessageID: request.Header.Get("x-vqs-message-id")}
+		meta := worlds.QueueMeta{QueueName: request.Header.Get("x-vqs-queue-name"), MessageID: request.Header.Get("x-vqs-message-id")}
 		if meta.QueueName == "" || meta.MessageID == "" {
 			respondJSON(writer, http.StatusBadRequest, map[string]any{"error": "the delivery has no x-vqs-queue-name or x-vqs-message-id"})
 			return
@@ -43,7 +45,7 @@ func NewQueueHandler(prefix string, handler QueueHandler) http.Handler {
 			respondJSON(writer, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
-		var message QueuePayload
+		var message worlds.QueuePayload
 		if err := json.Unmarshal(body, &message); err != nil {
 			respondJSON(writer, http.StatusBadRequest, map[string]any{"error": "could not decode the delivery: " + err.Error()})
 			return

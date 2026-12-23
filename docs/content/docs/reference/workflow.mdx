@@ -512,7 +512,7 @@ func Middleware(handler http.Handler, client Client) http.Handler
 | Function | Description |
 | --- | --- |
 | `NewClient` | Client that calls a World in the same process. |
-| `NewHTTPClient` | Client for a World served by `worlds.HTTPHandler`. `endpoint` includes the handler's prefix, such as `/v1/workflow`. |
+| `NewHTTPClient` | Client for a World served by `rpc.HTTPHandler`. `endpoint` includes the handler's prefix, such as `/v1/workflow`. |
 | `NewContext` | Context carrying `client`. |
 | `Middleware` | Adds `client` to every request context. |
 

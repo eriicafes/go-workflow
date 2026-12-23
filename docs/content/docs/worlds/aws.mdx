@@ -79,7 +79,7 @@ lambdaurl.Start(awsworld.HTTP(world))
 | `Routes` | Optional. Workflow name to queue name, built with `Routes` and `Route`. |
 | `Scheduler` | Optional. Delivers work due more than 15 minutes ahead. |
 | `Retention`, `Retentions` | Optional. How long finished runs keep their data, by default and per workflow. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
-| `DeploymentAffinity` | Optional. Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `DeploymentAffinity` | Optional. Declares that the executor delivers each delivery to its deployment, as a `rpc.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | Optional. The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Defaults to `time.Now`; deliveries and waiting reads keep to `time.Now`. |
 
 `SchedulerConfig` requires `Client`, `TargetARN` (the queue's ARN), and
@@ -471,7 +471,7 @@ routes by path, so serve it with
 - `Queue` is an SQS event-source handler, not an HTTP handler. Attach it only
   through an event source mapping.
 - The HTTP handlers do not authenticate requests unless options such as
-  `worlds.WithClientToken` protect their client endpoints. Prefer an internal
+  `rpc.WithClientToken` protect their client endpoints. Prefer an internal
   Function URL with `AWS_IAM` auth or an API Gateway route with an IAM or JWT
   authorizer, and enforce workflow and run ownership there.
 - Webhooks at `/.well-known/workflow/v1/webhook/{token}` are authorized only by the token.

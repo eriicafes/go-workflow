@@ -1,6 +1,6 @@
 // Command harness serves a Go World over HTTP for the Workflow SDK's test
 // suites. The World sends its deliveries to the suite's app with a
-// worlds.RemoteExecutor, at the flow route URL in HARNESS_REMOTE_URL, or the
+// rpc.RemoteExecutor, at the flow route URL in HARNESS_REMOTE_URL, or the
 // one the app's World module sets with a POST to /_harness/remote once the
 // app listens. HARNESS_ADDR sets the address it listens on, which is
 // 127.0.0.1 on a free port by default.
@@ -43,6 +43,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 	postgresworld "github.com/eriicafes/go-workflow/worlds/postgres"
@@ -63,7 +65,7 @@ func (r *remote) Execute(ctx context.Context, runtime worlds.Runtime, message wo
 	if url == nil {
 		return worlds.QueueHandlerResult{}, errors.New("harness: the app's flow route is not known yet")
 	}
-	result, err := worlds.RemoteExecutor{FlowURL: worlds.FlowURLString(*url), Token: r.token}.Execute(ctx, runtime, message, meta)
+	result, err := rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(*url), Token: r.token}.Execute(ctx, runtime, message, meta)
 	if os.Getenv("HARNESS_DEBUG") != "" {
 		step, timeout := "", "none"
 		if invoke := message.WorkflowInvoke; invoke != nil {
@@ -85,7 +87,7 @@ func main() {
 		log.Fatal(err)
 	}
 	appURL := "http://" + listener.Addr().String()
-	baseURL := appURL + worlds.HTTPPrefixPath("")
+	baseURL := appURL + rpc.HTTPPrefixPath("")
 	token := os.Getenv("WORKFLOW_REMOTE_TOKEN")
 	remote := &remote{token: token}
 	if url := os.Getenv("HARNESS_REMOTE_URL"); url != "" {
@@ -114,15 +116,15 @@ func main() {
 		defer dumpEvents(world)
 	}
 
-	var options []worlds.HTTPOption
+	var options []rpc.HTTPOption
 	if token != "" {
-		options = append(options, worlds.WithClientToken(token))
+		options = append(options, rpc.WithClientToken(token))
 	}
 	if goApp {
-		options = append(options, worlds.WithManifest(sdke2e.Manifest()))
+		options = append(options, rpc.WithManifest(sdke2e.Manifest()))
 	}
 	mux := http.NewServeMux()
-	var handler http.Handler = worlds.HTTPHandler(world, "", options...)
+	var handler http.Handler = rpc.HTTPHandler(world, "", options...)
 	if os.Getenv("HARNESS_DEBUG") != "" {
 		handler = logRPC(handler)
 	}

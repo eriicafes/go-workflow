@@ -54,7 +54,7 @@ context before calling `Close`.
 | `Routes` | none | The queue of each routed workflow. See [routing](#routing-workflows-to-queues). |
 | `Retention`, `Retentions` | keep forever | How long finished runs keep their data, by default and per workflow. See [retention](#retention). |
 | `SkipRecovery` | false | Leaves active runs alone when `Worker` starts. See [recovery](#recovery). |
-| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `worlds.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `rpc.RemoteExecutor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to the database's clock and `time.Now`. |
 
 ## Encryption
@@ -96,7 +96,7 @@ encrypted.
   returns an error when it cannot list them.
 - **`HTTP(world, options...)`**: the RPC endpoint under `Config.HTTPPrefix`
   and the webhook endpoint at `/.well-known/workflow/v1/webhook/{token}`
-  (`worlds.WebhookPath`), with the `worlds.HTTPOption`s that protect them.
+  (`rpc.WebhookPath`), with the `rpc.HTTPOption`s that protect them.
 - **`RPC(world)`** and **`Webhook(world)`**: each endpoint alone.
 
 When the application and worker share a process, pass the World to
@@ -334,7 +334,7 @@ World uses one extra connection for `LISTEN`.
   separate role), require TLS, and keep the database reachable only from your
   application and worker network.
 - `HTTP(world)` performs no authentication or per-run authorization unless
-  `worlds.WithClientToken` or `worlds.WithClientMiddleware` protects it.
+  `rpc.WithClientToken` or `rpc.WithClientMiddleware` protects it.
   Prefer a private route from the application to the worker as well.
 - The webhook route is authorized only by its token.
 

@@ -1,4 +1,4 @@
-package worlds
+package rpc
 
 import (
 	"bytes"
@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/eriicafes/go-workflow/worlds"
 )
 
 // MaxRemoteRedelivery caps the redelivery delay a Workflow SDK app asks for
@@ -87,21 +89,21 @@ type remoteResult struct {
 
 // Execute sends message to the app and returns its answer. It ignores
 // runtime.
-func (e RemoteExecutor) Execute(ctx context.Context, _ Runtime, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error) {
+func (e RemoteExecutor) Execute(ctx context.Context, _ worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 	body, err := json.Marshal(message)
 	if err != nil {
-		return QueueHandlerResult{}, err
+		return worlds.QueueHandlerResult{}, err
 	}
 	if e.FlowURL == nil {
-		return QueueHandlerResult{}, errors.New("workflow: the RemoteExecutor has no FlowURL")
+		return worlds.QueueHandlerResult{}, errors.New("workflow: the RemoteExecutor has no FlowURL")
 	}
 	url, err := e.FlowURL.FlowURL(ctx, meta.DeploymentID)
 	if err != nil {
-		return QueueHandlerResult{}, fmt.Errorf("workflow: resolve the flow route of deployment %q: %w", meta.DeploymentID, err)
+		return worlds.QueueHandlerResult{}, fmt.Errorf("workflow: resolve the flow route of deployment %q: %w", meta.DeploymentID, err)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return QueueHandlerResult{}, err
+		return worlds.QueueHandlerResult{}, err
 	}
 	for name, values := range e.Header {
 		request.Header[http.CanonicalHeaderKey(name)] = slices.Clone(values)
@@ -125,33 +127,33 @@ func (e RemoteExecutor) Execute(ctx context.Context, _ Runtime, message QueuePay
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return QueueHandlerResult{}, fmt.Errorf("workflow: deliver to %s: %w", url, err)
+		return worlds.QueueHandlerResult{}, fmt.Errorf("workflow: deliver to %s: %w", url, err)
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return QueueHandlerResult{}, fmt.Errorf("workflow: read the delivery response from %s: %w", url, err)
+		return worlds.QueueHandlerResult{}, fmt.Errorf("workflow: read the delivery response from %s: %w", url, err)
 	}
 	switch {
 	case response.StatusCode == http.StatusUnauthorized:
-		return QueueHandlerResult{}, ErrRemoteUnauthorized
+		return worlds.QueueHandlerResult{}, ErrRemoteUnauthorized
 	case response.StatusCode < 200 || response.StatusCode > 299:
-		return QueueHandlerResult{}, fmt.Errorf("workflow: deliver to %s: %s: %s", url, response.Status, bytes.TrimSpace(data[:min(len(data), 512)]))
+		return worlds.QueueHandlerResult{}, fmt.Errorf("workflow: deliver to %s: %s: %s", url, response.Status, bytes.TrimSpace(data[:min(len(data), 512)]))
 	}
 	return remoteOutcome(data), nil
 }
 
 // remoteOutcome returns the handler result of the SDK queue handler's JSON
 // result.
-func remoteOutcome(data []byte) QueueHandlerResult {
+func remoteOutcome(data []byte) worlds.QueueHandlerResult {
 	var result remoteResult
 	if json.Unmarshal(data, &result) != nil || result.TimeoutSeconds == nil {
 		// A result that is not an object with timeoutSeconds acknowledges.
-		return QueueHandlerResult{}
+		return worlds.QueueHandlerResult{}
 	}
 	seconds := *result.TimeoutSeconds
 	if math.IsNaN(seconds) || seconds*float64(time.Second) > float64(MaxRemoteRedelivery) {
-		return RedeliverAfter(MaxRemoteRedelivery)
+		return worlds.RedeliverAfter(MaxRemoteRedelivery)
 	}
-	return RedeliverAfter(time.Duration(seconds * float64(time.Second)))
+	return worlds.RedeliverAfter(time.Duration(seconds * float64(time.Second)))
 }
