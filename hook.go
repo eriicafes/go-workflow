@@ -7,7 +7,7 @@ import (
 	"iter"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -68,7 +68,7 @@ func (d HookDefinition[T]) Create(ctx context.Context) *Hook[T] {
 		}
 		metadata = encoded
 	}
-	hook.create(core.DurableHookOptions{Execution: execution, Token: d.token, Metadata: metadata, MinRetention: d.minRetention, Force: d.force})
+	hook.create(runtime.DurableHookOptions{Execution: execution, Token: d.token, Metadata: metadata, MinRetention: d.minRetention, Force: d.force})
 	return hook
 }
 
@@ -85,15 +85,15 @@ type Hook[T any] struct {
 	// consumed counts the payloads Next has taken.
 	consumed       int
 	disposed       bool
-	executionState *core.Execution
+	executionState *runtime.Execution
 	err            error
 	// ClaimedFrom identifies the previous owner of a force-claimed token,
 	// when the World reported it.
 	ClaimedFrom *worlds.HookClaimedFrom
 }
 
-func (h *Hook[T]) create(options core.DurableHookOptions) {
-	result := core.DurableHook(options)
+func (h *Hook[T]) create(options runtime.DurableHookOptions) {
+	result := runtime.DurableHook(options)
 	h.id, h.token, h.err = result.HookID, result.Token, result.Err
 }
 
@@ -116,11 +116,11 @@ func (h *Hook[T]) settlementID() (string, bool) {
 	state := h.executionState.Hook(h.id)
 	switch {
 	case state.Conflict != "":
-		return core.HookCreationID(h.id), true
+		return runtime.HookCreationID(h.id), true
 	case len(state.Payloads) > h.consumed:
-		return core.HookPayloadID(h.id, h.consumed+1), true
+		return runtime.HookPayloadID(h.id, h.consumed+1), true
 	case state.ClaimedBy != nil:
-		return core.HookClaimedID(h.id), true
+		return runtime.HookClaimedID(h.id), true
 	}
 	return "", false
 }
@@ -215,7 +215,7 @@ func (h *Hook[T]) GetConflict(ctx context.Context) (*Run[any], error) {
 		return nil, h.err
 	}
 	if !execution.Hook(h.id).Created {
-		core.AwaitHookCreation(execution, h.id)
+		runtime.AwaitHookCreation(execution, h.id)
 		for !execution.Hook(h.id).Created {
 			execution.Wait()
 		}
@@ -243,7 +243,7 @@ func (h *Hook[T]) Dispose(ctx context.Context) {
 	if execution.IsSuspended() || h.disposed || h.err != nil {
 		return
 	}
-	core.DurableDisposeHook(execution, h.id)
+	runtime.DurableDisposeHook(execution, h.id)
 	h.disposed = true
 }
 
@@ -290,14 +290,14 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 	if err != nil {
 		return err
 	}
-	ctx, span := worlds.StartHookResumeSpan(ctx, token)
-	defer func() { worlds.EndHookResumeSpan(span, err) }()
+	ctx, span := runtime.StartHookResumeSpan(ctx, token)
+	defer func() { runtime.EndHookResumeSpan(span, err) }()
 	span.SetAttributes(attribute.String("workflow.hook.resume_id", resumeID))
 	hook, err := client.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
 	if err != nil {
 		return err
 	}
-	worlds.TraceHookResume(span, hook)
+	runtime.TraceHookResume(span, hook)
 	options, err := worlds.HookPayloadOptions(ctx, client, hook)
 	if err != nil {
 		return err

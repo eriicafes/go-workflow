@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -257,12 +257,12 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 			registry := new(workflow.Registry)
 			workflow.Register(registry, fn)
 			workflow.RegisterStep(registry, increment)
-			runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 			// The manual queue executes first, middle, then last before replaying
 			// the flow, so every result is visible when Select compares them.
 			for len(world.QueuedMessages()) != 0 {
 				message := world.QueuedMessages()[0]
-				if err := execute(ctx, runtime, message); err != nil {
+				if err := execute(ctx, bound, message); err != nil {
 					t.Fatal(err)
 				}
 				if err := world.Acknowledge(ctx, message.ID); err != nil {

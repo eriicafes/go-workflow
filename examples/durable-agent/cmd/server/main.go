@@ -16,10 +16,9 @@ import (
 	"strconv"
 	"syscall"
 
-	"github.com/eriicafes/go-workflow/worlds/rpc"
-
 	"github.com/digitallysavvy/go-ai/pkg/ai"
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/examples/durable-agent/workflows"
 	"github.com/eriicafes/go-workflow/workflowai"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
@@ -53,9 +52,9 @@ func main() {
 	mux := routes()
 	// The web UI inspects runs through the world's RPC endpoint, and webhooks
 	// reach their runs through the World.
-	worldHandler := localworld.HTTP(world)
+	worldHandler := localworld.RPC(world)
 	mux.Handle("/v1/workflow/", worldHandler)
-	mux.Handle(rpc.WebhookPath, worldHandler)
+	mux.Handle(core.WebhookPath+"{token}", localworld.Webhook(world))
 	// Serve the client when it is built, so it needs no dev server.
 	mux.Handle("/", http.FileServer(http.Dir("web/dist")))
 	server := &http.Server{Addr: ":" + port, Handler: workflow.Middleware(mux, workflow.NewClient(world))}

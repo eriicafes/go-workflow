@@ -3,7 +3,6 @@ package postgresworld
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -30,18 +29,8 @@ func TestConformance(t *testing.T) {
 func TestConformanceDelivery(t *testing.T) {
 	t.Parallel()
 	workflowtest.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
-		world := newTestWorld(t)
-		ctx, stop := context.WithCancel(context.Background())
-		stopped := make(chan struct{})
-		go func() {
-			defer close(stopped)
-			_ = Worker(ctx, world, executor)
-		}()
-		t.Cleanup(func() {
-			stop()
-			<-stopped
-		})
-		return world
+		url, schema := testSchema(t)
+		return startedWorld(t, testPool(t, url, schema), Config{}, executor)
 	})
 }
 
@@ -70,27 +59,27 @@ func TestWorldVectors(t *testing.T) {
 func TestOpenRequiresAURL(t *testing.T) {
 	t.Setenv("WORKFLOW_POSTGRES_URL", "")
 	t.Setenv("DATABASE_URL", "")
-	if _, err := Open(context.Background(), Config{BaseURL: testBaseURL}); err == nil {
+	if _, err := Open(context.Background(), Config{BaseURL: testBaseURL}, nil); err == nil {
 		t.Fatal("Open without URL succeeded")
 	}
 }
 
 func TestConfigValidation(t *testing.T) {
-	t.Parallel()
-	if _, err := New(context.Background(), nil, Config{BaseURL: testBaseURL}); err == nil {
+	if _, err := New(context.Background(), nil, Config{BaseURL: testBaseURL}, nil); err == nil {
 		t.Fatal("New without pool succeeded")
 	}
 	url, schema := testSchema(t)
 	pool := testPool(t, url, schema)
-	world, err := New(context.Background(), pool, Config{})
+	t.Setenv("PORT", "8080")
+	world, err := New(context.Background(), pool, Config{}, nil)
 	if err != nil {
 		t.Fatalf("New without base URL: %v", err)
 	}
 	world.Close()
-	if world.BaseURL() != "" {
-		t.Fatalf("BaseURL = %q, want none", world.BaseURL())
+	if world.baseURL != "http://localhost:8080" || world.flowURL != "http://localhost:8080/.well-known/workflow/v1/flow" {
+		t.Fatalf("default URLs = %q, %q", world.baseURL, world.flowURL)
 	}
-	if _, err := New(context.Background(), pool, Config{BaseURL: "/relative"}); err == nil {
+	if _, err := New(context.Background(), pool, Config{BaseURL: "/relative"}, nil); err == nil {
 		t.Fatal("New with relative base URL succeeded")
 	}
 }
@@ -102,7 +91,7 @@ func TestConfigDefaults(t *testing.T) {
 	pool := testPool(t, url, schema)
 	open := func() *World {
 		t.Helper()
-		world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema})
+		world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,9 +139,6 @@ func executeOnceStep(_ context.Context, n int) (int, error) {
 func TestStartWorkersExecuteOnce(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
-	a := testWorld(t, testPool(t, url, schema), Config{Concurrency: 3})
-	b := testWorld(t, testPool(t, url, schema), Config{Concurrency: 3})
-
 	executeOnce.Lock()
 	executeOnce.counts = map[int]int{}
 	executeOnce.Unlock()
@@ -162,11 +148,8 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 		return countOutput{N: value}, err
 	})
 	workflow.RegisterStep(registry, executeOnceStep)
-	workerCtx, stop := context.WithCancel(context.Background())
-	stopped := make(chan error, 2)
-	for _, world := range []*World{a, b} {
-		go func() { stopped <- Worker(workerCtx, world, registry) }()
-	}
+	a := startedWorld(t, testPool(t, url, schema), Config{Concurrency: 3}, registry)
+	b := startedWorld(t, testPool(t, url, schema), Config{Concurrency: 3}, registry)
 
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(a)), 30*time.Second)
 	defer cancel()
@@ -201,12 +184,8 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 	if pending != 0 {
 		t.Fatalf("queue rows after completion = %d", pending)
 	}
-	stop()
-	for range 2 {
-		if err := <-stopped; !errors.Is(err, context.Canceled) {
-			t.Fatalf("Start returned %v", err)
-		}
-	}
+	a.Close()
+	b.Close()
 	executeOnce.Lock()
 	defer executeOnce.Unlock()
 	for i := range runs {
@@ -224,10 +203,10 @@ func TestStartBacksOffFailedDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	workerCtx, stop := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- Worker(workerCtx, world, worlds.Functions{}) }()
-	deadline := time.Now().Add(10 * time.Second)
+	if err := world.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
 	var attempts int
 	var notBefore time.Time
 	var leased bool
@@ -246,10 +225,6 @@ func TestStartBacksOffFailedDelivery(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if err := world.pool.QueryRow(ctx, `SELECT deliveries FROM workflow_queue WHERE id = $1`, queued.MessageID).Scan(&attempts); err != nil || attempts != 1 {
 		t.Fatalf("redelivered before backoff: attempts=%d err=%v", attempts, err)
-	}
-	stop()
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("Start returned %v", err)
 	}
 }
 
@@ -387,7 +362,25 @@ func testPool(t *testing.T, url, schema string) *pgxpool.Pool {
 	return pool
 }
 
+// testWorld returns a World on pool that fails each run it executes as
+// unregistered, once started.
 func testWorld(t *testing.T, pool *pgxpool.Pool, config Config) *World {
+	t.Helper()
+	return openWorld(t, pool, config, worlds.Functions{})
+}
+
+// startedWorld returns a started World on pool that executes deliveries
+// with executor.
+func startedWorld(t *testing.T, pool *pgxpool.Pool, config Config, executor worlds.Executor) *World {
+	t.Helper()
+	world := openWorld(t, pool, config, executor)
+	if err := world.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return world
+}
+
+func openWorld(t *testing.T, pool *pgxpool.Pool, config Config, executor worlds.Executor) *World {
 	t.Helper()
 	config.BaseURL = testBaseURL
 	if config.Schema == "" {
@@ -397,7 +390,7 @@ func testWorld(t *testing.T, pool *pgxpool.Pool, config Config) *World {
 	if config.PollInterval == 0 {
 		config.PollInterval = 50 * time.Millisecond
 	}
-	world, err := New(context.Background(), pool, config)
+	world, err := New(context.Background(), pool, config, executor)
 	if err != nil {
 		t.Fatal(err)
 	}

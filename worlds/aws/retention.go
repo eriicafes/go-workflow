@@ -25,8 +25,12 @@ func finishes(t worlds.EventType) bool {
 
 // scheduleExpiry deletes a finished run's data when its ExpiredAt has
 // passed, and otherwise queues the deletion for its ExpiredAt. A deletion that
-// fails is queued to run again.
+// fails is queued to run again. With Config.MetadataRetention, it also sets
+// when the run's items expire.
 func (w *World) scheduleExpiry(ctx context.Context, run worlds.Run) error {
+	if err := w.expireMetadata(ctx, run); err != nil {
+		return err
+	}
 	if run.ExpiredAt == nil {
 		return nil
 	}
@@ -45,7 +49,7 @@ func (w *World) scheduleExpiry(ctx context.Context, run worlds.Run) error {
 func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowName string, due time.Time) error {
 	id := "expire-" + string(runID)
 	input := worlds.QueueParams{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}
-	queue := w.target(w.route(input.QueueName))
+	queue := w.target()
 	delay := time.Until(due)
 	if scheduled(delay) && w.scheduler == nil {
 		return errors.New("workflow/aws: run retention over 15 minutes requires Config.Scheduler")
@@ -58,9 +62,6 @@ func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowNam
 	setTime(item, "notBefore", &due)
 	if scheduled(delay) {
 		item["schedule"] = avs(scheduleName(id))
-	}
-	if queue.name != "" {
-		item["queue"] = avs(queue.name)
 	}
 	if _, err := w.dynamo.PutItem(ctx, &dynamodb.PutItemInput{TableName: awsv2.String(w.config.TableName), Item: item}); err != nil {
 		return err
@@ -79,6 +80,80 @@ func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowNam
 // unreadable before they are deleted, and dataPurged is set last, so a
 // deletion cut short is finished by its expiry delivery or the next
 // RunsDeleteDataMany.
+
+// expireMetadata sets the ttl attribute of every item of a finished run to
+// Config.MetadataRetention after the run finished, or to the end of its
+// hooks' retained tokens when that is later, so the table's TTL deletes them
+// all: the items of the run's partition, its hooks, and the tokens they
+// still hold. Unlike the Postgres World, nothing records the deleted run.
+func (w *World) expireMetadata(ctx context.Context, run worlds.Run) error {
+	if w.config.MetadataRetention <= 0 || run.CompletedAt == nil {
+		return nil
+	}
+	deadline := run.CompletedAt.Add(w.config.MetadataRetention)
+	var keys []map[string]ddb.AttributeValue
+	var hookIDs []string
+	err := w.query(ctx, &dynamodb.QueryInput{
+		KeyConditionExpression:    awsv2.String("pk = :pk"),
+		ExpressionAttributeValues: map[string]ddb.AttributeValue{":pk": avs(runPartitionKey(string(run.RunID)))},
+		ProjectionExpression:      awsv2.String("pk, sk, eventType, correlationId"),
+		ConsistentRead:            awsv2.Bool(true),
+	}, func(item map[string]ddb.AttributeValue) bool {
+		keys = append(keys, key(read(item, "pk"), read(item, "sk")))
+		if read(item, "eventType") == string(worlds.EventTypeHookCreated) {
+			hookIDs = append(hookIDs, read(item, "correlationId"))
+		}
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	// token holds the hook ID each token's item must still name to be the
+	// run's.
+	tokens := map[string]string{}
+	for _, id := range hookIDs {
+		item, found, err := w.item(ctx, hookKey(id))
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue
+		}
+		keys = append(keys, hookKey(id))
+		if token := read(item, "token"); token != "" {
+			tokens[token] = id
+		}
+		if until := readTimePtr(item, "tokenRetentionUntil"); until != nil && until.After(deadline) {
+			deadline = *until
+		}
+	}
+	ttl := avn(deadline.Unix())
+	for _, k := range keys {
+		if _, err := w.dynamo.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+			TableName:                 awsv2.String(w.config.TableName),
+			Key:                       k,
+			UpdateExpression:          awsv2.String("SET #ttl = :ttl"),
+			ConditionExpression:       awsv2.String("attribute_exists(pk)"),
+			ExpressionAttributeNames:  map[string]string{"#ttl": "ttl"},
+			ExpressionAttributeValues: map[string]ddb.AttributeValue{":ttl": ttl},
+		}); err != nil && !conditional(err) {
+			return err
+		}
+	}
+	for token, hookID := range tokens {
+		if _, err := w.dynamo.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+			TableName:                 awsv2.String(w.config.TableName),
+			Key:                       tokenKey(token),
+			UpdateExpression:          awsv2.String("SET #ttl = :ttl"),
+			ConditionExpression:       awsv2.String("hookId = :hook"),
+			ExpressionAttributeNames:  map[string]string{"#ttl": "ttl"},
+			ExpressionAttributeValues: map[string]ddb.AttributeValue{":ttl": ttl, ":hook": avs(hookID)},
+		}); err != nil && !conditional(err) {
+			return err
+		}
+	}
+	return nil
+}
 
 // expireRun deletes the data of the run of an expiry message.
 func (w *World) expireRun(ctx context.Context, record queueRecord) error {

@@ -15,7 +15,7 @@ deployment's OIDC token authenticates every request.
 
 ```go
 world, err := vercelworld.New(vercelworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com; empty uses https://$VERCEL_URL
+	BaseURL: "https://app.example.com", // empty uses https://$VERCEL_URL
 })
 if err != nil {
 	log.Fatal(err)
@@ -54,12 +54,12 @@ Next.js adapter wrote one:
 
 | Function | Serves |
 | --- | --- |
-| `/.well-known/workflow/v1/flow` | `Queue(world, workflow.Registered())`, with a `queue/v2beta` trigger on `__wkf_workflow_*` (`vercelworld.TriggerTopic`) |
+| `/.well-known/workflow/v1/flow` | `Flow(world, workflow.Registered())`, with a `queue/v2beta` trigger on `__wkf_workflow_*` (`vercelworld.TriggerTopic`) |
 | `/.well-known/workflow/v1/webhook/[token]` | `Webhook(world)`, reached through a rewrite of `/.well-known/workflow/v1/webhook/:token` |
 
 Both are Go functions on `provided.al2023`, built for linux/amd64 without cgo
 from main packages the build adds with `-overlay`, and serve a World whose
-`BaseURL` is `WORKFLOW_BASE_URL` through Vercel's Go bridge,
+`BaseURL` is the `-base-url` flag through Vercel's Go bridge,
 `github.com/vercel/go-bridge`, which the build requires in a copy of
 `go.mod` when the module does not. Nothing is written to the module, and only
 these two functions are replaced. When the app's build wrote no `config.json`,
@@ -82,6 +82,7 @@ rewrites: [
 | `-project` | The directory of the Vercel project, when the Go module is in another. Default `.`. |
 | `-output` | The Build Output API directory, relative to the project. Default `.next/output` when the Next.js adapter wrote one, else `.vercel/output`. |
 | `-max-duration` | The flow function's `maxDuration`, in seconds or `max`, the default. |
+| `-base-url` | The app's public URL, the functions' `Config.BaseURL`. Default `https://$VERCEL_URL`, the deployment's URL. |
 | `-tags` | Build tags of the functions. |
 
 ### Deploying the functions yourself
@@ -91,7 +92,7 @@ Serve the consumer from a function with a `queue/v2beta` trigger on
 function on `provided.al2023` through Vercel's Go bridge:
 
 ```go
-bridge.Start(vercelworld.Queue(world, workflow.Registered()))
+bridge.Start(vercelworld.Flow(world, workflow.Registered()))
 ```
 
 ```json
@@ -105,17 +106,16 @@ bridge.Start(vercelworld.Queue(world, workflow.Registered()))
 ```
 
 Build it with the `workflow` command, so `workflow.Registered()` holds the
-marked functions. `HTTP(world)` serves webhooks and clients in other
-processes.
+marked functions. `Webhook(world)` serves webhooks, and `RPC(world)` clients
+in other processes.
 
 ## Configuration
 
 | Field | Meaning |
 | --- | --- |
 | `BaseURL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. Default `https://$VERCEL_URL`, the deployment's URL; required outside a deployment. |
-| `HTTPPrefix` | Path `HTTP(world)` serves the client endpoints under. Default `/v1/workflow`; `/` is the root. |
-| `Topic` | Topic deliveries of unrouted workflows are published to. Empty publishes each to its queue's topic, as the Workflow SDK does, such as `__wkf_workflow_<workflow>`, which a trigger on `TriggerTopic` (`__wkf_workflow_*`) consumes. |
-| `Topics`, `Routes` | Further topics by queue name, and the queue of each routed workflow. See [routing](#routing-workflows-to-topics). |
+| `HTTPPrefix` | Path `RPC(world)` serves the client endpoints under. Default `/v1/workflow`; `/` is the root. |
+| `Topic` | Topic deliveries are published to. Empty publishes each to its queue's topic, as the Workflow SDK does, such as `__wkf_workflow_<workflow>`, which a trigger on `TriggerTopic` (`__wkf_workflow_*`) consumes. |
 | `QueueURL` | A Vercel Queues API root including `/api/v3` that every queue request goes to. Empty routes each message to its region's `https://<region>.vercel-queue.com/api/v3`, or with `Token` to the API proxy at `<BackendURL>/queues-proxy/api/v3`, naming the region in `x-vercel-queue-region`. See [regions](#regions). |
 | `OIDCToken` | Returns the deployment's OIDC token for each request. Default `OIDCTokenFromEnv(DefaultOIDCTokenEnv)`. |
 | `Token`, `ProjectID`, `TeamID`, `Environment` | A Vercel access token and the project it acts in, for using the storage from outside a deployment. See [outside a deployment](#outside-a-deployment). |
@@ -157,35 +157,14 @@ with the access token: the workflow API, and Vercel Queues under the proxy's
 are not reachable through the proxy, so flows poll and streams are written
 over HTTP.
 
-## Routing workflows to topics
-
-```go
-world, err := vercelworld.New(vercelworld.Config{
-	// BaseURL...
-	Topic:  "workflow",
-	Topics: map[string]string{"backfill": "workflow-backfill"},
-	Routes: worlds.Routes(worlds.Route[workflows.Backfill]("backfill")),
-})
-```
-
-Every delivery of a routed workflow's runs is published to its queue's topic,
-and other workflows' to `Topic`, or their queue's topic without one. `Queue(world, registry)` consumes whichever topics its
-function is triggered by, so give each topic its own trigger, with its own
-concurrency, or one function several triggers. `New` rejects a route to a queue
-without a topic.
-
 ## Entry points
 
-- **`Queue(world, registry)`**: the Vercel Queues push consumer. It executes
-  workflows and steps.
-- **`HTTP(world, options...)`**: the RPC endpoint under
-  `Config.HTTPPrefix`, and token webhooks at
-  `/.well-known/workflow/v1/webhook/{token}`. Options
-  such as `rpc.WithClientToken` protect the client endpoints.
-- **`RPC(world)`**: the RPC endpoint alone. Mount it at
-  `POST <Config.HTTPPrefix>/rpc`.
-- **`Webhook(world)`**: the token webhooks alone. Mount it at
-  `/.well-known/workflow/v1/webhook/{token}` (`rpc.WebhookPath`).
+- **`Flow(world, registry)`**: the Vercel Queues push consumer. It executes
+  workflows and steps, and answers `?__health` as `core.WithHealthCheck` does.
+- **`RPC(world, options...)`**: the RPC and stream endpoints under
+  `Config.HTTPPrefix`. Options such as `rpc.WithClientToken` protect them.
+- **`Webhook(world)`**: the token webhooks. Mount it at
+  `/.well-known/workflow/v1/webhook/{token}` (`core.WebhookPath+"{token}"`).
 
 ## Storage
 
@@ -425,11 +404,11 @@ Where it differs, it is for one of these reasons:
 
 ## Security
 
-- **`Queue`** must be deployed only as a queue-triggered function. Vercel does
+- **`Flow`** must be deployed only as a queue-triggered function. Vercel does
   not expose such functions publicly, so the handler does not authenticate
   deliveries.
 - **The client endpoints** (RPC and the stream socket) are unauthenticated
-  unless `HTTP` is given `rpc.WithClientToken` or
+  unless `RPC` is given `rpc.WithClientToken` or
   `rpc.WithClientMiddleware`. Without them, keep them internal or put your
   own authentication in front of them.
 - **Webhooks** are authorized only by the token in the URL.

@@ -70,7 +70,7 @@ func openVercel(ctx context.Context, baseURL string, executor worlds.Executor) (
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		queue.deliver(delivering, vercelworld.Queue(world, executor))
+		queue.deliver(delivering, vercelworld.Flow(world, executor))
 	}()
 	return served, func() {
 		stop()

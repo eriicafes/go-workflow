@@ -3,8 +3,13 @@ package postgresworld
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log"
+	"math"
+	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,22 +18,54 @@ import (
 )
 
 const (
-	// expireInterval is how often Worker deletes expired runs' data.
-	expireInterval = time.Minute
-	// expireBatch is the most runs one transaction deletes the data of.
+	// retentionInterval is how often Worker enforces the retentions.
+	retentionInterval = time.Minute
+	// expireBatch is the most runs one transaction deletes the data, or the
+	// rows, of.
 	expireBatch = 100
+	// dataRetentionEnv and metadataRetentionEnv are the environment
+	// variables Config.DataRetention and Config.MetadataRetention default
+	// to, in days, as the Workflow SDK's world-postgres reads them.
+	dataRetentionEnv     = "WORKFLOW_POSTGRES_DATA_RETENTION_DAYS"
+	metadataRetentionEnv = "WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS"
 )
 
 // When a run's data is deleted, the run, step, event, and hook rows stay, the
 // payloads in its events go, and its streams are left empty and closed. The
 // run's expired_at is when its data is gone, and data_purged records that its
 // rows no longer hold it. Reads hide a run's payloads once expired_at has
-// passed, so a Config.Retention deadline takes effect before Worker gets to
-// it.
+// passed, so a Config.DataRetention deadline takes effect before Worker gets
+// to it.
+//
+// When a run is deleted by Config.MetadataRetention, every row of it goes,
+// and its ID is recorded in workflow_swept_runs: a late message for the run,
+// such as a step settling after the run ended, is refused instead of
+// creating the run again.
 
-// expireLoop deletes the data of runs whose retention has passed every
-// expireInterval until ctx is done.
-func (w *World) expireLoop(ctx context.Context) {
+// retentionSetting returns a retention: configured, or the days the
+// environment variable env holds, or zero to keep. A value that is set but
+// not positive is an error rather than read as keeping.
+func retentionSetting(option, env string, configured time.Duration) (time.Duration, error) {
+	if configured < 0 {
+		return 0, fmt.Errorf("workflow/postgres: %s cannot be negative", option)
+	}
+	if configured > 0 {
+		return configured, nil
+	}
+	raw := strings.TrimSpace(os.Getenv(env))
+	if raw == "" {
+		return 0, nil
+	}
+	days, err := strconv.ParseFloat(raw, 64)
+	if err != nil || days <= 0 || math.IsInf(days, 0) {
+		return 0, fmt.Errorf("workflow/postgres: %s must be a positive number of days, got %q", env, raw)
+	}
+	return time.Duration(days * float64(24*time.Hour)), nil
+}
+
+// retentionLoop enforces the retentions every retentionInterval until ctx
+// is done.
+func (w *World) retentionLoop(ctx context.Context) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -37,19 +74,11 @@ func (w *World) expireLoop(ctx context.Context) {
 			return
 		case <-timer.C:
 		}
-		for {
-			n, err := w.expireRuns(ctx)
-			if err != nil {
-				if ctx.Err() == nil {
-					log.Printf("workflow/postgres: expire runs: %v", err)
-				}
-				break
-			}
-			if n < expireBatch {
-				break
-			}
+		w.drain(ctx, "expire runs", w.expireRuns)
+		if w.metadataRetention > 0 {
+			w.drain(ctx, "delete runs", w.sweepRuns)
 		}
-		timer.Reset(expireInterval)
+		timer.Reset(retentionInterval)
 	}
 }
 
@@ -80,10 +109,76 @@ func (w *World) expireRuns(ctx context.Context) (int, error) {
 	return purged, err
 }
 
-// retentionFor returns how long finished runs of workflow keep their data,
-// or zero to keep it.
-func (w *World) retentionFor(workflow string) time.Duration {
-	return worlds.RetentionFor(w.retention, w.retentions, workflow)
+// drain calls batch until it handles fewer than expireBatch runs or fails.
+func (w *World) drain(ctx context.Context, what string, batch func(context.Context) (int, error)) {
+	for {
+		n, err := batch(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("workflow/postgres: %s: %v", what, err)
+			}
+			return
+		}
+		if n < expireBatch {
+			return
+		}
+	}
+}
+
+// sweepRuns deletes up to expireBatch runs that finished more than
+// Config.MetadataRetention ago, with every row of them, in one transaction,
+// recording each in workflow_swept_runs. A run with a hook whose token is
+// still retained is kept, and runs another worker is deleting are skipped.
+// It returns how many runs it deleted.
+func (w *World) sweepRuns(ctx context.Context) (int, error) {
+	deleted := 0
+	err := w.inTx(ctx, func(tx pgx.Tx) error {
+		now := w.now()
+		rows, err := tx.Query(ctx, w.q(`SELECT r.id FROM workflow.workflow_runs r
+			WHERE r.completed_at < $2 AND r.status IN ('completed', 'failed', 'cancelled')
+				AND NOT EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id AND h.token_retention_until > $3)
+			ORDER BY r.completed_at LIMIT $1 FOR UPDATE OF r SKIP LOCKED`), expireBatch, now.Add(-w.metadataRetention), now)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_swept_runs (run_id) SELECT unnest($1::varchar[]) ON CONFLICT DO NOTHING`), ids); err != nil {
+			return err
+		}
+		// Steps, hooks and waits go before events: a late write to a
+		// finished run updates its step, hook or wait row and then inserts
+		// its event in one transaction, so deleting the entity rows first
+		// waits for such a write, and the later events deletion sees its
+		// event.
+		for _, table := range []string{"workflow_steps", "workflow_hooks", "workflow_waits", "workflow_events", "workflow_event_slots", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_admissions", "workflow_queue", "workflow_runs"} {
+			column := "run_id"
+			if table == "workflow_runs" {
+				column = "id"
+			}
+			if _, err := tx.Exec(ctx, w.q(`DELETE FROM workflow.`+table+` WHERE `+column+` = ANY($1)`), ids); err != nil {
+				return err
+			}
+		}
+		deleted = len(ids)
+		return nil
+	})
+	return deleted, err
+}
+
+// runSwept reports whether Config.MetadataRetention deleted the run.
+func (w *World) runSwept(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (bool, error) {
+	var swept bool
+	err := tx.QueryRow(ctx, w.q(`SELECT EXISTS (SELECT 1 FROM workflow.workflow_swept_runs WHERE run_id = $1)`), runID).Scan(&swept)
+	return swept, err
+}
+
+// sweptRunError is the refusal of a write to a run Config.MetadataRetention
+// deleted: the refusal of a write to a finished run.
+func sweptRunError(runID worlds.RunID) error {
+	return fmt.Errorf("%w: run %s was deleted by retention: %w", worlds.ErrEntityConflict, runID, &worlds.RunExpiredError{RunID: runID})
 }
 
 // purgeRunData deletes a run's data in tx, which holds the run's row lock:

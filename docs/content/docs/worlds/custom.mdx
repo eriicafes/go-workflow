@@ -5,7 +5,7 @@ icon: Puzzle
 ---
 
 You can back go-workflow with any storage and queue by implementing
-`worlds.World`. The runtime, the client, and the HTTP handler all work against
+`worlds.World`. The runtime, the client, and the HTTP handlers all work against
 this interface.
 
 ## The World interface
@@ -15,10 +15,6 @@ type World interface {
 	Storage
 	Queue
 	Streamer
-	// BaseURL returns the app's absolute public URL, its origin and any base
-	// path, without a trailing slash: the Workflow SDK's workflow URL, which
-	// a run's metadata reports and webhook URLs are made under.
-	BaseURL() string
 	// Analytics returns the Analytics interface when analytics are enabled,
 	// otherwise nil.
 	Analytics() Analytics
@@ -139,10 +135,11 @@ type World interface {
   accepts in `Features().MaxQueueDelay`, and the runtime reaches later timers
   in hops.
 - **Executing deliveries.** Take a `worlds.Executor`, build one
-  `core.NewRuntime(world)`, and have whatever consumes your queue call
-  `executor.Execute(ctx, runtime, message, meta)` for each delivery
+  `core.NewRuntime(world, core.WithBaseURL(baseURL))` with the app's public
+  URL, which runs make webhook URLs under, and have whatever consumes your
+  queue call `executor.Execute(ctx, runtime, message, meta)` for each delivery
   (`worlds.BoundExecutor` pairs the two). A `workflow.Registry` executor runs
-  Go workflows, and a `rpc.RemoteExecutor` sends the delivery to a Workflow
+  Go workflows, and a `remoteworld.Executor` sends the delivery to a Workflow
   SDK app. Acknowledge the delivery when `Execute` returns a nil error and a
   `QueueHandlerResult` without a `Timeout`. A `Timeout` asks for the same
   message again after it, with the next `DeliveryCount`, counting an
@@ -159,11 +156,12 @@ one, and takes an event only when it is the next one it expects.
 `worlds.FeedEvents` builds the push from a change notification.
 
 Supporting [retention](/docs/worlds#retention) is optional. A World that supports
-it takes `Retention` and `Retentions` in its configuration, resolves each run's
-retention with `worlds.RetentionFor` from the run's workflow name, and deletes
-everything recorded for a run, including its index entries and its hooks'
-tokens, only once the run is terminal, the retention has passed since it
-completed, and no hook of the run still retains its token.
+it takes `DataRetention` and `MetadataRetention` in its configuration: how long
+after a run finishes its data is deleted, keeping the run, and how long until
+the run itself is deleted. It deletes everything recorded for a run, including
+its index entries and its hooks' tokens, only once the run is terminal, the
+retention has passed since it completed, and no hook of the run still retains
+its token.
 
 See the [Event Log](/docs/reference/events) reference for event types and the
 [`worlds` reference](/docs/reference/worlds) for every method's contract.
@@ -171,17 +169,19 @@ See the [Event Log](/docs/reference/events) reference for event types and the
 ## Serving it
 
 ```go
-handler := rpc.HTTPHandler(world, "") // serves /v1/workflow/rpc and /.well-known/workflow/v1/webhook/{token}
-rpcHandler := rpc.RPCHandler(world)
-webhooks := rpc.WebhookHandler(world)
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", rpc.Handler(world, "")) // serves /v1/workflow/rpc and the stream routes
+mux.Handle(core.WebhookPath+"{token}", core.Webhook(world))
 ```
 
-`HTTPHandler` takes `rpc.HTTPOption`s after the prefix:
-`rpc.WithClientToken` and `rpc.WithClientMiddleware` protect the client
-endpoints, and `rpc.WithManifest` serves a manifest. Webhooks are served at
-`rpc.WebhookPath`, outside the prefix, and authorized by the token in their
-URL, `rpc.WebhookURL(world.BaseURL(), token)`. A World whose `BaseURL()` is
-"" runs workflows that cannot create webhooks.
+`rpc.Handler` takes `rpc.Option`s after the prefix: `rpc.WithClientToken` and
+`rpc.WithClientMiddleware` protect the client endpoints, and
+`rpc.WithManifest` serves a manifest. `core.Webhook` serves webhooks at
+`core.WebhookPath`, outside the prefix, authorized by the token in their URL,
+`<BaseURL>/.well-known/workflow/v1/webhook/<token>`. A World that delivers
+over HTTP posts to the app's flow route at `core.FlowPath`, and wraps the
+handler that executes them with `core.WithHealthCheck`. The built-in World
+packages export these as `RPC`, `Webhook`, and `Flow`.
 
 ## Conformance
 
@@ -238,5 +238,5 @@ func TestConformanceDelivery(t *testing.T) {
 
 ## Using it from JavaScript
 
-Any World served by `rpc.HTTPHandler` can be used by the Workflow SDK through
+Any World served by `rpc.Handler` can be used by the Workflow SDK through
 [`@workflow/world-remote`](/docs/tooling/world-remote).

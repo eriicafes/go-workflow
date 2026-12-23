@@ -5,7 +5,7 @@ icon: RefreshCw
 ---
 
 During development, run everything in one process: the application, the
-worker that executes deliveries, and the World's HTTP handler mounted next to
+worker that executes deliveries, and the World's HTTP handlers mounted next to
 your routes. [go-dev](https://github.com/eriicafes/go-dev) runs and reloads
 that process, and the [`workflowdev`](/docs/tooling/dev) package adds the Workflow
 SDK web UI, the code generator, and the workflow analyzer to it.
@@ -15,8 +15,8 @@ SDK web UI, the code generator, and the workflow analyzer to it.
 │ cmd/app  :8080                              │
 │                                             │
 │   /reports        workflow.NewClient(world) │
-│   /v1/workflow/*  postgresworld.HTTP(world) │
-│   goroutine       postgresworld.Worker(...) │
+│   /v1/workflow/*  postgresworld.RPC(world)  │
+│   background      world.Start(ctx)          │
 └──────────────────────▲──────────────────────┘
                        │ /v1/workflow/rpc
             ┌──────────┴──────────┐
@@ -45,12 +45,14 @@ npm install --save-dev workflow @workflow/world-remote
 
 ### Run the World in the application
 
-The application opens the World, runs the worker in a goroutine, and uses the
-World directly through `workflow.NewClient`. No network hop sits between the
-application and the World. The worker runs every workflow the imported
-`workflows` package registers, from `workflow.Registered()`. The World's HTTP handler is mounted on the
-application's own mux under `/v1/workflow/`, so the web UI can reach it, and at
-`rpc.WebhookPath`, where webhooks are served.
+The application opens and starts the World, which executes deliveries in the
+background, and uses the World directly through `workflow.NewClient`. No
+network hop sits between the application and the World. The World runs every
+workflow the imported `workflows` package registers, from
+`workflow.Registered()`. The World's RPC handler is mounted on the
+application's own mux under `/v1/workflow/`, so the web UI can reach it, and
+its webhook handler at `core.WebhookPath+"{token}"`, where webhooks are
+served.
 
 ```go
 // cmd/app/main.go
@@ -62,24 +64,19 @@ func main() {
 	world, err := postgresworld.Open(ctx, postgresworld.Config{
 		BaseURL: "http://localhost:8080",
 		URL:     os.Getenv("DATABASE_URL"),
-	})
+	}, workflow.Registered())
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer world.Close()
-
-	registry := workflow.Registered()
-	go func() {
-		if err := postgresworld.Worker(ctx, world, registry); err != nil {
-			log.Printf("workflow worker stopped: %v", err)
-		}
-	}()
+	if err := world.Start(ctx); err != nil {
+		log.Fatal(err)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /reports", createReport)
-	workflowHandler := postgresworld.HTTP(world)
-	mux.Handle("/v1/workflow/", workflowHandler)
-	mux.Handle(rpc.WebhookPath, workflowHandler)
+	mux.Handle("/v1/workflow/", postgresworld.RPC(world))
+	mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
 
 	handler := workflow.Middleware(mux, workflow.NewClient(world))
 	log.Fatal(http.ListenAndServe(":8080", handler))
@@ -98,8 +95,9 @@ func createReport(w http.ResponseWriter, r *http.Request) {
 ```
 
 For a database-free loop, use the [local World](/docs/worlds/local) the same way:
-`localworld.Open`, `world.Prepare(ctx)`, and mount `localworld.HTTP(world)`.
-The local World delivers work in-process, so it needs no worker goroutine.
+`localworld.Open`, `world.Prepare(ctx)`, and mount `localworld.RPC(world)` and
+`localworld.Webhook(world)`. The local World delivers work in-process, so it
+needs no `Start`.
 
 </Step>
 
@@ -190,7 +188,7 @@ npx workflow web
 The web UI talks to the World through [world-remote](/docs/tooling/world-remote).
 
 <Callout type="warn">
-Mounting `HTTP(world)` exposes the unauthenticated RPC endpoint on the
+Mounting `RPC(world)` exposes the unauthenticated RPC endpoint on the
 application's port. That's fine on your machine. In production, keep it off
 public routes or [protect the client endpoints](/docs/worlds#protecting-the-client-endpoints).
 </Callout>

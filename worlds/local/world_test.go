@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow/worlds/rpc"
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 
 	_ "modernc.org/sqlite"
 
@@ -62,29 +62,6 @@ func TestWorldVectors(t *testing.T) {
 	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		return startWorld(t, localworld.Config{Dir: t.TempDir(), SkipRecovery: true, Now: now}, nil)
 	}, nil)
-}
-
-func TestBaseURL(t *testing.T) {
-	t.Setenv("PORT", "8080")
-	world, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer world.Close()
-	if world.BaseURL() != "http://localhost:8080" {
-		t.Fatalf("default BaseURL = %q", world.BaseURL())
-	}
-	custom, err := localworld.Open(localworld.Config{Dir: t.TempDir(), BaseURL: "https://example.com/wf/"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer custom.Close()
-	if custom.BaseURL() != "https://example.com/wf" {
-		t.Fatalf("custom BaseURL = %q", custom.BaseURL())
-	}
-	if _, err := localworld.Open(localworld.Config{Dir: t.TempDir(), BaseURL: "localhost"}, nil); err == nil {
-		t.Fatal("invalid BaseURL accepted")
-	}
 }
 
 func TestRequiresPrepare(t *testing.T) {
@@ -529,7 +506,7 @@ func TestDeploymentAffinityDeliversToTheRunsDeployment(t *testing.T) {
 		_, _ = io.WriteString(w, `{}`)
 	}))
 	t.Cleanup(app.Close)
-	executor := rpc.RemoteExecutor{FlowURL: rpc.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
+	executor := remoteworld.Executor{FlowURL: remoteworld.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
 		return app.URL + "/" + deploymentID, nil
 	})}
 	world, err := localworld.Open(localworld.Config{Dir: t.TempDir(), DeploymentAffinity: true}, executor)
@@ -575,8 +552,13 @@ func TestHookRetentionIsCapped(t *testing.T) {
 	}
 }
 
+// startWorld returns a prepared World that executes deliveries with
+// registry, nil failing each run as unregistered.
 func startWorld(t *testing.T, config localworld.Config, registry worlds.Executor) *localworld.World {
 	t.Helper()
+	if registry == nil {
+		registry = worlds.Functions{}
+	}
 	world, err := localworld.Open(config, registry)
 	if err != nil {
 		t.Fatal(err)

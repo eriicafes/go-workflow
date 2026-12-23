@@ -39,10 +39,10 @@ func (w *countingWriter) Close(ctx context.Context) error {
 }
 
 // socketServer serves world's HTTP handler, counting socket upgrades.
-func socketServer(t *testing.T, world worlds.World, options ...rpc.HTTPOption) (*httptest.Server, *atomic.Int32) {
+func socketServer(t *testing.T, world worlds.World, options ...rpc.Option) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	upgrades := &atomic.Int32{}
-	handler := rpc.HTTPHandler(world, "", options...)
+	handler := rpc.Handler(world, "", options...)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			upgrades.Add(1)
@@ -316,7 +316,7 @@ func TestHTTPClientWritesStreamsOverTheSocket(t *testing.T) {
 	}
 }
 
-func TestHTTPClientWritesThroughRPCWithoutAStreamSocket(t *testing.T) {
+func TestClientWritesThroughRPCWithoutAStreamSocket(t *testing.T) {
 	world := localtest.New(t, nil)
 	defer world.Close()
 	ctx := context.Background()
@@ -325,7 +325,7 @@ func TestHTTPClientWritesThroughRPCWithoutAStreamSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	upgrades := &atomic.Int32{}
-	handler := rpc.RPCHandler(world)
+	handler := rpc.RPCOnlyHandler(world)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			upgrades.Add(1)
@@ -333,7 +333,7 @@ func TestHTTPClientWritesThroughRPCWithoutAStreamSocket(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	}))
 	defer server.Close()
-	client := rpc.NewHTTPClient(server.URL)
+	client := rpc.NewClient(server.URL)
 	if _, err := client.Spec(ctx); err != nil {
 		t.Fatal(err)
 	}

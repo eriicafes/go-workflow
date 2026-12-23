@@ -5,15 +5,15 @@
 #   <Interface>.<member> = <package>.<identifier>[.<member>]
 #   <Interface>.<member> -- <reason>
 
-Queue.createQueueHandler = rpc.NewQueueHandler
+Queue.createQueueHandler -- each Go World's Flow is its queue handler, such as localworld.Flow, postgresworld.Flow, vercelworld.Flow, remoteworld.Flow or awsworld.Flow, which the World builds with its own runtime.
 Queue.getDeploymentId = worlds.World.DeploymentID
 Queue.invoke -- out-of-band invocations of a run's executor; no Go World declares the invoke capability, and the runtime has no invocations to answer.
 Queue.isDeploymentUnavailableError = worlds.ErrDeploymentUnavailable
 Queue.queue = worlds.Queue.Queue
 Queue.queueAuthMode -- each Go World authenticates its own deliveries (SQS, Postgres, the Vercel queue's OIDC, the remote World's auth hooks); there is no mode the runtime checks.
 Queue.queueBatch = worlds.Queue.QueueBatch
-Queue.registerHandler -- a Go World is handed its executor by its own constructor or queue function, such as testworld.New, postgres.Worker or vercel.Queue.
-Queue.registerRoute -- a Go World is handed its executor by its own constructor or queue function, such as testworld.New, postgres.Worker or vercel.Queue.
+Queue.registerHandler -- a Go World is handed its executor by its constructor or its Flow, such as localworld.Open, postgresworld.Open or vercelworld.Flow.
+Queue.registerRoute -- a Go World is handed its executor by its constructor or its Flow, such as localworld.Open, postgresworld.Open or vercelworld.Flow.
 
 Storage.events.create = worlds.Storage.EventsCreate
 Storage.events.createBatch = worlds.Storage.EventsCreateBatch

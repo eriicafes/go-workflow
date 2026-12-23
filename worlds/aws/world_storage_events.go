@@ -1225,12 +1225,12 @@ func (tx *appendTx) append(ctx context.Context, run *runEntry, requested worlds.
 	}
 	if finishes(event.EventType) && run.view.ExpiredAt == nil {
 		// The run's data expires with the commit that finishes it under
-		// $retention "0", or at its workflow's retention after it, measured
+		// $retention "0", or at Config.DataRetention after it, measured
 		// from when the run finished.
 		finished := event.CreatedAt
 		if worlds.ReadRunRetention(run.view.Attributes) == worlds.RetainNone {
 			run.view.ExpiredAt = &finished
-		} else if retention := worlds.RetentionFor(tx.world.config.Retention, tx.world.config.Retentions, run.view.WorkflowName); retention > 0 {
+		} else if retention := tx.world.config.DataRetention; retention > 0 {
 			expires := finished.Add(retention)
 			run.view.ExpiredAt = &expires
 		}

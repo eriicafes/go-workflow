@@ -60,7 +60,7 @@ func openAWS(ctx context.Context, baseURL string, executor worlds.Executor) (wor
 		deleteTable(dynamo, name)
 		return nil, nil, err
 	}
-	handler := awsworld.Queue(world, executor)
+	handler := awsworld.Flow(world, executor)
 	polling, stop := context.WithCancel(ctx)
 	var pollers sync.WaitGroup
 	for range awsPollers {

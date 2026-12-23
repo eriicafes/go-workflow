@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -59,11 +59,11 @@ func WorldVectors(t *testing.T, newWorld func(t *testing.T, now func() time.Time
 				if err != nil {
 					t.Fatalf("[%d] call: %v", index, err)
 				}
-				result := core.CallWorld(ctx, world, call)
+				result := runtime.CallWorld(ctx, world, call)
 				if result.Ok != nil && result.Ok.Event != nil {
 					// A World may answer a write without the entity it
 					// changed, which its callers read.
-					if err := core.ReadEventEntity(ctx, world, result.Ok.Event); err != nil {
+					if err := runtime.ReadEventEntity(ctx, world, result.Ok.Event); err != nil {
 						t.Fatalf("[%d] reading the entity of the answer: %v", index, err)
 					}
 				}

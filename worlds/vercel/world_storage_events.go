@@ -71,15 +71,6 @@ func (w *World) runCreationMeta(input worlds.EventRunCreatedRequest, eventType w
 		meta["startHook"] = hook
 	}
 	attributes, allowReserved := input.Attributes, input.AllowReservedAttributes
-	if retention := w.config.retentionFor(input.WorkflowName); retention != worlds.RetainDefault {
-		if _, set := attributes[worlds.RetentionAttribute]; !set {
-			// The World sets the run's retention, a reserved attribute.
-			attributes = make(map[string]string, len(input.Attributes)+1)
-			maps.Copy(attributes, input.Attributes)
-			attributes[worlds.RetentionAttribute] = retention.String()
-			allowReserved = true
-		}
-	}
 	if len(attributes) > 0 {
 		meta["attributes"] = attributes
 		if allowReserved {

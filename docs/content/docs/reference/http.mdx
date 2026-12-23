@@ -4,22 +4,23 @@ description: "The stream socket, RPC methods, and webhook routes."
 icon: Network
 ---
 
-`rpc.HTTPHandler(world, prefix, options...)`, which every World package wraps as
-`HTTP(world, options...)` with `Config.HTTPPrefix`, serves three client endpoints
-under a prefix (default `/v1/workflow`) and the webhook endpoint at the Workflow
-SDK's `/.well-known/workflow/v1/webhook/{token}` (`rpc.WebhookPath`), outside
-the prefix. It does not execute deliveries. Together they are the world-remote protocol,
-which [`@workflow/world-remote`](/docs/tooling/world-remote) speaks.
+`rpc.Handler(world, prefix, options...)`, which every World package wraps as
+`RPC(world, options...)` with `Config.HTTPPrefix`, serves three client endpoints
+under a prefix (default `/v1/workflow`). `core.Webhook(world)`, which every
+World package wraps as `Webhook(world)`, serves the webhook endpoint at the
+Workflow SDK's `/.well-known/workflow/v1/webhook/{token}`
+(`core.WebhookPath+"{token}"`), outside the prefix. Neither executes
+deliveries. Together they are the world-remote protocol, which
+[`@workflow/world-remote`](/docs/tooling/world-remote) speaks.
 
 | Route | Handler | Purpose |
 | --- | --- | --- |
-| `POST <prefix>/rpc` | `rpc.RPCHandler` | CBOR RPC for clients and tools |
-| `GET <prefix>/runs/{runId}/streams/{name}` | `rpc.StreamReadHandler` | streaming stream reads |
-| `GET <prefix>/websockets/v1/runs/{runId}/streams/{name}` | `rpc.StreamSocketHandler` | stream writes over a WebSocket |
-| `/.well-known/workflow/v1/webhook/{token}` | `rpc.WebhookHandler` | webhook requests |
+| `POST <prefix>/rpc` | `RPC(world)` | CBOR RPC for clients and tools |
+| `GET <prefix>/runs/{runId}/streams/{name}` | `RPC(world)` | streaming stream reads |
+| `GET <prefix>/websockets/v1/runs/{runId}/streams/{name}` | `RPC(world)` | stream writes over a WebSocket |
+| `/.well-known/workflow/v1/webhook/{token}` | `Webhook(world)` | webhook requests |
 
-Callback routes under `<prefix>/callbacks/` are where a World
-mounts endpoints specific to it.
+A World can register routes specific to it on the mux `rpc.Handler` returns.
 
 ## Stream socket
 
@@ -161,30 +162,28 @@ of requests.
 | Ownership changes during the request | Retryable `503 Service Unavailable`. The request is not forwarded to the new owner. |
 
 A webhook's URL is `<BaseURL>/.well-known/workflow/v1/webhook/<token>`, which
-`rpc.WebhookURL(baseURL, token)` builds, where `BaseURL` is the World's, the
-app's public URL. The token is the only authorization. Serve `WebhookHandler` (or a World's
-`Webhook(world)`) publicly on its own if you need webhooks but want to keep RPC
-private.
+where `BaseURL` is the World's `Config.BaseURL`, the app's public URL. The
+token is the only authorization. Serve a World's `Webhook(world)` publicly on
+its own if you need webhooks but want to keep RPC private.
 
 ## Mounting under another path
 
-Mount the handler under its prefix and at `rpc.WebhookPath`:
+Mount `RPC` under its prefix and `Webhook` at `core.WebhookPath+"{token}"`:
 
 ```go
-handler := postgresworld.HTTP(world)
 mux := http.NewServeMux()
-mux.Handle("/v1/workflow/", handler)
-mux.Handle(rpc.WebhookPath, handler)
+mux.Handle("/v1/workflow/", postgresworld.RPC(world))
+mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
 mux.Handle("/", app)
 ```
 
 For a custom prefix, set the World's `Config.HTTPPrefix` (or pass the prefix
-to `rpc.HTTPHandler` for your own World):
+to `rpc.Handler` for your own World):
 
 ```go
-world, err := postgresworld.Open(ctx, postgresworld.Config{HTTPPrefix: "/internal/workflow"})
+world, err := postgresworld.Open(ctx, postgresworld.Config{HTTPPrefix: "/internal/workflow"}, workflow.Registered())
 // ...
-mux.Handle("/internal/workflow/", postgresworld.HTTP(world))
+mux.Handle("/internal/workflow/", postgresworld.RPC(world))
 ```
 
 Set the World's `Config.BaseURL` to the app's public URL, such as

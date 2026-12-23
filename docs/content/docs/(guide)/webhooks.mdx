@@ -52,8 +52,8 @@ one, or dispose of the webhook when it is no longer needed.
 
 The URL is `<BaseURL>/.well-known/workflow/v1/webhook/<token>`, the Workflow
 SDK's webhook route. Set the World's `Config.BaseURL` to the app's public URL,
-such as `https://app.example.com`, and serve its HTTP handler at
-`rpc.WebhookPath`. A webhook always
+such as `https://app.example.com`, and serve its `Webhook(world)` at
+`core.WebhookPath+"{token}"`. A webhook always
 gets a generated token: 21 characters of Nano ID's alphabet drawn from the
 run's seed, so every replay draws the same one. It accepts any HTTP method; check `request.Method` in a
 step when only some should be accepted.

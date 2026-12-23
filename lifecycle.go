@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -74,11 +74,11 @@ func RegisterLifecycleHooks(hooks LifecycleHooks) (unregister func()) {
 }
 
 func init() {
-	core.RunEnded = runEnded
+	runtime.RunEnded = runEnded
 }
 
 // runEnded calls the registered hooks of end's kind in a goroutine.
-func runEnded(ctx context.Context, world worlds.World, end core.RunEnd) {
+func runEnded(ctx context.Context, world worlds.World, end runtime.RunEnd) {
 	lifecycleHooks.Lock()
 	var handlers []*LifecycleHooks
 	for _, hooks := range lifecycleHooks.list {
@@ -111,7 +111,7 @@ func runEnded(ctx context.Context, world worlds.World, end core.RunEnd) {
 
 // runEndCause returns the error a failed run recorded, decrypted with its
 // key.
-func runEndCause(ctx context.Context, client Client, end core.RunEnd) error {
+func runEndCause(ctx context.Context, client Client, end runtime.RunEnd) error {
 	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: end.RunID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		return errors.New("workflow: the run's error could not be read")
@@ -124,7 +124,7 @@ func runEndCause(ctx context.Context, client Client, end core.RunEnd) error {
 }
 
 // callLifecycleHook calls hook, logging a panic.
-func callLifecycleHook(ctx context.Context, end core.RunEnd, hook func()) {
+func callLifecycleHook(ctx context.Context, end runtime.RunEnd, hook func()) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			slog.ErrorContext(ctx, "workflow: lifecycle hook panicked", "runId", end.RunID, "workflowName", end.WorkflowName, "status", end.Status, "panic", recovered)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -141,8 +140,8 @@ func TestRecoverActiveRuns(t *testing.T) {
 	}
 }
 
-// TestWorkerRecoversActiveRuns checks Worker recovers the active runs as it
-// starts, and Config.SkipRecovery leaves them alone.
+// TestWorkerRecoversActiveRuns checks a Worker's recovery queues a flow for
+// each active run, and Config.SkipRecovery leaves them alone.
 func TestWorkerRecoversActiveRuns(t *testing.T) {
 	t.Parallel()
 	for _, skip := range []bool{false, true} {
@@ -153,21 +152,9 @@ func TestWorkerRecoversActiveRuns(t *testing.T) {
 		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version) VALUES ($1, 'running', 'wf', 9)`, id); err != nil {
 			t.Fatal(err)
 		}
-		// The worker claims nothing: its queue has no deliveries.
-		workerCtx, stop := context.WithCancel(ctx)
-		stopped := make(chan error, 1)
-		go func() {
-			stopped <- Worker(workerCtx, world, worlds.Functions{}, WorkerOptions{Queues: []string{"none"}})
-		}()
-		deadline := time.Now().Add(5 * time.Second)
-		for len(recoveryFlows(t, world)) == 0 && !skip && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
+		if err := world.recoverOnce(ctx); err != nil {
+			t.Fatal(err)
 		}
-		if skip {
-			time.Sleep(100 * time.Millisecond)
-		}
-		stop()
-		<-stopped
 		if flows := recoveryFlows(t, world); len(flows) != map[bool]int{false: 1, true: 0}[skip] {
 			t.Fatalf("skip %v: recovery flows = %#v", skip, flows)
 		}

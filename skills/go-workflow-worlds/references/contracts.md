@@ -137,8 +137,8 @@ runtime fails a step whose message is delivered more than 48 times without the
 step starting with a fatal `MAX_DELIVERIES_EXCEEDED` error. The `worlds.QueueHandlerResult` acknowledges
 the message without a `Timeout`, and asks for it again after one, a handoff
 when zero. An error is retried as the queue retries failures.
-`rpc.RemoteExecutor` sends deliveries to a Workflow SDK app's flow route,
-and `rpc.NewQueueHandler(prefix, handler)` serves that route.
+`remoteworld.Executor` sends deliveries to a Workflow SDK app's flow route,
+and a World's `Flow` serves that route for a Go app, at `core.FlowPath`.
 
 Deliver one serialized flow of a run at a time (`QueuePayload.SerializedFlow`),
 and one delivery of a lock tick at a time (`worlds.LockTickConcurrencyKey`).
@@ -215,10 +215,14 @@ the Streamer contract.
 
 ## Retention
 
-Retention is optional. A World that supports it takes `Retention` and
-`Retentions` in its Config, validates them with `worlds.MaxRetention`, and
-resolves a run's retention with `worlds.RetentionFor` from its workflow name.
-Zero keeps runs forever, globally or for one workflow.
+Retention is optional. A World that supports it takes `DataRetention` and
+`MetadataRetention` in its Config. `DataRetention` is how long after a run
+finishes its data is deleted: its inputs, outputs, errors, event payloads,
+hook metadata and stream chunks, while the run reads as expired
+(`worlds.RunDataExpired`). `MetadataRetention` is how long until the run and
+everything recorded for it are deleted. Zero keeps them. A run whose
+`$retention` attribute is `"0"` (`worlds.ReadRunRetention`) loses its data as
+it finishes.
 
 Delete a run only once it is terminal and its retention has passed since
 `CompletedAt`. Never delete a pending or running run, however old. A hook whose

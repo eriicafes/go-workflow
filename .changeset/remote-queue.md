@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Add `remote.Queue`, which serves the app's flow route of a remote World.
+Add `remoteworld.Flow` and `remoteworld.Webhook`, which serve the flow and webhook routes of an app on a remote World.

@@ -1,0 +1,377 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/eriicafes/go-workflow/internal/devalue"
+	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+)
+
+type executionContextKey struct{}
+type stepContextKey struct{}
+
+// StepMetadata describes the step attempt step context belongs to.
+type StepMetadata struct {
+	ID          worlds.StepID
+	Name        string
+	StartedAt   time.Time
+	Attempt     int
+	MaxAttempts int
+}
+
+// StepMetadataFromContext returns the metadata of the step attempt ctx
+// belongs to, and reports false outside step context.
+func StepMetadataFromContext(ctx context.Context) (StepMetadata, bool) {
+	metadata, ok := ctx.Value(stepContextKey{}).(StepMetadata)
+	return metadata, ok
+}
+
+// ExecutionFromContext returns the Execution of the workflow replay or step
+// attempt ctx belongs to.
+func ExecutionFromContext(ctx context.Context) (*Execution, bool) {
+	execution, ok := ctx.Value(executionContextKey{}).(*Execution)
+	return execution, ok
+}
+
+// Execution is one replay of a workflow, or one attempt of a step, within a
+// delivery. In a replay it sends the workflow's durable operations to the
+// native core as commands, and hands the workflow the activation's jobs one at
+// a time as it waits, so concurrent awaits settle in log order.
+type Execution struct {
+	baseURL string
+	ctx     context.Context
+	world   worlds.World
+	run     protocol.RunInfo
+	session *session
+	// step is the running step whose code this execution serves, if any:
+	// its commands go to the core as that step's.
+	step protocol.StepID
+	// jobs are the activation's jobs. horizon counts those applied.
+	jobs    []protocol.Job
+	horizon int
+	// clock is the replay clock: the at of the last job applied.
+	clock time.Time
+	// settled maps the ID each applied job settles to its position, and
+	// results holds the results of steps.
+	settled map[string]int
+	results map[string]protocol.ResultEncodedValueOrEncodedValue
+	// received holds each hook's payloads in order, conflicts the run that
+	// holds a conflicting hook's token, and claims the hook that took a
+	// hook's token.
+	received  map[string][][]byte
+	conflicts map[string]worlds.RunID
+	claims    map[string]protocol.HookForceClaim
+	childRuns *childRunCompletion
+	// rateFailures holds the rate limit calls that failed, with the slot
+	// that was too late when the World said; locks holds each lock call's
+	// jobs; and held the slots workflow code holds.
+	rateFailures map[string]*protocol.Timestamp
+	locks        map[string]*lockJobs
+	held         []HeldSlot
+	// cancelled reports that a Cancel job was applied, with its reason.
+	cancelled    bool
+	cancelReason string
+	// continuations react as jobs are applied.
+	continuations []func()
+	// exitCause is the cause of the first runtime exit, which stands even
+	// when the workflow recovers its panic.
+	exitCause error
+	suspended bool
+	// keys are the run's payload keys, loaded once for step code.
+	keysOnce sync.Once
+	keys     *worlds.RunKeys
+	keysErr  error
+}
+
+// newExecution returns a workflow replay of activation, or a step attempt's
+// Execution when activation has no jobs.
+func newExecution(ctx context.Context, world worlds.World, baseURL string, run protocol.RunInfo, session *session, jobs []protocol.Job) *Execution {
+	e := &Execution{
+		world:     world,
+		baseURL:   baseURL,
+		run:       run,
+		session:   session,
+		jobs:      jobs,
+		settled:   make(map[string]int),
+		results:   make(map[string]protocol.ResultEncodedValueOrEncodedValue),
+		received:  make(map[string][][]byte),
+		conflicts: make(map[string]worlds.RunID),
+		claims:    make(map[string]protocol.HookForceClaim),
+
+		rateFailures: make(map[string]*protocol.Timestamp),
+		locks:        make(map[string]*lockJobs),
+	}
+	if len(jobs) > 0 && jobs[0].StartWorkflow != nil {
+		e.clock = timeOf(jobs[0].StartWorkflow.At)
+		e.horizon = 1
+	}
+	e.ctx = context.WithValue(ctx, executionContextKey{}, e)
+	return e
+}
+
+// World returns the World the run is recorded in.
+func (e *Execution) World() worlds.World { return e.world }
+
+// BaseURL returns the app's base URL the Runtime was given, or "".
+func (e *Execution) BaseURL() string { return e.baseURL }
+
+// Context returns the execution's context.
+func (e *Execution) Context() context.Context { return e.ctx }
+
+// Run returns what the execution knows of its run.
+func (e *Execution) Run() worlds.Run {
+	startedAt := timeOf(e.run.StartedAt)
+	return worlds.Run{
+		RunID:        worlds.RunID(e.run.RunID),
+		WorkflowName: e.run.WorkflowName,
+		DeploymentID: e.run.DeploymentID,
+		Status:       worlds.StatusRunning,
+		CreatedAt:    startedAt,
+		StartedAt:    &startedAt,
+	}
+}
+
+// RootRunID returns the first run of the run's lineage.
+func (e *Execution) RootRunID() worlds.RunID { return worlds.RunID(e.run.RootRunID) }
+
+// Encrypted reports whether the run's payloads are encrypted. The native core
+// opens and seals them, so workflow code never sees the difference.
+func (e *Execution) Encrypted() bool { return false }
+
+// Now returns the replay clock.
+func (e *Execution) Now() time.Time { return e.clock }
+
+// RandReader returns a reader of the run's random bytes, drawn from its seed
+// in order with its IDs, as the Workflow SDK's crypto.getRandomValues does.
+func (e *Execution) RandReader() io.Reader { return randReader{e} }
+
+// Random draws n values in [0, 1) from the run's seed.
+func (e *Execution) Random(n int) []float64 {
+	reply := e.command(protocol.Command{Random: &protocol.CommandRandom{Count: uint32(n)}})
+	if reply.Random == nil {
+		panic(e.exit(deliveryError{cause: errors.New("workflow: the core did not draw random values")}))
+	}
+	return reply.Random.Values
+}
+
+// ULID draws the next ULID from the run's seed, as the SDK's generateUlid
+// does.
+func (e *Execution) ULID() string {
+	reply := e.command(protocol.Command{ULID: &protocol.CommandULID{}})
+	if reply.ULID == nil {
+		panic(e.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not draw a ULID")}))
+	}
+	return reply.ULID.ULID
+}
+
+// Settled reports whether the job that settles id has been applied.
+func (e *Execution) Settled(id string) bool {
+	_, ok := e.settled[id]
+	return ok
+}
+
+// SettledOrder returns the position of the job that settled id, or of the
+// job DeliveredID named, so concurrent settlements compare in log order.
+func (e *Execution) SettledOrder(id string) (int, bool) {
+	order, ok := e.settled[id]
+	return order, ok
+}
+
+// DeliveredID returns an ID that SettledOrder places at the last job applied.
+func (e *Execution) DeliveredID() string {
+	id := "job:" + strconv.Itoa(e.horizon-1)
+	e.settled[id] = e.horizon - 1
+	return id
+}
+
+// Cancelled reports whether the run was cancelled, as of the jobs applied,
+// with the canceller's reason.
+func (e *Execution) Cancelled() (bool, string) { return e.cancelled, e.cancelReason }
+
+// OnAdvance registers workflow work that becomes runnable as jobs are
+// applied, and runs it once now.
+func (e *Execution) OnAdvance(fn func()) {
+	e.continuations = append(e.continuations, fn)
+	fn()
+}
+
+// Wait applies the activation's next job and runs the work it unblocks. With
+// every job applied, the workflow waits on jobs this activation does not
+// hold, so the replay ends and the delivery yields.
+func (e *Execution) Wait() {
+	if e.exitCause != nil {
+		panic(e.exitCause)
+	}
+	if e.childRuns != nil {
+		e.childRuns.beforeWait()
+	}
+	if e.horizon >= len(e.jobs) {
+		e.Suspend()
+	}
+	e.apply(e.jobs[e.horizon])
+	e.horizon++
+	e.advanced()
+}
+
+// advanced runs the work that may have become runnable.
+func (e *Execution) advanced() {
+	for _, fn := range e.continuations {
+		fn()
+	}
+}
+
+// apply records what job settles and moves the replay clock to its at.
+func (e *Execution) apply(job protocol.Job) {
+	position := e.horizon
+	switch {
+	case job.ResolveStep != nil:
+		e.clock = timeOf(job.ResolveStep.At)
+		id := string(job.ResolveStep.StepID)
+		e.results[id] = job.ResolveStep.Result
+		e.settled[id] = position
+	case job.FireWait != nil:
+		e.clock = timeOf(job.FireWait.At)
+		e.settled[string(job.FireWait.WaitID)] = position
+	case job.HookCreated != nil:
+		e.clock = timeOf(job.HookCreated.At)
+		e.settled[hookCreationID(string(job.HookCreated.HookID))] = position
+	case job.HookConflict != nil:
+		e.clock = timeOf(job.HookConflict.At)
+		e.settled[hookCreationID(string(job.HookConflict.HookID))] = position
+		e.conflicts[string(job.HookConflict.HookID)] = worlds.RunID(job.HookConflict.ConflictingRunID)
+	case job.HookReceived != nil:
+		e.clock = timeOf(job.HookReceived.At)
+		id := string(job.HookReceived.HookID)
+		e.received[id] = append(e.received[id], job.HookReceived.Payload)
+		e.settled[hookPayloadID(id, len(e.received[id]))] = position
+	case job.HookClaimed != nil:
+		e.clock = timeOf(job.HookClaimed.At)
+		e.claims[string(job.HookClaimed.HookID)] = job.HookClaimed.ClaimedBy
+		e.settled[hookClaimedID(string(job.HookClaimed.HookID))] = position
+	case job.AttributesSet != nil:
+		e.settled[job.AttributesSet.AttributesID] = position
+	case job.Cancel != nil:
+		e.clock = timeOf(job.Cancel.At)
+		e.cancelled, e.cancelReason = true, job.Cancel.Reason
+		e.settled[cancelID] = position
+	case job.RateAcquired != nil:
+		e.clock = timeOf(job.RateAcquired.At)
+		e.settled[job.RateAcquired.RateID] = position
+	case job.RateFailed != nil:
+		e.clock = timeOf(job.RateFailed.At)
+		e.rateFailures[job.RateFailed.RateID] = job.RateFailed.AcquireAt
+		e.settled[job.RateFailed.RateID] = position
+	case job.LockAcquired != nil:
+		e.clock = timeOf(job.LockAcquired.At)
+		e.lockJobs(job.LockAcquired.LockID).acquired = job.LockAcquired
+		e.settled[job.LockAcquired.LockID] = position
+	case job.LockFailed != nil:
+		e.clock = timeOf(job.LockFailed.At)
+		e.lockJobs(job.LockFailed.LockID).failed = job.LockFailed
+		e.settled[job.LockFailed.LockID] = position
+	case job.LockReleased != nil:
+		e.clock = timeOf(job.LockReleased.At)
+		e.lockJobs(job.LockReleased.LockID).released = job.LockReleased
+		e.settled[lockReleaseID(job.LockReleased.LockID)] = position
+	}
+}
+
+// Suspend ends the replay: the workflow waits on jobs it has not received.
+func (e *Execution) Suspend() {
+	e.suspended = true
+	panic(e.exit(errReplaySuspended))
+}
+
+// IsSuspended reports whether the replay ended waiting.
+func (e *Execution) IsSuspended() bool { return e.suspended }
+
+// EncodePayload encodes value as devalue text, which the native core wraps
+// in the run's payload envelope.
+func (e *Execution) EncodePayload(value any) ([]byte, error) {
+	return devalue.Marshal(value)
+}
+
+// DecodePayload decodes devalue text into value, a pointer. Empty text
+// leaves value as it is.
+func (e *Execution) DecodePayload(data []byte, value any) error {
+	if len(data) == 0 {
+		return nil
+	}
+	return devalue.Unmarshal(data, value)
+}
+
+// command sends a command to the native core and returns its reply. A reply
+// that the log diverged stops the replay.
+func (e *Execution) command(command protocol.Command) protocol.CommandReply {
+	if e.exitCause != nil {
+		// The replay is ending, and deferred workflow code that declares
+		// more, such as a deferred cancel, ends again with it.
+		panic(e.exitCause)
+	}
+	if e.session == nil {
+		panic(e.exit(deliveryError{cause: errors.New("workflow: no delivery runs this execution")}))
+	}
+	reply, err := e.session.command(e.ctx, e.step, command)
+	if err != nil {
+		panic(e.exit(deliveryError{cause: err}))
+	}
+	if reply.Diverged != nil {
+		panic(e.exit(errReplayStopped))
+	}
+	return reply
+}
+
+// exit records the cause of a runtime exit and returns it for a panic.
+func (e *Execution) exit(cause error) error {
+	if e.exitCause == nil {
+		e.exitCause = cause
+	}
+	return cause
+}
+
+// randReader reads random bytes from an Execution's seed.
+type randReader struct{ e *Execution }
+
+func (r randReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for i, value := range r.e.Random(len(p)) {
+		p[i] = byte(value * 256)
+	}
+	return len(p), nil
+}
+
+var (
+	// errReplaySuspended ends a replay whose workflow waits on jobs the
+	// activation does not hold.
+	errReplaySuspended = errors.New("workflow: replay suspended")
+	// errReplayStopped ends a replay the native core found diverged.
+	errReplayStopped = errors.New("workflow: replay diverged")
+)
+
+// deliveryError ends a delivery with an error of its own, not one of the
+// workflow's.
+type deliveryError struct{ cause error }
+
+func (e deliveryError) Error() string { return e.cause.Error() }
+func (e deliveryError) Unwrap() error { return e.cause }
+
+const cancelID = "cancel"
+
+func hookCreationID(hookID string) string        { return hookID + ":created" }
+func hookClaimedID(hookID string) string         { return hookID + ":claimed" }
+func hookPayloadID(hookID string, n int) string  { return fmt.Sprintf("%s:payload:%d", hookID, n) }
+func lockReleaseID(lockID string) string         { return lockID + ":released" }
+func timeOf(ms protocol.Timestamp) time.Time     { return time.UnixMilli(int64(ms)).UTC() }
+func timestampOf(t time.Time) protocol.Timestamp { return protocol.Timestamp(t.UnixMilli()) }
+
+// devalueError encodes err as devalue text.
+func devalueError(err error) ([]byte, error) { return devalue.MarshalError(err) }

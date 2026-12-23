@@ -19,8 +19,8 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
+	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
 // vercelAPIURL is the root of Vercel's API, which run keys and the latest
@@ -34,7 +34,7 @@ type Config struct {
 	// https://$VERCEL_URL, the deployment's URL, which Vercel sets in every
 	// deployment, and New fails without either.
 	BaseURL string
-	// HTTPPrefix is the path HTTP serves the client endpoints under, such
+	// HTTPPrefix is the path RPC serves the client endpoints under, such
 	// as /internal/workflow. Empty uses /v1/workflow, and / serves them at
 	// the root.
 	HTTPPrefix string
@@ -47,19 +47,11 @@ type Config struct {
 	// with Token and the project's headers, and name the region in the
 	// x-vercel-queue-region header.
 	QueueURL string
-	// Topic is the Vercel Queues topic that deliveries of unrouted workflows
-	// are published to. Empty publishes each to its queue's topic, as the
+	// Topic is the Vercel Queues topic that deliveries are published to. Empty publishes each to its queue's topic, as the
 	// Workflow SDK does: the queue name with every character other than a
 	// letter, digit, - or _ replaced by -, such as __wkf_workflow_<name>,
 	// which a trigger on TriggerTopic consumes.
 	Topic string
-	// Topics names further Vercel Queues topics by queue name, for Routes.
-	Topics map[string]string
-	// Routes publishes the deliveries of each workflow named by workflow
-	// name, as worlds.Routes builds it, to the topic of its queue in Topics.
-	// Queue(world, executor) consumes any topic its function is triggered by,
-	// so each topic can have its own trigger and concurrency.
-	Routes map[string]string
 	// OIDCToken returns the deployment's Vercel OIDC token. It is called for
 	// every Vercel Queues and workflow backend request without Token, because
 	// Vercel rotates the token. Nil uses OIDCTokenFromEnv(DefaultOIDCTokenEnv).
@@ -97,43 +89,6 @@ type Config struct {
 	// environment variable, which Vercel sets in every deployment. With
 	// neither, deployment affinity is off.
 	DeploymentID string
-	// Retention is how long a run's data is kept after the run completes,
-	// fails, or is cancelled: worlds.RetainDefault leaves it to Vercel's
-	// plan, and worlds.RetainNone deletes it as soon as the run finishes. A
-	// run created with its own $retention attribute keeps it.
-	Retention worlds.Retention
-	// Retentions overrides Retention for the workflows it names, by workflow
-	// name, as Retentions builds it.
-	Retentions map[string]worlds.Retention
-}
-
-// WorkflowRetention sets the retention of one workflow's finished runs.
-type WorkflowRetention struct {
-	Workflow  string
-	Retention worlds.Retention
-}
-
-// Retain sets the retention of finished runs of the workflow type In.
-func Retain[In worlds.Workflow[Out], Out any](retention worlds.Retention) WorkflowRetention {
-	return WorkflowRetention{Workflow: worlds.WorkflowName[In](), Retention: retention}
-}
-
-// Retentions returns the retention of each listed workflow, by workflow
-// name, for Config.Retentions.
-func Retentions(retentions ...WorkflowRetention) map[string]worlds.Retention {
-	byWorkflow := make(map[string]worlds.Retention, len(retentions))
-	for _, retention := range retentions {
-		byWorkflow[retention.Workflow] = retention.Retention
-	}
-	return byWorkflow
-}
-
-// retentionFor returns the retention of runs of workflow.
-func (c Config) retentionFor(workflow string) worlds.Retention {
-	if retention, ok := c.Retentions[workflow]; ok {
-		return retention
-	}
-	return c.Retention
 }
 
 // World is the Vercel World. It is safe for concurrent use, and any number of
@@ -160,14 +115,8 @@ type World struct {
 }
 
 // New returns a World for config without contacting Vercel. It returns an
-// error when a route names a queue without a topic, or when Token is set
-// without ProjectID.
+// error when Token is set without ProjectID.
 func New(config Config) (*World, error) {
-	for workflow, queue := range config.Routes {
-		if config.Topics[queue] == "" {
-			return nil, fmt.Errorf("workflow/vercel: workflow %s is routed to queue %q, which has no topic", workflow, queue)
-		}
-	}
 	baseURL := config.BaseURL
 	if baseURL == "" && os.Getenv("VERCEL_URL") != "" {
 		baseURL = "https://" + os.Getenv("VERCEL_URL")
@@ -245,7 +194,6 @@ func New(config Config) (*World, error) {
 	return world, nil
 }
 
-func (w *World) BaseURL() string      { return w.config.BaseURL }
 func (w *World) DeploymentID() string { return w.config.DeploymentID }
 
 // Environment returns the environment the backend attributes the World's
@@ -304,35 +252,34 @@ func OIDCTokenFromEnv(name string) func(context.Context) (string, error) {
 	}
 }
 
-// HTTP returns a handler serving the client endpoints under
-// Config.HTTPPrefix and the webhook endpoint at rpc.WebhookPath. Its client
-// endpoints are unauthenticated unless options protect them, such as
+// RPC returns a handler serving the World's RPC and stream endpoints under
+// Config.HTTPPrefix, which clients such as world-remote and the web UI call.
+// They are unauthenticated unless options protect them, such as
 // rpc.WithClientToken.
-func HTTP(world *World, options ...rpc.HTTPOption) http.Handler {
-	return rpc.HTTPHandler(world, world.config.HTTPPrefix, options...)
+func RPC(world *World, options ...rpc.Option) http.Handler {
+	return rpc.Handler(world, world.config.HTTPPrefix, options...)
 }
 
-// RPC returns a handler serving only the RPC endpoint.
-func RPC(world *World) http.Handler { return rpc.RPCHandler(world) }
+// Webhook returns the handler of the app's webhook route, core.Webhook,
+// authorized by the hook token in its URL. Mount it at
+// core.WebhookPath+"{token}".
+func Webhook(world *World) http.Handler { return core.Webhook(world) }
 
-// Webhook returns a handler serving only the webhook endpoint, authorized by
-// the hook token in its URL.
-func Webhook(world *World) http.Handler { return rpc.WebhookHandler(world) }
-
-// Queue returns the Vercel Queues push consumer, which executes deliveries
-// with executor. It acknowledges a delivery that succeeds, leaves the message
+// Flow returns the app's flow route, the Vercel Queues push consumer, which
+// executes deliveries with executor. It acknowledges a delivery that succeeds, leaves the message
 // for its next delivery when the runtime asks for a redelivery, and answers
 // 500 to one that fails, so Vercel redelivers it.
 //
 // Deploy it only as a function with a queue/v2beta trigger on TriggerTopic,
 // or on Config.Topic when it is set. Vercel does not expose such functions
-// publicly, so the handler does not authenticate requests.
+// publicly, so the handler does not authenticate requests. It answers a
+// request with a __health query parameter as core.WithHealthCheck does.
 //
 // It panics with worlds.ErrNoFunctions when executor holds no functions (see
 // worlds.CheckExecutor).
-func Queue(world *World, executor worlds.Executor) http.Handler {
+func Flow(world *World, executor worlds.Executor) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	return &consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world)}.Execute}
+	return core.WithHealthCheck(&consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world, core.WithBaseURL(world.config.BaseURL))}.Execute})
 }

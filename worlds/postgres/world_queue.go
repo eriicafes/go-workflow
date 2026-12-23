@@ -76,16 +76,16 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.Que
 			id = ""
 			var inserted bool
 			err := tx.QueryRow(ctx, w.q(`WITH inserted AS (
-					INSERT INTO workflow.workflow_queue (id, queue_name, run_id, step_id, idempotency_key, not_before, payload, serialized)
-					VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7, $8)
+					INSERT INTO workflow.workflow_queue (id, run_id, step_id, idempotency_key, not_before, payload, serialized)
+					VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7)
 					ON CONFLICT (run_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING
 					RETURNING id
 				)
 				SELECT id, true FROM inserted
 				UNION ALL
-				SELECT id, false FROM workflow.workflow_queue WHERE $5 <> '' AND run_id = $3 AND idempotency_key = $5
+				SELECT id, false FROM workflow.workflow_queue WHERE $4 <> '' AND run_id = $2 AND idempotency_key = $4
 				LIMIT 1`),
-				newMessageID(), w.route(input.QueueName), runID, stepID, input.Opts.IdempotencyKey, input.Opts.Delay.Seconds(), payload, serialized).Scan(&id, &inserted)
+				newMessageID(), runID, stepID, input.Opts.IdempotencyKey, input.Opts.Delay.Seconds(), payload, serialized).Scan(&id, &inserted)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
 			}
@@ -115,13 +115,6 @@ func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) (
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
-// executor executes deliveries, as worlds.BoundExecutor does.
-type executor interface {
-	Execute(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
-}
-
-var _ executor = worlds.BoundExecutor{}
-
 type delivery struct {
 	id         string
 	deliveries int
@@ -144,9 +137,9 @@ func newMessageID() string { return "msg_" + ulid.Make().String() }
 // running, at most one per run, and the unique index on running flows turns a
 // race between two workers into a retry. The deliveries counter doubles as a
 // fencing token for later updates.
-func (w *World) claim(ctx context.Context, limit int, queues []string) ([]delivery, error) {
+func (w *World) claim(ctx context.Context, limit int) ([]delivery, error) {
 	for attempt := 1; ; attempt++ {
-		claimed, err := w.claimOnce(ctx, limit, queues)
+		claimed, err := w.claimOnce(ctx, limit)
 		var pgErr *pgconn.PgError
 		if attempt < txAttempts && errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			continue
@@ -189,11 +182,10 @@ func (w *World) dropDelivery(ctx context.Context, item delivery) error {
 	return nil
 }
 
-func (w *World) claimOnce(ctx context.Context, limit int, queues []string) ([]delivery, error) {
+func (w *World) claimOnce(ctx context.Context, limit int) ([]delivery, error) {
 	rows, err := w.pool.Query(ctx, w.q(`WITH locked AS (
 			SELECT q.id, q.run_id, q.serialized, q.not_before FROM workflow.workflow_queue q
 			WHERE q.not_before <= now() AND (q.lease_until IS NULL OR q.lease_until < now())
-				AND ($3::text[] IS NULL OR q.queue_name = ANY($3))
 				AND (NOT q.serialized OR NOT EXISTS (
 					SELECT 1 FROM workflow.workflow_queue r WHERE r.run_id = q.run_id AND r.running AND r.id <> q.id))
 			ORDER BY q.not_before, q.id
@@ -208,7 +200,7 @@ func (w *World) claimOnce(ctx context.Context, limit int, queues []string) ([]de
 		SET lease_until = now() + make_interval(secs => $2), deliveries = q.deliveries + 1, running = q.serialized
 		FROM candidate WHERE q.id = candidate.id
 		RETURNING q.id, q.deliveries, q.handoffs, q.serialized, q.payload`),
-		limit, w.lease.Seconds(), queuesArg(queues))
+		limit, w.lease.Seconds())
 	if err != nil {
 		return nil, err
 	}
@@ -235,26 +227,26 @@ func (w *World) claimOnce(ctx context.Context, limit int, queues []string) ([]de
 	})
 }
 
-// work is the Worker loop. It claims as many due rows as there are free slots,
+// work is the delivery loop. It claims as many due rows as there are free slots,
 // executes each in its own goroutine, and sleeps until a notification, a free
 // slot, or PollInterval.
-func (w *World) work(ctx context.Context, runtime executor, options WorkerOptions) error {
+func (w *World) work(ctx context.Context) {
 	var group sync.WaitGroup
 	defer group.Wait()
-	finished := make(chan struct{}, options.Concurrency)
+	finished := make(chan struct{}, w.concurrency)
 	inflight := 0
 	for {
 		wake, release := w.notifier.wait(channelQueue, "")
 		claimedAll := false
-		if free := options.Concurrency - inflight; free > 0 {
-			deliveries, err := w.claim(ctx, free, options.Queues)
+		if free := w.concurrency - inflight; free > 0 {
+			deliveries, err := w.claim(ctx, free)
 			if err != nil && ctx.Err() == nil {
 				log.Printf("workflow/postgres: claim: %v", err)
 			}
 			for _, item := range deliveries {
 				inflight++
 				group.Go(func() {
-					w.deliver(ctx, runtime, item)
+					w.deliver(ctx, item)
 					finished <- struct{}{}
 				})
 			}
@@ -271,7 +263,7 @@ func (w *World) work(ctx context.Context, runtime executor, options WorkerOption
 			for ; inflight > 0; inflight-- {
 				<-finished
 			}
-			return ctx.Err()
+			return
 		case <-wake:
 		case <-timer.C:
 		case <-finished:
@@ -296,7 +288,7 @@ func (w *World) work(ctx context.Context, runtime executor, options WorkerOption
 // maxJobAttempts deliveries, which deletes it. A shutdown releases the
 // lease so another worker takes it now. A lease lost to another worker, as
 // after this worker stalled past it, cancels the execution.
-func (w *World) deliver(ctx context.Context, runtime executor, item delivery) {
+func (w *World) deliver(ctx context.Context, item delivery) {
 	executeCtx, loseLease := context.WithCancel(ctx)
 	defer loseLease()
 	renewCtx, stopRenew := context.WithCancel(ctx)
@@ -322,7 +314,7 @@ func (w *World) deliver(ctx context.Context, runtime executor, item delivery) {
 			}
 		}
 	}()
-	result, err := runtime.Execute(executeCtx, item.stored.Message, item.meta)
+	result, err := w.execute(executeCtx, item.stored.Message, item.meta)
 	stopRenew()
 	<-renewed
 
@@ -402,23 +394,4 @@ func redeliveryHandoffs(item delivery, after time.Duration) int {
 func backoff(attempts int) time.Duration {
 	attempts = min(max(attempts, 1), backoffCap)
 	return time.Duration(math.Exp(float64(attempts)) * float64(time.Second))
-}
-
-// route returns the worker queue a message of queueName is stored on: its
-// workflow's route, or DefaultQueue.
-func (w *World) route(queueName string) string {
-	if name, ok := worlds.QueueWorkflowName(queueName); ok {
-		if queue, ok := w.routes[name]; ok {
-			return queue
-		}
-	}
-	return DefaultQueue
-}
-
-// queuesArg returns the claim query's queue filter, nil for every queue.
-func queuesArg(queues []string) []string {
-	if len(queues) == 0 {
-		return nil
-	}
-	return queues
 }

@@ -1,22 +1,26 @@
-// Package remote is a World that another process serves over HTTP with
-// rpc.HTTPHandler, and the flow route that executes the deliveries that
-// process pushes to the app.
+// Package remoteworld is a World that another process serves over HTTP with
+// rpc.Handler, and the flow route that executes the deliveries that process
+// pushes to the app.
 //
 // A process plays one or more of three roles: the World, which stores runs
 // and queues their deliveries; the executor, which runs the deliveries; and
 // the client, which starts runs and reads them. An app that can't hold the
 // World's credentials or libraries reaches the World through Connect, and
-// executes its deliveries with the handler Queue returns, which the
-// server's rpc.RemoteExecutor posts to. The app also serves its webhooks,
-// whose URLs are made under Config.BaseURL:
+// executes its deliveries with the handler Flow returns, which the server's
+// Executor posts to. The app also serves its webhooks, whose URLs are made
+// under Config.BaseURL:
 //
-//	world, err := remote.Connect(ctx, remote.Config{URL: "https://workflows.internal/v1/workflow", Token: token})
+//	world, err := remoteworld.Connect(ctx, remoteworld.Config{
+//		URL:     "https://workflows.internal/v1/workflow",
+//		BaseURL: "https://app.example.com",
+//		Token:   token,
+//	})
 //	if err != nil {
 //		return err
 //	}
-//	mux.Handle("POST /.well-known/workflow/v1/flow", remote.Queue(world, workflow.Registered()))
-//	mux.Handle(rpc.WebhookPath+"{token}", rpc.WebhookHandler(world))
-package remote
+//	mux.Handle(core.FlowPath, remoteworld.Flow(world, workflow.Registered()))
+//	mux.Handle(core.WebhookPath+"{token}", remoteworld.Webhook(world))
+package remoteworld
 
 import (
 	"cmp"
@@ -40,11 +44,11 @@ type Config struct {
 	// WORKFLOW_REMOTE_URL.
 	URL string
 	// BaseURL is the app's absolute public URL, its origin and any base
-	// path, which webhook URLs are made under. Without it, runs cannot
-	// create webhooks.
+	// path, which webhook URLs are made under. It is required: the app
+	// runs elsewhere than the server, which can't infer it.
 	BaseURL string
 	// Token is sent as a bearer token with every request, and the flow
-	// route requires it on deliveries unless Queue is given middleware.
+	// route requires it on deliveries unless Flow is given middleware.
 	// It defaults to WORKFLOW_REMOTE_TOKEN.
 	Token string
 	// Header is sent with every request, such as a session cookie or a
@@ -61,9 +65,9 @@ type Config struct {
 }
 
 // World is a World that a server serves over HTTP: the server's
-// rpc.HTTPClient, and what the handshake reported of the server's World.
+// rpc.Client, and what the handshake reported of the server's World.
 type World struct {
-	*rpc.HTTPClient
+	*rpc.Client
 	endpoint     string
 	baseURL      string
 	token        string
@@ -101,22 +105,20 @@ func Connect(ctx context.Context, config Config) (*World, error) {
 		authorized.Transport = headerTransport{header: header, next: client.Transport}
 		client = &authorized
 	}
-	var baseURL string
-	if config.BaseURL != "" {
-		if baseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
-			return nil, err
-		}
+	if config.BaseURL == "" {
+		return nil, errors.New("workflow/remote: base URL is required")
+	}
+	baseURL, err := worlds.NormalizeBaseURL(config.BaseURL)
+	if err != nil {
+		return nil, err
 	}
 	endpoint := strings.TrimRight(config.URL, "/")
-	world := &World{HTTPClient: rpc.NewHTTPClient(endpoint, client), endpoint: endpoint, baseURL: baseURL, token: config.Token, deploymentID: config.DeploymentID}
+	world := &World{Client: rpc.NewClient(endpoint, client), endpoint: endpoint, baseURL: baseURL, token: config.Token, deploymentID: config.DeploymentID}
 	if world.spec, err = world.Spec(ctx); err != nil {
 		return nil, fmt.Errorf("workflow: connect to %s: %w", endpoint, err)
 	}
 	return world, nil
 }
-
-// BaseURL returns the app's base URL, Config.BaseURL, or "" without one.
-func (w *World) BaseURL() string { return w.baseURL }
 
 // Analytics returns the analytics of the server's World, or nil when the
 // server serves none.
@@ -124,7 +126,7 @@ func (w *World) Analytics() worlds.Analytics {
 	if !w.spec.Features.Analytics {
 		return nil
 	}
-	return w.HTTPClient.Analytics()
+	return w.Client.Analytics()
 }
 
 // Capabilities reports the capabilities of the server's World.

@@ -42,27 +42,27 @@ log.Fatal(http.ListenAndServe(":8080", handler))
 
 ## Separate application and worker
 
-The worker serves the World's HTTP handler. The application talks to it with
-`workflow.NewHTTPClient`.
+The worker serves the World's RPC and webhook handlers. The application talks
+to it with `workflow.NewHTTPClient`.
 
 ```go
 // cmd/worker/main.go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
+	BaseURL: "https://app.example.com",
 	URL:     os.Getenv("DATABASE_URL"),
-})
+}, workflow.Registered())
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
+if err := world.Start(ctx); err != nil {
+	log.Fatal(err)
+}
 
-registry := workflow.Registered()
-go func() {
-	if err := postgresworld.Worker(ctx, world, registry); err != nil {
-		log.Printf("workflow worker stopped: %v", err)
-	}
-}()
-log.Fatal(http.ListenAndServe(":8081", postgresworld.HTTP(world)))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", postgresworld.RPC(world))
+mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
 ```go
@@ -89,15 +89,15 @@ With Vercel, AWS, or Postgres, the application can instead open the same World
 itself, since those Worlds are shared by any number of processes. The World
 then serves as the application's client through `workflow.NewClient`, with no
 network hop to the worker, and the application can mount the World's HTTP
-handler next to its own routes for webhooks and the web UI. It still doesn't
+handlers next to its own routes for webhooks and the web UI. It still doesn't
 need workflow functions: only the processes that execute deliveries do.
 
 ```go
 // cmd/app/main.go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com
+	BaseURL: "https://app.example.com",
 	URL:     os.Getenv("DATABASE_URL"),
-})
+}, nil)
 if err != nil {
 	log.Fatal(err)
 }
@@ -105,26 +105,26 @@ defer world.Close()
 
 mux := http.NewServeMux()
 mux.HandleFunc("POST /reports", createReport)
-workflowHandler := postgresworld.HTTP(world)
-mux.Handle("/v1/workflow/", workflowHandler)
-mux.Handle(rpc.WebhookPath, workflowHandler)
+mux.Handle("/v1/workflow/", postgresworld.RPC(world))
+mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
 
 log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, workflow.NewClient(world))))
 ```
 
-The worker then only runs `postgresworld.Worker` with the workflow functions and doesn't
+The application never calls `Start`, so it executes nothing. The worker then
+only opens the World with the workflow functions and starts it, and doesn't
 need to serve HTTP at all. Protect the mounted RPC path if the application is
 public. See [Protecting the RPC path](/docs/worlds#protecting-the-client-endpoints).
 
 ## Serverless
 
 On Vercel and AWS, deliveries arrive through a queue trigger, so the worker is
-a queue consumer function and the HTTP handler is a separate function:
+a queue consumer function and the HTTP handlers are a separate function:
 
 | | Queue consumer | Client-facing API |
 | --- | --- | --- |
-| Vercel | `vercelworld.Queue(world, registry)` | `vercelworld.HTTP(world)` |
-| AWS | `awsworld.Queue(world, registry)` (SQS Lambda) | `awsworld.HTTP(world)` (Function URL) |
+| Vercel | `vercelworld.Flow(world, registry)` | `vercelworld.RPC(world)`, `vercelworld.Webhook(world)` |
+| AWS | `awsworld.Flow(world, registry)` (SQS Lambda) | `awsworld.RPC(world)`, `awsworld.Webhook(world)` (Function URL) |
 
 See [Vercel](/docs/worlds/vercel) and [AWS](/docs/worlds/aws).
 
@@ -146,6 +146,8 @@ keep replaying its code, so keep old deployments until their runs finish. See
   who may start each workflow and read each run.
 - Webhook URLs are bearer capabilities. Serve `Webhook(world)` publicly if you
   need webhooks, and verify provider signatures in the workflow.
-- Queue consumers (`vercelworld.Queue`, `awsworld.Queue`) must only be
-  reachable by the queue infrastructure. `postgresworld.Worker` serves no
-  endpoint; it reads deliveries from the database.
+- Queue consumers (`vercelworld.Flow`, `awsworld.Flow`) must only be
+  reachable by the queue infrastructure. A started Postgres World serves no
+  endpoint; it reads deliveries from the database. The flow routes of the
+  local and Postgres Worlds serve only deliveries that carry the app's queue
+  key.

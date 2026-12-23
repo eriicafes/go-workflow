@@ -106,9 +106,8 @@ world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Reg
 
 The World entry points that execute deliveries refuse a registry that holds
 nothing, such as `workflow.Registered()` in a binary built with plain
-`go build`: `local.Open` and `postgres.Worker` return `worlds.ErrNoFunctions`,
-and the `Queue` handlers of AWS, Vercel and remote panic
-with it. Two workflow functions registered with one name make the registry panic.
+`go build`: `localworld.Open` and `postgresworld.Open` return
+`worlds.ErrNoFunctions`, and every World package's `Flow` panics with it. Two workflow functions registered with one name make the registry panic.
 
 ## Clients
 

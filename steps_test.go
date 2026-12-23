@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/oklog/ulid/v2"
 )
@@ -586,18 +586,18 @@ func TestInlineStepStorageErrorRetriesDeliveryAndCompletesStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	delivery := world.QueuedMessages()[0]
-	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 	before := inlineCounter.Load()
 	// fn runs, then recording step_completed fails, so the delivery returns
 	// the storage error instead of failing the run.
-	if err := execute(ctx, runtime, delivery); !retriedFor(err, storageErr) {
+	if err := execute(ctx, bound, delivery); !retriedFor(err, storageErr) {
 		t.Fatalf("first delivery error = %v, want the storage error", err)
 	}
 	// The retried delivery finds the attempt without a result, starts
 	// another, and completes the step.
 	retried := delivery
 	retried.Meta.DeliveryCount, retried.Meta.Attempt = 2, 2
-	if err := execute(ctx, runtime, retried); err != nil {
+	if err := execute(ctx, bound, retried); err != nil {
 		t.Fatalf("retried delivery: %v", err)
 	}
 	if calls := inlineCounter.Load() - before; calls != 2 {
@@ -685,7 +685,7 @@ func TestInlineStepStorageErrorBeforeItIsCreatedRecordsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}, world.QueuedMessages()[0]); !retriedFor(err, storageErr) {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}, world.QueuedMessages()[0]); !retriedFor(err, storageErr) {
 		t.Fatalf("delivery error = %v, want the storage error", err)
 	}
 	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
@@ -723,11 +723,11 @@ func TestInlineStepHandsItsRetryOverOnceItIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := world.QueuedMessages()[0]
-	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 
 	// The attempt fails, and recording its step_retrying fails, so nothing
 	// hands the retry over.
-	if err := execute(ctx, runtime, first); !retriedFor(err, storageErr) {
+	if err := execute(ctx, bound, first); !retriedFor(err, storageErr) {
 		t.Fatalf("delivery error = %v, want the storage error", err)
 	}
 	if queued := world.QueuedMessages(); len(queued) != 1 || queued[0].ID != first.ID {
@@ -738,7 +738,7 @@ func TestInlineStepHandsItsRetryOverOnceItIsRecorded(t *testing.T) {
 	// next one.
 	redelivery := first
 	redelivery.Meta.DeliveryCount = 2
-	if err := execute(ctx, runtime, redelivery); err != nil {
+	if err := execute(ctx, bound, redelivery); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)
@@ -933,11 +933,11 @@ func TestBackgroundRunsInlineAndHandsRetriesToStepDeliveries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+		bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 		stepDeliveries := 0
 		for len(world.QueuedMessages()) != 0 {
 			message := world.QueuedMessages()[0]
-			if err := execute(ctx, runtime, message); err != nil {
+			if err := execute(ctx, bound, message); err != nil {
 				// The retry's message is delivered again once it is due.
 				if redelivery, ok := redeliveryOf(err); ok {
 					time.Sleep(redelivery.After)

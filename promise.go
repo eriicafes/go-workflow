@@ -4,8 +4,10 @@ import (
 	"context"
 )
 
-// promise is the private, value-independent settlement contract.
-type promise interface {
+// Promise is what Join, Select and a group's Add wait on: a *Result, a
+// *Hook, a *WaitGroup or an *ErrGroup. Its methods are unexported, so only
+// this package's types implement it.
+type Promise interface {
 	done(context.Context) (settled bool, settledErr error, err error)
 	settlementID() (string, bool)
 }

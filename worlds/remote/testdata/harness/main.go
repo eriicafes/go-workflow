@@ -1,6 +1,6 @@
 // Command harness serves a Go World over HTTP for the Workflow SDK's test
 // suites. The World sends its deliveries to the suite's app with a
-// rpc.RemoteExecutor, at the flow route URL in HARNESS_REMOTE_URL, or the
+// remoteworld.Executor, at the flow route URL in HARNESS_REMOTE_URL, or the
 // one the app's World module sets with a POST to /_harness/remote once the
 // app listens. HARNESS_ADDR sets the address it listens on, which is
 // 127.0.0.1 on a free port by default.
@@ -43,6 +43,9 @@ import (
 	"syscall"
 	"time"
 
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
+
+	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -53,7 +56,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// remote is a RemoteExecutor whose URL is set once the app listens. A
+// remote is a remoteworld.Executor whose URL is set once the app listens. A
 // delivery made before then fails, and its World retries it.
 type remote struct {
 	token string
@@ -65,7 +68,7 @@ func (r *remote) Execute(ctx context.Context, runtime worlds.Runtime, message wo
 	if url == nil {
 		return worlds.QueueHandlerResult{}, errors.New("harness: the app's flow route is not known yet")
 	}
-	result, err := rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(*url), Token: r.token}.Execute(ctx, runtime, message, meta)
+	result, err := remoteworld.Executor{FlowURL: remoteworld.FlowURLString(*url), Token: r.token}.Execute(ctx, runtime, message, meta)
 	if os.Getenv("HARNESS_DEBUG") != "" {
 		step, timeout := "", "none"
 		if invoke := message.WorkflowInvoke; invoke != nil {
@@ -87,7 +90,7 @@ func main() {
 		log.Fatal(err)
 	}
 	appURL := "http://" + listener.Addr().String()
-	baseURL := appURL + rpc.HTTPPrefixPath("")
+	baseURL := appURL + "/v1/workflow"
 	token := os.Getenv("WORKFLOW_REMOTE_TOKEN")
 	remote := &remote{token: token}
 	if url := os.Getenv("HARNESS_REMOTE_URL"); url != "" {
@@ -116,7 +119,7 @@ func main() {
 		defer dumpEvents(world)
 	}
 
-	var options []rpc.HTTPOption
+	var options []rpc.Option
 	if token != "" {
 		options = append(options, rpc.WithClientToken(token))
 	}
@@ -124,7 +127,7 @@ func main() {
 		options = append(options, rpc.WithManifest(sdke2e.Manifest()))
 	}
 	mux := http.NewServeMux()
-	var handler http.Handler = rpc.HTTPHandler(world, "", options...)
+	var handler http.Handler = rpc.Handler(world, "", options...)
 	if os.Getenv("HARNESS_DEBUG") != "" {
 		handler = logRPC(handler)
 	}
@@ -141,7 +144,7 @@ func main() {
 	})
 	if goApp {
 		mux.Handle("GET "+sdke2e.ManifestPath, sdke2e.ManifestHandler())
-		mux.Handle("/.well-known/workflow/v1/flow", worlds.WithHealthCheck(nil))
+		mux.Handle("/.well-known/workflow/v1/flow", core.WithHealthCheck(nil))
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"url": baseURL}); err != nil {
 		log.Fatal(err)
@@ -295,15 +298,14 @@ func open(ctx context.Context, kind, baseURL string, executor worlds.Executor) (
 		}, nil
 	case "postgres":
 		schema := fmt.Sprintf("harness_%d_%d", os.Getpid(), time.Now().UnixNano())
-		world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: baseURL, Schema: schema})
+		world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: baseURL, Schema: schema}, executor)
 		if err != nil {
 			return nil, nil, err
 		}
-		go func() {
-			if err := postgresworld.Worker(ctx, world, executor); err != nil && !errors.Is(err, context.Canceled) {
-				log.Printf("harness: postgres worker: %v", err)
-			}
-		}()
+		if err := world.Start(ctx); err != nil {
+			world.Close()
+			return nil, nil, err
+		}
 		return world, func() {
 			world.Close()
 			dropSchema(schema)

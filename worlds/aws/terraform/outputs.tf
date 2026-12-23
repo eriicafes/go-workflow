@@ -45,31 +45,14 @@ output "api_policy_arn" {
   value       = aws_iam_policy.api.arn
 }
 
-output "queues" {
-  description = "Routed queues by name, for awsworld.Config.Queues."
-  value = {
-    for name, queue in aws_sqs_queue.routed : name => {
-      url = queue.id
-      arn = queue.arn
-    }
-  }
-}
-
 output "environment" {
   description = "Environment variables read by the example worker and API entrypoints."
   value = merge(
     tomap({
       WORKFLOW_TABLE     = aws_dynamodb_table.workflows.name
       WORKFLOW_QUEUE_URL = aws_sqs_queue.tasks.id
-      # {"<name>":{"url":"...","arn":"..."}}, for awsworld.Config.Queues.
-      WORKFLOW_QUEUES = jsonencode({
-        for name, queue in aws_sqs_queue.routed : name => {
-          url = queue.id
-          arn = queue.arn
-        }
-      })
+      WORKFLOW_BASE_URL  = var.base_url
     }),
-    var.base_url != null ? tomap({ WORKFLOW_BASE_URL = var.base_url }) : tomap({}),
     var.enable_scheduler ? tomap({
       WORKFLOW_QUEUE_ARN          = aws_sqs_queue.tasks.arn
       WORKFLOW_SCHEDULER_GROUP    = aws_scheduler_schedule_group.workflows[0].name

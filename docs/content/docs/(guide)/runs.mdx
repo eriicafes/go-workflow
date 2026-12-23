@@ -12,7 +12,7 @@ The `workflow` package functions find the Client in the context.
 | Constructor | Use when |
 | --- | --- |
 | `workflow.NewClient(world)` | The World is open in the same process. |
-| `workflow.NewHTTPClient(endpoint)` | The World is served by its [HTTP handler](/docs/worlds#http-handlers) in another process. |
+| `workflow.NewHTTPClient(endpoint)` | The World is served by its [RPC handler](/docs/worlds#http-handlers) in another process. |
 
 Put a Client in a context with `workflow.NewContext`, or in every request
 context of an HTTP server with `workflow.Middleware`:
@@ -36,7 +36,7 @@ client := workflow.NewHTTPClient(endpoint, &http.Client{Transport: authTransport
 
 The endpoint is the URL prefix the World's handler serves, including
 `/v1/workflow`. The client posts to `<endpoint>/rpc`, so for a worker serving
-`HTTP(world)` at the root of port 8081, the endpoint is
+`RPC(world)` on port 8081, the endpoint is
 `http://workflow-worker:8081/v1/workflow`.
 
 ## Starting a run
@@ -76,7 +76,7 @@ run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "workflows"}, wo
 | `AllowReservedAttributes` | Permits keys starting with `$`, which are reserved for framework and library code. |
 | `Hook` | Creates a hook with the run, claiming its token: `&workflow.StartHook{Token, MinRetention, Metadata}`. A second start with the token creates no run and returns a `*worlds.HookConflictError` naming the run that holds it, so the token makes the start idempotent. A start that could not confirm the run was admitted or queued returns a `*workflow.StartError`, after which starting again with the token is safe. The hook takes payloads as soon as `Start` returns. The first `workflow.CreateHook` the workflow declares with the token opens it, and a later one with the token conflicts with it. The opening hook takes no `Metadata`, `MinRetention` or `Force`, which return an error matching `workflow.ErrStartHookOptions`; set them on `StartHook`. It needs a World with `Capabilities().AtomicStartHook` on. |
 | `Region` | The region the run's data lives in and its deliveries go to, one of the World's regions. Only a World that implements `worlds.RegionalRunIDs` uses it; others ignore it. |
-| `ReplayedFromRunID` | The run this run replays, `wrun_` and a ULID. It is recorded in the run's `ExecutionContext`, so the Workflow web UI links the replay to its source. Otherwise `Start` returns `workflow.ErrInvalidStartOptions`. |
+| `ReplayedFromRunID` | The run this run replays, `wrun_` and a ULID. It is recorded in the run's `ExecutionContext`, so the Workflow web UI links the replay to its source. Otherwise `Start` returns `workflow.ErrStartOptionsInvalid`. |
 | `NoArgumentCompression` | Stores the run's input uncompressed, for input that does not compress, such as media or encrypted bytes. |
 
 A child run takes its options beside the attributes that link it to its

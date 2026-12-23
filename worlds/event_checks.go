@@ -137,7 +137,7 @@ func CheckRunCreation(input EventRunCreatedRequest, now time.Time) error {
 		if input.StartHook != nil {
 			refused = ErrStartHookRejected
 		}
-		minted, ok := RunIDTime(input.RunID)
+		minted, ok := runIDTime(input.RunID)
 		switch {
 		case !ok:
 			return fmt.Errorf("%w: run ID %q is not wrun_ and a ULID", refused, input.RunID)
@@ -219,9 +219,9 @@ func CheckAttrSet(attributes map[string]string, data []byte) error {
 	return CheckAttributeChanges(attributes, set.Changes, set.AllowReservedAttributes)
 }
 
-// CheckStepStart returns a *TooEarlyError for a step_started of a step whose
+// checkStepStart returns a *TooEarlyError for a step_started of a step whose
 // retry is due at retryAfter, while now is before it, or nil.
-func CheckStepStart(retryAfter *time.Time, now time.Time) error {
+func checkStepStart(retryAfter *time.Time, now time.Time) error {
 	if retryAfter == nil || !now.Before(*retryAfter) {
 		return nil
 	}
@@ -265,7 +265,7 @@ func CheckStepEvent(event EventsCreateRequest, exists bool, status Status, retry
 	case runStatus.Terminal() && (event.EventType == EventTypeStepStarted || event.EventType == EventTypeStepFailed && status != StatusRunning):
 		return &RunExpiredError{RunStatus: runStatus}
 	case event.EventType == EventTypeStepStarted:
-		return CheckStepStart(retryAfter, now)
+		return checkStepStart(retryAfter, now)
 	}
 	return nil
 }

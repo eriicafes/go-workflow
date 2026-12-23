@@ -21,7 +21,7 @@ func TestNewResolvesRunKeysFromItsKeyList(t *testing.T) {
 	}
 
 	t.Setenv("WORKFLOW_POSTGRES_ENCRYPTION_KEYS", `[{"id":"k1"}]`)
-	if _, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema}); err == nil {
+	if _, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema}, nil); err == nil {
 		t.Fatal("New with a malformed key list succeeded")
 	}
 }

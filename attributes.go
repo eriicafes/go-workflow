@@ -5,7 +5,7 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -57,7 +57,7 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 		return FatalError(err)
 	}
 	if inStep {
-		return core.DurableSetAttributes(stepExecution, true, changes, option.AllowReservedAttributes)
+		return runtime.DurableSetAttributes(stepExecution, true, changes, option.AllowReservedAttributes)
 	}
-	return core.DurableSetAttributes(execution, false, changes, option.AllowReservedAttributes)
+	return runtime.DurableSetAttributes(execution, false, changes, option.AllowReservedAttributes)
 }

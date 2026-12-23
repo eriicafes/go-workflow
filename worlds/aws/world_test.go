@@ -45,13 +45,12 @@ func TestNew(t *testing.T) {
 	if _, err := newWorld(Config{BaseURL: testBaseURL, TableName: "t", QueueURL: testQueueURL, Scheduler: &SchedulerConfig{TargetARN: "arn"}}, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()); err == nil {
 		t.Fatal("incomplete scheduler config accepted")
 	}
-	withoutBaseURL, err := newWorld(Config{TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil)
-	if err != nil || withoutBaseURL.BaseURL() != "" {
-		t.Fatalf("World without base URL = %v, %v", withoutBaseURL, err)
+	if _, err := newWorld(Config{TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
+		t.Fatal("missing base URL accepted")
 	}
 	world := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil)
-	if world.BaseURL() != testBaseURL {
-		t.Fatalf("BaseURL = %q", world.BaseURL())
+	if world.config.BaseURL != testBaseURL {
+		t.Fatalf("BaseURL = %q", world.config.BaseURL)
 	}
 }
 
@@ -593,29 +592,3 @@ func testLimits(t *testing.T, world *World) {
 // runLimits is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runLimits = worlds.NewRunID()
-
-func TestNewValidatesQueues(t *testing.T) {
-	scheduler := &SchedulerConfig{TargetARN: defaultARN, RoleARN: schedARN}
-	tests := map[string]Config{
-		"unknown route queue": {Routes: worlds.Routes(worlds.Route[routedWorkflow]("missing"))},
-		"queue without URL":   {Queues: map[string]QueueConfig{"backfill": {ARN: backfillARN}}},
-		"queue without ARN under Scheduler": {
-			Queues:    map[string]QueueConfig{"backfill": {URL: backfillURL}},
-			Scheduler: scheduler,
-		},
-	}
-	for name, config := range tests {
-		config.BaseURL, config.TableName, config.QueueURL = testBaseURL, "workflow", testQueueURL
-		var schedules schedulerAPI
-		if config.Scheduler != nil {
-			schedules = newFakeScheduler()
-		}
-		if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, schedules); err == nil {
-			t.Errorf("%s: New accepted the config", name)
-		}
-	}
-	// a standard queue needs no ARN without Scheduler
-	if _, err := newWorld(Config{BaseURL: testBaseURL, TableName: "workflow", QueueURL: testQueueURL, Queues: map[string]QueueConfig{"backfill": {URL: backfillURL}}, Routes: worlds.Routes(worlds.Route[routedWorkflow]("backfill"))}, newFakeDynamo(), &fakeSQS{}, nil); err != nil {
-		t.Fatalf("standard queue without Scheduler: %v", err)
-	}
-}

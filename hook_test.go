@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/core"
 	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -61,7 +61,7 @@ func TestHookGetConflictClaimsWithoutWaitingForPayload(t *testing.T) {
 	}
 	registry := new(workflow.Registry)
 	workflow.Register(registry, fn)
-	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}, world.QueuedMessages()[0]); err != nil {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}, world.QueuedMessages()[0]); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)
@@ -184,19 +184,19 @@ func TestHookRejectsOtherExecution(t *testing.T) {
 				defer cancel()
 				registry := new(workflow.Registry)
 				workflow.Register(registry, fn)
-				runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+				bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 				owner, err := workflow.Start(ctx, hookResumeInput{Token: "owner"})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := execute(ctx, runtime, flowMessage(owner.ID(), worlds.WorkflowName[hookResumeInput]())); err != nil {
+				if err := execute(ctx, bound, flowMessage(owner.ID(), worlds.WorkflowName[hookResumeInput]())); err != nil {
 					t.Fatal(err)
 				}
 				other, err := workflow.Start(ctx, hookResumeInput{Token: "other"})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := execute(ctx, runtime, flowMessage(other.ID(), worlds.WorkflowName[hookResumeInput]())); err != nil {
+				if err := execute(ctx, bound, flowMessage(other.ID(), worlds.WorkflowName[hookResumeInput]())); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := other.Value(ctx); !errors.Is(err, workflow.ErrHookNotRegistered) {
@@ -234,14 +234,14 @@ func TestHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
 	}
 	// A storage error is not the disposal's failure: the delivery fails and
 	// its redelivery disposes the hook, however many times storage fails.
-	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 	delivery := base.QueuedMessages()[0]
 	for range 2 {
-		if err := execute(ctx, runtime, delivery); !retriedFor(err, storageErr) {
+		if err := execute(ctx, bound, delivery); !retriedFor(err, storageErr) {
 			t.Fatalf("delivery error = %v, want the storage error", err)
 		}
 	}
-	if err := execute(ctx, runtime, delivery); err != nil {
+	if err := execute(ctx, bound, delivery); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := run.Value(ctx); err != nil {
@@ -295,9 +295,9 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 			}
 			registry := new(workflow.Registry)
 			workflow.Register(registry, fn)
-			runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 			delivery := world.QueuedMessages()[0]
-			if err := execute(ctx, runtime, delivery); err != nil {
+			if err := execute(ctx, bound, delivery); err != nil {
 				t.Fatal(err)
 			}
 			if _, found, err := workflow.GetHook[string](ctx, "wait-"+operation); err != nil || !found {
@@ -306,7 +306,7 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 			if err := workflow.ResumeHook(ctx, "wait-"+operation, "payload"); err != nil {
 				t.Fatal(err)
 			}
-			if err := execute(ctx, runtime, delivery); err != nil {
+			if err := execute(ctx, bound, delivery); err != nil {
 				t.Fatal(err)
 			}
 			output, err := run.Value(ctx)
@@ -348,14 +348,14 @@ func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 	delivery := base.QueuedMessages()[0]
 	// The hook is recorded when the workflow first waits, and a failed
 	// commit retries the delivery.
-	if err := execute(ctx, runtime, delivery); !retriedFor(err, commitErr) {
+	if err := execute(ctx, bound, delivery); !retriedFor(err, commitErr) {
 		t.Fatalf("interrupted commit error=%v", err)
 	}
-	if err := execute(ctx, runtime, delivery); err != nil {
+	if err := execute(ctx, bound, delivery); err != nil {
 		t.Fatal(err)
 	}
 	events, err := base.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
@@ -378,7 +378,7 @@ func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 	if err := workflow.ResumeHook(ctx, token, "stable"); err != nil {
 		t.Fatal(err)
 	}
-	if err := execute(ctx, runtime, delivery); err != nil {
+	if err := execute(ctx, bound, delivery); err != nil {
 		t.Fatal(err)
 	}
 	// The step captured the token the hook was recorded with.
@@ -504,7 +504,7 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 	ownerDelivery := base.QueuedMessages()[0]
 	registry := new(workflow.Registry)
 	workflow.Register(registry, ownerWorkflow)
-	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: core.NewRuntime(base)}, ownerDelivery); err != nil {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(base)}, ownerDelivery); err != nil {
 		t.Fatal(err)
 	}
 	run, err := workflow.Start(ctx, hookResumeInput{Token: "ordered-conflict"})
@@ -516,9 +516,9 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 	registry2 := new(workflow.Registry)
 	workflow.Register(registry2, fn)
 	workflow.RegisterStep(registry2, nothing)
-	runtime := worlds.BoundExecutor{Executor: registry2, Runtime: core.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry2, Runtime: runtime.NewRuntime(world)}
 	flow := base.QueuedMessages()[1]
-	if err := execute(ctx, runtime, flow); err != nil {
+	if err := execute(ctx, bound, flow); err != nil {
 		t.Fatal(err)
 	}
 	var step localtest.QueueMessage
@@ -534,14 +534,14 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.failures.Store(1)
-	if err := execute(ctx, runtime, flow); !retriedFor(err, commitErr) {
+	if err := execute(ctx, bound, flow); !retriedFor(err, commitErr) {
 		t.Fatalf("interrupted commit error=%v", err)
 	}
 	// The recorded step can finish before the retry commits the conflicting claim.
-	if err := execute(ctx, runtime, step); err != nil {
+	if err := execute(ctx, bound, step); err != nil {
 		t.Fatal(err)
 	}
-	if err := execute(ctx, runtime, flow); err != nil {
+	if err := execute(ctx, bound, flow); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)

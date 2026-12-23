@@ -1,0 +1,144 @@
+package runtime
+
+import (
+	"context"
+	"log/slog"
+	"math"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+)
+
+// maxInlineStepsLimit caps WORKFLOW_MAX_INLINE_STEPS, as the Workflow SDK's
+// MAX_MAX_INLINE_STEPS does.
+const maxInlineStepsLimit = 16
+
+// limits returns the delivery's execution limits, as the Workflow SDK sets
+// them from the environment: the inline step limit, window and margin, the
+// replay timeout and the event ceiling. The native core's defaults apply to
+// the rest. Without WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's
+// deadline as the SDK's follows the runtime deadline.
+func limits(ctx context.Context) *protocol.Limits {
+	return &protocol.Limits{
+		MaxInlineSteps:           maxInlineSteps(),
+		MaxInlineStepsDuration:   maxInlineDuration(ctx),
+		InlineStepDeadlineMargin: inlineStepDeadlineMargin(),
+		ReplayTimeout:            replayTimeout(),
+		MaxEvents:                maxEventsOverride(),
+	}
+}
+
+// maxInlineSteps returns how many new steps a flow runs inline at once, as
+// WORKFLOW_MAX_INLINE_STEPS sets it, clamped to 16, or nil for the native
+// core's default of 3. Zero runs none inline.
+func maxInlineSteps() *uint32 {
+	raw := os.Getenv("WORKFLOW_MAX_INLINE_STEPS")
+	if raw == "" {
+		return nil
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil {
+		warnEnvOnce(raw, "workflow: ignoring WORKFLOW_MAX_INLINE_STEPS: not a nonnegative integer; using default")
+		return nil
+	}
+	if n > maxInlineStepsLimit {
+		warnEnvOnce(raw, "workflow: WORKFLOW_MAX_INLINE_STEPS above maximum; clamped")
+		n = maxInlineStepsLimit
+	}
+	steps := uint32(n)
+	return &steps
+}
+
+// maxInlineDuration returns how long after it starts a flow delivery may run
+// steps inline, as the Workflow SDK's getMaxInlineDurationMs works it out:
+// WORKFLOW_V2_TIMEOUT_MS when it is a positive number, else 10 minutes when
+// ctx's deadline is at least 25 minutes away and 5 minutes when it is at
+// least 10 minutes away, else nil for the native core's default of 2
+// minutes.
+func maxInlineDuration(ctx context.Context) *protocol.Millis {
+	if raw := os.Getenv("WORKFLOW_V2_TIMEOUT_MS"); raw != "" {
+		if ms, err := strconv.ParseFloat(raw, 64); err == nil && ms > 0 && ms <= math.MaxInt64 {
+			duration := protocol.Millis(ms)
+			return &duration
+		}
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil
+	}
+	var duration protocol.Millis
+	switch remaining := time.Until(deadline); {
+	case remaining >= 25*time.Minute:
+		duration = protocol.Millis((10 * time.Minute).Milliseconds())
+	case remaining >= 10*time.Minute:
+		duration = protocol.Millis((5 * time.Minute).Milliseconds())
+	default:
+		return nil
+	}
+	return &duration
+}
+
+// inlineStepDeadlineMargin returns how long before the end of its inline
+// window a flow stops starting steps inline, as
+// WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS sets it, or nil for the native
+// core's default of 60 seconds.
+func inlineStepDeadlineMargin() *protocol.Millis {
+	raw := os.Getenv("WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS")
+	if raw == "" {
+		return nil
+	}
+	ms, err := strconv.ParseFloat(raw, 64)
+	if err != nil || ms < 0 || ms > math.MaxInt64 {
+		return nil
+	}
+	margin := protocol.Millis(ms)
+	return &margin
+}
+
+// replayTimeout returns the replay budget WORKFLOW_REPLAY_TIMEOUT_MS sets, as
+// the Workflow SDK reads it, or nil for the native core's default of 240
+// seconds. The core clamps it to 30 through 780 seconds.
+func replayTimeout() *protocol.Millis {
+	raw := os.Getenv("WORKFLOW_REPLAY_TIMEOUT_MS")
+	if raw == "" {
+		return nil
+	}
+	ms, err := strconv.ParseFloat(raw, 64)
+	if err != nil || ms <= 0 || ms > math.MaxInt64 {
+		warnEnvOnce(raw, "workflow: ignoring WORKFLOW_REPLAY_TIMEOUT_MS: not a positive finite number; using default")
+		return nil
+	}
+	timeout := protocol.Millis(ms)
+	return &timeout
+}
+
+// maxEventsOverride returns the event ceiling WORKFLOW_MAX_EVENTS_OVERRIDE
+// sets, as the Workflow SDK reads it, or nil when it sets none. It only
+// lowers the ceiling the World reports for a run, and applies alone when the
+// World reports none.
+func maxEventsOverride() *uint32 {
+	raw := os.Getenv("WORKFLOW_MAX_EVENTS_OVERRIDE")
+	if raw == "" {
+		return nil
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || n == 0 {
+		warnEnvOnce(raw, "workflow: ignoring WORKFLOW_MAX_EVENTS_OVERRIDE: not a positive integer; using the World's limit")
+		return nil
+	}
+	limit := uint32(n)
+	return &limit
+}
+
+// warnedEnv holds the environment values warnEnvOnce has warned about.
+var warnedEnv sync.Map
+
+// warnEnvOnce logs message once per process for each ignored value raw.
+func warnEnvOnce(raw, message string) {
+	if _, warned := warnedEnv.LoadOrStore(message+"\x00"+raw, true); !warned {
+		slog.Warn(message, "value", raw)
+	}
+}

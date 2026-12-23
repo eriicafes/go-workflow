@@ -149,8 +149,8 @@ type StreamSocketOptions struct {
 	URL string
 	// Header is sent with the upgrade request.
 	Header http.Header
-	// HTTPClient sends the upgrade request. Nil uses http.DefaultClient.
-	HTTPClient *http.Client
+	// Client sends the upgrade request. Nil uses http.DefaultClient.
+	Client *http.Client
 	// Fallback writes while the socket opens, when the server declines it
 	// or it fails, and after the server drains it. It is required.
 	Fallback worlds.StreamWriteSession
@@ -164,15 +164,15 @@ type StreamSocketOptions struct {
 // socket fails before the server acknowledges it is sent again through
 // Fallback, so a chunk may be stored twice but is never lost.
 func OpenStreamSocketWriter(ctx context.Context, options StreamSocketOptions) worlds.StreamWriteSession {
-	if options.HTTPClient == nil {
-		options.HTTPClient = http.DefaultClient
+	if options.Client == nil {
+		options.Client = http.DefaultClient
 	}
 	dialCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), streamSocketDialTimeout)
 	writer := &socketStreamWriter{fallback: options.Fallback, opened: make(chan struct{}), cancelDial: cancel}
 	go func() {
 		defer close(writer.opened)
 		defer cancel()
-		conn, response, err := websocket.Dial(dialCtx, options.URL, &websocket.DialOptions{HTTPClient: options.HTTPClient, HTTPHeader: options.Header})
+		conn, response, err := websocket.Dial(dialCtx, options.URL, &websocket.DialOptions{HTTPClient: options.Client, HTTPHeader: options.Header})
 		if err != nil {
 			if response != nil && response.StatusCode != http.StatusSwitchingProtocols && options.OnDecline != nil {
 				options.OnDecline()
@@ -448,10 +448,10 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// StreamSocketHandler returns the stream socket endpoint for world. Each
+// streamSocketHandler returns the stream socket endpoint for world. Each
 // socket is one writer, which writes through world's own StreamWriteSessionCreator
 // when it has them.
-func StreamSocketHandler(world worlds.World) http.Handler {
+func streamSocketHandler(world worlds.World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writerID := r.URL.Query().Get("writerId")
 		if writerID == "" {

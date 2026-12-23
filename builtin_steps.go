@@ -1,18 +1,18 @@
 package workflow
 
-import "github.com/eriicafes/go-workflow/internal/core"
+import "github.com/eriicafes/go-workflow/internal/runtime"
 
 // The steps go-workflow's own APIs call, which every Runtime runs.
 func init() {
-	core.RegisterStep(stepFunction(runStatus))
-	core.RegisterStep(stepFunction(runExists))
-	core.RegisterStep(stepFunction(runWorkflowName))
-	core.RegisterStep(stepFunction(runTimes))
-	core.RegisterStep(stepFunction(runPendingWaits))
-	core.RegisterStep(stepFunction(runWakeUp))
-	core.RegisterStep(stepFunction(waitForRun))
-	core.RegisterStep(stepFunction(readFinishedRuns))
-	core.RegisterStep(stepFunction(runCancel))
-	core.RegisterStep(stepFunction(runsCancel))
-	core.RegisterStep(stepFunction(startChild))
+	runtime.RegisterStep(stepFunction(runStatus))
+	runtime.RegisterStep(stepFunction(runExists))
+	runtime.RegisterStep(stepFunction(runWorkflowName))
+	runtime.RegisterStep(stepFunction(runTimes))
+	runtime.RegisterStep(stepFunction(runPendingWaits))
+	runtime.RegisterStep(stepFunction(runWakeUp))
+	runtime.RegisterStep(stepFunction(waitForRun))
+	runtime.RegisterStep(stepFunction(readFinishedRuns))
+	runtime.RegisterStep(stepFunction(runCancel))
+	runtime.RegisterStep(stepFunction(runsCancel))
+	runtime.RegisterStep(stepFunction(startChild))
 }

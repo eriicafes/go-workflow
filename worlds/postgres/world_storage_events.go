@@ -85,6 +85,11 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 					return nil
 				}
 			}
+			// A run retention deleted is not created again: its queued
+			// start may outlive it.
+			if swept, err := w.runSwept(ctx, tx, input.RunID); err != nil || swept {
+				return cmp.Or(err, worlds.ErrRunNotFound)
+			}
 			tag, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_runs (id, name, status, attributes, deployment_id, encryption_public_key, execution_context_cbor, spec_version, created_at, updated_at, start_hook_cbor)
 				VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $8, $9) ON CONFLICT (id) DO NOTHING`),
 				input.RunID, input.WorkflowName, encodedAttributes, input.DeploymentID, nullable(input.EncryptionPublicKey), executionContext, specVersion, at, startHook)
@@ -1124,13 +1129,13 @@ func (a *appender) flush(ctx context.Context) error {
 
 // expire applies the retention of a run that has just finished. A run with
 // $retention "0" loses its data in this transaction, before waiters are
-// notified. Otherwise a Config.Retention for its workflow sets the run's
-// expired_at, and Worker deletes its data once it has passed.
+// notified. Otherwise Config.DataRetention sets the run's expired_at, and
+// Worker deletes its data once it has passed.
 func (a *appender) expire(ctx context.Context) error {
 	if worlds.ReadRunRetention(a.run.Attributes) == worlds.RetainNone {
 		return a.w.purgeRunData(ctx, a.tx, a.run.RunID)
 	}
-	retention := a.w.retentionFor(a.run.WorkflowName)
+	retention := a.w.dataRetention
 	if retention <= 0 || a.run.CompletedAt == nil {
 		return nil
 	}
@@ -1197,6 +1202,10 @@ func (w *World) lockRun(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (*ap
 		FROM workflow.workflow_runs WHERE id = $1 FOR UPDATE`), runID).
 		Scan(&a.run.RunID, &a.run.WorkflowName, &a.run.DeploymentID, &a.run.EncryptionPublicKey, &a.run.Status, &a.resultSlot, &attributes, &a.run.UpdatedAt, &a.run.StartedAt, &a.run.CompletedAt, &a.run.ExpiredAt, &a.run.SpecVersion)
 	if errors.Is(err, pgx.ErrNoRows) {
+		// A run retention deleted was finished, and is refused as one.
+		if swept, err := w.runSwept(ctx, tx, runID); err != nil || swept {
+			return nil, cmp.Or(err, sweptRunError(runID))
+		}
 		return nil, worlds.ErrRunNotFound
 	}
 	if err != nil {

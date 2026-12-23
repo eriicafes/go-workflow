@@ -8,7 +8,7 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/ai"
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 )
 
 // The agent's own steps, which every Runtime runs, so workflows calling an
@@ -32,7 +32,7 @@ func init() {
 	workflow.RegisterStep(&steps, signWorkflowToolApproval)
 	workflow.RegisterStep(&steps, verifyWorkflowToolApprovalSignature)
 	for _, step := range steps.Functions().Steps {
-		core.RegisterStep(step)
+		runtime.RegisterStep(step)
 	}
 }
 

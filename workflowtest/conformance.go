@@ -340,10 +340,6 @@ func conformClaim(world worlds.World, runID worlds.RunID, hookID worlds.HookID, 
 }
 
 func conformIdentity(t *testing.T, world worlds.World) {
-	normalized, err := worlds.NormalizeBaseURL(world.BaseURL())
-	if err != nil || normalized != world.BaseURL() {
-		t.Fatalf("BaseURL %q is not normalized: %v", world.BaseURL(), err)
-	}
 	if world.Features().Analytics != (world.Analytics() != nil) {
 		t.Fatalf("Features().Analytics = %v but Analytics() = %v", world.Features().Analytics, world.Analytics())
 	}

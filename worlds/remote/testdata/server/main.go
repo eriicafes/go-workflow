@@ -5,7 +5,7 @@
 // its workflows.
 //
 // With SERVER_REMOTE_URL set, the World sends its deliveries to that URL with
-// a rpc.RemoteExecutor instead of running Go workflows, and with
+// a remoteworld.Executor instead of running Go workflows, and with
 // WORKFLOW_REMOTE_TOKEN set, both the deliveries and the client endpoints use
 // that token.
 package main
@@ -20,6 +20,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
@@ -58,7 +60,7 @@ func main() {
 	var executor worlds.Executor = registry
 	token := os.Getenv("WORKFLOW_REMOTE_TOKEN")
 	if url := os.Getenv("SERVER_REMOTE_URL"); url != "" {
-		executor = rpc.RemoteExecutor{FlowURL: rpc.FlowURLString(url), Token: token}
+		executor = remoteworld.Executor{FlowURL: remoteworld.FlowURLString(url), Token: token}
 	}
 	dir, err := os.MkdirTemp("", "remote-server-")
 	if err != nil {
@@ -79,7 +81,7 @@ func main() {
 	if err := world.Prepare(ctx); err != nil {
 		log.Fatal(err)
 	}
-	options := []rpc.HTTPOption{rpc.WithManifest(registry.Functions().Manifest())}
+	options := []rpc.Option{rpc.WithManifest(registry.Functions().Manifest())}
 	if token != "" {
 		options = append(options, rpc.WithClientToken(token))
 	}
@@ -88,11 +90,11 @@ func main() {
 		log.Fatal(err)
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{
-		"url":    "http://" + listener.Addr().String() + rpc.HTTPPrefixPath(""),
+		"url":    "http://" + listener.Addr().String() + "/v1/workflow",
 		"review": worlds.WorkflowName[Review](),
 		"nap":    worlds.WorkflowName[Nap](),
 	}); err != nil {
 		log.Fatal(err)
 	}
-	log.Fatal(http.Serve(listener, rpc.HTTPHandler(world, "", options...)))
+	log.Fatal(http.Serve(listener, rpc.Handler(world, "", options...)))
 }

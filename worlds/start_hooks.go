@@ -72,7 +72,7 @@ func StartHookRejectionRefusal(input EventRunCreatedRequest, rejection StartHook
 // ErrRunAlreadyExists.
 func ExistingRunRefusal(runCreated []byte, input EventRunCreatedRequest) error {
 	switch {
-	case RepeatsAcceptedStart(runCreated, input):
+	case repeatsAcceptedStart(runCreated, input):
 		return nil
 	case input.StartHook != nil:
 		return fmt.Errorf("%w: run %s already exists without this start hook", ErrStartHookRejected, input.RunID)
@@ -84,15 +84,15 @@ func ExistingRunRefusal(runCreated []byte, input EventRunCreatedRequest) error {
 // is older than StartHookCandidateMaxAge. A run ID that is not a ULID is
 // never expired.
 func StartHookCandidateExpired(runID RunID, now time.Time) bool {
-	created, ok := RunIDTime(runID)
+	created, ok := runIDTime(runID)
 	return ok && now.Sub(created) > StartHookCandidateMaxAge
 }
 
-// RepeatsAcceptedStart reports whether input repeats the start of an accepted
+// repeatsAcceptedStart reports whether input repeats the start of an accepted
 // candidate whose run_created recorded runCreated: both carry a start hook
 // with the same token. A World returns that run_created for it, never
 // ErrRunAlreadyExists.
-func RepeatsAcceptedStart(runCreated []byte, input EventRunCreatedRequest) bool {
+func repeatsAcceptedStart(runCreated []byte, input EventRunCreatedRequest) bool {
 	start := RunStartHook(runCreated)
 	return input.StartHook != nil && start != nil && start.Token == input.StartHook.Token
 }

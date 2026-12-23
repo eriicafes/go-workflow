@@ -7,28 +7,29 @@ import (
 	"time"
 
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
 func TestRetentionRequiresScheduler(t *testing.T) {
-	config := Config{BaseURL: testBaseURL, TableName: "workflow", QueueURL: testQueueURL, Retention: time.Hour}
+	config := Config{BaseURL: testBaseURL, TableName: "workflow", QueueURL: testQueueURL, DataRetention: time.Hour}
 	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
 		t.Fatal("New accepted a retention over 15 minutes without Scheduler")
 	}
-	config.Retention = 10 * time.Minute
+	config.DataRetention = 10 * time.Minute
 	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err != nil {
 		t.Fatalf("New rejected a retention SQS can delay without Scheduler: %v", err)
 	}
-	config.Retention = 0
-	config.Retentions = map[string]time.Duration{"long": time.Hour}
-	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
-		t.Fatal("New accepted a workflow retention over 15 minutes without Scheduler")
+	config.DataRetention, config.MetadataRetention = 0, 30*24*time.Hour
+	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err != nil {
+		t.Fatalf("New rejected a metadata retention without Scheduler: %v", err)
 	}
-	config.Retentions = nil
-	config.Retention = -time.Second
-	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
-		t.Fatal("New accepted a negative retention")
+	for _, negative := range []Config{{DataRetention: -time.Second}, {MetadataRetention: -time.Second}} {
+		negative.BaseURL, negative.TableName, negative.QueueURL = testBaseURL, "workflow", testQueueURL
+		if _, err := newWorld(negative, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
+			t.Fatal("New accepted a negative retention")
+		}
 	}
 }
 
@@ -110,11 +111,11 @@ func TestRetentionDynamo(t *testing.T) {
 	client := dynamoClient(t)
 	queue, schedules := &fakeSQS{}, newFakeScheduler()
 	world, err := newWorld(Config{
-		BaseURL:   testBaseURL,
-		TableName: newTable(t, client),
-		QueueURL:  testQueueURL,
-		Scheduler: &SchedulerConfig{TargetARN: "arn:aws:sqs:us-east-1:000000000000:workflow", RoleARN: "arn:aws:iam::000000000000:role/scheduler"},
-		Retention: time.Hour,
+		BaseURL:       testBaseURL,
+		TableName:     newTable(t, client),
+		QueueURL:      testQueueURL,
+		Scheduler:     &SchedulerConfig{TargetARN: "arn:aws:sqs:us-east-1:000000000000:workflow", RoleARN: "arn:aws:iam::000000000000:role/scheduler"},
+		DataRetention: time.Hour,
 	}, client, queue, schedules)
 	if err != nil {
 		t.Fatal(err)
@@ -195,4 +196,69 @@ func seedRun(t *testing.T, dynamo *fakeDynamo, runID, hookID, token string, expi
 		}
 	}
 	return ids
+}
+
+// TestMetadataRetentionDynamo finishes runs on DynamoDB Local and checks
+// that every item of a run gets the ttl that deletes it, held to a retained
+// hook token's end.
+func TestMetadataRetentionDynamo(t *testing.T) {
+	client := dynamoClient(t)
+	world, err := newWorld(Config{BaseURL: testBaseURL, TableName: newTable(t, client), QueueURL: testQueueURL, MetadataRetention: time.Hour}, client, &fakeSQS{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	retained := time.Now().Add(3 * time.Hour).UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		hook string
+		want func(completed time.Time) time.Time
+	}{
+		{`{"token":"plain"}`, func(completed time.Time) time.Time { return completed.Add(time.Hour) }},
+		{`{"token":"kept","tokenRetentionUntil":"` + retained.Format(time.RFC3339) + `"}`, func(time.Time) time.Time { return retained }},
+	} {
+		runID := worlds.NewRunID()
+		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention", Input: []byte(`"input"`)}); err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range []worlds.EventsCreateRequest{
+			{EventType: worlds.EventTypeRunStarted},
+			{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: []byte(`{"stepName":"step","input":"aW5wdXQ="}`)},
+			{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_" + string(runID), Data: []byte(tc.hook)},
+			{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"b2s="}`)},
+		} {
+			if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
+				t.Fatalf("EventsCreate(%s): %v", event.EventType, err)
+			}
+		}
+		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := tc.want(*run.CompletedAt).Unix()
+		var items []map[string]ddb.AttributeValue
+		if err := world.query(ctx, &dynamodb.QueryInput{
+			KeyConditionExpression:    awsv2.String("pk = :pk"),
+			ExpressionAttributeValues: map[string]ddb.AttributeValue{":pk": avs(runPartitionKey(string(runID)))},
+			ConsistentRead:            awsv2.Bool(true),
+		}, func(item map[string]ddb.AttributeValue) bool { items = append(items, item); return true }); err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []map[string]ddb.AttributeValue{hookKey("hook_" + string(runID))} {
+			item, found, err := world.item(ctx, k)
+			if err != nil || !found {
+				t.Fatalf("hook item: found %v, %v", found, err)
+			}
+			items = append(items, item)
+			token, found, err := world.item(ctx, tokenKey(read(item, "token")))
+			if err != nil || !found {
+				t.Fatalf("token item: found %v, %v", found, err)
+			}
+			items = append(items, token)
+		}
+		for _, item := range items {
+			if got := readInt(item, "ttl"); got != want {
+				t.Errorf("%s %s: ttl %d, want %d", read(item, "pk"), read(item, "sk"), got, want)
+			}
+		}
+	}
 }

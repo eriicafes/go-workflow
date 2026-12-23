@@ -350,7 +350,7 @@ func TestWriteGoPayloadVectors(t *testing.T) {
 		}
 		result["stream"][mode] = base64.StdEncoding.EncodeToString(encoded)
 	}
-	// The messages Go writes for a flow route, as a RemoteExecutor sends
+	// The messages Go writes for a flow route, as a remoteworld.Executor sends
 	// them.
 	result["queue"] = map[string]string{}
 	for name, invoke := range map[string]WorkflowInvokePayload{

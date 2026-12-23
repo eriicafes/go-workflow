@@ -5,7 +5,8 @@ icon: Plug
 sidebarTitle: "world-remote"
 ---
 
-`@workflow/world-remote` exposes a World served by `rpc.HTTPHandler`, or
+`@workflow/world-remote` exposes a World served by `rpc.Handler`, such as a
+World package's `RPC`, or
 any server of the world-remote protocol, as a
 [Workflow SDK](https://workflow-sdk.dev) `World` in JavaScript. It sends its
 operations to the handler's CBOR [RPC endpoint](/docs/reference/http#rpc),
@@ -104,24 +105,27 @@ custom headers.
 ## Backing a Workflow SDK app
 
 A Go World can also run the workflows of a JavaScript app. Give the World a
-`rpc.RemoteExecutor` instead of workflow functions, pointed at the app's flow route, and
+`remoteworld.Executor` instead of workflow functions, pointed at the app's flow route, and
 serve it with the same token the app's World sends:
 
 ```go
-world, err := localworld.Open(localworld.Config{Dir: ".workflow-data"}, rpc.RemoteExecutor{
-	FlowURL: rpc.FlowURLString("https://app.example.com/.well-known/workflow/v1/flow"),
+world, err := localworld.Open(localworld.Config{Dir: ".workflow-data"}, remoteworld.Executor{
+	FlowURL: remoteworld.FlowURLString("https://app.example.com/.well-known/workflow/v1/flow"),
 	Token:   token,
 })
 if err != nil {
 	log.Fatal(err)
 }
-log.Fatal(http.ListenAndServe(":8080", rpc.HTTPHandler(world, "", rpc.WithClientToken(token))))
+if err := world.Prepare(ctx); err != nil {
+	log.Fatal(err)
+}
+log.Fatal(http.ListenAndServe(":8080", localworld.RPC(world, rpc.WithClientToken(token))))
 ```
 
 In the app, set `WORKFLOW_TARGET_WORLD=@workflow/world-remote` with
 `WORKFLOW_REMOTE_URL` and `WORKFLOW_REMOTE_TOKEN`. The SDK queues its messages
 through world-remote, the Go World stores them and serializes each run's flow,
-and the `RemoteExecutor` posts each delivery to the flow route, which
+and the `remoteworld.Executor` posts each delivery to the flow route, which
 world-remote's `createQueueHandler` serves. Step deliveries go to the same route.
 
 The handler refuses a delivery without the token with 401, or one that the
@@ -131,15 +135,16 @@ When `@opentelemetry/api` is installed, each refusal is counted in the SDK's
 `workflow.queue.delivery.refused` counter, with `workflow.queue.refusal_reason`
 set to `no-key` or `wrong-key`. A
 result of `{ timeoutSeconds: n }` asks the Go World for the message again after
-`n` seconds, where `0` is a handoff, and a handler that throws fails the
-delivery, which the World retries.
+`n` seconds, where `0` is a handoff, capped at `remoteworld.MaxRedelivery`, and
+a handler that throws fails the delivery, which the World retries. A 401 fails
+the delivery with `remoteworld.ErrUnauthorized`.
 
 The executor's `Header` is sent with every delivery, for an app behind a proxy
 that needs headers of its own:
 
 ```go
-rpc.RemoteExecutor{
-	FlowURL: rpc.FlowURLString("https://app.example.com/.well-known/workflow/v1/flow"),
+remoteworld.Executor{
+	FlowURL: remoteworld.FlowURLString("https://app.example.com/.well-known/workflow/v1/flow"),
 	Token:   token,
 	Header:  http.Header{"X-Proxy-Key": {proxyKey}},
 }
@@ -159,13 +164,13 @@ returns each deployment's flow route, and set `DeploymentAffinity` on the
 World:
 
 ```go
-flowURL := rpc.FlowURLFunc(func(ctx context.Context, deploymentID string) (string, error) {
+flowURL := remoteworld.FlowURLFunc(func(ctx context.Context, deploymentID string) (string, error) {
 	if deploymentID == "" {
 		return "https://app.example.com/.well-known/workflow/v1/flow", nil
 	}
 	return "https://" + deploymentID + ".app.example.com/.well-known/workflow/v1/flow", nil
 })
-world, err := localworld.Open(localworld.Config{Dir: ".workflow-data", DeploymentAffinity: true}, rpc.RemoteExecutor{
+world, err := localworld.Open(localworld.Config{Dir: ".workflow-data", DeploymentAffinity: true}, remoteworld.Executor{
 	FlowURL: flowURL,
 	Token:   token,
 })
@@ -181,7 +186,7 @@ A Go app does the same with the [remote World](/docs/worlds/remote).
 
 ## Limits
 
-Without a `RemoteExecutor`, deliveries are executed by your Go process, and the
+Without a `remoteworld.Executor`, deliveries are executed by your Go process, and the
 app's flow route receives none. The World's deployment ID is the Go World's.
 
 The Workflow SDK's client operations work against it: `start`, `resumeHook`,

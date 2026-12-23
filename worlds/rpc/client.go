@@ -21,12 +21,12 @@ import (
 // have what they wait for.
 const maxHTTPWait = 10 * time.Second
 
-// NewHTTPClient returns an HTTPClient that calls a World served by
-// HTTPHandler. endpoint is the server's absolute URL followed by the handler's prefix,
+// NewClient returns a Client that calls a World served by
+// Handler. endpoint is the server's absolute URL followed by the handler's prefix,
 // such as http://worker:8081/v1/workflow. It panics when endpoint is not an
 // absolute HTTP URL. Requests use the last of clients, or http.DefaultClient
 // when none is given.
-func NewHTTPClient(endpoint string, clients ...*http.Client) *HTTPClient {
+func NewClient(endpoint string, clients ...*http.Client) *Client {
 	parsed, err := url.ParseRequestURI(endpoint)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		panic("workflow: client endpoint must be an absolute HTTP URL")
@@ -35,14 +35,14 @@ func NewHTTPClient(endpoint string, clients ...*http.Client) *HTTPClient {
 	if len(clients) != 0 {
 		client = clients[len(clients)-1]
 	}
-	return &HTTPClient{endpoint: strings.TrimRight(endpoint, "/"), client: client}
+	return &Client{endpoint: strings.TrimRight(endpoint, "/"), client: client}
 }
 
-// HTTPClient calls a World served by HTTPHandler over its RPC. It is a
+// Client calls a World served by Handler over its RPC. It is a
 // Client, and calls the World's storage, queue and stream methods, so a World
-// served by another process, such as worlds/remote's, is the HTTPClient and
+// served by another process, such as worlds/remote's, is the Client and
 // what the World reports of itself.
-type HTTPClient struct {
+type Client struct {
 	endpoint string
 	client   *http.Client
 	mutex    sync.Mutex
@@ -54,11 +54,11 @@ type HTTPClient struct {
 	runKeys sync.Map
 }
 
-func (c *HTTPClient) call(ctx context.Context, method string, input, output any) error {
+func (c *Client) call(ctx context.Context, method string, input, output any) error {
 	return callRPC(ctx, c.client, c.endpoint, method, input, output)
 }
 
-// callRPC calls method on the World that HTTPHandler serves at endpoint,
+// callRPC calls method on the World that Handler serves at endpoint,
 // the server's URL followed by the handler's prefix, with client, and
 // decodes the result into output unless it is nil. A failed call returns
 // the error the server's World returned, such as a *HookNotFoundError.
@@ -106,61 +106,61 @@ func callRPC(ctx context.Context, client *http.Client, endpoint, method string, 
 	return nil
 }
 
-func (c *HTTPClient) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
+func (c *Client) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
 	var output worlds.Run
 	err := c.call(ctx, "runs.get", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
+func (c *Client) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
 	var output worlds.PaginatedResponse[worlds.Run]
 	err := c.call(ctx, "runs.list", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
+func (c *Client) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
 	input.Timeout = min(input.Timeout, maxHTTPWait)
 	var output worlds.Run
 	err := c.call(ctx, "runs.waitForTerminalStatus", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) error {
+func (c *Client) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) error {
 	return c.call(ctx, "runs.setAttributes", input, nil)
 }
 
-func (c *HTTPClient) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
+func (c *Client) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
 	var output worlds.RunsDeleteDataManyResult
 	err := c.call(ctx, "runs.deleteDataMany", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
+func (c *Client) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
 	var output worlds.Step
 	err := c.call(ctx, "steps.get", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
+func (c *Client) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
 	var output worlds.PaginatedResponse[worlds.Step]
 	err := c.call(ctx, "steps.list", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+func (c *Client) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
 	input.Wait = min(input.Wait, maxHTTPWait)
 	var output worlds.StreamChunksResponse
 	err := c.call(ctx, "streams.getChunks", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+func (c *Client) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
 	var output worlds.StreamInfoResponse
 	err := c.call(ctx, "streams.getInfo", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
+func (c *Client) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
 	var output []string
 	err := c.call(ctx, "streams.list", input, &output)
 	return output, err
@@ -174,7 +174,7 @@ const streamSocketRetryAfter = 5 * time.Minute
 // socket once it opens, and through RPC calls until then, or when the server
 // declines it. A client whose handshake reported that the server serves no
 // stream socket (Features.StreamRead) writes through RPC calls only.
-func (c *HTTPClient) StreamsCreateWriteSession(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
+func (c *Client) StreamsCreateWriteSession(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
 	direct := worlds.NewDirectStreamWriteSession(c, input)
 	c.mutex.Lock()
 	declined := time.Now().Before(c.socketDeclinedUntil)
@@ -188,9 +188,9 @@ func (c *HTTPClient) StreamsCreateWriteSession(ctx context.Context, input worlds
 		return direct, nil
 	}
 	return OpenStreamSocketWriter(ctx, StreamSocketOptions{
-		URL:        target,
-		HTTPClient: c.client,
-		Fallback:   direct,
+		URL:      target,
+		Client:   c.client,
+		Fallback: direct,
 		OnDecline: func() {
 			c.mutex.Lock()
 			c.socketDeclinedUntil = time.Now().Add(streamSocketRetryAfter)
@@ -199,53 +199,53 @@ func (c *HTTPClient) StreamsCreateWriteSession(ctx context.Context, input worlds
 	}), nil
 }
 
-func (c *HTTPClient) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
+func (c *Client) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
 	var hook worlds.Hook
 	err := c.call(ctx, "hooks.get", input, &hook)
 	return hook, err
 }
 
-func (c *HTTPClient) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
+func (c *Client) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
 	var output worlds.Hook
 	err := c.call(ctx, "hooks.getByToken", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) Analytics() worlds.Analytics { return httpAnalytics{client: c} }
+func (c *Client) Analytics() worlds.Analytics { return httpAnalytics{client: c} }
 
-func (c *HTTPClient) RunsCreate(ctx context.Context, input worlds.ClientRunsCreateParams) (worlds.RunID, error) {
+func (c *Client) RunsCreate(ctx context.Context, input worlds.ClientRunsCreateParams) (worlds.RunID, error) {
 	var output worlds.RunID
 	err := c.call(ctx, "client.runs.create", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) RunsCancel(ctx context.Context, input worlds.ClientRunsCancelParams) error {
+func (c *Client) RunsCancel(ctx context.Context, input worlds.ClientRunsCancelParams) error {
 	return c.call(ctx, "client.runs.cancel", input, nil)
 }
 
-func (c *HTTPClient) RunsWake(ctx context.Context, input worlds.ClientRunsWakeParams) (int, error) {
+func (c *Client) RunsWake(ctx context.Context, input worlds.ClientRunsWakeParams) (int, error) {
 	var output int
 	err := c.call(ctx, "client.runs.wake", input, &output)
 	return output, err
 }
 
-func (c *HTTPClient) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
+func (c *Client) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
 	return c.call(ctx, "streams.write", input, nil)
 }
 
-func (c *HTTPClient) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
+func (c *Client) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
 	return c.call(ctx, "streams.writeMulti", input, nil)
 }
 
-func (c *HTTPClient) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
+func (c *Client) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
 	return c.call(ctx, "streams.close", input, nil)
 }
 
-func (c *HTTPClient) HooksResume(ctx context.Context, input worlds.ClientHooksResumeParams) error {
+func (c *Client) HooksResume(ctx context.Context, input worlds.ClientHooksResumeParams) error {
 	return c.call(ctx, "client.hooks.resume", input, nil)
 }
 
-func (c *HTTPClient) RunKeys(ctx context.Context, input worlds.RunKeysParams) (*worlds.RunKeys, error) {
+func (c *Client) RunKeys(ctx context.Context, input worlds.RunKeysParams) (*worlds.RunKeys, error) {
 	if cached, ok := c.runKeys.Load(input.RunID); ok {
 		return cached.(*worlds.RunKeys), nil
 	}
@@ -264,13 +264,13 @@ func (c *HTTPClient) RunKeys(ctx context.Context, input worlds.RunKeysParams) (*
 	return keys, nil
 }
 
-func (c *HTTPClient) RunsNewID(ctx context.Context, input worlds.ClientRunsNewIDParams) (worlds.RunID, error) {
+func (c *Client) RunsNewID(ctx context.Context, input worlds.ClientRunsNewIDParams) (worlds.RunID, error) {
 	var id worlds.RunID
 	err := c.call(ctx, "client.runs.newId", input, &id)
 	return id, err
 }
 
-func (c *HTTPClient) RunsStartDeployment(ctx context.Context, input worlds.ClientRunsStartDeploymentParams) (string, error) {
+func (c *Client) RunsStartDeployment(ctx context.Context, input worlds.ClientRunsStartDeploymentParams) (string, error) {
 	var deploymentID string
 	err := c.call(ctx, "client.runs.startDeployment", input, &deploymentID)
 	return deploymentID, err
@@ -278,7 +278,7 @@ func (c *HTTPClient) RunsStartDeployment(ctx context.Context, input worlds.Clien
 
 // Spec calls world.spec once and returns its result from then on, since a
 // World's spec does not change while it serves.
-func (c *HTTPClient) Spec(ctx context.Context) (worlds.Spec, error) {
+func (c *Client) Spec(ctx context.Context) (worlds.Spec, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	if c.spec != nil {
@@ -294,7 +294,7 @@ func (c *HTTPClient) Spec(ctx context.Context) (worlds.Spec, error) {
 
 // EncryptionKeyForRun returns the key of a run's payloads, which the
 // server's World resolves.
-func (c *HTTPClient) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
+func (c *Client) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
 	var key []byte
 	err := c.call(ctx, "runs.getEncryptionKey", worlds.RunKeysParams{RunID: runID, DeploymentID: deploymentID}, &key)
 	return key, err
@@ -303,7 +303,7 @@ func (c *HTTPClient) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID
 // EventsCreateRun creates the run with an events.create of its run_created,
 // under a new ID when input names none. The server's World records the run's
 // start hook under the run's ID.
-func (c *HTTPClient) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+func (c *Client) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	created := worlds.DataRunCreated{
 		WorkflowName: input.WorkflowName, Input: input.Input, Attributes: input.Attributes, DeploymentID: input.DeploymentID,
 		EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, StartHook: input.StartHook,
@@ -324,55 +324,55 @@ func (c *HTTPClient) EventsCreateRun(ctx context.Context, input worlds.EventRunC
 	return result.EventResult(), err
 }
 
-func (c *HTTPClient) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (c *Client) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	var result wireEventResult
 	err := c.call(ctx, "events.create", newWireEventsCreate(input), &result)
 	return result.EventResult(), err
 }
 
-func (c *HTTPClient) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func (c *Client) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
 	var result wireEventBatchResult
 	err := c.call(ctx, "events.createBatch", input, &result)
 	return result.EventBatchResult(), err
 }
 
-func (c *HTTPClient) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
+func (c *Client) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
 	var event worlds.Event
 	err := c.call(ctx, "events.get", input, &event)
 	return event, err
 }
 
-func (c *HTTPClient) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
+func (c *Client) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
 	var page worlds.EventsListResponse
 	err := c.call(ctx, "events.list", input, &page)
 	return page, err
 }
 
-func (c *HTTPClient) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
+func (c *Client) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
 	var page worlds.PaginatedResponse[worlds.Event]
 	err := c.call(ctx, "events.listByCorrelationId", input, &page)
 	return page, err
 }
 
-func (c *HTTPClient) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
+func (c *Client) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
 	var page worlds.PaginatedResponse[worlds.Hook]
 	err := c.call(ctx, "hooks.list", input, &page)
 	return page, err
 }
 
-func (c *HTTPClient) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
+func (c *Client) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
 	var result worlds.LocksTickResult
 	err := c.call(ctx, "locks.tick", input, &result)
 	return result, err
 }
 
-func (c *HTTPClient) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
+func (c *Client) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
 	var result worlds.QueueResult
 	err := c.call(ctx, "queue.queue", input, &result)
 	return result, err
 }
 
-func (c *HTTPClient) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
+func (c *Client) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
 	var answers []wireQueueBatchResult
 	if err := c.call(ctx, "queue.queueBatch", input, &answers); err != nil {
 		return nil, err
@@ -390,7 +390,7 @@ func (c *HTTPClient) QueueBatch(ctx context.Context, input worlds.QueueBatchPara
 	return results, nil
 }
 
-type httpAnalytics struct{ client *HTTPClient }
+type httpAnalytics struct{ client *Client }
 
 func (a httpAnalytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
 	var output worlds.AnalyticsRun
@@ -479,7 +479,7 @@ type rpcClientError struct {
 
 func newRPCClientError(failure wireError) error {
 	err := rpcClientError{wireError: failure}
-	kinds := append([]RPCErrorKind{{Sentinel: failure.Sentinel, Details: failure.Details}}, failure.Also...)
+	kinds := append([]rpcFailureKind{{Sentinel: failure.Sentinel, Details: failure.Details}}, failure.Also...)
 	for _, named := range kinds {
 		for _, kind := range rpcErrors {
 			if kind.name == named.Sentinel {

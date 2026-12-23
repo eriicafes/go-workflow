@@ -11,7 +11,6 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -43,7 +42,7 @@ func TestQueueHoldsALongDelayWithoutScheduler(t *testing.T) {
 		t.Fatalf("sent = %d messages, first delayed %ds, want one delayed %ds", len(sent), sent[0].DelaySeconds, int32(maxSQSDelay/time.Second))
 	}
 	executor := &recordingExecutor{}
-	response, err := Queue(world, executor)(ctx, events.SQSEvent{Records: []events.SQSMessage{sqsRecord(t, result.MessageID, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_later"}, worlds.QueueOptions{Delay: time.Until(later)}))}})
+	response, err := Flow(world, executor)(ctx, events.SQSEvent{Records: []events.SQSMessage{sqsRecord(t, result.MessageID, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_later"}, worlds.QueueOptions{Delay: time.Until(later)}))}})
 	if err != nil || len(response.BatchItemFailures) != 0 {
 		t.Fatalf("early arrival: response = %+v, err = %v", response, err)
 	}
@@ -202,140 +201,27 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 	}
 }
 
-type routedWorkflow struct {
-	workflow.Struct[struct{}]
-}
-
-type orderedWorkflow struct {
-	workflow.Struct[struct{}]
-}
-
-const (
-	backfillURL = "https://sqs.us-east-1.amazonaws.com/000000000000/backfill"
-	backfillARN = "arn:aws:sqs:us-east-1:000000000000:backfill"
-	orderedURL  = "https://sqs.us-east-1.amazonaws.com/000000000000/ordered"
-	orderedARN  = "arn:aws:sqs:us-east-1:000000000000:ordered"
-	schedARN    = "arn:aws:iam::000000000000:role/scheduler"
-	defaultARN  = "arn:aws:sqs:us-east-1:000000000000:workflow"
-)
-
-func routingWorld(t *testing.T, queue *fakeSQS, schedules *fakeScheduler) *World {
-	t.Helper()
-	world, err := newWorld(Config{
-		BaseURL:   testBaseURL,
-		TableName: "workflow",
-		QueueURL:  testQueueURL,
-		Queues: map[string]QueueConfig{
-			"backfill": {URL: backfillURL, ARN: backfillARN},
-			"ordered":  {URL: orderedURL, ARN: orderedARN},
-		},
-		Routes: worlds.Routes(
-			worlds.Route[routedWorkflow]("backfill"),
-			worlds.Route[*orderedWorkflow]("ordered"),
-		),
-		Scheduler: &SchedulerConfig{TargetARN: defaultARN, RoleARN: schedARN},
-	}, newFakeDynamo(), queue, schedules)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return world
-}
-
-func TestRoutesNameWorkflowsByType(t *testing.T) {
-	routes := worlds.Routes(worlds.Route[routedWorkflow]("backfill"), worlds.Route[*orderedWorkflow]("ordered"))
-	if routes[worlds.WorkflowName[routedWorkflow]()] != "backfill" || routes[worlds.WorkflowName[orderedWorkflow]()] != "ordered" || len(routes) != 2 {
-		t.Fatalf("routes = %v", routes)
-	}
-}
-
-func TestQueueRoutesByWorkflow(t *testing.T) {
+func TestConsumerResendsAnEarlyDelivery(t *testing.T) {
 	ctx := context.Background()
 	queue := &fakeSQS{}
-	world := routingWorld(t, queue, newFakeScheduler())
-
-	if _, err := world.Queue(ctx, testInput(worlds.WorkflowName[routedWorkflow](), worlds.WorkflowInvokePayload{RunID: "wrun_routed"}, worlds.QueueOptions{})); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := world.Queue(ctx, testInput("unrouted", worlds.WorkflowInvokePayload{RunID: "wrun_other"}, worlds.QueueOptions{})); err != nil {
-		t.Fatal(err)
-	}
-	later := time.Now().Add(time.Minute)
-	if _, err := world.Queue(ctx, testInput(worlds.WorkflowName[routedWorkflow](), worlds.WorkflowInvokePayload{RunID: "wrun_routed"}, worlds.QueueOptions{Delay: time.Until(later)})); err != nil {
-		t.Fatal(err)
-	}
-
-	sent := queue.sent()
-	if len(sent) != 3 {
-		t.Fatalf("sent %d messages, want 3", len(sent))
-	}
-	if url := awsv2.ToString(sent[0].QueueUrl); url != backfillURL {
-		t.Errorf("routed delivery went to %s", url)
-	}
-	if url := awsv2.ToString(sent[1].QueueUrl); url != testQueueURL {
-		t.Errorf("unrouted delivery went to %s", url)
-	}
-	// a routed queue keeps the SQS delay
-	if url, delay := awsv2.ToString(sent[2].QueueUrl), sent[2].DelaySeconds; url != backfillURL || delay < 59 || delay > 60 {
-		t.Errorf("delayed routed delivery went to %s with delay %d", url, delay)
-	}
-}
-
-func TestQueueSchedulesLongDelaysToTheRoutedQueue(t *testing.T) {
-	schedules := newFakeScheduler()
-	world := routingWorld(t, &fakeSQS{}, schedules)
-	later := time.Now().Add(time.Hour)
-	result, err := world.Queue(context.Background(), testInput(worlds.WorkflowName[routedWorkflow](), worlds.WorkflowInvokePayload{RunID: "wrun_routed"}, worlds.QueueOptions{Delay: time.Until(later)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	schedule := schedules.schedules[scheduleName(result.MessageID)]
-	if schedule == nil || awsv2.ToString(schedule.Target.Arn) != backfillARN || schedule.Target.SqsParameters != nil {
-		t.Fatalf("schedule = %+v, want one targeting the backfill queue", schedule)
-	}
-}
-
-func TestConsumerResendsAnEarlyDeliveryToItsQueue(t *testing.T) {
-	ctx := context.Background()
-	queue, schedules := &fakeSQS{}, newFakeScheduler()
-	world := routingWorld(t, queue, schedules)
-	handler := Queue(world, worlds.Functions{})
+	world := testWorld(t, newFakeDynamo(), queue, newFakeScheduler())
+	handler := Flow(world, worlds.Functions{})
 
 	later := time.Now().Add(10 * time.Minute)
-	routed := testInput(worlds.WorkflowName[routedWorkflow](), worlds.WorkflowInvokePayload{RunID: "wrun_routed"}, worlds.QueueOptions{Delay: time.Until(later)})
-	result, err := world.Queue(ctx, routed)
+	input := testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_early"}, worlds.QueueOptions{Delay: time.Until(later)})
+	result, err := world.Queue(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sentBefore := len(queue.sent())
 
-	early := sqsRecord(t, result.MessageID, routed)
-	early.EventSourceARN = backfillARN
-	response, err := handler(ctx, events.SQSEvent{Records: []events.SQSMessage{early}})
+	response, err := handler(ctx, events.SQSEvent{Records: []events.SQSMessage{sqsRecord(t, result.MessageID, input)}})
 	if err != nil || len(response.BatchItemFailures) != 0 {
 		t.Fatalf("response = %+v, err = %v", response, err)
 	}
-
 	sent := queue.sent()
-	if len(sent) != sentBefore+1 || awsv2.ToString(sent[len(sent)-1].QueueUrl) != backfillURL {
-		t.Fatalf("early delivery was not sent again to its queue: %+v", sent[sentBefore:])
-	}
-}
-
-func TestConsumerChangesVisibilityOnTheSourceQueue(t *testing.T) {
-	queue := &fakeSQS{}
-	world := routingWorld(t, queue, newFakeScheduler())
-	record := sqsRecord(t, "missing", testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun"}, worlds.QueueOptions{}))
-	record.EventSourceARN = backfillARN
-	// a record whose queue item is gone is acknowledged, so force a failure
-	// with a broken store instead
-	dynamo := newFakeDynamo()
-	dynamo.getErr = context.DeadlineExceeded
-	world.dynamo = dynamo
-	if _, err := Queue(world, worlds.Functions{})(context.Background(), events.SQSEvent{Records: []events.SQSMessage{record}}); err != nil {
-		t.Fatal(err)
-	}
-	if len(queue.visibility) == 0 || awsv2.ToString(queue.visibility[len(queue.visibility)-1].QueueUrl) != backfillURL {
-		t.Fatalf("visibility changes = %+v, want them on the backfill queue", queue.visibility)
+	if len(sent) != sentBefore+1 || awsv2.ToString(sent[len(sent)-1].QueueUrl) != testQueueURL {
+		t.Fatalf("early delivery was not sent again: %+v", sent[sentBefore:])
 	}
 }
 
