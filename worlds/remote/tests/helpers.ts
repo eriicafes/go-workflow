@@ -48,13 +48,14 @@ export function ulid(): string {
 	return value;
 }
 
-// eventually returns read's result once it stops failing.
-export async function eventually<T>(read: () => Promise<T>): Promise<T> {
+// eventually returns read's result once it stops failing, reading it every
+// 50ms up to attempts more times.
+export async function eventually<T>(read: () => Promise<T>, attempts = 100): Promise<T> {
 	for (let attempt = 0; ; attempt++) {
 		try {
 			return await read();
 		} catch (error) {
-			if (attempt >= 100) throw error;
+			if (attempt >= attempts) throw error;
 			await new Promise((resolve) => setTimeout(resolve, 50));
 		}
 	}

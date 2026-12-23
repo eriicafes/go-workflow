@@ -82,7 +82,8 @@ describe("against a Go World that delivers with worlds.RemoteExecutor", () => {
 		expect(deliveriesOf(runId)).toHaveLength(2);
 	});
 
-	test("retries a delivery whose handler throws", async () => {
+	// The Local World retries a failed delivery after 5s, as Vercel Queues does.
+	test("retries a delivery whose handler throws", { timeout: 15_000 }, async () => {
 		const runId = `wrun_${ulid()}`;
 		let failed = false;
 		answer = (delivered) => {
@@ -93,7 +94,7 @@ describe("against a Go World that delivers with worlds.RemoteExecutor", () => {
 		await world.queue("__wkf_workflow_workflow//./workflows/a//a" as never, { runId } as never);
 		await eventually(async () => {
 			if (deliveriesOf(runId).length < 2) throw new Error("waiting for the retry");
-		});
+		}, 200);
 		expect(deliveriesOf(runId)[1]?.meta).toMatchObject({ attempt: 2, deliveryCount: 2 });
 	});
 
