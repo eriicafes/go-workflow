@@ -374,6 +374,14 @@ var (
 	theCore  *native.Core
 )
 
+// Warm compiles the process's native core, which the first delivery
+// otherwise compiles. Tests call it before their deadlines start: the
+// compile takes seconds under the race detector.
+func Warm(ctx context.Context) error {
+	_, err := nativeCore(ctx)
+	return err
+}
+
 // nativeCore returns the process's native core, compiled once.
 func nativeCore(ctx context.Context) (*native.Core, error) {
 	coreOnce.Do(func() { theCore, coreErr = native.New(context.WithoutCancel(ctx)) })
