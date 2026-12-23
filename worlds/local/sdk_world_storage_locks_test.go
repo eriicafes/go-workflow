@@ -330,7 +330,7 @@ func TestSDKLockCreatedFailsWhenTheWaitlistIsFull(t *testing.T) {
 	commitCall(t, w, runID, heldCall)
 	// The waitlist filled to its cap by other runs.
 	state := lockStateOf(t, w, "full")
-	for index := range worlds.MaxLockWaiters {
+	for index := range maxLockWaiters {
 		state.LastSeq++
 		state.Entries = append(state.Entries, worlds.LockEntry{RunID: worlds.RunID(fmt.Sprintf("wrun_waiter%d", index)), CorrelationID: "lock_w", Status: worlds.LockEntryQueued, Concurrency: 1, LeaseTTL: time.Hour, Seq: state.LastSeq})
 	}
@@ -405,9 +405,9 @@ func TestSDKLockCallsAreReclaimedWhenTheirRunEnds(t *testing.T) {
 	}
 	// The ended run's late writes take nothing.
 	_, err := writeCall(w, a, lockAcquired(t, w, a, queuedOnOther))
-	expectRefusal(t, err, worlds.ErrEntityConflict, "terminal status")
+	expectRefusal(t, err, worlds.ErrEntityConflict, "terminal state")
 	_, err = writeCall(w, a, newLockCall("db", 1, time.Hour))
-	expectRefusal(t, err, worlds.ErrEntityConflict, "terminal status")
+	expectRefusal(t, err, worlds.ErrEntityConflict, "terminal state")
 }
 
 // SDK: packages/world-local/src/storage/locks.test.ts > locks on the Local World > reclaims a run cancelled out of band
@@ -435,7 +435,7 @@ func TestSDKLockEventsTheWorldMayNotDecide(t *testing.T) {
 
 	runID := newCallRun(t, w)
 	_, err = w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: newLockCall("db", 1, time.Hour)})
-	expectRefusal(t, err, worlds.ErrEventInvalid, "in band")
+	expectRefusal(t, err, worlds.ErrEventInvalid, "(in-band)")
 	_, err = writeCall(w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeLockFailed, CorrelationID: "lock_x", Data: []byte(`{"reason":"waitlist_full"}`)})
 	expectRefusal(t, err, worlds.ErrEventInvalid, "only by the World")
 	for _, bad := range []map[string]any{{"key": ""}, {"concurrency": 0}, {"leaseTtlMs": 1000}} {
@@ -484,3 +484,12 @@ func TestSDKLockKeysAreIndependent(t *testing.T) {
 		t.Fatalf("committed %s, want lock_created", waiting.EventType)
 	}
 }
+
+// ceilSeconds returns d rounded up to the second, as a too_early answer
+// gives its retry.
+func ceilSeconds(d time.Duration) time.Duration {
+	return (d + time.Second - 1).Truncate(time.Second)
+}
+
+// maxLockWaiters is the most calls the World rules let wait on one key.
+const maxLockWaiters = 100_000

@@ -3,9 +3,12 @@
 `awsworld` stores workflow state in one DynamoDB table, delivers queue
 messages through SQS, and uses EventBridge Scheduler for messages due more
 than 15 minutes in the future. Any number of Lambda functions or processes can
-share one table: every append is a DynamoDB transaction that only commits if
-the run's event count is unchanged since it was read, so concurrent writers
-never lose or reorder events and exactly one concurrent hook claimant wins.
+share one table. The Workflow SDK's World rules, run by the native core,
+decide every append from the items they read, and the World commits the
+decision in one DynamoDB transaction conditioned on the version of every item
+read, so concurrent writers never lose or reorder events and exactly one
+concurrent hook claimant wins. A write that loses a race is decided again
+from fresh reads.
 
 ## Usage
 
@@ -129,14 +132,21 @@ that project only keys and `status`:
 
 | Item | `pk` | `sk` |
 |---|---|---|
-| run view and event count | `RUN#<runID>` | `META` |
+| run view, event count and hook IDs | `RUN#<runID>` | `META` |
 | event | `RUN#<runID>` | `EVENT#<slot, 26 digits>` |
 | step | `RUN#<runID>` | `STEP#<stepID>` |
-| completed wait marker | `RUN#<runID>` | `WAIT#<correlationID>` |
+| wait | `RUN#<runID>` | `WAIT#<correlationID>` |
+| deduplicated hook resume | `RUN#<runID>` | `RESUME#<resumeID>` |
+| refused start hook | `RUN#<runID>` | `STARTHOOK` |
+| lock call | `RUN#<runID>` | `LOCKCALL#<correlationID>` |
 | stream state | `RUN#<runID>` | `STREAM#<base64url(name)>` |
 | stream chunk | `RUN#<runID>` | `CHUNK#<base64url(name)>#<index, 10 digits>` |
-| hook, or its disposal once disposed | `HOOK#<hookID>` | `META` |
+| hook | `HOOK#<hookID>` | `META` |
+| hook disposal | `HOOK#<hookID>` | `DISPOSAL` |
 | token owner | `TOKEN#<token>` | `META` |
+| rate limit key | `RATE#<key>` | `META` |
+| lock key state | `LOCK#<key>` | `META` |
+| lock tick | `LOCKTICK#<tickID>` | `META` |
 | queue record | `QUEUE#<messageID>` | `META` |
 | idempotency-key claim | `DEDUPE#<runID>#<base64url(sha256(key))>` | `META` |
 | run's flow lease | `LEASE#<runID>` | `META` |
@@ -166,9 +176,13 @@ do not write to the indexes. All other reads are consistent reads of the base
 table. Stream names are base64url-encoded in keys so names containing `#` do
 not overlap.
 
-A disposed hook's item is replaced by a record of its disposal, which no
-index lists. A finished run's hooks are hidden once their token retention
-ends, and their items are replaced when their token is next claimed.
+Every item the World rules read carries a `version` attribute, which each
+write of the item replaces. A run's `META` item covers its events, hooks and
+lock calls: every append changes it, and it lists the run's hook IDs in
+`hookIds`, so the run's hooks are read without a query. The end of a run
+deletes its waits and its hooks whose token is not retained. A disposed
+hook's `DISPOSAL` item refuses its later deliveries. A finished run's hooks
+are hidden once their token retention ends.
 
 Claims and leases carry a `ttl` attribute (epoch seconds) after which they
 are no longer needed. The World checks their expiry itself, so enabling the
@@ -245,15 +259,20 @@ and `GetQueueAttributes` (for the event source mapping), and, with
   would exceed the limit return an error wrapping `worlds.ErrEventInvalid`
   for appends; nothing is truncated or dropped. Keep large payloads in S3 and
   pass references.
-- **100 actions per transaction (4 MB total).** One append writes the run
-  view, each event, and each changed step, hook, token and wait marker in one
-  transaction. A batch that needs more than 100 actions for its admitted
-  events returns `worlds.ErrEventInvalid` and appends none of them. A stream write holds at most 99 chunks.
+- **100 actions per transaction (4 MB total).** One append writes each event
+  and each item the World rules change in one transaction, with a condition
+  check of each item they read and did not change. A decision that needs more
+  than 100 actions returns `worlds.ErrEventInvalid` and appends nothing,
+  except that deletes of a finished run's hooks and tokens follow the
+  transaction when they do not fit it. A run's end releases all of its hooks
+  and lock calls in one decision, so a run that ends holding many of them can
+  exceed the limit. A lock key's state is one item, so its holders and
+  waiters must fit 400 KB. A stream write holds at most 99 chunks.
 - **15-minute SQS delay.** Queueing a longer delay needs `Scheduler`.
   Without it, the runtime reaches its timers in 15-minute hops, and a longer
   redelivery waits in 15-minute hops too.
-- **Hot keys.** Appends to one run are serialized by its event count and
-  retried with jittered backoff (up to 64 attempts), so heavy concurrent
+- **Hot keys.** Appends to one run are serialized by the version of its
+  `META` item and retried with jittered backoff (up to 64 attempts), so heavy concurrent
   appends to one run trade throughput for retries. Run and hook creation writes to the `RUNS` and
   `HOOKS` index partitions.
 

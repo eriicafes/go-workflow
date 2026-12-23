@@ -230,6 +230,12 @@ func (s *store) updateEventData(event worlds.Event) error {
 	return s.exec("UPDATE events SET doc = ? WHERE run_id = ? AND seq = ?", doc, string(event.RunID), eventSlot(event))
 }
 
+// eventSlot returns the slot of an event this World allocated.
+func eventSlot(event worlds.Event) int {
+	slot, _ := worlds.EventSlot(event.EventID)
+	return int(slot)
+}
+
 // readEvents returns the run's events in slots from..to inclusive, in order.
 func (s *store) readEvents(runID worlds.RunID, from, to int) ([]worlds.Event, error) {
 	from = max(from, 1)
@@ -593,8 +599,10 @@ func (s *store) getResume(runID worlds.RunID, resumeID string) (worlds.HookID, s
 	return worlds.HookID(hookID), digest.String, slot, err == nil, err
 }
 
-func (s *store) putResume(event worlds.Event, digest string) error {
-	return s.exec("INSERT INTO hook_resumes (run_id, resume_id, hook_id, seq, payload_digest) VALUES (?, ?, ?, ?, ?)", string(event.RunID), event.ResumeID, event.CorrelationID, eventSlot(event), nullable(digest))
+// putResume records a deduplicated resume of the run: the hook it resumed,
+// the slot of its hook_received, and its payload's digest.
+func (s *store) putResume(runID worlds.RunID, resumeID string, hookID worlds.HookID, slot int, digest string) error {
+	return s.exec("INSERT INTO hook_resumes (run_id, resume_id, hook_id, seq, payload_digest) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", string(runID), resumeID, string(hookID), slot, nullable(digest))
 }
 
 // Start hook rejections.
@@ -618,9 +626,9 @@ func (s *store) putRejection(runID worlds.RunID, decision worlds.StartHookDecisi
 	return s.exec("INSERT INTO start_hook_rejections (run_id, tag, token, conflicting_run_id) VALUES (?, ?, ?, ?) ON CONFLICT (run_id) DO NOTHING", string(runID), s.tagValue(), decision.Token, string(decision.ConflictingRunID))
 }
 
-// runHooks returns the run's hooks, whatever their tag.
+// runHooks returns the run's hooks, whatever their tag, by ID.
 func (s *store) runHooks(runID worlds.RunID) ([]hookRecord, error) {
-	rows, err := s.q.QueryContext(s.ctx, "SELECT doc FROM hooks WHERE run_id = ? ORDER BY created_at, hook_id", string(runID))
+	rows, err := s.q.QueryContext(s.ctx, "SELECT doc FROM hooks WHERE run_id = ? ORDER BY hook_id", string(runID))
 	if err != nil {
 		return nil, err
 	}

@@ -19,7 +19,7 @@ func TestListsPageStablyWithEqualTimestamps(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := range 20 {
-			if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: fmt.Sprintf("step_%02d", i), Data: []byte(`{}`)}}); err != nil {
+			if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: fmt.Sprintf("step_%02d", i), Data: []byte(`{"stepName":"s"}`)}}); err != nil {
 				t.Fatal(err)
 			}
 		}

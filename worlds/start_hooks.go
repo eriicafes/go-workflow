@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -52,61 +51,6 @@ func (d StartHookDecision) Err() error {
 		return nil
 	}
 	return &HookConflictError{Token: d.Token, RunID: d.ConflictingRunID, Start: true}
-}
-
-// StartHookRejectionRefusal returns the error EventsCreateRun refuses input,
-// a start hook candidate, with once the World recorded rejection for its run
-// ID: the rejection's *HookConflictError, or ErrStartHookRejected when input
-// carries another token.
-func StartHookRejectionRefusal(input EventRunCreatedRequest, rejection StartHookDecision) error {
-	if input.StartHook != nil && rejection.Token != input.StartHook.Token {
-		return fmt.Errorf("%w: run %s was already decided for a different start hook token", ErrStartHookRejected, input.RunID)
-	}
-	return rejection.Err()
-}
-
-// ExistingRunRefusal returns the error EventsCreateRun refuses input with
-// when its run exists, with the start hook its run_created recorded,
-// runCreated, or nil when input repeats its accepted start. A start hook
-// candidate is refused with ErrStartHookRejected, and another creation with
-// ErrRunAlreadyExists.
-func ExistingRunRefusal(runCreated []byte, input EventRunCreatedRequest) error {
-	switch {
-	case repeatsAcceptedStart(runCreated, input):
-		return nil
-	case input.StartHook != nil:
-		return fmt.Errorf("%w: run %s already exists without this start hook", ErrStartHookRejected, input.RunID)
-	}
-	return ErrRunAlreadyExists
-}
-
-// StartHookCandidateExpired reports whether a start hook candidate's run ID
-// is older than StartHookCandidateMaxAge. A run ID that is not a ULID is
-// never expired.
-func StartHookCandidateExpired(runID RunID, now time.Time) bool {
-	created, ok := runIDTime(runID)
-	return ok && now.Sub(created) > StartHookCandidateMaxAge
-}
-
-// repeatsAcceptedStart reports whether input repeats the start of an accepted
-// candidate whose run_created recorded runCreated: both carry a start hook
-// with the same token. A World returns that run_created for it, never
-// ErrRunAlreadyExists.
-func repeatsAcceptedStart(runCreated []byte, input EventRunCreatedRequest) bool {
-	start := RunStartHook(runCreated)
-	return input.StartHook != nil && start != nil && start.Token == input.StartHook.Token
-}
-
-// RunEchoStartHook returns the start hook a run echoes: the one its
-// run_created records, without its metadata.
-func RunEchoStartHook(runCreated []byte) *StartHook {
-	start := RunStartHook(runCreated)
-	if start == nil {
-		return nil
-	}
-	echo := *start
-	echo.Metadata = nil
-	return &echo
 }
 
 // RunStartHook returns the start hook a run_created event records, or nil.

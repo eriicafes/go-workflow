@@ -18,14 +18,14 @@ import (
 )
 
 // runView is the META item of a run partition. Its Run holds no payloads,
-// which its events hold.
+// which its events hold: the run's input is in run_created, and its output
+// or error in the event resultEventID names. The item also holds the IDs of
+// the run's hooks (hookIds), so the run's hooks are read without a query.
 type runView struct {
 	worlds.Run
-	eventCount       int
-	seqInBand        int
-	startedEventID   worlds.EventID
-	cancelledEventID worlds.EventID
-	resultEventID    worlds.EventID
+	eventCount    int
+	seqInBand     int
+	resultEventID worlds.EventID
 }
 
 // stepView is a STEP# item. Its Step holds no payloads, which the events
@@ -35,18 +35,6 @@ type stepView struct {
 	createdEventID worlds.EventID
 	resultEventID  worlds.EventID
 	errorEventID   worlds.EventID
-}
-
-// tokenView is a TOKEN# item. It holds the hook owning a token and, once the
-// hook completed with retention, when ownership lapses.
-type tokenView struct {
-	hookID      worlds.HookID
-	runID       worlds.RunID
-	retainUntil *time.Time
-}
-
-func (t *tokenView) expired(now time.Time) bool {
-	return t != nil && t.retainUntil != nil && !t.retainUntil.After(now)
 }
 
 // indexQuery selects one partition of the list or list_group index,
@@ -173,8 +161,6 @@ func runItem(view runView) map[string]ddb.AttributeValue {
 	setString(item, "deploymentId", run.DeploymentID)
 	setString(item, "encryptionPublicKey", run.EncryptionPublicKey)
 	setString(item, "errorCode", run.ErrorCode)
-	setString(item, "startedEventId", string(view.startedEventID))
-	setString(item, "cancelledEventId", string(view.cancelledEventID))
 	setString(item, "resultEventId", string(view.resultEventID))
 	if run.StartHook != nil {
 		encoded, _ := json.Marshal(run.StartHook)
@@ -216,11 +202,9 @@ func runFromItem(item map[string]ddb.AttributeValue) runView {
 			CompletedAt:         readTimePtr(item, "completedAt"),
 			ExpiredAt:           readTimePtr(item, "expiredAt"),
 		},
-		eventCount:       int(readInt(item, "eventCount")),
-		seqInBand:        int(readInt(item, "inBandCount")),
-		startedEventID:   worlds.EventID(read(item, "startedEventId")),
-		cancelledEventID: worlds.EventID(read(item, "cancelledEventId")),
-		resultEventID:    worlds.EventID(read(item, "resultEventId")),
+		eventCount:    int(readInt(item, "eventCount")),
+		seqInBand:     int(readInt(item, "inBandCount")),
+		resultEventID: worlds.EventID(read(item, "resultEventId")),
 	}
 }
 
@@ -232,7 +216,7 @@ func runUpdate(view runView) (set map[string]ddb.AttributeValue, remove []string
 	for _, name := range []string{"pk", "sk", "runId", "workflowName", "deploymentId", "encryptionPublicKey", "executionContext", "specVersion", "createdAt", "list_pk", "list_sk", "list_group_pk", "list_group_sk"} {
 		delete(item, name)
 	}
-	for _, name := range []string{"resultEventId", "startedAt", "completedAt", "startedEventId", "cancelledEventId"} {
+	for _, name := range []string{"resultEventId", "startedAt", "completedAt", "errorCode"} {
 		if _, ok := item[name]; !ok {
 			remove = append(remove, name)
 		}
@@ -323,34 +307,6 @@ func hookItem(hook worlds.Hook) (map[string]ddb.AttributeValue, error) {
 	return item, nil
 }
 
-// disposalItem replaces a disposed hook's HOOK# item. The item keeps only
-// what refuses the hook's later deliveries and its disposal's event ID, and is
-// in no index.
-func disposalItem(id worlds.HookID, disposal hookDisposal) map[string]ddb.AttributeValue {
-	item := merge(hookKey(string(id)), map[string]ddb.AttributeValue{
-		"runId":           avs(string(disposal.runID)),
-		"disposedEventId": avs(string(disposal.eventID)),
-	})
-	if by := disposal.forcedBy; by != nil {
-		item["forceClaimed"] = &ddb.AttributeValueMemberBOOL{Value: true}
-		item["forceClaimedByRunId"], item["forceClaimedByHookId"] = avs(string(by.RunID)), avs(string(by.HookID))
-	}
-	return item
-}
-
-// isDisposal reports that a HOOK# item records a disposed hook.
-func isDisposal(item map[string]ddb.AttributeValue) bool {
-	return read(item, "disposedEventId") != ""
-}
-
-func disposalFromItem(item map[string]ddb.AttributeValue) *hookDisposal {
-	disposal := &hookDisposal{runID: worlds.RunID(read(item, "runId")), eventID: worlds.EventID(read(item, "disposedEventId"))}
-	if value, ok := item["forceClaimed"].(*ddb.AttributeValueMemberBOOL); ok && value.Value {
-		disposal.forcedBy = &worlds.HookClaimedFrom{RunID: worlds.RunID(read(item, "forceClaimedByRunId")), HookID: worlds.HookID(read(item, "forceClaimedByHookId"))}
-	}
-	return disposal
-}
-
 func hookFromItem(item map[string]ddb.AttributeValue) (worlds.Hook, error) {
 	hook := worlds.Hook{
 		RunID:               worlds.RunID(read(item, "runId")),
@@ -380,33 +336,6 @@ func hookFromItem(item map[string]ddb.AttributeValue) (worlds.Hook, error) {
 	return hook, nil
 }
 
-func tokenItem(token string, view tokenView) map[string]ddb.AttributeValue {
-	item := merge(tokenKey(token), map[string]ddb.AttributeValue{
-		"hookId": avs(string(view.hookID)),
-		"runId":  avs(string(view.runID)),
-	})
-	setTime(item, "tokenRetentionUntil", view.retainUntil)
-	return item
-}
-
-func tokenFromItem(item map[string]ddb.AttributeValue) *tokenView {
-	return &tokenView{hookID: worlds.HookID(read(item, "hookId")), runID: worlds.RunID(read(item, "runId")), retainUntil: readTimePtr(item, "tokenRetentionUntil")}
-}
-
-// tokenCondition requires a token item to still be in the state seen when it
-// was read, so concurrent claims of one token have exactly one winner.
-func tokenCondition(seen *tokenView) (string, map[string]ddb.AttributeValue) {
-	if seen == nil {
-		return "attribute_not_exists(pk)", nil
-	}
-	values := map[string]ddb.AttributeValue{":seenHook": avs(string(seen.hookID))}
-	if seen.retainUntil == nil {
-		return "hookId = :seenHook AND attribute_not_exists(tokenRetentionUntil)", values
-	}
-	values[":seenRetain"] = avs(stamp(*seen.retainUntil))
-	return "hookId = :seenHook AND tokenRetentionUntil = :seenRetain", values
-}
-
 func eventItem(event worlds.Event, slot uint64) map[string]ddb.AttributeValue {
 	item := merge(eventKey(string(event.RunID), slot), map[string]ddb.AttributeValue{
 		"runId":       avs(string(event.RunID)),
@@ -418,6 +347,7 @@ func eventItem(event worlds.Event, slot uint64) map[string]ddb.AttributeValue {
 	setString(item, "correlationId", event.CorrelationID)
 	setString(item, "resumeId", event.ResumeID)
 	setBytes(item, "data", event.Data)
+	setTime(item, "occurredAt", event.OccurredAt)
 	if event.ConsumedThrough != nil {
 		item["consumedThrough"] = &ddb.AttributeValueMemberN{Value: strconv.FormatUint(*event.ConsumedThrough, 10)}
 	}
@@ -439,6 +369,7 @@ func eventFromItem(item map[string]ddb.AttributeValue) worlds.Event {
 		CreatedAt:       readTime(item, "createdAt"),
 		SpecVersion:     int(readInt(item, "specVersion")),
 		ResumeID:        read(item, "resumeId"),
+		OccurredAt:      readTimePtr(item, "occurredAt"),
 	}
 }
 

@@ -105,7 +105,8 @@ func TestLockReleaseAnswersFromTheClosedCall(t *testing.T) {
 }
 
 // TestLockCallsAreReclaimedWhenTheirRunEnds ends a run holding a key's slot
-// and checks the write that ends it hands the slot to the call waiting.
+// and checks the write that ends it closes its calls and hands the slot to
+// the call waiting.
 func TestLockCallsAreReclaimedWhenTheirRunEnds(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
@@ -123,8 +124,8 @@ func TestLockCallsAreReclaimedWhenTheirRunEnds(t *testing.T) {
 	if len(ended.LockHandoffs) != 1 || ended.LockHandoffs[0].RunID != waiter || ended.LockHandoffs[0].FencingToken != 2 {
 		t.Fatalf("run end handoffs = %+v", ended.LockHandoffs)
 	}
-	if calls := count(t, world, `SELECT count(*) FROM workflow_lock_calls WHERE run_id = $1`, holder); calls != 0 {
-		t.Fatalf("ended run keeps %d lock calls", calls)
+	if calls := count(t, world, `SELECT count(*) FROM workflow_lock_calls WHERE run_id = $1 AND closed_reason IS NULL`, holder); calls != 0 {
+		t.Fatalf("ended run keeps %d open lock calls", calls)
 	}
 	state := lockState(t, world, "key")
 	if entry, ok := state.Entries.Get(worlds.LockEntryID(waiter, "lock")); len(state.Entries) != 1 || !ok || entry.Status != worlds.LockEntryGranted {

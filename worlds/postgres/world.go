@@ -24,6 +24,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// DefaultDeploymentID is the deployment the World reports when
+// Config.DeploymentID is empty, as the Workflow SDK's Postgres World does.
+const DefaultDeploymentID = "postgres"
+
 // Config configures the Postgres World.
 type Config struct {
 	// BaseURL is the app's absolute public URL, its origin and any base
@@ -90,6 +94,10 @@ type Config struct {
 	// SkipRecovery leaves the active runs alone when the World starts,
 	// rather than queueing a flow for each of them again.
 	SkipRecovery bool
+	// DeploymentID is the deployment the World reports: runs started without
+	// one record it, and with DeploymentAffinity their deliveries are
+	// addressed to it. Empty uses "postgres".
+	DeploymentID string
 	// DeploymentAffinity declares that the World's executor delivers each
 	// delivery to the deployment its QueueMeta.DeploymentID names, as a
 	// remoteworld.Executor with a FlowURLFunc does. Runs then replay only on
@@ -156,6 +164,8 @@ type World struct {
 	hookRetentionLimit time.Duration
 	// skipRecovery is Config.SkipRecovery.
 	skipRecovery bool
+	// deploymentID is Config.DeploymentID, or its default.
+	deploymentID string
 	// deploymentAffinity is Config.DeploymentAffinity.
 	deploymentAffinity bool
 	// clock is Config.Now.
@@ -270,6 +280,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 		dataRetention:      dataRetention,
 		metadataRetention:  metadataRetention,
 		skipRecovery:       config.SkipRecovery,
+		deploymentID:       cmp.Or(config.DeploymentID, DefaultDeploymentID),
 		deploymentAffinity: config.DeploymentAffinity,
 		clock:              clock,
 	}
@@ -326,7 +337,7 @@ func (w *World) Close() {
 	}
 }
 
-func (*World) DeploymentID() string { return "" }
+func (w *World) DeploymentID() string { return w.deploymentID }
 func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }

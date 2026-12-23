@@ -32,17 +32,13 @@ func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worl
 	return hooks[0], nil
 }
 
-// liveHooks returns the items of the hooks that still exist. A disposed
-// hook's item records only its disposal, and a hook of a finished run whose
-// token retention has lapsed is gone: its item stays until a claim of its
-// token replaces it, since DynamoDB cannot delete a run's hooks with its last
-// event.
+// liveHooks returns the items of the hooks that still exist. A hook of a
+// finished run whose token retention has lapsed is gone, though the World
+// may not have deleted its item yet.
 func (w *World) liveHooks(ctx context.Context, items []map[string]ddb.AttributeValue) ([]map[string]ddb.AttributeValue, error) {
 	keys := make([]map[string]ddb.AttributeValue, 0, len(items))
 	for _, item := range items {
-		if !isDisposal(item) {
-			keys = append(keys, runKey(read(item, "runId")))
-		}
+		keys = append(keys, runKey(read(item, "runId")))
 	}
 	runs, err := w.items(ctx, keys...)
 	if err != nil {
@@ -51,9 +47,6 @@ func (w *World) liveHooks(ctx context.Context, items []map[string]ddb.AttributeV
 	now := w.now()
 	live := make([]map[string]ddb.AttributeValue, 0, len(items))
 	for _, item := range items {
-		if isDisposal(item) {
-			continue
-		}
 		runItem, found := runs[itemID(runKey(read(item, "runId")))]
 		if !found {
 			continue
@@ -69,8 +62,8 @@ func (w *World) liveHooks(ctx context.Context, items []map[string]ddb.AttributeV
 }
 
 func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
-	// A token whose retention has lapsed is unclaimed. The item itself is
-	// replaced by the next claim.
+	// A token whose hook's retention lapsed after its run ended is
+	// unclaimed, though the World may not have deleted its item yet.
 	if err := ctx.Err(); err != nil {
 		return worlds.Hook{}, err
 	}
@@ -81,11 +74,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 	if !found {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: input.Token}
 	}
-	token := tokenFromItem(item)
-	if token.expired(w.now()) {
-		return worlds.Hook{}, &worlds.HookNotFoundError{Token: input.Token}
-	}
-	item, found, err = w.item(ctx, hookKey(string(token.hookID)))
+	item, found, err = w.item(ctx, hookKey(read(item, "hookId")))
 	if err != nil {
 		return worlds.Hook{}, err
 	}

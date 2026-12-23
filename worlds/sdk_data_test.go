@@ -10,44 +10,6 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// SDK: packages/world/src/spec-version.test.ts > requiresNewerWorld > accepts runs at or below the current spec version
-func TestSDKRunsAtOrBelowTheSDKsCurrentSpecVersionAreSupported(t *testing.T) {
-	// 8 is the SDK's current spec version, 4 the one that added attributes,
-	// 1 the legacy one, and 0 a run that records none.
-	for _, version := range []int{8, 4, 1, 0} {
-		if err := worlds.CheckRunSpecVersion("wrun_a", version); err != nil {
-			t.Errorf("CheckRunSpecVersion(%d) = %v", version, err)
-		}
-	}
-}
-
-// SDK: packages/world/src/spec-version.test.ts > requiresNewerWorld > accepts a slot-identity run even though it is above the default
-func TestSDKSlotIdentityRunsAreSupported(t *testing.T) {
-	if err := worlds.CheckRunSpecVersion("wrun_a", 6); err != nil {
-		t.Fatalf("CheckRunSpecVersion(6) = %v", err)
-	}
-}
-
-// SDK: packages/world/src/spec-version.test.ts > spec version constants > the readable ceiling moves with the version we stamp
-func TestSDKTheStampedSpecVersionIsTheHighestSupported(t *testing.T) {
-	// 9 is the SDK's single-orchestrator version, its readable ceiling.
-	if worlds.SpecVersion != 9 {
-		t.Fatalf("SpecVersion = %d, want 9", worlds.SpecVersion)
-	}
-	if stamped := worlds.EventSpecVersion(0); stamped != worlds.SpecVersion || worlds.CheckRunSpecVersion("wrun_a", stamped) != nil {
-		t.Fatalf("a World stamps spec version %d, which it does not read back", stamped)
-	}
-}
-
-// SDK: packages/world/src/slot-identity.test.ts > time is never derived from a slot id > fails validation instead of reporting 56 years of drift
-func TestSDKARunIDMadeOfASlotIsNotAULID(t *testing.T) {
-	body := strings.TrimPrefix(string(worlds.EventIDForSlot(1)), "evnt_")
-	err := worlds.CheckRunCreation(worlds.EventRunCreatedRequest{RunID: worlds.RunID("wrun_" + body), WorkflowName: "w"}, time.Now())
-	if !errors.Is(err, worlds.ErrEventInvalid) || !strings.Contains(err.Error(), "is not wrun_ and a ULID") {
-		t.Fatalf("CheckRunCreation = %v, want the run ID refused as not a ULID", err)
-	}
-}
-
 // SDK: packages/world/src/events.test.ts > hook_created token retention > coerces tokenRetentionUntil to a Date
 func TestSDKHookCreatedReadsTokenRetentionUntilAsATime(t *testing.T) {
 	var created worlds.DataHookCreated

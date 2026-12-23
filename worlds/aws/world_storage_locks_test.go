@@ -181,7 +181,7 @@ func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
 	// An out-of-band write records none.
 	outOfBand := lockEvent(t, worlds.EventTypeWaitCreated, "wait_unmarked", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
 	outOfBand.ConsumedThrough = &through
-	if result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: outOfBand}); err != nil || result.Event != nil {
+	if result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: outOfBand}); err != nil || result.Event == nil || result.Event.ConsumedThrough != nil {
 		t.Fatalf("out-of-band result = %+v err = %v", result, err)
 	}
 	events := allEvents(t, world, runID)
@@ -271,14 +271,7 @@ func TestLockRefusals(t *testing.T) {
 	if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_short", short); !errors.Is(err, worlds.ErrEventInvalid) || !errors.Is(err, worlds.ErrLockCallInvalid) {
 		t.Fatalf("short lease error = %v", err)
 	}
-	wide := call
-	wide.Concurrency = maxLockConcurrency + 1
-	failed, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_wide", wide)
-	var data worlds.DataLockFailed
-	if err != nil || failed.EventType != worlds.EventTypeLockFailed || json.Unmarshal(failed.Data, &data) != nil || data.Reason != "concurrency_too_high" || data.MaxConcurrency == nil || *data.MaxConcurrency != maxLockConcurrency {
-		t.Fatalf("wide call = %+v err = %v", failed, err)
-	}
-	_, err = inBand(t, world, runID, worlds.EventTypeLockAcquired, "lock_unknown", worlds.DataLockAcquired{})
+	_, err := inBand(t, world, runID, worlds.EventTypeLockAcquired, "lock_unknown", worlds.DataLockAcquired{})
 	checkLockRefused(t, "claim of an unknown call", err, worlds.LockCallUnknown)
 	_, err = inBand(t, world, runID, worlds.EventTypeLockReleased, "lock_unknown", worlds.DataLockReleased{FencingToken: 1})
 	checkLockRefused(t, "release of an unknown call", err, worlds.LockCallUnknown)
@@ -292,29 +285,6 @@ func TestLockRefusals(t *testing.T) {
 	setRunSpecVersion(t, world, older, worlds.SpecVersionRateLimits)
 	if _, err := inBand(t, world, older, worlds.EventTypeLockCreated, "lock_old", call); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("spec 10 run error = %v", err)
-	}
-}
-
-func TestLockWaitlistFullAtTheStateBudget(t *testing.T) {
-	world := lockWorld(t)
-	runID := lockRun(t, world, "")
-	call := worlds.DataLockCreated{Key: "crowded", Concurrency: 1, LeaseTTLMs: 60_000}
-	state := worlds.LockKeyState{LastToken: 1, LastSeq: 5000}
-	state.Entries = append(state.Entries, worlds.LockEntry{RunID: "wrun_holder", CorrelationID: "lock_h", Status: worlds.LockEntryHeld, Concurrency: 1, LeaseTTL: time.Hour, FencingToken: 1, HeldAt: time.Now(), LeaseExpiresAt: time.Now().Add(time.Hour)})
-	for index := range 5000 {
-		state.Entries = append(state.Entries, worlds.LockEntry{RunID: worlds.NewRunID(), CorrelationID: "lock_waiting", Status: worlds.LockEntryQueued, Concurrency: 1, LeaseTTL: time.Hour, Seq: uint64(index + 1), RetryAt: time.Now().Add(time.Hour)})
-	}
-	// Trim the waiters to the budget, leaving room for no other call.
-	size := len(mustJSON(t, state))
-	state.Entries = state.Entries[:len(state.Entries)-(size-lockStateBudget)/(size/len(state.Entries))+20]
-	for len(mustJSON(t, state)) > lockStateBudget {
-		state.Entries = state.Entries[:len(state.Entries)-1]
-	}
-	putLockState(t, world, call.Key, state)
-	failed, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_late", call)
-	var data worlds.DataLockFailed
-	if err != nil || failed.EventType != worlds.EventTypeLockFailed || json.Unmarshal(failed.Data, &data) != nil || data.Reason != string(worlds.LockCallWaitlistFull) {
-		t.Fatalf("call on a full key = %+v err = %v", failed, err)
 	}
 }
 
@@ -357,7 +327,7 @@ func TestRunEndReclaimsItsLockCalls(t *testing.T) {
 func TestRunEndReclaimsCallsOnManyKeys(t *testing.T) {
 	world := lockWorld(t)
 	runID := lockRun(t, world, "")
-	keys := maxReclaimKeys + 3
+	keys := 19
 	for index := range keys {
 		call := worlds.DataLockCreated{Key: "key-" + string(rune('a'+index)), Concurrency: 1, LeaseTTLMs: 60_000}
 		if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_"+string(rune('a'+index)), call); err != nil {
@@ -451,7 +421,7 @@ func setRunSpecVersion(t *testing.T, world *World, runID worlds.RunID, version i
 // putLockState stores a lock key's state, as writes would have left it.
 func putLockState(t *testing.T, world *World, lockKey string, state worlds.LockKeyState) {
 	t.Helper()
-	item := merge(lockItemKey(lockKey), map[string]ddb.AttributeValue{"state": avs(string(mustJSON(t, state))), "version": avn(1)})
+	item := merge(lockItemKey(lockKey, ""), map[string]ddb.AttributeValue{"state": avs(string(mustJSON(t, state))), "version": avn(1)})
 	if _, err := world.dynamo.PutItem(context.Background(), &dynamodb.PutItemInput{TableName: awsv2.String(world.config.TableName), Item: item}); err != nil {
 		t.Fatal(err)
 	}
@@ -460,7 +430,7 @@ func putLockState(t *testing.T, world *World, lockKey string, state worlds.LockK
 // lockState reads a lock key's stored state.
 func lockState(t *testing.T, world *World, lockKey string) worlds.LockKeyState {
 	t.Helper()
-	item, found, err := world.item(context.Background(), lockItemKey(lockKey))
+	item, found, err := world.item(context.Background(), lockItemKey(lockKey, ""))
 	if err != nil {
 		t.Fatal(err)
 	}

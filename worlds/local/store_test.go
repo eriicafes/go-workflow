@@ -160,3 +160,6 @@ func TestEventPagesEndAtTheByteCap(t *testing.T) {
 		t.Fatalf("uncapped page = %d events more=%v err=%v", len(whole.Data), whole.HasMore, err)
 	}
 }
+
+// waitData is the data of a wait_created due long after any test ends.
+var waitData = []byte(`{"resumeAt":"2099-01-01T00:00:00.000Z"}`)

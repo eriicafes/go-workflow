@@ -202,9 +202,12 @@ func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 func (w *World) deleteRunData(ctx context.Context, id worlds.RunID) worlds.RunsDeleteDataResult {
 	result := worlds.RunsDeleteDataResult{RunID: id}
 	err := w.inTx(ctx, func(tx pgx.Tx) error {
+		if err := w.lockRecord(ctx, tx, lockOfRun, string(id)); err != nil {
+			return err
+		}
 		var status worlds.Status
 		var expired, purged bool
-		err := tx.QueryRow(ctx, w.q(`SELECT status::text, coalesce(expired_at <= $2, false), data_purged FROM workflow.workflow_runs WHERE id = $1 FOR UPDATE`), id, w.now()).Scan(&status, &expired, &purged)
+		err := tx.QueryRow(ctx, w.q(`SELECT status::text, coalesce(expired_at <= $2, false), data_purged FROM workflow.workflow_runs WHERE id = $1`), id, w.now()).Scan(&status, &expired, &purged)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			result.Outcome = worlds.DeleteDataNotFound

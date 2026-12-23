@@ -75,7 +75,7 @@ func TestSDKRateCreatedCapsAFarDeadline(t *testing.T) {
 		w := callWorld(t)
 		runID := newCallRun(t, w)
 		event := commitCall(t, w, runID, newRateCall(map[string]any{"expiresAt": time.Now().Add(100 * 365 * 24 * time.Hour)}))
-		if expiresAt := decode[rateData](t, event.Data).ExpiresAt; !expiresAt.Equal(time.Now().Add(worlds.MaxRateWait)) {
+		if expiresAt := decode[rateData](t, event.Data).ExpiresAt; !expiresAt.Equal(time.Now().Add(maxRateWait)) {
 			t.Fatalf("expiresAt = %s, want 30 days from now", expiresAt)
 		}
 	})
@@ -213,7 +213,7 @@ func TestSDKRateAcquiredLateKeepsTheBurst(t *testing.T) {
 		commitCall(t, w, runID, newRateCall(call))
 		commitCall(t, w, runID, newRateCall(call))
 		waiting := commitCall(t, w, runID, newRateCall(call))
-		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(worlds.RateGrace(time.Minute, 0) + time.Millisecond)))
+		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(rateGrace(time.Minute, 0) + time.Millisecond)))
 		late := commitCall(t, w, runID, rateAcquired(t, w, runID, waiting))
 		if data := decode[rateData](t, late.Data); data.Burst == nil || *data.Burst != 2 || data.LateWakes != 1 {
 			t.Fatalf("committed %s", late.Data)
@@ -231,7 +231,7 @@ func TestSDKRateAcquiredPastItsGraceIsReservedAgain(t *testing.T) {
 		acquired := rateAcquired(t, w, runID, waiting)
 
 		// Overslept, and meanwhile a third call took the key's next slot.
-		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(worlds.RateGrace(time.Minute, 0) + time.Millisecond)))
+		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(rateGrace(time.Minute, 0) + time.Millisecond)))
 		third := commitCall(t, w, runID, newRateCall(nil))
 		if third.EventType != worlds.EventTypeRateCreated {
 			t.Fatalf("third committed %s", third.EventType)
@@ -259,7 +259,7 @@ func TestSDKRateAcquiredLateOnEveryWakeGoesAheadAtItsLargestGrace(t *testing.T) 
 		w := callWorld(t)
 		runID, waiting := lateTwice(t, w, time.Now().Add(time.Hour))
 		slot := acquireAtOf(t, waiting)
-		time.Sleep(time.Until(slot.Add(worlds.RateGrace(time.Minute, 2) + time.Millisecond)))
+		time.Sleep(time.Until(slot.Add(rateGrace(time.Minute, 2) + time.Millisecond)))
 		through := commitCall(t, w, runID, rateAcquired(t, w, runID, waiting))
 		if through.EventType != worlds.EventTypeRateAcquired || !acquireAtOf(t, through).Equal(slot) {
 			t.Fatalf("committed %s %s", through.EventType, through.Data)
@@ -272,7 +272,7 @@ func TestSDKRateAcquiredPastTheCeilingIsReservedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := callWorld(t)
 		runID, waiting := lateTwice(t, w, time.Now().Add(time.Hour))
-		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(worlds.RateLateAdmitMax(time.Minute) + time.Millisecond)))
+		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(rateLateAdmitMax(time.Minute) + time.Millisecond)))
 		// Another call takes the key's slot, so the call waits behind it.
 		commitCall(t, w, runID, newRateCall(nil))
 		again := commitCall(t, w, runID, rateAcquired(t, w, runID, waiting))
@@ -294,7 +294,7 @@ func TestSDKRateAcquiredLateFailsPastItsDeadline(t *testing.T) {
 		if expiresAt := decode[rateData](t, waiting.Data).ExpiresAt; slot.After(expiresAt) {
 			t.Fatalf("slot %s after the deadline %s", slot, expiresAt)
 		}
-		time.Sleep(time.Until(slot.Add(worlds.RateGrace(time.Minute, 2) + time.Millisecond)))
+		time.Sleep(time.Until(slot.Add(rateGrace(time.Minute, 2) + time.Millisecond)))
 		if failed := commitCall(t, w, runID, rateAcquired(t, w, runID, waiting)); failed.EventType != worlds.EventTypeRateFailed {
 			t.Fatalf("committed %s", failed.EventType)
 		}
@@ -312,7 +312,7 @@ func TestSDKRateEventsTheWorldMayNotDecide(t *testing.T) {
 
 		runID := newCallRun(t, w)
 		_, err = w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: newRateCall(nil)})
-		expectRefusal(t, err, worlds.ErrEventInvalid, "in band")
+		expectRefusal(t, err, worlds.ErrEventInvalid, "(in-band)")
 		_, err = writeCall(w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRateFailed, CorrelationID: "rate_x", Data: []byte(`{}`)})
 		expectRefusal(t, err, worlds.ErrEventInvalid, "only by the World")
 		_, err = writeCall(w, runID, newRateCall(map[string]any{"key": ""}))
@@ -331,7 +331,7 @@ func TestSDKRateCreatedReservesNothingForAFinishedRun(t *testing.T) {
 		runID := newCallRun(t, w)
 		complete(t, w, runID)
 		_, err := writeCall(w, runID, newRateCall(nil))
-		expectRefusal(t, err, worlds.ErrEntityConflict, "terminal status")
+		expectRefusal(t, err, worlds.ErrEntityConflict, "terminal state")
 		other := newCallRun(t, w)
 		if event := commitCall(t, w, other, newRateCall(nil)); event.EventType != worlds.EventTypeRateAcquired {
 			t.Fatalf("committed %s", event.EventType)
@@ -370,9 +370,9 @@ func TestSDKRateAcquiredOnACancelledRunReservesNothing(t *testing.T) {
 		if _, err := w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}}); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(time.Until(slot.Add(worlds.RateGrace(time.Minute, 0) + time.Millisecond)))
+		time.Sleep(time.Until(slot.Add(rateGrace(time.Minute, 0) + time.Millisecond)))
 		_, err := writeCall(w, runID, rateAcquired(t, w, runID, waiting))
-		expectRefusal(t, err, worlds.ErrEntityConflict, "terminal status")
+		expectRefusal(t, err, worlds.ErrEntityConflict, "terminal state")
 		// Another run gets the slot right after the cancelled call's, which
 		// it still holds, not one more interval later.
 		other := newCallRun(t, w)
@@ -465,4 +465,22 @@ func TestSDKRateKeyLetsABurstingCallGoAhead(t *testing.T) {
 			t.Fatalf("committed %s %s", bursting.EventType, bursting.Data)
 		}
 	})
+}
+
+// maxRateWait is the longest a rate limit call may wait for its slot: the
+// World rules cap a later deadline to this long after they decide the call.
+const maxRateWait = 30 * 24 * time.Hour
+
+// rateGrace is how late a rate limit call of period may wake and still go
+// ahead, as the World rules allow: a tenth of the period, between 5 seconds
+// and a minute, doubled for each of its first two late wakes.
+func rateGrace(period time.Duration, lateWakes uint32) time.Duration {
+	first := min(max(5*time.Second, period/10), time.Minute)
+	return first << min(lateWakes, 2)
+}
+
+// rateLateAdmitMax is the latest past its slot a call of period that woke
+// late at the largest grace is still let through.
+func rateLateAdmitMax(period time.Duration) time.Duration {
+	return rateGrace(period, 2) + period
 }

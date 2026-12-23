@@ -749,18 +749,6 @@ func (e *InBandSupersededError) Error() string {
 
 func (e *InBandSupersededError) Unwrap() error { return e.Cause }
 
-// IsEventRefusal reports whether err refuses an event by the transition
-// rules, rather than failing to read or write it.
-func IsEventRefusal(err error) bool {
-	for _, target := range []error{ErrEventInvalid, ErrEntityConflict, ErrEventNotFound, ErrAttributeInvalid, ErrStepNotFound, ErrStepNotStartable, ErrHookNotActive} {
-		if errors.Is(err, target) {
-			return true
-		}
-	}
-	return is[*RunNotSupportedError](err) || is[*TooEarlyError](err) || is[*RunExpiredError](err) ||
-		is[*HookNotFoundError](err) || is[*HookForceClaimedError](err) || is[*HookConflictError](err)
-}
-
 // is reports whether err's chain has an error of type E.
 func is[E error](err error) bool {
 	_, ok := errors.AsType[E](err)

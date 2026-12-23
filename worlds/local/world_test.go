@@ -161,7 +161,7 @@ func TestPersistsAcrossReopen(t *testing.T) {
 			t.Fatalf("closed stream %q after restart = %#v err=%v", name, info, err)
 		}
 	}
-	next, err := reopened.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runPersist, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w"}})
+	next, err := reopened.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runPersist, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: []byte(`{"resumeAt":"2099-01-01T00:00:00.000Z"}`)}})
 	if err != nil || next.EventID != worlds.EventIDForSlot(5) {
 		t.Fatalf("append after reopen = %#v err=%v", next, err)
 	}

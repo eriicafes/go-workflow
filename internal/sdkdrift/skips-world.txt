@@ -26,7 +26,7 @@ packages/world/src/runs.test.ts > BulkCancelWorkflowRunsResultSchema -- bulk run
 packages/world/src/shared.test.ts -- caching of compiled Zod page schemas per module copy; Go decodes pages into worlds.Page.
 packages/world/src/snapshots.test.ts -- the SDK's workflow VM snapshot envelope; go-workflow replays runs from their event log and stores no snapshots.
 packages/world/src/usage.test.ts -- the per-run usage report of the SDK's CLI and web UI (workflow inspect run --usage); go-workflow has no usage report.
-packages/world/src/well-formed.test.ts -- hasLoneSurrogate over UTF-16 strings; Go strings are UTF-8, and lock and rate limit keys are checked with utf8.ValidString, which refuses the bytes a lone surrogate encodes to (SDKValidateLockCallRefusesAKeyThatIsNotWellFormed).
+packages/world/src/well-formed.test.ts -- hasLoneSurrogate over UTF-16 strings; Go strings are UTF-8, and the native core's World rules check lock and rate limit keys.
 
 # packages/world/src/queue.test.ts: the SDK's queue topic names and message
 # payload schemas. Go Worlds deliver worlds.QueueInput through queues of
@@ -57,8 +57,8 @@ packages/world/src/recovery.test.ts > reenqueueActiveRuns > always reports a run
 packages/world/src/recovery.test.ts > reenqueueActiveRuns > issues a single list call over ['pending', 'running'] (not one per status) -- the calls the shared helper makes to a mocked runs.list; each Go World reads its active runs with one query of its own storage.
 
 # packages/world/src/run-retention.test.ts: readRunRetention's report of
-# why it keeps data. worlds.ReadRunRetention returns RetainNone or
-# RetainDefault alone; what a World does with each value is ported in
+# why it keeps data. A run's retention is RetainNone or RetainDefault
+# alone; what a World does with each value is ported in
 # workflowtest's SDKRetention.
 packages/world/src/run-retention.test.ts > readRunRetention > treats "default" as an explicit no-op rather than an unknown value -- the unsupported flag of readRunRetention's result; worlds.Retention reports no raw value or support.
 packages/world/src/run-retention.test.ts > readRunRetention > separates "a duration we cannot scale" from "a value we do not know" -- the wellFormed flag of readRunRetention's result; worlds.Retention reports no well-formedness.
@@ -88,3 +88,17 @@ packages/errors/src/max-events-exceeded-error.test.ts > MaxEventsExceededError >
 packages/errors/src/replay-divergence-error.test.ts -- the SDK's ReplayDivergenceError class and its name-based is(); the native core detects a replay divergence and writes its error, which Go code never sees.
 packages/errors/src/runtime-decryption-error.test.ts -- the SDK's RuntimeDecryptionError class, its docs link and diagnostic context; Go reports a payload that does not decrypt as a wrapped error of internal/envelope.
 packages/errors/src/serialization-error.test.ts > SerializationError > renders the hint as a framed `╰▶ hint:` branch -- framing hints below an error's title; worlds.SerializationError carries no hint, and its message is its title and its cause's message.
+
+# Lock and rate limit calls, a run's creation and its spec version: the
+# native core's World rules decide them for the local, Postgres and AWS
+# Worlds, with their own tests in workflow-sdk-native. worlds keeps only
+# DecideLockRelease, which a lock tick runs, and its tests port the SDK's.
+packages/world/src/locks.test.ts > validateLockCall -- the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/locks.test.ts > decideLockAcquire -- the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/locks.test.ts > the grace > lets a waiter claim its own grant however late -- a call claiming its grant is a lock_acquired, which the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/locks.test.ts > decideLockClose -- the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/locks.test.ts > lockStateEventData -- the event committed for a lock call's state; the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/rate-limits.test.ts -- the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/slot-identity.test.ts > time is never derived from a slot id > fails validation instead of reporting 56 years of drift -- a run ID's check at creation; the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test. The conformance suite checks that a World refuses a run ID that is not a ULID (workflowtest's conformValidation).
+packages/world/src/spec-version.test.ts > spec version constants > the readable ceiling moves with the version we stamp -- refusing a run of a newer spec version; the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.
+packages/world/src/spec-version.test.ts > requiresNewerWorld -- refusing a run of a newer spec version; the native core's World rules decide it (runtime.Decide), and go-workflow's worlds package has no Go copy of the decision to test.

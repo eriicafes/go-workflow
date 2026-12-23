@@ -66,7 +66,7 @@ func TestSchemaQualifiesEveryTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tables int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 16 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 19 {
 		t.Fatalf("tables in %s = %d err=%v", schema, tables, err)
 	}
 }
@@ -90,12 +90,10 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"workflow_events_correlation_id_index",
-		"workflow_events_entity_creation_unique",
-		"workflow_events_hook_resume_unique",
+		"workflow_events_correlation_index",
+		"workflow_hook_disposals_run_id_index",
+		"workflow_hook_tokens_run_id_index",
 		"workflow_hooks_run_id_index",
-		"workflow_hooks_token_claim_unique",
-		"workflow_hooks_token_index",
 		"workflow_queue_claim_index",
 		"workflow_queue_idempotency_key_unique",
 		"workflow_queue_run_id_index",
@@ -104,7 +102,6 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 		"workflow_runs_expired_index",
 		"workflow_runs_name_index",
 		"workflow_runs_status_index",
-		"workflow_start_hook_admissions_created_at_index",
 		"workflow_steps_status_index",
 		"workflow_stream_chunks_run_id_index",
 		"workflow_waits_run_id_index",

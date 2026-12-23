@@ -42,6 +42,9 @@ const schemaLockKey int64 = 0x676f5f776f726b66
 //     schema shares its keys. A lock key's state is json rather than jsonb,
 //     which keeps the order of its entries. workflow_lock_ticks names the
 //     key and deployment of each lock tick.
+//   - A hook token's owner, a disposed hook, a committed hook resume, and a
+//     refused start hook admission each have a table, the records the World
+//     rules read beside the runs, steps, waits, hooks, and keys.
 //
 // A queue row keeps its message across redeliveries: payload holds the SDK
 // queue name, message and options, with the message's creation time and the
@@ -249,6 +252,61 @@ CREATE TABLE workflow.workflow_settings (
 	name varchar PRIMARY KEY,
 	value text NOT NULL
 );
+`, `
+-- The records the World rules read and write beside the runs, steps, waits,
+-- hooks, lock and rate limit keys, and lock calls: each hook token's owner,
+-- each disposed hook, each committed hook resume, and each refused start
+-- hook admission. A token's row holds its owner until a claim takes it or
+-- the owner's run ends without retaining it.
+CREATE TABLE workflow.workflow_hook_tokens (
+	token varchar PRIMARY KEY,
+	hook_id varchar NOT NULL,
+	run_id varchar NOT NULL,
+	retention_until timestamptz
+);
+CREATE INDEX workflow_hook_tokens_run_id_index ON workflow.workflow_hook_tokens (run_id);
+INSERT INTO workflow.workflow_hook_tokens (token, hook_id, run_id, retention_until)
+	SELECT token, hook_id, run_id, token_retention_until FROM workflow.workflow_hooks WHERE claims_token;
+
+CREATE TABLE workflow.workflow_hook_disposals (
+	hook_id varchar PRIMARY KEY,
+	run_id varchar NOT NULL,
+	force_claimed_by bytea
+);
+CREATE INDEX workflow_hook_disposals_run_id_index ON workflow.workflow_hook_disposals (run_id);
+INSERT INTO workflow.workflow_hook_disposals (hook_id, run_id)
+	SELECT DISTINCT correlation_id, run_id FROM workflow.workflow_events WHERE type = 'hook_disposed' AND correlation_id IS NOT NULL
+	ON CONFLICT DO NOTHING;
+
+CREATE TABLE workflow.workflow_hook_resumes (
+	run_id varchar NOT NULL,
+	resume_id varchar NOT NULL,
+	hook_id varchar NOT NULL,
+	slot bigint NOT NULL,
+	payload_digest varchar,
+	PRIMARY KEY (run_id, resume_id)
+);
+INSERT INTO workflow.workflow_hook_resumes (run_id, resume_id, hook_id, slot, payload_digest)
+	SELECT run_id, resume_id, correlation_id, substr(id, 6)::bigint, resume_payload_digest FROM workflow.workflow_events
+	WHERE type = 'hook_received' AND resume_id IS NOT NULL;
+
+CREATE TABLE workflow.workflow_start_hook_rejections (
+	run_id varchar PRIMARY KEY,
+	token varchar NOT NULL,
+	conflicting_run_id varchar NOT NULL
+);
+INSERT INTO workflow.workflow_start_hook_rejections (run_id, token, conflicting_run_id)
+	SELECT run_id, token, conflicting_run_id FROM workflow.workflow_start_hook_admissions WHERE decision = 'rejected' AND conflicting_run_id IS NOT NULL;
+DROP TABLE workflow.workflow_start_hook_admissions;
+
+DROP INDEX workflow.workflow_hooks_token_claim_unique;
+DROP INDEX workflow.workflow_hooks_token_index;
+ALTER TABLE workflow.workflow_hooks DROP COLUMN claims_token;
+DROP INDEX workflow.workflow_events_hook_resume_unique;
+DROP INDEX workflow.workflow_events_entity_creation_unique;
+DROP INDEX workflow.workflow_events_correlation_id_index;
+ALTER TABLE workflow.workflow_events DROP COLUMN resume_payload_digest;
+CREATE INDEX workflow_events_correlation_index ON workflow.workflow_events (run_id, correlation_id, id);
 `}
 
 // qualifier rewrites the "workflow." of the World's statements to its

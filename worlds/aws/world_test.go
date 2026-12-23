@@ -145,11 +145,7 @@ func TestWorldVectors(t *testing.T) {
 			t.Fatal(err)
 		}
 		return world
-	}, workflowtest.Divergences{
-		// The vector's digest is a placeholder, which the SDK's Postgres World
-		// refuses as it does not match the payload.
-		"a hook is created, receives and is disposed": {4: "a resume digest that does not match its payload is refused"},
-	})
+	}, nil)
 }
 
 func TestNewResolvesRunKeysFromItsKeyList(t *testing.T) {

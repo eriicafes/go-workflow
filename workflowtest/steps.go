@@ -19,7 +19,7 @@ func conformSteps(t *testing.T, world worlds.World) {
 	if created.Step == nil || !created.StepCreated || created.Step.StepID != "step_a" || created.Step.StepName != "fetch" || created.Step.Status != worlds.StatusPending || string(created.Step.Input) != `"step-in"` {
 		t.Fatalf("step_created result = %#v step=%#v", created, created.Step)
 	}
-	plain := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait", nil)
+	plain := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait", conformWait)
 	if plain.Step != nil || plain.StepCreated {
 		t.Fatalf("non-step result has step: %#v", plain)
 	}

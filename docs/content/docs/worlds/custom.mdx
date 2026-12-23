@@ -38,21 +38,22 @@ type World interface {
 ## Key requirements
 
 - **Atomic admission.** `EventsCreate` must check the transition rules and
-  append in one atomic operation. A finished run refuses events as
-  `worlds.FinishedRunRefusal` says: a transition or a new step, wait, hook, or
+  append in one atomic operation. A finished run refuses events: a
+  transition or a new step, wait, hook, or
   attribute with `ErrEntityConflict` (also matching a `*RunExpiredError`),
   another attempt or the result of a step that is not running with a
   `*RunExpiredError`, and a `wait_completed` with `ErrEventNotFound`. It still
   records a running step's result or retry. A `wait_completed` needs its
   `wait_created`, and on a run of spec version 9 or later is accepted only in
-  band (`worlds.CheckWaitCompletion`). Check step events with `worlds.CheckStepEvent`: a step event
-  needs its unfinished step, except an inline step's first `step_started`
+  band (`ErrWaitCompletionOutOfBand`). A step event needs its unfinished
+  step, except an inline step's first `step_started`
   (`worlds.StartCreatesStep`), and a `step_started` before its retry is due gets
-  a `*worlds.TooEarlyError`. Check a new run with `worlds.CheckRunCreation` (its
-  ID's ULID and time, and its attributes), and an `attr_set` with
-  `worlds.CheckAttrSet`. The Postgres and AWS Worlds also refuse a resume
-  whose digest does not match its payload (`worlds.CheckResumeDigest`), as the
-  SDK's Postgres World does.
+  a `*worlds.TooEarlyError`. A new run's ID must be a ULID minted within
+  `worlds.RunIDMaxAge` before now and `worlds.RunIDMaxLead` after it, and its
+  attributes within the limits of `worlds.CheckAttributes`; check an
+  `attr_set` with `worlds.CheckAttrSet`. The Postgres and AWS Worlds also
+  refuse a resume whose digest is not `worlds.ResumeDigest` of its payload,
+  as the SDK's Postgres World does.
 - **Batches.** `EventsCreateBatch` refuses the whole batch only for an
   invalid event, a missing run, or a stale fence. Otherwise each event gets
   its own outcome in `Results`, and once one is refused, every later event
@@ -118,12 +119,14 @@ type World interface {
 - **Specification version.** Record a spec version on every run you create
   (`Run.SpecVersion`): the one `EventRunCreatedRequest.SpecVersion` names, or
   `worlds.MintedSpecVersion(Capabilities())` when it names none. Refuse events
-  on a run of a newer spec version with `worlds.CheckRunSpecVersion`.
+  on a run of a spec version newer than `worlds.SpecVersionLocks` with a
+  `*worlds.RunNotSupportedError`.
 - **Resilient start.** A run's first delivery carries its creation
   (`WorkflowInvokePayload.RunInput`), and so does its `run_started`, since a start queues
-  the flow and writes `run_created` at the same time. Call
-  `worlds.CreateRunForStart` for every `run_started`, which creates a run
-  whose `run_created` never landed, and store the event without its data.
+  the flow and writes `run_created` at the same time. A `run_started` whose
+  run does not exist creates the run from its data, with the
+  `run_started`'s spec version and without checking the run ID's time, and
+  every `run_started` is stored without its data.
 - **Deliveries.** `Queue` must not deliver before `QueueOptions.Delay` has
   passed, and must redeliver failed deliveries. Store the `QueuePayload` and
   hand it back unchanged, including `ReplayDivergence` and

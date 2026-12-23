@@ -767,7 +767,7 @@ func TestThrottleWaiter(t *testing.T) {
 func TestClassifyStartHookRefusals(t *testing.T) {
 	disabled := decodeAPIError(http.StatusBadRequest, "application/json", []byte(`{"error":"start-hook-disabled","message":"off"}`))
 	for _, eventType := range []worlds.EventType{worlds.EventTypeRunCreated, worlds.EventTypeRunStarted} {
-		if err := classify(disabled, eventType); !errors.Is(err, worlds.ErrStartHookDisabled) || worlds.IsEventRefusal(err) || errors.Is(err, worlds.ErrStartHookRejected) || worlds.IsRetryableWorldError(err) || statusOf(err) != http.StatusBadRequest {
+		if err := classify(disabled, eventType); !errors.Is(err, worlds.ErrStartHookDisabled) || errors.Is(err, worlds.ErrStartHookRejected) || worlds.IsRetryableWorldError(err) || statusOf(err) != http.StatusBadRequest {
 			t.Fatalf("%s with start-hook-disabled = %v, want ErrStartHookDisabled with the backend's answer and no verdict on the candidate", eventType, err)
 		}
 	}

@@ -1939,15 +1939,13 @@ func childErrorText(err error) string {
 	return fmt.Sprint(err)
 }
 
-// lostCreationWorld refuses every run creation but a run_started's, as a
-// World whose run_created write never landed.
+// lostCreationWorld refuses every run_created, as a World whose run_created
+// write never landed. A first delivery's run_started still creates the run,
+// through EventsCreate.
 type lostCreationWorld struct{ *localtest.Manual }
 
-func (w lostCreationWorld) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
-	if !input.FromRunStarted {
-		return worlds.EventResult{}, &worlds.ThrottleError{Cause: errors.New("creation lost")}
-	}
-	return w.Manual.EventsCreateRun(ctx, input)
+func (w lostCreationWorld) EventsCreateRun(context.Context, worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+	return worlds.EventResult{}, &worlds.ThrottleError{Cause: errors.New("creation lost")}
 }
 
 func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
