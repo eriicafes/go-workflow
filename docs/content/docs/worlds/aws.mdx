@@ -82,7 +82,7 @@ lambdaurl.Start(mux)
 | `QueueURL` | Required. SQS standard queue that carries the World's deliveries. |
 | `Scheduler` | Optional. Delivers work due more than 15 minutes ahead. |
 | `DataRetention` | Optional. How long after a run finishes its data is deleted. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
-| `MetadataRetention` | Optional. How long after a run finishes the run and every item of it are deleted, by the table's TTL. See [Retention](#retention). |
+| `MetadataRetention` | Optional. How long after a run finishes the run and every item of it are deleted. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
 | `MaxLockWaiters` | Optional. The most calls that may wait on one lock key, so its state fits its item. Defaults to 150. See [Limits](#limits). |
 | `MaxLockConcurrency` | Optional. The most concurrency a lock call may ask for, so a key's holders fit its item. Defaults to 500. See [Limits](#limits). |
 | `MaxRunEndRecords` | Optional. The most lock calls closed, lock key states, hooks and tokens a transaction that ends a run, or releases what it still holds, writes. Defaults to 20. See [Limits](#limits). |
@@ -223,24 +223,29 @@ with their IDs, statuses, timestamps and attributes, the payloads in the run's
 each `STREAM#` item empty and closed. The run's `expiredAt` is set first, so its
 payloads read as gone before they are deleted, and `dataPurged` is set last.
 
+The World rules decide what to delete and when, and the World deletes it.
+
 - **`$retention: "0"`.** The commit that finishes the run sets `expiredAt`,
   and the process that appended it deletes the data right after. If that
   fails, it queues an expiry delivery to finish it.
-- **`RunsDeleteDataMany`.** Deletes a finished run's data on demand.
+- **`RunsDeleteDataMany`.** Deletes a finished run's data on demand, one
+  transaction per run.
 - **`Config.DataRetention`.** The commit that finishes the run sets `expiredAt` to
-  its completion time plus `DataRetention`, and the append queues an expiry delivery due then, as a
-  `QUEUE#expire-<runID>` record published like any delivery (through Scheduler
-  beyond 15 minutes, so `New` requires `Scheduler` for a longer retention). Its
-  ID is fixed per run, so a retried append schedules it again rather than
-  twice. The `Flow` handler deletes the data when it is due, and SQS retries a
-  deletion cut short. Changing the retention applies to runs that finish
-  afterwards.
+  its completion time plus `DataRetention`. Changing the retention applies to
+  runs that finish afterwards.
+- **`Config.MetadataRetention`.** The run and every item of it are deleted
+  `MetadataRetention` after it finished, or at the end of a hook's token
+  retention when that is later: its partition, its hooks with their disposals
+  and tokens, its lease and its reclaim message. Lock and rate limit keys stay.
+  Nothing records a deleted run, so its ID can be used again.
 
-`Config.MetadataRetention` sets the `ttl` attribute of every item of a
-finished run to its completion time plus `MetadataRetention`, or to the end of
-a hook's token retention when that is later, so the table's DynamoDB TTL on
-`ttl` deletes the run and everything recorded for it, within about 48 hours of
-that time.
+A finished run with something to expire gets an expiry delivery, a
+`QUEUE#expire-<runID>` record published like any delivery (through Scheduler
+beyond 15 minutes, so `New` requires `Scheduler` for a longer retention), due
+when its data, a hook or the run itself first expires. The `Flow` handler
+deletes what is due, a transaction per decision, releasing what the run still
+holds before deleting it, and queues the delivery again for the next expiry.
+SQS retries a deletion cut short.
 
 A step that settles after its run's data was deleted has its result scrubbed as
 it lands, and a deleted run's streams refuse writes.
@@ -292,7 +297,6 @@ token retention ends.
 Claims and leases carry a `ttl` attribute (epoch seconds) after which they are
 no longer needed. The World checks their expiry itself, so enabling the table's
 TTL on `ttl`, as the Terraform module does, only reclaims their space.
-`Config.MetadataRetention` relies on it to delete finished runs.
 
 Create the table with the [Terraform module](#terraform), or with
 `awsworld.CreateTable(ctx, dynamoClient, name)` for tests and DynamoDB Local.
@@ -364,8 +368,9 @@ Both roles need, on the table and its indexes (`<table-arn>` and
 `<table-arn>/index/*`): `dynamodb:GetItem`, `PutItem`, `UpdateItem`,
 `DeleteItem`, `Query`, and `BatchGetItem`. Both need `sqs:SendMessage` on the
 queue. Both need `dynamodb:BatchWriteItem` to delete a finished run's stream
-chunks, and with `DataRetention` the API role needs `scheduler:CreateSchedule` if
-it cancels runs, since a finished run schedules its own expiry.
+chunks and a deleted run's items, and with `DataRetention` or
+`MetadataRetention` the API role needs `scheduler:CreateSchedule` if it cancels
+runs, since a finished run schedules its own expiry.
 
 The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
 `ChangeMessageVisibility`, and `GetQueueAttributes`, and, with `Scheduler`, `scheduler:CreateSchedule` and

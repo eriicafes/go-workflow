@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,14 +15,18 @@ import (
 // retentionTables are the tables that hold rows of a run.
 var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_queue", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_rejections", "workflow_hook_tokens", "workflow_hook_disposals", "workflow_hook_resumes"}
 
+// TestExpireRuns checks a finished run's data is deleted once
+// Config.DataRetention has passed since it ended, and not before, while its
+// rows stay.
 func TestExpireRuns(t *testing.T) {
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{DataRetention: time.Hour})
+	clock := newTestClock()
+	world := testWorld(t, testPool(t, url, schema), Config{DataRetention: time.Hour, Now: clock.Now})
 	ctx := context.Background()
 
 	done := retentionRun(t, world, "done")
 	// The hook's retained token keeps its row past the run's end.
-	retained := time.Now().Add(time.Hour)
+	retained := clock.Now().Add(2 * time.Hour)
 	writeEvent(t, world, done, worlds.EventTypeHookCreated, "hook_done", worlds.DataHookCreated{Token: "token_done", Metadata: []byte(`"metadata"`), TokenRetentionUntil: &retained})
 	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
 		t.Fatal(err)
@@ -33,27 +39,31 @@ func TestExpireRuns(t *testing.T) {
 	if err != nil || run.ExpiredAt == nil || run.ExpiredAt.Sub(*run.CompletedAt) != time.Hour || string(run.Output) != `"ok"` {
 		t.Fatalf("finished run = %+v, %v", run, err)
 	}
-	if n, err := world.expireRuns(ctx); err != nil || n != 0 {
-		t.Fatalf("expireRuns before retention = %d, %v", n, err)
+	clock.add(time.Hour - time.Millisecond)
+	if due := dueRuns(t, world); len(due) != 0 {
+		t.Fatalf("runs due before the retention passed = %v", due)
+	}
+	expired, err := world.expire(ctx, done)
+	if err != nil || expired.Purged || expired.Deleted || expired.NextAt == nil || !expired.NextAt.Equal(*run.ExpiredAt) {
+		t.Fatalf("expiry before the retention passed = %+v, %v", expired, err)
+	}
+	if purgedData(t, world, done) {
+		t.Fatal("the run was purged before its retention passed")
 	}
 
 	// Once the hour has passed, reads hide the run's data before Worker
 	// deletes it.
-	if _, err := world.pool.Exec(ctx, `UPDATE workflow_runs SET expired_at = now() - interval '1 second' WHERE id = $1`, done); err != nil {
-		t.Fatal(err)
-	}
+	clock.add(time.Millisecond)
 	run, err = world.RunsGet(ctx, worlds.RunsGetParams{RunID: done})
 	if err != nil || run.Input != nil || run.Output != nil {
 		t.Fatalf("expired run before purge = %+v, %v", run, err)
 	}
-	if purgedData(t, world, done) {
-		t.Fatal("the run was purged before Worker ran")
+	if due := dueRuns(t, world); !slices.Equal(due, []worlds.RunID{done}) {
+		t.Fatalf("runs due = %v, want the expired run only", due)
 	}
-	if n, err := world.expireRuns(ctx); err != nil || n != 1 {
-		t.Fatalf("expireRuns = %d, %v; want the expired run only", n, err)
-	}
+	world.expireDue(ctx)
 	if !purgedData(t, world, done) {
-		t.Fatal("expireRuns left the run's data")
+		t.Fatal("expireDue left the run's data")
 	}
 	// Its rows stay, and the chunks go.
 	counts := rowCounts(t, world, done)
@@ -62,9 +72,8 @@ func TestExpireRuns(t *testing.T) {
 			t.Errorf("%s lost the expired run's rows", table)
 		}
 	}
-	var chunks int
-	if err := world.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_stream_chunks WHERE run_id = $1 AND NOT eof`, done).Scan(&chunks); err != nil || chunks != 0 {
-		t.Errorf("stream chunks of the expired run = %d, %v", chunks, err)
+	if chunks := count(t, world, `SELECT count(*) FROM workflow_stream_chunks WHERE run_id = $1 AND NOT eof`, done); chunks != 0 {
+		t.Errorf("stream chunks of the expired run = %d", chunks)
 	}
 	for _, event := range storedEvents(t, world, done) {
 		if payload := worlds.EventPayload(event); payload != nil {
@@ -74,37 +83,63 @@ func TestExpireRuns(t *testing.T) {
 	if run := rowCounts(t, world, alive); run["workflow_runs"] != 1 || purgedData(t, world, alive) {
 		t.Error("a running run was expired")
 	}
+	// Nothing is due again until the hook's retention ends, which deletes
+	// the hook and its token.
+	if due := dueRuns(t, world); len(due) != 0 {
+		t.Fatalf("runs due after the purge = %v", due)
+	}
+	clock.add(time.Hour)
+	world.expireDue(ctx)
+	if hooks := count(t, world, `SELECT count(*) FROM workflow_hooks WHERE run_id = $1`, done); hooks != 0 {
+		t.Fatalf("%d hooks left once their retention ended", hooks)
+	}
+	if tokens := count(t, world, `SELECT count(*) FROM workflow_hook_tokens WHERE run_id = $1`, done); tokens != 0 {
+		t.Fatalf("%d tokens left once their retention ended", tokens)
+	}
 }
 
+// TestMetadataRetentionDeletesFinishedRuns checks a finished run is deleted
+// with every row of it once Config.MetadataRetention has passed, a retained
+// hook holds its run's deletion until its retention ends, lock keys stay,
+// and the deleted run's ID is refused.
 func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: time.Hour})
+	clock := newTestClock()
+	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: time.Hour, Now: clock.Now})
 	ctx := context.Background()
 
 	done := retentionRun(t, world, "swept")
+	if _, err := writeInBand(t, world, done, worlds.EventTypeLockCreated, "lock_swept", lockCreated("key_swept", 1)); err != nil {
+		t.Fatal(err)
+	}
+	writeEvent(t, world, done, worlds.EventTypeHookCreated, "hook_swept", worlds.DataHookCreated{Token: "token_swept"})
+	writeEvent(t, world, done, worlds.EventTypeHookDisposed, "hook_swept", nil)
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
+		t.Fatal(err)
+	}
 	complete(t, world, done)
 	retainedRun := retentionRun(t, world, "retained")
-	retained := time.Now().Add(2 * time.Hour)
+	retained := clock.Now().Add(2 * time.Hour)
 	writeEvent(t, world, retainedRun, worlds.EventTypeHookCreated, "hook_retained", worlds.DataHookCreated{Token: "token_retained", Metadata: []byte(`"m"`), TokenRetentionUntil: &retained})
 	complete(t, world, retainedRun)
 	alive := retentionRun(t, world, "alive")
 
-	if n, err := world.sweepRuns(ctx); err != nil || n != 0 {
-		t.Fatalf("sweepRuns before retention = %d, %v", n, err)
+	clock.add(time.Hour)
+	if due := dueRuns(t, world); len(due) != 0 {
+		t.Fatalf("runs due as the retention ends = %v", due)
 	}
-	if _, err := world.pool.Exec(ctx, `UPDATE workflow_runs SET completed_at = now() - interval '2 hours' WHERE id = ANY($1)`, []string{string(done), string(retainedRun)}); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := world.sweepRuns(ctx); err != nil || n != 1 {
-		t.Fatalf("sweepRuns = %d, %v; want the finished run without a retained hook", n, err)
-	}
+	clock.add(time.Millisecond)
+	world.expireDue(ctx)
 	for table, count := range rowCounts(t, world, done) {
 		if count != 0 {
 			t.Errorf("%s kept %d rows of the deleted run", table, count)
 		}
 	}
+	if state := lockState(t, world, "key_swept"); state.LastToken == 0 || len(state.Entries) != 0 {
+		t.Fatalf("lock key of the deleted run = %+v, want it kept with no entry", state)
+	}
 	if rowCounts(t, world, retainedRun)["workflow_runs"] != 1 || rowCounts(t, world, alive)["workflow_runs"] != 1 {
-		t.Fatal("sweepRuns deleted a run with a retained hook or a live run")
+		t.Fatal("deleted a run with a retained hook or a live run")
 	}
 	// A late write to the deleted run is refused as one to a finished run,
 	// and its queued start does not create it again.
@@ -115,6 +150,96 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	}
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: done, WorkflowName: "retention"}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Fatalf("creating a deleted run again: %v", err)
+	}
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: json.RawMessage(`{"workflowName":"retention","input":"MQ=="}`)}}); err == nil {
+		t.Fatal("a resilient start created a deleted run again")
+	}
+	if rowCounts(t, world, done)["workflow_runs"] != 0 {
+		t.Fatal("the deleted run was created again")
+	}
+
+	// The retained hook holds its run until its retention ends.
+	clock.add(time.Hour - 2*time.Millisecond)
+	world.expireDue(ctx)
+	if rowCounts(t, world, retainedRun)["workflow_runs"] != 1 {
+		t.Fatal("deleted a run whose hook still retains its token")
+	}
+	clock.add(time.Millisecond)
+	world.expireDue(ctx)
+	for table, count := range rowCounts(t, world, retainedRun) {
+		if count != 0 {
+			t.Errorf("%s kept %d rows of the run once its hook's retention ended", table, count)
+		}
+	}
+}
+
+// TestMetadataRetentionReleasesManyLocks checks a run that ended holding
+// more lock calls than one decision releases is deleted once its release
+// is done through reclaims, handing its slots on.
+func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
+	t.Parallel()
+	url, schema := testSchema(t)
+	clock := newTestClock()
+	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: time.Minute, MaxRunEndRecords: 1, Now: clock.Now})
+	holder, waiter := startRun(t, world, "dpl_1"), startRun(t, world, "dpl_1")
+	createLocksAndHooks(t, world, holder, 5)
+	if _, err := writeInBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", lockCreated("key_4", 1)); err != nil {
+		t.Fatal(err)
+	}
+	endAlone(t, world, holder)
+	clock.add(time.Minute + time.Millisecond)
+	expired, err := world.expire(context.Background(), holder)
+	if err != nil || !expired.Deleted {
+		t.Fatalf("expiry = %+v, %v; want the run deleted", expired, err)
+	}
+	for table, count := range rowCounts(t, world, holder) {
+		if count != 0 {
+			t.Errorf("%s kept %d rows of the deleted run", table, count)
+		}
+	}
+	if state := lockState(t, world, "key_4"); len(state.Entries) != 1 || state.Entries[0].RunID != waiter || state.Entries[0].Status != worlds.LockEntryGranted {
+		t.Fatalf("key state = %+v, want lock_w granted", state)
+	}
+	if wakes := count(t, world, `SELECT count(*) FROM workflow_queue WHERE run_id = $1`, waiter); wakes != 1 {
+		t.Fatalf("%d wakes of the waiter queued, want 1", wakes)
+	}
+}
+
+// TestDeleteDataOutcomes checks each outcome of RunsDeleteDataMany: a run
+// deleted, deleted again, skipped while it runs, and an ID of no run.
+func TestDeleteDataOutcomes(t *testing.T) {
+	t.Parallel()
+	url, schema := testSchema(t)
+	world := testWorld(t, testPool(t, url, schema), Config{})
+	ctx := context.Background()
+	done, alive := retentionRun(t, world, "done"), retentionRun(t, world, "alive")
+	complete(t, world, done)
+	missing := worlds.NewRunID()
+	result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{done, alive, missing, "wrun_a.b"}})
+	want := []worlds.RunsDeleteDataResult{
+		{RunID: done, Outcome: worlds.DeleteDataDeleted},
+		{RunID: alive, Outcome: worlds.DeleteDataSkipped, Reason: worlds.DeleteDataRunNotTerminal, Status: worlds.StatusRunning},
+		{RunID: missing, Outcome: worlds.DeleteDataNotFound},
+		{RunID: "wrun_a.b", Outcome: worlds.DeleteDataNotFound},
+	}
+	if err != nil || !slices.Equal(result.Results, want) || result.Summary != (worlds.DeleteDataSummary{Requested: 4, Deleted: 1, Skipped: 1, NotFound: 2}) {
+		t.Fatalf("deletion = %+v, %v", result, err)
+	}
+	if !purgedData(t, world, done) || purgedData(t, world, alive) {
+		t.Fatal("data_purged does not follow the deletion")
+	}
+	again, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{done}})
+	if err != nil || again.Results[0].Outcome != worlds.DeleteDataAlreadyDeleted {
+		t.Fatalf("second deletion = %+v, %v", again, err)
+	}
+	if _, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
+		t.Fatalf("deletion of no run: %v", err)
+	}
+	// A cancelled request deletes nothing and answers its context's error.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := world.RunsDeleteDataMany(cancelled, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{alive}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled deletion: %v", err)
 	}
 }
 
@@ -190,6 +315,38 @@ func TestStartedWorldExpiresRuns(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// testClock is a clock a test moves.
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newTestClock() *testClock {
+	return &testClock{now: time.Now().UTC().Truncate(time.Millisecond)}
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+// dueRuns returns the runs the World's indexes find due.
+func dueRuns(t *testing.T, world *World) []worlds.RunID {
+	t.Helper()
+	ids, err := world.dueRuns(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
 }
 
 // purgedData reports whether a run's rows no longer hold its data.

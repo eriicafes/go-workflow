@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -94,35 +95,9 @@ func runsIndex(workflowName string, status []worlds.Status) indexQuery {
 	return indexQuery{index: listIndex, partition: "RUNS", status: status}
 }
 
+// RunsDeleteDataMany deletes the data of each run as the World rules decide
+// it, in a transaction per run, so a failure leaves the other runs of the
+// request deleted.
 func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
-	if err := worlds.CheckDeleteDataInput(input); err != nil {
-		return worlds.RunsDeleteDataManyResult{}, err
-	}
-	results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
-	for index, id := range input.RunIDs {
-		results[index] = worlds.RunsDeleteDataResult{RunID: id}
-		item, found, err := w.item(ctx, runKey(string(id)))
-		switch {
-		case err != nil:
-			results[index].Outcome, results[index].Code, results[index].Retryable = worlds.DeleteDataFailed, "internal_error", true
-			continue
-		case !found:
-			results[index].Outcome = worlds.DeleteDataNotFound
-			continue
-		}
-		if status := runFromItem(item).Status; !status.Terminal() {
-			results[index].Outcome, results[index].Reason, results[index].Status = worlds.DeleteDataSkipped, worlds.DeleteDataRunNotTerminal, status
-			continue
-		}
-		alreadyExpired, err := w.purgeRun(ctx, id)
-		switch {
-		case err != nil:
-			results[index].Outcome, results[index].Code, results[index].Retryable = worlds.DeleteDataFailed, "internal_error", true
-		case alreadyExpired:
-			results[index].Outcome = worlds.DeleteDataAlreadyDeleted
-		default:
-			results[index].Outcome = worlds.DeleteDataDeleted
-		}
-	}
-	return worlds.NewDeleteDataResult(results), nil
+	return runtime.DeleteRunsData(ctx, input, w.commitCall)
 }

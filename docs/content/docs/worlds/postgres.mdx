@@ -290,16 +290,19 @@ data. Reads hide a run's payloads once `expired_at` has passed.
 - **`RunsDeleteDataMany`.** Deletes a finished run's data on demand, one
   transaction per run.
 - **`Config.DataRetention`.** When a run finishes, its `expired_at` is set to
-  its completion time plus `DataRetention`. Each started World deletes the
-  data of runs past it in the background: at start and then every minute, in
-  batches of 100 with `FOR UPDATE SKIP LOCKED`, so processes sharing the
-  database do not wait on each other. Changing the retention applies to runs
-  that finish afterwards.
-- **`Config.MetadataRetention`.** Each started World also deletes, on the
-  same schedule, the runs that finished longer ago than `MetadataRetention`,
-  with every row of them, and records each in `workflow_swept_runs`, so a late
-  write to one is refused. A run with a hook whose token is still retained is
-  kept until that retention ends.
+  its completion time plus `DataRetention`. Changing the retention applies to
+  runs that finish afterwards.
+- **`Config.MetadataRetention`.** The runs that finished longer ago than
+  `MetadataRetention` are deleted with every row of them, and each is recorded
+  in `workflow_swept_runs`, so a late write to one is refused. A run with a
+  hook whose token is still retained is kept until that retention ends. Lock
+  and rate limit keys stay.
+
+The World rules decide what to delete and when. Each started World finds the
+runs with something due, at start and then every minute, 100 at a time: data
+past `expired_at`, hooks past their token retention, and runs past
+`MetadataRetention`. It deletes what is due for each run in its own
+transaction, releasing what a run still holds before deleting it.
 
 Started Worlds enforce both, so every process sharing the database should set
 the same values.

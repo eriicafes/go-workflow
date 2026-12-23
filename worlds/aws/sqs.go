@@ -215,10 +215,8 @@ func (w *World) deliver(ctx context.Context, runtime executor, body string) erro
 		}
 	}
 	if record.expire {
-		if err := w.expireRun(ctx, record); err != nil {
-			return err
-		}
-		return w.deleteQueueRecord(ctx, message.ID)
+		// The expiry queues the message again, or deletes it.
+		return w.expireRun(ctx, message.ID, record)
 	}
 	if record.reclaim {
 		// The release deletes the record once it ends.

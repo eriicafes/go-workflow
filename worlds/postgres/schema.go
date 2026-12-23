@@ -35,7 +35,7 @@ const schemaLockKey int64 = 0x676f5f776f726b66
 //     empty, and have no owner_id, project_id, or environment. A hook's row
 //     goes when it is disposed or done with its token.
 //   - workflow_runs.data_purged records that a run's rows no longer hold its
-//     data, for Config.DataRetention's background purge.
+//     data, so the World rules do not purge it again.
 //   - There are no snapshot, invocation, dynamic workflow code, or
 //     graphile-worker tables. workflow_queue is Go's own queue.
 //   - Rate limit and lock keys have no scope column: every World sharing a

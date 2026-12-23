@@ -7,7 +7,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
@@ -118,62 +120,32 @@ func matchesRun(run worlds.Run, workflowName string, statuses []worlds.Status) b
 	return (workflowName == "" || run.WorkflowName == workflowName) && (len(statuses) == 0 || slices.Contains(statuses, run.Status))
 }
 
+// RunsDeleteDataMany deletes the data of each run as the World rules decide
+// it, in a write transaction per run.
 func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
-	if err := worlds.CheckDeleteDataInput(input); err != nil {
-		return worlds.RunsDeleteDataManyResult{}, err
-	}
 	if _, err := w.usable(); err != nil {
 		return worlds.RunsDeleteDataManyResult{}, err
 	}
-	results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
 	deleted := false
-	for index, id := range input.RunIDs {
-		result := worlds.RunsDeleteDataResult{RunID: id}
-		if checkID("run ID", string(id)) != nil {
-			// No run is stored under an unsafe ID.
-			result.Outcome = worlds.DeleteDataNotFound
-			results[index] = result
-			continue
-		}
+	result, err := runtime.DeleteRunsData(ctx, input, func(ctx context.Context, call protocol.RulesCall) (protocol.RulesDecision, error) {
+		var decision protocol.RulesDecision
 		err := w.write(ctx, func(s *store) error {
-			run, err := s.getRun(id)
-			switch {
-			case errors.Is(err, worlds.ErrRunNotFound):
-				result.Outcome = worlds.DeleteDataNotFound
-				return nil
-			case err != nil:
+			var err error
+			if decision, err = runtime.Decide(ctx, rulesStore{s}, runtime.NewRulesStart(call, s.clock(), s.tag, w.limits)); err != nil {
 				return err
-			case !run.Status.Terminal():
-				result.Outcome = worlds.DeleteDataSkipped
-				result.Reason, result.Status = worlds.DeleteDataRunNotTerminal, run.Status
-				return nil
 			}
-			// A run whose data was deleted before keeps its first ExpiredAt,
-			// and anything an earlier deletion left behind is deleted again.
-			now := w.clock()
-			result.Outcome = worlds.DeleteDataAlreadyDeleted
-			if !worlds.RunDataExpired(run.Run, now) {
-				result.Outcome = worlds.DeleteDataDeleted
-				run.ExpiredAt = &now
-				if err := s.putRun(run); err != nil {
-					return err
-				}
-			}
-			return s.purgeRun(run)
+			purged, err := s.commit(decision)
+			deleted = deleted || purged
+			return err
 		})
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return worlds.RunsDeleteDataManyResult{}, ctxErr
-			}
-			log.Printf("workflow/local: delete the data of run %s: %v", id, err)
-			result = worlds.RunsDeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: true}
+		if err != nil && ctx.Err() == nil {
+			log.Printf("workflow/local: delete the data of run %s: %v", call.RunsDeleteData.Input.RunID, err)
 		}
-		deleted = deleted || result.Outcome == worlds.DeleteDataDeleted || result.Outcome == worlds.DeleteDataAlreadyDeleted
-		results[index] = result
-	}
+		return decision, err
+	})
 	// The deleted bytes stay in the WAL until it is checkpointed.
 	if deleted {
 		w.maintain(ctx)
 	}
-	return worlds.NewDeleteDataResult(results), nil
+	return result, err
 }

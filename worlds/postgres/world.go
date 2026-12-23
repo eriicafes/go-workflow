@@ -171,10 +171,6 @@ type World struct {
 	// announcing tracks the notifications sent after commits, which Close
 	// waits for.
 	announcing sync.WaitGroup
-	// dataRetention and metadataRetention are Config.DataRetention and
-	// Config.MetadataRetention, or their environment variables.
-	dataRetention     time.Duration
-	metadataRetention time.Duration
 	// limits are the World rules' limits: Config.HookRetentionLimit, and
 	// Config's lock and run end limits.
 	limits runtime.RulesLimits
@@ -282,7 +278,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	}
 	world := &World{
 		qualifier:          schema,
-		limits:             runtime.RulesLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords},
+		limits:             runtime.RulesLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: dataRetention, MetadataRetention: metadataRetention},
 		pool:               pool,
 		baseURL:            baseURL,
 		flowURL:            flowURL,
@@ -293,8 +289,6 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 		concurrency:        config.Concurrency,
 		lease:              config.LeaseDuration,
 		notifier:           newNotifier(pool),
-		dataRetention:      dataRetention,
-		metadataRetention:  metadataRetention,
 		skipRecovery:       config.SkipRecovery,
 		deploymentID:       cmp.Or(config.DeploymentID, DefaultDeploymentID),
 		deploymentAffinity: config.DeploymentAffinity,
@@ -330,7 +324,7 @@ func (w *World) Start(ctx context.Context) error {
 	ctx, w.stop = context.WithCancel(ctx)
 	w.started = true
 	w.workers.Go(func() { w.work(ctx) })
-	if w.dataRetention > 0 || w.metadataRetention > 0 {
+	if w.limits.DataRetention > 0 || w.limits.MetadataRetention > 0 {
 		w.workers.Go(func() { w.retentionLoop(ctx) })
 	}
 	return nil

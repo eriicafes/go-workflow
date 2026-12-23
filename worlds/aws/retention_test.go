@@ -3,12 +3,17 @@ package awsworld
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -22,8 +27,12 @@ func TestRetentionRequiresScheduler(t *testing.T) {
 		t.Fatalf("New rejected a retention SQS can delay without Scheduler: %v", err)
 	}
 	config.DataRetention, config.MetadataRetention = 0, 30*24*time.Hour
+	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
+		t.Fatal("New accepted a metadata retention over 15 minutes without Scheduler")
+	}
+	config.MetadataRetention = 10 * time.Minute
 	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err != nil {
-		t.Fatalf("New rejected a metadata retention without Scheduler: %v", err)
+		t.Fatalf("New rejected a metadata retention SQS can delay without Scheduler: %v", err)
 	}
 	for _, negative := range []Config{{DataRetention: -time.Second}, {MetadataRetention: -time.Second}} {
 		negative.BaseURL, negative.TableName, negative.QueueURL = testBaseURL, "workflow", testQueueURL
@@ -33,134 +42,211 @@ func TestRetentionRequiresScheduler(t *testing.T) {
 	}
 }
 
-func TestScheduleExpiry(t *testing.T) {
-	dynamo, queue := newFakeDynamo(), &fakeSQS{}
-	world := testWorld(t, dynamo, queue, newFakeScheduler())
-	ctx := context.Background()
-	due := time.Now().Add(5 * time.Minute)
-	for _, run := range []worlds.Run{
-		{RunID: "wrun_short", WorkflowName: "short", ExpiredAt: &due},
-		{RunID: "wrun_kept", WorkflowName: "kept"},
-	} {
-		if err := world.scheduleExpiry(ctx, run); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if dynamo.has("expire-wrun_kept") {
-		t.Error("a run without ExpiredAt was scheduled to expire")
-	}
-	record, found, err := world.queueRecord(ctx, "expire-wrun_short")
-	if err != nil || !found || record.notBefore == nil || !record.notBefore.Equal(due) {
-		t.Fatalf("short run's expiry = %+v, %v, %v", record, found, err)
-	}
-	if len(queue.messages) != 1 {
-		t.Fatalf("%d messages, want the short run's expiry through SQS", len(queue.messages))
-	}
-}
-
-// TestExpireRun seeds a finished run's items and runs its expiry delivery.
-func TestExpireRun(t *testing.T) {
-	dynamo, queue, schedules := newFakeDynamo(), &fakeSQS{}, newFakeScheduler()
-	world := testWorld(t, dynamo, queue, schedules)
-	ctx := context.Background()
-
-	expired := time.Now().Add(-time.Minute)
-	done := seedRun(t, dynamo, "wrun_done", "hook_done", "token_done", &expired)
-	kept := seedRun(t, dynamo, "wrun_kept", "hook_kept", "token_kept", nil)
-
-	if err := world.queueExpiry(ctx, "wrun_done", "retention", expired); err != nil {
-		t.Fatal(err)
-	}
-	if err := world.deliver(ctx, nil, awsv2.ToString(queue.messages[0].MessageBody)); err != nil {
-		t.Fatal(err)
-	}
-	if dynamo.has("expire-wrun_done") {
-		t.Error("the expiry record was not deleted")
-	}
-	// The run's items stay, without its payloads.
-	for _, id := range done {
-		if dynamo.items[id] == nil {
-			t.Errorf("%s was deleted", id)
-		}
-	}
-	event := eventFromItem(dynamo.items[done[1]])
-	if payload := worlds.EventPayload(event); payload != nil {
-		t.Errorf("expired run's run_created payload = %s", payload)
-	}
-	if !readBool(dynamo.items[done[0]], "dataPurged") {
-		t.Error("the expired run is not marked purged")
-	}
-	if dynamo.items[itemID(chunkKey("wrun_done", "out", 0))] != nil {
-		t.Error("the expired run's stream chunk was not deleted")
-	}
-	if meta, err := world.streamMeta(ctx, "wrun_done", "out"); err != nil || meta.count != 0 || !meta.closed {
-		t.Errorf("expired run's stream = %+v, %v", meta, err)
-	}
-	if payload := worlds.EventPayload(eventFromItem(dynamo.items[kept[1]])); string(payload) != `"input"` {
-		t.Errorf("another run's payload = %s", payload)
-	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_done"})
-	if err != nil || run.ExpiredAt == nil || run.Input != nil {
-		t.Fatalf("expired run = %+v, %v", run, err)
-	}
-}
-
-// TestRetentionDynamo finishes runs on DynamoDB Local and checks that their
-// expiry deletes their data.
+// TestRetentionDynamo finishes a run on DynamoDB Local and checks that its
+// expiry delivery deletes its data when its expiredAt passes, and not
+// before.
 func TestRetentionDynamo(t *testing.T) {
-	client := dynamoClient(t)
-	queue, schedules := &fakeSQS{}, newFakeScheduler()
-	world, err := newWorld(Config{
-		BaseURL:       testBaseURL,
-		TableName:     newTable(t, client),
-		QueueURL:      testQueueURL,
-		Scheduler:     &SchedulerConfig{TargetARN: "arn:aws:sqs:us-east-1:000000000000:workflow", RoleARN: "arn:aws:iam::000000000000:role/scheduler"},
-		DataRetention: time.Hour,
-	}, client, queue, schedules)
-	if err != nil {
-		t.Fatal(err)
-	}
+	clock := newTestClock()
+	world, schedules := retentionWorld(t, Config{DataRetention: time.Hour, Now: clock.Now})
 	ctx := context.Background()
-	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention", Input: []byte(`"input"`)}); err != nil {
+	runID := retentionRun(t, world, `{"token":"token"}`)
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
-	for _, event := range []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: []byte(`{"stepName":"step","input":"aW5wdXQ="}`)},
-		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook", Data: []byte(`{"token":"token"}`)},
-		{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"b2s="}`)},
-	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
-			t.Fatalf("EventsCreate(%s): %v", event.EventType, err)
-		}
-	}
+	completeRun(t, world, runID)
 	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 	if err != nil || run.ExpiredAt == nil || run.ExpiredAt.Sub(*run.CompletedAt) != time.Hour || run.Output == nil {
 		t.Fatalf("finished run = %+v, %v", run, err)
 	}
-	schedule := schedules.schedules[scheduleName("expire-"+string(runID))]
-	if schedule == nil {
+	due := *run.ExpiredAt
+	if schedules.schedules[scheduleName(fmt.Sprintf("%s-%d", expiryMessageID(runID), due.Unix()))] == nil {
 		t.Fatal("finishing the run scheduled no expiry")
 	}
-	if err := world.deliver(ctx, nil, awsv2.ToString(schedule.Target.Input)); err != nil {
+
+	clock.add(due.Sub(clock.Now()) - time.Millisecond)
+	record := expiryRecord(t, world, runID)
+	if err := world.expireRun(ctx, expiryMessageID(runID), record); err != nil {
 		t.Fatal(err)
 	}
-	// The record is due in an hour, so the delivery is sent on, not run.
 	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || run.Output == nil {
 		t.Fatalf("run before its expiry = %+v, %v", run, err)
 	}
+	if record := expiryRecord(t, world, runID); record.notBefore == nil || !record.notBefore.Equal(due) {
+		t.Fatalf("expiry before it is due = %+v, want it queued again for %v", record, due)
+	}
 
-	if err := world.expireRun(ctx, queueRecord{message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}); err != nil {
+	clock.add(time.Millisecond)
+	if err := world.expireRun(ctx, expiryMessageID(runID), expiryRecord(t, world, runID)); err != nil {
 		t.Fatal(err)
 	}
 	run, err = world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
-	if err != nil || run.Status != worlds.StatusCompleted || run.Input != nil || run.Output != nil || !worlds.RunDataExpired(run, time.Now()) {
+	if err != nil || run.Status != worlds.StatusCompleted || run.Input != nil || run.Output != nil || !worlds.RunDataExpired(run, clock.Now()) {
 		t.Fatalf("expired run = %+v, %v", run, err)
 	}
 	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step"})
 	if err != nil || step.StepName != "step" || step.Input != nil {
 		t.Fatalf("expired run's step = %+v, %v", step, err)
+	}
+	meta, _, err := world.item(ctx, runKey(string(runID)))
+	if err != nil || !readBool(meta, "dataPurged") {
+		t.Fatalf("expired run's META = %v, %v, want it marked purged", meta, err)
+	}
+	if stream, err := world.streamMeta(ctx, runID, "out"); err != nil || stream.count != 0 || !stream.closed {
+		t.Errorf("expired run's stream = %+v, %v", stream, err)
+	}
+	if _, found, err := world.item(ctx, chunkKey(string(runID), "out", 0)); err != nil || found {
+		t.Errorf("expired run's chunk found = %v, %v", found, err)
+	}
+	if _, found, err := world.queueRecord(ctx, expiryMessageID(runID)); err != nil || found {
+		t.Errorf("expiry message found = %v, %v, want it deleted with nothing left to expire", found, err)
+	}
+}
+
+// TestMetadataRetentionDynamo finishes runs on DynamoDB Local and checks
+// that their expiry deletes every item of a run once its metadata retention
+// ends, and not before, held back by a hook whose token is retained longer,
+// and that the lock keys the run used stay.
+func TestMetadataRetentionDynamo(t *testing.T) {
+	clock := newTestClock()
+	world, _ := retentionWorld(t, Config{MetadataRetention: time.Hour, Now: clock.Now})
+	ctx := context.Background()
+	retained := clock.Now().Add(3 * time.Hour).Truncate(time.Second)
+	plain := retentionRun(t, world, `{"token":"plain"}`)
+	kept := retentionRun(t, world, `{"token":"kept","tokenRetentionUntil":"`+retained.Format(time.RFC3339)+`"}`)
+	for _, runID := range []worlds.RunID{plain, kept} {
+		if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock", worlds.DataLockCreated{Key: "key_" + string(runID), Concurrency: 1, LeaseTTLMs: 60_000}); err != nil {
+			t.Fatal(err)
+		}
+		if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("chunk")}); err != nil {
+			t.Fatal(err)
+		}
+		completeRun(t, world, runID)
+	}
+	if _, found, _ := world.item(ctx, hookKey("hook_"+string(kept))); !found {
+		t.Fatal("the run's end deleted a hook whose token is retained")
+	}
+
+	clock.add(time.Hour - time.Millisecond)
+	for _, runID := range []worlds.RunID{plain, kept} {
+		expired, err := runtime.ExpireRun(ctx, runID, world.commitCall)
+		if err != nil || expired.Deleted || expired.NextAt == nil {
+			t.Fatalf("expiry before it is due = %+v, %v", expired, err)
+		}
+		if len(runItems(t, world, runID)) == 0 {
+			t.Fatal("a run was deleted before its retention ended")
+		}
+	}
+
+	clock.add(time.Millisecond)
+	for _, runID := range []worlds.RunID{plain, kept} {
+		if err := world.expireRun(ctx, expiryMessageID(runID), expiryRecord(t, world, runID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkRunDeleted(t, world, plain, "plain")
+	if _, found, _ := world.item(ctx, runKey(string(kept))); !found {
+		t.Fatal("a run was deleted while its hook's token is retained")
+	}
+	if record := expiryRecord(t, world, kept); record.notBefore == nil || !record.notBefore.Equal(retained) {
+		t.Fatalf("retained run's expiry = %+v, want it queued for its token's retention end %v", record, retained)
+	}
+
+	clock.add(retained.Sub(clock.Now()))
+	if err := world.expireRun(ctx, expiryMessageID(kept), expiryRecord(t, world, kept)); err != nil {
+		t.Fatal(err)
+	}
+	checkRunDeleted(t, world, kept, "kept")
+	for _, runID := range []worlds.RunID{plain, kept} {
+		if _, found, err := world.item(ctx, lockItemKey("key_"+string(runID), "")); err != nil || !found {
+			t.Errorf("lock key of a deleted run found = %v, %v, want it kept", found, err)
+		}
+		if _, found, err := world.queueRecord(ctx, expiryMessageID(runID)); err != nil || found {
+			t.Errorf("expiry message of a deleted run found = %v, %v", found, err)
+		}
+	}
+}
+
+// TestMetadataRetentionReleasesManyLocks deletes on DynamoDB Local a run
+// whose end left more lock calls and hooks than one transaction releases:
+// the expiry releases them through reclaims, deletes the run, and wakes the
+// waiter a slot handed to.
+func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
+	clock := newTestClock()
+	world, _ := retentionWorld(t, Config{MetadataRetention: time.Minute, MaxRunEndRecords: 2, Now: clock.Now})
+	ctx := context.Background()
+	holder, waiter := lockRun(t, world, ""), lockRun(t, world, "")
+	const n = 5
+	createLocksAndHooks(t, world, holder, n)
+	if _, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", worlds.DataLockCreated{Key: "key_4", Concurrency: 1, LeaseTTLMs: 60_000}); err != nil {
+		t.Fatal(err)
+	}
+	endAlone(t, world, holder)
+	clock.add(time.Minute)
+	sent := len(world.sqs.(*fakeSQS).sent())
+	expired, err := runtime.ExpireRun(ctx, holder, world.commitCall)
+	if err != nil || !expired.Deleted {
+		t.Fatalf("expiry = %+v, %v, want the run deleted", expired, err)
+	}
+	world.wake(ctx, expired.LockHandoffs)
+	checkRunDeleted(t, world, holder, "holder")
+	for index := range n {
+		if _, found, err := world.item(ctx, hookKey(fmt.Sprintf("hook_%d", index))); err != nil || found {
+			t.Errorf("hook_%d found = %v, %v", index, found, err)
+		}
+	}
+	if state := lockState(t, world, "key_4"); len(state.Entries) != 1 || state.Entries[0].RunID != waiter || state.Entries[0].Status != worlds.LockEntryGranted {
+		t.Fatalf("key state = %+v, want lock_w granted", state)
+	}
+	if wakes := world.sqs.(*fakeSQS).sent()[sent:]; len(wakes) != 1 {
+		t.Fatalf("%d messages sent, want the waiter's wake", len(wakes))
+	}
+}
+
+// TestDeleteDataDynamo deletes runs' data on DynamoDB Local and checks the
+// outcome of each run and the summary.
+func TestDeleteDataDynamo(t *testing.T) {
+	world, _ := retentionWorld(t, Config{})
+	ctx := context.Background()
+	done, alive := retentionRun(t, world, `{"token":"done"}`), retentionRun(t, world, `{"token":"alive"}`)
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
+		t.Fatal(err)
+	}
+	completeRun(t, world, done)
+	missing := worlds.NewRunID()
+	result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{done, alive, missing, "wrun_a.b"}})
+	want := []worlds.RunsDeleteDataResult{
+		{RunID: done, Outcome: worlds.DeleteDataDeleted},
+		{RunID: alive, Outcome: worlds.DeleteDataSkipped, Reason: worlds.DeleteDataRunNotTerminal, Status: worlds.StatusRunning},
+		{RunID: missing, Outcome: worlds.DeleteDataNotFound},
+		{RunID: "wrun_a.b", Outcome: worlds.DeleteDataNotFound},
+	}
+	if err != nil || !slices.Equal(result.Results, want) || result.Summary != (worlds.DeleteDataSummary{Requested: 4, Deleted: 1, Skipped: 1, NotFound: 2}) {
+		t.Fatalf("deletion = %+v, %v", result, err)
+	}
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: done})
+	if err != nil || run.Input != nil || run.Output != nil || run.ExpiredAt == nil {
+		t.Fatalf("deleted run = %+v, %v", run, err)
+	}
+	if stream, err := world.streamMeta(ctx, done, "out"); err != nil || stream.count != 0 || !stream.closed {
+		t.Errorf("deleted run's stream = %+v, %v", stream, err)
+	}
+	for runID, purged := range map[worlds.RunID]bool{done: true, alive: false} {
+		meta, _, err := world.item(ctx, runKey(string(runID)))
+		if err != nil || readBool(meta, "dataPurged") != purged {
+			t.Errorf("%s dataPurged = %v, %v, want %v", runID, readBool(meta, "dataPurged"), err, purged)
+		}
+	}
+	again, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{done}})
+	if err != nil || again.Results[0].Outcome != worlds.DeleteDataAlreadyDeleted {
+		t.Fatalf("second deletion = %+v, %v", again, err)
+	}
+	if _, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
+		t.Fatalf("deletion of no run: %v", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := world.RunsDeleteDataMany(cancelled, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{alive}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled deletion: %v", err)
 	}
 }
 
@@ -208,108 +294,123 @@ func TestRecoverReclaimReleasesWhatAnEndedRunHolds(t *testing.T) {
 	}
 }
 
-// seedRun stores a finished run's view, its run_created event with a
-// payload, a step, a hook, its token, and a stream chunk, and returns their
-// item IDs: the run's view first, then its event.
-func seedRun(t *testing.T, dynamo *fakeDynamo, runID, hookID, token string, expiredAt *time.Time) []string {
+// retentionWorld returns a World on a fresh DynamoDB Local table with
+// config's retention, clock and limits, and its fake scheduler.
+func retentionWorld(t *testing.T, config Config) (*World, *fakeScheduler) {
 	t.Helper()
-	now := time.Now()
-	hook, err := hookItem(worlds.Hook{HookID: worlds.HookID(hookID), RunID: worlds.RunID(runID), Token: token, CreatedAt: now})
+	client := dynamoClient(t)
+	schedules := newFakeScheduler()
+	config.BaseURL, config.TableName, config.QueueURL = testBaseURL, newTable(t, client), testQueueURL
+	config.Scheduler = &SchedulerConfig{TargetARN: "arn:aws:sqs:us-east-1:000000000000:workflow", RoleARN: "arn:aws:iam::000000000000:role/scheduler"}
+	world, err := newWorld(config, client, &fakeSQS{}, schedules)
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := json.Marshal(worlds.DataRunCreated{WorkflowName: "retention", Input: []byte(`"input"`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	items := []map[string]ddb.AttributeValue{
-		runItem(runView{Run: worlds.Run{RunID: worlds.RunID(runID), WorkflowName: "retention", Status: worlds.StatusCompleted, CreatedAt: now, UpdatedAt: now, CompletedAt: &now, ExpiredAt: expiredAt}, eventCount: 1}),
-		eventItem(worlds.Event{RunID: worlds.RunID(runID), EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: created, CreatedAt: now}, 1),
-		stepItem(stepView{Step: worlds.Step{RunID: worlds.RunID(runID), StepID: "step", StepName: "step", Status: worlds.StatusCompleted, CreatedAt: now, UpdatedAt: now}}),
-		hook,
-		merge(tokenKey(token), map[string]ddb.AttributeValue{"hookId": avs(hookID), "runId": avs(runID)}),
-		merge(streamKey(runID, "out"), map[string]ddb.AttributeValue{"name": avs("out"), "count": avn(1), "closed": avbool(false)}),
-		merge(chunkKey(runID, "out", 0), map[string]ddb.AttributeValue{"data": avb([]byte("chunk"))}),
-	}
-	ids := make([]string, len(items)-1)
-	for i, item := range items {
-		id := itemID(item)
-		dynamo.items[id] = item
-		if i < len(ids) {
-			ids[i] = id
-		}
-	}
-	return ids
+	return world, schedules
 }
 
-// TestMetadataRetentionDynamo finishes runs on DynamoDB Local and checks
-// that every item of a run gets the ttl that deletes it, held to a retained
-// hook token's end. The run's end deletes a hook whose token is not
-// retained.
-func TestMetadataRetentionDynamo(t *testing.T) {
-	client := dynamoClient(t)
-	world, err := newWorld(Config{BaseURL: testBaseURL, TableName: newTable(t, client), QueueURL: testQueueURL, MetadataRetention: time.Hour}, client, &fakeSQS{}, nil)
-	if err != nil {
+// retentionRun creates and starts a run with a step and a hook created with
+// hook as its data.
+func retentionRun(t *testing.T, world *World, hook string) worlds.RunID {
+	t.Helper()
+	ctx := context.Background()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention", Input: []byte(`"input"`)}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	retained := time.Now().Add(3 * time.Hour).UTC().Truncate(time.Second)
-	for _, tc := range []struct {
-		hook string
-		want func(completed time.Time) time.Time
-		// kept reports a hook its run's end leaves while its token is
-		// retained.
-		kept bool
-	}{
-		{`{"token":"plain"}`, func(completed time.Time) time.Time { return completed.Add(time.Hour) }, false},
-		{`{"token":"kept","tokenRetentionUntil":"` + retained.Format(time.RFC3339) + `"}`, func(time.Time) time.Time { return retained }, true},
+	for _, event := range []worlds.EventsCreateRequest{
+		{EventType: worlds.EventTypeRunStarted},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: []byte(`{"stepName":"step","input":"aW5wdXQ="}`)},
+		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_" + string(runID), Data: []byte(hook)},
 	} {
-		runID := worlds.NewRunID()
-		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention", Input: []byte(`"input"`)}); err != nil {
-			t.Fatal(err)
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
+			t.Fatalf("EventsCreate(%s): %v", event.EventType, err)
 		}
-		for _, event := range []worlds.EventsCreateRequest{
-			{EventType: worlds.EventTypeRunStarted},
-			{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: []byte(`{"stepName":"step","input":"aW5wdXQ="}`)},
-			{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_" + string(runID), Data: []byte(tc.hook)},
-			{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"b2s="}`)},
-		} {
-			if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
-				t.Fatalf("EventsCreate(%s): %v", event.EventType, err)
-			}
+	}
+	return runID
+}
+
+// completeRun completes runID.
+func completeRun(t *testing.T, world *World, runID worlds.RunID) {
+	t.Helper()
+	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"b2s="}`)}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// expiryRecord returns the expiry message of runID, failing the test when
+// none is queued.
+func expiryRecord(t *testing.T, world *World, runID worlds.RunID) queueRecord {
+	t.Helper()
+	record, found, err := world.queueRecord(context.Background(), expiryMessageID(runID))
+	if err != nil || !found || !record.expire {
+		t.Fatalf("expiry message of %s = %+v, %v, %v", runID, record, found, err)
+	}
+	return record
+}
+
+// runItems returns the items of runID's partition.
+func runItems(t *testing.T, world *World, runID worlds.RunID) []map[string]ddb.AttributeValue {
+	t.Helper()
+	var items []map[string]ddb.AttributeValue
+	if err := world.query(context.Background(), &dynamodb.QueryInput{
+		KeyConditionExpression:    awsv2.String("pk = :pk"),
+		ExpressionAttributeValues: map[string]ddb.AttributeValue{":pk": avs(runPartitionKey(string(runID)))},
+		ConsistentRead:            awsv2.Bool(true),
+	}, func(item map[string]ddb.AttributeValue) bool { items = append(items, item); return true }); err != nil {
+		t.Fatal(err)
+	}
+	return items
+}
+
+// checkRunDeleted fails the test unless no item of runID is left: its
+// partition, its hook and disposal items, and the token items naming it.
+func checkRunDeleted(t *testing.T, world *World, runID worlds.RunID, name string) {
+	t.Helper()
+	ctx := context.Background()
+	if items := runItems(t, world, runID); len(items) != 0 {
+		for _, item := range items {
+			t.Errorf("%s: item %s left", name, read(item, "sk"))
 		}
-		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+	}
+	var left []string
+	pages := dynamodb.NewScanPaginator(world.dynamo.(*dynamodb.Client), &dynamodb.ScanInput{TableName: awsv2.String(world.config.TableName), ConsistentRead: awsv2.Bool(true)})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := tc.want(*run.CompletedAt).Unix()
-		var items []map[string]ddb.AttributeValue
-		if err := world.query(ctx, &dynamodb.QueryInput{
-			KeyConditionExpression:    awsv2.String("pk = :pk"),
-			ExpressionAttributeValues: map[string]ddb.AttributeValue{":pk": avs(runPartitionKey(string(runID)))},
-			ConsistentRead:            awsv2.Bool(true),
-		}, func(item map[string]ddb.AttributeValue) bool { items = append(items, item); return true }); err != nil {
-			t.Fatal(err)
-		}
-		for _, k := range []map[string]ddb.AttributeValue{hookKey("hook_" + string(runID))} {
-			item, found, err := world.item(ctx, k)
-			if err != nil || found != tc.kept {
-				t.Fatalf("hook item: found %v, %v, want %v", found, err, tc.kept)
-			}
-			if !found {
-				continue
-			}
-			items = append(items, item)
-			token, found, err := world.item(ctx, tokenKey(read(item, "token")))
-			if err != nil || !found {
-				t.Fatalf("token item: found %v, %v", found, err)
-			}
-			items = append(items, token)
-		}
-		for _, item := range items {
-			if got := readInt(item, "ttl"); got != want {
-				t.Errorf("%s %s: ttl %d, want %d", read(item, "pk"), read(item, "sk"), got, want)
+		for _, item := range page.Items {
+			if read(item, "runId") == string(runID) {
+				left = append(left, read(item, "pk")+" "+read(item, "sk"))
 			}
 		}
 	}
+	if len(left) != 0 {
+		t.Errorf("%s: items naming the deleted run left: %v", name, left)
+	}
+	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); !errors.Is(err, worlds.ErrRunNotFound) {
+		t.Errorf("%s: deleted run read: %v", name, err)
+	}
+}
+
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newTestClock() *testClock {
+	return &testClock{now: time.Now().UTC().Truncate(time.Millisecond)}
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
 }
