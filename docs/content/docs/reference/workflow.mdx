@@ -481,7 +481,7 @@ func Piped(ctx context.Context, reader StreamReader) error
 | `Values` | S, O | Iterator over a reader's values, each decoded into `T`. |
 | `ReaderFrom` | O | Reader of a new stream that the `Start` it is passed to pipes the iterator into once the run is created. |
 | `ReaderFromBytes` | O | `ReaderFrom` for a byte stream read from an `io.Reader`. |
-| `Piped` | O | Waits for a `ReaderFrom` or `ReaderFromBytes` source to be piped: nil, the pipe's error, or `ErrStreamNotPiped` when its `Start` failed or was refused. |
+| `Piped` | O | Waits for a `ReaderFrom` or `ReaderFromBytes` source to be piped, or for the copy of a run's stream the latest `Start` it was passed to made: nil, the pipe's error, or `ErrStreamNotPiped` when its `Start` failed or was refused. |
 
 ```go
 type WriterOptions struct{ Name string } // empty is the default stream

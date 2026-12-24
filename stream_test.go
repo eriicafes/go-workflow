@@ -713,12 +713,16 @@ type readerHolder struct{ Reader workflow.StreamReader }
 
 type passReaderInput struct {
 	workflow.Struct[workflow.StreamReader]
-	Reader workflow.StreamReader
+	// Text is a reader the Workflow SDK encoded, as devalue text.
+	Text string
 }
 
-// passReader returns the reader its run was started with.
-func passReader(_ context.Context, input passReaderInput) (workflow.StreamReader, error) {
-	return input.Reader, nil
+// passReader decodes the reader its input holds in workflow code, where it
+// names a stream of the run, and returns it.
+func passReader(ctx context.Context, input passReaderInput) (workflow.StreamReader, error) {
+	var holder readerHolder
+	err := devalue.UnmarshalContext(ctx, []byte(input.Text), &holder)
+	return holder.Reader, err
 }
 
 func TestByteStreamsAndBodiesReadAsBytes(t *testing.T) {
@@ -731,16 +735,12 @@ func TestByteStreamsAndBodiesReadAsBytes(t *testing.T) {
 	world := localtest.New(t, registry)
 	ctx, _ := startTicks(t, world)
 
-	// pass decodes a reader the Workflow SDK encoded, passes it through a
-	// run, which writes chunks to the stream it names, and returns it as
-	// the run's result holds it.
+	// pass has a run decode a reader the Workflow SDK encoded and return it,
+	// writes chunks to the stream of the run it names, and returns the
+	// reader as the run's result holds it.
 	pass := func(text, name string, chunks ...[]byte) workflow.StreamReader {
 		t.Helper()
-		var holder readerHolder
-		if err := devalue.Unmarshal([]byte(text), &holder); err != nil {
-			t.Fatal(err)
-		}
-		run, err := workflow.Start(ctx, passReaderInput{Reader: holder.Reader})
+		run, err := workflow.Start(ctx, passReaderInput{Text: text})
 		if err != nil {
 			t.Fatal(err)
 		}

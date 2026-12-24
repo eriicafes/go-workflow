@@ -52,7 +52,9 @@ readers and writers refuse to read or write there. A decoded reader starts at
 its start index, not where the sender stopped. `workflow.ReaderFrom(seq)` and
 `ReaderFromBytes(r)` make readers to pass to `Start`, which pipes the source
 after the run is created; `workflow.Piped` waits for it, and returns
-`ErrStreamNotPiped` when the start failed or was refused.
+`ErrStreamNotPiped` when the start failed or was refused. A reader of a run's
+stream passed to another run's `Start`, from a client, a step or workflow code,
+names a copy in the new run that the start pipes until the stream closes.
 
 ## Workflow tests
 

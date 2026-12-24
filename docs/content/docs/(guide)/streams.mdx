@@ -271,6 +271,42 @@ Readers in the values of a source are piped into the same run. A reader made of
 a source is passed to one `Start` only, outside workflow code, and is not read
 directly.
 
+### Passing a run's stream to another run
+
+A reader of a run's stream passed to another run's `Start` is copied into the
+new run, as the SDK's `start` pipes every `ReadableStream` among its arguments:
+the new run reads a stream of its own, `strm_` and a ULID, that `Start` copies
+the stream into once the run is created, from the reader's start index, and
+waits on for more chunks until the stream is closed. The run the stream belongs
+to keeps it as it was. This holds wherever the reader comes from: a step
+passing a reader of its run's stream to a child it starts, a client passing
+`run.Reader` or a reader from `run.Value`, and workflow code starting a child
+run with a reader of the run's stream, whose copies the step that creates the
+child makes, so they resume where they stopped if the step is retried.
+
+```go
+func Pipeline(ctx context.Context, input PipelineInput) (int, error) {
+	numbers, err := workflow.Step(ctx, produce, input.Count)
+	if err != nil {
+		return 0, err
+	}
+	child, err := workflow.Start(ctx, Sum{Numbers: numbers})
+	if err != nil {
+		return 0, err
+	}
+	return child.Value(ctx)
+}
+```
+
+Values are read with the first run's key and sealed to the new run's public
+key, and byte streams are copied as they are. Readers held in the values are
+copied too, and `Piped` waits for the copy the latest `Start` made. A `Start`
+that fails or is refused copies nothing. Within a run, a reader passed between
+workflow code and its steps keeps naming the run's own stream.
+
+A writer names its run, so a writer passed to another run writes the stream of
+the run it came from.
+
 ## Under the hood
 
 Streams are stored as ordered chunks, with no exclusive writers. A writer

@@ -403,12 +403,18 @@ func (w *streamWriter) finish(end func(context.Context) error) error {
 }
 
 // MarshalPayload encodes the writer as the Workflow SDK's WritableStream
-// value: its stream's name and run ID.
+// value: its stream's name and run ID, so a writer passed to another run
+// writes the same stream.
 func (w *streamWriter) MarshalPayload() (any, error) {
 	if w.bytes {
 		return nil, errors.New("workflow: the writer of a byte stream is not encoded")
 	}
-	return runtime.StreamRef{Name: w.name, RunID: string(w.runID)}.Reduce(runtime.WritableStreamType), nil
+	runID := w.runID
+	if execution, ok := stepExecutionFromContext(w.ctx); ok && runID == "" {
+		// A writer decoded in a step without a run writes the step's run.
+		runID = execution.Run().RunID
+	}
+	return runtime.StreamRef{Name: w.name, RunID: string(runID)}.Reduce(runtime.WritableStreamType), nil
 }
 
 // UnmarshalPayloadContext decodes the SDK's WritableStream value as a writer
@@ -539,6 +545,9 @@ type streamReader struct {
 	// pipe is the source a Start pipes into the stream, for a reader made
 	// with ReaderFrom or ReaderFromBytes.
 	pipe *streamPipe
+	// copied is the pipe of the copy of the stream the latest Start the
+	// reader was passed to made.
+	copied *streamPipe
 	// keys opens the run's stream frames, once resolved.
 	keys     *worlds.RunKeys
 	resolved bool
@@ -664,12 +673,28 @@ func (r *streamReader) TailIndex() (int, error) {
 // MarshalPayloadContext encodes the reader as the Workflow SDK's
 // ReadableStream value. A reader made with ReaderFrom or ReaderFromBytes is
 // encoded only in the arguments of a Start outside workflow code, which
-// claims its source to pipe it.
+// claims its source to pipe it. A reader of a run's stream in the arguments
+// of a Start outside workflow code names a copy of the stream, from the
+// reader's start index, which the Start pipes into the run it starts.
 func (r *streamReader) MarshalPayloadContext(ctx context.Context) (any, error) {
 	if r.pipe != nil {
 		if err := claimStreamSource(ctx, r.name, r.pipe); err != nil {
 			return nil, err
 		}
+	} else if streams, ok := ctx.Value(argumentStreamsKey{}).(*argumentStreams); ok && !r.isBody {
+		if err := r.open(); err != nil {
+			return nil, fmt.Errorf("workflow: Start copies the stream of a reader of a run's stream: %w", err)
+		}
+		name, pipe := streams.copyStream(r, runStream{client: r.client, runID: r.runID, deploymentID: r.deploymentID, name: r.name, startIndex: r.startIndex, bytes: r.bytes})
+		r.copied = pipe
+		ref := runtime.StreamRef{Name: name}
+		if r.bytes {
+			ref.Type = runtime.StreamTypeBytes
+			if r.framed {
+				ref.Framing = runtime.ByteStreamFraming
+			}
+		}
+		return ref.Reduce(runtime.ReadableStreamType), nil
 	}
 	ref := runtime.StreamRef{Name: r.name}
 	if r.isBody {

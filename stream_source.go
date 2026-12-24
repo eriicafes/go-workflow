@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/internal/envelope"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -23,6 +25,14 @@ import (
 // whose arguments are being encoded, which pipes it in the background once
 // the run is created, and, for a Start with a hook, only once the run is
 // admitted. A Start that fails or is refused never reads the source.
+//
+// A reader of another run's stream is copied the same way, as the SDK's
+// start pipes any ReadableStream among its arguments: Start names a new
+// stream of the run it starts and copies the stream into it, from the
+// reader's start index, until the stream is closed. A child run started from
+// workflow code gets its copies from the step that creates it, once the run
+// is created. Within a run, a reader passed between workflow code and steps
+// keeps naming the run's own stream.
 
 // ErrStreamNotPiped is returned by Piped for a reader whose Start failed or
 // was refused, so its source was never read.
@@ -81,25 +91,50 @@ func ReaderFromBytes(source io.Reader) StreamReader {
 // source was written and the stream closed, the source's or the write's
 // error when the pipe failed, and ErrStreamNotPiped when its Start failed or
 // was refused, its source unread. It waits until that Start ends, or until
-// ctx is done. Any other reader is piped at once.
+// ctx is done. For a reader of a run's stream passed to Start, it waits for
+// the copy the latest such Start made, which ends once the stream is closed.
+// Any other reader is piped at once.
 func Piped(ctx context.Context, reader StreamReader) error {
 	r, ok := reader.(*streamReader)
-	if !ok || r.pipe == nil {
+	if !ok {
+		return nil
+	}
+	pipe := r.pipe
+	if pipe == nil {
+		pipe = r.copied
+	}
+	if pipe == nil {
 		return nil
 	}
 	select {
-	case <-r.pipe.done:
-		return r.pipe.err
+	case <-pipe.done:
+		return pipe.err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
 // streamSource is the source of a reader: the values of an object stream,
-// or the reader of a byte stream.
+// the reader of a byte stream, or a run's stream to copy.
 type streamSource struct {
 	values iter.Seq2[any, error]
 	reader io.Reader
+	stream *runStream
+}
+
+// runStream is a stream of a run that a Start copies into the run it
+// starts, read with client from its start index.
+type runStream struct {
+	client       Client
+	runID        worlds.RunID
+	deploymentID string
+	name         string
+	startIndex   int
+	// bytes reports a byte stream, whose chunks are copied as they are.
+	bytes bool
+	// resume skips the chunks the copy already holds, so a retried start
+	// that copies again into the same stream continues it.
+	resume bool
 }
 
 // streamPipe holds a reader's source until a Start claims it, and how its
@@ -133,11 +168,12 @@ type argumentStreams struct {
 }
 
 // claimedStream is a source a Start's arguments claimed, under the name of
-// its stream.
+// its stream, and the reader that claimed a copy of a run's stream.
 type claimedStream struct {
 	name   string
 	pipe   *streamPipe
 	source streamSource
+	reader *streamReader
 }
 
 type argumentStreamsKey struct{}
@@ -171,6 +207,22 @@ func claimStreamSource(ctx context.Context, name string, pipe *streamPipe) error
 	streams.claimed = append(streams.claimed, claimedStream{name: name, pipe: pipe, source: pipe.source})
 	pipe.source = streamSource{}
 	return nil
+}
+
+// copyStream claims a copy of stream, under the name of a new stream, and
+// returns the name and the copy's pipe. A reader encoded again in the same
+// arguments names the same copy.
+func (s *argumentStreams) copyStream(reader *streamReader, stream runStream) (string, *streamPipe) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, claimed := range s.claimed {
+		if reader != nil && claimed.reader == reader {
+			return claimed.name, claimed.pipe
+		}
+	}
+	name, pipe := worlds.NewStreamName(), newStreamPipe(streamSource{})
+	s.claimed = append(s.claimed, claimedStream{name: name, pipe: pipe, source: streamSource{stream: &stream}, reader: reader})
+	return name, pipe
 }
 
 // notPiped reports each claimed source as not piped, its Start having failed
@@ -209,7 +261,8 @@ func (s *argumentStreams) spawn(ctx context.Context, client Client, runID worlds
 
 // pipeSource writes source to the stream name of run runID and closes it,
 // or, when the source or a write fails, stores what was written and leaves
-// the stream open.
+// the stream open. A copy that resumes continues after the chunks the stream
+// holds, and does nothing once it is closed.
 func pipeSource(ctx context.Context, client Client, runID worlds.RunID, name string, source streamSource, publicKey []byte) error {
 	var sealer *envelope.Sealer
 	if publicKey != nil {
@@ -218,16 +271,30 @@ func pipeSource(ctx context.Context, client Client, runID worlds.RunID, name str
 			return err
 		}
 	}
+	skip := 0
+	if source.stream != nil && source.stream.resume {
+		info, err := client.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: name})
+		if err != nil {
+			return err
+		}
+		if info.Done {
+			return nil
+		}
+		skip = info.TailIndex + 1
+	}
 	writer, err := newStreamWriter(ctx, client, runID, name, nil)
 	if err != nil {
 		return err
 	}
-	if source.reader != nil {
+	switch {
+	case source.stream != nil:
+		err = pipeStream(ctx, client, runID, writer, *source.stream, skip, publicKey, sealer)
+	case source.reader != nil:
 		err = pipeBytes(writer, source.reader)
 		if closer, ok := source.reader.(io.Closer); ok {
 			_ = closer.Close()
 		}
-	} else {
+	default:
 		err = pipeValues(ctx, client, runID, writer, source.values, publicKey, sealer)
 	}
 	if err != nil {
@@ -260,6 +327,96 @@ func pipeValues(ctx context.Context, client Client, runID worlds.RunID, writer *
 		}
 	}
 	return nil
+}
+
+// pipeStream copies stream into writer's stream of run runID, each chunk as
+// one chunk, after the first skip: a byte stream's chunks as they are, and an
+// object stream's payloads sealed with sealer, the readers they hold of
+// stream's run copied into run runID too. It waits for the chunks written
+// while it copies, until the stream is closed.
+func pipeStream(ctx context.Context, client Client, runID worlds.RunID, writer *streamWriter, stream runStream, skip int, publicKey []byte, sealer *envelope.Sealer) error {
+	reader := &streamReader{ctx: ctx, client: stream.client, runID: stream.runID, deploymentID: stream.deploymentID, name: stream.name, startIndex: stream.startIndex, bytes: stream.bytes}
+	var chunk []byte
+	for copied := 0; ; {
+		value, err := reader.pop()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if copied >= skip {
+			frame := value.raw
+			if !stream.bytes {
+				nested := &argumentStreams{}
+				text, err := copyStreams(ctx, value.text, stream, nested)
+				if err != nil {
+					nested.notPiped()
+					return err
+				}
+				nested.spawn(ctx, client, runID, publicKey)
+				if frame, err = worlds.EncodeDevalueStreamFrame(text, nil, sealer); err != nil {
+					return err
+				}
+			}
+			chunk = append(chunk, frame...)
+		}
+		// The values a chunk holds are read together.
+		if len(reader.values) > 0 && reader.values[0].index == value.index {
+			continue
+		}
+		if copied >= skip {
+			if err := writer.writeFrame(chunk); err != nil {
+				return err
+			}
+		}
+		copied, chunk = copied+1, nil
+	}
+}
+
+// copyStreams returns devalue text read from a stream of origin's run with
+// the readers it holds of that run's streams copied into the run streams
+// pipes into, as renameStreams renames them.
+func copyStreams(ctx context.Context, text []byte, origin runStream, streams *argumentStreams) ([]byte, error) {
+	return renameStreams(ctx, text, origin.runID, func(ref runtime.StreamRef) string {
+		stream := origin
+		stream.name, stream.startIndex, stream.bytes, stream.resume = ref.Name, 0, ref.Type == runtime.StreamTypeBytes, false
+		if ref.StartIndex != nil {
+			stream.startIndex = *ref.StartIndex
+		}
+		name, _ := streams.copyStream(nil, stream)
+		return name
+	})
+}
+
+// renameStreams returns devalue text with the readers it holds of run
+// runID's streams renamed: rename names a copy of each, which starts at the
+// reader's start index, so the copy is named with no start index. Writers
+// that name no run are given runID. This is how the Workflow SDK's start
+// passes another run's streams to the run it starts.
+func renameStreams(ctx context.Context, text []byte, runID worlds.RunID, rename func(runtime.StreamRef) string) ([]byte, error) {
+	if !bytes.Contains(text, []byte(`"`+runtime.ReadableStreamType+`"`)) && !bytes.Contains(text, []byte(`"`+runtime.WritableStreamType+`"`)) {
+		return text, nil
+	}
+	types := []string{runtime.ReadableStreamType, runtime.WritableStreamType}
+	return devalue.ReplaceReduced(ctx, text, types, func(value devalue.Reduced) (any, bool, error) {
+		ref, err := runtime.ParseStreamRef(value, value.Type)
+		if err != nil || ref == nil {
+			return nil, false, err
+		}
+		if value.Type == runtime.WritableStreamType {
+			if ref.RunID != "" {
+				return nil, false, nil
+			}
+			ref.RunID = string(runID)
+			return ref.Reduce(runtime.WritableStreamType), true, nil
+		}
+		if ref.Name == "" {
+			return nil, false, nil
+		}
+		copied := runtime.StreamRef{Name: rename(*ref), Type: ref.Type, Framing: ref.Framing}
+		return copied.Reduce(runtime.ReadableStreamType), true, nil
+	})
 }
 
 // pipeBytes writes each read of reader as one framed-v1 frame.
