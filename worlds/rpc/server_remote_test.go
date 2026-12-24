@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -185,6 +186,72 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no end frame")
 	}
+}
+
+func TestTheEventFeedSendsARunsEvents(t *testing.T) {
+	world := localtest.NewPushing(t, nil)
+	ctx := context.Background()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "feed"}); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(rpc.Handler(world, ""))
+	defer server.Close()
+	response, err := http.Get(server.URL + "/v1/workflow/runs/" + string(runID) + "/events?afterSlot=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := readFramePart(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := readFramePart(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var header struct{ Type string }
+	if err := cbor.Unmarshal(meta, &header); err != nil || header.Type != "events" {
+		t.Fatalf("meta = %v, err = %v", header, err)
+	}
+	var events []map[string]any
+	if err := cbor.Unmarshal(body, &events); err != nil || len(events) != 1 || events[0]["eventId"] != string(worlds.EventIDForSlot(2)) || events[0]["eventType"] != "run_started" {
+		t.Fatalf("events = %v, err = %v", events, err)
+	}
+}
+
+func TestTheEventFeedOfAWorldWithoutOneAnswersAnError(t *testing.T) {
+	server := httptest.NewServer(rpc.Handler(localtest.New(t, nil), ""))
+	defer server.Close()
+	response, err := http.Get(server.URL + "/v1/workflow/runs/wrun_1/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	err = rpc.ReadFeedFrames(response.Body, func(worlds.Event) { t.Error("an event") })
+	if !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTheFeedIsListedOnlyBesideTheStreamRead(t *testing.T) {
+	world := localtest.NewPushing(t, nil)
+	var spec worlds.Spec
+	if err := cbor.Unmarshal(rpcOutput(t, rpc.Handler(world, ""), "world.spec", nil), &spec); err != nil || !spec.Features.EventsFeed {
+		t.Fatalf("features = %#v, err = %v", spec.Features, err)
+	}
+	if err := cbor.Unmarshal(rpcOutput(t, rpc.RPCOnlyHandler(world), "world.spec", nil), &spec); err != nil || spec.Features.EventsFeed {
+		t.Fatalf("features = %#v, err = %v", spec.Features, err)
+	}
+}
+
+func TestUnlistedBatchesAreUnknownMethods(t *testing.T) {
+	handler := rpc.Handler(localtest.New(t, nil), "")
+	response := rpcResponseOf(t, handler, "runs.cancelMany", map[string]any{"runIds": []string{"wrun_1"}})
+	assertRPCError(t, response, "invalid_argument")
 }
 
 func TestStreamReadNeedsTheClientToken(t *testing.T) {

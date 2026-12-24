@@ -251,6 +251,8 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 	case "world.spec":
 		spec := worlds.SpecOf(world)
 		spec.Features.Manifest, spec.Features.StreamRead = server.manifest != nil, server.streamRead
+		// The event feed is served beside the stream read.
+		spec.Features.EventsFeed = spec.Features.EventsFeed && server.streamRead
 		return encodeRPC(spec)
 	case "world.getDeploymentId":
 		return encodeRPC(world.DeploymentID())
@@ -270,6 +272,34 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 			return nil, err
 		}
 		value, err := world.RunsList(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		return encodeRPC(value)
+	case "runs.getMany":
+		batch, ok := worlds.ReadBatches(world)
+		if !ok {
+			return nil, unknownMethod(request.Method)
+		}
+		input, err := decodeRPC[worlds.RunsGetManyParams](request.Input)
+		if err != nil {
+			return nil, err
+		}
+		value, err := batch.RunsGetMany(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		return encodeRPC(value)
+	case "runs.cancelMany":
+		batch, ok := worlds.CancelBatches(world)
+		if !ok {
+			return nil, unknownMethod(request.Method)
+		}
+		input, err := decodeRPC[worlds.RunsCancelManyRequest](request.Input)
+		if err != nil {
+			return nil, err
+		}
+		value, err := batch.RunsCancelMany(ctx, input)
 		if err != nil {
 			return nil, err
 		}
@@ -723,8 +753,14 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		}
 		return encodeRPC(struct{}{})
 	default:
-		return nil, fmt.Errorf("%w: unknown method %q", errRPCInvalidInput, request.Method)
+		return nil, unknownMethod(request.Method)
 	}
+}
+
+// unknownMethod is the error of a method the server does not serve,
+// including an optional one its World does not have.
+func unknownMethod(method string) error {
+	return fmt.Errorf("%w: unknown method %q", errRPCInvalidInput, method)
 }
 
 // wireEventsCreate is the input of the events.create RPC method: the event

@@ -76,8 +76,11 @@ type World struct {
 }
 
 var (
-	_ worlds.World          = (*World)(nil)
-	_ worlds.EncryptionKeys = (*World)(nil)
+	_ worlds.World            = (*World)(nil)
+	_ worlds.EncryptionKeys   = (*World)(nil)
+	_ worlds.RunReadBatches   = (*World)(nil)
+	_ worlds.RunCancelBatches = (*World)(nil)
+	_ worlds.EventsSubscriber = (*World)(nil)
 )
 
 // Connect connects to the server config names and makes the handshake.
