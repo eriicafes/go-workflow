@@ -939,7 +939,22 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		if err != nil {
 			return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
 		}
-		id, err := inlineStep(execution.Context(), startChild, childStartInput{WorkflowName: name, Input: text, Settings: settings})
+		// The readers of this run's streams name copies the step that
+		// creates the child pipes, named from the run's seed so a replay
+		// and a retried step name the same.
+		var streams []childStream
+		text, err = renameStreams(ctx, text, execution.Run().RunID, func(ref runtime.StreamRef) string {
+			stream := childStream{Name: ref.Name, Bytes: ref.Type == runtime.StreamTypeBytes, Copy: "strm_" + execution.ULID()}
+			if ref.StartIndex != nil {
+				stream.StartIndex = *ref.StartIndex
+			}
+			streams = append(streams, stream)
+			return stream.Copy
+		})
+		if err != nil {
+			return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
+		}
+		id, err := inlineStep(execution.Context(), startChild, childStartInput{WorkflowName: name, Input: text, Streams: streams, Settings: settings})
 		if err != nil {
 			return nil, err
 		}
@@ -1034,8 +1049,21 @@ type childStartInput struct {
 	WorkflowName string `json:"workflowName"`
 	// Input is the child's arguments as devalue text.
 	Input []byte `json:"input"`
+	// Streams are the streams of the parent the input's readers name copies
+	// of.
+	Streams []childStream `json:"streams,omitempty"`
 	// Settings are the child's StartOptions.
 	Settings startSettings `json:"settings,omitzero"`
+}
+
+// childStream is a stream of the parent run that startChild copies into the
+// child run, from StartIndex, as the stream Copy.
+type childStream struct {
+	Name       string `json:"name"`
+	StartIndex int    `json:"startIndex,omitempty"`
+	// Bytes reports a byte stream.
+	Bytes bool   `json:"bytes,omitempty"`
+	Copy  string `json:"copy"`
 }
 
 // startChild is the inline step Start uses in workflow context. It creates the
@@ -1043,7 +1071,9 @@ type childStartInput struct {
 // StartOptions.Deployment names, and queues its first delivery. The child's ID
 // comes from worlds.NewChildRunID, so a retried attempt finds the run an
 // earlier attempt created and queues its first delivery again while it has not
-// started.
+// started. Once the run is created, it copies the parent's streams the input
+// names into the child in the background, as Start copies a reader's stream;
+// a retried attempt continues the copies.
 func startChild(ctx context.Context, input childStartInput) (_ worlds.RunID, err error) {
 	execution, ok := runtime.ExecutionFromContext(ctx)
 	if !ok {
@@ -1095,6 +1125,19 @@ func startChild(ctx context.Context, input childStartInput) (_ worlds.RunID, err
 		return "", err
 	}
 	span.SetAttributes(attribute.String("workflow.run.id", string(id)))
+	if len(input.Streams) > 0 {
+		client := NewClient(execution.World())
+		streams := &argumentStreams{}
+		for _, stream := range input.Streams {
+			source := runStream{client: client, runID: parent.RunID, deploymentID: parent.DeploymentID, name: stream.Name, startIndex: stream.StartIndex, bytes: stream.Bytes, resume: true}
+			streams.claimed = append(streams.claimed, claimedStream{name: stream.Copy, pipe: newStreamPipe(streamSource{}), source: streamSource{stream: &source}})
+		}
+		var publicKey []byte
+		if keys != nil {
+			publicKey = keys.PublicKey
+		}
+		streams.spawn(ctx, client, id, publicKey)
+	}
 	return id, nil
 }
 

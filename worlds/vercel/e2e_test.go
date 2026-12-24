@@ -124,7 +124,8 @@ func sumAndDouble(ctx context.Context, numbers workflow.StreamReader) (streamsOu
 // TestStreamsRunEndToEndEncrypted passes a stream in a run's arguments and
 // returns one a step made, with the deployment's key set: the argument
 // stream's chunks are sealed to the run's public key, and the step's
-// encrypted with the run's key.
+// encrypted with the run's key. The step's stream then passes to another
+// run, which reads a copy sealed to its own key.
 func TestStreamsRunEndToEndEncrypted(t *testing.T) {
 	t.Setenv("VERCEL", "1")
 	t.Setenv("VERCEL_DEPLOYMENT_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{5}, 32)))
@@ -164,27 +165,45 @@ func TestStreamsRunEndToEndEncrypted(t *testing.T) {
 	if fmt.Sprint(doubled) != "[2 4 6]" {
 		t.Fatalf("doubled = %v", doubled)
 	}
-	names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(run.ID())})
-	if err != nil || len(names) != 2 {
-		t.Fatalf("streams = %q, %v", names, err)
-	}
 	// Each stream's chunks are sealed, written from outside the run, or
 	// encrypted, written by its step.
-	prefixes := map[envelope.Prefix]bool{}
-	for _, name := range names {
-		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: name})
-		if err != nil || len(chunks.Data) == 0 {
-			t.Fatalf("%s = %+v, %v", name, chunks, err)
+	checkStreams := func(runID string) {
+		t.Helper()
+		names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(runID)})
+		if err != nil || len(names) != 2 {
+			t.Fatalf("streams = %q, %v", names, err)
 		}
-		frames, err := worlds.SplitStreamFrames(chunks.Data[0].Data)
-		if err != nil || len(frames) == 0 {
-			t.Fatalf("%s frame = %q, %v", name, chunks.Data[0].Data, err)
+		prefixes := map[envelope.Prefix]bool{}
+		for _, name := range names {
+			chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(runID), Name: name})
+			if err != nil || len(chunks.Data) == 0 {
+				t.Fatalf("%s = %+v, %v", name, chunks, err)
+			}
+			frames, err := worlds.SplitStreamFrames(chunks.Data[0].Data)
+			if err != nil || len(frames) == 0 {
+				t.Fatalf("%s frame = %q, %v", name, chunks.Data[0].Data, err)
+			}
+			prefixes[envelope.Peek(frames[0])] = true
 		}
-		prefixes[envelope.Peek(frames[0])] = true
+		if !prefixes[envelope.PrefixSealed] || !prefixes[envelope.PrefixEncrypted] {
+			t.Fatalf("stored frames = %v", prefixes)
+		}
 	}
-	if !prefixes[envelope.PrefixSealed] || !prefixes[envelope.PrefixEncrypted] {
-		t.Fatalf("stored frames = %v", prefixes)
+	checkStreams(run.ID())
+
+	// A reader of the run's stream passed to another run is copied into
+	// it, read with the first run's key and sealed to the second's.
+	again, err := workflow.Start(ctx, streamsInput{Numbers: output.Doubled})
+	if err != nil {
+		t.Fatal(err)
 	}
+	if output, err := again.Value(ctx); err != nil || output.Sum != 12 {
+		t.Fatalf("second output = %+v, %v", output, err)
+	}
+	if err := workflow.Piped(ctx, output.Doubled); err != nil {
+		t.Fatal(err)
+	}
+	checkStreams(again.ID())
 }
 
 // TestWorkflowsRunEndToEndLive runs the same workflows against Vercel's

@@ -449,7 +449,9 @@ A stream can be a `Start` argument: `workflow.ReaderFrom` makes a reader of an
 `iter.Seq2[T, error]` and `workflow.ReaderFromBytes` of an `io.Reader`. Once
 the run is created the source is piped into a stream of the run in the
 background, and `workflow.Piped` waits for it. A start that fails, or a hooked
-start that is refused, leaves the source unread.
+start that is refused, leaves the source unread. A reader of another run's
+stream, from a client, a step or workflow code, is copied into the new run the
+same way.
 
 ```go
 run, err := workflow.Start(ctx, Summarize{Body: workflow.ReaderFromBytes(request.Body)})
