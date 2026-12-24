@@ -131,7 +131,7 @@ func TestStreamsPassInStartArguments(t *testing.T) {
 				t.Fatalf("stored frame = %q, want %q", prefix, want)
 			}
 			// A source is piped into one run only.
-			if _, err := workflow.Start(ctx, sumStreamed{Numbers: numbers}); err == nil || !strings.Contains(err.Error(), "one Start only") {
+			if _, err := workflow.Start(ctx, sumStreamed{Numbers: numbers}); err == nil || !strings.Contains(err.Error(), "one run only") {
 				t.Fatalf("second start = %v", err)
 			}
 		})

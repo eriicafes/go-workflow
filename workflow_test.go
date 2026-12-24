@@ -179,7 +179,7 @@ func TestRunValueWaitsForAChildThroughTheCompletionHook(t *testing.T) {
 			}
 			// The child is started, read unfinished, and read once it resumed
 			// the hook.
-			if fmt.Sprint(steps) != "[startChild readFinishedRuns waitForRun]" {
+			if fmt.Sprint(steps) != "[startChild readFinishedRuns readReturnValue]" {
 				t.Fatalf("steps = %v", steps)
 			}
 			child, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(output.ChildIDs[0])})
@@ -292,7 +292,7 @@ func TestRunValueInWorkflowReadsFinishedAndCancelledRuns(t *testing.T) {
 	// Each child is read finished once awaited, so no hook payload is waited
 	// for.
 	_, _, steps := completionHookEvents(t, ctx, world, run.ID())
-	if fmt.Sprint(steps) != "[startChild readFinishedRuns waitForRun startChild runCancel readFinishedRuns waitForRun waitForRun]" {
+	if fmt.Sprint(steps) != "[startChild readFinishedRuns readReturnValue startChild runCancel readFinishedRuns readReturnValue readReturnValue]" {
 		t.Fatalf("steps = %v", steps)
 	}
 	if _, err := run.ReturnValue(ctx).Value(ctx); !errors.Is(err, workflow.ErrNoWorkflow) {

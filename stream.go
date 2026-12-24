@@ -477,7 +477,9 @@ func Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error)
 // first chunk, as a Workflow SDK reader does. Workflow code passes readers
 // to steps and returns them; a decoded reader opens on its first read, in a
 // step with the stream of the step's run, and from Run.Value with the stream
-// of that run, and refuses to read in workflow code.
+// of that run, and refuses to read in workflow code. A reader of a run's
+// stream passed to another run, in a Start's arguments, a step's return
+// value or a hook's payload, names a copy of the stream in that run.
 type StreamReader interface {
 	// Read reads the stream's bytes, blocking until data is written. It
 	// returns io.EOF once the stream is closed and read.
@@ -545,8 +547,8 @@ type streamReader struct {
 	// pipe is the source a Start pipes into the stream, for a reader made
 	// with ReaderFrom or ReaderFromBytes.
 	pipe *streamPipe
-	// copied is the pipe of the copy of the stream the latest Start the
-	// reader was passed to made.
+	// copied is the pipe of the copy of the stream the latest value the
+	// reader was passed to another run in made.
 	copied *streamPipe
 	// keys opens the run's stream frames, once resolved.
 	keys     *worlds.RunKeys
@@ -672,29 +674,32 @@ func (r *streamReader) TailIndex() (int, error) {
 
 // MarshalPayloadContext encodes the reader as the Workflow SDK's
 // ReadableStream value. A reader made with ReaderFrom or ReaderFromBytes is
-// encoded only in the arguments of a Start outside workflow code, which
-// claims its source to pipe it. A reader of a run's stream in the arguments
-// of a Start outside workflow code names a copy of the stream, from the
-// reader's start index, which the Start pipes into the run it starts.
+// encoded only in the arguments of a Start outside workflow code, a step's
+// return value or a hook's payload, which claims its source to pipe it into
+// the run the value goes to. A reader of another run's stream encoded there
+// names a copy of the stream in that run, from the reader's start index,
+// which is piped as the source is.
 func (r *streamReader) MarshalPayloadContext(ctx context.Context) (any, error) {
 	if r.pipe != nil {
 		if err := claimStreamSource(ctx, r.name, r.pipe); err != nil {
 			return nil, err
 		}
-	} else if streams, ok := ctx.Value(argumentStreamsKey{}).(*argumentStreams); ok && !r.isBody {
+	} else if streams, ok := ctx.Value(payloadStreamsKey{}).(*payloadStreams); ok && !r.isBody {
 		if err := r.open(); err != nil {
-			return nil, fmt.Errorf("workflow: Start copies the stream of a reader of a run's stream: %w", err)
+			return nil, fmt.Errorf("workflow: a reader passed to another run copies its run's stream: %w", err)
 		}
-		name, pipe := streams.copyStream(r, runStream{client: r.client, runID: r.runID, deploymentID: r.deploymentID, name: r.name, startIndex: r.startIndex, bytes: r.bytes})
-		r.copied = pipe
-		ref := runtime.StreamRef{Name: name}
-		if r.bytes {
-			ref.Type = runtime.StreamTypeBytes
-			if r.framed {
-				ref.Framing = runtime.ByteStreamFraming
+		if r.runID != streams.runID {
+			name, pipe := streams.copyStream(r, runStream{client: r.client, runID: r.runID, deploymentID: r.deploymentID, name: r.name, startIndex: r.startIndex, bytes: r.bytes})
+			r.copied = pipe
+			ref := runtime.StreamRef{Name: name}
+			if r.bytes {
+				ref.Type = runtime.StreamTypeBytes
+				if r.framed {
+					ref.Framing = runtime.ByteStreamFraming
+				}
 			}
+			return ref.Reduce(runtime.ReadableStreamType), nil
 		}
-		return ref.Reduce(runtime.ReadableStreamType), nil
 	}
 	ref := runtime.StreamRef{Name: r.name}
 	if r.isBody {

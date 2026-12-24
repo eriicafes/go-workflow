@@ -10,7 +10,7 @@ func init() {
 	runtime.RegisterStep(stepFunction(runTimes))
 	runtime.RegisterStep(stepFunction(runPendingWaits))
 	runtime.RegisterStep(stepFunction(runWakeUp))
-	runtime.RegisterStep(stepFunction(waitForRun))
+	runtime.RegisterStep(stepFunction(readReturnValue))
 	runtime.RegisterStep(stepFunction(readFinishedRuns))
 	runtime.RegisterStep(stepFunction(runCancel))
 	runtime.RegisterStep(stepFunction(runsCancel))

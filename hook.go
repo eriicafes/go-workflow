@@ -7,6 +7,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel/attribute"
@@ -275,6 +276,13 @@ func GetHook[T any](ctx context.Context, token string) (*Hook[T], bool, error) {
 // cannot read the run back. It uses the Client in ctx and returns
 // a *HookNotFoundError when no active hook has the token.
 // In workflow context it returns ErrNotInStep.
+//
+// A reader of another run's stream in value names a copy of the stream in
+// the hook's run, and a reader made with ReaderFrom or ReaderFromBytes a
+// stream its source is piped into, as the Workflow SDK's resumeHook pipes a
+// ReadableStream: ResumeHook waits until each is copied or piped, so until
+// a copied stream is closed, before it sends the payload. A reader of the
+// hook's run keeps naming its stream.
 func ResumeHook[T any](ctx context.Context, token string, value T) error {
 	return resumeHook(ctx, token, value, worlds.NewResumeID())
 }
@@ -302,9 +310,27 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 	if err != nil {
 		return err
 	}
-	payload, err := worlds.EncodePayload(value, options)
+	// Readers of other runs' streams, and readers made of sources, name new
+	// streams of the hook's run, piped before the payload is sent, as the
+	// Workflow SDK's resumeHook finishes its stream uploads before it
+	// records the payload.
+	streams := &payloadStreams{runID: hook.RunID}
+	text, err := devalue.MarshalContext(withPayloadStreams(ctx, streams), value)
 	if err != nil {
+		streams.notPiped()
 		return fmt.Errorf("workflow: encode hook payload: %w", err)
+	}
+	payload, err := worlds.EncodeDevaluePayload(text, options)
+	if err != nil {
+		streams.notPiped()
+		return fmt.Errorf("workflow: encode hook payload: %w", err)
+	}
+	publicKey := options.SealTo
+	if publicKey == nil && options.Keys != nil {
+		publicKey = options.Keys.PublicKey
+	}
+	if err := streams.pipe(ctx, client, hook.RunID, publicKey); err != nil {
+		return fmt.Errorf("workflow: pipe hook payload streams: %w", err)
 	}
 	return client.HooksResume(ctx, worlds.ClientHooksResumeParams{Token: token, Data: payload, ResumeID: resumeID})
 }

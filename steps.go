@@ -35,14 +35,47 @@ func stepFunction[In, Out any](fn func(context.Context, In) (Out, error), option
 		if err != nil {
 			return nil, err
 		}
-		encoded, err := devalue.Marshal(output)
+		// Readers of other runs' streams, and readers made of sources, name
+		// new streams of the step's run.
+		execution, ok := stepExecutionFromContext(ctx)
+		if !ok {
+			return nil, ErrNoWorkflow
+		}
+		streams := &payloadStreams{runID: execution.Run().RunID}
+		encoded, err := devalue.MarshalContext(withPayloadStreams(ctx, streams), output)
 		if err != nil {
+			streams.notPiped()
 			// A *SerializationError is fatal itself, and is recorded under
 			// its own name, as the SDK records it.
 			return nil, &worlds.SerializationError{Message: "Failed to serialize step return value", Cause: err}
 		}
+		if err := spawnStepStreams(ctx, execution, streams); err != nil {
+			return nil, err
+		}
 		return encoded, nil
 	})
+}
+
+// spawnStepStreams pipes the streams a step's return value claimed into the
+// step's run in the background, values sealed to the run's public key, as
+// the Workflow SDK's step pipes a ReadableStream it returns into a new
+// stream of its run without waiting for it. Each attempt names new streams,
+// so a retried step leaves an earlier attempt's copies unread.
+func spawnStepStreams(ctx context.Context, execution *runtime.Execution, streams *payloadStreams) error {
+	if len(streams.claimed) == 0 {
+		return nil
+	}
+	keys, err := execution.Keys()
+	if err != nil {
+		streams.notPiped()
+		return err
+	}
+	var publicKey []byte
+	if keys != nil {
+		publicKey = keys.PublicKey
+	}
+	streams.spawn(ctx, NewClient(execution.World()), execution.Run().RunID, publicKey)
+	return nil
 }
 
 func stepOptions(values []StepOptions) StepOptions {
