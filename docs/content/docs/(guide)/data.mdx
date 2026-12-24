@@ -45,8 +45,14 @@ compressed when that saves at least 5%: with zstd at level 3, or with gzip when 
 compression off.
 
 A stream is a stream of values, as the SDK's `getWritable()` writes one: each
-`Write` stores one frame, a big-endian u32 length and the chunk's payload, a
-`Uint8Array`. Readers return the bytes written.
+`Write` or `WriteValue` stores one frame, a big-endian u32 length and the
+chunk's payload, a `Uint8Array` for `Write`'s bytes. Readers return the bytes
+written, and `Values` the values. A byte stream (`NewStreamOptions.Bytes`,
+`ReaderFromBytes`) stores its bytes unencrypted in the SDK's `framed-v1`
+frames. A `StreamReader` is encoded as the SDK's `ReadableStream` value, its
+stream's `name`, with `type` and `framing` for a byte stream, `startIndex`, or
+the `bodyInit` of a body in memory, and a `StreamWriter` as its
+`WritableStream` value, its stream's `name` and `runId`.
 
 ## Encryption
 

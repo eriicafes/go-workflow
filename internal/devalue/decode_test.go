@@ -2,6 +2,7 @@ package devalue
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"math"
 	"math/big"
@@ -87,5 +88,34 @@ func TestUnmarshalRefusesNonPointersAndMismatches(t *testing.T) {
 	}
 	if err := Unmarshal([]byte(`["x"]`), &n); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("string into int: %v", err)
+	}
+}
+
+type named interface{ Name() string }
+
+type contextName struct{ name, ctxValue string }
+
+func (n *contextName) Name() string { return n.name }
+
+type contextKey struct{}
+
+func (n *contextName) UnmarshalPayloadContext(ctx context.Context, decode func(any) error) error {
+	n.ctxValue, _ = ctx.Value(contextKey{}).(string)
+	return decode(&n.name)
+}
+
+func TestRegisteredInterfacesDecodeWithTheirCallersContext(t *testing.T) {
+	RegisterInterface(reflect.TypeFor[named](), func() any { return new(contextName) })
+	var holder struct{ A, B named }
+	ctx := context.WithValue(context.Background(), contextKey{}, "caller")
+	if err := UnmarshalContext(ctx, []byte(`[{"A":1,"B":2},"a",null]`), &holder); err != nil {
+		t.Fatal(err)
+	}
+	a, ok := holder.A.(*contextName)
+	if !ok || a.name != "a" || a.ctxValue != "caller" || holder.B != nil {
+		t.Fatalf("holder = %#v", holder)
+	}
+	if err := Unmarshal([]byte(`[{"A":1},"a"]`), &holder); err != nil || holder.A.(*contextName).ctxValue != "" {
+		t.Fatalf("holder without a context = %#v, %v", holder, err)
 	}
 }

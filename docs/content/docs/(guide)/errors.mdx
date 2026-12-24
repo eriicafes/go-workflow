@@ -224,7 +224,7 @@ which also reads its fields.
 | --- | --- |
 | `workflow.ErrNoClient` | A function that needs a Client, such as `Start`, is called with no Client in the context and outside a run. |
 | `workflow.ErrNoWorkflow` | A workflow-context function such as `Step` is called outside workflow context (including in step context), a hook created outside workflow context is used, or a stream function is called outside a run. |
-| `workflow.ErrNotInStep` | A function that does I/O, such as `Writer` or `Run.Reader`, is called in workflow context. |
+| `workflow.ErrNotInStep` | A function that does I/O, such as `Reader` or `Run.Reader`, is called in workflow context, or a stream reader or writer is read or written there. |
 | `*workflow.RunFailedError` | `Run.Value` on a failed run. Its `Cause` is the run's error, and `ErrorCode` its [error code](#failures-the-runtime-records). It is fatal, so a step awaiting the run is not retried. |
 | `*workflow.RunCancelledError` | `Run.Value` on a cancelled run. It matches `workflow.ErrRunCancelled`, and is fatal. Running steps keep their contexts unless they use an explicitly cancelled context. |
 | `*workflow.SerializationError` | A step whose arguments or return value cannot be encoded. It is fatal. |

@@ -396,7 +396,7 @@ code.
 
 ## Streams
 
-Steps write run-owned byte streams that readers consume while the run is still
+Steps write run-owned streams that readers consume while the run is still
 going. Writers and readers use the run's default stream unless their option
 names another. Writers do not wait for each other so their can chunks interleave.
 
@@ -420,6 +420,39 @@ closes.
 ```go
 // The last three writes onward.
 reader, err := run.Reader(ctx, workflow.ReaderOptions{StartIndex: -3})
+```
+
+Readers and writers are values too, encoded as the Workflow SDK's
+`ReadableStream` and `WritableStream`, so they pass between workflow code,
+steps, clients and runs. A step makes a new stream with `workflow.NewStream`
+and returns its reader; workflow code passes it to other steps, which decode
+its values with `workflow.Values`, and a client reads it from the run's
+result. Workflow code gets its run's writer with `workflow.Writer` and passes
+it to a step, or to a child run, to write.
+
+```go
+func produce(ctx context.Context, count int) (workflow.StreamReader, error) {
+	writer, numbers, err := workflow.NewStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for n := range count {
+		if err := writer.WriteValue(n); err != nil {
+			return nil, err
+		}
+	}
+	return numbers, nil // the stream closes when the step returns
+}
+```
+
+A stream can be a `Start` argument: `workflow.ReaderFrom` makes a reader of an
+`iter.Seq2[T, error]` and `workflow.ReaderFromBytes` of an `io.Reader`. Once
+the run is created the source is piped into a stream of the run in the
+background, and `workflow.Piped` waits for it. A start that fails, or a hooked
+start that is refused, leaves the source unread.
+
+```go
+run, err := workflow.Start(ctx, Summarize{Body: workflow.ReaderFromBytes(request.Body)})
 ```
 
 ## Hooks and webhooks

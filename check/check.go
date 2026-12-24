@@ -178,9 +178,7 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt) {
 				}
 			}
 		case *ast.CallExpr:
-			if isSDKCall(pass, node, "Writer") || isSDKCall(pass, node, "Reader") ||
-				isSDKMethod(pass, node, "Writer") || isSDKMethod(pass, node, "Reader") ||
-				isSDKMethod(pass, node, "RespondWith") {
+			if isStreamAccess(pass, node) {
 				pass.Reportf(node.Pos(), "workflow stream access and webhook responses require a durable step")
 			}
 			if banned, ok := bannedCall(pass, node); ok && !readsSeed(pass, node, readers) {
@@ -281,13 +279,15 @@ func checkedErrors(pass *analysis.Pass, condition ast.Expr) []types.Object {
 	return checked
 }
 
+// isSDKMethod reports whether call calls the method name of a type of the
+// workflow package.
 func isSDKMethod(pass *analysis.Pass, call *ast.CallExpr, name string) bool {
 	selector, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || selector.Sel.Name != name {
 		return false
 	}
 	function, ok := pass.TypesInfo.ObjectOf(selector.Sel).(*types.Func)
-	return ok && function.Pkg() != nil && function.Pkg().Path() == workflowPackage
+	return ok && function.Pkg() != nil && function.Pkg().Path() == workflowPackage && function.Signature().Recv() != nil
 }
 
 // validateStepFunction checks the step function of a durable operation and
@@ -393,8 +393,53 @@ func readsSeed(pass *analysis.Pass, call *ast.CallExpr, readers map[types.Object
 	return false
 }
 
-func isSDKCall(pass *analysis.Pass, call *ast.CallExpr, name string) bool {
+// isStreamAccess reports whether call reads or writes a stream, or responds
+// to a webhook, which only steps do. Workflow code gets a stream's writer
+// with workflow.Writer and passes readers and writers on.
+func isStreamAccess(pass *analysis.Pass, call *ast.CallExpr) bool {
+	for _, name := range []string{"Reader", "NewStream", "Values"} {
+		if isSDKCall(pass, call, name) {
+			return true
+		}
+	}
+	for _, name := range []string{"Writer", "Reader", "RespondWith"} {
+		if isSDKMethod(pass, call, name) {
+			return true
+		}
+	}
+	return isStreamMethod(pass, call)
+}
+
+// isStreamMethod reports whether call calls a method of the workflow
+// package's StreamReader or StreamWriter.
+func isStreamMethod(pass *analysis.Pass, call *ast.CallExpr) bool {
 	selector, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	receiver := pass.TypesInfo.TypeOf(selector.X)
+	named, ok := receiver.(*types.Named)
+	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != workflowPackage {
+		return false
+	}
+	switch named.Obj().Name() {
+	case "StreamReader", "StreamWriter":
+		return true
+	}
+	return false
+}
+
+// isSDKCall reports whether call calls the workflow package's function
+// name, instantiated or not.
+func isSDKCall(pass *analysis.Pass, call *ast.CallExpr, name string) bool {
+	fun := call.Fun
+	switch index := fun.(type) {
+	case *ast.IndexExpr:
+		fun = index.X
+	case *ast.IndexListExpr:
+		fun = index.X
+	}
+	selector, ok := fun.(*ast.SelectorExpr)
 	if !ok || selector.Sel.Name != name {
 		return false
 	}
