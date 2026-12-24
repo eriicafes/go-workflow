@@ -18,21 +18,21 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
+	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
 )
 
 func TestConformance(t *testing.T) {
 	t.Parallel()
-	workflowtest.Conformance(t, func(t *testing.T) worlds.World {
+	testingworld.Conformance(t, func(t *testing.T) worlds.World {
 		return startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
 	})
 }
 
 func TestConformanceDelivery(t *testing.T) {
 	t.Parallel()
-	workflowtest.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
+	testingworld.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
 		world, err := localworld.Open(localworld.Config{Dir: t.TempDir(), SkipRecovery: true}, executor)
 		if err != nil {
 			t.Fatal(err)
@@ -50,7 +50,7 @@ func TestConformanceDelivery(t *testing.T) {
 // one data directory, as two processes would share it.
 func TestConformanceShared(t *testing.T) {
 	t.Parallel()
-	workflowtest.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
+	testingworld.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
 		dir := t.TempDir()
 		return startWorld(t, localworld.Config{Dir: dir}, nil), startWorld(t, localworld.Config{Dir: dir}, nil)
 	})
@@ -58,7 +58,7 @@ func TestConformanceShared(t *testing.T) {
 
 func TestWorldVectors(t *testing.T) {
 	t.Parallel()
-	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		return startWorld(t, localworld.Config{Dir: t.TempDir(), SkipRecovery: true, Now: now}, nil)
 	}, nil)
 }

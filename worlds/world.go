@@ -359,7 +359,8 @@ type (
 // selects every pending wait. It returns the number of waits the flow
 // completes. It queues the flow even when that number is zero while the run
 // is not terminal, so retrying a call whose queueing failed still wakes the
-// run.
+// run. PendingWakeUpWaits lists the selected waits from before the flow is
+// queued.
 func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []string) (int, error) {
 	pending, err := PendingWaits(ctx, world, runID)
 	if err != nil {
@@ -382,8 +383,10 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 		}
 	}
 	queue.Message.WorkflowInvoke.CompleteWaits = selected
+	forget := rememberWakeUp(runID, selected)
 	_, err = QueueMessage(ctx, world, queue)
 	if err != nil {
+		forget()
 		return 0, err
 	}
 	return len(selected), nil

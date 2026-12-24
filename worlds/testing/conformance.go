@@ -1,7 +1,4 @@
-// Package workflowtest provides conformance tests for worlds.World
-// implementations. A World package runs Conformance from its own tests, and
-// ConformanceShared when several instances can share one backend.
-package workflowtest
+package testingworld
 
 import (
 	"context"

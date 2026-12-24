@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/localtest"
-	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
+	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
 )
 
 // fakeVQS plays the Vercel Queues API: it stores published messages, one per
@@ -244,21 +244,21 @@ func newWorlds(t *testing.T, count int, options ...localtest.Option) ([]*World, 
 }
 
 func TestConformance(t *testing.T) {
-	workflowtest.Conformance(t, func(t *testing.T) worlds.World {
+	testingworld.Conformance(t, func(t *testing.T) worlds.World {
 		all, _, _ := newWorlds(t, 1)
 		return all[0]
 	})
 }
 
 func TestWorldVectors(t *testing.T) {
-	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		all, _, _ := newWorlds(t, 1, localtest.WithClock(now))
 		return all[0]
 	}, vectorDivergences)
 }
 
 func TestConformanceDelivery(t *testing.T) {
-	workflowtest.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
+	testingworld.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
 		all, queue, _ := newWorlds(t, 1)
 		ctx, stop := context.WithCancel(context.Background())
 		stopped := make(chan struct{})
@@ -275,7 +275,7 @@ func TestConformanceDelivery(t *testing.T) {
 }
 
 func TestConformanceShared(t *testing.T) {
-	workflowtest.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
+	testingworld.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
 		all, _, _ := newWorlds(t, 2)
 		return all[0], all[1]
 	})
@@ -519,6 +519,6 @@ func TestCapabilitiesMintTheSpecVersionSent(t *testing.T) {
 
 // vectorDivergences lists the World vectors' calls the World answers
 // otherwise, as the backend does.
-var vectorDivergences = workflowtest.Divergences{
+var vectorDivergences = testingworld.Divergences{
 	"a lock_acquired that names no lock_created of its call is refused": {9: "a lock_acquired names its lock_created to the backend by slot alone, so a key other than its call's is not sent and not refused"},
 }

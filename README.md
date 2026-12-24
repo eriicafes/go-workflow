@@ -505,6 +505,40 @@ built on the [Go AI SDK](https://goaisdk.com).
 [AI Agents guide](https://go-workflow.vercel.app/docs/ai-agents) covers it in
 depth.
 
+## Testing
+
+[`testingworld`](worlds/testing) (`worlds/testing`) tests workflows end to
+end, as the Workflow SDK's `@workflow/vitest` does. `testingworld.New(t)` opens
+a Local World in the test's temporary directory that runs every delivery
+in-process with `workflow.Registered()`, and closes it when the test ends.
+Inside a `testing/synctest` bubble, sleeps and retry delays of any length pass
+on the fake clock.
+
+```go
+synctest.Test(t, func(t *testing.T) {
+	w := testingworld.New(t)
+	ctx := w.Context(t.Context())
+	run, err := workflow.Start(ctx, ReviewOrder{OrderID: "42"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, err := w.WaitForHook(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workflow.ResumeHook(ctx, hook.Token, Approval{Approved: true}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := run.Value(ctx)
+	// ...
+})
+```
+
+`WaitForSleep` returns a pending sleep's ID for `run.WakeUp`, `ResumeWebhook`
+sends a webhook a request in process, and `Events` reads a run's log. The
+package also holds the conformance suites a World implementation runs. The
+[Testing guide](https://go-workflow.vercel.app/docs/testing) covers it.
+
 ## Development
 
 The analyzer checks that every workflow passed to `workflow.Register` is a named

@@ -1,45 +1,40 @@
 ---
 title: "Testing"
-description: "End-to-end tests on the Local World with a fake clock."
+description: "End-to-end tests on a test Local World with a fake clock."
 icon: FlaskConical
 ---
 
-Test workflows end to end with the [Local World](/docs/worlds/local) in the
-test's temporary directory, inside a
-[`testing/synctest`](https://pkg.go.dev/testing/synctest) bubble. The Local
-World runs every delivery in-process, and synctest gives the bubble a fake
-clock, so sleeps, timers, timeouts, and retry delays of any length finish
+Test workflows end to end with `testingworld`
+(`github.com/eriicafes/go-workflow/worlds/testing`), the Go counterpart of the
+Workflow SDK's `@workflow/vitest`. `testingworld.New` opens a
+[Local World](/docs/worlds/local) in the test's temporary directory that runs
+every delivery in-process, and closes it when the test ends. Inside a
+[`testing/synctest`](https://pkg.go.dev/testing/synctest) bubble it runs on a
+fake clock, so sleeps, timers, timeouts, and retry delays of any length finish
 instantly and deterministically.
 
 ## Testing workflows end to end
 
-Open the World inside `synctest.Test`, start a run, and await it like in
-production. A test in the `workflows` package gets the package's workflow functions from
-`workflow.Registered()` when the tests run with the
-[`workflow` command](/docs/tooling/codegen), `go tool workflow test ./...`.
-A helper opens a World in the test's temporary directory and closes it when
-the test ends:
+Open the World, start a run with the World's context, and await it like in
+production. The World executes the workflow functions of
+`workflow.Registered()`, which holds the package's workflows when the tests
+run with the [`workflow` command](/docs/tooling/codegen),
+`go tool workflow test ./...`:
 
 ```go
-// openWorld opens a Local World in the test's temporary directory.
-func openWorld(t *testing.T) *localworld.World {
-	t.Helper()
-	world, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, workflow.Registered())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = world.Close() })
-	if err := world.Prepare(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return world
-}
+import (
+	"testing"
+	"testing/synctest"
+
+	"github.com/eriicafes/go-workflow"
+	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+)
 
 func TestGenerateReport(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := openWorld(t)
+		w := testingworld.New(t)
 
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := w.Context(t.Context())
 		run, err := workflow.Start(ctx, GenerateReport{Topic: "go"})
 		if err != nil {
 			t.Fatal(err)
@@ -57,10 +52,30 @@ func TestGenerateReport(t *testing.T) {
 }
 ```
 
+`w.Context` carries the World's client, which `workflow.Start`,
+`workflow.ResumeHook` and a run's methods read; `w.Client()` returns it. The
+World embeds the `*localworld.World`, so its methods read the runs directly.
+
+| Option | What it does |
+| --- | --- |
+| `testingworld.WithExecutor(registry)` | Executes deliveries with `registry`, such as a `workflow.Registry` of some workflows, rather than `workflow.Registered()`. |
+| `testingworld.WithConfig(func(*localworld.Config))` | Changes the Local World's `Config` before it opens. |
+| `testingworld.WithClock(now)` | Decides the World's calls by `now`, as `Config.Now` does. |
+
+To test workflow functions in isolation, register them in a registry of their
+own, whose zero value is ready to use:
+
+```go
+registry := new(workflow.Registry)
+workflow.Register(registry, generateReport)
+workflow.RegisterStep(registry, render)
+w := testingworld.New(t, testingworld.WithExecutor(registry))
+```
+
 <Callout type="warn" title="Open the World inside the bubble">
 The World's delivery goroutines and timers must belong to the bubble, so open
-and prepare it with the `t` of the function passed to `synctest.Test`, whose
-cleanups run inside the bubble. A World opened outside it uses the real clock.
+it with the `t` of the function passed to `synctest.Test`, whose cleanups run
+inside the bubble. A World opened outside it uses the real clock.
 </Callout>
 
 ## Sleeps and timers
@@ -97,9 +112,9 @@ func monthly(ctx context.Context, input Monthly) (MonthlyResult, error) {
 ```go
 func TestMonthly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := openWorld(t)
+		w := testingworld.New(t)
 
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := w.Context(t.Context())
 		run, err := workflow.Start(ctx, Monthly{CustomerID: "c_1"})
 		if err != nil {
 			t.Fatal(err)
@@ -142,24 +157,42 @@ if err != nil {
 }
 ```
 
+To wake a sleep early instead, wait for it with `w.WaitForSleep`, which
+returns the correlation ID of the run's pending sleep, and pass it to
+`run.WakeUp`. It skips a sleep a `WakeUp` in this process is already
+completing, so waiting again finds the run's next sleep:
+
+```go
+sleep, err := w.WaitForSleep(ctx, run)
+if err != nil {
+	t.Fatal(err)
+}
+if _, err := run.WakeUp(ctx, workflow.StopSleepOptions{CorrelationIDs: []string{sleep}}); err != nil {
+	t.Fatal(err)
+}
+```
+
 ## Resuming hooks
 
-`synctest.Wait` returns once every goroutine in the bubble is blocked, which
-means the run has suspended on its hook. Resume it right after:
+`w.WaitForHook` waits until the run has a hook that hasn't received a payload
+and returns it, skipping the framework's own hooks. Resume it right after:
 
 ```go
 synctest.Test(t, func(t *testing.T) {
-	world := openWorld(t)
+	w := testingworld.New(t)
 
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+	ctx := w.Context(t.Context())
 	run, err := workflow.Start(ctx, ReviewOrder{OrderID: "42"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	synctest.Wait() // the run has created its hook and suspended
+	hook, err := w.WaitForHook(ctx, run, testingworld.WaitForHookOptions{Token: "approve:42"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	if err := workflow.ResumeHook(ctx, "approve:42", Approval{Approved: true}); err != nil {
+	if err := workflow.ResumeHook(ctx, hook.Token, Approval{Approved: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -174,8 +207,38 @@ synctest.Test(t, func(t *testing.T) {
 })
 ```
 
-Without the wait, the hook may not exist yet. `ResumeHookWithRetries` also works
-in the bubble, since its retry delays run on the fake clock.
+`WaitForHookOptions.Token` waits for the hook with that token, and
+`NotHookID` skips a hook seen before, when a workflow creates several hooks
+with the same token. The wait helpers give up with
+`testingworld.ErrWaitTimeout` after 30 seconds, reading the run every 100ms;
+their options' `Timeout` and `PollInterval` change both. Inside the bubble
+those are fake time too, so a timeout returns at once.
+
+## Webhooks
+
+`w.ResumeWebhook` sends an `*http.Request` to the webhook that holds a token,
+in process, and returns its `*http.Response`: 202 Accepted, the webhook's
+static response or the one a step writes, and 404 when no active webhook holds
+the token. The request's path is replaced with the webhook's; its method,
+headers, query, and body are kept:
+
+```go
+hook, err := w.WaitForHook(ctx, run)
+if err != nil {
+	t.Fatal(err)
+}
+
+request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"paid":true}`))
+response := w.ResumeWebhook(hook.Token, request)
+if response.StatusCode != http.StatusAccepted {
+	t.Fatalf("status = %d", response.StatusCode)
+}
+```
+
+## Event log
+
+`w.Events(ctx, run)` returns the run's whole event log, oldest first, with the
+events' data, to check what the run recorded.
 
 ## Streams
 
@@ -198,9 +261,9 @@ Wrap your handlers with `workflow.Middleware` and the World's client:
 
 ```go
 synctest.Test(t, func(t *testing.T) {
-	world := openWorld(t)
+	w := testingworld.New(t)
 
-	handler := workflow.Middleware(routes(), workflow.NewClient(world))
+	handler := workflow.Middleware(routes(), w.Client())
 	request := httptest.NewRequest(http.MethodPost, "/reports", strings.NewReader(`{"topic":"go"}`))
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)

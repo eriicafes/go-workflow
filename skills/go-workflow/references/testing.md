@@ -44,30 +44,18 @@ Stream I/O does not belong in the workflow body.
 
 ## Workflow tests
 
-Use `testing/synctest` with the Local World (`worlds/local`) in the test's
-temporary directory. Open, prepare and close the World with the bubble's `t`
-so its workers and timers use the fake clock:
+Use `testingworld` (`github.com/eriicafes/go-workflow/worlds/testing`) inside
+a `testing/synctest` bubble. `testingworld.New(t)` opens a Local World in the
+test's temporary directory that runs every delivery in-process, and closes it
+when the test ends. Open it with the bubble's `t` so its workers and timers use
+the fake clock:
 
 ```go
-// openWorld opens a Local World in the test's temporary directory.
-func openWorld(t *testing.T, registry *workflow.Registry) *localworld.World {
-	t.Helper()
-	world, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, registry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = world.Close() })
-	if err := world.Prepare(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return world
-}
-
 func TestGreeting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := openWorld(t, workflow.Registered())
+		w := testingworld.New(t)
 
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := w.Context(t.Context())
 		run, err := workflow.Start(ctx, GreetingInput{Name: "Ada"})
 		if err != nil {
 			t.Fatal(err)
@@ -84,24 +72,43 @@ func TestGreeting(t *testing.T) {
 ```
 
 Import `testing`, `testing/synctest`, the root SDK, and
-`localworld "github.com/eriicafes/go-workflow/worlds/local"`. This example is a test in
+`testingworld "github.com/eriicafes/go-workflow/worlds/testing"`. This example is a test in
 the workflows package, with a `//use:workflow` workflow `greeting` and a
 `GreetingInput` type whose marker declares a string output; adapt them to the
-application's package. `workflow.Registered()` holds every marked workflow
-when the tests run with `go tool workflow test`. To test workflow functions in isolation, register
-them by hand in a registry of their own, whose zero value is ready to use:
-`registry := new(workflow.Registry)`, then `workflow.Register(registry, greeting)`
-and `workflow.RegisterStep(registry, ...)` for each step, and pass `registry`
-to `openWorld`.
+application's package. The World executes `workflow.Registered()`, which holds
+every marked workflow when the tests run with `go tool workflow test`. To test
+workflow functions in isolation, register them by hand in a registry of their
+own, whose zero value is ready to use: `registry := new(workflow.Registry)`,
+then `workflow.Register(registry, greeting)` and
+`workflow.RegisterStep(registry, ...)` for each step, and open the World with
+`testingworld.New(t, testingworld.WithExecutor(registry))`.
+`testingworld.WithConfig` changes the Local World's `Config` and
+`testingworld.WithClock` its `Config.Now`.
+
+The World's helpers match `@workflow/vitest`:
+
+- `w.WaitForSleep(ctx, run)` returns the correlation ID of the run's pending
+  sleep, skipping one a `WakeUp` is already completing; pass it to
+  `run.WakeUp(ctx, workflow.StopSleepOptions{CorrelationIDs: []string{id}})`.
+- `w.WaitForHook(ctx, run, testingworld.WaitForHookOptions{Token: ..., NotHookID: ...})`
+  returns a hook that hasn't received a payload, skipping system hooks; resume
+  it with `workflow.ResumeHook(ctx, hook.Token, value)`.
+- `w.ResumeWebhook(token, request)` sends an `*http.Request` to a webhook in
+  process and returns its `*http.Response` (202, its static or step-written
+  response, or 404 for an unknown token).
+- `w.Events(ctx, run)` returns the run's event log, oldest first.
+
+The wait helpers fail with `testingworld.ErrWaitTimeout` after 30 seconds,
+reading every 100ms (`Timeout`, `PollInterval` options); inside the bubble
+that is fake time.
 
 Use realistic timer and retry durations: synctest advances the fake clock
 when the bubble is blocked. `run.Value` and stream readers check the World's
 database for other processes' writes every 100ms while they wait, so the clock
 advances in 100ms steps under them; sleep the test past a long workflow sleep before waiting on the
-run. Use `synctest.Wait()` before an external hook
-resume when the test must let the workflow register its hook first. A real
-`httptest.Server` can stall fake time through network I/O; prefer
-`httptest.NewRecorder` and direct handler calls inside the bubble.
+run. A real `httptest.Server` can stall fake time through network I/O; prefer
+`httptest.NewRecorder`, direct handler calls and `w.ResumeWebhook` inside the
+bubble.
 
 Test step business logic directly. Check durable outcomes and external
 idempotency rather than assuming a step callback is called exactly once.

@@ -20,8 +20,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	sch "github.com/aws/aws-sdk-go-v2/service/scheduler/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
-	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
+	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -124,14 +124,14 @@ var tableSequence atomic.Int64
 
 func TestConformance(t *testing.T) {
 	client := dynamoClient(t)
-	workflowtest.Conformance(t, func(t *testing.T) worlds.World {
+	testingworld.Conformance(t, func(t *testing.T) worlds.World {
 		return dynamoWorld(t, client, newTable(t, client))
 	})
 }
 
 func TestConformanceShared(t *testing.T) {
 	client := dynamoClient(t)
-	workflowtest.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
+	testingworld.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
 		table := newTable(t, client)
 		return dynamoWorld(t, client, table), dynamoWorld(t, client, table)
 	})
@@ -139,7 +139,7 @@ func TestConformanceShared(t *testing.T) {
 
 func TestWorldVectors(t *testing.T) {
 	client := dynamoClient(t)
-	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		world, err := newWorld(Config{BaseURL: testBaseURL, TableName: newTable(t, client), QueueURL: testQueueURL, Now: now}, client, &fakeSQS{}, nil)
 		if err != nil {
 			t.Fatal(err)

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
+	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -23,12 +23,12 @@ var schemaSequence atomic.Int64
 
 func TestConformance(t *testing.T) {
 	t.Parallel()
-	workflowtest.Conformance(t, func(t *testing.T) worlds.World { return newTestWorld(t) })
+	testingworld.Conformance(t, func(t *testing.T) worlds.World { return newTestWorld(t) })
 }
 
 func TestConformanceDelivery(t *testing.T) {
 	t.Parallel()
-	workflowtest.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
+	testingworld.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
 		url, schema := testSchema(t)
 		return startedWorld(t, testPool(t, url, schema), Config{}, executor)
 	})
@@ -36,7 +36,7 @@ func TestConformanceDelivery(t *testing.T) {
 
 func TestConformanceShared(t *testing.T) {
 	t.Parallel()
-	workflowtest.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
+	testingworld.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
 		url, schema := testSchema(t)
 		return testWorld(t, testPool(t, url, schema), Config{}), testWorld(t, testPool(t, url, schema), Config{})
 	})
@@ -44,7 +44,7 @@ func TestConformanceShared(t *testing.T) {
 
 func TestWorldVectors(t *testing.T) {
 	t.Parallel()
-	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		url, schema := testSchema(t)
 		return testWorld(t, testPool(t, url, schema), Config{Now: now})
 	}, nil)

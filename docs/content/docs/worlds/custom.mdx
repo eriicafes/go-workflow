@@ -188,8 +188,8 @@ packages export these as `RPC`, `Webhook`, and `Flow`.
 
 ## Conformance
 
-The `workflowtest` package runs the World contract against your
-implementation. It is the same suite every built-in World passes.
+The `testingworld` package (`worlds/testing`) runs the World contract against
+your implementation. It is the same suite every built-in World passes.
 
 ```go
 package myworld_test
@@ -197,25 +197,25 @@ package myworld_test
 import (
 	"testing"
 
-	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
+	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
 )
 
 func TestConformance(t *testing.T) {
-	workflowtest.Conformance(t, func(t *testing.T) worlds.World {
+	testingworld.Conformance(t, func(t *testing.T) worlds.World {
 		return newIsolatedWorld(t) // fresh state per call
 	})
 }
 
 func TestConformanceShared(t *testing.T) {
-	workflowtest.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
+	testingworld.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
 		a, b := newWorldPairOnSameBackend(t)
 		return a, b
 	})
 }
 
 func TestConformanceDelivery(t *testing.T) {
-	workflowtest.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
+	testingworld.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
 		return newIsolatedWorldDeliveringTo(t, executor) // its queue delivers to executor
 	})
 }
@@ -234,7 +234,7 @@ func TestConformanceDelivery(t *testing.T) {
   production.
 - **`WorldVectors`** plays the World vectors of workflow-sdk-native against a
   fresh World per vector, built with the clock the vector names. Pass the
-  calls your World answers differently as `workflowtest.Divergences`. It reads
+  calls your World answers differently as `testingworld.Divergences`. It reads
   the vectors from the directory `WORLD_VECTORS` names, or a
   workflow-sdk-native checkout beside the working directory, and skips when
   there are none.
