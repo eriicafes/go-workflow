@@ -106,7 +106,7 @@ var goWorldDivergences = Divergences{
 		2: "a step_started that creates its step on a run of spec version 8 records only the step_started, as on a newer run",
 	},
 	"calls the reference World does not serve": {
-		0: "runs.getEncryptionKey answers with no key, a run's data not being encrypted, rather than being refused as unimplemented",
+		0: "locks.tick is served, ticking a lock's waiters, rather than being refused as unimplemented",
 	},
 	"world-local runs no lock ticks: a waiting call names no tick and locks.tick is not served": {
 		4: "the Go Worlds run lock ticks, so they serve locks.tick and a waiting lock_created names its tick",
