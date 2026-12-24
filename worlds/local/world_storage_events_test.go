@@ -3,6 +3,7 @@ package localworld
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -555,4 +556,35 @@ func jsonData(eventType worlds.EventType, text string) []byte {
 		panic(err)
 	}
 	return data
+}
+
+// TestEventDataThatIsNotCBORIsRefused checks event data the core cannot
+// decode is refused as invalid, with a message naming the event.
+func TestEventDataThatIsNotCBORIsRefused(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	world := storageWorld(t, Config{})
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Input: []byte("123")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		data []byte
+		want string
+	}{
+		{[]byte(`{"stepName":"x"}`), "workflow: event is invalid: step_created data: not valid CBOR: "},
+		{[]byte{0xa0}, "workflow: event is invalid: step_created data: missing field `stepName`"},
+	} {
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_1", Data: test.data}})
+		if !errors.Is(err, worlds.ErrEventInvalid) || !strings.HasPrefix(err.Error(), test.want) {
+			t.Errorf("data %q: err = %v, want %q", test.data, err, test.want)
+		}
+	}
+	_, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_1", Data: []byte{0xa1, 0x68, 's', 't', 'e', 'p', 'N', 'a', 'm', 'e', 0x61, 'x'}},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_2", Data: []byte(`{"stepName":"x"}`)},
+	}})
+	if want := "workflow: event is invalid: step_created data of the batch's event 1: not valid CBOR: "; !errors.Is(err, worlds.ErrEventInvalid) || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("batch: err = %v, want %q", err, want)
+	}
 }
