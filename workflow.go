@@ -426,7 +426,8 @@ func (r *Run[Out]) output(ctx context.Context, run worlds.Run, err error) (Out, 
 	default:
 		return zero, &RunCancelledError{RunID: run.RunID}
 	}
-	if err := worlds.DecodePayload(run.Output, keys, &zero); err != nil {
+	// Readers and writers in the output read and write the run's streams.
+	if err := worlds.DecodePayloadContext(withStreamRun(ctx, r.client, run.RunID), run.Output, keys, &zero); err != nil {
 		return zero, fmt.Errorf("workflow: decode run output: %w", err)
 	}
 	return zero, nil
@@ -604,7 +605,8 @@ func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOptions) (Stream
 // while CloseStream closes the stream for every writer. Writer returns
 // ErrNotInStep in workflow context, and an *EncryptionKeyLookupError, which
 // is fatal, when the run's encryption key cannot be resolved for good, such
-// as for a run that does not exist.
+// as for a run that does not exist. Passed to another run, the writer is
+// written by that run's steps, sealed to this run.
 func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		return nil, ErrNotInStep
@@ -613,7 +615,7 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (Stream
 	if err != nil {
 		return nil, err
 	}
-	return newStreamWriter(ctx, r.client, r.id, writerOption(options).Name, frame)
+	return newStreamWriter(ctx, r.client, r.id, worlds.UserStreamName(r.id, writerOption(options).Name), frame)
 }
 
 // workflowFunction returns the WorkflowFunction that executes workflow In
@@ -945,6 +947,19 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	}
 	ctx, span := runtime.StartRunSpan(ctx, name)
 	defer func() { worlds.EndSpan(span, err) }()
+	// Encoding the arguments claims the sources of the readers made with
+	// ReaderFrom and ReaderFromBytes, which are piped once the run is
+	// created, and never read when the start fails or is refused.
+	streams := &argumentStreams{}
+	defer func() {
+		if err != nil {
+			streams.notPiped()
+		}
+	}()
+	text, err := devalue.MarshalContext(withArgumentStreams(ctx, streams), arguments(input))
+	if err != nil {
+		return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
+	}
 	// The client caches the World's capabilities, so this costs a request
 	// once per client.
 	spec, err := client.Spec(ctx)
@@ -974,7 +989,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	if err != nil {
 		return nil, err
 	}
-	create, err := runCreateInput(runID, deploymentID, name, input, keys, settings)
+	create, err := runCreateInputText(runID, deploymentID, name, text, keys, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -991,21 +1006,18 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		return nil, err
 	}
 	span.SetAttributes(attribute.String("workflow.run.id", string(id)))
+	// Stream chunks written from outside the run are sealed to its public
+	// key, as Run.Writer seals them.
+	var publicKey []byte
+	if keys != nil {
+		publicKey = keys.PublicKey
+	}
+	streams.spawn(ctx, client, id, publicKey)
 	return &Run[Out]{id: id, client: client}, nil
 }
 
-// runCreateInput returns the run_created input of a run of input, its
-// argument list encrypted with keys when they are set.
-func runCreateInput[In any](runID worlds.RunID, deploymentID, name string, input In, keys *worlds.RunKeys, settings startSettings) (worlds.EventRunCreatedRequest, error) {
-	text, err := devalue.Marshal(arguments(input))
-	if err != nil {
-		return worlds.EventRunCreatedRequest{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
-	}
-	return runCreateInputText(runID, deploymentID, name, text, keys, settings)
-}
-
-// runCreateInputText is runCreateInput with the run's arguments already
-// encoded as devalue text.
+// runCreateInputText returns the run_created input of a run whose argument
+// list is text, devalue text, encrypted with keys when they are set.
 func runCreateInputText(runID worlds.RunID, deploymentID, name string, text []byte, keys *worlds.RunKeys, settings startSettings) (worlds.EventRunCreatedRequest, error) {
 	encoded, err := worlds.EncodeDevaluePayload(text, worlds.PayloadOptions{Keys: keys, NoCompression: settings.NoCompression})
 	if err != nil {

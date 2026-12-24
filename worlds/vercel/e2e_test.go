@@ -92,6 +92,101 @@ func TestWorkflowsRunEndToEndEncrypted(t *testing.T) {
 	}
 }
 
+type streamsInput struct {
+	workflow.Struct[streamsOutput]
+	Numbers workflow.StreamReader
+}
+
+type streamsOutput struct {
+	Sum     int
+	Doubled workflow.StreamReader
+}
+
+// sumAndDouble sums numbers and returns a stream of each number doubled.
+func sumAndDouble(ctx context.Context, numbers workflow.StreamReader) (streamsOutput, error) {
+	writer, doubled, err := workflow.NewStream(ctx)
+	if err != nil {
+		return streamsOutput{}, err
+	}
+	sum := 0
+	for n, err := range workflow.Values[int](numbers) {
+		if err != nil {
+			return streamsOutput{}, err
+		}
+		sum += n
+		if err := writer.WriteValue(2 * n); err != nil {
+			return streamsOutput{}, err
+		}
+	}
+	return streamsOutput{Sum: sum, Doubled: doubled}, nil
+}
+
+// TestStreamsRunEndToEndEncrypted passes a stream in a run's arguments and
+// returns one a step made, with the deployment's key set: the argument
+// stream's chunks are sealed to the run's public key, and the step's
+// encrypted with the run's key.
+func TestStreamsRunEndToEndEncrypted(t *testing.T) {
+	t.Setenv("VERCEL", "1")
+	t.Setenv("VERCEL_DEPLOYMENT_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{5}, 32)))
+	t.Setenv("VERCEL_PROJECT_ID", "prj_e2e")
+	all, queue, _ := newWorlds(t, 1)
+	world := all[0]
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input streamsInput) (streamsOutput, error) {
+		return workflow.Step(ctx, sumAndDouble, input.Numbers)
+	})
+	workflow.RegisterStep(registry, sumAndDouble)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 20*time.Second)
+	defer cancel()
+	go deliverAll(ctx, t, queue, Flow(world, registry))
+
+	numbers := workflow.ReaderFrom(func(yield func(int, error) bool) {
+		_ = yield(1, nil) && yield(2, nil) && yield(3, nil)
+	})
+	run, err := workflow.Start(ctx, streamsInput{Numbers: numbers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := run.Value(ctx)
+	if err != nil || output.Sum != 6 {
+		t.Fatalf("output = %+v, %v", output, err)
+	}
+	if err := workflow.Piped(ctx, numbers); err != nil {
+		t.Fatal(err)
+	}
+	var doubled []int
+	for n, err := range workflow.Values[int](output.Doubled) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		doubled = append(doubled, n)
+	}
+	if fmt.Sprint(doubled) != "[2 4 6]" {
+		t.Fatalf("doubled = %v", doubled)
+	}
+	names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(run.ID())})
+	if err != nil || len(names) != 2 {
+		t.Fatalf("streams = %q, %v", names, err)
+	}
+	// Each stream's chunks are sealed, written from outside the run, or
+	// encrypted, written by its step.
+	prefixes := map[envelope.Prefix]bool{}
+	for _, name := range names {
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: name})
+		if err != nil || len(chunks.Data) == 0 {
+			t.Fatalf("%s = %+v, %v", name, chunks, err)
+		}
+		frames, err := worlds.SplitStreamFrames(chunks.Data[0].Data)
+		if err != nil || len(frames) == 0 {
+			t.Fatalf("%s frame = %q, %v", name, chunks.Data[0].Data, err)
+		}
+		prefixes[envelope.Peek(frames[0])] = true
+	}
+	if !prefixes[envelope.PrefixSealed] || !prefixes[envelope.PrefixEncrypted] {
+		t.Fatalf("stored frames = %v", prefixes)
+	}
+}
+
 // TestWorkflowsRunEndToEndLive runs the same workflows against Vercel's
 // workflow backend, with Vercel Queues played locally. It needs the
 // variables liveConfig reads.

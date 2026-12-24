@@ -14,9 +14,11 @@ package devalue
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
+	"sync"
 )
 
 // ErrInvalid reports a payload that cannot be decoded.
@@ -28,10 +30,37 @@ type Marshaler interface {
 	MarshalPayload() (any, error)
 }
 
+// ContextMarshaler is implemented by a type whose encoding depends on the
+// call that encodes it: MarshalPayloadContext returns the value to encode in
+// its place, given the context of MarshalContext, or context.Background()
+// for Marshal.
+type ContextMarshaler interface {
+	MarshalPayloadContext(ctx context.Context) (any, error)
+}
+
 // Unmarshaler is implemented by a type that decodes its own payload:
 // UnmarshalPayload calls decode with a pointer to decode the payload into.
 type Unmarshaler interface {
 	UnmarshalPayload(decode func(any) error) error
+}
+
+// ContextUnmarshaler is implemented by a type whose decoding depends on the
+// call that decodes it: UnmarshalPayloadContext is UnmarshalPayload given
+// the context of UnmarshalContext, or context.Background() for Unmarshal.
+type ContextUnmarshaler interface {
+	UnmarshalPayloadContext(ctx context.Context, decode func(any) error) error
+}
+
+// interfaces maps the interface types registered with RegisterInterface to
+// the functions that make their values.
+var interfaces sync.Map
+
+// RegisterInterface registers newValue to decode a value held where the
+// static type is the interface t: newValue returns a pointer to a new value
+// that implements t, which the payload is decoded into. null decodes as a
+// nil interface.
+func RegisterInterface(t reflect.Type, newValue func() any) {
+	interfaces.Store(t, newValue)
 }
 
 // Reduced is a value of a reduced type, devalue's ["Type", value],
@@ -46,7 +75,13 @@ type Reduced struct {
 // Marshal returns value as devalue text, with reducers for the
 // JavaScript types Go values map onto. An error is recorded with sdkerror.
 func Marshal(value any) ([]byte, error) {
-	node, err := (encoder{}).encodeNode(reflect.ValueOf(value), nil)
+	return MarshalContext(context.Background(), value)
+}
+
+// MarshalContext is Marshal, giving ctx to the values that implement
+// ContextMarshaler.
+func MarshalContext(ctx context.Context, value any) ([]byte, error) {
+	node, err := (encoder{ctx: ctx}).encodeNode(reflect.ValueOf(value), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +101,12 @@ func MarshalError(err error) ([]byte, error) {
 // Unmarshal decodes devalue text into value, a pointer. An Error decodes as
 // an *sdkerror.Error.
 func Unmarshal(data []byte, value any) error {
+	return UnmarshalContext(context.Background(), data, value)
+}
+
+// UnmarshalContext is Unmarshal, giving ctx to the values that implement
+// ContextUnmarshaler.
+func UnmarshalContext(ctx context.Context, data []byte, value any) error {
 	target := reflect.ValueOf(value)
 	if target.Kind() != reflect.Pointer || target.IsNil() {
 		return fmt.Errorf("workflow: decode payload into non-pointer %T", value)
@@ -74,7 +115,7 @@ func Unmarshal(data []byte, value any) error {
 	if err != nil {
 		return err
 	}
-	return (decoder{}).decodeNode(node, target.Elem())
+	return (decoder{ctx: ctx}).decodeNode(node, target.Elem())
 }
 
 // NodeJSON returns a node as JSON text, for types decoded from JSON. Numbers

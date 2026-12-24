@@ -37,8 +37,6 @@ const (
 	webhookRequestMaxBytes = 128 << 10
 	// webhookStreamPollWait is how long one read of a response stream waits.
 	webhookStreamPollWait = time.Second
-	// byteStreamFraming names the length-prefixed framing of a byte stream.
-	byteStreamFraming = "framed-v1"
 )
 
 // StreamRef refers to a stream of a run, as a payload's ReadableStream and
@@ -48,28 +46,61 @@ type StreamRef struct {
 	Name string
 	// Type is "bytes" for a byte stream, and empty for a stream of values.
 	Type string
+	// StartIndex is the chunk a ReadableStream starts reading at, when set.
+	StartIndex *int
 	// Framing is "framed-v1" for a byte stream whose chunks are each
 	// prefixed with their big-endian u32 length.
 	Framing string
 	// BodyInit is the body of a ReadableStream made from it.
 	BodyInit []byte
+	// RunID is the run of a WritableStream's stream, when it names one.
+	RunID string
 }
 
-func (r StreamRef) reduced(typ string) devalue.Reduced {
-	if typ == "ReadableStream" && r.Name == "" {
-		return devalue.Reduced{Type: typ, Value: map[string]any{"bodyInit": r.BodyInit}}
-	}
-	value := map[string]any{"name": r.Name}
-	if r.Type != "" {
-		value["type"] = r.Type
-	}
-	if r.Framing != "" {
-		value["framing"] = r.Framing
-	}
-	return devalue.Reduced{Type: typ, Value: value}
+const (
+	// ReadableStreamType and WritableStreamType are the devalue types of a
+	// stream reference.
+	ReadableStreamType = "ReadableStream"
+	WritableStreamType = "WritableStream"
+	// StreamTypeBytes is the Type of a byte stream.
+	StreamTypeBytes = "bytes"
+	// ByteStreamFraming names the length-prefixed framing of a byte stream.
+	ByteStreamFraming = "framed-v1"
+)
+
+// readableRef and writableRef are the Workflow SDK's ReadableStream and
+// WritableStream values, in the SDK's field order.
+type readableRef struct {
+	Name       string `json:"name"`
+	Type       string `json:"type,omitempty"`
+	StartIndex *int   `json:"startIndex,omitempty"`
+	Framing    string `json:"framing,omitempty"`
 }
 
-func streamRefOf(value any) (*StreamRef, error) {
+type bodyRef struct {
+	BodyInit []byte `json:"bodyInit"`
+}
+
+type writableRef struct {
+	Name  string `json:"name"`
+	RunID string `json:"runId,omitempty"`
+}
+
+// Reduce returns the reference as a value of typ, ReadableStreamType or
+// WritableStreamType.
+func (r StreamRef) Reduce(typ string) devalue.Reduced {
+	if typ == WritableStreamType {
+		return devalue.Reduced{Type: typ, Value: writableRef{Name: r.Name, RunID: r.RunID}}
+	}
+	if r.Name == "" {
+		return devalue.Reduced{Type: typ, Value: bodyRef{BodyInit: r.BodyInit}}
+	}
+	return devalue.Reduced{Type: typ, Value: readableRef{Name: r.Name, Type: r.Type, StartIndex: r.StartIndex, Framing: r.Framing}}
+}
+
+// ParseStreamRef returns the reference a decoded value of typ holds, or nil
+// for a nil value.
+func ParseStreamRef(value any, typ string) (*StreamRef, error) {
 	reduced, ok := value.(devalue.Reduced)
 	if !ok {
 		if value == nil {
@@ -77,16 +108,28 @@ func streamRefOf(value any) (*StreamRef, error) {
 		}
 		return nil, fmt.Errorf("%w: stream reference is %T", worlds.ErrPayloadInvalid, value)
 	}
-	fields, _ := reduced.Value.(map[string]any)
+	fields, ok := reduced.Value.(map[string]any)
+	if reduced.Type != typ || !ok {
+		return nil, fmt.Errorf("%w: %s is not a %s", worlds.ErrPayloadInvalid, reduced.Type, typ)
+	}
 	ref := &StreamRef{}
 	ref.Name, _ = fields["name"].(string)
 	ref.Type, _ = fields["type"].(string)
 	ref.Framing, _ = fields["framing"].(string)
+	ref.RunID, _ = fields["runId"].(string)
+	if index, ok := fields["startIndex"].(float64); ok {
+		start := int(index)
+		ref.StartIndex = &start
+	}
+	_, hasBody := fields["bodyInit"]
 	switch body := fields["bodyInit"].(type) {
 	case []byte:
 		ref.BodyInit = body
 	case string:
 		ref.BodyInit = []byte(body)
+	}
+	if ref.Name == "" && (typ == WritableStreamType || !hasBody) {
+		return nil, fmt.Errorf("%w: a %s that names no stream", worlds.ErrPayloadInvalid, typ)
 	}
 	return ref, nil
 }
@@ -111,10 +154,10 @@ func (r WebhookRequest) MarshalPayload() (any, error) {
 		value["headers"] = http.Header{}
 	}
 	if r.Body != nil {
-		value["body"] = r.Body.reduced("ReadableStream")
+		value["body"] = r.Body.Reduce(ReadableStreamType)
 	}
 	if r.ResponseWritable != nil {
-		value["responseWritable"] = r.ResponseWritable.reduced("WritableStream")
+		value["responseWritable"] = r.ResponseWritable.Reduce(WritableStreamType)
 	}
 	return devalue.Reduced{Type: "Request", Value: value}, nil
 }
@@ -133,10 +176,10 @@ func (r *WebhookRequest) UnmarshalPayload(decode func(any) error) error {
 	r.URL, _ = fields["url"].(string)
 	r.Header, _ = fields["headers"].(http.Header)
 	var err error
-	if r.Body, err = streamRefOf(fields["body"]); err != nil {
+	if r.Body, err = ParseStreamRef(fields["body"], ReadableStreamType); err != nil {
 		return err
 	}
-	r.ResponseWritable, err = streamRefOf(fields["responseWritable"])
+	r.ResponseWritable, err = ParseStreamRef(fields["responseWritable"], WritableStreamType)
 	return err
 }
 
@@ -167,7 +210,7 @@ func (r WebhookResponse) MarshalPayload() (any, error) {
 	}
 	value := map[string]any{"type": "default", "url": "", "status": status, "statusText": statusText, "headers": header, "body": nil, "redirected": false}
 	if r.Body != nil {
-		value["body"] = r.Body.reduced("ReadableStream")
+		value["body"] = r.Body.Reduce(ReadableStreamType)
 	}
 	return devalue.Reduced{Type: "Response", Value: value}, nil
 }
@@ -188,7 +231,7 @@ func (r *WebhookResponse) UnmarshalPayload(decode func(any) error) error {
 	r.StatusText, _ = fields["statusText"].(string)
 	r.Header, _ = fields["headers"].(http.Header)
 	var err error
-	r.Body, err = streamRefOf(fields["body"])
+	r.Body, err = ParseStreamRef(fields["body"], ReadableStreamType)
 	return err
 }
 
@@ -288,7 +331,7 @@ func WebhookHandler(world worlds.World) http.Handler {
 		// body that is not coming. A resume that is refused leaves the
 		// stream unreferenced in the run.
 		if len(body) > 0 {
-			request.Body = &StreamRef{Name: worlds.NewStreamName(), Type: "bytes", Framing: byteStreamFraming}
+			request.Body = &StreamRef{Name: worlds.NewStreamName(), Type: StreamTypeBytes, Framing: ByteStreamFraming}
 			if err := writeByteStream(ctx, world, hook.RunID, request.Body.Name, body); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -484,21 +527,16 @@ func ReadByteStream(ctx context.Context, reader interface {
 			return nil, err
 		}
 		for _, chunk := range page.Data {
-			data := chunk.Data
-			if ref.Framing != byteStreamFraming {
-				out = append(out, data...)
+			if ref.Framing != ByteStreamFraming {
+				out = append(out, chunk.Data...)
 				continue
 			}
-			for len(data) > 0 {
-				if len(data) < 4 {
-					return nil, fmt.Errorf("%w: truncated byte stream frame", worlds.ErrPayloadInvalid)
-				}
-				size := binary.BigEndian.Uint32(data)
-				if int(size) > len(data)-4 {
-					return nil, fmt.Errorf("%w: byte stream frame of %d bytes", worlds.ErrPayloadInvalid, size)
-				}
-				out = append(out, data[4:4+size]...)
-				data = data[4+size:]
+			frames, err := worlds.SplitStreamFrames(chunk.Data)
+			if err != nil {
+				return nil, err
+			}
+			for _, frame := range frames {
+				out = append(out, frame...)
 			}
 		}
 		if page.Done && !page.HasMore {
