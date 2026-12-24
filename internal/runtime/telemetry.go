@@ -172,24 +172,25 @@ func recordStepExecutionDuration(ctx context.Context, elapsed time.Duration, err
 	histogram.Record(ctx, float64(elapsed)/float64(time.Millisecond), metric.WithAttributes(attribute.String("workflow.step.status", status)))
 }
 
-// startWorkflowRunSpan starts the workflow.run span of a replay of the
-// workflow function on activation.
-func startWorkflowRunSpan(ctx context.Context, activation protocol.Activation) (context.Context, trace.Span) {
-	run := activation.Run
+// startWorkflowRunSpan starts the workflow.run span of the workflow a
+// delivery holds, which replays the run from its start on jobs jobs.
+func startWorkflowRunSpan(ctx context.Context, run protocol.RunInfo, jobs int) (context.Context, trace.Span) {
 	return Tracer().Start(ctx, "workflow.run "+worlds.DisplayName(run.WorkflowName), trace.WithAttributes(
 		attribute.String("workflow.name", run.WorkflowName),
 		attribute.String("workflow.run.id", string(run.RunID)),
 		attribute.String("workflow.run.status", string(worlds.StatusRunning)),
-		attribute.Int("workflow.jobs.count", len(activation.Jobs)),
+		attribute.Int("workflow.jobs.count", jobs),
 		attribute.String("workflow.execution.mode", "replay"),
 	))
 }
 
 // endWorkflowRunSpan ends span, the workflow.run span of execution, whose
-// workflow function returned err. A replay that suspended records it, and a
+// workflow function returned err, with the jobs it took. A workflow the
+// delivery discarded while it waited records that it suspended, and a
 // workflow function that failed records its error. The runtime's own stops,
-// which end the replay through Execution.exit, are not errors.
+// which end the workflow through Execution.exit, are not errors.
 func endWorkflowRunSpan(span trace.Span, execution *Execution, err error) {
+	span.SetAttributes(attribute.Int("workflow.jobs.count", execution.horizon))
 	switch {
 	case errors.Is(err, errReplaySuspended):
 		span.SetAttributes(attribute.String("workflow.suspension.state", "suspended"))
