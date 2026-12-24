@@ -82,6 +82,12 @@ func EncodeDevaluePayload(data []byte, options PayloadOptions) ([]byte, error) {
 // DecodePayload decodes a payload into value, a pointer, opening it with
 // keys when it is encrypted or sealed. An empty payload leaves value as it is.
 func DecodePayload(data []byte, keys *RunKeys, value any) error {
+	return DecodePayloadContext(context.Background(), data, keys, value)
+}
+
+// DecodePayloadContext is DecodePayload, giving ctx to the values that
+// decode with their caller's context, such as a workflow.StreamReader.
+func DecodePayloadContext(ctx context.Context, data []byte, keys *RunKeys, value any) error {
 	if len(data) == 0 {
 		return nil
 	}
@@ -89,7 +95,7 @@ func DecodePayload(data []byte, keys *RunKeys, value any) error {
 	if err != nil {
 		return err
 	}
-	return devalue.Unmarshal(text, value)
+	return devalue.UnmarshalContext(ctx, text, value)
 }
 
 // EncodeErrorPayload encodes err as an Error value.
@@ -128,7 +134,14 @@ func EncodeStreamFrame(value any, keys *RunKeys, sealer *envelope.Sealer) ([]byt
 	if err != nil {
 		return nil, err
 	}
+	return EncodeDevalueStreamFrame(text, keys, sealer)
+}
+
+// EncodeDevalueStreamFrame is EncodeStreamFrame with the value already
+// encoded as devalue text.
+func EncodeDevalueStreamFrame(text []byte, keys *RunKeys, sealer *envelope.Sealer) ([]byte, error) {
 	payload := envelope.Encode(envelope.PrefixDevalue, text)
+	var err error
 	switch {
 	case sealer != nil:
 		payload, err = sealer.Seal(payload)
@@ -159,20 +172,29 @@ func DecodeStreamFrames(chunk []byte, keys *RunKeys) ([][]byte, error) {
 		if err := DecodePayload(payload, keys, &value); err != nil {
 			return nil, err
 		}
-		switch value := value.(type) {
-		case []byte:
-			values = append(values, value)
-		case string:
-			values = append(values, []byte(value))
-		default:
-			data, err := json.Marshal(value)
-			if err != nil {
-				return nil, fmt.Errorf("%w: stream value: %v", ErrPayloadInvalid, err)
-			}
-			values = append(values, data)
+		data, err := StreamValueBytes(value)
+		if err != nil {
+			return nil, err
 		}
+		values = append(values, data)
 	}
 	return values, nil
+}
+
+// StreamValueBytes returns a decoded stream value as bytes: a Uint8Array as
+// is, a string as UTF-8, and any other value as JSON.
+func StreamValueBytes(value any) ([]byte, error) {
+	switch value := value.(type) {
+	case []byte:
+		return value, nil
+	case string:
+		return []byte(value), nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("%w: stream value: %v", ErrPayloadInvalid, err)
+	}
+	return data, nil
 }
 
 // Keys

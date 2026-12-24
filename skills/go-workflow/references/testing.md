@@ -42,6 +42,18 @@ writers. Readers block until data arrives or the closed
 stream reaches EOF. External callers can read or write through a Run handle.
 Stream I/O does not belong in the workflow body.
 
+`StreamReader` and `StreamWriter` are values, encoded as the Workflow SDK's
+`ReadableStream` and `WritableStream`: declare them as step or workflow
+arguments, results or struct fields. A step makes a stream with
+`workflow.NewStream` (closed when it returns) and returns its reader;
+`workflow.Values[T]` decodes a reader's values. In workflow code,
+`workflow.Writer` returns a writer to pass to a step or child run, and
+readers and writers refuse to read or write there. A decoded reader starts at
+its start index, not where the sender stopped. `workflow.ReaderFrom(seq)` and
+`ReaderFromBytes(r)` make readers to pass to `Start`, which pipes the source
+after the run is created; `workflow.Piped` waits for it, and returns
+`ErrStreamNotPiped` when the start failed or was refused.
+
 ## Workflow tests
 
 Use `testingworld` (`github.com/eriicafes/go-workflow/worlds/testing`) inside

@@ -1,6 +1,7 @@
 package devalue
 
 import (
+	"context"
 	"encoding"
 	"encoding/base64"
 	"encoding/json"
@@ -19,8 +20,9 @@ import (
 // maxSafeInteger is the largest integer a JavaScript number holds exactly.
 const maxSafeInteger = 1<<53 - 1
 
-// encoder encodes Go values as nodes.
-type encoder struct{}
+// encoder encodes Go values as nodes. ctx is given to the values that
+// implement ContextMarshaler.
+type encoder struct{ ctx context.Context }
 
 var (
 	timeType        = reflect.TypeFor[time.Time]()
@@ -31,6 +33,7 @@ var (
 	rawMessageType  = reflect.TypeFor[json.RawMessage]()
 	reducedType     = reflect.TypeFor[Reduced]()
 	payloadMarshal  = reflect.TypeFor[Marshaler]()
+	contextMarshal  = reflect.TypeFor[ContextMarshaler]()
 	payloadUnmarsh  = reflect.TypeFor[Unmarshaler]()
 	jsonMarshaler   = reflect.TypeFor[json.Marshaler]()
 	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
@@ -57,6 +60,13 @@ func (e encoder) encodeNode(v reflect.Value, seen map[uintptr]bool) (any, error)
 		return nil, nil
 	}
 	t := v.Type()
+	if t.Implements(contextMarshal) {
+		replacement, err := v.Interface().(ContextMarshaler).MarshalPayloadContext(e.ctx)
+		if err != nil {
+			return nil, err
+		}
+		return e.encodeNode(reflect.ValueOf(replacement), seen)
+	}
 	if t.Implements(payloadMarshal) {
 		replacement, err := v.Interface().(Marshaler).MarshalPayload()
 		if err != nil {

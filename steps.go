@@ -27,7 +27,8 @@ func stepFunction[In, Out any](fn func(context.Context, In) (Out, error), option
 	option := stepOptions(options)
 	return worlds.NewStepFunction(worlds.StepName(fn), option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
 		var args runtime.StepArgs[In]
-		if err := devalue.Unmarshal(input, &args); err != nil {
+		// Readers and writers in the input open in this step.
+		if err := devalue.UnmarshalContext(ctx, input, &args); err != nil {
 			return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
 		}
 		output, err := fn(ctx, args.Args[0])

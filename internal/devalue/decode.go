@@ -2,6 +2,7 @@ package devalue
 
 import (
 	"bytes"
+	"context"
 	"encoding"
 	"encoding/json"
 	"fmt"
@@ -17,7 +18,7 @@ import (
 )
 
 // decoder decodes nodes into Go values.
-type decoder struct{}
+type decoder struct{ ctx context.Context }
 
 func (d decoder) writeNodeJSON(buffer *bytes.Buffer, node any) error {
 	switch value := node.(type) {
@@ -82,14 +83,30 @@ func (d decoder) decodeNode(node any, v reflect.Value) error {
 	if _, ok := node.(Undefined); ok {
 		return nil
 	}
-	if v.Kind() != reflect.Pointer && v.CanAddr() && v.Addr().Type().Implements(payloadUnmarsh) {
-		return v.Addr().Interface().(Unmarshaler).UnmarshalPayload(func(target any) error {
+	if v.Kind() != reflect.Pointer && v.CanAddr() {
+		decode := func(target any) error {
 			pointer := reflect.ValueOf(target)
 			if pointer.Kind() != reflect.Pointer || pointer.IsNil() {
 				return fmt.Errorf("workflow: decode payload into non-pointer %T", target)
 			}
 			return d.decodeNode(node, pointer.Elem())
-		})
+		}
+		switch target := v.Addr().Interface().(type) {
+		case ContextUnmarshaler:
+			return target.UnmarshalPayloadContext(d.ctx, decode)
+		case Unmarshaler:
+			return target.UnmarshalPayload(decode)
+		}
+	}
+	if v.Kind() == reflect.Interface && node != nil {
+		if newValue, ok := interfaces.Load(v.Type()); ok {
+			value := reflect.ValueOf(newValue.(func() any)())
+			if err := d.decodeNode(node, value.Elem()); err != nil {
+				return err
+			}
+			v.Set(value)
+			return nil
+		}
 	}
 	if node == nil {
 		switch v.Kind() {
