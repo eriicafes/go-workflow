@@ -383,7 +383,7 @@ func (w *World) Capabilities() worlds.Capabilities {
 
 // Features reports the optional members the World implements.
 func (w *World) Features() worlds.Features {
-	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true}
+	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true, EventsFeed: true}
 }
 
 // RPC returns a handler serving the World's RPC and stream endpoints under

@@ -26,11 +26,16 @@ type Spec struct {
 }
 
 // SpecOf returns the Spec of world, as a server of no manifest and no
-// stream reads reports it.
+// stream reads reports it: it lists GetMany, CancelMany and EventsFeed only
+// when world implements RunReadBatches, RunCancelBatches and
+// EventsSubscriber and its Features report them.
 func SpecOf(world World) Spec {
 	features := world.Features()
 	features.Analytics = features.Analytics && world.Analytics() != nil
 	features.Usage = true
+	_, features.GetMany = ReadBatches(world)
+	_, features.CancelMany = CancelBatches(world)
+	_, features.EventsFeed = EventsFeed(world)
 	return Spec{
 		RPCVersion:   RPCVersion,
 		SpecVersion:  MintedSpecVersion(world.Capabilities()),
@@ -51,6 +56,9 @@ type wireFeatures struct {
 	Manifest        bool   `cbor:"manifest,omitempty"`
 	StreamRead      bool   `cbor:"streamRead,omitempty"`
 	Usage           bool   `cbor:"usage,omitempty"`
+	GetMany         bool   `cbor:"getMany,omitempty"`
+	CancelMany      bool   `cbor:"cancelMany,omitempty"`
+	EventsFeed      bool   `cbor:"eventsFeed,omitempty"`
 }
 
 // MarshalCBOR writes f with MaxQueueDelay in milliseconds.
@@ -65,6 +73,9 @@ func (f Features) MarshalCBOR() ([]byte, error) {
 		Manifest:        f.Manifest,
 		StreamRead:      f.StreamRead,
 		Usage:           f.Usage,
+		GetMany:         f.GetMany,
+		CancelMany:      f.CancelMany,
+		EventsFeed:      f.EventsFeed,
 	})
 }
 
@@ -84,6 +95,9 @@ func (f *Features) UnmarshalCBOR(data []byte) error {
 		Manifest:       wire.Manifest,
 		StreamRead:     wire.StreamRead,
 		Usage:          wire.Usage,
+		GetMany:        wire.GetMany,
+		CancelMany:     wire.CancelMany,
+		EventsFeed:     wire.EventsFeed,
 	}
 	return nil
 }

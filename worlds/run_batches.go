@@ -8,7 +8,8 @@ import (
 )
 
 // RunReadBatches is an optional World interface of a World that reads
-// several runs in one operation.
+// several runs in one operation. A World that implements it reports
+// Features.GetMany.
 type RunReadBatches interface {
 	// RunsGetMany reads the runs input names as one snapshot, in the order
 	// asked, with nil for a run that does not exist.
@@ -16,7 +17,8 @@ type RunReadBatches interface {
 }
 
 // RunCancelBatches is an optional World interface of a World that cancels
-// several runs in one operation.
+// several runs in one operation. A World that implements it reports
+// Features.CancelMany.
 type RunCancelBatches interface {
 	// RunsCancelMany cancels the runs input names and reports each one's
 	// outcome, in the order asked.
@@ -26,7 +28,7 @@ type RunCancelBatches interface {
 type (
 	// RunsGetManyParams holds the arguments to RunsGetMany.
 	RunsGetManyParams struct {
-		RunIDs      []RunID
+		RunIDs      []RunID `cbor:"runIds"`
 		ResolveData ResolveData
 	}
 	// RunsCancelManyRequest holds the arguments to RunsCancelMany: one to
@@ -132,13 +134,35 @@ func NewCancelResult(results []RunsCancelResult) RunsCancelManyResult {
 	return RunsCancelManyResult{Summary: summary, Results: results}
 }
 
+// ReadBatches returns world as a RunReadBatches when it implements the
+// interface and its Features report GetMany. The Remote World implements
+// it whatever its server serves, and reports GetMany only when the server
+// lists it.
+func ReadBatches(world World) (RunReadBatches, bool) {
+	batch, ok := world.(RunReadBatches)
+	return batch, ok && world.Features().GetMany
+}
+
+// CancelBatches returns world as a RunCancelBatches when it implements the
+// interface and its Features report CancelMany.
+func CancelBatches(world World) (RunCancelBatches, bool) {
+	batch, ok := world.(RunCancelBatches)
+	return batch, ok && world.Features().CancelMany
+}
+
 // GetRuns reads the runs input names, in the order asked, with nil for a
-// run that does not exist: in one operation when world implements
-// RunReadBatches, and one run at a time otherwise.
+// run that does not exist: in one operation when ReadBatches reports the
+// World reads them so, and with GetRunsEach otherwise.
 func GetRuns(ctx context.Context, world World, input RunsGetManyParams) ([]*Run, error) {
-	if batch, ok := world.(RunReadBatches); ok {
+	if batch, ok := ReadBatches(world); ok {
 		return batch.RunsGetMany(ctx, input)
 	}
+	return GetRunsEach(ctx, world, input)
+}
+
+// GetRunsEach reads the runs input names one at a time with RunsGet, in the
+// order asked, with nil for a run that does not exist.
+func GetRunsEach(ctx context.Context, world StorageRuns, input RunsGetManyParams) ([]*Run, error) {
 	runs := make([]*Run, len(input.RunIDs))
 	for index, id := range input.RunIDs {
 		run, err := world.RunsGet(ctx, RunsGetParams{RunID: id, ResolveData: input.ResolveData})
@@ -155,16 +179,17 @@ func GetRuns(ctx context.Context, world World, input RunsGetManyParams) ([]*Run,
 
 // CancelRuns cancels the runs input names as client.RunsCancel cancels
 // each, and reports each one's outcome in the order asked. A Client of a
-// World that implements RunCancelBatches cancels them in one operation.
-// Otherwise it cancels at most 20 at a time: an already cancelled run is
-// reported as CancelCancelled, as cancelling it again succeeds, and a run it
-// fails to cancel as CancelFailed, retryable.
+// World that CancelBatches reports cancels them in one operation, then
+// resumes the completion hook of each cancelled run's parent. Otherwise it
+// cancels at most 20 at a time: an already cancelled run is reported as
+// CancelCancelled, as cancelling it again succeeds, and a run it fails to
+// cancel as CancelFailed, retryable.
 func CancelRuns(ctx context.Context, client Client, input RunsCancelManyRequest) (RunsCancelManyResult, error) {
 	if err := CheckCancelInput(input); err != nil {
 		return RunsCancelManyResult{}, err
 	}
 	if local, ok := client.(worldClient); ok {
-		if batch, ok := local.world.(RunCancelBatches); ok {
+		if batch, ok := CancelBatches(local.world); ok {
 			result, err := batch.RunsCancelMany(ctx, input)
 			if err != nil {
 				return RunsCancelManyResult{}, err

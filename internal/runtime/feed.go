@@ -10,8 +10,8 @@ import (
 
 // A delivery that waits on the steps it runs inline takes the events other
 // writers append to the run from a live feed, as the Workflow SDK's
-// LiveLogFeed does: the World's push, when it implements
-// worlds.EventsSubscriber, and a poll of the log's tail. The feed passes an
+// LiveLogFeed does: the World's push, when worlds.EventsFeed reports one,
+// and a poll of the log's tail. The feed passes an
 // event on only when it takes the next slot, so a late, repeated, or
 // out-of-order push is dropped and the poll fills in.
 //
@@ -78,7 +78,7 @@ func newLiveFeed(ctx context.Context, world worlds.World, runID worlds.RunID, af
 		f.cursor = string(worlds.EventIDForSlot(afterSlot))
 	}
 	f.current = f.pollInterval
-	if subscriber, ok := world.(worlds.EventsSubscriber); ok {
+	if subscriber, ok := worlds.EventsFeed(world); ok {
 		f.feedLive = true
 		unsubscribe := subscriber.EventsSubscribe(ctx, runID, afterSlot, func(event worlds.Event) {
 			f.offer([]worlds.Event{event}, true)

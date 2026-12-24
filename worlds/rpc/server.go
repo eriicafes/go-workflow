@@ -77,8 +77,9 @@ func WithClientMiddleware(middleware func(http.Handler) http.Handler) Option {
 // Handler returns the mux that exposes world to clients, such as
 // world-remote. It serves the client endpoints, the RPC at
 // POST <prefix>/rpc, streamReadHandler at
-// GET <prefix>/runs/{runId}/streams/{name} and streamSocketHandler at
-// GET <prefix>/websockets/v1/runs/{runId}/streams/{name}. An empty prefix
+// GET <prefix>/runs/{runId}/streams/{name}, streamSocketHandler at
+// GET <prefix>/websockets/v1/runs/{runId}/streams/{name} and
+// eventsFeedHandler at GET <prefix>/runs/{runId}/events. An empty prefix
 // uses /v1/workflow. It does not execute deliveries. Worlds can register their own
 // routes, such as delivery callbacks, on the returned mux.
 //
@@ -92,14 +93,15 @@ func Handler(world worlds.World, prefix string, options ...Option) *http.ServeMu
 	var rpc http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handleRPC(w, r, rpcServer{world: world, manifest: o.manifest, streamRead: true})
 	})
-	read, socket := streamReadHandler(world), streamSocketHandler(world)
+	read, socket, feed := streamReadHandler(world), streamSocketHandler(world), eventsFeedHandler(world)
 	if o.client != nil {
-		rpc, read, socket = o.client(rpc), o.client(read), o.client(socket)
+		rpc, read, socket, feed = o.client(rpc), o.client(read), o.client(socket), o.client(feed)
 	}
 	mux := http.NewServeMux()
 	prefix = prefixPath(prefix)
 	mux.Handle("POST "+prefix+"/rpc", rpc)
 	mux.Handle("GET "+prefix+streamReadRoute, read)
 	mux.Handle("GET "+prefix+streamSocketRoute, socket)
+	mux.Handle("GET "+prefix+eventsFeedRoute, feed)
 	return mux
 }
