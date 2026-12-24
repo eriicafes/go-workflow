@@ -500,7 +500,8 @@ func conformExpectDataDeleted(t *testing.T, world worlds.World, runID worlds.Run
 
 // conformResilientStart checks that a first delivery's run_started carrying the
 // run's creation creates a run whose run_created never landed, and is stored
-// without it.
+// without it. The run is created at the World's clock, not at the time its
+// writer decided the run_started, and starts at its creation.
 func conformResilientStart(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformRunID("resilient")
@@ -509,7 +510,8 @@ func conformResilientStart(t *testing.T, world worlds.World) {
 		t.Fatal(err)
 	}
 	one := 1
-	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBand: true, ExpectedSeqInBand: one})
+	decided := time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond)
+	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data, OccurredAt: decided}, InBand: true, ExpectedSeqInBand: one})
 	if err != nil || started.EventID != worlds.EventIDForSlot(2) || started.Allocated != 1 || conformSnapshot(t, world, runID).SeqInBand != 2 {
 		t.Fatalf("run_started = %+v err = %v, want the second event of a created run", started, err)
 	}
@@ -517,9 +519,15 @@ func conformResilientStart(t *testing.T, world worlds.World) {
 	if err != nil || run.Status != worlds.StatusRunning || run.WorkflowName != "conformance" || string(run.Input) != `"input"` || run.Attributes["seed"] != "x" {
 		t.Fatalf("run = %+v err = %v", run, err)
 	}
+	if !run.CreatedAt.After(decided) || run.StartedAt == nil || !run.StartedAt.Equal(run.CreatedAt) {
+		t.Fatalf("run created at %v and started at %v, want both at the World's clock, after the run_started's %v", run.CreatedAt, run.StartedAt, decided)
+	}
 	events := conformAllEvents(t, world, runID)
 	if len(events) != 2 || events[0].EventType != worlds.EventTypeRunCreated || events[1].EventType != worlds.EventTypeRunStarted || len(events[1].Data) != 0 {
 		t.Fatalf("events = %+v, want run_created and a run_started without data", events)
+	}
+	if !events[0].CreatedAt.Equal(run.CreatedAt) {
+		t.Fatalf("run_created at %v, want the run's creation %v", events[0].CreatedAt, run.CreatedAt)
 	}
 	// On a run that exists, the creation is ignored, and a repeat appends
 	// nothing.
