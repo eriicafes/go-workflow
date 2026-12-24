@@ -269,7 +269,7 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 			continue
 		}
 		var data worlds.DataWaitCreated
-		if err := json.Unmarshal(event.Data, &data); err != nil || data.ResumeAt.IsZero() {
+		if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil || data.ResumeAt.IsZero() {
 			t.Fatalf("wait as the backend keeps it = %s err=%v", event.Data, err)
 		}
 	}
@@ -392,7 +392,7 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 		tokens[output.FencingToken] = true
 		for _, event := range events.Data {
 			var created worlds.DataLockCreated
-			if event.EventType == worlds.EventTypeLockCreated && json.Unmarshal(event.Data, &created) == nil && created.RetryAt != nil {
+			if event.EventType == worlds.EventTypeLockCreated && worlds.UnmarshalEventData(event.EventType, event.Data, &created) == nil && created.RetryAt != nil {
 				waited = true
 			}
 		}

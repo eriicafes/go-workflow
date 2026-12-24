@@ -745,7 +745,7 @@ func (s *store) getWait(runID worlds.RunID, correlationID string) (*worlds.Wait,
 
 // findEvent returns the run's first eventType event of correlationID.
 func (s *store) findEvent(runID worlds.RunID, correlationID string, eventType worlds.EventType) (worlds.Event, bool, error) {
-	events, err := s.queryEvents("SELECT seq, event_type, coalesce(correlation_id, ''), doc FROM events INDEXED BY events_by_correlation WHERE run_id = ? AND correlation_id = ? AND event_type = ? ORDER BY seq LIMIT 1", runID, string(runID), correlationID, string(eventType))
+	events, err := s.queryEvents("SELECT "+eventColumns+" FROM events INDEXED BY events_by_correlation WHERE run_id = ? AND correlation_id = ? AND event_type = ? ORDER BY seq LIMIT 1", runID, string(runID), correlationID, string(eventType))
 	if err != nil || len(events) == 0 {
 		return worlds.Event{}, false, err
 	}

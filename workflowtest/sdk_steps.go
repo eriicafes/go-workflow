@@ -2,7 +2,6 @@ package workflowtest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -239,7 +238,7 @@ func conformSDKLazySteps(t *testing.T, world worlds.World) {
 			t.Fatalf("events = %+v err = %v", page.Data, err)
 		}
 		var data worlds.DataStepStarted
-		if json.Unmarshal(page.Data[0].Data, &data) != nil || string(data.Input) != `[1]` || !data.Inline {
+		if worlds.UnmarshalEventData(page.Data[0].EventType, page.Data[0].Data, &data) != nil || string(data.Input) != `[1]` || !data.Inline {
 			t.Fatalf("step_started data = %s", page.Data[0].Data)
 		}
 		if step := get(t, runID, "lazy_step_2"); string(step.Input) != `[1]` {

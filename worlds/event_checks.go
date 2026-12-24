@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // Run attribute limits.
@@ -87,22 +89,13 @@ func CheckAttributeChanges(attributes map[string]string, changes []AttributeChan
 const MaxAttrSetDataBytes = 8192
 
 // AttrSetDataSize returns the size MaxAttrSetDataBytes limits: the bytes of
-// an attr_set's Data as JSON that writes <, > and & as themselves, however
-// data escapes them.
+// an attr_set's Data in JSON, as EventDataJSON writes it.
 func AttrSetDataSize(data []byte) int {
-	var value any
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	if decoder.Decode(&value) != nil {
+	text, err := EventDataJSON(EventTypeAttrSet, data)
+	if err != nil {
 		return len(data)
 	}
-	var plain bytes.Buffer
-	encoder := json.NewEncoder(&plain)
-	encoder.SetEscapeHTML(false)
-	if encoder.Encode(value) != nil {
-		return len(data)
-	}
-	return plain.Len() - 1 // Encode ends with a newline.
+	return len(text)
 }
 
 // CheckAttrSet returns ErrAttributeInvalid unless the attr_set Data is within
@@ -111,11 +104,15 @@ func CheckAttrSet(attributes map[string]string, data []byte) error {
 	if size := AttrSetDataSize(data); size > MaxAttrSetDataBytes {
 		return attributeError(fmt.Sprintf("Attribute eventData exceeds limit %d UTF-8 JSON bytes (received %d bytes). Split the changes into smaller setAttributes() calls.", MaxAttrSetDataBytes, size))
 	}
-	var set DataAttrSet
-	if err := json.Unmarshal(data, &set); err != nil {
+	var set protocol.AttrSetData
+	if err := protocol.Unmarshal(data, &set); err != nil {
 		return fmt.Errorf("%w: attr_set data: %v", ErrEventInvalid, err)
 	}
-	return CheckAttributeChanges(attributes, set.Changes, set.AllowReservedAttributes)
+	changes := make([]AttributeChange, len(set.Changes))
+	for i, change := range set.Changes {
+		changes[i] = AttributeChange{Key: change.Key, Value: change.Value}
+	}
+	return CheckAttributeChanges(attributes, changes, set.AllowReservedAttributes)
 }
 
 // attributeError is a run attribute outside the limits, with the SDK's

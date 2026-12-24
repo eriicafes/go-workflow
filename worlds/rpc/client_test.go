@@ -33,9 +33,9 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 					t.Fatal(err)
 				}
 			}
-			data := []byte(`{"token":"racing-token"}`)
+			data := jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token"}`)
 			if mode == "webhook" {
-				data = []byte(`{"token":"racing-token","isWebhook":true}`)
+				data = jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","isWebhook":true}`)
 			}
 			if _, err := base.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_oldrun", Data: data}}); err != nil {
 				t.Fatal(err)
@@ -307,7 +307,7 @@ type hookTakeoverWorld struct {
 
 func (w *hookTakeoverWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if input.Event.EventType == worlds.EventTypeHookReceived && input.RunID == runOld && w.takeover.CompareAndSwap(true, false) {
-		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runNew, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: []byte(`{"token":"racing-token","force":true}`)}}); err != nil {
+		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runNew, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","force":true}`)}}); err != nil {
 			return worlds.EventResult{}, err
 		}
 		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted}}); err != nil {

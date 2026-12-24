@@ -2,7 +2,6 @@ package vercelworld
 
 import (
 	"context"
-	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -52,7 +51,7 @@ func TestEventsFeedFillsAGapAHeartbeatReveals(t *testing.T) {
 	// naming that slot, has the feed read it from the log.
 	backend.dropPush = 3
 	for _, id := range []string{"wait_a", "wait_b"} {
-		data, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+		data, _ := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: id, Data: data}}); err != nil {
 			t.Fatal(err)
 		}

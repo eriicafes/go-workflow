@@ -3,7 +3,6 @@ package postgresworld
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 const (
@@ -216,8 +216,8 @@ func sweptRunError(runID worlds.RunID, event worlds.EventsCreateRequest) error {
 // startCreatesStep reports whether a step_started's data creates its step,
 // as the World rules read it: it names the step and carries its input.
 func startCreatesStep(data []byte) bool {
-	var started worlds.DataStepStarted
-	return len(data) != 0 && json.Unmarshal(data, &started) == nil && started.StepName != "" && started.Input != nil
+	var started protocol.StepStartedData
+	return len(data) != 0 && protocol.Unmarshal(data, &started) == nil && started.StepName != "" && started.Input != nil
 }
 
 // purgeRunData deletes a run's data in tx, which holds the run's lock,
@@ -247,11 +247,7 @@ func (w *World) purgeRunData(ctx context.Context, tx pgx.Tx, runID worlds.RunID)
 		if bytes.Equal(scrubbed, event.Data) {
 			continue
 		}
-		data, err := worlds.EncodeEventData(event.EventType, scrubbed)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, w.q(`UPDATE workflow.workflow_events SET payload_cbor = $3 WHERE run_id = $1 AND id = $2`), runID, event.EventID, data); err != nil {
+		if _, err := tx.Exec(ctx, w.q(`UPDATE workflow.workflow_events SET payload_cbor = $3 WHERE run_id = $1 AND id = $2`), runID, event.EventID, nullableBytes(scrubbed)); err != nil {
 			return err
 		}
 	}

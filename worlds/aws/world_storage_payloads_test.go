@@ -17,7 +17,7 @@ func TestPayloadsAreReadFromEvents(t *testing.T) {
 	now := time.Now().UTC()
 	store := func(item map[string]ddb.AttributeValue) { dynamo.items[itemID(item)] = item }
 	event := func(slot uint64, eventType worlds.EventType, correlationID string, data any) {
-		encoded, _ := json.Marshal(data)
+		encoded, _ := worlds.MarshalEventData(eventType, data)
 		store(eventItem(worlds.Event{RunID: "wrun_1", EventID: worlds.EventIDForSlot(slot), EventType: eventType, CorrelationID: correlationID, Data: encoded, CreatedAt: now}, slot))
 	}
 	event(1, worlds.EventTypeRunCreated, "", worlds.DataRunCreated{WorkflowName: "flow", Input: json.RawMessage(`"in"`)})
@@ -68,7 +68,7 @@ func TestCompletedPayloadsSkippedWithoutData(t *testing.T) {
 	dynamo := newFakeDynamo()
 	world := testWorld(t, dynamo, &fakeSQS{}, nil)
 	now := time.Now().UTC()
-	output, _ := json.Marshal(worlds.DataRunCompleted{Output: json.RawMessage(`"out"`)})
+	output, _ := worlds.MarshalEventData(worlds.EventTypeRunCompleted, worlds.DataRunCompleted{Output: json.RawMessage(`"out"`)})
 	event := eventItem(worlds.Event{RunID: "wrun_1", EventID: worlds.EventIDForSlot(2), EventType: worlds.EventTypeRunCompleted, Data: output, CreatedAt: now}, 2)
 	dynamo.items[itemID(event)] = event
 	item := runItem(runView{Run: worlds.Run{RunID: "wrun_1", Status: worlds.StatusCompleted, CreatedAt: now, UpdatedAt: now}, eventCount: 2, resultEventID: worlds.EventIDForSlot(2)})

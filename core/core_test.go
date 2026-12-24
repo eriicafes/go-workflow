@@ -61,7 +61,7 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		data, err := json.Marshal(worlds.DataHookCreated{Token: token, IsWebhook: webhook, Metadata: encoded})
+		data, err := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: token, IsWebhook: webhook, Metadata: encoded})
 		if err != nil {
 			t.Fatal(err)
 		}

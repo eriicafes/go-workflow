@@ -32,10 +32,15 @@ type Event struct {
 Event IDs encode the event's **slot**, its 1-based position in the log.
 `worlds.EventSlot(id)` and `worlds.EventIDForSlot(slot)` convert between them.
 
-The runtime and Worlds share these event data types, defined with their
+An event's `Data` is the CBOR the native core writes, which Worlds store and
+return as they got it: a map with the Workflow SDK's fields, payloads as byte
+strings, and times as Unix milliseconds. The types below, defined with their
 helpers in `worlds/event_data.go`, and the rate and lock ones in
-`worlds/rate_limits.go` and `worlds/locks.go`. Event data has the Workflow SDK's fields, as a
-JSON object, and each type keeps its payload in one named field:
+`worlds/rate_limits.go` and `worlds/locks.go`, are its JSON view, which the
+Vercel World and World Remote's RPC carry. `worlds.MarshalEventData` and
+`worlds.UnmarshalEventData` convert a type to and from `Data`, and
+`worlds.EventDataJSON` and `worlds.EventDataFromJSON` convert the JSON text.
+Each type keeps its payload in one named field:
 
 | Type | Events | Payload field |
 | --- | --- | --- |
@@ -75,7 +80,7 @@ and `worlds.DecodeHookReceived`, and helpers named `Encode*` build event data,
 such as `worlds.EncodeRunFailed`, `worlds.EncodeHookReceived`, and
 `worlds.EncodeAttrSet`.
 
-Payload fields are `[]byte`, base64 in the JSON, holding payloads in the SDK's
+Payload fields are `[]byte`, base64 in the JSON view, holding payloads in the SDK's
 format, possibly encrypted (see [Data Format and Encryption](/docs/data)).
 A run's input is its argument list, a step's input `{args: [input]}`, an error
 an SDK `Error`, and a webhook's payload the SDK's

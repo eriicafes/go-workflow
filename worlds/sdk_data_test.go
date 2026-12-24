@@ -52,8 +52,8 @@ func TestSDKEventPayloadReadsTheMappedField(t *testing.T) {
 	if fields[worlds.EventTypeRunCreated] != "input" || fields[worlds.EventTypeStepCompleted] != "result" {
 		t.Fatalf("payload fields = %v", fields)
 	}
-	created := worlds.Event{EventType: worlds.EventTypeRunCreated, Data: []byte(`{"workflowName":"w","input":"aW4="}`)}
-	completed := worlds.Event{EventType: worlds.EventTypeStepCompleted, Data: []byte(`{"stepName":"s","result":"b3V0"}`)}
+	created := worlds.Event{EventType: worlds.EventTypeRunCreated, Data: jsonData(worlds.EventTypeRunCreated, `{"workflowName":"w","input":"aW4="}`)}
+	completed := worlds.Event{EventType: worlds.EventTypeStepCompleted, Data: jsonData(worlds.EventTypeStepCompleted, `{"stepName":"s","result":"b3V0"}`)}
 	if string(worlds.EventPayload(created)) != "in" || string(worlds.EventPayload(completed)) != "out" {
 		t.Fatalf("payloads = %q, %q", worlds.EventPayload(created), worlds.EventPayload(completed))
 	}

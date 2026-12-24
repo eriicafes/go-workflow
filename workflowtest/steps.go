@@ -33,7 +33,7 @@ func conformSteps(t *testing.T, world worlds.World) {
 	// step_started.
 	startedEvent, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: started.EventID})
 	var startedData worlds.DataStepStarted
-	if err != nil || json.Unmarshal(startedEvent.Data, &startedData) != nil || startedData.Attempt != 1 || startedData.StepName != "fetch" || startedEvent.CreatedAt.IsZero() {
+	if err != nil || worlds.UnmarshalEventData(startedEvent.EventType, startedEvent.Data, &startedData) != nil || startedData.Attempt != 1 || startedData.StepName != "fetch" || startedEvent.CreatedAt.IsZero() {
 		t.Fatalf("step_started = %#v err=%v", startedEvent, err)
 	}
 	listed, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
@@ -248,13 +248,13 @@ func conformInlineSteps(t *testing.T, world worlds.World) {
 	}
 	stored := events[len(events)-1]
 	var data worlds.DataStepStarted
-	if stored.EventType != worlds.EventTypeStepStarted || json.Unmarshal(stored.Data, &data) != nil || !data.Inline || data.StepName != "inline" || data.WorkflowName != "conformance" || data.Attempt != 1 || string(data.Input) != `"inline-in"` {
+	if stored.EventType != worlds.EventTypeStepStarted || worlds.UnmarshalEventData(stored.EventType, stored.Data, &data) != nil || !data.Inline || data.StepName != "inline" || data.WorkflowName != "conformance" || data.Attempt != 1 || string(data.Input) != `"inline-in"` {
 		t.Fatalf("stored creating step_started = %#v", stored)
 	}
 	// Its input is a payload: listing without data removes it.
 	stripped, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: started.EventID, ResolveData: worlds.EventsResolveDataNone})
 	data = worlds.DataStepStarted{}
-	if err != nil || json.Unmarshal(stripped.Data, &data) != nil || data.Input != nil || data.StepName != "inline" {
+	if err != nil || worlds.UnmarshalEventData(stripped.EventType, stripped.Data, &data) != nil || data.Input != nil || data.StepName != "inline" {
 		t.Fatalf("creating step_started without data = %#v err=%v", stripped, err)
 	}
 	// An inline step is created once.

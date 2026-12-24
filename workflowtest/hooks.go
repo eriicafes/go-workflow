@@ -3,7 +3,6 @@ package workflowtest
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -58,13 +57,13 @@ func conformHookTokens(t *testing.T, world worlds.World) {
 
 	conflict, err := conformClaim(world, other, "hook_b", token, false)
 	var data worlds.DataHookCreated
-	if err != nil || conflict.EventType != worlds.EventTypeHookConflict || json.Unmarshal(conflict.Data, &data) != nil || data.ConflictingRunID != runID {
+	if err != nil || conflict.EventType != worlds.EventTypeHookConflict || worlds.UnmarshalEventData(conflict.EventType, conflict.Data, &data) != nil || data.ConflictingRunID != runID {
 		t.Fatalf("conflict = %#v, %v", conflict, err)
 	}
 	// A conflict records the token and the run holding it, and nothing else
 	// of the hook that was refused.
 	var recorded map[string]any
-	if err := json.Unmarshal(conflict.Data, &recorded); err != nil || len(recorded) != 2 || recorded["token"] != token || recorded["conflictingRunId"] != string(runID) {
+	if err := worlds.UnmarshalEventData(conflict.EventType, conflict.Data, &recorded); err != nil || len(recorded) != 2 || recorded["token"] != token || recorded["conflictingRunId"] != string(runID) {
 		t.Fatalf("conflict data = %s, %v", conflict.Data, err)
 	}
 
@@ -153,7 +152,7 @@ func conformHooksForce(t *testing.T, world worlds.World) {
 	events := conformAllEvents(t, world, owner)
 	last := events[len(events)-1]
 	var disposed worlds.DataHookDisposed
-	if last.EventType != worlds.EventTypeHookDisposed || last.CorrelationID != "hook_owner" || json.Unmarshal(last.Data, &disposed) != nil ||
+	if last.EventType != worlds.EventTypeHookDisposed || last.CorrelationID != "hook_owner" || worlds.UnmarshalEventData(last.EventType, last.Data, &disposed) != nil ||
 		disposed.ForceClaimedBy == nil || disposed.ForceClaimedBy.RunID != claimant || disposed.ForceClaimedBy.HookID != "hook_claimant" {
 		t.Fatalf("owner events = %#v", events)
 	}

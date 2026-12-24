@@ -54,7 +54,11 @@ CREATE TABLE events (
   seq INTEGER NOT NULL,
   event_type TEXT NOT NULL,
   correlation_id TEXT,
-  doc BLOB NOT NULL,
+  data BLOB,
+  created_at INTEGER NOT NULL,
+  spec_version INTEGER NOT NULL,
+  resume_id TEXT,
+  consumed_through INTEGER,
   PRIMARY KEY (run_id, seq)
 ) WITHOUT ROWID;
 CREATE INDEX events_by_correlation ON events (run_id, correlation_id, seq);

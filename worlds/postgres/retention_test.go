@@ -144,14 +144,14 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	// A late write to the deleted run is refused as one to a finished run
 	// (see TestSweptRunRefusals), creating it again is refused as its ID is
 	// too old, and its queued start does not create it again.
-	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":"MQ=="}`)}})
+	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"step","input":"MQ=="}`)}})
 	if !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("write to a deleted run: %v", err)
 	}
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: done, WorkflowName: "retention"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("creating a deleted run again: %v", err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: json.RawMessage(`{"workflowName":"retention","input":"MQ=="}`)}}); err == nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: done, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: jsonData(worlds.EventTypeRunStarted, `{"workflowName":"retention","input":"MQ=="}`)}}); err == nil {
 		t.Fatal("a resilient start created a deleted run again")
 	}
 	if rowCounts(t, world, done)["workflow_runs"] != 0 {
@@ -197,24 +197,24 @@ func TestSweptRunRefusals(t *testing.T) {
 		refused func(error) bool
 	}{
 		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, refused: expired},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: json.RawMessage(`{"deploymentId":"dpl_1","workflowName":"retention","input":"MQ=="}`)}, refused: expired},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_late", Data: json.RawMessage(`{"payload":"MQ=="}`)}, refused: expired},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_late", Data: json.RawMessage(`{}`)}, refused: expired},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":"MQ==","inline":true}`)}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: json.RawMessage(`{"stepName":"step","input":"MQ=="}`)}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_late", Data: json.RawMessage(`{"result":"MQ=="}`)}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepFailed, CorrelationID: "step_late", Data: json.RawMessage(`{}`)}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_late", Data: json.RawMessage(`{}`)}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_late", Data: json.RawMessage(`{"token":"token_late"}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: jsonData(worlds.EventTypeRunStarted, `{"deploymentId":"dpl_1","workflowName":"retention","input":"MQ=="}`)}, refused: expired},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_late", Data: jsonData(worlds.EventTypeHookReceived, `{"payload":"MQ=="}`)}, refused: expired},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepStarted, `{}`)}, refused: expired},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepStarted, `{"stepName":"step","input":"MQ==","inline":true}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"step","input":"MQ=="}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepCompleted, `{"result":"MQ=="}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepFailed, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepFailed, `{}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepRetrying, `{}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_late", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"token_late"}`)}, refused: conflict},
 		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_late"}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_late", Data: json.RawMessage(`{"resumeAt":"2030-01-01T00:00:00Z"}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_late", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)}, refused: conflict},
 		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_late"}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: json.RawMessage(`{"output":"MQ=="}`)}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunFailed, Data: json.RawMessage(`{}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"MQ=="}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunFailed, Data: jsonData(worlds.EventTypeRunFailed, `{}`)}, refused: conflict},
 		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: json.RawMessage(`{"changes":[{"key":"k","value":"v"}],"writer":{"type":"workflow"}}`)}, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: "lock_late", Data: mustJSON(t, lockCreated("key_late", 1))}, inBand: true, refused: conflict},
-		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate_late", Data: mustJSON(t, rateCreated("key_late", time.Hour, time.Now().Add(time.Hour)))}, inBand: true, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: jsonData(worlds.EventTypeAttrSet, `{"changes":[{"key":"k","value":"v"}],"writer":{"type":"workflow"}}`)}, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: "lock_late", Data: mustData(t, worlds.EventTypeLockCreated, lockCreated("key_late", 1))}, inBand: true, refused: conflict},
+		{event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate_late", Data: mustData(t, worlds.EventTypeRateCreated, rateCreated("key_late", time.Hour, time.Now().Add(time.Hour)))}, inBand: true, refused: conflict},
 	}
 	for _, c := range cases {
 		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: c.event, InBand: c.inBand})
@@ -224,14 +224,14 @@ func TestSweptRunRefusals(t *testing.T) {
 	}
 	// A batch is refused as its first event alone.
 	_, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_late", Data: json.RawMessage(`{}`)},
-		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_late", Data: json.RawMessage(`{"result":"MQ=="}`)},
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepStarted, `{}`)},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepCompleted, `{"result":"MQ=="}`)},
 	}})
 	if !expired(err) {
 		t.Errorf("batch to the deleted run: %v", err)
 	}
 	_, err = world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_late", Data: json.RawMessage(`{"result":"MQ=="}`)},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_late", Data: jsonData(worlds.EventTypeStepCompleted, `{"result":"MQ=="}`)},
 	}})
 	if !conflict(err) {
 		t.Errorf("step_completed batch to the deleted run: %v", err)
@@ -528,7 +528,7 @@ func writeEvent(t *testing.T, world *World, runID worlds.RunID, eventType worlds
 	t.Helper()
 	event := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID}
 	if data != nil {
-		encoded, err := json.Marshal(data)
+		encoded, err := worlds.MarshalEventData(eventType, data)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -612,12 +612,12 @@ func sweptRun(t *testing.T) (*World, worlds.RunID) {
 	return world, runID
 }
 
-// mustJSON returns value as JSON.
-func mustJSON(t *testing.T, value any) json.RawMessage {
+// mustData returns event Data of eventType holding value.
+func mustData(t *testing.T, eventType worlds.EventType, value any) []byte {
 	t.Helper()
-	encoded, err := json.Marshal(value)
+	data, err := worlds.MarshalEventData(eventType, value)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return encoded
+	return data
 }

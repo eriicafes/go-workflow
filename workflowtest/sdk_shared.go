@@ -2,7 +2,6 @@ package workflowtest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -47,8 +46,8 @@ func conformSDKSharedDeleteData(t *testing.T, a, b worlds.World) {
 				events := correlated(t)
 				var created worlds.DataStepCreated
 				var completed worlds.DataStepResult
-				_ = json.Unmarshal(events[0].Data, &created)
-				_ = json.Unmarshal(events[1].Data, &completed)
+				_ = worlds.UnmarshalEventData(events[0].EventType, events[0].Data, &created)
+				_ = worlds.UnmarshalEventData(events[1].EventType, events[1].Data, &completed)
 				if created.Input != nil || completed.Result != nil {
 					t.Fatalf("step events after the deletion = %s and %s", events[0].Data, events[1].Data)
 				}
@@ -121,7 +120,7 @@ func conformSDKSharedResumes(t *testing.T, a, b worlds.World) {
 func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 	ctx := context.Background()
 	attrSet := func(world worlds.World, runID worlds.RunID, value string, count int) error {
-		data, _ := json.Marshal(worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "k", Value: &value}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
+		data, _ := worlds.MarshalEventData(worlds.EventTypeAttrSet, worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "k", Value: &value}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
 		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}, InBand: true, ExpectedSeqInBand: count})
 		return err
 	}

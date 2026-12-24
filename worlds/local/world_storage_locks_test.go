@@ -27,7 +27,7 @@ func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
 		t.Fatalf("holder = %+v err=%v, want lock_acquired and no tick", held, err)
 	}
 	var holding worlds.DataLockAcquired
-	if err := json.Unmarshal(held.Data, &holding); err != nil || holding.FencingToken == nil || *holding.FencingToken != 1 {
+	if err := worlds.UnmarshalEventData(held.EventType, held.Data, &holding); err != nil || holding.FencingToken == nil || *holding.FencingToken != 1 {
 		t.Fatalf("holder data = %s err=%v", held.Data, err)
 	}
 	queued, err := writeInBand(t, world, waiter, lockCreated(t, "lock_b", "key", time.Hour))
@@ -35,7 +35,7 @@ func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
 		t.Fatalf("waiter = %+v err=%v, want lock_created with a tick", queued, err)
 	}
 	var waiting worlds.DataLockCreated
-	if err := json.Unmarshal(queued.Data, &waiting); err != nil || waiting.RetryAt == nil || waiting.CreatorMessageID != "msg" {
+	if err := worlds.UnmarshalEventData(queued.EventType, queued.Data, &waiting); err != nil || waiting.RetryAt == nil || waiting.CreatorMessageID != "msg" {
 		t.Fatalf("waiter data = %s err=%v", queued.Data, err)
 	}
 	slot, _ := worlds.EventSlot(queued.EventID)
@@ -53,7 +53,7 @@ func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
 		t.Fatalf("handoff = %+v", handoff)
 	}
 	var data worlds.DataLockReleased
-	if err := json.Unmarshal(released.Data, &data); err != nil || data.Released == nil || !*data.Released || data.LeaseExpired == nil || *data.LeaseExpired {
+	if err := worlds.UnmarshalEventData(released.EventType, released.Data, &data); err != nil || data.Released == nil || !*data.Released || data.LeaseExpired == nil || *data.LeaseExpired {
 		t.Fatalf("release data = %s err=%v", released.Data, err)
 	}
 	acquired, err := writeInBand(t, world, waiter, claim)
@@ -61,7 +61,7 @@ func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
 		t.Fatalf("claim = %+v err=%v", acquired, err)
 	}
 	var claimed worlds.DataLockAcquired
-	if err := json.Unmarshal(acquired.Data, &claimed); err != nil || claimed.FencingToken == nil || *claimed.FencingToken != 2 || claimed.CreatedSlot == nil || *claimed.CreatedSlot != slot {
+	if err := worlds.UnmarshalEventData(acquired.EventType, acquired.Data, &claimed); err != nil || claimed.FencingToken == nil || *claimed.FencingToken != 2 || claimed.CreatedSlot == nil || *claimed.CreatedSlot != slot {
 		t.Fatalf("claim data = %s err=%v", acquired.Data, err)
 	}
 	if _, err := writeInBand(t, world, waiter, claim); !errors.Is(err, worlds.ErrEntityConflict) {
@@ -249,7 +249,7 @@ func commitCall(t *testing.T, w *World, runID worlds.RunID, event worlds.EventsC
 // complete completes the run in band.
 func complete(t *testing.T, w *World, runID worlds.RunID) worlds.EventResult {
 	t.Helper()
-	return commitCall(t, w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":null}`)})
+	return commitCall(t, w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)})
 }
 
 // calls numbers the calls the tests make.
@@ -262,7 +262,7 @@ func nextCall(prefix string) string {
 
 // lockCreated returns a new lock call's lock_created request.
 func newLockCall(key string, concurrency uint64, lease time.Duration) worlds.EventsCreateRequest {
-	data, _ := json.Marshal(worlds.DataLockCreated{Key: key, Concurrency: concurrency, LeaseTTLMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1", LockTicks: true})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeLockCreated, worlds.DataLockCreated{Key: key, Concurrency: concurrency, LeaseTTLMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1", LockTicks: true})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: nextCall("lock"), Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
@@ -270,31 +270,27 @@ func newLockCall(key string, concurrency uint64, lease time.Duration) worlds.Eve
 func lockAcquired(t *testing.T, w *World, runID worlds.RunID, waiting worlds.EventResult) worlds.EventsCreateRequest {
 	t.Helper()
 	slot := slotOf(t, waiting)
-	data, _ := json.Marshal(worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeLockAcquired, worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockAcquired, CorrelationID: correlationOf(t, w, runID, waiting), Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
 // lockReleased returns a lock call's lock_released of token.
 func lockReleased(correlationID string, token uint64) worlds.EventsCreateRequest {
-	data, _ := json.Marshal(worlds.DataLockReleased{FencingToken: token})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeLockReleased, worlds.DataLockReleased{FencingToken: token})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockReleased, CorrelationID: correlationID, Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
 // withData returns event with fields set in its Data.
 func withCallData(t *testing.T, event worlds.EventsCreateRequest, fields map[string]any) worlds.EventsCreateRequest {
 	t.Helper()
-	merged := decode[map[string]any](t, event.Data)
+	merged := decode[map[string]any](t, event.EventType, event.Data)
 	if event.EventType == worlds.EventTypeLockAcquired || event.EventType == worlds.EventTypeRateAcquired {
 		merged = map[string]any{}
 	}
 	for key, value := range fields {
 		merged[key] = value
 	}
-	data, err := json.Marshal(merged)
-	if err != nil {
-		t.Fatal(err)
-	}
-	event.Data = data
+	event.Data = eventData(t, event.EventType, merged)
 	return event
 }
 
@@ -324,14 +320,14 @@ func tokenOf(t *testing.T, result worlds.EventResult) uint64 {
 	if result.EventType != worlds.EventTypeLockAcquired {
 		t.Fatalf("committed %s, want lock_acquired", result.EventType)
 	}
-	return *decode[worlds.DataLockAcquired](t, result.Data).FencingToken
+	return *decode[worlds.DataLockAcquired](t, result.EventType, result.Data).FencingToken
 }
 
 // decode returns data decoded as T.
-func decode[T any](t *testing.T, data []byte) T {
+func decode[T any](t *testing.T, eventType worlds.EventType, data []byte) T {
 	t.Helper()
 	var value T
-	if err := json.Unmarshal(data, &value); err != nil {
+	if err := worlds.UnmarshalEventData(eventType, data, &value); err != nil {
 		t.Fatalf("decode %s: %v", data, err)
 	}
 	return value

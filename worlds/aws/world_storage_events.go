@@ -3,7 +3,6 @@ package awsworld
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // lastSlot is past every slot of a run's log.
@@ -307,8 +307,8 @@ func checkRequest(runID worlds.RunID, event worlds.EventsCreateRequest) error {
 	}
 	switch event.EventType {
 	case worlds.EventTypeHookCreated:
-		var created worlds.DataHookCreated
-		if json.Unmarshal(event.Data, &created) != nil || created.Token == "" {
+		var created protocol.HookCreatedData
+		if protocol.Unmarshal(event.Data, &created) != nil || created.Token == "" {
 			return fmt.Errorf("%w: a hook needs a token", worlds.ErrEventInvalid)
 		}
 	case worlds.EventTypeRunStarted:
