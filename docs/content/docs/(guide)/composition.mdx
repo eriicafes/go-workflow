@@ -81,7 +81,9 @@ the parent:
 2. reads which of the children it waits for have already finished, in one
    inline step, `readFinishedRuns`,
 3. suspends until a child resumes the hook, holding no worker, and
-4. reads the finished child's output in an inline step, `waitForRun`.
+4. reads the finished child's output in an inline step, `readReturnValue`,
+   which copies the child's streams its output's readers name into the
+   parent, as the SDK's `returnValue` step does.
 
 While it waits, a timer reads the children again after 5 minutes, doubling up
 to 6 hours, in case a resume was lost. A `Run` from `workflow.GetRun` is not a

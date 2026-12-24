@@ -12,6 +12,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -386,5 +387,426 @@ func waitFor(t *testing.T, ctx context.Context, done func() bool) {
 			t.Fatal(ctx.Err())
 		case <-time.After(5 * time.Millisecond):
 		}
+	}
+}
+
+// relayInput has a step return a reader of the stream numbers of run
+// Source, or of the run's own stream numbers when Own is set, and passes it
+// to a step that sums it.
+type relayInput struct {
+	workflow.Struct[relayOutput]
+	Source string
+	Own    bool
+	// FailOnce fails the step's first attempt once it has returned.
+	FailOnce bool
+}
+
+type relayOutput struct {
+	Sum     int
+	Numbers workflow.StreamReader
+}
+
+type readerOfRunInput struct {
+	Source   string
+	FailOnce bool
+}
+
+// readerOfRun returns a reader of the stream numbers of run Source.
+func readerOfRun(ctx context.Context, input readerOfRunInput) (workflow.StreamReader, error) {
+	run, err := workflow.GetRun[struct{}](ctx, input.Source)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := run.Reader(ctx, workflow.ReaderOptions{Name: "numbers"})
+	if err != nil {
+		return nil, err
+	}
+	if input.FailOnce && workflow.GetStepMetadata(ctx).Attempt == 1 {
+		runtime.OnStepReturn(ctx, func() error { return errors.New("the first attempt fails once it has returned") })
+	}
+	return reader, nil
+}
+
+// ownNumbers writes 1 to count to the run's stream numbers and returns a
+// reader of it.
+func ownNumbers(ctx context.Context, count int) (workflow.StreamReader, error) {
+	writer, err := workflow.Writer(ctx, workflow.WriterOptions{Name: "numbers"})
+	if err != nil {
+		return nil, err
+	}
+	for n := 1; n <= count; n++ {
+		if err := writer.WriteValue(n); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.CloseStream(); err != nil {
+		return nil, err
+	}
+	return workflow.Reader(ctx, workflow.ReaderOptions{Name: "numbers"})
+}
+
+// numbersFrom returns a reader of a source of 1 to count.
+func numbersFrom(_ context.Context, count int) (workflow.StreamReader, error) {
+	return workflow.ReaderFrom(func(yield func(int, error) bool) {
+		for n := 1; n <= count; n++ {
+			if !yield(n, nil) {
+				return
+			}
+		}
+	}), nil
+}
+
+type relayBytesInput struct {
+	workflow.Struct[string]
+	Source string
+}
+
+// bodyOfRun returns the byte stream run source returned.
+func bodyOfRun(ctx context.Context, source string) (workflow.StreamReader, error) {
+	run, err := workflow.GetRun[workflow.StreamReader](ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	return run.Value(ctx)
+}
+
+// sumFromStep sums a stream a step makes of a source.
+type sumFromStep struct{ workflow.Struct[int] }
+
+// hookedSum sums the stream sent to the hook Token.
+type hookedSum struct {
+	workflow.Struct[int]
+	Token string
+}
+
+// childNumbers returns a reader of a stream of 1, 2 and 3 its step made.
+type childNumbers struct {
+	workflow.Struct[workflow.StreamReader]
+}
+
+// sumsChild sums the stream a child run returns.
+type sumsChild struct{ workflow.Struct[int] }
+
+func relayRegistry() *workflow.Registry {
+	registry := ticksRegistry(copiesRegistry())
+	workflow.Register(registry, func(ctx context.Context, input relayInput) (relayOutput, error) {
+		var numbers workflow.StreamReader
+		var err error
+		if input.Own {
+			numbers, err = workflow.Step(ctx, ownNumbers, 3)
+		} else {
+			numbers, err = workflow.Step(ctx, readerOfRun, readerOfRunInput{Source: input.Source, FailOnce: input.FailOnce})
+		}
+		if err != nil {
+			return relayOutput{}, err
+		}
+		sum, err := workflow.Step(ctx, sumNumbers, numbers)
+		return relayOutput{Sum: sum, Numbers: numbers}, err
+	})
+	workflow.Register(registry, func(ctx context.Context, input relayBytesInput) (string, error) {
+		body, err := workflow.Step(ctx, bodyOfRun, input.Source)
+		if err != nil {
+			return "", err
+		}
+		return workflow.Step(ctx, joinBytes, body)
+	})
+	workflow.Register(registry, func(ctx context.Context, _ sumFromStep) (int, error) {
+		numbers, err := workflow.Step(ctx, numbersFrom, 3)
+		if err != nil {
+			return 0, err
+		}
+		return workflow.Step(ctx, sumNumbers, numbers)
+	})
+	workflow.Register(registry, func(ctx context.Context, input hookedSum) (int, error) {
+		numbers, err := workflow.CreateHook[workflow.StreamReader](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return workflow.Step(ctx, sumNumbers, numbers)
+	})
+	workflow.Register(registry, func(ctx context.Context, _ childNumbers) (workflow.StreamReader, error) {
+		return workflow.Step(ctx, produceNumbers, 3)
+	})
+	workflow.Register(registry, func(ctx context.Context, _ sumsChild) (int, error) {
+		child, err := workflow.Start(ctx, childNumbers{})
+		if err != nil {
+			return 0, err
+		}
+		numbers, err := child.Value(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return workflow.Step(ctx, sumNumbers, numbers)
+	})
+	workflow.RegisterStep(registry, readerOfRun)
+	workflow.RegisterStep(registry, ownNumbers)
+	workflow.RegisterStep(registry, numbersFrom)
+	workflow.RegisterStep(registry, bodyOfRun)
+	return registry
+}
+
+// writeNumbers writes values to the stream numbers of run and flushes them.
+func writeNumbers(t *testing.T, ctx context.Context, run *workflow.Run[struct{}], values ...int) workflow.StreamWriter {
+	t.Helper()
+	writer, err := run.Writer(ctx, workflow.WriterOptions{Name: "numbers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range values {
+		if err := writer.WriteValue(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	return writer
+}
+
+// copiesOf returns the names of the streams of run runID that are not user
+// streams: the copies and pipes of streams passed to it.
+func copiesOf(t *testing.T, ctx context.Context, world workflow.World, runID string) []string {
+	t.Helper()
+	names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(runID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, name := range names {
+		if strings.HasPrefix(name, "strm_") && !strings.Contains(name, "_user") {
+			found = append(found, name)
+		}
+	}
+	return found
+}
+
+func TestAStepReturningAnotherRunsReaderCopiesTheStream(t *testing.T) {
+	for _, mode := range []string{"inline", "queued"} {
+		for name, newWorld := range map[string]func(*testing.T) workflow.World{
+			"plain":     func(t *testing.T) workflow.World { return localtest.New(t, relayRegistry()) },
+			"encrypted": func(t *testing.T) workflow.World { return keyedWorld(t, relayRegistry()) },
+		} {
+			for _, failOnce := range []bool{false, true} {
+				label := mode + "/" + name
+				if failOnce {
+					label += "/retried"
+				}
+				t.Run(label, func(t *testing.T) {
+					if mode == "queued" {
+						t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
+					}
+					world := newWorld(t)
+					ctx, source := startTicks(t, world)
+					writer := writeNumbers(t, ctx, source, 1, 2)
+					run, err := workflow.Start(ctx, relayInput{Source: source.ID(), FailOnce: failOnce})
+					if err != nil {
+						t.Fatal(err)
+					}
+					// The copy waits for the rest of the stream, which is
+					// still being written.
+					waitFor(t, ctx, func() bool {
+						for _, copied := range copiesOf(t, ctx, world, run.ID()) {
+							info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: worlds.RunID(run.ID()), Name: copied})
+							if err == nil && info.TailIndex == 1 {
+								return true
+							}
+						}
+						return false
+					})
+					if err := writer.WriteValue(3); err != nil {
+						t.Fatal(err)
+					}
+					if err := writer.CloseStream(); err != nil {
+						t.Fatal(err)
+					}
+					output, err := run.Value(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if output.Sum != 6 {
+						t.Fatalf("sum = %d", output.Sum)
+					}
+					// The run reads a copy in its own run, each attempt's
+					// in a stream of its own.
+					if values, err := collect[int](output.Numbers); err != nil || !slices.Equal(values, []int{1, 2, 3}) {
+						t.Fatalf("copied stream = %v, %v", values, err)
+					}
+					copies := copiesOf(t, ctx, world, run.ID())
+					if want := map[bool]int{false: 1, true: 2}[failOnce]; len(copies) != want {
+						t.Fatalf("copies = %q, want %d", copies, want)
+					}
+					want := envelope.PrefixDevalue
+					if name == "encrypted" {
+						want = envelope.PrefixSealed
+					}
+					for _, copied := range copies {
+						if prefix := storedPrefix(t, ctx, world, run.ID(), copied); prefix != want {
+							t.Fatalf("copied frame = %q, want %q", prefix, want)
+						}
+					}
+					// The source's stream is left as it was.
+					numbers, err := source.Reader(ctx, workflow.ReaderOptions{Name: "numbers"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if values, err := collect[int](numbers); err != nil || !slices.Equal(values, []int{1, 2, 3}) {
+						t.Fatalf("source stream = %v, %v", values, err)
+					}
+					if copies := copiesOf(t, ctx, world, source.ID()); len(copies) != 0 {
+						t.Fatalf("source copies = %q", copies)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestAStepReturningItsRunsReaderKeepsTheName(t *testing.T) {
+	for _, mode := range []string{"inline", "queued"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "queued" {
+				t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
+			}
+			world := keyedWorld(t, relayRegistry())
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+			defer cancel()
+			run, err := workflow.Start(ctx, relayInput{Own: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := run.Value(ctx)
+			if err != nil || output.Sum != 6 {
+				t.Fatalf("sum = %d, %v", output.Sum, err)
+			}
+			if copies := copiesOf(t, ctx, world, run.ID()); len(copies) != 0 {
+				t.Fatalf("copies = %q", copies)
+			}
+			encoded, err := devalue.Marshal(output.Numbers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name := worlds.UserStreamName(worlds.RunID(run.ID()), "numbers"); !strings.Contains(string(encoded), name) {
+				t.Fatalf("reader = %s, want the stream %s", encoded, name)
+			}
+		})
+	}
+}
+
+func TestAStepReturningAnotherRunsByteStreamCopiesItAsItIs(t *testing.T) {
+	for _, mode := range []string{"inline", "queued"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "queued" {
+				t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
+			}
+			world := keyedWorld(t, relayRegistry())
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+			defer cancel()
+			source, err := workflow.Start(ctx, bytesInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := source.Value(ctx); err != nil {
+				t.Fatal(err)
+			}
+			run, err := workflow.Start(ctx, relayBytesInput{Source: source.ID()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if joined, err := run.Value(ctx); err != nil || joined != "made in a step" {
+				t.Fatalf("joined = %q, %v", joined, err)
+			}
+			chunks := func(runID string) []string {
+				t.Helper()
+				result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(runID), Name: argumentStream(t, ctx, world, runID)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var data []string
+				for _, chunk := range result.Data {
+					data = append(data, string(chunk.Data))
+				}
+				return data
+			}
+			if copied, original := chunks(run.ID()), chunks(source.ID()); !slices.Equal(copied, original) {
+				t.Fatalf("copied chunks = %q, want %q", copied, original)
+			}
+		})
+	}
+}
+
+func TestAStepReturningASourceReaderPipesItIntoItsRun(t *testing.T) {
+	world := keyedWorld(t, relayRegistry())
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, sumFromStep{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum, err := run.Value(ctx); err != nil || sum != 6 {
+		t.Fatalf("sum = %d, %v", sum, err)
+	}
+	if prefix := storedPrefix(t, ctx, world, run.ID(), argumentStream(t, ctx, world, run.ID())); prefix != envelope.PrefixSealed {
+		t.Fatalf("piped frame = %q, want sealed", prefix)
+	}
+}
+
+func TestAWorkflowReadingAChildsReaderReadsACopy(t *testing.T) {
+	for name, world := range map[string]workflow.World{"plain": localtest.New(t, relayRegistry()), "encrypted": keyedWorld(t, relayRegistry())} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+			defer cancel()
+			run, err := workflow.Start(ctx, sumsChild{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sum, err := run.Value(ctx); err != nil || sum != 6 {
+				t.Fatalf("sum = %d, %v", sum, err)
+			}
+			if copies := copiesOf(t, ctx, world, run.ID()); len(copies) != 1 {
+				t.Fatalf("copies = %q", copies)
+			}
+		})
+	}
+}
+
+func TestHookPayloadsCopyTheStreamsTheyHold(t *testing.T) {
+	world := keyedWorld(t, relayRegistry())
+	ctx, source := startTicks(t, world)
+	writer := writeNumbers(t, ctx, source, 1, 2, 3)
+	if err := writer.CloseStream(); err != nil {
+		t.Fatal(err)
+	}
+	numbers, err := source.Reader(ctx, workflow.ReaderOptions{Name: "numbers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, payload := range map[string]workflow.StreamReader{"another run's reader": numbers, "a source": workflow.ReaderFrom(slowly(1, 2, 3))} {
+		t.Run(name, func(t *testing.T) {
+			token := "relay:" + strings.ReplaceAll(name, " ", "-")
+			run, err := workflow.Start(ctx, hookedSum{Token: token})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := workflow.ResumeHookWithRetries(ctx, token, payload, 100, 10*time.Millisecond); err != nil {
+				t.Fatal(err)
+			}
+			// The stream is piped and closed before the payload is sent.
+			info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: worlds.RunID(run.ID()), Name: argumentStream(t, ctx, world, run.ID())})
+			if err != nil || !info.Done {
+				t.Fatalf("piped stream = %+v, %v", info, err)
+			}
+			if err := workflow.Piped(ctx, payload); err != nil {
+				t.Fatalf("piped = %v", err)
+			}
+			if sum, err := run.Value(ctx); err != nil || sum != 6 {
+				t.Fatalf("sum = %d, %v", sum, err)
+			}
+			if prefix := storedPrefix(t, ctx, world, run.ID(), argumentStream(t, ctx, world, run.ID())); prefix != envelope.PrefixSealed {
+				t.Fatalf("copied frame = %q, want sealed", prefix)
+			}
+		})
+	}
+	if values, err := collect[int](numbers); err != nil || !slices.Equal(values, []int{1, 2, 3}) {
+		t.Fatalf("source stream = %v, %v", values, err)
 	}
 }

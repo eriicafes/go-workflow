@@ -451,7 +451,8 @@ the run is created the source is piped into a stream of the run in the
 background, and `workflow.Piped` waits for it. A start that fails, or a hooked
 start that is refused, leaves the source unread. A reader of another run's
 stream, from a client, a step or workflow code, is copied into the new run the
-same way.
+same way, and so is one a step returns, into the step's run, or one sent to a
+hook, into the hook's run.
 
 ```go
 run, err := workflow.Start(ctx, Summarize{Body: workflow.ReaderFromBytes(request.Body)})

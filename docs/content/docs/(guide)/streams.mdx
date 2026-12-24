@@ -268,21 +268,38 @@ when a `Start` with `StartOptions.Hook` is refused: `Piped` then returns
 `ErrStreamNotPiped`. A source error keeps what was written and leaves the stream
 open, as the SDK aborts it, and is logged with `slog`; `Piped` returns it.
 Readers in the values of a source are piped into the same run. A reader made of
-a source is passed to one `Start` only, outside workflow code, and is not read
-directly.
+a source is piped into one run only and is not read directly. Besides a `Start`
+outside workflow code, a step can return one, as an SDK step returns a
+`ReadableStream` it made: the step pipes it into a new stream of its run in the
+background. `ResumeHook` pipes one in a hook's payload into the hook's run,
+before it sends the payload.
 
 ### Passing a run's stream to another run
 
-A reader of a run's stream passed to another run's `Start` is copied into the
-new run, as the SDK's `start` pipes every `ReadableStream` among its arguments:
-the new run reads a stream of its own, `strm_` and a ULID, that `Start` copies
-the stream into once the run is created, from the reader's start index, and
-waits on for more chunks until the stream is closed. The run the stream belongs
-to keeps it as it was. This holds wherever the reader comes from: a step
-passing a reader of its run's stream to a child it starts, a client passing
-`run.Reader` or a reader from `run.Value`, and workflow code starting a child
-run with a reader of the run's stream, whose copies the step that creates the
-child makes, so they resume where they stopped if the step is retried.
+A reader of a run's stream passed to another run is copied into that run, as
+the SDK pipes every `ReadableStream` that crosses into a run: the run reads a
+stream of its own, `strm_` and a ULID, that the stream is copied into from the
+reader's start index, waiting for more chunks until the stream is closed. The
+run the stream belongs to keeps it as it was. A reader reaches another run in
+three ways:
+
+- **A `Start`'s arguments.** `Start` copies the stream once the run is created:
+  a step passing a reader of its run's stream to a child it starts, a client
+  passing `run.Reader` or a reader from `run.Value`, and workflow code starting
+  a child run with a reader of the run's stream, whose copies the step that
+  creates the child makes, so they resume where they stopped if the step is
+  retried.
+- **A step's return value.** A step that returns a reader of another run's
+  stream, such as `run.Reader` or a reader from `run.Value` of a run it looked
+  up, names a copy in its own run, which it makes in the background without
+  waiting for it, as an SDK step returns a `ReadableStream`. Workflow code
+  reading a run's value with `Run.Value` gets copies the same way, from the
+  inline step that reads it, as the SDK's `returnValue` step does. Each attempt
+  of a step copies into streams of its own, so a retried step's reader names
+  only its own copy.
+- **A hook's payload.** `ResumeHook` copies the stream into the hook's run and
+  waits until the stream is closed and copied before it sends the payload, as
+  the SDK's `resumeHook` finishes its stream uploads first.
 
 ```go
 func Pipeline(ctx context.Context, input PipelineInput) (int, error) {
@@ -296,13 +313,24 @@ func Pipeline(ctx context.Context, input PipelineInput) (int, error) {
 	}
 	return child.Value(ctx)
 }
+
+// relay returns a reader of another run's stream, which the step copies into
+// its run for the workflow to pass to other steps.
+func relay(ctx context.Context, runID string) (workflow.StreamReader, error) {
+	run, err := workflow.GetRun[Output](ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	return run.Reader(ctx, workflow.ReaderOptions{Name: "numbers"})
+}
 ```
 
-Values are read with the first run's key and sealed to the new run's public
-key, and byte streams are copied as they are. Readers held in the values are
-copied too, and `Piped` waits for the copy the latest `Start` made. A `Start`
-that fails or is refused copies nothing. Within a run, a reader passed between
-workflow code and its steps keeps naming the run's own stream.
+Values are read with the first run's key and sealed to the receiving run's
+public key, and byte streams are copied as they are. Readers held in the values
+are copied too, and `Piped` waits for the copy the latest value the reader was
+passed in made. A `Start` that fails or is refused copies nothing. A reader of
+the receiving run's own stream keeps naming it, so within a run a reader passed
+between workflow code and its steps names the run's own stream.
 
 A writer names its run, so a writer passed to another run writes the stream of
 the run it came from.
@@ -322,8 +350,8 @@ and its name in base64url, so `progress` is `strm_<ULID>_user_cHJvZ3Jlc3M`.
 Each chunk is stored as the Workflow SDK stores a value of a stream: a frame
 holding the value as a payload, a `Write`'s bytes as a `Uint8Array`, encrypted
 with the run's key when its payloads are, or sealed to the run's public key when
-written from outside it, with `Run.Writer`, another run's step or a `Start`
-argument. A byte stream's chunks are its bytes in `framed-v1` frames,
+written from outside it, with `Run.Writer`, another run's step, or a copy or
+pipe of a stream passed to the run. A byte stream's chunks are its bytes in `framed-v1` frames,
 unencrypted, as the SDK stores them. SDK tools such as the Workflow web UI read Go streams as
 they read JS ones. See [Data Format and Encryption](/docs/data).
 

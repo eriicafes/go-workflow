@@ -51,10 +51,12 @@ arguments, results or struct fields. A step makes a stream with
 readers and writers refuse to read or write there. A decoded reader starts at
 its start index, not where the sender stopped. `workflow.ReaderFrom(seq)` and
 `ReaderFromBytes(r)` make readers to pass to `Start`, which pipes the source
-after the run is created; `workflow.Piped` waits for it, and returns
-`ErrStreamNotPiped` when the start failed or was refused. A reader of a run's
-stream passed to another run's `Start`, from a client, a step or workflow code,
-names a copy in the new run that the start pipes until the stream closes.
+after the run is created, to return from a step, which pipes it into the
+step's run, or to send with `ResumeHook`; `workflow.Piped` waits for it, and
+returns `ErrStreamNotPiped` when the start failed or was refused. A reader of
+a run's stream passed to another run, in a `Start`'s arguments, a step's return
+value or a hook's payload, names a copy in that run that is piped until the
+stream closes; a reader of the run's own stream keeps its name.
 
 ## Workflow tests
 

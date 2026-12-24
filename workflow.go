@@ -43,6 +43,7 @@
 package workflow
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -388,7 +389,7 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 					return false
 				}
 			}
-			read = inlineBackground(execution.Context(), waitForRun, r.id)
+			read = inlineBackground(execution.Context(), readReturnValue, r.id)
 			result.id = read.id
 		}
 		settled, _, _ := read.done(ctx)
@@ -463,6 +464,47 @@ func waitForRun(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
 		case <-timer.C:
 		}
 	}
+}
+
+// readReturnValue is the inline step ReturnValue reads a run with: it waits
+// for the run as waitForRun does, and the readers its output holds of the
+// run's streams name copies of them in the step's run, as the Workflow SDK's
+// returnValue step returns the run's ReadableStreams. Writers that name no
+// run are given the run's ID.
+func readReturnValue(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
+	run, err := waitForRun(ctx, runID)
+	if err != nil || run.Status != worlds.StatusCompleted || len(run.Output) == 0 || run.ExpiredAt != nil {
+		return run, err
+	}
+	execution, ok := stepExecutionFromContext(ctx)
+	if !ok {
+		return worlds.Run{}, ErrNoWorkflow
+	}
+	client, err := clientFromContext(ctx)
+	if err != nil {
+		return worlds.Run{}, err
+	}
+	keys, err := client.RunKeys(ctx, worlds.RunKeysParams{RunID: run.RunID, DeploymentID: run.DeploymentID})
+	if err != nil {
+		return worlds.Run{}, err
+	}
+	text, err := envelope.Unwrap(run.Output, keys)
+	if err != nil {
+		return worlds.Run{}, err
+	}
+	streams := &payloadStreams{runID: execution.Run().RunID}
+	copied, err := copyStreams(ctx, text, runStream{client: client, runID: run.RunID, deploymentID: run.DeploymentID}, streams)
+	if err != nil {
+		return worlds.Run{}, err
+	}
+	if len(streams.claimed) == 0 && bytes.Equal(copied, text) {
+		return run, nil
+	}
+	if run.Output, err = worlds.EncodeDevaluePayload(copied, worlds.PayloadOptions{Keys: keys}); err != nil {
+		streams.notPiped()
+		return worlds.Run{}, err
+	}
+	return run, spawnStepStreams(ctx, execution, streams)
 }
 
 // readFinishedRuns is the inline step that reports which of runIDs have
@@ -965,13 +1007,13 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	// Encoding the arguments claims the sources of the readers made with
 	// ReaderFrom and ReaderFromBytes, which are piped once the run is
 	// created, and never read when the start fails or is refused.
-	streams := &argumentStreams{}
+	streams := &payloadStreams{}
 	defer func() {
 		if err != nil {
 			streams.notPiped()
 		}
 	}()
-	text, err := devalue.MarshalContext(withArgumentStreams(ctx, streams), arguments(input))
+	text, err := devalue.MarshalContext(withPayloadStreams(ctx, streams), arguments(input))
 	if err != nil {
 		return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
 	}
@@ -1127,7 +1169,7 @@ func startChild(ctx context.Context, input childStartInput) (_ worlds.RunID, err
 	span.SetAttributes(attribute.String("workflow.run.id", string(id)))
 	if len(input.Streams) > 0 {
 		client := NewClient(execution.World())
-		streams := &argumentStreams{}
+		streams := &payloadStreams{}
 		for _, stream := range input.Streams {
 			source := runStream{client: client, runID: parent.RunID, deploymentID: parent.DeploymentID, name: stream.Name, startIndex: stream.StartIndex, bytes: stream.Bytes, resume: true}
 			streams.claimed = append(streams.claimed, claimedStream{name: stream.Copy, pipe: newStreamPipe(streamSource{}), source: streamSource{stream: &source}})
