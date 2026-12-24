@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Add `workflowtest.WorldVectors`.
+Add `testingworld.WorldVectors`.
