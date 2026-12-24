@@ -239,6 +239,13 @@ func NewPushing(t testing.TB, executor worlds.Executor, options ...Option) *Push
 	return pushing
 }
 
+// Features reports the Local World's features and EventsFeed.
+func (p *Pushing) Features() worlds.Features {
+	features := p.World.Features()
+	features.EventsFeed = true
+	return features
+}
+
 // EventsSubscribe pushes the run's events after afterSlot as they commit.
 func (p *Pushing) EventsSubscribe(ctx context.Context, runID worlds.RunID, afterSlot uint64, onEvent func(worlds.Event), onError func(error)) func() {
 	return worlds.FeedEvents(ctx, p, runID, afterSlot, PollChanges, onEvent, onError)

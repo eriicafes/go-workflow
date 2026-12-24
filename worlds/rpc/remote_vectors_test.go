@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -108,6 +111,53 @@ func TestRemoteVectorWireDecodes(t *testing.T) {
 				t.Fatal(err)
 			}
 			matchVector(t, "value", vector["value"], decoded, map[string]any{})
+		})
+	}
+}
+
+func TestRemoteVectorEventsFeed(t *testing.T) {
+	vectors := remoteVectors(t, "remoteEventsFeed")
+	if len(vectors) != 3 {
+		t.Fatalf("%d event feed vectors", len(vectors))
+	}
+	for file, vector := range vectors {
+		t.Run(file, func(t *testing.T) {
+			var reads []io.Reader
+			for _, read := range vector["reads"].([]any) {
+				data, err := hex.DecodeString(read.(string))
+				if err != nil {
+					t.Fatal(err)
+				}
+				reads = append(reads, bytes.NewReader(data))
+			}
+			var got []map[string]any
+			err := rpc.ReadFeedFrames(io.MultiReader(reads...), func(event worlds.Event) {
+				got = append(got, map[string]any{"eventId": string(event.EventID), "eventType": string(event.EventType)})
+			})
+			expect := asMap(vector["expect"])
+			var want []map[string]any
+			for _, event := range expect["events"].([]any) {
+				want = append(want, asMap(event))
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("events = %v, want %v", got, want)
+			}
+			switch expect["end"] {
+			case "end":
+				if !errors.Is(err, rpc.ErrFeedEnded) {
+					t.Fatalf("err = %v", err)
+				}
+			case "cutOff":
+				if !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatalf("err = %v", err)
+				}
+			case "error":
+				if asMap(expect["error"])["sentinel"] != "run_not_found" || !errors.Is(err, worlds.ErrRunNotFound) {
+					t.Fatalf("err = %v, want %v", err, expect["error"])
+				}
+			default:
+				t.Fatalf("end %v", expect["end"])
+			}
 		})
 	}
 }
