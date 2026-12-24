@@ -133,6 +133,17 @@ type Features struct {
 	StreamRead bool
 	// Usage reports that the server serves analytics.usage.getRun.
 	Usage bool
+	// GetMany reports that the World implements RunReadBatches: it reads
+	// several runs in one operation. Without it GetRuns reads them one at a
+	// time.
+	GetMany bool
+	// CancelMany reports that the World implements RunCancelBatches: it
+	// cancels several runs in one operation. Without it CancelRuns cancels
+	// them one at a time.
+	CancelMany bool
+	// EventsFeed reports that the World implements EventsSubscriber: it
+	// pushes a run's events as they commit.
+	EventsFeed bool
 }
 
 // LatestDeployments is implemented by a World with deployment affinity that

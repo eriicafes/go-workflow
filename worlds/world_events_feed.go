@@ -8,7 +8,8 @@ import (
 // EventsSubscriber is implemented by a World that pushes the events appended
 // to a run as they commit. A flow that waits for a step it runs inline
 // subscribes, so a payload, a cancellation, or another step's result reaches
-// the workflow without waiting for its next read of the log.
+// the workflow without waiting for its next read of the log. A World that
+// implements it reports Features.EventsFeed.
 type EventsSubscriber interface {
 	// EventsSubscribe calls onEvent with each event of runID after slot
 	// afterSlot, in slot order and each at most once, until ctx is done or
@@ -16,6 +17,13 @@ type EventsSubscriber interface {
 	// and reports why to onError. onEvent is not called after unsubscribe
 	// returns, and must not block.
 	EventsSubscribe(ctx context.Context, runID RunID, afterSlot uint64, onEvent func(Event), onError func(error)) (unsubscribe func())
+}
+
+// EventsFeed returns world as an EventsSubscriber when it implements the
+// interface and its Features report EventsFeed.
+func EventsFeed(world World) (EventsSubscriber, bool) {
+	subscriber, ok := world.(EventsSubscriber)
+	return subscriber, ok && world.Features().EventsFeed
 }
 
 // FeedEvents implements EventsSubscriber over a World's change notification:
