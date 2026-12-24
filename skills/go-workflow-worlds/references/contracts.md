@@ -52,10 +52,15 @@ A backend that cannot store an event's whole Data rebuilds what it dropped:
 replay matches declarations by ID and reads a wait's cancellation contexts
 from the replay, so a wait needs only its resume time.
 
+Event `Data` is the CBOR the native core writes. Store it as given and return
+it unchanged; a backend whose wire carries JSON converts it at its edge with
+`worlds.EventDataJSON` and `worlds.EventDataFromJSON`.
+
 Use SDK payload types such as `DataStepCreated`, `DataStepResult`,
 `DataRunCreated`, `DataRunCompleted`, `DataRunFailed`, `DataHookCreated`,
 `DataHookReceived`, `DataAttrSet`, and `DataWaitCreated` from
-`worlds/event_data.go`. Materialize run output and error with
+`worlds/event_data.go` as its JSON view, with `worlds.MarshalEventData` and
+`worlds.UnmarshalEventData`. Materialize run output and error with
 `worlds.DecodeRunCompleted` and `worlds.DecodeRunFailed`, decode webhook
 receipts with `worlds.DecodeHookReceived`, and build attr_set data with
 `worlds.EncodeAttrSet`. Error fields hold encoded error JSON.

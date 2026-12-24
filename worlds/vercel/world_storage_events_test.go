@@ -2,7 +2,6 @@ package vercelworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -27,7 +26,7 @@ func TestInBandWriteReadsAnIncompleteReportAsMore(t *testing.T) {
 	})
 	ctx := context.Background()
 	held, inBand := 2, 2
-	data, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
 	create := worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: data}
 	result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: "wrun_1", Event: create, EventCount: &held, InBand: true, ExpectedSeqInBand: inBand})
 	if err != nil {
@@ -239,7 +238,7 @@ func TestStepStartedCarriesItsStepsCreationTime(t *testing.T) {
 	created := time.UnixMilli(1_700_000_000_123).UTC()
 	start := func(data worlds.DataStepStarted, params worlds.EventsCreateParams) map[string]any {
 		t.Helper()
-		encoded, _ := json.Marshal(data)
+		encoded, _ := worlds.MarshalEventData(worlds.EventTypeStepStarted, data)
 		before := len(metas)
 		params.RunID, params.Event = "wrun_1", worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: encoded}
 		if _, err := world.EventsCreate(ctx, params); err != nil {
@@ -272,7 +271,7 @@ func TestInBandWriteKeepsItsConsumedThrough(t *testing.T) {
 	all, _, _ := newWorlds(t, 1)
 	run := newCallRun(t, all[0])
 	through := uint64(2)
-	data, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
 	run.commit(t, worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: data, ConsumedThrough: &through})
 	page, err := run.world.EventsList(context.Background(), worlds.EventsListParams{RunID: run.id})
 	if err != nil {
@@ -295,7 +294,7 @@ func TestInBandLockCallsCarryTheirHandoffsAndTicks(t *testing.T) {
 	waitingCall := lockCreated("db", time.Minute)
 	waiting := b.commit(t, waitingCall)
 	var created worlds.DataLockCreated
-	if err := json.Unmarshal(waiting.Data, &created); err != nil || waiting.EventType != worlds.EventTypeLockCreated || created.RetryAt == nil {
+	if err := worlds.UnmarshalEventData(waiting.EventType, waiting.Data, &created); err != nil || waiting.EventType != worlds.EventTypeLockCreated || created.RetryAt == nil {
 		t.Fatalf("busy key committed %s %s, %v, want lock_created with retryAt", waiting.EventType, waiting.Data, err)
 	}
 	if waiting.LockTick == nil || !worlds.IsLockTickID(waiting.LockTick.ID) {
@@ -341,7 +340,7 @@ func TestBatchDecidesRateEventsAndRefusesLockEvents(t *testing.T) {
 		t.Fatalf("first = %+v, want rate_acquired", batch.Results[0])
 	}
 	var waiting worlds.DataRateCreated
-	if err := json.Unmarshal(batch.Results[1].Data, &waiting); batch.Results[1].Err != nil || batch.Results[1].EventType != worlds.EventTypeRateCreated || err != nil || waiting.AcquireAt == nil || !waiting.AcquireAt.After(time.Now()) {
+	if err := worlds.UnmarshalEventData(batch.Results[1].EventType, batch.Results[1].Data, &waiting); batch.Results[1].Err != nil || batch.Results[1].EventType != worlds.EventTypeRateCreated || err != nil || waiting.AcquireAt == nil || !waiting.AcquireAt.After(time.Now()) {
 		t.Fatalf("second = %+v, %v, want rate_created with a later acquireAt", batch.Results[1], err)
 	}
 	count += batch.Allocated
@@ -402,14 +401,14 @@ func nextCall(prefix string) string {
 // rateCreated returns a new rate limit call's rate_created request, one call
 // a minute.
 func rateCreated() worlds.EventsCreateRequest {
-	data, _ := json.Marshal(worlds.DataRateCreated{Key: "api", Limit: 1, PeriodMs: 60_000, ExpiresAt: time.Now().Add(10 * time.Minute), CreatorMessageID: "msg_1"})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeRateCreated, worlds.DataRateCreated{Key: "api", Limit: 1, PeriodMs: 60_000, ExpiresAt: time.Now().Add(10 * time.Minute), CreatorMessageID: "msg_1"})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: nextCall("rate"), Data: data, SpecVersion: worlds.SpecVersionRateLimits}
 }
 
 // lockCreated returns a new lock call's lock_created request for one slot
 // of key.
 func lockCreated(key string, lease time.Duration) worlds.EventsCreateRequest {
-	data, _ := json.Marshal(worlds.DataLockCreated{Key: key, Concurrency: 1, LeaseTTLMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1", LockTicks: true})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeLockCreated, worlds.DataLockCreated{Key: key, Concurrency: 1, LeaseTTLMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1", LockTicks: true})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: nextCall("lock"), Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
@@ -420,13 +419,13 @@ func lockAcquired(t *testing.T, correlationID string, waiting worlds.EventResult
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := json.Marshal(worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeLockAcquired, worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockAcquired, CorrelationID: correlationID, Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
 // lockReleased returns a lock call's lock_released of token.
 func lockReleased(correlationID string, token uint64) worlds.EventsCreateRequest {
-	data, _ := json.Marshal(worlds.DataLockReleased{FencingToken: token})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeLockReleased, worlds.DataLockReleased{FencingToken: token})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockReleased, CorrelationID: correlationID, Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
@@ -434,7 +433,7 @@ func lockReleased(correlationID string, token uint64) worlds.EventsCreateRequest
 func tokenOf(t *testing.T, result worlds.EventResult) uint64 {
 	t.Helper()
 	var data worlds.DataLockAcquired
-	if err := json.Unmarshal(result.Data, &data); err != nil || data.FencingToken == nil {
+	if err := worlds.UnmarshalEventData(result.EventType, result.Data, &data); err != nil || data.FencingToken == nil {
 		t.Fatalf("%s %s holds no fencing token: %v", result.EventType, result.Data, err)
 	}
 	return *data.FencingToken

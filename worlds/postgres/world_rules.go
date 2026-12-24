@@ -544,10 +544,7 @@ func (s *rulesStore) commit(ctx context.Context, decision protocol.RulesDecision
 		}
 		slot := eventSlot(event)
 		slots.record(event, slot)
-		data, err := worlds.EncodeEventData(event.EventType, event.Data)
-		if err != nil {
-			return err
-		}
+		data := nullableBytes(event.Data)
 		var consumedThrough *int32
 		if through := event.ConsumedThrough; through != nil {
 			consumedThrough = new(int32(min(*through, math.MaxInt32)))
@@ -1076,10 +1073,7 @@ func (s *rulesStore) scrubEvent(ctx context.Context, runID worlds.RunID, slot ui
 	if err != nil {
 		return err
 	}
-	data, err := worlds.EncodeEventData(event.EventType, worlds.ScrubEventData(event.EventType, event.Data))
-	if err != nil {
-		return err
-	}
+	data := nullableBytes(worlds.ScrubEventData(event.EventType, event.Data))
 	_, err = s.tx.Exec(ctx, s.w.q(`UPDATE workflow.workflow_events SET payload_cbor = $3 WHERE run_id = $1 AND id = $2`), runID, event.EventID, data)
 	return err
 }
@@ -1281,18 +1275,17 @@ type resumeEvent struct {
 // forceClaimedBy returns the hook that took a disposed hook's token, from
 // its hook_disposed's data, keeping only its run and hook IDs.
 func forceClaimedBy(payload []byte) (*protocol.HookForceClaim, error) {
-	data, err := eventData(worlds.EventTypeHookDisposed, payload)
-	if err != nil || len(data) == 0 {
-		return nil, err
-	}
-	var disposed worlds.DataHookDisposed
-	if err := json.Unmarshal(data, &disposed); err != nil {
-		return nil, err
-	}
-	if disposed.ForceClaimedBy == nil {
+	if len(payload) == 0 {
 		return nil, nil
 	}
-	return runtime.FromHookClaim(worlds.HookClaimedFrom{RunID: disposed.ForceClaimedBy.RunID, HookID: disposed.ForceClaimedBy.HookID}), nil
+	var disposed protocol.HookDisposedData
+	if err := protocol.Unmarshal(payload, &disposed); err != nil {
+		return nil, err
+	}
+	if claim := disposed.ForceClaimedBy; claim != nil {
+		return &protocol.HookForceClaim{RunID: claim.RunID, HookID: claim.HookID}, nil
+	}
+	return nil, nil
 }
 
 // lockKeyRecord returns the record key of a lock key in scope, which its

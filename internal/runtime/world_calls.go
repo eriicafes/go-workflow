@@ -1,16 +1,11 @@
 package runtime
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"reflect"
-	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -330,14 +325,10 @@ func createEventBatch(ctx context.Context, world worlds.World, input protocol.Ev
 
 // toNewEvent returns the World's form of an event to append.
 func toNewEvent(given protocol.NewEvent) (worlds.EventsCreateRequest, error) {
-	data, err := toEventData("NewEvent", given.EventType, given.Data)
-	if err != nil {
-		return worlds.EventsCreateRequest{}, err
-	}
 	event := worlds.EventsCreateRequest{
 		EventType:     worlds.EventType(given.EventType),
 		CorrelationID: given.CorrelationID,
-		Data:          data,
+		Data:          worldEventData(given.Data),
 		SpecVersion:   int(given.SpecVersion),
 	}
 	if given.ConsumedThrough != nil {
@@ -545,13 +536,9 @@ func FromWait(wait worlds.Wait) protocol.Wait {
 
 // FromEvent returns the protocol's form of an event.
 func FromEvent(event worlds.Event) (protocol.Event, error) {
-	data, err := fromEventData("Event", string(event.EventType), event.Data)
-	if err != nil {
-		return protocol.Event{}, fmt.Errorf("event %s: %w", event.EventID, err)
-	}
 	converted := protocol.Event{
 		RunID: protocol.RunID(event.RunID), EventID: protocol.EventID(event.EventID), EventType: string(event.EventType),
-		Data: coreEventData(string(event.EventType), data), CorrelationID: event.CorrelationID, CreatedAt: timestamp(event.CreatedAt),
+		Data: coreEventData(event.EventType, event.Data), CorrelationID: event.CorrelationID, CreatedAt: timestamp(event.CreatedAt),
 		OccurredAt: optionalTimestamp(event.OccurredAt), SpecVersion: uint32(event.SpecVersion),
 	}
 	if event.ConsumedThrough != nil {
@@ -775,126 +762,6 @@ func fromLockHandoffs(handoffs []worlds.LockHandoff) []protocol.LockHandoff {
 	return converted
 }
 
-// Event data crosses as the World stores it in JSON, with payloads in
-// base64 and times in RFC 3339, and as the protocol has it in CBOR, with
-// payloads as byte strings and times in Unix milliseconds. The schema's
-// field kinds say which fields are which.
-
-// fromEventData returns an event's JSON Data in the protocol's form.
-func fromEventData(union, eventType string, data []byte) (any, error) {
-	if len(data) == 0 {
-		return nil, nil
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, err
-	}
-	return fromJSON(value, dataKind(union, eventType))
-}
-
-func fromJSON(value any, kind string) (any, error) {
-	switch value := value.(type) {
-	case json.Number:
-		if integer, err := value.Int64(); err == nil {
-			return integer, nil
-		}
-		return value.Float64()
-	case string:
-		switch kind {
-		case "bytes":
-			return base64.StdEncoding.DecodeString(value)
-		case "time":
-			parsed, err := time.Parse(time.RFC3339Nano, value)
-			if err != nil {
-				return nil, err
-			}
-			return parsed.UnixMilli(), nil
-		}
-		return value, nil
-	case []any:
-		item := strings.TrimPrefix(kind, "array:")
-		if item == kind {
-			item = ""
-		}
-		for index, element := range value {
-			converted, err := fromJSON(element, item)
-			if err != nil {
-				return nil, err
-			}
-			value[index] = converted
-		}
-		return value, nil
-	case map[string]any:
-		for name, element := range value {
-			converted, err := fromJSON(element, memberKind(kind, name))
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-			value[name] = converted
-		}
-		return value, nil
-	}
-	return value, nil
-}
-
-// toEventData returns the protocol's event data as the JSON Data a World
-// stores.
-func toEventData(union, eventType string, data any) ([]byte, error) {
-	if data == nil {
-		return nil, nil
-	}
-	return json.Marshal(toJSON(data, dataKind(union, eventType)))
-}
-
-func toJSON(value any, kind string) any {
-	switch value := value.(type) {
-	case uint64:
-		if kind == "time" {
-			return isoTime(int64(value))
-		}
-	case int64:
-		if kind == "time" {
-			return isoTime(value)
-		}
-	case []any:
-		item := strings.TrimPrefix(kind, "array:")
-		if item == kind {
-			item = ""
-		}
-		for index, element := range value {
-			value[index] = toJSON(element, item)
-		}
-	case map[string]any:
-		for name, element := range value {
-			value[name] = toJSON(element, memberKind(kind, name))
-		}
-	}
-	return value
-}
-
-// dataKind returns the kind of a union variant's data.
-func dataKind(union, variant string) string {
-	if name := protocol.ContentTypes[union][variant]; name != "" {
-		return "object:" + name
-	}
-	return ""
-}
-
-// memberKind returns the kind of a member of a value of kind.
-func memberKind(kind, name string) string {
-	if object, ok := strings.CutPrefix(kind, "object:"); ok {
-		return protocol.FieldKinds[object][name]
-	}
-	if value, ok := strings.CutPrefix(kind, "map:"); ok {
-		return value
-	}
-	return ""
-}
-
-var mapType = reflect.TypeFor[map[string]any]()
-
 func millis(duration time.Duration) *protocol.Millis {
 	value := protocol.Millis(duration.Milliseconds())
 	return &value
@@ -927,17 +794,6 @@ func optionalInt(value *uint64) *int {
 	converted := int(*value)
 	return &converted
 }
-
-// isoTime formats Unix milliseconds as JavaScript's Date.toISOString does:
-// UTC, always with milliseconds. A time past the year 9999, such as the
-// latest Date a deadline may name, is held at its end, the latest time RFC
-// 3339 writes.
-func isoTime(ms int64) string {
-	return time.UnixMilli(min(ms, maxISOTime)).UTC().Format("2006-01-02T15:04:05.000Z")
-}
-
-// maxISOTime is the end of the year 9999 in Unix milliseconds.
-const maxISOTime = 253402300799999
 
 // fromMaxEvents returns a World's event ceiling as the core takes it: nil
 // when the World sets none, and at most the largest count it can hold.

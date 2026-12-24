@@ -52,7 +52,7 @@ func TestRateLimitReservesSlotsOnTheKey(t *testing.T) {
 		t.Fatalf("second call = %+v err = %v, want rate_created", second, err)
 	}
 	var waiting worlds.DataRateCreated
-	if err := json.Unmarshal(second.Data, &waiting); err != nil || waiting.AcquireAt == nil || !waiting.AcquireAt.After(time.Now()) {
+	if err := worlds.UnmarshalEventData(second.EventType, second.Data, &waiting); err != nil || waiting.AcquireAt == nil || !waiting.AcquireAt.After(time.Now()) {
 		t.Fatalf("waiting call = %s err = %v, want a later acquireAt", second.Data, err)
 	}
 	// Its event holds what was committed, not the request.
@@ -73,7 +73,7 @@ func TestRateLimitReservesSlotsOnTheKey(t *testing.T) {
 		t.Fatalf("claim = %+v err = %v", acquired, err)
 	}
 	var data worlds.DataRateAcquired
-	if err := json.Unmarshal(acquired.Data, &data); err != nil || data.CreatedSlot == nil || *data.CreatedSlot != slot || data.AcquireAt == nil || !data.AcquireAt.Equal(*waiting.AcquireAt) {
+	if err := worlds.UnmarshalEventData(acquired.EventType, acquired.Data, &data); err != nil || data.CreatedSlot == nil || *data.CreatedSlot != slot || data.AcquireAt == nil || !data.AcquireAt.Equal(*waiting.AcquireAt) {
 		t.Fatalf("claim data = %s err = %v", acquired.Data, err)
 	}
 	if _, err := inBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", claim); !errors.Is(err, worlds.ErrEntityConflict) {
@@ -89,7 +89,7 @@ func TestRateLimitRefusals(t *testing.T) {
 	runID := lockRun(t, world, "")
 	ctx := context.Background()
 	call := worlds.DataRateCreated{Key: "api", Limit: 1, PeriodMs: 1000, ExpiresAt: time.Now().Add(time.Hour)}
-	data, _ := json.Marshal(call)
+	data, _ := worlds.MarshalEventData(worlds.EventTypeRateCreated, call)
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate_out", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band call error = %v", err)
 	}
@@ -202,7 +202,7 @@ func TestLockHandsTheSlotToTheNextWaiter(t *testing.T) {
 		t.Fatalf("holder = %+v err = %v, want lock_acquired and no tick", held, err)
 	}
 	var holding worlds.DataLockAcquired
-	if err := json.Unmarshal(held.Data, &holding); err != nil || holding.FencingToken == nil || *holding.FencingToken != 1 {
+	if err := worlds.UnmarshalEventData(held.EventType, held.Data, &holding); err != nil || holding.FencingToken == nil || *holding.FencingToken != 1 {
 		t.Fatalf("holder data = %s err = %v", held.Data, err)
 	}
 	queued, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_b", call)
@@ -210,7 +210,7 @@ func TestLockHandsTheSlotToTheNextWaiter(t *testing.T) {
 		t.Fatalf("waiter = %+v err = %v, want lock_created with a tick", queued, err)
 	}
 	var waiting worlds.DataLockCreated
-	if err := json.Unmarshal(queued.Data, &waiting); err != nil || waiting.RetryAt == nil || waiting.LockTicks {
+	if err := worlds.UnmarshalEventData(queued.EventType, queued.Data, &waiting); err != nil || waiting.RetryAt == nil || waiting.LockTicks {
 		t.Fatalf("waiter data = %s err = %v", queued.Data, err)
 	}
 	slot, _ := worlds.EventSlot(queued.EventID)
@@ -240,12 +240,12 @@ func TestLockHandsTheSlotToTheNextWaiter(t *testing.T) {
 		t.Fatalf("release = %+v err = %v", released, err)
 	}
 	var release worlds.DataLockReleased
-	if err := json.Unmarshal(released.Data, &release); err != nil || release.Released == nil || !*release.Released || release.LeaseExpired == nil || *release.LeaseExpired {
+	if err := worlds.UnmarshalEventData(released.EventType, released.Data, &release); err != nil || release.Released == nil || !*release.Released || release.LeaseExpired == nil || *release.LeaseExpired {
 		t.Fatalf("release data = %s err = %v", released.Data, err)
 	}
 	// A release repeated after the slot moved on says it released nothing
 	// new, as the call's kept end tells.
-	if again, err := inBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", worlds.DataLockReleased{FencingToken: 1}); err != nil || !json.Valid(again.Data) {
+	if again, err := inBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", worlds.DataLockReleased{FencingToken: 1}); err != nil || len(again.Data) == 0 {
 		t.Fatalf("repeated release = %+v err = %v", again, err)
 	}
 	claimed, err := inBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", claim)
@@ -253,7 +253,7 @@ func TestLockHandsTheSlotToTheNextWaiter(t *testing.T) {
 		t.Fatalf("claim = %+v err = %v", claimed, err)
 	}
 	var claimedData worlds.DataLockAcquired
-	if err := json.Unmarshal(claimed.Data, &claimedData); err != nil || claimedData.FencingToken == nil || *claimedData.FencingToken != 2 || claimedData.CreatedSlot == nil || *claimedData.CreatedSlot != slot {
+	if err := worlds.UnmarshalEventData(claimed.EventType, claimed.Data, &claimedData); err != nil || claimedData.FencingToken == nil || *claimedData.FencingToken != 2 || claimedData.CreatedSlot == nil || *claimedData.CreatedSlot != slot {
 		t.Fatalf("claim data = %s err = %v", claimed.Data, err)
 	}
 	if _, err := inBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", claim); !errors.Is(err, worlds.ErrEntityConflict) {
@@ -281,7 +281,7 @@ func TestLockRefusals(t *testing.T) {
 	wide.Concurrency = DefaultMaxLockConcurrency + 1
 	failed, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_wide", wide)
 	var refusal worlds.DataLockFailed
-	if err != nil || failed.EventType != worlds.EventTypeLockFailed || json.Unmarshal(failed.Data, &refusal) != nil || refusal.Reason != "concurrency_too_high" || refusal.MaxConcurrency == nil || *refusal.MaxConcurrency != DefaultMaxLockConcurrency {
+	if err != nil || failed.EventType != worlds.EventTypeLockFailed || worlds.UnmarshalEventData(failed.EventType, failed.Data, &refusal) != nil || refusal.Reason != "concurrency_too_high" || refusal.MaxConcurrency == nil || *refusal.MaxConcurrency != DefaultMaxLockConcurrency {
 		t.Fatalf("wide call = %+v %s err = %v, want lock_failed concurrency_too_high", failed, failed.Data, err)
 	}
 	if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_a", call); err != nil {
@@ -327,7 +327,7 @@ func TestLockWaitlistFullAtTheDefaultLimits(t *testing.T) {
 	putLockState(t, world, call.Key, state)
 	failed, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock_late", call)
 	var refusal worlds.DataLockFailed
-	if err != nil || failed.EventType != worlds.EventTypeLockFailed || json.Unmarshal(failed.Data, &refusal) != nil || refusal.Reason != "waitlist_full" {
+	if err != nil || failed.EventType != worlds.EventTypeLockFailed || worlds.UnmarshalEventData(failed.EventType, failed.Data, &refusal) != nil || refusal.Reason != "waitlist_full" {
 		t.Fatalf("late call = %+v %s err = %v, want lock_failed waitlist_full", failed, failed.Data, err)
 	}
 }
@@ -436,7 +436,7 @@ func seqInBand(t *testing.T, world *World, runID worlds.RunID) int {
 
 func lockEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateRequest {
 	t.Helper()
-	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: mustJSON(t, data)}
+	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: mustData(t, eventType, data)}
 }
 
 func allEvents(t *testing.T, world *World, runID worlds.RunID) []worlds.Event {
@@ -494,6 +494,16 @@ func containsJSONKey(data []byte, name string) bool {
 	}
 	_, ok := fields[name]
 	return ok
+}
+
+// mustData returns event Data of eventType holding value.
+func mustData(t *testing.T, eventType worlds.EventType, value any) []byte {
+	t.Helper()
+	data, err := worlds.MarshalEventData(eventType, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func mustJSON(t *testing.T, value any) []byte {

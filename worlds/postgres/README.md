@@ -51,8 +51,9 @@ for JavaScript, for its queue, or for data written by older releases:
 
 - **Payloads are stored once, in the events.** The run, step, and hook rows
   name the slot of the event holding each payload, where world-postgres keeps
-  CBOR copies in them. `payload_cbor` is Go's own CBOR with payloads as raw
-  bytes, not cbor-x, and the deprecated `jsonb` columns are gone.
+  CBOR copies in them. `payload_cbor` holds the event data the native core
+  writes, as it writes it: CBOR with payloads as byte strings and times as
+  Unix milliseconds, not cbor-x. The deprecated `jsonb` columns are gone.
 - **The queue is Go's own `workflow_queue`.** There is no
   `workflow_run_delivery_leases`, `workflow_job_lock_holders`, `wake_pending`,
   or `job_prefix`. There are no invocation or snapshot tables and no

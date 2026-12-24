@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fxamacker/cbor/v2"
-
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -71,6 +69,14 @@ func recorded(at time.Time) time.Time { return at.UTC().Truncate(time.Millisecon
 
 func nullable(value string) any {
 	if value == "" {
+		return nil
+	}
+	return value
+}
+
+// nullableBytes returns value, or NULL for empty bytes.
+func nullableBytes(value []byte) any {
+	if len(value) == 0 {
 		return nil
 	}
 	return value
@@ -173,61 +179,37 @@ func (s *store) listRuns(filter runFilter) ([]runRecord, error) {
 
 // Events.
 
-// eventDoc is an event's doc: its Data as worlds.EncodeEventData stores it,
-// with what the event's columns do not hold.
-type eventDoc struct {
-	Data        cbor.RawMessage `cbor:"data,omitempty"`
-	CreatedAt   time.Time       `cbor:"createdAt"`
-	SpecVersion int             `cbor:"specVersion,omitempty"`
-	ResumeID    string          `cbor:"resumeId,omitempty"`
-	// ConsumedThrough is an in-band write's, see
-	// worlds.EventsCreateRequest.ConsumedThrough.
-	ConsumedThrough *uint64 `cbor:"consumedThrough,omitempty"`
-}
+// eventColumns are the columns of an event that scanEvent reads.
+const eventColumns = "seq, event_type, coalesce(correlation_id, ''), data, created_at, spec_version, coalesce(resume_id, ''), consumed_through"
 
-var docEncoding = func() cbor.EncMode {
-	mode, err := cbor.EncOptions{Time: cbor.TimeRFC3339Nano}.EncMode()
-	if err != nil {
-		panic(err)
-	}
-	return mode
-}()
-
-func encodeEvent(event worlds.Event) ([]byte, error) {
-	data, err := worlds.EncodeEventData(event.EventType, event.Data)
-	if err != nil {
-		return nil, err
-	}
-	return docEncoding.Marshal(eventDoc{Data: data, CreatedAt: event.CreatedAt, SpecVersion: event.SpecVersion, ResumeID: event.ResumeID, ConsumedThrough: event.ConsumedThrough})
-}
-
-func decodeEvent(runID worlds.RunID, slot int, eventType, correlationID string, raw []byte) (worlds.Event, error) {
-	var doc eventDoc
-	if err := cbor.Unmarshal(raw, &doc); err != nil {
-		return worlds.Event{}, fmt.Errorf("workflow/local: decode event %d of run %s: %w", slot, runID, err)
-	}
-	data, err := worlds.DecodeEventData(worlds.EventType(eventType), doc.Data)
-	if err != nil {
-		return worlds.Event{}, fmt.Errorf("workflow/local: decode event %d of run %s: %w", slot, runID, err)
-	}
-	return worlds.Event{RunID: runID, EventID: worlds.EventIDForSlot(uint64(slot)), EventType: worlds.EventType(eventType), CorrelationID: correlationID, Data: data, CreatedAt: doc.CreatedAt.UTC(), SpecVersion: doc.SpecVersion, ResumeID: doc.ResumeID, ConsumedThrough: doc.ConsumedThrough}, nil
-}
-
+// insertEvent stores an event, its Data as the core wrote it and its
+// creation time in Unix nanoseconds.
 func (s *store) insertEvent(event worlds.Event) error {
-	doc, err := encodeEvent(event)
-	if err != nil {
-		return err
+	return s.exec("INSERT INTO events (run_id, seq, event_type, correlation_id, data, created_at, spec_version, resume_id, consumed_through) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		string(event.RunID), eventSlot(event), string(event.EventType), nullable(event.CorrelationID), nullableBytes(event.Data), event.CreatedAt.UnixNano(), event.SpecVersion, nullable(event.ResumeID), event.ConsumedThrough)
+}
+
+// scanEvent reads an event of run runID from the eventColumns of row.
+func scanEvent(row interface{ Scan(...any) error }, runID worlds.RunID) (worlds.Event, error) {
+	var slot, createdAt, specVersion int64
+	var eventType, correlationID, resumeID string
+	var consumedThrough sql.NullInt64
+	event := worlds.Event{RunID: runID}
+	if err := row.Scan(&slot, &eventType, &correlationID, &event.Data, &createdAt, &specVersion, &resumeID, &consumedThrough); err != nil {
+		return worlds.Event{}, err
 	}
-	return s.exec("INSERT INTO events (run_id, seq, event_type, correlation_id, doc) VALUES (?, ?, ?, ?, ?)", string(event.RunID), eventSlot(event), string(event.EventType), nullable(event.CorrelationID), doc)
+	event.EventID = worlds.EventIDForSlot(uint64(slot))
+	event.EventType, event.CorrelationID, event.ResumeID = worlds.EventType(eventType), correlationID, resumeID
+	event.CreatedAt, event.SpecVersion = time.Unix(0, createdAt).UTC(), int(specVersion)
+	if consumedThrough.Valid {
+		event.ConsumedThrough = new(uint64(consumedThrough.Int64))
+	}
+	return event, nil
 }
 
 // updateEventData replaces the Data of the event in slot.
 func (s *store) updateEventData(event worlds.Event) error {
-	doc, err := encodeEvent(event)
-	if err != nil {
-		return err
-	}
-	return s.exec("UPDATE events SET doc = ? WHERE run_id = ? AND seq = ?", doc, string(event.RunID), eventSlot(event))
+	return s.exec("UPDATE events SET data = ? WHERE run_id = ? AND seq = ?", nullableBytes(event.Data), string(event.RunID), eventSlot(event))
 }
 
 // eventSlot returns the slot of an event this World allocated.
@@ -242,7 +224,7 @@ func (s *store) readEvents(runID worlds.RunID, from, to int) ([]worlds.Event, er
 	if to < from {
 		return []worlds.Event{}, nil
 	}
-	return s.queryEvents("SELECT seq, event_type, coalesce(correlation_id, ''), doc FROM events WHERE run_id = ? AND seq BETWEEN ? AND ? ORDER BY seq", runID, string(runID), from, to)
+	return s.queryEvents("SELECT "+eventColumns+" FROM events WHERE run_id = ? AND seq BETWEEN ? AND ? ORDER BY seq", runID, string(runID), from, to)
 }
 
 // readEvent returns the event in slot, or false for slot 0 or a missing one.
@@ -257,7 +239,7 @@ func (s *store) readEvent(runID worlds.RunID, slot int) (worlds.Event, bool, err
 	return events[0], true, nil
 }
 
-// maxEventPageBytes is the most bytes, as stored, one page of a run's events
+// maxEventPageBytes is the most bytes of Data one page of a run's events
 // holds before it ends early with more to read. A page always holds one
 // event.
 var maxEventPageBytes = 8 << 20
@@ -284,7 +266,7 @@ func (s *store) listEvents(query eventQuery) ([]worlds.Event, bool, error) {
 		// Without the hint SQLite scans the run by its primary key.
 		source = "events INDEXED BY events_by_correlation"
 	}
-	statement := "SELECT seq, event_type, coalesce(correlation_id, ''), doc FROM " + source + " WHERE run_id = ?"
+	statement := "SELECT " + eventColumns + " FROM " + source + " WHERE run_id = ?"
 	args := []any{string(query.runID)}
 	if query.correlationID != "" {
 		statement += " AND correlation_id = ?"
@@ -314,20 +296,14 @@ func (s *store) listEvents(query eventQuery) ([]worlds.Event, bool, error) {
 	events := []worlds.Event{}
 	size := 0
 	for rows.Next() {
-		var slot int
-		var eventType, correlationID string
-		var doc []byte
-		if err := rows.Scan(&slot, &eventType, &correlationID, &doc); err != nil {
-			return nil, false, err
-		}
-		if query.limit > 0 && len(events) == query.limit || query.capped && len(events) > 0 && size+len(doc) > maxEventPageBytes {
-			return events, true, nil
-		}
-		size += len(doc)
-		event, err := decodeEvent(query.runID, slot, eventType, correlationID, doc)
+		event, err := scanEvent(rows, query.runID)
 		if err != nil {
 			return nil, false, err
 		}
+		if query.limit > 0 && len(events) == query.limit || query.capped && len(events) > 0 && size+len(event.Data) > maxEventPageBytes {
+			return events, true, nil
+		}
+		size += len(event.Data)
 		events = append(events, event)
 	}
 	return events, false, rows.Err()
@@ -350,13 +326,7 @@ func (s *store) queryEvents(query string, runID worlds.RunID, args ...any) ([]wo
 	defer rows.Close()
 	events := []worlds.Event{}
 	for rows.Next() {
-		var slot int
-		var eventType, correlationID string
-		var doc []byte
-		if err := rows.Scan(&slot, &eventType, &correlationID, &doc); err != nil {
-			return nil, err
-		}
-		event, err := decodeEvent(runID, slot, eventType, correlationID, doc)
+		event, err := scanEvent(rows, runID)
 		if err != nil {
 			return nil, err
 		}

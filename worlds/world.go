@@ -12,7 +12,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -24,6 +23,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/envelope"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -530,7 +530,7 @@ func ResumeDigest(payload []byte) string {
 // When queueing fails after the payload is recorded, it returns an error
 // wrapping ErrResumeNotQueued.
 func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, resumeID string) (EventResult, error) {
-	data, err := json.Marshal(DataHookReceived{Payload: payload, WorkflowName: hook.ResumeContext.WorkflowName, Token: hook.Token})
+	data, err := protocol.Marshal(protocol.HookReceivedData{Payload: payload, WorkflowName: hook.ResumeContext.WorkflowName, Token: hook.Token})
 	if err != nil {
 		return EventResult{}, err
 	}

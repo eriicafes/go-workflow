@@ -453,7 +453,7 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	}
 	last := events.Data[len(events.Data)-1]
 	var failed worlds.DataRunFailed
-	if err := json.Unmarshal(last.Data, &failed); err != nil || failed.ErrorCode != "MAX_EVENTS_EXCEEDED" {
+	if err := worlds.UnmarshalEventData(last.EventType, last.Data, &failed); err != nil || failed.ErrorCode != "MAX_EVENTS_EXCEEDED" {
 		t.Fatalf("run_failed data = %s, err=%v", last.Data, err)
 	}
 	backend.mu.Lock()

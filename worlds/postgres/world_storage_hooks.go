@@ -92,10 +92,7 @@ func scanHook(row pgx.Row) (worlds.Hook, error) {
 		hook.ResumeContext = worlds.HookResumeContext(decoded)
 	}
 	if metadataType != nil && metadata != nil {
-		data, err := eventData(*metadataType, metadata)
-		if err != nil {
-			return worlds.Hook{}, err
-		}
+		data := metadata
 		if *metadataType == worlds.EventTypeRunCreated {
 			// A start hook's metadata is in its run's run_created.
 			if start := worlds.RunStartHook(data); start != nil {

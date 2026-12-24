@@ -457,8 +457,8 @@ func retentionRun(t *testing.T, world *World, hook string) worlds.RunID {
 	}
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: []byte(`{"stepName":"step","input":"aW5wdXQ="}`)},
-		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_" + string(runID), Data: []byte(hook)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"step","input":"aW5wdXQ="}`)},
+		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_" + string(runID), Data: jsonData(worlds.EventTypeHookCreated, hook)},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("EventsCreate(%s): %v", event.EventType, err)
@@ -470,7 +470,7 @@ func retentionRun(t *testing.T, world *World, hook string) worlds.RunID {
 // completeRun completes runID.
 func completeRun(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
-	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"b2s="}`)}}); err != nil {
+	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"b2s="}`)}}); err != nil {
 		t.Fatal(err)
 	}
 }

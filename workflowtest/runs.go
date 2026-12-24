@@ -52,7 +52,7 @@ func conformRunCreate(t *testing.T, world worlds.World) {
 		t.Fatalf("events = %#v", events)
 	}
 	var data worlds.DataRunCreated
-	if err := json.Unmarshal(events[0].Data, &data); err != nil || data.WorkflowName != "conformance" || string(data.Input) != `"input"` || data.ExecutionContext[worlds.ExecutionContextReplayedFromRunID] != source {
+	if err := worlds.UnmarshalEventData(events[0].EventType, events[0].Data, &data); err != nil || data.WorkflowName != "conformance" || string(data.Input) != `"input"` || data.ExecutionContext[worlds.ExecutionContextReplayedFromRunID] != source {
 		t.Fatalf("run_created data = %s err=%v", events[0].Data, err)
 	}
 
@@ -136,7 +136,7 @@ func conformRunsWaitForTerminalStatus(t *testing.T, world worlds.World) {
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		_, _ = world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"ImRvbmUi"}`)}})
+		_, _ = world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"ImRvbmUi"}`)}})
 	}()
 	run, err = world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: runID, Timeout: 10 * time.Second})
 	if err != nil || run.Status != worlds.StatusCompleted || string(run.Output) != `"done"` {
@@ -481,7 +481,7 @@ func conformExpectDataDeleted(t *testing.T, world worlds.World, runID worlds.Run
 		}
 		if event.EventType == worlds.EventTypeStepCreated {
 			var created worlds.DataStepCreated
-			if json.Unmarshal(event.Data, &created) != nil || created.StepName == "" {
+			if worlds.UnmarshalEventData(event.EventType, event.Data, &created) != nil || created.StepName == "" {
 				t.Fatalf("deleted run step_created data = %s", event.Data)
 			}
 		}

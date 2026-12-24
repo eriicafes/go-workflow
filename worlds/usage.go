@@ -147,7 +147,7 @@ func newUsageCounts() *usageCounts {
 }
 
 func (c *usageCounts) add(event Event) {
-	data := usageData(event.Data)
+	data := usageData(event.EventType, event.Data)
 	bytes := usagePayloadBytes(data, usagePayloadPaths[event.EventType])
 	kind := string(event.EventType)
 	switch {
@@ -284,10 +284,11 @@ func usageStreamBytes(ctx context.Context, world World, runID RunID) (int64, err
 	return total, nil
 }
 
-func usageData(data []byte) map[string]json.RawMessage {
+// usageData returns an event's Data in its JSON view, by member.
+func usageData(eventType EventType, data []byte) map[string]json.RawMessage {
 	var object map[string]json.RawMessage
-	if len(data) > 0 {
-		_ = json.Unmarshal(data, &object)
+	if text, err := EventDataJSON(eventType, data); err == nil && len(text) > 0 {
+		_ = json.Unmarshal(text, &object)
 	}
 	return object
 }
