@@ -14,7 +14,7 @@ streams. Implement the atomic admission and replay contracts described below.
 Use `go doc github.com/eriicafes/go-workflow/worlds.World` and the relevant
 symbols (`StorageEvents`, `QueueParams`, `QueuePayload`, `Streamer`, `Locks`, or
 `Runtime`) to inspect the installed contract.
-`go doc github.com/eriicafes/go-workflow/workflowtest` describes the public conformance test entry points.
+`go doc github.com/eriicafes/go-workflow/worlds/testing` (package `testingworld`) describes the public conformance test entry points.
 
 `World` embeds `Storage`, `Queue`, and `Streamer` and exposes Analytics,
 Capabilities, Features, and DeploymentID. A World passes the app's public URL
@@ -47,13 +47,13 @@ events.
 
 ## Validate the implementation
 
-Run `workflowtest.Conformance` with a fresh, isolated backend per callback.
+Run `testingworld.Conformance` with a fresh, isolated backend per callback.
 Use a unique schema, prefix, table, or directory where necessary. Register
 cleanup for every created resource.
 
 For storage shared between processes, also run
-`workflowtest.ConformanceShared` with two independent World instances pointing
-at the same isolated data. Run `workflowtest.ConformanceDelivery` with a World
+`testingworld.ConformanceShared` with two independent World instances pointing
+at the same isolated data. Run `testingworld.ConformanceDelivery` with a World
 whose queue delivers each message to the given executor, to check
 redeliveries, handoffs, attempts, retries, delays, and serialized flows.
 

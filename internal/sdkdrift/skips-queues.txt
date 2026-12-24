@@ -3,7 +3,7 @@
 #
 #   <upstream file>[ > <describe or test name>] -- <reason>
 #
-# The behavior they share with the Go Worlds is ported to workflowtest's
+# The behavior they share with the Go Worlds is ported to testingworld's
 # conformance cases (sdk_queue.go, sdk_streams.go, ConformanceDelivery) and to
 # the local and Postgres Worlds' sdk_*_test.go files.
 
@@ -93,7 +93,7 @@ packages/world-postgres/src/job-lease.test.ts > createJobLeases > does not count
 packages/world-postgres/src/job-lease.test.ts > createJobLeases > retries an acknowledgement that cannot reach the database, then fails the delivery -- world-postgres's retried acknowledgement; a Go acknowledgement that fails is logged and leaves the row leased, so it is delivered again once its lease runs out.
 packages/world-postgres/src/job-lease.test.ts > createJobLeases > counts a job gone after an acknowledgement failed in flight as acknowledged -- world-postgres's retried acknowledgement; a Go acknowledgement is one delete, which is not retried.
 packages/world-postgres/src/job-lease.test.ts > createJobLeases > refuses to acknowledge when the retry finds the job held by a successor -- world-postgres's retried acknowledgement; a Go acknowledgement is one delete fenced by its row's deliveries counter, which a successor's claim moves on, as TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged checks.
-packages/world-postgres/src/job-lease.test.ts > createJobLeases > does not acknowledge a delivery that failed -- Graphile Worker's handling of a failed job; a failed Go delivery reschedules its row with backoff (World.deliver), as workflowtest's SDKDeliveryRetriesFailures checks.
+packages/world-postgres/src/job-lease.test.ts > createJobLeases > does not acknowledge a delivery that failed -- Graphile Worker's handling of a failed job; a failed Go delivery reschedules its row with backoff (World.deliver), as testingworld's SDKDeliveryRetriesFailures checks.
 packages/world-postgres/src/job-lease.test.ts > createJobLeases > passes a delivery whose job it cannot identify through untouched -- Graphile Worker jobs without an id; every Go queue row has one.
 packages/world-postgres/src/job-lease.test.ts > createJobLeases > does nothing when the stale window is 0 -- disabling Graphile Worker lock renewal; a Go queue row always has a lease.
 packages/world-postgres/src/job-lease.test.ts > createJobLeases > sweeps this World's stale locks every half window until stopped -- sweeps of stale Graphile Worker locks; a Go queue row's lease expires by itself.

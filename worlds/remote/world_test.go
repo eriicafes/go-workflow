@@ -12,9 +12,9 @@ import (
 
 	workflow "github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/localtest"
-	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
+	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
 )
 
 const token = "secret"
@@ -144,7 +144,7 @@ func TestRunsRecordTheAppsDeployment(t *testing.T) {
 
 func TestWorldVectors(t *testing.T) {
 	t.Parallel()
-	workflowtest.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		served := localtest.New(t, nil, localtest.WithClock(now))
 		server := httptest.NewServer(rpc.Handler(served, "/v1/workflow"))
 		t.Cleanup(server.Close)

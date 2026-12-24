@@ -304,7 +304,7 @@ docker run -p 8000:8000 amazon/dynamodb-local
 go test -race ./worlds/aws/...
 ```
 
-Each test creates and deletes its own table and runs the `workflowtest`
+Each test creates and deletes its own table and runs the `testingworld`
 conformance suites against it. SQS and Scheduler are faked.
 
 ## Webhooks

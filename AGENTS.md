@@ -21,9 +21,10 @@ read them.
   - World backends: `local` (SQLite, which the module's tests run on through
     `internal/localtest`), `postgres`, `aws` (DynamoDB, SQS, Scheduler),
     `vercel`, `remote`.
-- `workflowtest/`: World conformance cases. Topic files (`steps.go`,
-  `hooks.go`, …) hold the cases, and the `sdk_*.go` files hold cases ported
-  from the SDK.
+- `worlds/testing/` (`testingworld`): a Local World for testing workflows
+  (`New`) with `@workflow/vitest`'s wait helpers, and the World conformance
+  cases. Topic files (`steps.go`, `hooks.go`, …) hold the cases, and the
+  `sdk_*.go` files hold cases ported from the SDK.
 - `workflowai/`: a durable AI agent on go-ai
   (`github.com/digitallysavvy/go-ai`), ported from `@ai-sdk/workflow`'s
   WorkflowAgent.
