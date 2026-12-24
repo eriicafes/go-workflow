@@ -209,6 +209,11 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 		// appending it, where the SDK's Worlds refuse it.
 		return protocol.EventResult{}, errRunAlreadyStarted
 	}
+	if event.EventType == worlds.EventTypeRunStarted && created.Run != nil {
+		// The core takes the run a run_started answers with in place of
+		// reading it, so the delivery's span records it here.
+		traceRun(ctx, *created.Run)
+	}
 	return fromEventResult(runID, event, created)
 }
 
