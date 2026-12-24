@@ -529,6 +529,14 @@ type RunExpiredError struct {
 }
 
 func (e *RunExpiredError) Error() string {
+	if e.RunID != "" && e.RunStatus != "" && !e.ExpiredAt.IsZero() {
+		state := "is " + string(e.RunStatus)
+		if e.RunStatus == StatusCompleted {
+			state = "completed"
+		}
+		return fmt.Sprintf("Run \"%s\" %s, but its data expired at %s and is no longer readable.",
+			e.RunID, state, e.ExpiredAt.UTC().Format("2006-01-02T15:04:05.000Z"))
+	}
 	message := "workflow: run"
 	if e.RunID != "" {
 		message += " " + string(e.RunID)
