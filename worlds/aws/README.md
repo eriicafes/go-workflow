@@ -151,6 +151,9 @@ that project only keys and `status`:
 | idempotency-key claim | `DEDUPE#<runID>#<base64url(sha256(key))>` | `META` |
 | run's flow lease | `LEASE#<runID>` | `META` |
 
+An event item's `data` is a binary attribute holding the event data the native
+core writes, as it writes it: CBOR with payloads as byte strings.
+
 Events are the only copy of payloads. Run, step and hook items hold no
 input, output, error or metadata; they name the events that recorded them. A
 run's input is its `run_created` event (slot 1) and `resultEventId` names its

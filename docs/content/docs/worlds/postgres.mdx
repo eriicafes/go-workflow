@@ -147,8 +147,9 @@ The tables are world-postgres's, with its names and columns:
 They differ from world-postgres's where Go needs it:
 - Payloads are stored once, in the events. The run, step, and hook rows name
   the slot of the event holding each payload, and reads join it.
-- `payload_cbor` is Go's own CBOR (`worlds.EncodeEventData`), with payloads as
-  raw bytes, not cbor-x. There are no deprecated `jsonb` columns.
+- `payload_cbor` holds the event data the native core writes, as it writes it:
+  CBOR with payloads as byte strings and times as Unix milliseconds, not
+  cbor-x. There are no deprecated `jsonb` columns.
 - Steps are keyed by run and step, since a step ID is unique only within
   its run. That key leads with the run, so there is no
   `workflow_steps_run_id_index`.

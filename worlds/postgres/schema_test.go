@@ -53,7 +53,7 @@ func TestSchemaQualifiesEveryTable(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "qualified", Input: []byte(`"in"`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_q", Data: []byte(`{"token":"qualified"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_q", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"qualified"}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("x")}); err != nil {

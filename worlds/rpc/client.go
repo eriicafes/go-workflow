@@ -58,6 +58,15 @@ func (c *Client) call(ctx context.Context, method string, input, output any) err
 	return callRPC(ctx, c.client, c.endpoint, method, input, output)
 }
 
+// callEvents calls method, whose output holds events, and returns their
+// data as a World holds it.
+func (c *Client) callEvents(ctx context.Context, method string, input, output any) error {
+	if err := c.call(ctx, method, input, output); err != nil {
+		return err
+	}
+	return fromWireEvents(output)
+}
+
 // callRPC calls method on the World that Handler serves at endpoint,
 // the server's URL followed by the handler's prefix, with client, and
 // decodes the result into output unless it is nil. A failed call returns
@@ -320,37 +329,44 @@ func (c *Client) EventsCreateRun(ctx context.Context, input worlds.EventRunCreat
 	}
 	event := worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data, SpecVersion: input.SpecVersion}
 	var result wireEventResult
-	err = c.call(ctx, "events.create", newWireEventsCreate(worlds.EventsCreateParams{RunID: input.RunID, Event: event}), &result)
+	err = c.callEvents(ctx, "events.create", newWireEventsCreate(worlds.EventsCreateParams{RunID: input.RunID, Event: event}), &result)
 	return result.EventResult(), err
 }
 
 func (c *Client) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+	wire := newWireEventsCreate(input)
+	if err := toWireEvents(&wire); err != nil {
+		return worlds.EventResult{}, err
+	}
 	var result wireEventResult
-	err := c.call(ctx, "events.create", newWireEventsCreate(input), &result)
+	err := c.callEvents(ctx, "events.create", wire, &result)
 	return result.EventResult(), err
 }
 
 func (c *Client) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+	if err := toWireEvents(&input); err != nil {
+		return worlds.EventBatchResult{}, err
+	}
 	var result wireEventBatchResult
-	err := c.call(ctx, "events.createBatch", input, &result)
+	err := c.callEvents(ctx, "events.createBatch", input, &result)
 	return result.EventBatchResult(), err
 }
 
 func (c *Client) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
 	var event worlds.Event
-	err := c.call(ctx, "events.get", input, &event)
+	err := c.callEvents(ctx, "events.get", input, &event)
 	return event, err
 }
 
 func (c *Client) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
 	var page worlds.EventsListResponse
-	err := c.call(ctx, "events.list", input, &page)
+	err := c.callEvents(ctx, "events.list", input, &page)
 	return page, err
 }
 
 func (c *Client) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
 	var page worlds.PaginatedResponse[worlds.Event]
-	err := c.call(ctx, "events.listByCorrelationId", input, &page)
+	err := c.callEvents(ctx, "events.listByCorrelationId", input, &page)
 	return page, err
 }
 

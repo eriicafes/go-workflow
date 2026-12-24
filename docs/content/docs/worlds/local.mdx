@@ -120,7 +120,7 @@ The schema is world-local's:
 | Table | Holds |
 | --- | --- |
 | `runs` | One row per run: its tag, workflow, status, creation time, event count (`seq`), in-band fence (`seq_in_band`), and the run as JSON. |
-| `events` | One row per event, keyed by run and slot, with its type and correlation ID. |
+| `events` | One row per event, keyed by run and slot, with its type, correlation ID, data, creation time, spec version, resume ID and consumed-through slot as columns. |
 | `steps`, `waits`, `hooks` | The views the events build. A wait's row is keyed by its correlation ID, and a run's waits are deleted when it ends. |
 | `hook_tokens` | Each token's owner, unique across runs, with the retention its hook asked for. The owner holds the token while its run is unfinished, then until the retention ends. |
 | `hook_disposals` | Hooks whose disposal committed, and the claim that took the token from a force-claimed one. The hook's own row is deleted, as is a finished run's hook once its token retention ends. |
@@ -130,8 +130,9 @@ The schema is world-local's:
 | `snapshots` | One snapshot envelope per run (`worlds.EncodeSnapshotEnvelope`), for a JavaScript runtime that uses the World. Go never writes it. Deleting a run's data deletes its snapshot. |
 
 It differs from world-local's in these ways:
-- An event's `doc` holds its data as CBOR (`worlds.EncodeEventData`), with
-  payloads as raw bytes. The encoding is Go's own, not cbor-x.
+- An event's `data` holds the event data the native core writes, as it
+  writes it: CBOR with payloads as byte strings and times as Unix
+  milliseconds, not cbor-x. Its other fields are columns.
 - The run, step, and hook views hold no payloads. Each records the slot of the
   event that holds its payload, and reads load it from there.
 

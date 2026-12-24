@@ -2,17 +2,27 @@ package worlds
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
+	"math"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf16"
 
-	"github.com/fxamacker/cbor/v2"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
+
+// An event's Data is CBOR as the native core writes it: a map of the event
+// type's data, its payloads byte strings and its times Unix milliseconds,
+// which a World stores as it is and returns as it stored it. The Data* types
+// are its JSON view, the form the Workflow SDK's JavaScript Worlds store,
+// with payloads in base64 and times in RFC 3339; EventDataJSON and
+// EventDataFromJSON convert between the two, and MarshalEventData and
+// UnmarshalEventData read and write the view.
 
 // eventPayloadFields names the payload field of each event type's Data.
 // Other fields are metadata.
@@ -32,8 +42,9 @@ var eventPayloadFields = map[EventType]string{
 
 // ResolveEventData returns the Data an event of eventType carries under
 // resolve. EventsResolveDataNone removes the type's payload field and keeps
-// its metadata, such as a step's name. Data that is not a JSON object, or
-// has no field left, is removed. Other resolve values return data unchanged.
+// its metadata, such as a step's name; a run_created or step_created keeps
+// its input empty, as the core reads it. Data that is not a map, or has no
+// field left, is removed. Other resolve values return data unchanged.
 func ResolveEventData(eventType EventType, data []byte, resolve EventsResolveData) []byte {
 	return stripEventData(eventType, data, resolve, false)
 }
@@ -43,24 +54,27 @@ func stripEventData(eventType EventType, data []byte, resolve EventsResolveData,
 	if resolve != EventsResolveDataNone || len(data) == 0 || !ok {
 		return data
 	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(data, &object); err != nil {
+	var object map[string]any
+	if protocol.Unmarshal(data, &object) != nil {
 		return nil
 	}
-	delete(object, field)
-	if raw, ok := object["startHook"]; ok && startHookMetadata && eventType == EventTypeRunCreated {
+	if _, set := object[field]; !set && !(startHookMetadata && object["startHook"] != nil) {
+		return data
+	}
+	if emptyInput(eventType) {
+		object[field] = []byte{}
+	} else {
+		delete(object, field)
+	}
+	if hook, ok := object["startHook"].(map[string]any); ok && startHookMetadata && eventType == EventTypeRunCreated {
 		// A start hook's metadata is user data, but its token and retention
 		// are not.
-		var hook map[string]json.RawMessage
-		if json.Unmarshal(raw, &hook) == nil {
-			delete(hook, "metadata")
-			object["startHook"], _ = json.Marshal(hook)
-		}
+		delete(hook, "metadata")
 	}
 	if len(object) == 0 {
 		return nil
 	}
-	stripped, err := json.Marshal(object)
+	stripped, err := protocol.Marshal(object)
 	if err != nil {
 		return nil
 	}
@@ -74,37 +88,41 @@ func stripEventData(eventType EventType, data []byte, resolve EventsResolveData,
 // step_started, its Output from step_completed and its Error from step_failed
 // or step_retrying. A hook's Metadata comes from hook_created.
 func EventPayload(event Event) []byte {
+	var payload protocol.Payload
 	switch event.EventType {
 	case EventTypeRunCreated:
-		var data DataRunCreated
-		_ = json.Unmarshal(event.Data, &data)
-		return data.Input
+		var data protocol.RunCreatedData
+		_ = protocol.Unmarshal(event.Data, &data)
+		payload = data.Input
 	case EventTypeRunCompleted:
 		return DecodeRunCompleted(event.Data)
 	case EventTypeRunFailed:
 		return DecodeRunFailed(event.Data)
 	case EventTypeStepCreated:
-		var data DataStepCreated
-		_ = json.Unmarshal(event.Data, &data)
-		return data.Input
+		var data protocol.StepCreatedData
+		_ = protocol.Unmarshal(event.Data, &data)
+		payload = data.Input
 	case EventTypeStepStarted:
-		var data DataStepStarted
-		_ = json.Unmarshal(event.Data, &data)
-		return data.Input
+		var data protocol.StepStartedData
+		_ = protocol.Unmarshal(event.Data, &data)
+		payload = data.Input
 	case EventTypeStepCompleted:
-		var data DataStepResult
-		_ = json.Unmarshal(event.Data, &data)
-		return data.Result
+		var data protocol.StepResultData
+		_ = protocol.Unmarshal(event.Data, &data)
+		payload = data.Result
 	case EventTypeStepFailed, EventTypeStepRetrying:
-		var data DataStepResult
-		_ = json.Unmarshal(event.Data, &data)
-		return data.Error
+		var data protocol.StepResultData
+		_ = protocol.Unmarshal(event.Data, &data)
+		payload = data.Error
 	case EventTypeHookCreated:
-		var data DataHookCreated
-		_ = json.Unmarshal(event.Data, &data)
-		return data.Metadata
+		var data protocol.HookCreatedData
+		_ = protocol.Unmarshal(event.Data, &data)
+		payload = data.Metadata
 	}
-	return nil
+	if len(payload) == 0 {
+		return nil
+	}
+	return payload
 }
 
 // EventPayloadFields returns, by event type, the Data field holding user
@@ -114,9 +132,10 @@ func EventPayloadFields() map[EventType]string {
 }
 
 // ScrubEventData returns event Data without its user data, as deleting a
-// run's data leaves it: the payload field of eventType is removed and its
-// metadata, such as a step's name or a hook's token, is kept. A run_created
-// also loses its start hook's metadata.
+// run's data leaves it: the payload field of eventType is removed, or left
+// empty on a run_created or step_created, and its metadata, such as a step's
+// name or a hook's token, is kept. A run_created also loses its start hook's
+// metadata.
 func ScrubEventData(eventType EventType, data []byte) []byte {
 	return stripEventData(eventType, data, EventsResolveDataNone, true)
 }
@@ -173,33 +192,49 @@ const (
 
 // RunCreatedData returns the Data of the run_created event of input.
 func RunCreatedData(input EventRunCreatedRequest) ([]byte, error) {
-	return json.Marshal(DataRunCreated{
+	data := protocol.RunCreatedData{
 		WorkflowName:            input.WorkflowName,
 		Input:                   input.Input,
 		Attributes:              input.Attributes,
 		DeploymentID:            input.DeploymentID,
 		EncryptionPublicKey:     input.EncryptionPublicKey,
 		ExecutionContext:        input.ExecutionContext,
-		StartHook:               startHookOf(input),
 		AllowReservedAttributes: input.AllowReservedAttributes,
-	})
+	}
+	if data.Input == nil {
+		data.Input = protocol.Payload{}
+	}
+	if hook := startHookOf(input); hook != nil {
+		data.StartHook = &protocol.StartHook{Token: hook.Token, Metadata: hook.Metadata, TokenRetentionUntil: optionalMillis(hook.TokenRetentionUntil)}
+		if hook.HookID != "" {
+			data.StartHook.HookID = new(protocol.HookID(hook.HookID))
+		}
+	}
+	return protocol.Marshal(data)
 }
 
 // NewEventRunCreatedRequest returns the run creation of run runID that
 // event, a run_created, carries in its Data. It returns an error wrapping
-// ErrEventInvalid when the Data is not a DataRunCreated.
+// ErrEventInvalid when the Data is not a run_created's.
 func NewEventRunCreatedRequest(runID RunID, event EventsCreateRequest) (EventRunCreatedRequest, error) {
-	var data DataRunCreated
+	var data protocol.RunCreatedData
 	if len(event.Data) > 0 {
-		if err := json.Unmarshal(event.Data, &data); err != nil {
+		if err := protocol.Unmarshal(event.Data, &data); err != nil {
 			return EventRunCreatedRequest{}, fmt.Errorf("%w: run_created: %w", ErrEventInvalid, err)
 		}
 	}
-	return EventRunCreatedRequest{
+	request := EventRunCreatedRequest{
 		RunID: runID, WorkflowName: data.WorkflowName, Input: data.Input, Attributes: data.Attributes,
 		DeploymentID: data.DeploymentID, EncryptionPublicKey: data.EncryptionPublicKey, ExecutionContext: data.ExecutionContext,
-		StartHook: data.StartHook, AllowReservedAttributes: data.AllowReservedAttributes, SpecVersion: event.SpecVersion,
-	}, nil
+		AllowReservedAttributes: data.AllowReservedAttributes, SpecVersion: event.SpecVersion,
+	}
+	if hook := data.StartHook; hook != nil {
+		request.StartHook = &StartHook{Token: hook.Token, Metadata: hook.Metadata, TokenRetentionUntil: optionalTime(hook.TokenRetentionUntil)}
+		if hook.HookID != nil {
+			request.StartHook.HookID = HookID(*hook.HookID)
+		}
+	}
+	return request, nil
 }
 
 // DataRunCompleted is the Data of a run_completed event.
@@ -209,10 +244,10 @@ type DataRunCompleted struct {
 }
 
 // DecodeRunCompleted returns the Output of run_completed event Data, or nil
-// when data is not a DataRunCompleted.
+// when data is not a run_completed's.
 func DecodeRunCompleted(data []byte) []byte {
-	var completed DataRunCompleted
-	if json.Unmarshal(data, &completed) != nil {
+	var completed protocol.RunCompletedData
+	if protocol.Unmarshal(data, &completed) != nil || len(completed.Output) == 0 {
 		return nil
 	}
 	return completed.Output
@@ -229,10 +264,10 @@ type DataRunFailed struct {
 }
 
 // DecodeRunFailed returns the Error of run_failed event Data, or nil when data
-// is not a DataRunFailed.
+// is not a run_failed's.
 func DecodeRunFailed(data []byte) []byte {
-	var failed DataRunFailed
-	if json.Unmarshal(data, &failed) != nil {
+	var failed protocol.RunFailedData
+	if protocol.Unmarshal(data, &failed) != nil || len(failed.Error) == 0 {
 		return nil
 	}
 	return failed.Error
@@ -245,14 +280,14 @@ func EncodeRunFailed(err error, options PayloadOptions) ([]byte, error) {
 	if encodeErr != nil {
 		return nil, encodeErr
 	}
-	return json.Marshal(DataRunFailed{Error: payload, ErrorCode: runErrorCode(err)})
+	return protocol.Marshal(protocol.RunFailedData{Error: payload, ErrorCode: runErrorCode(err)})
 }
 
 // RunFailedErrorCode returns the ErrorCode of a run_failed event's Data,
 // "" when it has none.
 func RunFailedErrorCode(data []byte) string {
-	var failed DataRunFailed
-	if json.Unmarshal(data, &failed) != nil {
+	var failed protocol.RunFailedData
+	if protocol.Unmarshal(data, &failed) != nil {
 		return ""
 	}
 	return failed.ErrorCode
@@ -318,8 +353,8 @@ type DataStepStarted struct {
 // step it starts: an inline step's first step_started, which carries the
 // step's name and input with Inline set, and which no step_created precedes.
 func StartCreatesStep(data []byte) bool {
-	var started DataStepStarted
-	return len(data) != 0 && json.Unmarshal(data, &started) == nil && started.Inline && started.StepName != ""
+	var started protocol.StepStartedData
+	return len(data) != 0 && protocol.Unmarshal(data, &started) == nil && started.Inline && started.StepName != ""
 }
 
 // DataStepResult is the Data of a step_completed, step_retrying, or
@@ -385,14 +420,14 @@ func EncodeRunCancelled(reason string) ([]byte, error) {
 	if units := len(utf16.Encode([]rune(reason))); units > MaxCancelReasonLength {
 		return nil, fmt.Errorf("%w: cancel reason is %d characters, over the limit of %d", ErrEventInvalid, units, MaxCancelReasonLength)
 	}
-	return json.Marshal(DataRunCancelled{CancelReason: reason})
+	return protocol.Marshal(protocol.RunCancelledData{CancelReason: reason})
 }
 
 // RunCancelReason returns the CancelReason of a run_cancelled event's Data,
 // "" when it has none.
 func RunCancelReason(data []byte) string {
-	var cancelled DataRunCancelled
-	if len(data) == 0 || json.Unmarshal(data, &cancelled) != nil {
+	var cancelled protocol.RunCancelledData
+	if len(data) == 0 || protocol.Unmarshal(data, &cancelled) != nil {
 		return ""
 	}
 	return cancelled.CancelReason
@@ -467,14 +502,14 @@ type DataHookReceived struct {
 // EncodeHookReceived returns the Data of a hook_received event carrying
 // payload to a hook of a run of workflowName.
 func EncodeHookReceived(payload []byte, workflowName string) ([]byte, error) {
-	return json.Marshal(DataHookReceived{Payload: payload, WorkflowName: workflowName})
+	return protocol.Marshal(protocol.HookReceivedData{Payload: payload, WorkflowName: workflowName})
 }
 
 // DecodeHookReceived returns the Payload of hook_received event Data, or nil
-// when data is not a DataHookReceived.
+// when data is not a hook_received's.
 func DecodeHookReceived(data []byte) []byte {
-	var received DataHookReceived
-	if json.Unmarshal(data, &received) != nil {
+	var received protocol.HookReceivedData
+	if protocol.Unmarshal(data, &received) != nil || len(received.Payload) == 0 {
 		return nil
 	}
 	return received.Payload
@@ -498,11 +533,24 @@ type DataAttrSet struct {
 
 // EncodeAttrSet returns the Data of the attr_set event that applies input.
 func EncodeAttrSet(input RunsSetAttributesParams) ([]byte, error) {
-	data := DataAttrSet{Changes: input.Changes, Writer: AttributeWriter{Type: AttributeWriterWorkflow}, AllowReservedAttributes: input.AllowReservedAttributes}
-	if input.Writer != nil {
-		data.Writer = *input.Writer
+	data := protocol.AttrSetData{
+		Changes:                 make([]protocol.AttributeChange, len(input.Changes)),
+		Writer:                  protocol.AttributeWriter{Type: AttributeWriterWorkflow},
+		AllowReservedAttributes: input.AllowReservedAttributes,
 	}
-	return json.Marshal(data)
+	for i, change := range input.Changes {
+		data.Changes[i] = protocol.AttributeChange{Key: change.Key, Value: change.Value}
+	}
+	if writer := input.Writer; writer != nil {
+		data.Writer.Type = writer.Type
+		if writer.StepID != "" {
+			data.Writer.StepID = new(protocol.StepID(writer.StepID))
+		}
+		if writer.Attempt != 0 {
+			data.Writer.Attempt = new(uint32(writer.Attempt))
+		}
+	}
+	return protocol.Marshal(data)
 }
 
 // AttributeWriter names what set run attributes: the workflow, or one
@@ -520,157 +568,214 @@ const (
 	AttributeWriterStep     = "step"
 )
 
-// The local and Postgres Worlds store an event's Data as CBOR rather than
-// JSON: payload fields become raw byte strings instead of base64, and
-// serialized payload bytes are kept as they are. The encoding is this
-// package's own, and no JavaScript World reads it.
-//
-// Data that decodes strictly into its event type's Data struct is stored as
-// that struct, a CBOR map keyed by the struct's field names. Other Data, such
-// as an event type without a struct or Data with fields its struct lacks, is
-// stored as its JSON value under genericEventDataTag, so nothing is lost.
-
-// genericEventDataTag wraps Data stored as a plain JSON value.
-const genericEventDataTag = 27482
-
-var (
-	eventDataEncoding = func() cbor.EncMode {
-		mode, err := cbor.EncOptions{Time: cbor.TimeRFC3339Nano, Sort: cbor.SortNone}.EncMode()
-		if err != nil {
-			panic(err)
-		}
-		return mode
-	}()
-	eventDataStrict = func() cbor.DecMode {
-		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any](), ExtraReturnErrors: cbor.ExtraDecErrorUnknownField}.DecMode()
-		if err != nil {
-			panic(err)
-		}
-		return mode
-	}()
-	eventDataGeneric = func() cbor.DecMode {
-		mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any]()}.DecMode()
-		if err != nil {
-			panic(err)
-		}
-		return mode
-	}()
-)
-
-// eventDataType returns a new value of the Data struct of eventType, or nil
-// for a type without one.
-func eventDataType(eventType EventType) any {
-	switch eventType {
-	case EventTypeRunCreated, EventTypeRunStarted:
-		return &DataRunCreated{}
-	case EventTypeRunCompleted:
-		return &DataRunCompleted{}
-	case EventTypeRunFailed:
-		return &DataRunFailed{}
-	case EventTypeRunCancelled:
-		return &DataRunCancelled{}
-	case EventTypeStepCreated:
-		return &DataStepCreated{}
-	case EventTypeStepStarted:
-		return &DataStepStarted{}
-	case EventTypeStepCompleted, EventTypeStepFailed, EventTypeStepRetrying:
-		return &DataStepResult{}
-	case EventTypeWaitCreated:
-		return &DataWaitCreated{}
-	case EventTypeWaitCompleted:
-		return &DataWaitCompleted{}
-	case EventTypeHookCreated, EventTypeHookConflict:
-		return &DataHookCreated{}
-	case EventTypeHookReceived:
-		return &DataHookReceived{}
-	case EventTypeHookDisposed:
-		return &DataHookDisposed{}
-	case EventTypeAttrSet:
-		return &DataAttrSet{}
-	case EventTypeRateCreated:
-		return &DataRateCreated{}
-	case EventTypeRateAcquired:
-		return &DataRateAcquired{}
-	case EventTypeRateFailed:
-		return &DataRateFailed{}
-	case EventTypeLockCreated:
-		return &DataLockCreated{}
-	case EventTypeLockAcquired:
-		return &DataLockAcquired{}
-	case EventTypeLockReleased:
-		return &DataLockReleased{}
-	case EventTypeLockFailed:
-		return &DataLockFailed{}
-	}
-	return nil
-}
-
-// EncodeEventData returns an event's JSON Data as the CBOR a World stores.
-// Empty Data encodes as nil.
-func EncodeEventData(eventType EventType, data []byte) ([]byte, error) {
+// EventDataJSON returns an event's Data in JSON, as the Workflow SDK's
+// JavaScript Worlds store it: payloads in base64, times in RFC 3339 with
+// milliseconds, and the empty input a run_created or step_created keeps
+// when its data is removed left out. Empty Data returns nil.
+func EventDataJSON(eventType EventType, data []byte) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	if typed := eventDataType(eventType); typed != nil {
-		decoder := json.NewDecoder(bytes.NewReader(data))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(typed) == nil && !decoder.More() {
-			return eventDataEncoding.Marshal(typed)
+	var value any
+	if err := protocol.Unmarshal(data, &value); err != nil {
+		return nil, fmt.Errorf("%w: %s data: %w", ErrEventInvalid, eventType, err)
+	}
+	if object, ok := value.(map[string]any); ok && emptyInput(eventType) {
+		if input, ok := object["input"].([]byte); ok && len(input) == 0 {
+			delete(object, "input")
 		}
+	}
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(toJSON(value, dataKind(eventType))); err != nil {
+		return nil, fmt.Errorf("%w: %s data: %w", ErrEventInvalid, eventType, err)
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
+}
+
+// EventDataFromJSON returns an event's JSON Data, as EventDataJSON writes
+// it, in the CBOR a World stores: payloads become byte strings, times Unix
+// milliseconds, null members are left out, and a run_created or
+// step_created without input has it empty. Empty Data returns nil.
+func EventDataFromJSON(eventType EventType, data []byte) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil {
-		return nil, fmt.Errorf("%w: event data is not JSON: %v", ErrEventInvalid, err)
+		return nil, fmt.Errorf("%w: %s data is not JSON: %v", ErrEventInvalid, eventType, err)
 	}
-	return eventDataEncoding.Marshal(cbor.Tag{Number: genericEventDataTag, Content: jsonNumbers(value)})
+	if decoder.More() {
+		return nil, fmt.Errorf("%w: %s data is not one JSON value", ErrEventInvalid, eventType)
+	}
+	converted, err := fromJSON(value, dataKind(eventType))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s data: %w", ErrEventInvalid, eventType, err)
+	}
+	if object, ok := converted.(map[string]any); ok {
+		for name, member := range object {
+			if member == nil {
+				delete(object, name)
+			}
+		}
+		if _, set := object["input"]; !set && emptyInput(eventType) {
+			object["input"] = []byte{}
+		}
+	}
+	return protocol.Marshal(converted)
 }
 
-// DecodeEventData returns the JSON Data of an event stored by
-// EncodeEventData. Nil decodes as nil.
-func DecodeEventData(eventType EventType, encoded []byte) ([]byte, error) {
-	if len(encoded) == 0 {
-		return nil, nil
+// MarshalEventData returns the Data of an event of eventType whose JSON view
+// value is, such as a DataStepResult.
+func MarshalEventData(eventType EventType, value any) ([]byte, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
 	}
-	if encoded[0]>>5 == 6 {
-		var tag cbor.Tag
-		if err := eventDataGeneric.Unmarshal(encoded, &tag); err != nil {
-			return nil, fmt.Errorf("decode event data: %w", err)
-		}
-		if tag.Number != genericEventDataTag {
-			return nil, fmt.Errorf("decode event data: unknown tag %d", tag.Number)
-		}
-		return json.Marshal(tag.Content)
-	}
-	typed := eventDataType(eventType)
-	if typed == nil {
-		return nil, fmt.Errorf("decode event data: %s has no Data struct", eventType)
-	}
-	if err := eventDataStrict.Unmarshal(encoded, typed); err != nil {
-		return nil, fmt.Errorf("decode event data: %w", err)
-	}
-	return json.Marshal(typed)
+	return EventDataFromJSON(eventType, data)
 }
 
-// jsonNumbers replaces the json.Numbers in value with integers where they
-// are whole, and floats otherwise.
-func jsonNumbers(value any) any {
+// UnmarshalEventData decodes the JSON view of an event's Data into value,
+// such as a *DataStepResult.
+func UnmarshalEventData(eventType EventType, data []byte, value any) error {
+	text, err := EventDataJSON(eventType, data)
+	if err != nil {
+		return err
+	}
+	if text == nil {
+		text = []byte("null")
+	}
+	return json.Unmarshal(text, value)
+}
+
+// emptyInput reports whether event Data of eventType keeps its input empty
+// when it has none, as the core reads a run_created and a step_created.
+func emptyInput(eventType EventType) bool {
+	return eventType == EventTypeRunCreated || eventType == EventTypeStepCreated
+}
+
+// dataKind returns the kind of the data of an event of eventType, which the
+// protocol's schema names.
+func dataKind(eventType EventType) string {
+	if name := protocol.ContentTypes["Event"][string(eventType)]; name != "" {
+		return "object:" + name
+	}
+	return ""
+}
+
+// memberKind returns the kind of a member of a value of kind.
+func memberKind(kind, name string) string {
+	if object, ok := strings.CutPrefix(kind, "object:"); ok {
+		return protocol.FieldKinds[object][name]
+	}
+	if value, ok := strings.CutPrefix(kind, "map:"); ok {
+		return value
+	}
+	return ""
+}
+
+// itemKind returns the kind of the items of a list of kind.
+func itemKind(kind string) string {
+	item, ok := strings.CutPrefix(kind, "array:")
+	if !ok {
+		return ""
+	}
+	return item
+}
+
+// fromJSON returns a JSON value of kind in the protocol's form.
+func fromJSON(value any, kind string) (any, error) {
 	switch value := value.(type) {
 	case json.Number:
 		if integer, err := strconv.ParseInt(string(value), 10, 64); err == nil {
-			return integer
+			return integer, nil
 		}
-		float, _ := value.Float64()
-		return float
-	case map[string]any:
-		for key, item := range value {
-			value[key] = jsonNumbers(item)
+		if integer, err := strconv.ParseUint(string(value), 10, 64); err == nil {
+			return integer, nil
 		}
+		return value.Float64()
+	case string:
+		switch kind {
+		case "bytes":
+			return base64.StdEncoding.DecodeString(value)
+		case "time":
+			parsed, err := time.Parse(time.RFC3339Nano, value)
+			if err != nil {
+				return nil, err
+			}
+			return parsed.UnixMilli(), nil
+		}
+		return value, nil
 	case []any:
-		for index, item := range value {
-			value[index] = jsonNumbers(item)
+		for index, element := range value {
+			converted, err := fromJSON(element, itemKind(kind))
+			if err != nil {
+				return nil, err
+			}
+			value[index] = converted
+		}
+		return value, nil
+	case map[string]any:
+		for name, element := range value {
+			converted, err := fromJSON(element, memberKind(kind, name))
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			value[name] = converted
+		}
+		return value, nil
+	}
+	return value, nil
+}
+
+// toJSON returns a protocol value of kind in its JSON form.
+func toJSON(value any, kind string) any {
+	switch value := value.(type) {
+	case uint64:
+		if kind == "time" {
+			return isoTime(int64(min(value, math.MaxInt64)))
+		}
+	case int64:
+		if kind == "time" {
+			return isoTime(value)
+		}
+	case []byte:
+		return base64.StdEncoding.EncodeToString(value)
+	case []any:
+		for index, element := range value {
+			value[index] = toJSON(element, itemKind(kind))
+		}
+	case map[string]any:
+		for name, element := range value {
+			value[name] = toJSON(element, memberKind(kind, name))
 		}
 	}
 	return value
+}
+
+// isoTime formats Unix milliseconds as JavaScript's Date.toISOString does:
+// UTC, always with milliseconds. A time past the year 9999 is held at its
+// end, the latest time RFC 3339 writes.
+func isoTime(ms int64) string {
+	return time.UnixMilli(min(ms, maxISOTime)).UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
+// maxISOTime is the end of the year 9999 in Unix milliseconds.
+const maxISOTime = 253402300799999
+
+func optionalMillis(t *time.Time) *protocol.Timestamp {
+	if t == nil {
+		return nil
+	}
+	return new(protocol.Timestamp(t.UnixMilli()))
+}
+
+func optionalTime(ms *protocol.Timestamp) *time.Time {
+	if ms == nil {
+		return nil
+	}
+	return new(time.UnixMilli(int64(*ms)).UTC())
 }

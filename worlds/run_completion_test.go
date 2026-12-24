@@ -2,7 +2,6 @@ package worlds_test
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/eriicafes/go-workflow/internal/localtest"
@@ -28,7 +27,7 @@ func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 		t.Fatalf("payloads = %v, want none", received)
 	}
 
-	created, _ := json.Marshal(worlds.DataHookCreated{Token: worlds.ChildRunCompletionToken(parent), IsSystem: true})
+	created, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: worlds.ChildRunCompletionToken(parent), IsSystem: true})
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: parent, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_completion", Data: created}}); err != nil {
 		t.Fatal(err)
 	}

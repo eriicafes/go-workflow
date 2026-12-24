@@ -23,8 +23,8 @@ func TestQueueConsumerNamesTheStepsAFlowRan(t *testing.T) {
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
 		t.Fatal(err)
 	}
-	created, _ := json.Marshal(worlds.DataStepCreated{StepName: "step", Input: []byte(`"x"`)})
-	started, _ := json.Marshal(worlds.DataStepStarted{StepName: "step", Attempt: 1})
+	created, _ := worlds.MarshalEventData(worlds.EventTypeStepCreated, worlds.DataStepCreated{StepName: "step", Input: []byte(`"x"`)})
+	started, _ := worlds.MarshalEventData(worlds.EventTypeStepStarted, worlds.DataStepStarted{StepName: "step", Attempt: 1})
 	for _, stepID := range []string{"step_a", "step_b", "step_c"} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: stepID, Data: created}}); err != nil {
 			t.Fatal(err)

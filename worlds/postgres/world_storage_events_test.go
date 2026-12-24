@@ -2,7 +2,6 @@ package postgresworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -145,7 +144,7 @@ func TestResumeOfAFinishedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, event := range []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: []byte(`{"token":"finished"}`)},
+		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"finished"}`)},
 		{EventType: worlds.EventTypeRunCompleted},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
@@ -174,7 +173,7 @@ func TestResumeStoresItsPayloadDigest(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: []byte(`{"token":"digest"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"digest"}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	resume := func(payload string) (worlds.EventResult, error) {
@@ -209,12 +208,12 @@ func TestForceClaimedRefusalNamesTheTokensHolder(t *testing.T) {
 		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 			t.Fatal(err)
 		}
-		event := worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: []byte(`{"token":"chained","force":true}`)}
+		event := worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: jsonData(worlds.EventTypeHookCreated, `{"token":"chained","force":true}`)}
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	data, _ := json.Marshal(worlds.DataHookReceived{Payload: []byte(`"late"`), WorkflowName: "w", Token: "chained"})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeHookReceived, worlds.DataHookReceived{Payload: []byte(`"late"`), WorkflowName: "w", Token: "chained"})
 	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runs[0], Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_0", Data: data}})
 	claimed, ok := errors.AsType[*worlds.HookForceClaimedError](err)
 	if !ok || claimed.Token != "chained" || claimed.RunID != runs[2] || claimed.HookID != "hook_2" {
@@ -261,7 +260,7 @@ func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
 	if written.Event == nil || written.Event.ConsumedThrough == nil || *written.Event.ConsumedThrough != through || written.Run == nil || written.Run.Status != worlds.StatusRunning {
 		t.Fatalf("in-band answer = %+v", written)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_out", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: &through}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_out", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: &through}}); err != nil {
 		t.Fatal(err)
 	}
 	step := batchEvent(t, worlds.EventTypeStepCreated, "step", worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
@@ -339,7 +338,7 @@ func BenchmarkEventsCreate(b *testing.B) {
 				runID = newRun()
 				b.StartTimer()
 			}
-			data, _ := json.Marshal(worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
+			data, _ := worlds.MarshalEventData(worlds.EventTypeStepCreated, worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
 			if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: fmt.Sprintf("step_%d", i), Data: data}}); err != nil {
 				b.Fatal(err)
 			}
@@ -354,12 +353,12 @@ func BenchmarkEventsCreate(b *testing.B) {
 				b.StopTimer()
 				runID = newRun()
 				hook := worlds.HookID(fmt.Sprintf("hook_bench_%s", runID))
-				if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hook), Data: []byte(fmt.Sprintf(`{"token":"bench-%s"}`, runID))}}); err != nil {
+				if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hook), Data: jsonData(worlds.EventTypeHookCreated, fmt.Sprintf(`{"token":"bench-%s"}`, runID))}}); err != nil {
 					b.Fatal(err)
 				}
 				b.StartTimer()
 			}
-			data, _ := json.Marshal(worlds.DataHookReceived{Payload: []byte(`"x"`)})
+			data, _ := worlds.MarshalEventData(worlds.EventTypeHookReceived, worlds.DataHookReceived{Payload: []byte(`"x"`)})
 			if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: fmt.Sprintf("hook_bench_%s", runID), Data: data}, ResumeID: fmt.Sprintf("resume_%d", i), ResumePayloadDigest: "00"}); err != nil {
 				b.Fatal(err)
 			}

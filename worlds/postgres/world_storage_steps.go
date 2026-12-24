@@ -60,24 +60,15 @@ func scanStep(row pgx.Row) (worlds.Step, error) {
 	if inputType != nil && input != nil {
 		// The input slot holds a step_created, or the step_started that
 		// created an inline step.
-		data, err := eventData(*inputType, input)
-		if err != nil {
-			return worlds.Step{}, err
-		}
+		data := input
 		step.Input = worlds.EventPayload(worlds.Event{EventType: *inputType, Data: data})
 	}
 	if output != nil {
-		data, err := eventData(worlds.EventTypeStepCompleted, output)
-		if err != nil {
-			return worlds.Step{}, err
-		}
+		data := output
 		step.Output = worlds.EventPayload(worlds.Event{EventType: worlds.EventTypeStepCompleted, Data: data})
 	}
 	if errorType != nil && failure != nil {
-		data, err := eventData(*errorType, failure)
-		if err != nil {
-			return worlds.Step{}, err
-		}
+		data := failure
 		step.Error = worlds.EventPayload(worlds.Event{EventType: *errorType, Data: data})
 	}
 	step.CreatedAt, step.UpdatedAt = step.CreatedAt.UTC(), step.UpdatedAt.UTC()

@@ -2,7 +2,6 @@ package workflow_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -82,7 +81,7 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 			continue
 		}
 		var data worlds.DataAttrSet
-		if err := json.Unmarshal(event.Data, &data); err != nil {
+		if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
 			t.Fatal(err)
 		}
 		keys := make([]string, len(data.Changes))
@@ -117,7 +116,7 @@ func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
 	writeAsRun := func(ctx context.Context, _ struct{}) (struct{}, error) {
 		step := workflow.GetStepMetadata(ctx)
 		runID := worlds.RunID(workflow.GetWorkflowMetadata(ctx).RunID)
-		data, err := json.Marshal(worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "phase", Value: new("step")}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: worlds.StepID(step.ID), Attempt: step.Attempt}})
+		data, err := worlds.MarshalEventData(worlds.EventTypeAttrSet, worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "phase", Value: new("step")}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: worlds.StepID(step.ID), Attempt: step.Attempt}})
 		if err != nil {
 			return struct{}{}, err
 		}

@@ -3,7 +3,6 @@ package vercelworld
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -122,9 +121,9 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	if input.Event.EventType == worlds.EventTypeRunStarted {
 		// A first delivery's run_started carries the run's creation, which the
 		// backend creates the run from when run_created never landed.
-		var created worlds.DataRunCreated
-		if json.Unmarshal(input.Event.Data, &created) == nil && created.WorkflowName != "" {
-			meta = w.runCreationMeta(worlds.EventRunCreatedRequest{RunID: input.RunID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes}, worlds.EventTypeRunStarted)
+		created, err := worlds.NewEventRunCreatedRequest(input.RunID, input.Event)
+		if err == nil && created.WorkflowName != "" {
+			meta = w.runCreationMeta(created, worlds.EventTypeRunStarted)
 			meta["specVersion"], meta["executorSpecVersion"] = worlds.EventSpecVersion(input.Event.SpecVersion), specVersion
 			payload = created.Input
 		}

@@ -2,7 +2,6 @@ package localworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -48,7 +47,7 @@ func TestSDKTraversalIDsAreRefused(t *testing.T) {
 	refused(t, "StepsGet ../escape", err)
 	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "../escape"}})
 	refused(t, "step_started of ../escape", err)
-	resumeAt, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Second)})
+	resumeAt, _ := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Second)})
 	for eventType, data := range map[worlds.EventType][]byte{
 		worlds.EventTypeStepCreated: []byte(`{"stepName":"step","input":""}`),
 		worlds.EventTypeHookCreated: []byte(`{"token":"tok"}`),
@@ -66,7 +65,7 @@ func sdkLargeSteps(t *testing.T, world *World, runID worlds.RunID, count, size i
 	t.Helper()
 	input := []byte(strings.Repeat("1", size))
 	for i := range count {
-		data, _ := json.Marshal(worlds.DataStepCreated{StepName: "add", Input: input})
+		data, _ := worlds.MarshalEventData(worlds.EventTypeStepCreated, worlds.DataStepCreated{StepName: "add", Input: input})
 		appendEvent(t, world, runID, worlds.EventTypeStepCreated, fmt.Sprintf("step_%d", i), data)
 	}
 }

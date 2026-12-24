@@ -3,7 +3,6 @@ package postgresworld
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -179,8 +178,8 @@ func checkRequest(runID worlds.RunID, event worlds.EventsCreateRequest) error {
 	}
 	switch event.EventType {
 	case worlds.EventTypeHookCreated:
-		var created worlds.DataHookCreated
-		if json.Unmarshal(event.Data, &created) != nil || created.Token == "" {
+		var created protocol.HookCreatedData
+		if protocol.Unmarshal(event.Data, &created) != nil || created.Token == "" {
 			return fmt.Errorf("%w: a hook needs a token", worlds.ErrEventInvalid)
 		}
 	case worlds.EventTypeRunStarted:
@@ -373,20 +372,9 @@ func scanEvent(row pgx.Row) (worlds.Event, error) {
 	if consumedThrough != nil {
 		event.ConsumedThrough = new(uint64(*consumedThrough))
 	}
-	var err error
-	if event.Data, err = worlds.DecodeEventData(event.EventType, data); err != nil {
-		return worlds.Event{}, fmt.Errorf("workflow/postgres: event %s of run %s: %w", event.EventID, event.RunID, err)
-	}
+	event.Data = data
 	event.CreatedAt = event.CreatedAt.UTC()
 	return event, nil
-}
-
-// eventData returns the JSON Data of an event's payload_cbor, or nil.
-func eventData(eventType worlds.EventType, data []byte) ([]byte, error) {
-	if data == nil {
-		return nil, nil
-	}
-	return worlds.DecodeEventData(eventType, data)
 }
 
 // slotOf returns the slot of an event ID, or 0 for none.
@@ -403,6 +391,14 @@ func nullable(value string) *string {
 		return nil
 	}
 	return &value
+}
+
+// nullableBytes returns value, or NULL for empty bytes.
+func nullableBytes(value []byte) any {
+	if len(value) == 0 {
+		return nil
+	}
+	return value
 }
 
 // EventsSubscribe pushes the run's events after afterSlot as they commit,
