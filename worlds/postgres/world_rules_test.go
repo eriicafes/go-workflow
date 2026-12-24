@@ -2,7 +2,6 @@ package postgresworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -49,13 +48,13 @@ func TestDisposalIsItsHookDisposed(t *testing.T) {
 		if retention > 0 {
 			data.TokenRetentionUntil = new(time.Now().Add(retention).UTC())
 		}
-		encoded, _ := json.Marshal(data)
+		encoded, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, data)
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hookID, Data: encoded}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	receive := func(runID worlds.RunID, hookID, token string) error {
-		data, _ := json.Marshal(worlds.DataHookReceived{Payload: []byte(`"x"`), Token: token})
+		data, _ := worlds.MarshalEventData(worlds.EventTypeHookReceived, worlds.DataHookReceived{Payload: []byte(`"x"`), Token: token})
 		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: hookID, Data: data}})
 		return err
 	}
@@ -77,7 +76,7 @@ func TestDisposalIsItsHookDisposed(t *testing.T) {
 
 	finished, taker := newRun(), newRun()
 	create(finished, "hook_finished", "token-finished", false, time.Hour)
-	completed, _ := json.Marshal(worlds.DataRunCompleted{})
+	completed, _ := worlds.MarshalEventData(worlds.EventTypeRunCompleted, worlds.DataRunCompleted{})
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: finished, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: completed}}); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +111,7 @@ func createLocksAndHooks(t *testing.T, world *World, runID worlds.RunID, n int) 
 // test unless it left something to release.
 func endAlone(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
-	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":null}`)}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)})
+	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)})
 	if err != nil {
 		t.Fatal(err)
 	}

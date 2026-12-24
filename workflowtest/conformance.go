@@ -260,17 +260,11 @@ func conformReceived(t *testing.T, value any) worlds.DataHookReceived {
 func conformEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateRequest {
 	t.Helper()
 	event := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID}
-	switch value := data.(type) {
-	case nil:
-	case []byte:
-		event.Data = value
-	default:
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		event.Data = encoded
+	encoded, err := eventData(eventType, data)
+	if err != nil {
+		t.Fatal(err)
 	}
+	event.Data = encoded
 	return event
 }
 
@@ -333,7 +327,7 @@ func conformHookData(token string, webhook bool, retention time.Duration) worlds
 }
 
 func conformClaim(world worlds.World, runID worlds.RunID, hookID worlds.HookID, token string, force bool) (worlds.EventResult, error) {
-	data, _ := json.Marshal(worlds.DataHookCreated{Token: token, Force: force, Metadata: []byte("meta")})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: token, Force: force, Metadata: []byte("meta")})
 	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{
 		RunID: runID,
 		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hookID), Data: data},
@@ -353,5 +347,29 @@ func conformIdentity(t *testing.T, world worlds.World) {
 // and conformWaitData the same encoded.
 var (
 	conformWait     = worlds.DataWaitCreated{ResumeAt: time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)}
-	conformWaitData = []byte(`{"resumeAt":"2099-01-01T00:00:00.000Z"}`)
+	conformWaitData = jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2099-01-01T00:00:00.000Z"}`)
 )
+
+// jsonData returns event Data of eventType from its JSON view.
+func jsonData(eventType worlds.EventType, text string) []byte {
+	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
+// eventData returns event Data of eventType from data: nil, Data's JSON
+// text, Data as a World holds it, or a value of its JSON view.
+func eventData(eventType worlds.EventType, data any) ([]byte, error) {
+	switch value := data.(type) {
+	case nil:
+		return nil, nil
+	case []byte:
+		if json.Valid(value) {
+			return worlds.EventDataFromJSON(eventType, value)
+		}
+		return value, nil
+	}
+	return worlds.MarshalEventData(eventType, data)
+}

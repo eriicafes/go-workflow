@@ -3,7 +3,6 @@ package worlds
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -331,33 +330,33 @@ func analyticsEvent(run Run, event Event) AnalyticsEvent {
 	switch event.EventType {
 	case EventTypeStepCreated:
 		var created DataStepCreated
-		_ = json.Unmarshal(event.Data, &created)
+		_ = UnmarshalEventData(event.EventType, event.Data, &created)
 		summary.StepName = created.StepName
 	case EventTypeStepStarted:
 		var started DataStepStarted
-		_ = json.Unmarshal(event.Data, &started)
+		_ = UnmarshalEventData(event.EventType, event.Data, &started)
 		summary.StepName = started.StepName
 	case EventTypeStepCompleted, EventTypeStepFailed, EventTypeStepRetrying:
 		var result DataStepResult
-		_ = json.Unmarshal(event.Data, &result)
+		_ = UnmarshalEventData(event.EventType, event.Data, &result)
 		summary.StepName, summary.RetryAfter = result.StepName, result.RetryAfter
 	case EventTypeWaitCreated:
 		var created DataWaitCreated
-		if json.Unmarshal(event.Data, &created) == nil && !created.ResumeAt.IsZero() {
+		if UnmarshalEventData(event.EventType, event.Data, &created) == nil && !created.ResumeAt.IsZero() {
 			summary.ResumeAt = &created.ResumeAt
 		}
 	case EventTypeWaitCompleted:
 		var completed DataWaitCompleted
-		_ = json.Unmarshal(event.Data, &completed)
+		_ = UnmarshalEventData(event.EventType, event.Data, &completed)
 		summary.ResumeAt = completed.ResumeAt
 	case EventTypeHookCreated:
 		var created DataHookCreated
-		if json.Unmarshal(event.Data, &created) == nil {
+		if UnmarshalEventData(event.EventType, event.Data, &created) == nil {
 			summary.IsWebhook, summary.IsSystem = &created.IsWebhook, &created.IsSystem
 		}
 	case EventTypeRunFailed:
 		var failed DataRunFailed
-		_ = json.Unmarshal(event.Data, &failed)
+		_ = UnmarshalEventData(event.EventType, event.Data, &failed)
 		summary.ErrorCode = failed.ErrorCode
 	}
 	return summary
@@ -411,7 +410,7 @@ func analyticsHooks(events []Event) []AnalyticsHook {
 				hook.Status = AnalyticsHookConflict
 			}
 			var created DataHookCreated
-			if json.Unmarshal(event.Data, &created) == nil {
+			if UnmarshalEventData(event.EventType, event.Data, &created) == nil {
 				hook.IsWebhook, hook.IsSystem = created.IsWebhook, created.IsSystem
 			}
 			index[event.CorrelationID] = len(hooks)
@@ -516,7 +515,7 @@ func (a LogAnalytics) waits(ctx context.Context, runID RunID) ([]AnalyticsWait, 
 		case EventTypeWaitCreated:
 			wait := AnalyticsWait{RunID: runID, WaitID: WaitID(event.CorrelationID), Status: WaitStatusWaiting, CreatedAt: event.CreatedAt, UpdatedAt: event.CreatedAt}
 			var created DataWaitCreated
-			if json.Unmarshal(event.Data, &created) == nil && !created.ResumeAt.IsZero() {
+			if UnmarshalEventData(event.EventType, event.Data, &created) == nil && !created.ResumeAt.IsZero() {
 				wait.ResumeAt = &created.ResumeAt
 			}
 			index[event.CorrelationID] = len(waits)

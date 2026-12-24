@@ -2,7 +2,6 @@ package postgresworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -89,7 +88,7 @@ func TestListsOrderByID(t *testing.T) {
 		t.Fatalf("second page of runs = %#v err=%v, want %s", runs, err, earlier)
 	}
 	for _, step := range []string{"step_02", "step_01"} {
-		data, _ := json.Marshal(worlds.DataStepCreated{StepName: "s"})
+		data, _ := worlds.MarshalEventData(worlds.EventTypeStepCreated, worlds.DataStepCreated{StepName: "s"})
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: earlier, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: step, Data: data}}); err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +99,7 @@ func TestListsOrderByID(t *testing.T) {
 		t.Fatalf("steps = %#v err=%v", steps, err)
 	}
 	for _, hook := range []string{"hook_02", "hook_01"} {
-		data, _ := json.Marshal(worlds.DataHookCreated{Token: hook + string(earlier)})
+		data, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: hook + string(earlier)})
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: earlier, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hook, Data: data}}); err != nil {
 			t.Fatal(err)
 		}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -487,7 +486,7 @@ func (w *World) hookView(ctx context.Context, values map[string]any, resolve wor
 		switch event.EventType {
 		case worlds.EventTypeHookCreated:
 			var created worlds.DataHookCreated
-			if json.Unmarshal(event.Data, &created) == nil {
+			if worlds.UnmarshalEventData(event.EventType, event.Data, &created) == nil {
 				hook.IsWebhook = hook.IsWebhook || created.IsWebhook
 				hook.IsSystem = hook.IsSystem || created.IsSystem
 				if hook.Metadata == nil {

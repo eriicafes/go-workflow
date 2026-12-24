@@ -82,7 +82,7 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	dueAt := time.Now().Add(time.Minute).UTC()
-	payload, err := json.Marshal(worlds.DataWaitCreated{ResumeAt: dueAt})
+	payload, err := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: dueAt})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func callRPC(t *testing.T, handler http.Handler, method string, input any) map[s
 
 func createRunRPC(t *testing.T, handler http.Handler, input worlds.EventRunCreatedRequest) map[string]cbor.RawMessage {
 	t.Helper()
-	data, err := worlds.RunCreatedData(input)
+	data, err := runCreatedJSON(input)
 	if err != nil {
 		t.Fatal(err)
 	}

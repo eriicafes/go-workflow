@@ -41,6 +41,9 @@ type delivery struct {
 		done   []protocol.StepCompletion
 		signal chan struct{}
 	}
+
+	// workflow is the workflow the delivery holds between activations.
+	workflow *liveWorkflow
 }
 
 // awaitSteps starts the steps the core asks for and returns once a step
@@ -149,6 +152,7 @@ func (d *delivery) know(events []protocol.Event) {
 
 // close stops the feed. It does not wait for steps still running.
 func (d *delivery) close() {
+	d.discardWorkflow()
 	if d.feed != nil {
 		d.feed.close()
 	}

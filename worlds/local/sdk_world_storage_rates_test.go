@@ -22,7 +22,7 @@ func TestSDKRateCreatedAcquiresANowSlot(t *testing.T) {
 		w := callWorld(t)
 		runID := newCallRun(t, w)
 		event := commitCall(t, w, runID, newRateCall(nil))
-		data := decode[rateData](t, event.Data)
+		data := decode[rateData](t, event.EventType, event.Data)
 		if event.EventType != worlds.EventTypeRateAcquired || data.Key != "openai" || data.Limit != 1 || data.AcquireAt.After(event.CreatedAt) {
 			t.Fatalf("committed %s %s at %s", event.EventType, event.Data, event.CreatedAt)
 		}
@@ -44,7 +44,7 @@ func TestSDKRateCreatedWaitsWithAcquireAt(t *testing.T) {
 			t.Fatalf("gap = %s, want 1m", gap)
 		}
 		// Kept, so the creating message arms the wait's timer.
-		if data := decode[rateData](t, second.Data); data.CreatorMessageID != "msg_1" {
+		if data := decode[rateData](t, second.EventType, second.Data); data.CreatorMessageID != "msg_1" {
 			t.Fatalf("creatorMessageId = %q", data.CreatorMessageID)
 		}
 	})
@@ -57,7 +57,7 @@ func TestSDKRateCreatedFailsPastItsDeadline(t *testing.T) {
 		runID := newCallRun(t, w)
 		commitCall(t, w, runID, newRateCall(nil))
 		failed := commitCall(t, w, runID, newRateCall(map[string]any{"expiresAt": time.Now().Add(30 * time.Second)}))
-		if failed.EventType != worlds.EventTypeRateFailed || decode[rateData](t, failed.Data).Reason != "max_wait" {
+		if failed.EventType != worlds.EventTypeRateFailed || decode[rateData](t, failed.EventType, failed.Data).Reason != "max_wait" {
 			t.Fatalf("committed %s %s", failed.EventType, failed.Data)
 		}
 		// Nothing was reserved: the next call gets the slot the failed one
@@ -75,7 +75,7 @@ func TestSDKRateCreatedCapsAFarDeadline(t *testing.T) {
 		w := callWorld(t)
 		runID := newCallRun(t, w)
 		event := commitCall(t, w, runID, newRateCall(map[string]any{"expiresAt": time.Now().Add(100 * 365 * 24 * time.Hour)}))
-		if expiresAt := decode[rateData](t, event.Data).ExpiresAt; !expiresAt.Equal(time.Now().Add(maxRateWait)) {
+		if expiresAt := decode[rateData](t, event.EventType, event.Data).ExpiresAt; !expiresAt.Equal(time.Now().Add(maxRateWait)) {
 			t.Fatalf("expiresAt = %s, want 30 days from now", expiresAt)
 		}
 	})
@@ -147,7 +147,7 @@ func TestSDKRateAcquiredOnceAfterItsSlot(t *testing.T) {
 
 		time.Sleep(time.Until(acquireAtOf(t, waiting)))
 		done := commitCall(t, w, runID, acquired)
-		data := decode[rateData](t, done.Data)
+		data := decode[rateData](t, done.EventType, done.Data)
 		// The recorded acquireAt, never one the request carried.
 		if done.EventType != worlds.EventTypeRateAcquired || !data.AcquireAt.Equal(acquireAtOf(t, waiting)) || *data.CreatedSlot != slotOf(t, waiting) {
 			t.Fatalf("committed %s %s", done.EventType, done.Data)
@@ -174,7 +174,7 @@ func TestSDKRateCreatedAdmitsABurstThenOnePerInterval(t *testing.T) {
 			}
 		}
 		// Recorded, so a reservation made again allows the same burst.
-		if burst := decode[rateData](t, events[0].Data).Burst; burst == nil || *burst != 3 {
+		if burst := decode[rateData](t, events[0].EventType, events[0].Data).Burst; burst == nil || *burst != 3 {
 			t.Fatalf("burst = %v", burst)
 		}
 		if gap := acquireAtOf(t, events[3]).Sub(acquireAtOf(t, events[0])); gap != 20*time.Second {
@@ -215,7 +215,7 @@ func TestSDKRateAcquiredLateKeepsTheBurst(t *testing.T) {
 		waiting := commitCall(t, w, runID, newRateCall(call))
 		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(rateGrace(time.Minute, 0) + time.Millisecond)))
 		late := commitCall(t, w, runID, rateAcquired(t, w, runID, waiting))
-		if data := decode[rateData](t, late.Data); data.Burst == nil || *data.Burst != 2 || data.LateWakes != 1 {
+		if data := decode[rateData](t, late.EventType, late.Data); data.Burst == nil || *data.Burst != 2 || data.LateWakes != 1 {
 			t.Fatalf("committed %s", late.Data)
 		}
 	})
@@ -247,7 +247,7 @@ func TestSDKRateAcquiredPastItsGraceIsReservedAgain(t *testing.T) {
 		// The old rate_created is settled; the new one is the call's.
 		_, err := writeCall(w, runID, acquired)
 		expectRefusal(t, err, worlds.ErrEntityConflict, "already acquired")
-		if data := decode[rateData](t, late.Data); data.LateWakes != 1 {
+		if data := decode[rateData](t, late.EventType, late.Data); data.LateWakes != 1 {
 			t.Fatalf("lateWakes = %d, want 1", data.LateWakes)
 		}
 	})
@@ -276,7 +276,7 @@ func TestSDKRateAcquiredPastTheCeilingIsReservedAgain(t *testing.T) {
 		// Another call takes the key's slot, so the call waits behind it.
 		commitCall(t, w, runID, newRateCall(nil))
 		again := commitCall(t, w, runID, rateAcquired(t, w, runID, waiting))
-		if again.EventType != worlds.EventTypeRateCreated || decode[rateData](t, again.Data).LateWakes != 2 {
+		if again.EventType != worlds.EventTypeRateCreated || decode[rateData](t, again.EventType, again.Data).LateWakes != 2 {
 			t.Fatalf("committed %s %s", again.EventType, again.Data)
 		}
 	})
@@ -291,7 +291,7 @@ func TestSDKRateAcquiredLateFailsPastItsDeadline(t *testing.T) {
 		// reserved, but not go ahead.
 		runID, waiting := lateTwice(t, w, time.Now().Add(310*time.Second))
 		slot := acquireAtOf(t, waiting)
-		if expiresAt := decode[rateData](t, waiting.Data).ExpiresAt; slot.After(expiresAt) {
+		if expiresAt := decode[rateData](t, waiting.EventType, waiting.Data).ExpiresAt; slot.After(expiresAt) {
 			t.Fatalf("slot %s after the deadline %s", slot, expiresAt)
 		}
 		time.Sleep(time.Until(slot.Add(rateGrace(time.Minute, 2) + time.Millisecond)))
@@ -313,7 +313,7 @@ func TestSDKRateEventsTheWorldMayNotDecide(t *testing.T) {
 		runID := newCallRun(t, w)
 		_, err = w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: newRateCall(nil)})
 		expectRefusal(t, err, worlds.ErrEventInvalid, "(in-band)")
-		_, err = writeCall(w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRateFailed, CorrelationID: "rate_x", Data: []byte(`{}`)})
+		_, err = writeCall(w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeRateFailed, CorrelationID: "rate_x", Data: jsonData(worlds.EventTypeRateFailed, `{}`)})
 		expectRefusal(t, err, worlds.ErrEventInvalid, "only by the World")
 		_, err = writeCall(w, runID, newRateCall(map[string]any{"key": ""}))
 		expectRefusal(t, err, worlds.ErrRateLimitCallInvalid, "non-empty")

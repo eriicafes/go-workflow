@@ -44,7 +44,9 @@ CREATE TABLE runs (
   created_at INTEGER NOT NULL,
   seq INTEGER NOT NULL DEFAULT 0,
   seq_in_band INTEGER NOT NULL DEFAULT 1,
-  doc TEXT NOT NULL
+  output_slot INTEGER NOT NULL DEFAULT 0,
+  error_slot INTEGER NOT NULL DEFAULT 0,
+  doc BLOB NOT NULL
 );
 CREATE INDEX runs_by_created ON runs (created_at, run_id);
 CREATE INDEX runs_by_status ON runs (status, created_at);
@@ -54,7 +56,11 @@ CREATE TABLE events (
   seq INTEGER NOT NULL,
   event_type TEXT NOT NULL,
   correlation_id TEXT,
-  doc BLOB NOT NULL,
+  data BLOB,
+  created_at INTEGER NOT NULL,
+  spec_version INTEGER NOT NULL,
+  resume_id TEXT,
+  consumed_through INTEGER,
   PRIMARY KEY (run_id, seq)
 ) WITHOUT ROWID;
 CREATE INDEX events_by_correlation ON events (run_id, correlation_id, seq);
@@ -63,7 +69,10 @@ CREATE TABLE steps (
   run_id TEXT NOT NULL,
   step_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  doc TEXT NOT NULL,
+  input_slot INTEGER NOT NULL DEFAULT 0,
+  output_slot INTEGER NOT NULL DEFAULT 0,
+  error_slot INTEGER NOT NULL DEFAULT 0,
+  doc BLOB NOT NULL,
   PRIMARY KEY (run_id, step_id)
 ) WITHOUT ROWID;
 

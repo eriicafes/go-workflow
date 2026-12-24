@@ -157,7 +157,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 			d.observe(answers)
 			d.ends = append(d.ends, runEnds(next.Effects.Effects, answers)...)
 		case next.Activate != nil:
-			result, err := r.activate(ctx, functions.Workflows, s, *next.Activate)
+			result, err := d.activate(ctx, functions.Workflows, *next.Activate)
 			if err != nil {
 				return protocol.NextDone{}, err
 			}
@@ -225,31 +225,6 @@ func (r *Runtime) inlineEffect(ctx context.Context, effect protocol.Effect) prot
 		}
 	}()
 	return r.effect(ctx, effect)
-}
-
-// activate replays the run's workflow on the activation's jobs and returns
-// where it stopped.
-func (r *Runtime) activate(ctx context.Context, workflows map[string]worlds.WorkflowFunction, s *session, activation protocol.Activation) (protocol.WorkflowYield, error) {
-	function, ok := workflows[activation.Run.WorkflowName]
-	if !ok || len(activation.Jobs) == 0 || activation.Jobs[0].StartWorkflow == nil {
-		return protocol.WorkflowYield{}, fmt.Errorf("workflow: the core activated workflow %q, which is not registered", activation.Run.WorkflowName)
-	}
-	ctx, span := startWorkflowRunSpan(ctx, activation)
-	execution := newExecution(ctx, r.world, r.baseURL, activation.Run, s, activation.Jobs)
-	output, err := execution.runWorkflow(function, activation.Jobs[0].StartWorkflow.Input)
-	endWorkflowRunSpan(span, execution, err)
-	var delivery deliveryError
-	switch {
-	case errors.Is(err, errReplaySuspended):
-		return protocol.WorkflowYield{Blocked: &protocol.WorkflowYieldBlocked{}}, nil
-	case errors.Is(err, errReplayStopped):
-		return protocol.WorkflowYield{Stopped: &protocol.WorkflowYieldStopped{}}, nil
-	case errors.As(err, &delivery):
-		return protocol.WorkflowYield{}, delivery.cause
-	case err != nil:
-		return protocol.WorkflowYield{Failed: &protocol.WorkflowYieldFailed{Error: EncodeError(err)}}, nil
-	}
-	return protocol.WorkflowYield{Completed: &protocol.WorkflowYieldCompleted{Output: output}}, nil
 }
 
 // runWorkflow calls the workflow function on input. A runtime exit stands even
