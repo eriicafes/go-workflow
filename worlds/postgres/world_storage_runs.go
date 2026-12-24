@@ -147,17 +147,11 @@ func scanRun(row pgx.Row) (worlds.Run, error) {
 		}
 	}
 	if input != nil {
-		data, err := eventData(worlds.EventTypeRunCreated, input)
-		if err != nil {
-			return worlds.Run{}, err
-		}
+		data := input
 		run.Input = worlds.EventPayload(worlds.Event{EventType: worlds.EventTypeRunCreated, Data: data})
 	}
 	if resultType != nil && result != nil {
-		data, err := eventData(*resultType, result)
-		if err != nil {
-			return worlds.Run{}, err
-		}
+		data := result
 		payload := worlds.EventPayload(worlds.Event{EventType: *resultType, Data: data})
 		if *resultType == worlds.EventTypeRunCompleted {
 			run.Output = payload

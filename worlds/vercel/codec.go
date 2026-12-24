@@ -117,7 +117,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		if len(event.Data) == 0 {
 			return nil
 		}
-		if err := json.Unmarshal(event.Data, value); err != nil {
+		if err := worlds.UnmarshalEventData(event.EventType, event.Data, value); err != nil {
 			return invalid(err)
 		}
 		return nil
@@ -388,7 +388,8 @@ func toEvent(runID worlds.RunID, wire wireEvent, resolve worlds.EventsResolveDat
 	}, nil
 }
 
-// eventData rebuilds the Data of a backend event.
+// eventData rebuilds the Data of a backend event, in the CBOR a World
+// returns.
 func eventData(wire wireEvent) ([]byte, error) {
 	d := wire.Data
 	// A payload that is not bytes is kept in payloadErr, which eventData
@@ -405,7 +406,10 @@ func eventData(wire wireEvent) ([]byte, error) {
 	if payloadErr != nil {
 		return nil, payloadErr
 	}
-	return data, err
+	if err != nil {
+		return nil, err
+	}
+	return worlds.EventDataFromJSON(worlds.EventType(wire.EventType), data)
 }
 
 // eventDataFields rebuilds the Data of a backend event, reading its payload

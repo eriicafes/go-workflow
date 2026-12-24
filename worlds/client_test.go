@@ -119,7 +119,7 @@ func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runResume, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runResume, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_resumed", Data: []byte(`{"token":"resume-token"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runResume, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_resumed", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"resume-token"}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "resume-token"})

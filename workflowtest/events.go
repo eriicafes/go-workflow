@@ -318,7 +318,7 @@ func conformBatch(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_x", worlds.DataStepCreated{StepName: "x"})
 	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_x", worlds.DataStepStarted{StepName: "x", Attempt: 1})
 	completed, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"Im91dCI="}`)},
+		{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"Im91dCI="}`)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "late", Data: conformWaitData},
 	}})
 	if err != nil || completed.Results[0].Err != nil || !is[*worlds.RunExpiredError](completed.Results[1].Err) {
@@ -426,7 +426,7 @@ func conformEventsList(t *testing.T, world worlds.World) {
 	}
 	// Omitting payloads drops the run input and keeps the workflow name.
 	var created map[string]json.RawMessage
-	if err := json.Unmarshal(stripped.Data[0].Data, &created); err != nil {
+	if err := worlds.UnmarshalEventData(stripped.Data[0].EventType, stripped.Data[0].Data, &created); err != nil {
 		t.Fatalf("run_created Data without payloads = %q: %v", stripped.Data[0].Data, err)
 	}
 	if _, ok := created["input"]; ok || string(created["workflowName"]) != `"conformance"` {

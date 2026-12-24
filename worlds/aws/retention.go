@@ -3,7 +3,6 @@ package awsworld
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 const (
@@ -250,8 +250,8 @@ func (w *World) deleteRunItems(ctx context.Context, runID worlds.RunID) error {
 		keys = append(keys, key(read(item, "pk"), read(item, "sk")))
 		if read(item, "eventType") == string(worlds.EventTypeHookCreated) {
 			hooks[read(item, "correlationId")] = true
-			var created worlds.DataHookCreated
-			if json.Unmarshal(readBytes(item, "data"), &created) == nil && created.Token != "" {
+			var created protocol.HookCreatedData
+			if protocol.Unmarshal(readBytes(item, "data"), &created) == nil && created.Token != "" {
 				owned = append(owned, tokenKey(created.Token))
 			}
 		}

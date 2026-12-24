@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -534,15 +535,11 @@ func ToWait(wait protocol.Wait) worlds.Wait {
 	}
 }
 
-// ToEvent returns the World's form of an event, its Data in JSON.
+// ToEvent returns the World's form of an event.
 func ToEvent(event protocol.Event) (worlds.Event, error) {
-	data, err := toEventData("Event", event.EventType, event.Data)
-	if err != nil {
-		return worlds.Event{}, fmt.Errorf("event %s: %w", event.EventID, err)
-	}
 	converted := worlds.Event{
 		RunID: worlds.RunID(event.RunID), EventID: worlds.EventID(event.EventID), EventType: worlds.EventType(event.EventType),
-		CorrelationID: event.CorrelationID, Data: data, CreatedAt: timeOf(event.CreatedAt),
+		CorrelationID: event.CorrelationID, Data: worldEventData(event.Data), CreatedAt: timeOf(event.CreatedAt),
 		OccurredAt: optionalTime(event.OccurredAt), SpecVersion: int(event.SpecVersion),
 	}
 	if event.ConsumedThrough != nil {
@@ -830,11 +827,7 @@ func decide(ctx context.Context, instance *pooled, store RulesStore, start []byt
 // fromNewEvent returns the protocol's form of an event to append, at its
 // spec version.
 func fromNewEvent(event worlds.EventsCreateRequest) (protocol.NewEvent, error) {
-	data, err := fromEventData("NewEvent", string(event.EventType), event.Data)
-	if err != nil {
-		return protocol.NewEvent{}, fmt.Errorf("%w: %s data: %w", worlds.ErrEventInvalid, event.EventType, err)
-	}
-	converted := protocol.NewEvent{EventType: string(event.EventType), CorrelationID: event.CorrelationID, Data: coreEventData(string(event.EventType), data), SpecVersion: uint32(worlds.EventSpecVersion(event.SpecVersion))}
+	converted := protocol.NewEvent{EventType: string(event.EventType), CorrelationID: event.CorrelationID, Data: coreEventData(event.EventType, event.Data), SpecVersion: uint32(worlds.EventSpecVersion(event.SpecVersion))}
 	if event.ConsumedThrough != nil {
 		converted.ConsumedThrough = new(*event.ConsumedThrough)
 	}
@@ -844,29 +837,29 @@ func fromNewEvent(event worlds.EventsCreateRequest) (protocol.NewEvent, error) {
 	return converted, nil
 }
 
-// coreEventData returns an event's data as the native core takes it: data
-// left out is empty unless the event may have none, the input a
-// run_created or step_created leaves null is empty, and any other null
-// member is left out.
-func coreEventData(eventType string, data any) any {
-	object, ok := data.(map[string]any)
-	switch {
-	case data == nil && (eventType == string(worlds.EventTypeRunStarted) || eventType == string(worlds.EventTypeRunCancelled) || eventType == string(worlds.EventTypeHookDisposed) || eventType == string(worlds.EventTypeWaitCompleted)):
-		return nil
-	case data == nil:
-		object, ok = map[string]any{}, true
-	case !ok:
+// coreEventData returns an event's Data as the native core takes it: as it
+// is, or an empty map for left-out data of an event that has some.
+func coreEventData(eventType worlds.EventType, data []byte) protocol.RawValue {
+	if len(data) > 0 {
 		return data
 	}
-	for name, value := range object {
-		if value == nil {
-			delete(object, name)
-		}
+	switch eventType {
+	case worlds.EventTypeRunStarted, worlds.EventTypeRunCancelled, worlds.EventTypeHookDisposed, worlds.EventTypeWaitCompleted:
+		return nil
 	}
-	if _, set := object["input"]; !set && (eventType == string(worlds.EventTypeRunCreated) || eventType == string(worlds.EventTypeStepCreated)) {
-		object["input"] = []byte{}
+	return emptyMap
+}
+
+// emptyMap is an empty CBOR map.
+var emptyMap = protocol.RawValue{0xa0}
+
+// worldEventData returns the core's event data as a World stores it:
+// absent for null.
+func worldEventData(data protocol.RawValue) []byte {
+	if data.IsNull() {
+		return nil
 	}
-	return object
+	return data
 }
 
 // RunAlreadyStarted reports whether err is the World rules' refusal of a
@@ -924,42 +917,19 @@ func msTime(ms *int64) time.Time {
 	return time.UnixMilli(*ms).UTC()
 }
 
-// detachEventData returns call with copies of its events' data, which
-// protocol.ReferencePayloads changes in place: the maps and lists are
-// copied, and the payloads they hold are shared.
+// detachEventData returns call with copies of its events, so
+// protocol.ReferencePayloads, which sets their data, leaves call's events
+// as they were. The data is shared: ReferencePayloads writes new data and
+// leaves the old as it was.
 func detachEventData(call protocol.RulesCall) protocol.RulesCall {
 	if create := call.EventsCreate; create != nil {
 		detached := *create
-		detached.Input.Event.Data = copyData(create.Input.Event.Data)
 		call.EventsCreate = &detached
 	}
 	if batch := call.EventsCreateBatch; batch != nil {
 		detached := *batch
-		detached.Input.Events = make([]protocol.NewEvent, len(batch.Input.Events))
-		for i, event := range batch.Input.Events {
-			event.Data = copyData(event.Data)
-			detached.Input.Events[i] = event
-		}
+		detached.Input.Events = slices.Clone(batch.Input.Events)
 		call.EventsCreateBatch = &detached
 	}
 	return call
-}
-
-// copyData copies the maps and lists of event data.
-func copyData(value any) any {
-	switch value := value.(type) {
-	case map[string]any:
-		copied := make(map[string]any, len(value))
-		for key, item := range value {
-			copied[key] = copyData(item)
-		}
-		return copied
-	case []any:
-		copied := make([]any, len(value))
-		for i, item := range value {
-			copied[i] = copyData(item)
-		}
-		return copied
-	}
-	return value
 }

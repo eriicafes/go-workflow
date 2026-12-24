@@ -24,15 +24,15 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumeAt := time.Now().Add(200 * time.Millisecond).UTC().Truncate(time.Millisecond)
-	inline, _ := json.Marshal(worlds.DataStepStarted{StepName: "inline", Input: []byte(`[]`), Inline: true})
+	inline, _ := worlds.MarshalEventData(worlds.EventTypeStepStarted, worlds.DataStepStarted{StepName: "inline", Input: []byte(`[]`), Inline: true})
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		// An inline step a dead process was running, and a queued step,
 		// which is left to its message.
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_inline", Data: inline},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_queued", Data: []byte(`{"stepName":"queued"}`)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_queued", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"queued"}`)},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_queued"},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"` + resumeAt.Format(time.RFC3339Nano) + `"}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"`+resumeAt.Format(time.RFC3339Nano)+`"}`)},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
@@ -74,12 +74,12 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	}
 	// The release names the step and a fixed error, and nothing else.
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(release.Data, &fields); err != nil || len(fields) != 2 || string(fields["stepName"]) != `"inline"` {
+	if err := worlds.UnmarshalEventData(release.EventType, release.Data, &fields); err != nil || len(fields) != 2 || string(fields["stepName"]) != `"inline"` {
 		t.Fatalf("release data = %s err=%v, want its stepName and error alone", release.Data, err)
 	}
 	var result worlds.DataStepResult
 	const payload = `devl[["Error",1],{"name":2,"message":3},"Error","The process running this step exited before it finished."]`
-	if err := json.Unmarshal(release.Data, &result); err != nil || string(result.Error) != payload {
+	if err := worlds.UnmarshalEventData(release.EventType, release.Data, &result); err != nil || string(result.Error) != payload {
 		t.Fatalf("release error = %q err=%v", result.Error, err)
 	}
 	if decoded := worlds.DecodeErrorPayload(result.Error, nil); decoded == nil || decoded.Message != orphanedStepMessage {
@@ -125,7 +125,7 @@ func TestRecoveryReleasesWhatAnEndedRunHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":null}`)}, InBand: true, ExpectedSeqInBand: page.Snapshot.SeqInBand})
+	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: page.Snapshot.SeqInBand})
 	if err != nil {
 		t.Fatal(err)
 	}

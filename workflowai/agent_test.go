@@ -2,7 +2,6 @@ package workflowai_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -291,7 +290,7 @@ func stepNames(t *testing.T, world worlds.World, runID string) []string {
 				continue
 			}
 			var data struct{ StepName string }
-			if err := json.Unmarshal(event.Data, &data); err != nil {
+			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
 				t.Fatal(err)
 			}
 			seen[event.CorrelationID] = true

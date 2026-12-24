@@ -167,7 +167,7 @@ func conformSDKRunCreate(t *testing.T, world worlds.World) {
 		keyOf := func(runID worlds.RunID) string {
 			var created worlds.DataRunCreated
 			events := conformAllEvents(t, world, runID)
-			if events[0].EventType != worlds.EventTypeRunCreated || json.Unmarshal(events[0].Data, &created) != nil {
+			if events[0].EventType != worlds.EventTypeRunCreated || worlds.UnmarshalEventData(events[0].EventType, events[0].Data, &created) != nil {
 				t.Fatalf("first event = %+v", events[0])
 			}
 			return created.EncryptionPublicKey
@@ -835,7 +835,7 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 		}
 		noPayloads(t, runID)
 		var created worlds.DataStepCreated
-		if json.Unmarshal(events[2].Data, &created) != nil || created.StepName != "step//./mod//doWork" {
+		if worlds.UnmarshalEventData(events[2].EventType, events[2].Data, &created) != nil || created.StepName != "step//./mod//doWork" {
 			t.Fatalf("step_created data = %s", events[2].Data)
 		}
 	})
@@ -1021,7 +1021,7 @@ func conformSDKRetainNoneLateSteps(t *testing.T, world worlds.World) {
 		must(t, err)
 		event, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: late.EventID})
 		var data worlds.DataStepResult
-		if err != nil || late.EventType != worlds.EventTypeStepCompleted || json.Unmarshal(event.Data, &data) != nil && event.Data != nil || data.Result != nil {
+		if err != nil || late.EventType != worlds.EventTypeStepCompleted || worlds.UnmarshalEventData(event.EventType, event.Data, &data) != nil && event.Data != nil || data.Result != nil {
 			t.Fatalf("late step_completed = %+v, stored %s err = %v", late, event.Data, err)
 		}
 		if got := step(t, runID); got.Status != worlds.StatusCompleted || got.Output != nil || got.Input != nil {
@@ -1094,7 +1094,7 @@ func conformSDKRetainNoneLateSteps(t *testing.T, world worlds.World) {
 		}
 		event, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: late.EventID})
 		var data worlds.DataStepResult
-		if err != nil || json.Unmarshal(event.Data, &data) != nil || string(data.Result) != string(sdkLateResult) {
+		if err != nil || worlds.UnmarshalEventData(event.EventType, event.Data, &data) != nil || string(data.Result) != string(sdkLateResult) {
 			t.Fatalf("step_completed = %s err = %v", event.Data, err)
 		}
 		if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || string(run.Input) != string(sdkRunInput) {

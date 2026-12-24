@@ -55,7 +55,7 @@ func TestADecisionOnAChangedRecordIsDecidedAgain(t *testing.T) {
 	t.Parallel()
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
-	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a","input":"aW4="}`)}})
+	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"a","input":"aW4="}`)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestADecisionOnAChangedRecordIsDecidedAgain(t *testing.T) {
 	if unchanged() {
 		t.Fatal("the records read are unchanged after the step was created")
 	}
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a","input":"aW4="}`)}})
+	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"a","input":"aW4="}`)}})
 	if !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("second step_created err = %v, want ErrEntityConflict", err)
 	}
@@ -125,7 +125,7 @@ func TestConcurrentWritesDecideOnTheRecordsTheyCommitOn(t *testing.T) {
 			conflicts[i] = result.Event != nil && result.Event.EventType == worlds.EventTypeHookConflict
 		})
 		wg.Go(func() {
-			if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runs[0], Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: fmt.Sprintf("step_%d", i), Data: []byte(`{"stepName":"s","input":"aW4="}`)}}); err != nil {
+			if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runs[0], Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: fmt.Sprintf("step_%d", i), Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"s","input":"aW4="}`)}}); err != nil {
 				errs <- err
 			}
 		})

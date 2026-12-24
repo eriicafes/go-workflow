@@ -2,7 +2,6 @@ package localworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"testing/synctest"
@@ -24,7 +23,7 @@ func TestRateCreatedReservesSlots(t *testing.T) {
 		t.Fatalf("first call = %+v err=%v, want rate_acquired", first, err)
 	}
 	var acquired worlds.DataRateAcquired
-	if err := json.Unmarshal(first.Data, &acquired); err != nil || acquired.AcquireAt == nil || acquired.AcquireAt.After(first.CreatedAt) || acquired.CreatedSlot != nil {
+	if err := worlds.UnmarshalEventData(first.EventType, first.Data, &acquired); err != nil || acquired.AcquireAt == nil || acquired.AcquireAt.After(first.CreatedAt) || acquired.CreatedSlot != nil {
 		t.Fatalf("first call data = %s err=%v", first.Data, err)
 	}
 	second, err := writeInBand(t, world, runID, rateCreated(t, "rate_b", "key", time.Hour))
@@ -32,7 +31,7 @@ func TestRateCreatedReservesSlots(t *testing.T) {
 		t.Fatalf("second call = %+v err=%v, want rate_created", second, err)
 	}
 	var created worlds.DataRateCreated
-	if err := json.Unmarshal(second.Data, &created); err != nil || created.AcquireAt == nil || created.AllowReservedKey || created.CreatorMessageID != "msg" {
+	if err := worlds.UnmarshalEventData(second.EventType, second.Data, &created); err != nil || created.AcquireAt == nil || created.AllowReservedKey || created.CreatorMessageID != "msg" {
 		t.Fatalf("second call data = %s err=%v", second.Data, err)
 	}
 	if wait := created.AcquireAt.Sub(*acquired.AcquireAt); wait < time.Hour-time.Millisecond || wait > time.Hour+time.Second {
@@ -62,7 +61,7 @@ func TestRateCreatedPastItsDeadlineReservesNothing(t *testing.T) {
 		t.Fatalf("late call = %+v err=%v, want rate_failed", failed, err)
 	}
 	var data worlds.DataRateFailed
-	if err := json.Unmarshal(failed.Data, &data); err != nil || data.Reason != "max_wait" || data.AcquireAt == nil {
+	if err := worlds.UnmarshalEventData(failed.EventType, failed.Data, &data); err != nil || data.Reason != "max_wait" || data.AcquireAt == nil {
 		t.Fatalf("rate_failed data = %s err=%v", failed.Data, err)
 	}
 	if after := scalar[int64](t, world, "SELECT tat_us FROM rate_limits WHERE key = 'key'"); after != tat {
@@ -148,8 +147,8 @@ func TestRateAcquiredTakesTheRecordedSlot(t *testing.T) {
 		t.Fatalf("claim = %+v err=%v", acquired, err)
 	}
 	var created, data worlds.DataRateAcquired
-	_ = json.Unmarshal(waiting.Data, &created)
-	if err := json.Unmarshal(acquired.Data, &data); err != nil || data.CreatedSlot == nil || *data.CreatedSlot != slot || !data.AcquireAt.Equal(*created.AcquireAt) || *data.Key != "key" {
+	_ = worlds.UnmarshalEventData(waiting.EventType, waiting.Data, &created)
+	if err := worlds.UnmarshalEventData(acquired.EventType, acquired.Data, &data); err != nil || data.CreatedSlot == nil || *data.CreatedSlot != slot || !data.AcquireAt.Equal(*created.AcquireAt) || *data.Key != "key" {
 		t.Fatalf("claim data = %s err=%v", acquired.Data, err)
 	}
 	if _, err := writeInBand(t, world, runID, claim); !errors.Is(err, worlds.ErrEntityConflict) {
@@ -173,7 +172,7 @@ func TestLateRateAcquiredReservesAgain(t *testing.T) {
 	}
 	// The slot came ten minutes ago, past its grace of a minute.
 	var data worlds.DataRateCreated
-	_ = json.Unmarshal(waiting.Data, &data)
+	_ = worlds.UnmarshalEventData(waiting.EventType, waiting.Data, &data)
 	past := world.clock().Add(-10 * time.Minute)
 	data.AcquireAt = &past
 	rewriteEvent(t, world, runID, waiting.EventID, data)
@@ -183,7 +182,7 @@ func TestLateRateAcquiredReservesAgain(t *testing.T) {
 		t.Fatalf("late claim = %+v err=%v, want rate_created", again, err)
 	}
 	var reserved worlds.DataRateCreated
-	if err := json.Unmarshal(again.Data, &reserved); err != nil || reserved.LateWakes == nil || *reserved.LateWakes != 1 || reserved.CreatorMessageID != "msg" || !reserved.AcquireAt.After(world.clock()) {
+	if err := worlds.UnmarshalEventData(again.EventType, again.Data, &reserved); err != nil || reserved.LateWakes == nil || *reserved.LateWakes != 1 || reserved.CreatorMessageID != "msg" || !reserved.AcquireAt.After(world.clock()) {
 		t.Fatalf("reserved again = %s err=%v", again.Data, err)
 	}
 }
@@ -222,16 +221,12 @@ func rateCreated(t *testing.T, correlationID, key string, period time.Duration) 
 // rewriteEvent replaces the Data of the run's event eventID with value.
 func rewriteEvent(t *testing.T, world *World, runID worlds.RunID, eventID worlds.EventID, value any) {
 	t.Helper()
-	data, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := world.write(context.Background(), func(s *store) error {
 		event, ok, err := s.readEvent(runID, eventSlot(worlds.Event{EventID: eventID}))
 		if err != nil || !ok {
 			return errors.Join(err, worlds.ErrEventNotFound)
 		}
-		event.Data = data
+		event.Data = eventData(t, event.EventType, value)
 		return s.updateEventData(event)
 	}); err != nil {
 		t.Fatal(err)
@@ -278,7 +273,7 @@ func lateTwice(t *testing.T, w *World, expiresAt time.Time) (worlds.RunID, world
 		time.Sleep(time.Until(acquireAtOf(t, waiting).Add(rateGrace(time.Minute, lateWakes-1) + time.Millisecond)))
 		commitCall(t, w, runID, newRateCall(nil))
 		waiting = commitCall(t, w, runID, rateAcquired(t, w, runID, waiting))
-		if waiting.EventType != worlds.EventTypeRateCreated || decode[rateData](t, waiting.Data).LateWakes != lateWakes {
+		if waiting.EventType != worlds.EventTypeRateCreated || decode[rateData](t, waiting.EventType, waiting.Data).LateWakes != lateWakes {
 			t.Fatalf("wake %d committed %s %s", lateWakes, waiting.EventType, waiting.Data)
 		}
 	}
@@ -288,7 +283,7 @@ func lateTwice(t *testing.T, w *World, expiresAt time.Time) (worlds.RunID, world
 // rateCreated returns a new rate limit call's rate_created: one per minute
 // on the key openai, waiting up to 10 minutes, with fields set in its Data.
 func newRateCall(fields map[string]any) worlds.EventsCreateRequest {
-	data, _ := json.Marshal(merge(map[string]any{"key": "openai", "limit": 1, "periodMs": 60_000, "expiresAt": time.Now().Add(10 * time.Minute), "creatorMessageId": "msg_1"}, fields))
+	data, _ := worlds.MarshalEventData(worlds.EventTypeRateCreated, merge(map[string]any{"key": "openai", "limit": 1, "periodMs": 60_000, "expiresAt": time.Now().Add(10 * time.Minute), "creatorMessageId": "msg_1"}, fields))
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: nextCall("rate"), Data: data, SpecVersion: worlds.SpecVersionRateLimits}
 }
 
@@ -296,14 +291,14 @@ func newRateCall(fields map[string]any) worlds.EventsCreateRequest {
 func rateAcquired(t *testing.T, w *World, runID worlds.RunID, waiting worlds.EventResult) worlds.EventsCreateRequest {
 	t.Helper()
 	slot := slotOf(t, waiting)
-	data, _ := json.Marshal(worlds.DataRateAcquired{CreatedSlot: &slot})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeRateAcquired, worlds.DataRateAcquired{CreatedSlot: &slot})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeRateAcquired, CorrelationID: correlationOf(t, w, runID, waiting), Data: data, SpecVersion: worlds.SpecVersionRateLimits}
 }
 
 // acquireAtOf returns the slot a committed rate event records.
 func acquireAtOf(t *testing.T, result worlds.EventResult) time.Time {
 	t.Helper()
-	data := decode[rateData](t, result.Data)
+	data := decode[rateData](t, result.EventType, result.Data)
 	if data.AcquireAt == nil {
 		t.Fatalf("%s %s has no acquireAt", result.EventType, result.Data)
 	}

@@ -2,7 +2,6 @@ package worlds_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -152,7 +151,7 @@ func TestEventResultReportsMaterializedStep(t *testing.T) {
 	}
 	created, err := world.EventsCreate(ctx, worlds.EventsCreateParams{
 		RunID: runStepResult,
-		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_result", Data: []byte(`{"stepName":"result"}`)},
+		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_result", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"result"}`)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +169,7 @@ func TestEventsGetAndAnalyticsWaitsUseDedicatedInterfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	dueAt := time.Now().Add(time.Minute).UTC().Truncate(time.Millisecond)
-	payload, err := json.Marshal(worlds.DataWaitCreated{ResumeAt: dueAt})
+	payload, err := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: dueAt})
 	if err != nil {
 		t.Fatal(err)
 	}

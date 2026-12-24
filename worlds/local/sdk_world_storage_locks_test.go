@@ -58,7 +58,7 @@ func TestSDKLockCreatedHoldsAFreeKeyAtOnce(t *testing.T) {
 	if held.EventType != worlds.EventTypeLockAcquired {
 		t.Fatalf("committed %s, want lock_acquired", held.EventType)
 	}
-	data := decode[worlds.DataLockAcquired](t, held.Data)
+	data := decode[worlds.DataLockAcquired](t, held.EventType, held.Data)
 	if *data.Key != "db" || *data.Concurrency != 1 || *data.LeaseTTLMs != uint64(time.Hour.Milliseconds()) || *data.FencingToken != 1 {
 		t.Fatalf("lock_acquired = %+v", data)
 	}
@@ -66,7 +66,7 @@ func TestSDKLockCreatedHoldsAFreeKeyAtOnce(t *testing.T) {
 		t.Fatalf("lease expires at %s, held at %s", data.LeaseExpiresAt, data.HeldAt)
 	}
 	// The request's creatorMessageId is not part of a held call.
-	if fields := decode[map[string]any](t, held.Data); fields["creatorMessageId"] != nil {
+	if fields := decode[map[string]any](t, held.EventType, held.Data); fields["creatorMessageId"] != nil {
 		t.Fatalf("lock_acquired keeps creatorMessageId: %s", held.Data)
 	}
 }
@@ -83,7 +83,7 @@ func TestSDKLockCreatedSetsNoMaximumConcurrency(t *testing.T) {
 			t.Fatalf("concurrency %d committed %s", concurrency, held.EventType)
 		}
 		released := commitCall(t, w, runID, lockReleased(created.CorrelationID, tokenOf(t, held)))
-		if data := decode[worlds.DataLockReleased](t, released.Data); !*data.Released {
+		if data := decode[worlds.DataLockReleased](t, released.EventType, released.Data); !*data.Released {
 			t.Fatalf("release = %s", released.Data)
 		}
 	}
@@ -99,7 +99,7 @@ func TestSDKLockCreatedWaitsWithRetryAt(t *testing.T) {
 	if waiting.EventType != worlds.EventTypeLockCreated {
 		t.Fatalf("committed %s, want lock_created", waiting.EventType)
 	}
-	data := decode[worlds.DataLockCreated](t, waiting.Data)
+	data := decode[worlds.DataLockCreated](t, waiting.EventType, waiting.Data)
 	if data.RetryAt == nil || !data.RetryAt.After(before) {
 		t.Fatalf("retryAt = %v", data.RetryAt)
 	}
@@ -122,7 +122,7 @@ func TestSDKLockReleasedHandsTheSlotToTheWaitersInOrder(t *testing.T) {
 	}
 
 	released := commitCall(t, w, a, lockReleased(heldCall.CorrelationID, tokenOf(t, held)))
-	if string(released.Data) != `{"fencingToken":1,"leaseExpired":false,"released":true}` {
+	if jsonView(t, released.EventType, released.Data) != `{"fencingToken":1,"leaseExpired":false,"released":true}` {
 		t.Fatalf("lock_released = %s", released.Data)
 	}
 	// The first waiter, not the second, with where to wake it.
@@ -132,7 +132,7 @@ func TestSDKLockReleasedHandsTheSlotToTheWaitersInOrder(t *testing.T) {
 	}
 
 	claimed := commitCall(t, w, b, lockAcquired(t, w, b, first))
-	data := decode[worlds.DataLockAcquired](t, claimed.Data)
+	data := decode[worlds.DataLockAcquired](t, claimed.EventType, claimed.Data)
 	if claimed.EventType != worlds.EventTypeLockAcquired || *data.CreatedSlot != slotOf(t, first) || *data.Key != "db" || *data.FencingToken != 2 {
 		t.Fatalf("claim committed %s %s", claimed.EventType, claimed.Data)
 	}
@@ -222,11 +222,11 @@ func TestSDKLockReleasedByToken(t *testing.T) {
 	_, err := writeCall(w, runID, lockReleased(call.CorrelationID, tokenOf(t, held)+1))
 	expectLockRefused(t, err, worlds.LockNotHeld)
 	want := `{"fencingToken":1,"leaseExpired":false,"released":true}`
-	if released := commitCall(t, w, runID, release); string(released.Data) != want {
+	if released := commitCall(t, w, runID, release); jsonView(t, released.EventType, released.Data) != want {
 		t.Fatalf("release = %s", released.Data)
 	}
 	// Its retry converges on the same answer and frees nothing more.
-	if released := commitCall(t, w, runID, release); string(released.Data) != want {
+	if released := commitCall(t, w, runID, release); jsonView(t, released.EventType, released.Data) != want {
 		t.Fatalf("retried release = %s", released.Data)
 	}
 	_, err = writeCall(w, runID, lockReleased("lock_unknown", 1))
@@ -246,7 +246,7 @@ func TestSDKLockReleasedAfterTheLeaseRanOut(t *testing.T) {
 		held := commitCall(t, w, runID, call)
 		time.Sleep(time.Minute)
 		released := commitCall(t, w, runID, lockReleased(call.CorrelationID, tokenOf(t, held)))
-		if string(released.Data) != `{"fencingToken":1,"leaseExpired":true,"released":false}` {
+		if jsonView(t, released.EventType, released.Data) != `{"fencingToken":1,"leaseExpired":true,"released":false}` {
 			t.Fatalf("release = %s", released.Data)
 		}
 	})
@@ -271,7 +271,7 @@ func TestSDKLockReleasedLongAfterAnotherWriteExpiredTheLease(t *testing.T) {
 		// answers.
 		time.Sleep(30 * 24 * time.Hour)
 		released := commitCall(t, w, a, lockReleased(call.CorrelationID, tokenOf(t, held)))
-		if string(released.Data) != `{"fencingToken":1,"leaseExpired":true,"released":false}` {
+		if jsonView(t, released.EventType, released.Data) != `{"fencingToken":1,"leaseExpired":true,"released":false}` {
 			t.Fatalf("release = %s", released.Data)
 		}
 	})
@@ -338,7 +338,7 @@ func TestSDKLockCreatedFailsWhenTheWaitlistIsFull(t *testing.T) {
 
 	failedCall := newLockCall("full", 1, time.Hour)
 	failed := commitCall(t, w, runID, failedCall)
-	data := decode[worlds.DataLockFailed](t, failed.Data)
+	data := decode[worlds.DataLockFailed](t, failed.EventType, failed.Data)
 	if failed.EventType != worlds.EventTypeLockFailed || *data.Key != "full" || data.Reason != "waitlist_full" {
 		t.Fatalf("committed %s %s", failed.EventType, failed.Data)
 	}
@@ -373,7 +373,7 @@ func TestSDKLockAcquiredFailsForACallWhoseEntryEnded(t *testing.T) {
 	closeLockCall(t, w, worlds.LockClosedCall{RunID: runID, CorrelationID: correlationID, Reason: worlds.LockClosedWithdrawn, ClosedAt: time.Now()})
 
 	failed := commitCall(t, w, runID, lockAcquired(t, w, runID, waiting))
-	fields := decode[map[string]any](t, failed.Data)
+	fields := decode[map[string]any](t, failed.EventType, failed.Data)
 	if failed.EventType != worlds.EventTypeLockFailed || fields["createdSlot"] != float64(slotOf(t, waiting)) || fields["key"] != "db" || fields["reason"] != "withdrawn" {
 		t.Fatalf("committed %s %s", failed.EventType, failed.Data)
 	}
@@ -436,7 +436,7 @@ func TestSDKLockEventsTheWorldMayNotDecide(t *testing.T) {
 	runID := newCallRun(t, w)
 	_, err = w.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: newLockCall("db", 1, time.Hour)})
 	expectRefusal(t, err, worlds.ErrEventInvalid, "(in-band)")
-	_, err = writeCall(w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeLockFailed, CorrelationID: "lock_x", Data: []byte(`{"reason":"waitlist_full"}`)})
+	_, err = writeCall(w, runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeLockFailed, CorrelationID: "lock_x", Data: jsonData(worlds.EventTypeLockFailed, `{"reason":"waitlist_full"}`)})
 	expectRefusal(t, err, worlds.ErrEventInvalid, "only by the World")
 	for _, bad := range []map[string]any{{"key": ""}, {"concurrency": 0}, {"leaseTtlMs": 1000}} {
 		_, err := writeCall(w, runID, withCallData(t, newLockCall("db", 1, time.Hour), bad))

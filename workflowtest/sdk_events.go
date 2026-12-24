@@ -40,17 +40,11 @@ func sdkStep(t *testing.T, world worlds.World, runID worlds.RunID, stepID, name 
 // sdkTry appends an event and returns the World's answer.
 func sdkTry(world worlds.World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) (worlds.EventResult, error) {
 	event := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID}
-	switch value := data.(type) {
-	case nil:
-	case []byte:
-		event.Data = value
-	default:
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return worlds.EventResult{}, err
-		}
-		event.Data = encoded
+	encoded, err := eventData(eventType, data)
+	if err != nil {
+		return worlds.EventResult{}, err
 	}
+	event.Data = encoded
 	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event})
 }
 
@@ -101,7 +95,7 @@ func sdkPayloads(t *testing.T, world worlds.World, runID worlds.RunID) []string 
 	var payloads []string
 	for _, event := range conformAllEvents(t, world, runID) {
 		var data map[string]json.RawMessage
-		if len(event.Data) == 0 || json.Unmarshal(event.Data, &data) != nil {
+		if len(event.Data) == 0 || worlds.UnmarshalEventData(event.EventType, event.Data, &data) != nil {
 			continue
 		}
 		for _, field := range []string{"input", "output", "result", "error", "metadata", "payload"} {
@@ -468,7 +462,7 @@ func conformSDKEventsByCorrelation(t *testing.T, world worlds.World) {
 		}
 		// A Go World records a step_created's inline flag, metadata it keeps.
 		var created map[string]any
-		if err := json.Unmarshal(page.Data[0].Data, &created); err == nil && created["inline"] == false {
+		if err := worlds.UnmarshalEventData(page.Data[0].EventType, page.Data[0].Data, &created); err == nil && created["inline"] == false {
 			delete(created, "inline")
 		}
 		if len(created) != 1 || created["stepName"] != "test-step" {

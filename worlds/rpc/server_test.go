@@ -25,7 +25,7 @@ func TestRootPrefixServesTheClientRoutesAtTheRoot(t *testing.T) {
 func TestCBORRPCAndDefaultPrefix(t *testing.T) {
 	world := localtest.New(t, nil)
 	handler := rpc.Handler(world, "")
-	data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: runRpc, WorkflowName: "rpc"})
+	data, err := runCreatedJSON(worlds.EventRunCreatedRequest{RunID: runRpc, WorkflowName: "rpc"})
 	if err != nil {
 		t.Fatal(err)
 	}
