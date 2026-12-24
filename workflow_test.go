@@ -625,9 +625,9 @@ func TestRunTimesAndDelete(t *testing.T) {
 		t.Fatalf("CreatedAt = %v, %v", created, err)
 	}
 	started, err := run.StartedAt(ctx)
-	// In-band events carry the runtime's millisecond time, so the run can
-	// start within the millisecond it was created in.
-	if err != nil || started == nil || started.Before(created.Truncate(time.Millisecond)) {
+	// A run never starts before it was created, even when its run_started
+	// was decided before its run_created committed.
+	if err != nil || started == nil || started.Before(created) {
 		t.Fatalf("StartedAt = %v, %v", started, err)
 	}
 	completed, err := run.CompletedAt(ctx)
