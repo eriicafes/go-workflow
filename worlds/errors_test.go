@@ -221,3 +221,19 @@ func TestStartErrorIsRecordedWithItsRunAndStage(t *testing.T) {
 		t.Fatalf("recorded StartError = %+v, read back %+v", recorded, read)
 	}
 }
+
+func TestRunExpiredErrorMessageMatchesTheSDK(t *testing.T) {
+	expiredAt := time.Date(2026, 3, 4, 5, 6, 7, 890_000_000, time.UTC)
+	for _, tc := range []struct {
+		status worlds.Status
+		want   string
+	}{
+		{worlds.StatusCompleted, `Run "wrun_1" completed, but its data expired at 2026-03-04T05:06:07.890Z and is no longer readable.`},
+		{worlds.StatusFailed, `Run "wrun_1" is failed, but its data expired at 2026-03-04T05:06:07.890Z and is no longer readable.`},
+	} {
+		err := &worlds.RunExpiredError{RunID: "wrun_1", RunStatus: tc.status, ExpiredAt: expiredAt}
+		if got := err.Error(); got != tc.want {
+			t.Errorf("Error() = %q, want %q", got, tc.want)
+		}
+	}
+}
