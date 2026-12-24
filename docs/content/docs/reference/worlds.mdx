@@ -88,8 +88,11 @@ builds from the executor it is given and `core.NewRuntime(world)`.
 A Runtime runs each delivery through the native core, which reads the run,
 decides, and records events, while the Runtime makes the World calls it asks
 for, replays the registered workflow, and runs registered steps.
-`WithConcurrency` sets how many instances of the core it keeps for reuse, and
-`WithBaseURL` the app's absolute public URL, which runs make webhook URLs
+`WithConcurrency` sets how many instances of the core its deliveries run on at
+once, which it keeps for reuse: twice `GOMAXPROCS` by default. A delivery
+beyond them waits for one, unless none of them has been called for 50 ms, as
+when each runs a step that waits for another run; it then runs on an instance
+of its own. `WithBaseURL` sets the app's absolute public URL, which runs make webhook URLs
 under, `<BaseURL>/.well-known/workflow/v1/webhook/<token>`, and report in
 their metadata. Each World passes its own `Config.BaseURL`.
 

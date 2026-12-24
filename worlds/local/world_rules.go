@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"reflect"
+	"sync"
 	"time"
 
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
@@ -16,12 +18,18 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// The native core's World rules decide every write of the event log. A
-// write runs them in its transaction: rulesStore answers their reads from
-// the World's rows, commit appends the events they decided and applies
-// their writes, and the write answers with their result, its entities'
-// payloads loaded from the events that hold them, or with their refusal,
-// which commits what it recorded too.
+// The native core's World rules decide every write of the event log, from
+// the World's rows, which rulesStore answers their reads with. A write
+// alone, or to a run another write decides on, decides in its write
+// transaction. A write that starts while others decide runs them on a
+// snapshot of the database, outside the write lock, and keeps each read
+// with its answer; its write transaction
+// then reads those records again, and when every one is as the rules read
+// it, the decision stands: it depends on nothing else. Otherwise the rules
+// decide again in the write transaction. Then commit appends the events
+// they decided and applies their writes, and the write answers with their
+// result, its entities' payloads loaded from the events that hold them, or
+// with their refusal, which commits what it recorded too.
 
 // decide runs the World rules on a call to run runID in a write
 // transaction, commits what they decided, and calls answer with their
@@ -36,12 +44,9 @@ func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.Ru
 	var refusal *protocol.WorldError
 	var pending *protocol.RunID
 	purged, seq := false, 0
-	err := w.write(ctx, func(s *store) error {
+	err := w.decided(ctx, runID, call, func(s *store, decision protocol.RulesDecision) error {
 		refusal, pending, purged = nil, nil, false
-		decision, err := runtime.Decide(ctx, rulesStore{s}, runtime.NewRulesStart(call, s.clock(), s.tag, w.limits))
-		if err != nil {
-			return err
-		}
+		var err error
 		if batch := decision.Result; batch != nil && batch.EventBatch != nil {
 			// A batch for a run that does not exist is refused whole.
 			for _, item := range batch.EventBatch.Results {
@@ -100,20 +105,133 @@ func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.Ru
 // what they decided, and returns their decision. A refusal is in its
 // Error.
 func (w *World) commitCall(ctx context.Context, call protocol.RulesCall) (protocol.RulesDecision, error) {
-	var decision protocol.RulesDecision
+	var committed protocol.RulesDecision
 	purged := false
-	err := w.write(ctx, func(s *store) error {
+	err := w.decided(ctx, "", call, func(s *store, decision protocol.RulesDecision) error {
 		var err error
-		if decision, err = runtime.Decide(ctx, rulesStore{s}, runtime.NewRulesStart(call, s.clock(), s.tag, w.limits)); err != nil {
-			return err
-		}
+		committed = decision
 		purged, err = s.commit(decision)
 		return err
 	})
+	decision := committed
 	if purged {
 		w.maintain(ctx)
 	}
 	return decision, err
+}
+
+// decided runs the World rules on call, a write to run runID or to no one
+// run when it is empty, and calls commit with their decision in a write
+// transaction. While another write decides, and none to runID, the rules
+// decide on a snapshot first, and the write transaction reads their
+// records again and, when one changed since, has them decide again there.
+// Writes to one run change its log's records, so a write while another to
+// its run decides waits for the write lock to decide. An error of commit
+// rolls the write back.
+func (w *World) decided(ctx context.Context, runID worlds.RunID, call protocol.RulesCall, commit func(*store, protocol.RulesDecision) error) error {
+	defer w.deciding.end(runID)
+	if !w.deciding.begin(runID) {
+		return w.write(ctx, func(s *store) error {
+			decision, err := runtime.Decide(ctx, rulesStore{s}, runtime.NewRulesStart(call, s.clock(), s.tag, w.limits))
+			if err != nil {
+				return err
+			}
+			return commit(s, decision)
+		})
+	}
+	var reads recordedReads
+	var optimistic protocol.RulesDecision
+	err := w.read(ctx, func(s *store) error {
+		reads.store = rulesStore{s}
+		var err error
+		optimistic, err = runtime.Decide(ctx, &reads, runtime.NewRulesStart(call, s.clock(), s.tag, w.limits))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return w.write(ctx, func(s *store) error {
+		decision := optimistic
+		unchanged, err := reads.unchanged(ctx, rulesStore{s})
+		if err != nil {
+			return err
+		}
+		if !unchanged {
+			if decision, err = runtime.Decide(ctx, rulesStore{s}, runtime.NewRulesStart(call, s.clock(), s.tag, w.limits)); err != nil {
+				return err
+			}
+		}
+		return commit(s, decision)
+	})
+}
+
+// decisions counts the World rules' decisions of writes in progress.
+type decisions struct {
+	mu   sync.Mutex
+	all  int
+	runs map[worlds.RunID]int
+}
+
+// begin counts a decision of a write to runID and reports whether it
+// decides on a snapshot: while another write decides, and none to runID.
+func (d *decisions) begin(runID worlds.RunID) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	snapshot := d.all > 0 && (runID == "" || d.runs[runID] == 0)
+	d.all++
+	if runID != "" {
+		if d.runs == nil {
+			d.runs = map[worlds.RunID]int{}
+		}
+		d.runs[runID]++
+	}
+	return snapshot
+}
+
+// end counts the end of a decision begin counted.
+func (d *decisions) end(runID worlds.RunID) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.all--
+	if runID == "" {
+		return
+	}
+	if d.runs[runID]--; d.runs[runID] == 0 {
+		delete(d.runs, runID)
+	}
+}
+
+// recordedReads answers the World rules' reads from store and keeps each
+// read with its answer.
+type recordedReads struct {
+	store   rulesStore
+	reads   []protocol.RulesRead
+	answers []protocol.RulesRecord
+}
+
+func (r *recordedReads) Read(ctx context.Context, read protocol.RulesRead) (protocol.RulesRecord, error) {
+	answer, err := r.store.Read(ctx, read)
+	if err != nil {
+		return answer, err
+	}
+	r.reads = append(r.reads, read)
+	r.answers = append(r.answers, answer)
+	return answer, nil
+}
+
+// unchanged reports whether store answers every recorded read as it was
+// answered.
+func (r *recordedReads) unchanged(ctx context.Context, store rulesStore) (bool, error) {
+	for i, read := range r.reads {
+		answer, err := store.Read(ctx, read)
+		if err != nil {
+			return false, err
+		}
+		if !reflect.DeepEqual(answer, r.answers[i]) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // reclaim releases what the ended run runID still holds, a transaction per

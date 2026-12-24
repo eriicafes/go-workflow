@@ -128,16 +128,14 @@ func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 	}
 	deleted := false
 	result, err := runtime.DeleteRunsData(ctx, input, func(ctx context.Context, call protocol.RulesCall) (protocol.RulesDecision, error) {
-		var decision protocol.RulesDecision
-		err := w.write(ctx, func(s *store) error {
-			var err error
-			if decision, err = runtime.Decide(ctx, rulesStore{s}, runtime.NewRulesStart(call, s.clock(), s.tag, w.limits)); err != nil {
-				return err
-			}
+		var committed protocol.RulesDecision
+		err := w.decided(ctx, worlds.RunID(call.RunsDeleteData.Input.RunID), call, func(s *store, decision protocol.RulesDecision) error {
+			committed = decision
 			purged, err := s.commit(decision)
 			deleted = deleted || purged
 			return err
 		})
+		decision := committed
 		if err != nil && ctx.Err() == nil {
 			log.Printf("workflow/local: delete the data of run %s: %v", call.RunsDeleteData.Input.RunID, err)
 		}

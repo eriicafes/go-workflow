@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1084,5 +1085,70 @@ func flowMessage(runID, workflowName string) localtest.QueueMessage {
 	return localtest.QueueMessage{
 		Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: worlds.RunID(runID), RunSpecVersion: worlds.SpecVersion}},
 		Meta:    worlds.QueueMeta{QueueName: worlds.WorkflowQueueName(workflowName), Attempt: 1, DeliveryCount: 1},
+	}
+}
+
+type heldParentInput struct{ N int }
+type heldParentOutput struct{}
+type heldChildInput struct{}
+type heldChildOutput struct{}
+
+func (heldParentInput) Workflow(heldParentOutput) {}
+func (heldChildInput) Workflow(heldChildOutput)   {}
+
+// TestStepsHoldingEveryCoreInstanceLetOtherRunsDeliver checks runs whose
+// steps wait on other runs progress when the waiting steps' deliveries hold
+// more instances of the native core than the Runtime keeps: each parent's
+// step waits until every child's step ran.
+func TestStepsHoldingEveryCoreInstanceLetOtherRunsDeliver(t *testing.T) {
+	parents := 2*goruntime.GOMAXPROCS(0) + 2
+	var arrived sync.WaitGroup
+	arrived.Add(parents)
+	arrive := func(context.Context, struct{}) (struct{}, error) {
+		arrived.Done()
+		return struct{}{}, nil
+	}
+	waitAll := func(ctx context.Context, _ struct{}) (struct{}, error) {
+		done := make(chan struct{})
+		go func() { arrived.Wait(); close(done) }()
+		select {
+		case <-done:
+			return struct{}{}, nil
+		case <-ctx.Done():
+			return struct{}{}, ctx.Err()
+		}
+	}
+	child := func(ctx context.Context, _ heldChildInput) (heldChildOutput, error) {
+		_, err := workflow.Step(ctx, arrive, struct{}{})
+		return heldChildOutput{}, err
+	}
+	parent := func(ctx context.Context, _ heldParentInput) (heldParentOutput, error) {
+		if _, err := workflow.Start(ctx, heldChildInput{}); err != nil {
+			return heldParentOutput{}, err
+		}
+		_, err := workflow.Step(ctx, waitAll, struct{}{})
+		return heldParentOutput{}, err
+	}
+	registry := new(workflow.Registry)
+	workflow.Register(registry, parent)
+	workflow.Register(registry, child)
+	workflow.RegisterStep(registry, arrive)
+	workflow.RegisterStep(registry, waitAll)
+	world := localtest.New(t, registry)
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 20*time.Second)
+	defer cancel()
+	runs := make([]*workflow.Run[heldParentOutput], parents)
+	for i := range runs {
+		run, err := workflow.Start(ctx, heldParentInput{N: i})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs[i] = run
+	}
+	for _, run := range runs {
+		if _, err := run.Value(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

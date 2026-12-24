@@ -154,7 +154,7 @@ func (w *World) reclaim(ctx context.Context, runID worlds.RunID) []worlds.LockHa
 // newRulesStore returns the store of a decision in tx on a call to run
 // runID, refused with swept once Config.MetadataRetention deleted the run.
 func (w *World) newRulesStore(tx pgx.Tx, runID worlds.RunID, swept error) *rulesStore {
-	return &rulesStore{w: w, tx: tx, runID: runID, swept: swept, held: map[int64]bool{}, runs: map[worlds.RunID]worlds.Run{}, hookRuns: map[worlds.HookID]worlds.RunID{}}
+	return &rulesStore{w: w, tx: tx, runID: runID, swept: swept, held: map[int64]bool{}, runs: map[worlds.RunID]worlds.Run{}, hookRuns: map[worlds.HookID]worlds.RunID{}, steps: map[stepKey]bool{}}
 }
 
 // appended returns the positions a decision allocated to the event of the
@@ -189,6 +189,9 @@ type rulesStore struct {
 	// read, whose lock a hook's deletion takes.
 	runs     map[worlds.RunID]worlds.Run
 	hookRuns map[worlds.HookID]worlds.RunID
+	// steps holds, for each step the transaction read, whether a failure of
+	// it was stored when it was read.
+	steps map[stepKey]bool
 	// prefetched holds the records Prefetch read, by their read, until Read
 	// answers them.
 	prefetched map[string]protocol.RulesRecord
@@ -317,11 +320,19 @@ func (s *rulesStore) plan(read protocol.RulesRead) (readPlan, bool) {
 				return protocol.RulesRecord{Slot: &protocol.RulesRecordSlot{Slot: slotOf(last)}}, nil
 			})}, true
 	case read.Step != nil:
-		return readPlan{lockOfRun, string(read.Step.RunID), `SELECT ` + stepRecordColumns + ` FROM workflow.workflow_steps WHERE run_id = $1 AND step_id = $2`, []any{read.Step.RunID, read.Step.StepID},
-			one(func(row pgx.Rows) (protocol.RulesRecord, error) {
-				step, err := scanStepRecord(row)
+		key := stepKey{worlds.RunID(read.Step.RunID), worlds.StepID(read.Step.StepID)}
+		return readPlan{lockOfRun, string(read.Step.RunID), `SELECT ` + stepRecordColumns + `, error_slot IS NOT NULL FROM workflow.workflow_steps WHERE run_id = $1 AND step_id = $2`, []any{read.Step.RunID, read.Step.StepID},
+			func(rows pgx.Rows) (protocol.RulesRecord, error) {
+				if !rows.Next() {
+					s.steps[key] = false
+					return protocol.RulesRecord{None: &protocol.RulesRecordNone{}}, rows.Err()
+				}
+				var step worlds.Step
+				var failed bool
+				err := rows.Scan(&step.RunID, &step.StepID, &step.StepName, &step.Status, &step.Attempt, &step.SpecVersion, &step.CreatedAt, &step.UpdatedAt, &step.StartedAt, &step.CompletedAt, &step.RetryAfter, &failed)
+				s.steps[key] = failed
 				return protocol.RulesRecord{Step: &protocol.RulesRecordStep{Step: runtime.FromStep(step)}}, err
-			})}, true
+			}}, true
 	case read.Wait != nil:
 		return readPlan{lockOfRun, string(read.Wait.RunID), `SELECT wait_id, run_id, status::text, resume_at, completed_at, created_at, updated_at, coalesce(spec_version, 0) FROM workflow.workflow_waits WHERE wait_id = $1`,
 			[]any{waitKey(worlds.RunID(read.Wait.RunID), read.Wait.CorrelationID)},
@@ -808,14 +819,22 @@ func (s *rulesStore) withPayloads(ctx context.Context, result *worlds.EventResul
 	if run != nil && !(run.Input == nil || run.Output == nil && run.Status == worlds.StatusCompleted || run.Error == nil && run.Status == worlds.StatusFailed) {
 		run = nil
 	}
-	if step != nil && !(step.Input == nil || step.Output == nil && step.Status == worlds.StatusCompleted || step.Error == nil) {
+	if step != nil && !(step.Input == nil || step.Output == nil && step.Status == worlds.StatusCompleted || step.Error == nil && s.mayHoldError(*step)) {
 		step = nil
 	}
 	if run != nil {
-		batch.Queue(s.w.q(runSelect(worlds.ResolveDataAll, "$2")+` WHERE r.id = $1`), run.RunID, at)
+		if s.live(run.RunID, at) {
+			batch.Queue(s.w.q(runSelect(worlds.ResolveDataAll, "")+` WHERE r.id = $1`), run.RunID)
+		} else {
+			batch.Queue(s.w.q(runSelect(worlds.ResolveDataAll, "$2")+` WHERE r.id = $1`), run.RunID, at)
+		}
 	}
 	if step != nil {
-		batch.Queue(s.w.q(stepSelect(worlds.ResolveDataAll, "$3")+` WHERE s.run_id = $1 AND s.step_id = $2`), step.RunID, step.StepID, at)
+		if s.live(step.RunID, at) {
+			batch.Queue(s.w.q(stepSelect(worlds.ResolveDataAll, "")+` WHERE s.run_id = $1 AND s.step_id = $2`), step.RunID, step.StepID)
+		} else {
+			batch.Queue(s.w.q(stepSelect(worlds.ResolveDataAll, "$3")+` WHERE s.run_id = $1 AND s.step_id = $2`), step.RunID, step.StepID, at)
+		}
 	}
 	if hook != nil {
 		batch.Queue(s.w.q(`SELECT `+hookColumns(worlds.ResolveDataAll)+` FROM workflow.workflow_hooks h`+hookJoin(worlds.ResolveDataAll, "$2")+` WHERE h.hook_id = $1`), hook.HookID, at)
@@ -877,6 +896,28 @@ func (s *rulesStore) withPayloads(ctx context.Context, result *worlds.EventResul
 		}
 	}
 	return results.Close()
+}
+
+// live reports whether the transaction holds the run runID, as it read or
+// wrote it, with its data unexpired at at: its payloads are then read
+// without checking its expiry again.
+func (s *rulesStore) live(runID worlds.RunID, at time.Time) bool {
+	run, ok := s.runs[runID]
+	return ok && (run.ExpiredAt == nil || run.ExpiredAt.After(at))
+}
+
+// mayHoldError reports whether step may hold a failure the result of a
+// decision on it leaves out: one stored before the decision, or by a write
+// to it the transaction did not read it for.
+func (s *rulesStore) mayHoldError(step worlds.Step) bool {
+	failed, read := s.steps[stepKey{step.RunID, step.StepID}]
+	return failed || !read
+}
+
+// stepKey names a step of a run.
+type stepKey struct {
+	runID  worlds.RunID
+	stepID worlds.StepID
 }
 
 // nameLockTick names the tick that serves the queue of each lock key the
@@ -1209,14 +1250,8 @@ func scanRunRecord(row pgx.Row) (run worlds.Run, seqInBand int64, last *string, 
 	return run, seqInBand, last, purged, nil
 }
 
-// stepRecordColumns are the columns scanStepRecord reads from steps.
+// stepRecordColumns are the columns of a step the rules read.
 const stepRecordColumns = `run_id, step_id, step_name, status::text, attempt, coalesce(spec_version, 0), created_at, updated_at, started_at, completed_at, retry_after`
-
-func scanStepRecord(row pgx.Row) (worlds.Step, error) {
-	var step worlds.Step
-	err := row.Scan(&step.RunID, &step.StepID, &step.StepName, &step.Status, &step.Attempt, &step.SpecVersion, &step.CreatedAt, &step.UpdatedAt, &step.StartedAt, &step.CompletedAt, &step.RetryAfter)
-	return step, err
-}
 
 func scanWait(row pgx.Row) (worlds.Wait, error) {
 	var wait worlds.Wait

@@ -142,6 +142,8 @@ type World struct {
 
 	changesMu sync.Mutex
 	changes   chan struct{}
+	// deciding counts the rules decisions of writes in progress.
+	deciding decisions
 
 	queue *queue
 	// execute executes a delivery with the World's executor, posts it to

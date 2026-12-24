@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -316,4 +317,115 @@ func conformLargePayloads(t *testing.T, world worlds.World) {
 	if err != nil || strippedRun.Input != nil || string(strippedRun.Error) != string(encoded) {
 		t.Fatalf("ResolveDataNone run = input %d bytes, error %s, err=%v", len(strippedRun.Input), strippedRun.Error, err)
 	}
+}
+
+// conformPayloadsOverAKilobyte checks that the payloads of every kind a
+// World records, each over a kilobyte, come back whole: from the writes'
+// results, a batch's included, and from the reads of the run, its step
+// and its events. A result's entities are checked when it holds
+// them. A World may send such payloads to the World rules as references, so
+// this checks it commits what they name.
+func conformPayloadsOverAKilobyte(t *testing.T, world worlds.World) {
+	ctx := context.Background()
+	payloads := map[string]bool{}
+	payload := func(fill string) []byte {
+		value := []byte(`"` + strings.Repeat(fill, 2<<10) + `"`)
+		payloads[string(value)] = true
+		return value
+	}
+	same := func(label string, got, want []byte) {
+		t.Helper()
+		if string(got) != string(want) {
+			t.Fatalf("%s: %d bytes, want the %d written", label, len(got), len(want))
+		}
+	}
+	input, stepInput, output, runOutput, metadata, received := payload("i"), payload("s"), payload("o"), payload("r"), payload("m"), payload("h")
+	failure, err := json.Marshal(worlds.NewError(errors.New(strings.Repeat("e", 2<<10))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloads[string(failure)] = true
+	runInput := func(label string, result worlds.EventResult) {
+		t.Helper()
+		if result.Run != nil {
+			same(label+" run input", result.Run.Input, input)
+		}
+	}
+
+	runID := conformRunID("references")
+	created, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "references", Input: input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runInput("run_created", created)
+	runInput("run_started", conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil))
+	if step := conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "a", Input: stepInput}).Step; step != nil {
+		same("step_created step input", step.Input, stepInput)
+	}
+	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_a", nil)
+	if step := conformAppend(t, world, runID, worlds.EventTypeStepRetrying, "step_a", worlds.DataStepResult{Error: failure}).Step; step != nil {
+		same("step_retrying step error", step.Error, failure)
+	}
+	if step := conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_a", nil).Step; step != nil {
+		same("second step_started step input", step.Input, stepInput)
+		same("second step_started step error", step.Error, failure)
+	}
+	if step := conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_a", worlds.DataStepResult{Result: output}).Step; step != nil {
+		same("step_completed step input", step.Input, stepInput)
+		same("step_completed step output", step.Output, output)
+	}
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
+		conformEvent(t, worlds.EventTypeStepCreated, "step_b", worlds.DataStepCreated{StepName: "b", Input: stepInput}),
+		conformEvent(t, worlds.EventTypeStepCreated, "step_c", worlds.DataStepCreated{StepName: "c", Input: output}),
+	}})
+	if err != nil || len(batch.Results) != 2 || batch.Results[0].Err != nil || batch.Results[1].Err != nil {
+		t.Fatalf("batch = %+v, err=%v", batch.Results, err)
+	}
+	for i, want := range [][]byte{stepInput, output} {
+		if step := batch.Results[i].Step; step != nil {
+			same(fmt.Sprintf("batch step %d input", i), step.Input, want)
+		}
+	}
+	if hook := conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_a", worlds.DataHookCreated{Token: "references-" + string(runID), Metadata: metadata}).Hook; hook != nil {
+		same("hook_created hook metadata", hook.Metadata, metadata)
+	}
+	conformAppend(t, world, runID, worlds.EventTypeHookReceived, "hook_a", conformReceived(t, received))
+	ended := conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: runOutput})
+	runInput("run_completed", ended)
+	if ended.Run != nil {
+		same("run_completed run output", ended.Run.Output, runOutput)
+	}
+
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	same("read run input", run.Input, input)
+	same("read run output", run.Output, runOutput)
+	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	same("read step input", step.Input, stepInput)
+	same("read step output", step.Output, output)
+	same("read step error", step.Error, failure)
+	for _, event := range conformAllEvents(t, world, runID) {
+		if value := worlds.EventPayload(event); value != nil && !payloads[string(value)] {
+			t.Fatalf("%s %s holds a payload of %d bytes that was not written", event.EventType, event.CorrelationID, len(value))
+		}
+	}
+	if received := conformCount(conformAllEvents(t, world, runID), worlds.EventTypeHookReceived); received != 1 {
+		t.Fatalf("%d hook_received, want 1", received)
+	}
+}
+
+// conformCount counts the events of eventType.
+func conformCount(events []worlds.Event, eventType worlds.EventType) int {
+	count := 0
+	for _, event := range events {
+		if event.EventType == eventType {
+			count++
+		}
+	}
+	return count
 }

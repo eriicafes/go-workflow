@@ -23,9 +23,10 @@ type delivery struct {
 	// ends are the run_completed and run_failed events the delivery wrote.
 	ends []RunEnd
 
-	// known holds the events the core has seen. An event the feed brings
-	// that is not among them is another writer's. knownSlot is the highest
-	// slot among them.
+	// known holds the events the delivery wrote or read from the log. An
+	// event the feed brings that is not among them is another writer's.
+	// knownSlot is the highest slot it knows every slot up to: a slot below
+	// one of the delivery's writes may hold another writer's event.
 	known     map[worlds.EventID]struct{}
 	knownSlot uint64
 	feed      *liveFeed
@@ -98,7 +99,11 @@ func (d *delivery) awaitSteps(ctx, stepsCtx context.Context, await protocol.Next
 }
 
 // observe records the events the core learns from its World calls' results,
-// and tells the feed the delivery wrote.
+// and tells the feed the delivery wrote. The other writers' events a write
+// answers with, in the slots it skipped, join the core's log without the
+// workflow replaying them, so they stay unknown: the feed brings them, and
+// the core reads the log again, as the Workflow SDK wakes on any event that
+// isn't the delivery's own.
 func (d *delivery) observe(answers []protocol.HostInput) {
 	wrote := false
 	for _, answer := range answers {
@@ -113,16 +118,13 @@ func (d *delivery) observe(answers []protocol.HostInput) {
 		case result.Event != nil:
 			wrote = true
 			d.know([]protocol.Event{result.Event.Event})
-			d.know(result.Event.Events)
 		case result.EventBatch != nil:
 			wrote = true
 			for _, item := range result.EventBatch.Results {
 				if item.Ok != nil {
 					d.know([]protocol.Event{item.Ok.Event})
-					d.know(item.Ok.Events)
 				}
 			}
-			d.know(result.EventBatch.Events)
 		}
 	}
 	if wrote && d.feed != nil {
@@ -132,11 +134,13 @@ func (d *delivery) observe(answers []protocol.HostInput) {
 
 func (d *delivery) know(events []protocol.Event) {
 	for _, event := range events {
-		id := worlds.EventID(event.EventID)
-		d.known[id] = struct{}{}
-		if slot, err := worlds.EventSlot(id); err == nil && slot > d.knownSlot {
-			d.knownSlot = slot
+		d.known[worlds.EventID(event.EventID)] = struct{}{}
+	}
+	for {
+		if _, ok := d.known[worlds.EventIDForSlot(d.knownSlot+1)]; !ok {
+			return
 		}
+		d.knownSlot++
 	}
 }
 
