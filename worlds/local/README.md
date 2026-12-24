@@ -43,9 +43,9 @@ JavaScript or for data written by older releases:
 - **Payloads are stored once, in the events.** The run, step, and hook views
   record the slot of the event holding each payload, where world-local copies
   the payload into every view.
-- **Event data is Go's own CBOR**, with payloads as raw bytes rather than
-  cbor-x, and view docs are plain JSON without world-local's `__type` tags,
-  since no JavaScript reads them.
+- **Event data is the native core's CBOR**, stored as the core writes it,
+  with payloads as byte strings rather than cbor-x, and view docs are plain
+  JSON without world-local's `__type` tags, since no JavaScript reads them.
 - **There is one schema version and no legacy data**, so the World writes no
   `version.txt` and prints no legacy notice.
 - **A forced hook claim within one run advances `seq_in_band` by two**, one

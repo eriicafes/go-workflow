@@ -288,7 +288,7 @@ func TestConcurrentForcedClaims(t *testing.T) {
 		group.Go(func() {
 			_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{
 				RunID: runID,
-				Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: []byte(`{"token":"forced","force":true}`)},
+				Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: jsonData(worlds.EventTypeHookCreated, `{"token":"forced","force":true}`)},
 			})
 			errs <- err
 		})

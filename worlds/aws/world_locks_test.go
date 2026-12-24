@@ -2,7 +2,6 @@ package awsworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -47,7 +46,7 @@ func TestLocksTickHandsAnExpiredLeaseToTheNextWaiter(t *testing.T) {
 	// The holder's release tells that its lease ran out.
 	released, err := inBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", worlds.DataLockReleased{FencingToken: 1})
 	var data worlds.DataLockReleased
-	if err != nil || json.Unmarshal(released.Data, &data) != nil || data.Released == nil || *data.Released || data.LeaseExpired == nil || !*data.LeaseExpired || len(released.LockHandoffs) != 0 {
+	if err != nil || worlds.UnmarshalEventData(released.EventType, released.Data, &data) != nil || data.Released == nil || *data.Released || data.LeaseExpired == nil || !*data.LeaseExpired || len(released.LockHandoffs) != 0 {
 		t.Fatalf("release = %+v err = %v", released, err)
 	}
 	slot, _ := worlds.EventSlot(queued.EventID)

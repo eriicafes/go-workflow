@@ -63,7 +63,7 @@ func createLocksAndHooks(t *testing.T, world *World, runID worlds.RunID, n int) 
 func endAlone(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
 	ctx := context.Background()
-	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":null}`)}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)})
+	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)})
 	if err != nil {
 		t.Fatal(err)
 	}

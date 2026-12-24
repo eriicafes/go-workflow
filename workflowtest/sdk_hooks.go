@@ -3,7 +3,6 @@ package workflowtest
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -42,7 +41,7 @@ func sdkHookID(name string, runID worlds.RunID) string {
 func sdkConflict(t *testing.T, result worlds.EventResult, token string, holder worlds.RunID) {
 	t.Helper()
 	var data worlds.DataHookCreated
-	if result.EventType != worlds.EventTypeHookConflict || json.Unmarshal(result.Data, &data) != nil || data.Token != token || data.ConflictingRunID != holder || result.Hook != nil {
+	if result.EventType != worlds.EventTypeHookConflict || worlds.UnmarshalEventData(result.EventType, result.Data, &data) != nil || data.Token != token || data.ConflictingRunID != holder || result.Hook != nil {
 		t.Fatalf("claim = %+v (data %s), want a hook_conflict over %q naming %s", result, result.Data, token, holder)
 	}
 }
@@ -488,7 +487,7 @@ func conformSDKForceClaimRace(t *testing.T, world worlds.World) {
 		}
 	}
 	var disposed worlds.DataHookDisposed
-	if disposal == nil || json.Unmarshal(disposal.Data, &disposed) != nil || disposed.ForceClaimedBy == nil || !slices.Contains(claimers, disposed.ForceClaimedBy.RunID) {
+	if disposal == nil || worlds.UnmarshalEventData(disposal.EventType, disposal.Data, &disposed) != nil || disposed.ForceClaimedBy == nil || !slices.Contains(claimers, disposed.ForceClaimedBy.RunID) {
 		t.Fatalf("victim's disposal = %+v", disposal)
 	}
 	for _, runID := range claimers {

@@ -31,7 +31,7 @@ func startedRun(t *testing.T, world *World) worlds.RunID {
 
 func appendEvent(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data []byte) worlds.EventResult {
 	t.Helper()
-	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: data}})
+	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: eventData(t, eventType, data)}})
 	if err != nil {
 		t.Fatalf("%s %s: %v", eventType, correlationID, err)
 	}
@@ -41,7 +41,7 @@ func appendEvent(t *testing.T, world *World, runID worlds.RunID, eventType world
 // claimToken appends a hook_created for token to the run.
 func claimToken(world *World, runID worlds.RunID, hookID, token string, created worlds.DataHookCreated, params worlds.EventsCreateParams) (worlds.EventResult, error) {
 	created.Token = token
-	data, _ := json.Marshal(created)
+	data, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, created)
 	params.RunID, params.Event = runID, worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hookID, Data: data}
 	return world.EventsCreate(context.Background(), params)
 }
@@ -90,7 +90,7 @@ func TestEventPagesEndAtTheByteCap(t *testing.T) {
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
 	step := func(id string, size int) {
-		data, _ := json.Marshal(worlds.DataStepCreated{StepName: "sized", Input: []byte(strings.Repeat("x", size))})
+		data, _ := worlds.MarshalEventData(worlds.EventTypeStepCreated, worlds.DataStepCreated{StepName: "sized", Input: []byte(strings.Repeat("x", size))})
 		appendEvent(t, world, runID, worlds.EventTypeStepCreated, id, data)
 	}
 	for _, id := range []string{"step_a", "step_b", "step_c", "step_d", "step_e"} {
@@ -162,4 +162,39 @@ func TestEventPagesEndAtTheByteCap(t *testing.T) {
 }
 
 // waitData is the data of a wait_created due long after any test ends.
-var waitData = []byte(`{"resumeAt":"2099-01-01T00:00:00.000Z"}`)
+var waitData = jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2099-01-01T00:00:00.000Z"}`)
+
+// eventData returns event Data of eventType from value: nil, JSON text,
+// Data as a World holds it, or a value of its JSON view.
+func eventData(t *testing.T, eventType worlds.EventType, value any) []byte {
+	t.Helper()
+	var (
+		data []byte
+		err  error
+	)
+	switch value := value.(type) {
+	case nil:
+		return nil
+	case []byte:
+		if !json.Valid(value) {
+			return value
+		}
+		data, err = worlds.EventDataFromJSON(eventType, value)
+	default:
+		data, err = worlds.MarshalEventData(eventType, value)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// jsonView returns event Data of eventType in its JSON view.
+func jsonView(t *testing.T, eventType worlds.EventType, data []byte) string {
+	t.Helper()
+	text, err := worlds.EventDataJSON(eventType, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
+}

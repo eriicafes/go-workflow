@@ -15,24 +15,31 @@ func TestResolveEventDataKeepsMetadataWithoutPayloads(t *testing.T) {
 		resolve   worlds.EventsResolveData
 		want      string
 	}{
-		{"all keeps payloads", worlds.EventTypeStepCreated, `{"stepName":"pkg.step","input":1}`, worlds.EventsResolveDataAll, `{"stepName":"pkg.step","input":1}`},
-		{"step input", worlds.EventTypeStepCreated, `{"position":2,"stepName":"pkg.step","input":{"Topic":"go"}}`, worlds.EventsResolveDataNone, `{"position":2,"stepName":"pkg.step"}`},
-		{"step error", worlds.EventTypeStepRetrying, `{"error":{"message":"x"},"retryAfter":"2030-01-01T00:00:00Z"}`, worlds.EventsResolveDataNone, `{"retryAfter":"2030-01-01T00:00:00Z"}`},
-		{"step result only", worlds.EventTypeStepCompleted, `{"result":1}`, worlds.EventsResolveDataNone, ``},
-		{"run input", worlds.EventTypeRunCreated, `{"workflowName":"pkg.Flow","input":"x"}`, worlds.EventsResolveDataNone, `{"workflowName":"pkg.Flow"}`},
-		{"run output", worlds.EventTypeRunCompleted, `{"output":"done"}`, worlds.EventsResolveDataNone, ``},
-		{"run error", worlds.EventTypeRunFailed, `{"error":{"message":"x"}}`, worlds.EventsResolveDataNone, ``},
+		{"all keeps payloads", worlds.EventTypeStepCreated, `{"stepName":"pkg.step","input":"AQ=="}`, worlds.EventsResolveDataAll, `{"input":"AQ==","stepName":"pkg.step"}`},
+		{"step input", worlds.EventTypeStepCreated, `{"position":2,"stepName":"pkg.step","input":"AQ=="}`, worlds.EventsResolveDataNone, `{"position":2,"stepName":"pkg.step"}`},
+		{"step error", worlds.EventTypeStepRetrying, `{"error":"AQ==","retryAfter":"2030-01-01T00:00:00Z"}`, worlds.EventsResolveDataNone, `{"retryAfter":"2030-01-01T00:00:00.000Z"}`},
+		{"step result only", worlds.EventTypeStepCompleted, `{"result":"AQ=="}`, worlds.EventsResolveDataNone, ``},
+		{"run input", worlds.EventTypeRunCreated, `{"workflowName":"pkg.Flow","input":"AQ=="}`, worlds.EventsResolveDataNone, `{"workflowName":"pkg.Flow"}`},
+		{"run output", worlds.EventTypeRunCompleted, `{"output":"AQ=="}`, worlds.EventsResolveDataNone, ``},
+		{"run error", worlds.EventTypeRunFailed, `{"error":"AQ=="}`, worlds.EventsResolveDataNone, ``},
 		{"hook metadata", worlds.EventTypeHookCreated, `{"token":"t","metadata":"bWV0YQ=="}`, worlds.EventsResolveDataNone, `{"token":"t"}`},
-		{"hook payload", worlds.EventTypeHookReceived, `{"payload":{"Approved":true}}`, worlds.EventsResolveDataNone, ``},
+		{"hook payload", worlds.EventTypeHookReceived, `{"payload":"AQ=="}`, worlds.EventsResolveDataNone, ``},
 		{"metadata only", worlds.EventTypeWaitCreated, `{"dueAt":"2030-01-01T00:00:00Z"}`, worlds.EventsResolveDataNone, `{"dueAt":"2030-01-01T00:00:00Z"}`},
-		{"not an object", worlds.EventTypeStepCreated, "\xa1", worlds.EventsResolveDataNone, ``},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := worlds.ResolveEventData(test.eventType, []byte(test.data), test.resolve)
-			if string(got) != test.want {
-				t.Fatalf("ResolveEventData = %q, want %q", got, test.want)
+			data, err := worlds.EventDataFromJSON(test.eventType, []byte(test.data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := worlds.EventDataJSON(test.eventType, worlds.ResolveEventData(test.eventType, data, test.resolve))
+			if err != nil || string(got) != test.want {
+				t.Fatalf("ResolveEventData = %q, want %q (%v)", got, test.want, err)
 			}
 		})
+	}
+	// Data that is not a map is removed.
+	if got := worlds.ResolveEventData(worlds.EventTypeStepCreated, []byte{0xa1}, worlds.EventsResolveDataNone); got != nil {
+		t.Fatalf("ResolveEventData of malformed data = %x", got)
 	}
 }
 
@@ -42,14 +49,14 @@ func TestAttrSetDataUsesWorkflowSDKShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"changes":[{"key":"zone","value":"eu"},{"key":"tier","value":null}],"writer":{"type":"workflow"}}`; string(data) != want {
+	if want := `{"changes":[{"key":"zone","value":"eu"},{"key":"tier","value":null}],"writer":{"type":"workflow"}}`; string(eventJSON(t, worlds.EventTypeAttrSet, data)) != want {
 		t.Fatalf("AttrSetData = %s, want %s", data, want)
 	}
 	data, err = worlds.EncodeAttrSet(worlds.RunsSetAttributesParams{Writer: &worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: "step_a", Attempt: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"changes":null,"writer":{"type":"step","stepId":"step_a","attempt":2}}`; string(data) != want {
+	if want := `{"changes":[],"writer":{"attempt":2,"stepId":"step_a","type":"step"}}`; string(eventJSON(t, worlds.EventTypeAttrSet, data)) != want {
 		t.Fatalf("AttrSetData with step writer = %s, want %s", data, want)
 	}
 }

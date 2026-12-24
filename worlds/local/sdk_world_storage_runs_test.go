@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,15 +24,15 @@ func TestSDKDeleteDataFailureIsRetryable(t *testing.T) {
 	appendEvent(t, world, runID, worlds.EventTypeStepCompleted, "step_001", []byte(`{"result":"ODg4"}`))
 	appendEvent(t, world, runID, worlds.EventTypeRunCompleted, "", []byte(`{"output":"NDU2"}`))
 	slot, _ := worlds.EventSlot(created.EventID)
-	doc := scalar[[]byte](t, world, "SELECT doc FROM events WHERE run_id = ? AND seq = ?", string(runID), slot)
-	setDoc := func(doc []byte) {
+	createdAt := scalar[int64](t, world, "SELECT created_at FROM events WHERE run_id = ? AND seq = ?", string(runID), slot)
+	setCreatedAt := func(value any) {
 		t.Helper()
-		if _, err := world.db.write.ExecContext(ctx, "UPDATE events SET doc = ? WHERE run_id = ? AND seq = ?", doc, string(runID), slot); err != nil {
+		if _, err := world.db.write.ExecContext(ctx, "UPDATE events SET created_at = ? WHERE run_id = ? AND seq = ?", value, string(runID), slot); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// An event the deletion cannot read fails it.
-	setDoc([]byte{0xff})
+	setCreatedAt("unreadable")
 	first, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runID}})
 	if err != nil || len(first.Results) != 1 || first.Results[0] != (worlds.RunsDeleteDataResult{RunID: runID, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: true}) || first.Summary.Failed != 1 {
 		t.Fatalf("first deletion = %+v err = %v", first, err)
@@ -42,7 +41,7 @@ func TestSDKDeleteDataFailureIsRetryable(t *testing.T) {
 	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || run.ExpiredAt != nil || string(run.Output) != "456" {
 		t.Fatalf("run after the failure = %+v err = %v", run, err)
 	}
-	setDoc(doc)
+	setCreatedAt(createdAt)
 	retry, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runID}})
 	if err != nil || len(retry.Results) != 1 || retry.Results[0] != (worlds.RunsDeleteDataResult{RunID: runID, Outcome: worlds.DeleteDataDeleted}) {
 		t.Fatalf("retry = %+v err = %v", retry, err)
@@ -116,7 +115,7 @@ func TestSDKLateStepPayloadsLeaveNoTraceOnDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 		appendEvent(t, world, runID, worlds.EventTypeRunStarted, "", nil)
-		data, _ := json.Marshal(worlds.DataStepCreated{StepName: "step//./mod//slowWork", Input: input})
+		data, _ := worlds.MarshalEventData(worlds.EventTypeStepCreated, worlds.DataStepCreated{StepName: "step//./mod//slowWork", Input: input})
 		appendEvent(t, world, runID, worlds.EventTypeStepCreated, "step_late", data)
 		appendEvent(t, world, runID, worlds.EventTypeStepStarted, "step_late", nil)
 		return world, dir, runID
@@ -126,7 +125,7 @@ func TestSDKLateStepPayloadsLeaveNoTraceOnDisk(t *testing.T) {
 		return err
 	}
 	settle := func(world *World, runID worlds.RunID, eventType worlds.EventType, payload worlds.DataStepResult) error {
-		data, _ := json.Marshal(payload)
+		data, _ := worlds.MarshalEventData(eventType, payload)
 		_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: "step_late", Data: data}})
 		return err
 	}

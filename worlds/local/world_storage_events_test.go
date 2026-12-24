@@ -2,7 +2,6 @@ package localworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -136,7 +135,7 @@ func TestTimesAreMilliseconds(t *testing.T) {
 	whole("run StartedAt", *run.StartedAt)
 	occurred := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
 	one := 1
-	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a"}`), OccurredAt: occurred.Add(400 * time.Microsecond)}, InBand: true, ExpectedSeqInBand: one})
+	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"a"}`), OccurredAt: occurred.Add(400 * time.Microsecond)}, InBand: true, ExpectedSeqInBand: one})
 	if err != nil || !written.CreatedAt.Equal(occurred) {
 		t.Fatalf("in-band CreatedAt = %v err=%v, want %v", written.CreatedAt, err, occurred)
 	}
@@ -165,7 +164,7 @@ func TestForceClaimedDeliveryNamesTheTokensOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	deliver := func(runID worlds.RunID, hookID string) error {
-		data, _ := json.Marshal(worlds.DataHookReceived{Payload: []byte("payload"), WorkflowName: "storage", Token: "shared-token"})
+		data, _ := worlds.MarshalEventData(worlds.EventTypeHookReceived, worlds.DataHookReceived{Payload: []byte("payload"), WorkflowName: "storage", Token: "shared-token"})
 		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: hookID, Data: data}})
 		return err
 	}
@@ -252,7 +251,7 @@ func TestNewRunsAreMintedAtTheirCapabilities(t *testing.T) {
 	}
 	created := startedRun(t, world)
 	started := worlds.NewRunID()
-	data, _ := json.Marshal(worlds.DataRunCreated{WorkflowName: "storage", DeploymentID: "storage", Input: []byte(`[]`)})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeRunCreated, worlds.DataRunCreated{WorkflowName: "storage", DeploymentID: "storage", Input: []byte(`[]`)})
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: started, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}}); err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +310,7 @@ func TestInBandBatchStopsAtARefusedOutcome(t *testing.T) {
 	runID := startedRun(t, world)
 	events := []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_before", Data: waitData},
-		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: []byte(`{}`)},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: jsonData(worlds.EventTypeStepCompleted, `{}`)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_after", Data: waitData},
 	}
 	fenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: events})
@@ -357,11 +356,7 @@ func seqInBand(t *testing.T, world *World, runID worlds.RunID) int {
 // callEvent returns an event of eventType whose Data is value in JSON.
 func callEvent(t *testing.T, eventType worlds.EventType, correlationID string, value any) worlds.EventsCreateRequest {
 	t.Helper()
-	data, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: data}
+	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: eventData(t, eventType, value)}
 }
 
 func TestEventsReportTheRunsEventCeiling(t *testing.T) {
@@ -411,7 +406,7 @@ func TestEventsByCorrelationIDHonourDescendingOrder(t *testing.T) {
 	}
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a"}`)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"a"}`)},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a"},
 		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a"},
 	} {
@@ -466,14 +461,14 @@ func TestInBandWritesKeepConsumedThrough(t *testing.T) {
 	}
 	count = 2
 	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(2)},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(2)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	}})
 	if err != nil || batch.Allocated != 2 {
 		t.Fatalf("batch = %+v, %v", batch, err)
 	}
 	// An out-of-band write keeps none.
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(4)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(4)}}); err != nil {
 		t.Fatal(err)
 	}
 	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
@@ -500,12 +495,12 @@ func TestInBandBatchRefusesEverythingBehindARefusedOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 		// A step that was never created: its outcome is refused...
-		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: []byte(`{"result":null}`)},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: jsonData(worlds.EventTypeStepCompleted, `{"result":null}`)},
 		// ...and so is every item behind it, whatever its entity.
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_next", Data: []byte(`{"stepName":"next","input":null}`)},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_next", Data: jsonData(worlds.EventTypeStepStarted, `{"stepName":"next","input":null}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	}
 	count = 2
 	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: events})
@@ -552,3 +547,12 @@ var runCursors = worlds.NewRunID()
 // runRollback is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runRollback = worlds.NewRunID()
+
+// jsonData returns event Data of eventType from its JSON view.
+func jsonData(eventType worlds.EventType, text string) []byte {
+	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+	if err != nil {
+		panic(err)
+	}
+	return data
+}

@@ -3,11 +3,14 @@ package rpc
 import (
 	"encoding"
 	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -239,4 +242,75 @@ var genericDecoding = func() cbor.DecMode {
 func isError[E error](err error) bool {
 	_, ok := errors.AsType[E](err)
 	return ok
+}
+
+// Event data travels the RPC in JSON, as World Remote carries it: the text
+// worlds.EventDataJSON writes, which a World holds in CBOR. toWireEvents and
+// fromWireEvents convert the events an RPC value holds, copying them so the
+// value's sources are left as they were.
+
+// toWireEvents converts the data of the events value points to for the
+// RPC.
+func toWireEvents(value any) error {
+	return convertEvents(value, worlds.EventDataJSON)
+}
+
+// fromWireEvents converts the data of the events value points to from the
+// RPC.
+func fromWireEvents(value any) error {
+	return convertEvents(value, worlds.EventDataFromJSON)
+}
+
+// convertEvents converts the data of the events value points to with
+// convert: the events of an RPC method's input or output.
+func convertEvents(value any, convert func(worlds.EventType, []byte) ([]byte, error)) error {
+	var err error
+	data := func(eventType worlds.EventType, data *[]byte) {
+		if err == nil && len(*data) > 0 {
+			*data, err = convert(eventType, *data)
+		}
+	}
+	event := func(event **worlds.Event) {
+		if *event != nil {
+			copied := **event
+			data(copied.EventType, &copied.Data)
+			*event = &copied
+		}
+	}
+	events := func(list *[]worlds.Event) {
+		if *list == nil {
+			return
+		}
+		*list = slices.Clone(*list)
+		for i := range *list {
+			data((*list)[i].EventType, &(*list)[i].Data)
+		}
+	}
+	switch value := value.(type) {
+	case *worlds.Event:
+		data(value.EventType, &value.Data)
+	case *worlds.EventsListResponse:
+		events(&value.Data)
+	case *worlds.PaginatedResponse[worlds.Event]:
+		events(&value.Data)
+	case *wireEventResult:
+		event(&value.Event)
+		events(&value.Events)
+	case *wireEventBatchResult:
+		value.Results = slices.Clone(value.Results)
+		for i := range value.Results {
+			event(&value.Results[i].Event)
+		}
+		events(&value.Events)
+	case *wireEventsCreate:
+		data(value.Event.EventType, &value.Event.Data)
+	case *worlds.EventsCreateBatchParams:
+		value.Events = slices.Clone(value.Events)
+		for i := range value.Events {
+			data(value.Events[i].EventType, &value.Events[i].Data)
+		}
+	default:
+		return fmt.Errorf("workflow/rpc: %T holds no events", value)
+	}
+	return err
 }

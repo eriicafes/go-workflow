@@ -2,10 +2,11 @@ package worlds
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // StartHook is a hook a World creates in the same write as its run, so a
@@ -55,11 +56,16 @@ func (d StartHookDecision) Err() error {
 
 // RunStartHook returns the start hook a run_created event records, or nil.
 func RunStartHook(data []byte) *StartHook {
-	var created DataRunCreated
-	if json.Unmarshal(data, &created) != nil {
+	var created protocol.RunCreatedData
+	if protocol.Unmarshal(data, &created) != nil || created.StartHook == nil {
 		return nil
 	}
-	return created.StartHook
+	hook := created.StartHook
+	start := &StartHook{Token: hook.Token, Metadata: hook.Metadata, TokenRetentionUntil: optionalTime(hook.TokenRetentionUntil)}
+	if hook.HookID != nil {
+		start.HookID = HookID(*hook.HookID)
+	}
+	return start
 }
 
 // startHookOf returns the start hook of input as run_created records it,

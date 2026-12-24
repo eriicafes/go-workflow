@@ -2,7 +2,6 @@ package workflow_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -366,7 +365,7 @@ func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 	for _, event := range events.Data {
 		if event.EventType == worlds.EventTypeHookCreated {
 			var created worlds.DataHookCreated
-			if err := json.Unmarshal(event.Data, &created); err != nil {
+			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &created); err != nil {
 				t.Fatal(err)
 			}
 			token = created.Token

@@ -98,13 +98,13 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 	}
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"fetch","input":"AQIDBA=="}`)},
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: []byte(`{}`)},
-		{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_a", Data: []byte(`{"error":"AQ=="}`)},
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: []byte(`{}`)},
-		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a", Data: []byte(`{"result":"AQI="}`)},
-		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: []byte(`{"token":"tok"}`)},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: []byte(`{"resumeAt":"2030-01-01T00:00:00Z"}`)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"fetch","input":"AQIDBA=="}`)},
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepStarted, `{}`)},
+		{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepRetrying, `{"error":"AQ=="}`)},
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepStarted, `{}`)},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCompleted, `{"result":"AQI="}`)},
+		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"tok"}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)

@@ -24,9 +24,9 @@ const schemaLockKey int64 = 0x676f5f776f726b66
 //   - Payloads are stored once, in the events. The run, step, and hook views
 //     name the slots of the events carrying them, and reads join
 //     workflow_events. A run's input is always slot 1, its run_created.
-//   - An event's data is payload_cbor, Go's own CBOR from
-//     worlds.EncodeEventData, with payloads as raw bytes. There are no jsonb
-//     twins.
+//   - An event's data is payload_cbor, as the SDK keeps it, holding the
+//     event data CBOR the native core writes: payloads are byte strings and
+//     times Unix milliseconds. There is no jsonb payload twin.
 //   - Steps are keyed by run and step: the World rules read a step by its
 //     run and step ID, and a step ID is unique only within its run. That key
 //     leads with the run, so there is no separate index on a step's run.

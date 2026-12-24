@@ -1,7 +1,6 @@
 package worlds
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -63,27 +62,28 @@ func TestCheckAttrSetRefusesDataOverTheLimit(t *testing.T) {
 		value := strings.Repeat("v", MaxAttributeValueBytes)
 		changes = append(changes, AttributeChange{Key: fmt.Sprintf("key-%d", index), Value: &value})
 	}
-	data, err := json.Marshal(DataAttrSet{Changes: changes})
+	data, err := MarshalEventData(EventTypeAttrSet, DataAttrSet{Changes: changes})
 	if err != nil || len(data) <= MaxAttrSetDataBytes {
 		t.Fatalf("attr_set data is %d bytes, %v", len(data), err)
 	}
 	if err := CheckAttrSet(nil, data); !errors.Is(err, ErrAttributeInvalid) {
 		t.Fatalf("CheckAttrSet over the limit = %v", err)
 	}
-	if data, _ = json.Marshal(DataAttrSet{Changes: changes[:8]}); CheckAttrSet(nil, data) != nil {
+	if data, _ = MarshalEventData(EventTypeAttrSet, DataAttrSet{Changes: changes[:8]}); CheckAttrSet(nil, data) != nil {
 		t.Fatalf("CheckAttrSet within the limit = %v", CheckAttrSet(nil, data))
 	}
 }
 
 func TestAttrSetDataSizeCountsMarkupAsWritten(t *testing.T) {
 	value := "<a&b>"
-	data, err := json.Marshal(DataAttrSet{Changes: []AttributeChange{{Key: "k", Value: &value}}})
+	data, err := MarshalEventData(EventTypeAttrSet, DataAttrSet{Changes: []AttributeChange{{Key: "k", Value: &value}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Go writes each of <, & and > as a six-byte escape.
-	if escaped, plain := len(data), AttrSetDataSize(data); escaped-plain != 3*5 {
-		t.Fatalf("escaped %d bytes, plain %d", escaped, plain)
+	// The JSON counted writes <, & and > as themselves.
+	text, err := EventDataJSON(EventTypeAttrSet, data)
+	if err != nil || !strings.Contains(string(text), value) || AttrSetDataSize(data) != len(text) {
+		t.Fatalf("attr_set data %s is %d bytes, %v", text, AttrSetDataSize(data), err)
 	}
 }
 

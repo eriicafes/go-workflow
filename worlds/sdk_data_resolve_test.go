@@ -24,19 +24,22 @@ func TestSDKResolveEventDataStripsPayloads(t *testing.T) {
 		{"step_created", EventTypeStepCreated, `{"stepName":"my-step","input":"AQID"}`, EventsResolveDataNone, `{"stepName":"my-step"}`},
 		{"run_created", EventTypeRunCreated, `{"deploymentId":"dpl_123","workflowName":"my-workflow","input":"AQID"}`, EventsResolveDataNone, `{"deploymentId":"dpl_123","workflowName":"my-workflow"}`},
 		{"step_completed", EventTypeStepCompleted, `{"result":"BAU="}`, EventsResolveDataNone, ``},
-		{"run_failed", EventTypeRunFailed, `{"error":"something broke","errorCode":"TIMEOUT"}`, EventsResolveDataNone, `{"errorCode":"TIMEOUT"}`},
+		{"run_failed", EventTypeRunFailed, `{"error":"AQID","errorCode":"TIMEOUT"}`, EventsResolveDataNone, `{"errorCode":"TIMEOUT"}`},
 		{"step_failed", EventTypeStepFailed, `{"error":"AQID"}`, EventsResolveDataNone, ``},
 		{"all", EventTypeStepCreated, `{"stepName":"my-step","input":"AQID"}`, EventsResolveDataAll, `{"stepName":"my-step","input":"AQID"}`},
 		{"run_started", EventTypeRunStarted, ``, EventsResolveDataNone, ``},
-		{"hook_created", EventTypeHookCreated, `{"token":"tok_abc","metadata":{"some":"data"}}`, EventsResolveDataNone, `{"token":"tok_abc"}`},
+		{"hook_created", EventTypeHookCreated, `{"token":"tok_abc","metadata":"AQID"}`, EventsResolveDataNone, `{"token":"tok_abc"}`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			var data []byte
-			if test.data != "" {
-				data = []byte(test.data)
+			data, err := EventDataFromJSON(test.eventType, []byte(test.data))
+			if err != nil {
+				t.Fatal(err)
 			}
-			got := ResolveEventData(test.eventType, data, test.resolve)
+			got, err := EventDataJSON(test.eventType, ResolveEventData(test.eventType, data, test.resolve))
+			if err != nil {
+				t.Fatal(err)
+			}
 			if test.want == "" {
 				if got != nil {
 					t.Fatalf("data = %s, want none", got)

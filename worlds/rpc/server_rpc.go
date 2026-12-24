@@ -330,6 +330,9 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		if err != nil {
 			return nil, err
 		}
+		if err := fromWireEvents(&wire); err != nil {
+			return nil, err
+		}
 		input := wire.params()
 		if input.Event.EventType == worlds.EventTypeRunCreated {
 			return rpcCreateRun(ctx, world, input)
@@ -344,17 +347,20 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		if err != nil {
 			return nil, err
 		}
-		return encodeRPC(result)
+		return encodeEventsRPC(&result)
 	case "events.createBatch":
 		input, err := decodeRPC[worlds.EventsCreateBatchParams](request.Input)
 		if err != nil {
+			return nil, err
+		}
+		if err := fromWireEvents(&input); err != nil {
 			return nil, err
 		}
 		result, err := rpcEventBatch(ctx, world, input)
 		if err != nil {
 			return nil, err
 		}
-		return encodeRPC(result)
+		return encodeEventsRPC(&result)
 	case "events.get":
 		input, err := decodeRPC[worlds.EventsGetParams](request.Input)
 		if err != nil {
@@ -364,7 +370,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		if err != nil {
 			return nil, err
 		}
-		return encodeRPC(value)
+		return encodeEventsRPC(&value)
 	case "events.list":
 		input, err := decodeRPC[worlds.EventsListParams](request.Input)
 		if err != nil {
@@ -374,7 +380,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		if err != nil {
 			return nil, err
 		}
-		return encodeRPC(value)
+		return encodeEventsRPC(&value)
 	case "events.listByCorrelationId":
 		input, err := decodeRPC[worlds.EventsListByCorrelationIDParams](request.Input)
 		if err != nil {
@@ -384,7 +390,7 @@ func dispatchRPC(ctx context.Context, server rpcServer, request wireRequest) (cb
 		if err != nil {
 			return nil, err
 		}
-		return encodeRPC(value)
+		return encodeEventsRPC(&value)
 	case "hooks.get":
 		input, err := decodeRPC[worlds.HooksGetParams](request.Input)
 		if err != nil {
@@ -876,7 +882,16 @@ func rpcCreateRun(ctx context.Context, world worlds.World, input worlds.EventsCr
 	if err != nil {
 		return nil, err
 	}
-	return encodeRPC(result)
+	return encodeEventsRPC(&result)
+}
+
+// encodeEventsRPC encodes the output value points to, with its events'
+// data as the RPC carries it.
+func encodeEventsRPC(value any) ([]byte, error) {
+	if err := toWireEvents(value); err != nil {
+		return nil, err
+	}
+	return encodeRPC(value)
 }
 
 // rpcEventResult reads the committed event of result and the entity it

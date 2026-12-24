@@ -2,7 +2,6 @@ package postgresworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -24,7 +23,7 @@ func TestRateLimitReservesSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	var acquired worlds.DataRateAcquired
-	if first.EventType != worlds.EventTypeRateAcquired || json.Unmarshal(first.Data, &acquired) != nil || acquired.AcquireAt == nil || acquired.AcquireAt.After(first.CreatedAt) || *acquired.Key != "key" {
+	if first.EventType != worlds.EventTypeRateAcquired || worlds.UnmarshalEventData(first.EventType, first.Data, &acquired) != nil || acquired.AcquireAt == nil || acquired.AcquireAt.After(first.CreatedAt) || *acquired.Key != "key" {
 		t.Fatalf("idle key's answer = %s %s at %v", first.EventType, first.Data, first.CreatedAt)
 	}
 
@@ -33,7 +32,7 @@ func TestRateLimitReservesSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	var created worlds.DataRateCreated
-	if second.EventType != worlds.EventTypeRateCreated || json.Unmarshal(second.Data, &created) != nil || created.AcquireAt == nil ||
+	if second.EventType != worlds.EventTypeRateCreated || worlds.UnmarshalEventData(second.EventType, second.Data, &created) != nil || created.AcquireAt == nil ||
 		created.AcquireAt.Sub(*acquired.AcquireAt) < time.Hour-time.Millisecond || created.AllowReservedKey || created.CreatorMessageID != "msg_creator" {
 		t.Fatalf("busy key's answer = %s %s", second.EventType, second.Data)
 	}
@@ -49,7 +48,7 @@ func TestRateLimitReservesSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	var failure worlds.DataRateFailed
-	if failed.EventType != worlds.EventTypeRateFailed || json.Unmarshal(failed.Data, &failure) != nil || failure.Reason != "max_wait" || failure.AcquireAt == nil {
+	if failed.EventType != worlds.EventTypeRateFailed || worlds.UnmarshalEventData(failed.EventType, failed.Data, &failure) != nil || failure.Reason != "max_wait" || failure.AcquireAt == nil {
 		t.Fatalf("call past its deadline = %s %s", failed.EventType, failed.Data)
 	}
 	if got := rateTat(t, world, "key"); got != tat {
@@ -72,7 +71,7 @@ func TestRateAcquiredTakesItsRecordedSlot(t *testing.T) {
 		t.Fatalf("second call = %s err=%v", waiting.EventType, err)
 	}
 	var created worlds.DataRateCreated
-	if err := json.Unmarshal(waiting.Data, &created); err != nil {
+	if err := worlds.UnmarshalEventData(waiting.EventType, waiting.Data, &created); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Until(*created.AcquireAt) + 10*time.Millisecond)
@@ -82,7 +81,7 @@ func TestRateAcquiredTakesItsRecordedSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	var acquired worlds.DataRateAcquired
-	if claimed.EventType != worlds.EventTypeRateAcquired || json.Unmarshal(claimed.Data, &acquired) != nil || *acquired.CreatedSlot != slot || !acquired.AcquireAt.Equal(*created.AcquireAt) {
+	if claimed.EventType != worlds.EventTypeRateAcquired || worlds.UnmarshalEventData(claimed.EventType, claimed.Data, &acquired) != nil || *acquired.CreatedSlot != slot || !acquired.AcquireAt.Equal(*created.AcquireAt) {
 		t.Fatalf("claim = %s %s", claimed.EventType, claimed.Data)
 	}
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", worlds.DataRateAcquired{CreatedSlot: &slot}); !errors.Is(err, worlds.ErrEntityConflict) {
@@ -102,7 +101,7 @@ func TestRateWritesAreRefused(t *testing.T) {
 	ctx := context.Background()
 	runID := startRun(t, world, "")
 	deadline := time.Now().Add(time.Hour)
-	data, _ := json.Marshal(rateCreated("key", time.Second, deadline))
+	data, _ := worlds.MarshalEventData(worlds.EventTypeRateCreated, rateCreated("key", time.Second, deadline))
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band rate_created = %v", err)
 	}
@@ -113,7 +112,7 @@ func TestRateWritesAreRefused(t *testing.T) {
 	reserved.AllowReservedKey = true
 	committed, err := writeInBand(t, world, runID, worlds.EventTypeRateCreated, "rate_reserved", reserved)
 	var fields map[string]any
-	if err != nil || json.Unmarshal(committed.Data, &fields) != nil || fields["allowReservedKey"] != nil {
+	if err != nil || worlds.UnmarshalEventData(committed.EventType, committed.Data, &fields) != nil || fields["allowReservedKey"] != nil {
 		t.Fatalf("allowed reserved key = %s err=%v, want a committed event without the opt-in", committed.Data, err)
 	}
 	invalid := rateCreated("key", time.Second, deadline)
@@ -195,7 +194,7 @@ func batchInBand(t *testing.T, world *World, runID worlds.RunID, events ...world
 // batchEvent returns an event of data to append in a batch.
 func batchEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateRequest {
 	t.Helper()
-	encoded, err := json.Marshal(data)
+	encoded, err := worlds.MarshalEventData(eventType, data)
 	if err != nil {
 		t.Fatal(err)
 	}

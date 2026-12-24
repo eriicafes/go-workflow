@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -110,11 +109,11 @@ func TestPersistsAcrossReopen(t *testing.T) {
 	}
 	if _, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runPersist, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a"}`)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"a"}`)},
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runPersist, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: []byte(`{"token":"Persist/Token"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runPersist, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"Persist/Token"}`)}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runPersist, Name: "out/1", Chunks: [][]byte{[]byte("x"), []byte("y")}}); err != nil {
@@ -161,7 +160,7 @@ func TestPersistsAcrossReopen(t *testing.T) {
 			t.Fatalf("closed stream %q after restart = %#v err=%v", name, info, err)
 		}
 	}
-	next, err := reopened.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runPersist, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: []byte(`{"resumeAt":"2099-01-01T00:00:00.000Z"}`)}})
+	next, err := reopened.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runPersist, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2099-01-01T00:00:00.000Z"}`)}})
 	if err != nil || next.EventID != worlds.EventIDForSlot(5) {
 		t.Fatalf("append after reopen = %#v err=%v", next, err)
 	}
@@ -181,14 +180,14 @@ func TestViewsHoldNoPayloadsAndEventsHoldCBOR(t *testing.T) {
 	}
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: []byte(`{"stepName":"a","input":"` + b64(`"step-input-bytes"`) + `"}`)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"a","input":"`+b64(`"step-input-bytes"`)+`"}`)},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a"},
-		{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_a", Data: []byte(`{"error":"` + b64(`"step-error-bytes"`) + `"}`)},
+		{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepRetrying, `{"error":"`+b64(`"step-error-bytes"`)+`"}`)},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a"},
-		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a", Data: []byte(`{"result":"` + b64(`"step-output-bytes"`) + `"}`)},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCompleted, `{"result":"`+b64(`"step-output-bytes"`)+`"}`)},
 		// The hook's retained token keeps it readable after its run ends.
-		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: []byte(`{"token":"payload-token","metadata":"` + metadata + `","tokenRetentionUntil":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano) + `"}`)},
-		{EventType: worlds.EventTypeRunCompleted, Data: []byte(`{"output":"` + b64(`"run-output-bytes"`) + `"}`)},
+		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"payload-token","metadata":"`+metadata+`","tokenRetentionUntil":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)+`"}`)},
+		{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"`+b64(`"run-output-bytes"`)+`"}`)},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
@@ -205,7 +204,7 @@ func TestViewsHoldNoPayloadsAndEventsHoldCBOR(t *testing.T) {
 		}
 	}
 	// Events hold their payloads as raw bytes, not base64.
-	docs := strings.Join(queryStrings(t, dir, "SELECT doc FROM events"), "")
+	docs := strings.Join(queryStrings(t, dir, "SELECT data FROM events"), "")
 	for _, payload := range payloads {
 		if !strings.Contains(docs, payload) || strings.Contains(docs, b64(`"`+payload+`"`)) {
 			t.Fatalf("events do not hold %s as raw bytes", payload)
@@ -246,7 +245,7 @@ func TestZeroRetentionPurgesWithTheRunsEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	docs := strings.Join(queryStrings(t, dir, "SELECT doc FROM events"), "")
+	docs := strings.Join(queryStrings(t, dir, "SELECT data FROM events"), "")
 	if strings.Contains(docs, "run-input-bytes") {
 		t.Fatal("run_created kept its input")
 	}
@@ -543,7 +542,7 @@ func TestHookRetentionIsCapped(t *testing.T) {
 		t.Fatal(err)
 	}
 	until := time.Now().Add(2 * time.Hour)
-	data, _ := json.Marshal(worlds.DataHookCreated{Token: "retained", TokenRetentionUntil: &until})
+	data, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: "retained", TokenRetentionUntil: &until})
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runRetain, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_retained", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("hook past the retention limit = %v", err)
 	}

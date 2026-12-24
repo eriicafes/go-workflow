@@ -3,7 +3,6 @@ package localworld
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -98,13 +97,7 @@ func restartWith(t *testing.T, config Config, executor func(*World) testExecutor
 
 func sdkAppend(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) {
 	t.Helper()
-	var encoded []byte
-	if data != nil {
-		var err error
-		if encoded, err = json.Marshal(data); err != nil {
-			t.Fatal(err)
-		}
-	}
+	encoded := eventData(t, eventType, data)
 	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}}); err != nil {
 		t.Fatalf("%s %s: %v", eventType, correlationID, err)
 	}
@@ -202,7 +195,7 @@ func TestSDKRecoveryReleasesAnInlineStepBeforeQueueingItsRun(t *testing.T) {
 	}
 	events := stepEvents(t, world, runID, "step_inline")
 	var retrying worlds.DataStepResult
-	if err := json.Unmarshal(events[len(events)-1].Data, &retrying); err != nil || retrying.StepName != "myStep" {
+	if err := worlds.UnmarshalEventData(events[len(events)-1].EventType, events[len(events)-1].Data, &retrying); err != nil || retrying.StepName != "myStep" {
 		t.Fatalf("step_retrying data = %s err=%v", events[len(events)-1].Data, err)
 	}
 	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"})

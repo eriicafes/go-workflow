@@ -10,6 +10,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // bootedAt is when this process loaded the package. A step started before
@@ -196,16 +197,16 @@ func (w *World) releaseOrphanedSteps(ctx context.Context, runID worlds.RunID) er
 				step = &stepOwnership{}
 				owned[id] = step
 				if worlds.StartCreatesStep(event.Data) {
-					var data worlds.DataStepStarted
-					_ = json.Unmarshal(event.Data, &data)
+					var data protocol.StepStartedData
+					_ = protocol.Unmarshal(event.Data, &data)
 					step.name, step.inline = data.StepName, true
 				}
 			}
 			step.startedAt = event.CreatedAt
 		case worlds.EventTypeStepCreated:
 			if step == nil {
-				var data worlds.DataStepCreated
-				_ = json.Unmarshal(event.Data, &data)
+				var data protocol.StepCreatedData
+				_ = protocol.Unmarshal(event.Data, &data)
 				owned[id] = &stepOwnership{name: data.StepName, inline: data.Inline}
 			}
 		case worlds.EventTypeStepRetrying:
@@ -229,7 +230,7 @@ func (w *World) releaseOrphanedSteps(ctx context.Context, runID worlds.RunID) er
 		}
 		// The event names the step and its error alone, so the step retries
 		// at once.
-		data, err := json.Marshal(worlds.DataStepResult{StepName: step.name, Error: payload})
+		data, err := protocol.Marshal(protocol.StepResultData{StepName: step.name, Error: payload})
 		if err != nil {
 			return err
 		}

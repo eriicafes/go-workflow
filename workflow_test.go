@@ -387,13 +387,13 @@ func completionHookEvents(t *testing.T, ctx context.Context, world worlds.World,
 			var data struct {
 				StepName string `json:"stepName"`
 			}
-			if err := json.Unmarshal(event.Data, &data); err != nil {
+			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
 				t.Fatal(err)
 			}
 			steps = append(steps, data.StepName[strings.LastIndex(data.StepName, "//")+2:])
 		case worlds.EventTypeHookCreated:
 			var data worlds.DataHookCreated
-			if err := json.Unmarshal(event.Data, &data); err != nil {
+			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
 				t.Fatal(err)
 			}
 			if data.Token == worlds.ChildRunCompletionToken(worlds.RunID(runID)) {
@@ -1743,7 +1743,7 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 			t.Fatalf("%s holds plaintext: %s", event.EventType, event.Data)
 		}
 		var data map[string]json.RawMessage
-		_ = json.Unmarshal(event.Data, &data)
+		_ = worlds.UnmarshalEventData(event.EventType, event.Data, &data)
 		for _, field := range []string{"input", "result", "output", "payload"} {
 			var payload []byte
 			if json.Unmarshal(data[field], &payload) == nil && len(payload) > 0 {
@@ -1905,8 +1905,8 @@ func TestRunCancelRecordsItsReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := events.Data[len(events.Data)-1]
-	if last.EventType != worlds.EventTypeRunCancelled || string(last.Data) != `{"cancelReason":"duplicate order"}` || worlds.RunCancelReason(last.Data) != "duplicate order" {
-		t.Fatalf("last event = %s %s, want the cancellation with its reason", last.EventType, last.Data)
+	if text, _ := worlds.EventDataJSON(last.EventType, last.Data); last.EventType != worlds.EventTypeRunCancelled || string(text) != `{"cancelReason":"duplicate order"}` || worlds.RunCancelReason(last.Data) != "duplicate order" {
+		t.Fatalf("last event = %s %s, want the cancellation with its reason", last.EventType, text)
 	}
 	// A cancellation without a reason records no data.
 	other, err := workflow.Start(ctx, timerInput{})
