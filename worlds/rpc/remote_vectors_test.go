@@ -56,7 +56,7 @@ func remoteVectors(t *testing.T, kind string) map[string]map[string]any {
 func TestRemoteVectorScripts(t *testing.T) {
 	for file, vector := range remoteVectors(t, "remoteScript") {
 		t.Run(file, func(t *testing.T) {
-			world := localtest.New(t, nil)
+			world := localtest.NewManual(t)
 			defer world.Close()
 			handler := rpc.Handler(world, "")
 			vars := map[string]any{}
