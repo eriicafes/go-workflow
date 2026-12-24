@@ -45,6 +45,7 @@ type RulesPrefetcher interface {
 // more as references, and the decision Decide returns holds the payloads
 // themselves. start is left as it was, so a World may decide it again.
 func Decide(ctx context.Context, store RulesStore, start protocol.RulesStart) (protocol.RulesDecision, error) {
+	call := start.Call
 	start.Call = detachEventData(start.Call)
 	payloads := protocol.ReferencePayloads(&start.Call)
 	message, err := protocol.Marshal(start)
@@ -55,7 +56,7 @@ func Decide(ctx context.Context, store RulesStore, start protocol.RulesStart) (p
 	if err != nil {
 		return protocol.RulesDecision{}, fmt.Errorf("workflow: the World rules: %w", err)
 	}
-	decision, reusable, err := decide(ctx, instance, store, message)
+	decision, reusable, err := decide(ctx, instance, store, message, call)
 	rulesInstances.release(ctx, instance, reusable)
 	if err != nil {
 		return protocol.RulesDecision{}, err
@@ -778,14 +779,14 @@ var (
 	notSupported = regexp.MustCompile(`spec version (\d+), but world supports version (\d+)`)
 )
 
-// decide runs one decision on instance, and reports whether instance may
-// decide again.
-func decide(ctx context.Context, instance *pooled, store RulesStore, start []byte) (protocol.RulesDecision, bool, error) {
+// decide runs one decision on instance, the encoded start of call, and
+// reports whether instance may decide again.
+func decide(ctx context.Context, instance *pooled, store RulesStore, start []byte, call protocol.RulesCall) (protocol.RulesDecision, bool, error) {
 	session, output, err := instance.StartRules(ctx, start)
 	instance.called()
 	if status, ok := errors.AsType[*native.StatusError](err); ok && status.Status == statusUndecodable {
 		// The core could not read the call: an event its schema refuses.
-		return protocol.RulesDecision{}, true, fmt.Errorf("%w: %s", worlds.ErrEventInvalid, status.Message)
+		return protocol.RulesDecision{}, true, fmt.Errorf("%w: %s", worlds.ErrEventInvalid, undecodableEvent(call, status.Message))
 	}
 	if err != nil {
 		return protocol.RulesDecision{}, false, fmt.Errorf("workflow: start the World rules: %w", err)
@@ -848,6 +849,29 @@ func coreEventData(eventType worlds.EventType, data []byte) protocol.RawValue {
 		return nil
 	}
 	return emptyMap
+}
+
+// undecodableEvent describes the core's refusal to decode call, message,
+// by the event it names: the call's one event, or the first event of a
+// batch whose data is not CBOR.
+func undecodableEvent(call protocol.RulesCall, message string) string {
+	var events []protocol.NewEvent
+	switch {
+	case call.EventsCreate != nil:
+		events = []protocol.NewEvent{call.EventsCreate.Input.Event}
+	case call.EventsCreateBatch != nil:
+		events = call.EventsCreateBatch.Input.Events
+	}
+	if len(events) == 1 {
+		return fmt.Sprintf("%s data: %s", events[0].EventType, message)
+	}
+	for i, event := range events {
+		var value any
+		if len(event.Data) > 0 && protocol.Unmarshal(event.Data, &value) != nil {
+			return fmt.Sprintf("%s data of the batch's event %d: %s", event.EventType, i, message)
+		}
+	}
+	return message
 }
 
 // emptyMap is an empty CBOR map.
