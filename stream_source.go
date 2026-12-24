@@ -1,0 +1,282 @@
+package workflow
+
+import (
+	"context"
+	"errors"
+	"io"
+	"iter"
+	"log/slog"
+	"sync"
+
+	"github.com/eriicafes/go-workflow/internal/devalue"
+	"github.com/eriicafes/go-workflow/internal/envelope"
+	"github.com/eriicafes/go-workflow/worlds"
+)
+
+// Streams in a run's arguments, as the Workflow SDK's start takes a
+// ReadableStream among them: ReaderFrom and ReaderFromBytes make a reader of
+// a Go source, and the Start that encodes it pipes the source into a new
+// stream of the run once the run is created.
+//
+// Such a reader encodes as the SDK's ReadableStream value: the name of a new
+// stream, strm_ and a ULID. Encoding it claims its source for the Start
+// whose arguments are being encoded, which pipes it in the background once
+// the run is created, and, for a Start with a hook, only once the run is
+// admitted. A Start that fails or is refused never reads the source.
+
+// ErrStreamNotPiped is returned by Piped for a reader whose Start failed or
+// was refused, so its source was never read.
+var ErrStreamNotPiped = errors.New("workflow: the stream was not piped: the start it was passed to failed or was refused")
+
+// byteSourceChunk is the most bytes of a byte source one chunk holds.
+const byteSourceChunk = 64 << 10
+
+// ReaderFrom returns a reader of a new stream that Start pipes source into,
+// for passing a stream in a run's arguments, as the Workflow SDK's start
+// takes a ReadableStream:
+//
+//	numbers := workflow.ReaderFrom(func(yield func(int, error) bool) {
+//		for n := range 5 {
+//			if !yield(n, nil) {
+//				return
+//			}
+//		}
+//	})
+//	run, err := workflow.Start(ctx, Sum{Numbers: numbers})
+//
+// The workflow receives a StreamReader and passes it to a step, which reads
+// it with Values. Once the run is created, and, with a hook, admitted, Start
+// pipes the source in the background: each value is one chunk, encoded as
+// WriteValue encodes it and sealed to the run's public key, and readers in
+// the values are piped into the same run. The stream is closed once the
+// source ends, and left open when it fails, as the SDK aborts it, which is
+// logged. Piped reports how the pipe ended.
+//
+// The source is pulled only by the pipe, so a Start that fails or is refused
+// never reads it. The reader is passed to one Start only, outside workflow
+// code, whose replays cannot read a source; encoding it anywhere else fails,
+// and so does reading it.
+func ReaderFrom[T any](source iter.Seq2[T, error]) StreamReader {
+	values := func(yield func(any, error) bool) {
+		for value, err := range source {
+			if !yield(value, err) {
+				return
+			}
+		}
+	}
+	return &streamReader{name: worlds.NewStreamName(), pipe: newStreamPipe(streamSource{values: values})}
+}
+
+// ReaderFromBytes returns a reader of a new byte stream (type: 'bytes') that
+// Start pipes source into, as ReaderFrom does for values: each read is
+// written as it is, in the framed-v1 framing, unencrypted, as the Workflow
+// SDK writes a byte stream. A source that is an io.Closer is closed once it
+// is piped, or once its pipe fails.
+func ReaderFromBytes(source io.Reader) StreamReader {
+	return &streamReader{name: worlds.NewStreamName(), bytes: true, framed: true, pipe: newStreamPipe(streamSource{reader: source})}
+}
+
+// Piped waits until the stream of a reader made with ReaderFrom or
+// ReaderFromBytes is piped, as the Rust SDK's piped does: nil once the
+// source was written and the stream closed, the source's or the write's
+// error when the pipe failed, and ErrStreamNotPiped when its Start failed or
+// was refused, its source unread. It waits until that Start ends, or until
+// ctx is done. Any other reader is piped at once.
+func Piped(ctx context.Context, reader StreamReader) error {
+	r, ok := reader.(*streamReader)
+	if !ok || r.pipe == nil {
+		return nil
+	}
+	select {
+	case <-r.pipe.done:
+		return r.pipe.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// streamSource is the source of a reader: the values of an object stream,
+// or the reader of a byte stream.
+type streamSource struct {
+	values iter.Seq2[any, error]
+	reader io.Reader
+}
+
+// streamPipe holds a reader's source until a Start claims it, and how its
+// pipe ended.
+type streamPipe struct {
+	mu      sync.Mutex
+	source  streamSource
+	claimed bool
+	done    chan struct{}
+	once    sync.Once
+	err     error
+}
+
+func newStreamPipe(source streamSource) *streamPipe {
+	return &streamPipe{source: source, done: make(chan struct{})}
+}
+
+// end records how the pipe ended. Later calls do nothing.
+func (p *streamPipe) end(err error) {
+	p.once.Do(func() {
+		p.err = err
+		close(p.done)
+	})
+}
+
+// argumentStreams holds the sources a Start's arguments claimed, piped into
+// the run once it is created.
+type argumentStreams struct {
+	mu      sync.Mutex
+	claimed []claimedStream
+}
+
+// claimedStream is a source a Start's arguments claimed, under the name of
+// its stream.
+type claimedStream struct {
+	name   string
+	pipe   *streamPipe
+	source streamSource
+}
+
+type argumentStreamsKey struct{}
+
+// withArgumentStreams returns a copy of ctx in which encoding a reader made
+// of a source claims it into streams.
+func withArgumentStreams(ctx context.Context, streams *argumentStreams) context.Context {
+	return context.WithValue(ctx, argumentStreamsKey{}, streams)
+}
+
+// claimStreamSource claims pipe's source, as the stream name, for the Start
+// whose arguments ctx encodes.
+func claimStreamSource(ctx context.Context, name string, pipe *streamPipe) error {
+	streams, ok := ctx.Value(argumentStreamsKey{}).(*argumentStreams)
+	if !ok {
+		return errors.New("workflow: a reader made with ReaderFrom or ReaderFromBytes is passed only in the arguments of a Start outside workflow code")
+	}
+	streams.mu.Lock()
+	defer streams.mu.Unlock()
+	for _, claimed := range streams.claimed {
+		if claimed.pipe == pipe {
+			return nil
+		}
+	}
+	pipe.mu.Lock()
+	defer pipe.mu.Unlock()
+	if pipe.claimed {
+		return errors.New("workflow: a reader made with ReaderFrom or ReaderFromBytes is passed to one Start only")
+	}
+	pipe.claimed = true
+	streams.claimed = append(streams.claimed, claimedStream{name: name, pipe: pipe, source: pipe.source})
+	pipe.source = streamSource{}
+	return nil
+}
+
+// notPiped reports each claimed source as not piped, its Start having failed
+// or been refused.
+func (s *argumentStreams) notPiped() {
+	s.mu.Lock()
+	claimed := s.claimed
+	s.claimed = nil
+	s.mu.Unlock()
+	for _, stream := range claimed {
+		stream.pipe.end(ErrStreamNotPiped)
+	}
+}
+
+// spawn pipes each claimed source into its stream of run runID in the
+// background, sealing values to the run's public key, when it has one. A
+// pipe that fails aborts its stream and logs a warning.
+func (s *argumentStreams) spawn(ctx context.Context, client Client, runID worlds.RunID, publicKey []byte) {
+	s.mu.Lock()
+	claimed := s.claimed
+	s.claimed = nil
+	s.mu.Unlock()
+	// Pipes outlive the Start's context, as the SDK flushes them with
+	// waitUntil.
+	ctx = context.WithoutCancel(ctx)
+	for _, stream := range claimed {
+		go func() {
+			err := pipeSource(ctx, client, runID, stream.name, stream.source, publicKey)
+			if err != nil {
+				slog.WarnContext(ctx, "Background flush of workflow argument streams failed", "workflowRunId", string(runID), "stream", stream.name, "error", err.Error())
+			}
+			stream.pipe.end(err)
+		}()
+	}
+}
+
+// pipeSource writes source to the stream name of run runID and closes it,
+// or, when the source or a write fails, stores what was written and leaves
+// the stream open.
+func pipeSource(ctx context.Context, client Client, runID worlds.RunID, name string, source streamSource, publicKey []byte) error {
+	var sealer *envelope.Sealer
+	if publicKey != nil {
+		var err error
+		if sealer, err = envelope.NewSealer(publicKey); err != nil {
+			return err
+		}
+	}
+	writer, err := newStreamWriter(ctx, client, runID, name, nil)
+	if err != nil {
+		return err
+	}
+	if source.reader != nil {
+		err = pipeBytes(writer, source.reader)
+		if closer, ok := source.reader.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	} else {
+		err = pipeValues(ctx, client, runID, writer, source.values, publicKey, sealer)
+	}
+	if err != nil {
+		writer.abort()
+		return err
+	}
+	return writer.CloseStream()
+}
+
+// pipeValues writes each value of values as one payload frame, piping the
+// readers made of sources it holds into the same run.
+func pipeValues(ctx context.Context, client Client, runID worlds.RunID, writer *streamWriter, values iter.Seq2[any, error], publicKey []byte, sealer *envelope.Sealer) error {
+	for value, err := range values {
+		if err != nil {
+			return err
+		}
+		nested := &argumentStreams{}
+		text, err := devalue.MarshalContext(withArgumentStreams(ctx, nested), value)
+		if err != nil {
+			nested.notPiped()
+			return err
+		}
+		nested.spawn(ctx, client, runID, publicKey)
+		frame, err := worlds.EncodeDevalueStreamFrame(text, nil, sealer)
+		if err != nil {
+			return err
+		}
+		if err := writer.writeFrame(frame); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// pipeBytes writes each read of reader as one framed-v1 frame.
+func pipeBytes(writer *streamWriter, reader io.Reader) error {
+	buffer := make([]byte, byteSourceChunk)
+	for {
+		n, err := reader.Read(buffer)
+		if n > 0 {
+			if err := writer.writeFrame(envelope.AppendFrame(make([]byte, 0, 4+n), buffer[:n])); err != nil {
+				return err
+			}
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}

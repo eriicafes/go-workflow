@@ -38,3 +38,29 @@ type StepOptions struct{ MaxRetries int }
 
 func RegisterStep[In, Out any](r *Registry, fn func(context.Context, In) (Out, error), options ...StepOptions) {
 }
+
+type StreamWriter interface {
+	io.Writer
+	WriteValue(v any) error
+}
+
+type StreamReader interface {
+	io.Reader
+	TailIndex() (int, error)
+}
+
+type WriterOptions struct{ Name string }
+
+type ReaderOptions struct{ Name string }
+
+func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error) { return nil, nil }
+
+func Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error) { return nil, nil }
+
+type NewStreamOptions struct{ Bytes bool }
+
+func NewStream(ctx context.Context, options ...NewStreamOptions) (StreamWriter, StreamReader, error) {
+	return nil, nil, nil
+}
+
+func Values[T any](reader StreamReader) func(func(T, error) bool) { return nil }

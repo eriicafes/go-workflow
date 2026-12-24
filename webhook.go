@@ -133,14 +133,17 @@ func (r *WebhookRequest[T]) UnmarshalPayload(decode func(any) error) error {
 
 // Body returns the request body. It must be called in step context.
 func (r *WebhookRequest[T]) Body(ctx context.Context) ([]byte, error) {
-	execution, ok := stepExecutionFromContext(ctx)
-	if !ok {
+	if _, ok := stepExecutionFromContext(ctx); !ok {
 		return nil, ErrNotInStep
 	}
 	if r.value.Body == nil {
 		return []byte{}, nil
 	}
-	return runtime.ReadByteStream(ctx, execution.World(), execution.Run().RunID, *r.value.Body)
+	body, err := io.ReadAll(streamReaderOf(ctx, *r.value.Body))
+	if body == nil {
+		body = []byte{}
+	}
+	return body, err
 }
 
 // JSON decodes the request body as T. It must be called in step context.

@@ -466,12 +466,22 @@ in a step; pass the request to the step as its input.
 ```go
 func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
 func Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error)
+func NewStream(ctx context.Context, options ...NewStreamOptions) (StreamWriter, StreamReader, error)
+func Values[T any](reader StreamReader) iter.Seq2[T, error]
+func ReaderFrom[T any](source iter.Seq2[T, error]) StreamReader
+func ReaderFromBytes(source io.Reader) StreamReader
+func Piped(ctx context.Context, reader StreamReader) error
 ```
 
 | Function | Context | Description |
 | --- | --- | --- |
-| `Writer` | S | Writer for a stream of the current run, closed when the step returns. |
+| `Writer` | S, W | Writer for a stream of the current run, closed when the step returns. In workflow code, a writer to pass to a step or child run, which workflow code cannot write. |
 | `Reader` | S | Reader from `StartIndex`. Negative indexes count from the end. |
+| `NewStream` | S | Writer of a new `strm_<ULID>` stream and a reader of it. The stream closes when the step returns. |
+| `Values` | S, O | Iterator over a reader's values, each decoded into `T`. |
+| `ReaderFrom` | O | Reader of a new stream that the `Start` it is passed to pipes the iterator into once the run is created. |
+| `ReaderFromBytes` | O | `ReaderFrom` for a byte stream read from an `io.Reader`. |
+| `Piped` | O | Waits for a `ReaderFrom` or `ReaderFromBytes` source to be piped: nil, the pipe's error, or `ErrStreamNotPiped` when its `Start` failed or was refused. |
 
 ```go
 type WriterOptions struct{ Name string } // empty is the default stream
@@ -481,6 +491,9 @@ type StreamWriter interface {
 	io.Closer           // stores what is buffered and gives up the writer
 	Flush() error       // waits until buffered chunks are stored
 	CloseStream() error // stores what is buffered and closes the stream for every writer
+}
+type NewStreamOptions struct {
+	Bytes bool // a byte stream, stored raw in framed-v1 frames
 }
 type ReaderOptions struct {
 	Name       string // empty is the default stream
@@ -497,9 +510,16 @@ type StreamReader interface {
 }
 ```
 
-`StreamReader` reads bytes like any reader. `Next` returns one chunk at a
-time, and `TailIndex` returns the index of the last chunk, or -1 for an empty
-stream.
+`StreamReader` reads bytes like any reader: a `[]byte` as written, a string as
+UTF-8, and other values as JSON. `Next` returns one chunk at a time, and
+`TailIndex` returns the index of the last chunk, or -1 for an empty stream.
+
+A `StreamReader` is encoded as the Workflow SDK's `ReadableStream` value and a
+`StreamWriter` as its `WritableStream` value, so they pass between workflow
+code, steps, clients and runs. A decoded one opens on its first read or write:
+in a step, with the step's run for a reader; from `Run.Value`, with that run;
+and in workflow code it returns `ErrNotInStep`. A decoded reader starts at its
+start index, not where the encoded one stopped.
 
 ## Clients
 
@@ -533,7 +553,8 @@ Match a variable with `errors.Is`, and a `*...Error` type with `errors.As`.
 | `*RunFailedError` | `Run.Value` on a failed run, with the run's error as `Cause` and its `ErrorCode`. Fatal. |
 | `*RunCancelledError` | `Run.Value` on a cancelled run. Fatal. |
 | `*SerializationError` | A step's arguments or return value could not be encoded. Fatal. |
-| `*EncryptionKeyLookupError` | `Run.Writer` could not resolve the run's encryption key for good. Fatal. |
+| `*EncryptionKeyLookupError` | `Run.Writer`, or a writer of another run's stream, could not resolve the run's encryption key for good. Fatal. |
+| `ErrStreamNotPiped` | `Piped` of a source whose `Start` failed or was refused, so the source was never read. |
 | `ErrHookNotActive` | Hook was disposed and no longer receives. |
 | `*HookNotFoundError` | No active hook has the token. |
 | `ErrHookNotRegistered` | Receiving from a hook not created in this run. |

@@ -73,6 +73,15 @@ func Report(ctx context.Context, in Input) (Output, error) {
 		time.Now() // want `workflow body calls time.Now, use workflow.Now instead`
 		return nil
 	})
+
+	// Workflow code passes stream readers and writers to steps, which read
+	// and write them.
+	writer, _ := workflow.Writer(ctx)
+	_ = writer.WriteValue(1)                 // want `workflow stream access and webhook responses require a durable step`
+	_, _ = workflow.Reader(ctx)              // want `workflow stream access and webhook responses require a durable step`
+	_, numbers, _ := workflow.NewStream(ctx) // want `workflow stream access and webhook responses require a durable step`
+	_, _ = numbers.TailIndex()               // want `workflow stream access and webhook responses require a durable step`
+	_ = workflow.Values[int](numbers)        // want `workflow stream access and webhook responses require a durable step`
 	return out, nil
 }
 

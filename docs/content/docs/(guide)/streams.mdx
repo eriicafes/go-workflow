@@ -1,10 +1,10 @@
 ---
 title: "Streams"
-description: "Bytes that steps write and readers consume while the run continues."
+description: "Values that steps write and readers consume while the run continues."
 icon: WavesHorizontal
 ---
 
-Streams are run-owned sequences of bytes that steps write and readers consume
+Streams are run-owned sequences of values that steps write and readers consume
 while the run is still going, for example progress messages, logs, or tokens
 from a model. They are stored in the World, so readers can come and go and
 read from any offset.
@@ -29,12 +29,13 @@ func writeProgress(ctx context.Context, count int) (struct{}, error) {
 }
 ```
 
-`Writer` returns a `workflow.StreamWriter`, an `io.WriteCloser` with two more
+`Writer` returns a `workflow.StreamWriter`, an `io.WriteCloser` with three more
 methods:
 
 | Method | Description |
 | --- | --- |
-| `Write` | Buffers one chunk and returns. The writer stores buffered chunks together in the background. |
+| `Write` | Buffers one chunk of bytes and returns. The writer stores buffered chunks together in the background. |
+| `WriteValue` | Buffers any value as one chunk, which a Workflow SDK reader receives as the value itself and `Values` decodes. |
 | `Flush` | Waits until every buffered chunk is stored. |
 | `Close` | Stores what is buffered and gives up the writer, leaving the stream open for other writers. |
 | `CloseStream` | Stores what is buffered, then closes the stream for every writer, so readers reach `io.EOF`. |
@@ -52,9 +53,12 @@ stream is complete, from the writer that finishes it.
 Omit `WriterOptions` to write the run's default stream.
 
 <Callout type="info" title="Streams are I/O">
-Inside a run, streams can only be used in step context. `Writer` and `Reader` return
-`ErrNotInStep` in workflow context and `ErrNoWorkflow` outside a run. The
-[analyzer](/docs/tooling/analyzer) reports stream access outside steps.
+Inside a run, streams are read and written only in step context. `Reader`
+returns `ErrNotInStep` in workflow context, and readers and writers refuse to
+read or write there; workflow code passes them to steps instead (see
+[Streams as values](#streams-as-values)). Outside a run they return
+`ErrNoWorkflow`. The [analyzer](/docs/tooling/analyzer) reports stream access
+outside steps.
 </Callout>
 
 ## Reading inside a run
@@ -85,10 +89,21 @@ reader, err = run.Reader(ctx, workflow.ReaderOptions{Name: "progress", StartInde
 Each write is one **chunk**, numbered from zero. `StartIndex` picks the chunk
 to start at, and a negative index counts back from the end of the stream.
 
-A `StreamReader` is an `io.Reader` that joins chunks into bytes. `Next`
+A `StreamReader` is an `io.Reader` that joins chunks into bytes: a `[]byte`
+as it was written, a string as UTF-8, and any other value as JSON. `Next`
 returns one chunk at a time with its `Index`, so a reader can relay whole writes
 and remember where it stopped, and `TailIndex` reports the index of the last
-chunk, or -1 for an empty stream. A client that reconnects resumes from the
+chunk, or -1 for an empty stream. `workflow.Values[T]` decodes each value
+written with `WriteValue` into `T` instead:
+
+```go
+for progress, err := range workflow.Values[Progress](reader) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(progress.Percent)
+}
+``` A client that reconnects resumes from the
 index after the last chunk it received.
 
 Reads **block** until data is written and return `io.EOF` once the stream is
@@ -127,6 +142,135 @@ mux.HandleFunc("GET /reports/{id}/progress", func(w http.ResponseWriter, r *http
 `Run.Writer` writes a run's stream from outside the run, alongside its other
 writers.
 
+## Streams as values
+
+Readers and writers pass between workflow code, steps, clients and runs as
+values, as the Workflow SDK's `ReadableStream` and `WritableStream` do: declare
+a `workflow.StreamReader` or `workflow.StreamWriter` as a workflow or step
+argument, a result, or a struct field. A reader is encoded as the SDK's
+`ReadableStream` value, naming its stream, and a writer as its
+`WritableStream` value, naming its stream and run, so JavaScript steps and
+clients read and write Go streams, and Go steps theirs.
+
+A decoded reader or writer opens its stream on its first read or write, where
+it runs: in a step, a reader reads the stream of the step's run; from
+`Run.Value`, it reads the stream of that run; and in workflow code, which
+replays, it refuses with `ErrNotInStep`. An encoded reader names its stream,
+not how far it was read: a decoded reader starts at its start index, or at the
+first chunk, as an SDK reader does.
+
+### Making a stream in a step
+
+`workflow.NewStream` makes a new stream of the step's run, named `strm_` and a
+ULID, and returns its writer and a reader. The stream is closed when the step
+returns. The step returns the reader, workflow code passes it to other steps,
+and a client reads it from the run's result:
+
+```go
+func produce(ctx context.Context, count int) (workflow.StreamReader, error) {
+	writer, numbers, err := workflow.NewStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for n := range count {
+		if err := writer.WriteValue(n); err != nil {
+			return nil, err
+		}
+	}
+	return numbers, nil
+}
+
+func sum(ctx context.Context, numbers workflow.StreamReader) (int, error) {
+	total := 0
+	for n, err := range workflow.Values[int](numbers) {
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+func Numbers(ctx context.Context, input NumbersInput) (NumbersOutput, error) {
+	numbers, err := workflow.Step(ctx, produce, input.Count)
+	if err != nil {
+		return NumbersOutput{}, err
+	}
+	total, err := workflow.Step(ctx, sum, numbers)
+	return NumbersOutput{Total: total, Numbers: numbers}, err
+}
+```
+
+```go
+output, err := run.Value(ctx)
+for n, err := range workflow.Values[int](output.Numbers) { /* ... */ }
+```
+
+`NewStreamOptions{Bytes: true}` makes a byte stream (`type: 'bytes'`) instead,
+whose writes are stored as they are, in the SDK's `framed-v1` framing. A reader
+a JavaScript step made reads its byte stream framed or raw, and one made of a
+body in memory (`bodyInit`), such as a `Response`'s, reads that body as one
+chunk.
+
+### Passing a writer
+
+In workflow code, `workflow.Writer` returns a writer of the run's stream that
+workflow code cannot write but passes on, as the SDK's `getWritable`. A step,
+or a child run's step, writes it, and its chunks are sealed to the run's public
+key when another run writes them. `run.Writer` makes one outside a run that
+another run's steps write the same way.
+
+```go
+func Report(ctx context.Context, input ReportInput) (string, error) {
+	progress, err := workflow.Writer(ctx, workflow.WriterOptions{Name: "progress"})
+	if err != nil {
+		return "", err
+	}
+	return workflow.Step(ctx, research, ResearchInput{Topic: input.Topic, Progress: progress})
+}
+
+func research(ctx context.Context, input ResearchInput) (string, error) {
+	return "done", input.Progress.WriteValue("researching " + input.Topic)
+}
+```
+
+### Streams as Start arguments
+
+A client passes a stream to a new run in its arguments, as the SDK's `start`
+takes a `ReadableStream`. `workflow.ReaderFrom` makes a reader of an
+`iter.Seq2[T, error]`, and `workflow.ReaderFromBytes` of an `io.Reader`. The
+`Start` it is passed to pipes the source into a new stream of the run in the
+background once the run is created, sealing values to the run's public key,
+and the workflow passes the reader to a step that reads it:
+
+```go
+lines := workflow.ReaderFrom(func(yield func(string, error) bool) {
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		if !yield(scanner.Text(), nil) {
+			return
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		yield("", err)
+	}
+})
+run, err := workflow.Start(ctx, Summarize{Lines: lines})
+if err != nil {
+	return err
+}
+// Optionally, wait for the source to be piped.
+err = workflow.Piped(ctx, lines)
+```
+
+Only the pipe pulls the source, so it is never read when its `Start` fails, or
+when a `Start` with `StartOptions.Hook` is refused: `Piped` then returns
+`ErrStreamNotPiped`. A source error keeps what was written and leaves the stream
+open, as the SDK aborts it, and is logged with `slog`; `Piped` returns it.
+Readers in the values of a source are piped into the same run. A reader made of
+a source is passed to one `Start` only, outside workflow code, and is not read
+directly.
+
 ## Under the hood
 
 Streams are stored as ordered chunks, with no exclusive writers. A writer
@@ -140,9 +284,11 @@ Streams are stored under the Workflow SDK's names: a run's default stream is
 and its name in base64url, so `progress` is `strm_<ULID>_user_cHJvZ3Jlc3M`.
 
 Each chunk is stored as the Workflow SDK stores a value of a stream: a frame
-holding the chunk as a `Uint8Array` payload, encrypted with the run's key when
-its payloads are, or sealed to the run's public key when written from outside
-it with `Run.Writer`. SDK tools such as the Workflow web UI read Go streams as
+holding the value as a payload, a `Write`'s bytes as a `Uint8Array`, encrypted
+with the run's key when its payloads are, or sealed to the run's public key when
+written from outside it, with `Run.Writer`, another run's step or a `Start`
+argument. A byte stream's chunks are its bytes in `framed-v1` frames,
+unencrypted, as the SDK stores them. SDK tools such as the Workflow web UI read Go streams as
 they read JS ones. See [Data Format and Encryption](/docs/data).
 
 Writers and readers record the Workflow SDK's client spans when you configure
