@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"runtime/debug"
 	"sort"
 	"sync"
 	"time"
@@ -190,17 +191,40 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	}
 }
 
-// effects makes the World calls the native core asked for, at once.
+// effects makes the World calls the native core asked for, at once. A lone
+// call runs on the delivery's goroutine.
 func (r *Runtime) effects(ctx context.Context, effects []protocol.Effect) []protocol.HostInput {
 	answers := make([]protocol.HostInput, len(effects))
+	if len(effects) == 1 {
+		answers[0] = r.inlineEffect(ctx, effects[0])
+		return answers
+	}
 	var wg sync.WaitGroup
 	for i, effect := range effects {
-		wg.Go(func() {
-			answers[i] = protocol.HostInput{EffectCompleted: &protocol.HostInputEffectCompleted{ID: effect.ID, Result: CallWorld(ctx, r.world, effect.Call)}}
-		})
+		wg.Go(func() { answers[i] = r.effect(ctx, effect) })
 	}
 	wg.Wait()
 	return answers
+}
+
+// effect makes one World call and returns its answer.
+func (r *Runtime) effect(ctx context.Context, effect protocol.Effect) protocol.HostInput {
+	return protocol.HostInput{EffectCompleted: &protocol.HostInputEffectCompleted{ID: effect.ID, Result: CallWorld(ctx, r.world, effect.Call)}}
+}
+
+// inlineEffect makes one World call on the calling goroutine. A panic in
+// the call ends the process, as it does in a call on a goroutine of its
+// own, rather than unwinding into the delivery's caller, which may recover
+// it: the panic is raised again on a new goroutine with the call's stack.
+func (r *Runtime) inlineEffect(ctx context.Context, effect protocol.Effect) protocol.HostInput {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			stack := debug.Stack()
+			go func() { panic(fmt.Sprintf("%v\n\n%s", recovered, stack)) }()
+			select {}
+		}
+	}()
+	return r.effect(ctx, effect)
 }
 
 // activate replays the run's workflow on the activation's jobs and returns
