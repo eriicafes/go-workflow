@@ -25,10 +25,9 @@ import (
 // While the instances are busy, waiting callers keep waiting however many
 // they are, so the pool bounds the memory of a backlog.
 //
-// Released instances are kept for reuse, unless a message larger than
-// largeInstanceBytes crossed their memory's boundary while they were
-// taken: wasm memory grows but never shrinks, so such an instance is
-// closed instead.
+// Released instances are kept for reuse, unless their memory grew past
+// largeInstanceBytes: wasm memory grows but never shrinks, so such an
+// instance is closed instead.
 type instancePool struct {
 	// idle holds released instances for reuse.
 	idle chan *native.Instance
@@ -63,17 +62,10 @@ type pooled struct {
 	// overflow reports that the instance is beyond the pool's maximum and
 	// is closed on release.
 	overflow bool
-	// largest is the size of the largest message that crossed into or out
-	// of the instance's memory while it was taken.
-	largest int
 }
 
-// add notes messages that crossed the instance's boundary, which is
-// progress of its pool.
-func (p *pooled) add(messages ...[]byte) {
-	for _, message := range messages {
-		p.largest = max(p.largest, len(message))
-	}
+// called notes a call into the instance, which is progress of its pool.
+func (p *pooled) called() {
 	if !p.overflow {
 		p.pool.progressed()
 	}
@@ -117,19 +109,19 @@ func (p *instancePool) acquire(ctx context.Context) (*pooled, error) {
 }
 
 // release returns instance to the pool when reusable reports it may decide
-// or deliver again and its memory stayed small, and closes it otherwise.
+// or deliver again and its memory is at most largeInstanceBytes, and
+// closes it otherwise.
 func (p *instancePool) release(ctx context.Context, instance *pooled, reusable bool) {
 	if instance.overflow {
 		instance.Close(ctx)
 		return
 	}
 	p.progressed()
-	if !reusable || instance.largest > largeInstanceBytes {
+	if !reusable || instance.MemorySize() > largeInstanceBytes {
 		instance.Close(ctx)
 		<-p.live
 		return
 	}
-	instance.largest = 0
 	// The pool's live tokens bound its instances, so idle has room.
 	p.idle <- instance.Instance
 }
@@ -172,12 +164,12 @@ const (
 	// overflowAfter is how long a pool makes no progress before a waiting
 	// caller runs on an overflow instance.
 	overflowAfter = 50 * time.Millisecond
-	// largeInstanceBytes is the size of the largest message that may cross
-	// an instance's boundary while it is taken for it to be kept for reuse.
-	// The core holds a message while it works on it, so its memory grows
-	// with the largest: an instance starts at 1.2 MiB, and one that
-	// delivered ten steps of 100 KiB payloads grew to 6.7 MiB.
-	largeInstanceBytes = 4 << 20
+	// largeInstanceBytes is the largest memory an instance keeps for reuse.
+	// An instance starts at 1.25 MiB and grows to five to nine times the
+	// payload bytes a delivery holds: a delivery of a thousand steps of small
+	// payloads grows it to 3.3 MiB, of ten steps of 100 KiB to 5.3 MiB, and
+	// of one step of 1 MiB to 9.2 MiB.
+	largeInstanceBytes = 8 << 20
 )
 
 // rulesInstances holds the native core instances World rules decide on.

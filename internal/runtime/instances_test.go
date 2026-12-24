@@ -60,10 +60,10 @@ func TestInstancePoolOverflowsWhileItsInstancesAreHeld(t *testing.T) {
 	}
 }
 
-// TestInstancePoolClosesALargeInstance checks an instance that took a
-// message larger than largeInstanceBytes is closed on release, and one
-// whose work failed too, freeing their places, while one that took many
-// smaller messages is kept.
+// TestInstancePoolClosesALargeInstance checks an instance whose memory
+// grew past largeInstanceBytes is closed on release, and one whose work
+// failed too, freeing their places, while one whose memory stayed small is
+// kept.
 func TestInstancePoolClosesALargeInstance(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -76,21 +76,29 @@ func TestInstancePoolClosesALargeInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	large.add(make([]byte, largeInstanceBytes+1))
+	// The core refuses zeros as a RulesStart after its memory grew to
+	// hold them.
+	if _, _, err := large.StartRules(ctx, make([]byte, largeInstanceBytes)); err == nil {
+		t.Fatal("the core decoded zeros as a RulesStart")
+	}
+	if size := large.MemorySize(); size <= largeInstanceBytes {
+		t.Fatalf("memory of %d bytes, want more than %d", size, largeInstanceBytes)
+	}
 	pool.release(ctx, large, true)
 	pool.release(ctx, failed, false)
 	if len(pool.idle) != 0 || len(pool.live) != 0 {
 		t.Fatalf("%d idle and %d live instances, want none", len(pool.idle), len(pool.live))
 	}
-	busy, err := pool.acquire(ctx)
+	small, err := pool.acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	message := make([]byte, largeInstanceBytes/2)
-	busy.add(message, message, message)
-	pool.release(ctx, busy, true)
+	if _, _, err := small.StartRules(ctx, make([]byte, largeInstanceBytes/4)); err == nil {
+		t.Fatal("the core decoded zeros as a RulesStart")
+	}
+	pool.release(ctx, small, true)
 	if len(pool.idle) != 1 {
-		t.Fatalf("%d idle instances, want the busy one", len(pool.idle))
+		t.Fatalf("%d idle instances, want the small one", len(pool.idle))
 	}
 }
 

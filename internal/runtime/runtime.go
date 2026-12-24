@@ -127,7 +127,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		return protocol.NextDone{}, err
 	}
 	nativeSession, output, err := instance.Start(ctx, encoded)
-	instance.add(encoded, output)
+	instance.called()
 	if err != nil {
 		return protocol.NextDone{}, err
 	}
@@ -443,7 +443,7 @@ func (s *session) send(ctx context.Context, message []byte) ([]byte, error) {
 		return nil, errSessionFreed
 	}
 	output, err := s.native.Send(ctx, message)
-	s.instance.add(message, output)
+	s.instance.called()
 	return output, err
 }
 
@@ -481,7 +481,7 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 		output, err = s.native.Command(ctx, encoded)
 	}
 	if !s.freed {
-		s.instance.add(encoded, output)
+		s.instance.called()
 	}
 	s.mu.Unlock()
 	if err != nil {
