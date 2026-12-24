@@ -89,7 +89,9 @@ A Runtime runs each delivery through the native core, which reads the run,
 decides, and records events, while the Runtime makes the World calls it asks
 for, replays the registered workflow, and runs registered steps.
 `WithConcurrency` sets how many instances of the core its deliveries run on at
-once, which it keeps for reuse: twice `GOMAXPROCS` by default. A delivery
+once, which it keeps for reuse: twice `GOMAXPROCS` by default. An instance's
+memory grows with the payloads its deliveries hold and is never given back,
+so one whose memory grew past 8 MiB is closed rather than kept. A delivery
 beyond them waits for one, unless none of them has been called for 50 ms, as
 when each runs a step that waits for another run; it then runs on an instance
 of its own. `WithBaseURL` sets the app's absolute public URL, which runs make webhook URLs

@@ -23,10 +23,12 @@ type delivery struct {
 	// ends are the run_completed and run_failed events the delivery wrote.
 	ends []RunEnd
 
-	// known holds the events the delivery wrote or read from the log. An
-	// event the feed brings that is not among them is another writer's.
-	// knownSlot is the highest slot it knows every slot up to: a slot below
-	// one of the delivery's writes may hold another writer's event.
+	// known holds the events the core has: those the delivery wrote, read
+	// from the log, or had reported by a write. An event the feed brings
+	// that is not among them is another writer's. knownSlot is the highest
+	// slot it knows every slot up to, where the feed starts: a write
+	// answered without its skipped slots leaves a gap below it that may
+	// hold another writer's event.
 	known     map[worlds.EventID]struct{}
 	knownSlot uint64
 	feed      *liveFeed
@@ -99,11 +101,9 @@ func (d *delivery) awaitSteps(ctx, stepsCtx context.Context, await protocol.Next
 }
 
 // observe records the events the core learns from its World calls' results,
-// and tells the feed the delivery wrote. The other writers' events a write
-// answers with, in the slots it skipped, join the core's log without the
-// workflow replaying them, so they stay unknown: the feed brings them, and
-// the core reads the log again, as the Workflow SDK wakes on any event that
-// isn't the delivery's own.
+// and tells the feed the delivery wrote. The core replays for the other
+// writers' events a write reports from the slots it skipped, so the feed
+// needn't wake it for them.
 func (d *delivery) observe(answers []protocol.HostInput) {
 	wrote := false
 	for _, answer := range answers {
@@ -118,13 +118,16 @@ func (d *delivery) observe(answers []protocol.HostInput) {
 		case result.Event != nil:
 			wrote = true
 			d.know([]protocol.Event{result.Event.Event})
+			d.know(result.Event.Events)
 		case result.EventBatch != nil:
 			wrote = true
 			for _, item := range result.EventBatch.Results {
 				if item.Ok != nil {
 					d.know([]protocol.Event{item.Ok.Event})
+					d.know(item.Ok.Events)
 				}
 			}
+			d.know(result.EventBatch.Events)
 		}
 	}
 	if wrote && d.feed != nil {

@@ -785,7 +785,7 @@ var (
 // decide again.
 func decide(ctx context.Context, instance *pooled, store RulesStore, start []byte) (protocol.RulesDecision, bool, error) {
 	session, output, err := instance.StartRules(ctx, start)
-	instance.add(start, output)
+	instance.called()
 	if status, ok := errors.AsType[*native.StatusError](err); ok && status.Status == statusUndecodable {
 		// The core could not read the call: an event its schema refuses.
 		return protocol.RulesDecision{}, true, fmt.Errorf("%w: %s", worlds.ErrEventInvalid, status.Message)
@@ -820,7 +820,7 @@ func decide(ctx context.Context, instance *pooled, store RulesStore, start []byt
 			if output, err = session.Send(ctx, message); err != nil {
 				return protocol.RulesDecision{}, false, fmt.Errorf("workflow: the World rules: %w", err)
 			}
-			instance.add(message, output)
+			instance.called()
 		default:
 			return protocol.RulesDecision{}, false, errors.New("workflow: the World rules asked for something the runtime does not know")
 		}
