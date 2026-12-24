@@ -207,7 +207,14 @@ func TestSDKRetentionKeepsARunsExpiredAt(t *testing.T) {
 	appendEvent(t, world, runID, worlds.EventTypeStepCompleted, "step_001", []byte(`{"result":"ODg4"}`))
 	// A deadline is not a request to delete the data now.
 	deadline := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Millisecond)
-	if _, err := world.db.write.ExecContext(ctx, "UPDATE runs SET doc = json_set(doc, '$.ExpiredAt', ?) WHERE run_id = ?", deadline.Format(time.RFC3339Nano), string(runID)); err != nil {
+	if err := world.write(ctx, func(s *store) error {
+		record, err := s.getRun(runID)
+		if err != nil {
+			return err
+		}
+		record.ExpiredAt = &deadline
+		return s.putRun(record)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	appendEvent(t, world, runID, worlds.EventTypeRunCompleted, "", []byte(`{"output":"NDU2"}`))
