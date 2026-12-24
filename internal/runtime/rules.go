@@ -39,26 +39,30 @@ type RulesPrefetcher interface {
 // Decide runs the World rules on start until they decide, answering each
 // read from store, and returns their decision. It returns store's errors as
 // they are.
+//
+// The rules receive the call's payloads of protocol.ReferencedPayloadSize or
+// more as references, and the decision Decide returns holds the payloads
+// themselves. start is left as it was, so a World may decide it again.
 func Decide(ctx context.Context, store RulesStore, start protocol.RulesStart) (protocol.RulesDecision, error) {
+	start.Call = detachEventData(start.Call)
+	payloads := protocol.ReferencePayloads(&start.Call)
 	message, err := protocol.Marshal(start)
 	if err != nil {
 		return protocol.RulesDecision{}, fmt.Errorf("workflow: encode the World rules' start: %w", err)
 	}
-	instance, err := rulesInstance(ctx)
+	instance, err := rulesInstances.acquire(ctx)
 	if err != nil {
 		return protocol.RulesDecision{}, fmt.Errorf("workflow: the World rules: %w", err)
 	}
 	decision, reusable, err := decide(ctx, instance, store, message)
-	if reusable {
-		select {
-		case rulesInstances <- instance:
-		default:
-			instance.Close(ctx)
-		}
-	} else {
-		instance.Close(ctx)
+	rulesInstances.release(ctx, instance, reusable)
+	if err != nil {
+		return protocol.RulesDecision{}, err
 	}
-	return decision, err
+	if err := payloads.Resolve(&decision); err != nil {
+		return protocol.RulesDecision{}, fmt.Errorf("workflow: the World rules: %w", err)
+	}
+	return decision, nil
 }
 
 // RulesLimits are a World's limits on what the World rules decide.
@@ -768,8 +772,6 @@ func rulesMatches(failure protocol.WorldError) []error {
 const statusUndecodable = 1
 
 var (
-	// rulesInstances holds native core instances between decisions.
-	rulesInstances = make(chan *native.Instance, 16)
 	// runTerminal finds the run's status in a refusal on a run in a
 	// terminal state.
 	runTerminal = regexp.MustCompile(`run (?:from|in) terminal state "(\w+)"`)
@@ -779,24 +781,11 @@ var (
 	notSupported = regexp.MustCompile(`spec version (\d+), but world supports version (\d+)`)
 )
 
-// rulesInstance returns an instance of the native core for one decision.
-func rulesInstance(ctx context.Context) (*native.Instance, error) {
-	select {
-	case instance := <-rulesInstances:
-		return instance, nil
-	default:
-	}
-	c, err := nativeCore(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.Instantiate(ctx)
-}
-
 // decide runs one decision on instance, and reports whether instance may
 // decide again.
-func decide(ctx context.Context, instance *native.Instance, store RulesStore, start []byte) (protocol.RulesDecision, bool, error) {
+func decide(ctx context.Context, instance *pooled, store RulesStore, start []byte) (protocol.RulesDecision, bool, error) {
 	session, output, err := instance.StartRules(ctx, start)
+	instance.add(start, output)
 	if status, ok := errors.AsType[*native.StatusError](err); ok && status.Status == statusUndecodable {
 		// The core could not read the call: an event its schema refuses.
 		return protocol.RulesDecision{}, true, fmt.Errorf("%w: %s", worlds.ErrEventInvalid, status.Message)
@@ -831,6 +820,7 @@ func decide(ctx context.Context, instance *native.Instance, store RulesStore, st
 			if output, err = session.Send(ctx, message); err != nil {
 				return protocol.RulesDecision{}, false, fmt.Errorf("workflow: the World rules: %w", err)
 			}
+			instance.add(message, output)
 		default:
 			return protocol.RulesDecision{}, false, errors.New("workflow: the World rules asked for something the runtime does not know")
 		}
@@ -932,4 +922,44 @@ func msTime(ms *int64) time.Time {
 		return time.Time{}
 	}
 	return time.UnixMilli(*ms).UTC()
+}
+
+// detachEventData returns call with copies of its events' data, which
+// protocol.ReferencePayloads changes in place: the maps and lists are
+// copied, and the payloads they hold are shared.
+func detachEventData(call protocol.RulesCall) protocol.RulesCall {
+	if create := call.EventsCreate; create != nil {
+		detached := *create
+		detached.Input.Event.Data = copyData(create.Input.Event.Data)
+		call.EventsCreate = &detached
+	}
+	if batch := call.EventsCreateBatch; batch != nil {
+		detached := *batch
+		detached.Input.Events = make([]protocol.NewEvent, len(batch.Input.Events))
+		for i, event := range batch.Input.Events {
+			event.Data = copyData(event.Data)
+			detached.Input.Events[i] = event
+		}
+		call.EventsCreateBatch = &detached
+	}
+	return call
+}
+
+// copyData copies the maps and lists of event data.
+func copyData(value any) any {
+	switch value := value.(type) {
+	case map[string]any:
+		copied := make(map[string]any, len(value))
+		for key, item := range value {
+			copied[key] = copyData(item)
+		}
+		return copied
+	case []any:
+		copied := make([]any, len(value))
+		for i, item := range value {
+			copied[i] = copyData(item)
+		}
+		return copied
+	}
+	return value
 }

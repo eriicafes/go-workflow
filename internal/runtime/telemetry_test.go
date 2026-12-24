@@ -173,12 +173,12 @@ func TestContinuousTraceModeChainsEachDeliveryUnderTheOneThatSentIt(t *testing.T
 			first = first || execute.Parent.SpanID() == start.SpanContext.SpanID()
 			chained = chained || (ok && sender.SpanContext.SpanID() != execute.SpanContext.SpanID())
 		}
-		if !first || !chained {
-			t.Fatalf("workflow.execute spans = %+v, want the first under workflow.start and a later one under an earlier delivery", executes)
+		// A delivery ends its span after the one it sent may have.
+		if first && chained {
+			return
 		}
-		return
 	}
-	t.Fatalf("the run's deliveries did not end their spans: %v", exporter.GetSpans())
+	t.Fatalf("workflow.execute spans = %+v, want the first under workflow.start and a later one under an earlier delivery", spansNamed(exporter.GetSpans(), "workflow.execute chainedTracedInput"))
 }
 
 type suspendedTracedInput struct{}

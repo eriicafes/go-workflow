@@ -128,6 +128,22 @@ a queue consumer function and the HTTP handlers are a separate function:
 
 See [Vercel](/docs/worlds/vercel) and [AWS](/docs/worlds/aws).
 
+### The native core's compile cache
+
+A process compiles the Workflow SDK's native core before its first delivery
+or World write, which takes about a second. The compiled core is cached on
+disk, under the user's cache directory (`os.UserCacheDir`), so later
+processes on the same machine load it in tens of milliseconds.
+`WORKFLOW_CORE_CACHE_DIR` sets another directory, and `off` turns the cache
+off. A process that can't use the directory, or has no user cache
+directory, as when `HOME` is unset, compiles the core each time it starts.
+On Lambda, where the bundle is read-only and a cold start compiles again, run
+the app once with
+`WORKFLOW_CORE_CACHE_DIR` set to a directory of the bundle, on the
+architecture it deploys to, and deploy it with the bundle and
+`WORKFLOW_CORE_CACHE_DIR` pointing at it: a read-only cache that holds the
+compiled core is read as it is.
+
 ## Deploying workflow changes
 
 Runs replay against the workflow code that handles each delivery. Changing which

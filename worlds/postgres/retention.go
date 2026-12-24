@@ -271,7 +271,11 @@ func (w *World) runDataExpired(ctx context.Context, runID worlds.RunID) (bool, e
 
 // runLive is a join condition that holds while the run named by column has
 // its data at the time the parameter at holds, so payloads joined under it
-// read as NULL once the run's expired_at has passed.
+// read as NULL once the run's expired_at has passed. With no at it is
+// empty: the reader knows the run's data is there.
 func runLive(column, at string) string {
+	if at == "" {
+		return ""
+	}
 	return " AND NOT EXISTS (SELECT 1 FROM workflow.workflow_runs xr WHERE xr.id = " + column + " AND xr.expired_at <= " + at + ")"
 }

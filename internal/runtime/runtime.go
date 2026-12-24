@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -21,7 +22,7 @@ import (
 type Runtime struct {
 	world     worlds.World
 	baseURL   string
-	instances chan *native.Instance
+	instances *instancePool
 	// Now is the Runtime's clock.
 	Now func() time.Time
 }
@@ -29,10 +30,14 @@ type Runtime struct {
 // RuntimeOption configures a Runtime.
 type RuntimeOption func(*Runtime)
 
-// WithConcurrency sets how many instances of the native core the Runtime
-// keeps for reuse.
+// WithConcurrency sets how many instances of the native core the Runtime's
+// deliveries run on at once, which it keeps for reuse. It defaults to twice
+// GOMAXPROCS. A delivery beyond them waits for one to be released; one
+// runs on an instance of its own once none of them has been called for
+// 50 ms, such as while every delivery holding one runs a step that waits
+// for another run.
 func WithConcurrency(n int) RuntimeOption {
-	return func(r *Runtime) { r.instances = make(chan *native.Instance, max(n, 1)) }
+	return func(r *Runtime) { r.instances = newInstancePool(max(n, 1)) }
 }
 
 // WithBaseURL sets the app's absolute public URL, its origin and any base
@@ -44,9 +49,12 @@ func WithBaseURL(baseURL string) RuntimeOption {
 // NewRuntime returns a Runtime that executes deliveries for runs recorded in
 // world.
 func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
-	runtime := &Runtime{world: world, instances: make(chan *native.Instance, 16), Now: time.Now}
+	runtime := &Runtime{world: world, Now: time.Now}
 	for _, option := range options {
 		option(runtime)
+	}
+	if runtime.instances == nil {
+		runtime.instances = newInstancePool(0)
 	}
 	return runtime
 }
@@ -87,18 +95,12 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 
 // deliver runs one delivery through the native core and returns how it ended.
 func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (_ protocol.NextDone, err error) {
-	instance, err := r.instance(ctx)
+	instance, err := r.instances.acquire(ctx)
 	if err != nil {
 		return protocol.NextDone{}, err
 	}
 	// An instance whose delivery failed may hold a trapped module.
-	defer func() {
-		if err != nil {
-			instance.Close(ctx)
-		} else {
-			r.release(ctx, instance)
-		}
-	}()
+	defer func() { r.instances.release(ctx, instance, err == nil) }()
 
 	payload, err := fromQueuePayload(message)
 	if err != nil {
@@ -125,10 +127,11 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		return protocol.NextDone{}, err
 	}
 	nativeSession, output, err := instance.Start(ctx, encoded)
+	instance.add(encoded, output)
 	if err != nil {
 		return protocol.NextDone{}, err
 	}
-	s := &session{native: nativeSession}
+	s := &session{native: nativeSession, instance: instance}
 	defer s.free(ctx)
 	// Steps the core starts run until they return, unless the delivery
 	// fails first.
@@ -354,27 +357,6 @@ func EncodeError(err error) []byte {
 
 func (r *Runtime) now() protocol.Timestamp { return timestampOf(r.Now()) }
 
-func (r *Runtime) instance(ctx context.Context) (*native.Instance, error) {
-	select {
-	case instance := <-r.instances:
-		return instance, nil
-	default:
-	}
-	c, err := nativeCore(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return c.Instantiate(ctx)
-}
-
-func (r *Runtime) release(ctx context.Context, instance *native.Instance) {
-	select {
-	case r.instances <- instance:
-	default:
-		instance.Close(ctx)
-	}
-}
-
 var (
 	coreOnce sync.Once
 	coreErr  error
@@ -389,10 +371,32 @@ func Warm(ctx context.Context) error {
 	return err
 }
 
-// nativeCore returns the process's native core, compiled once.
+// nativeCore returns the process's native core, compiled once, or loaded
+// from the compile cache CoreOptions names.
 func nativeCore(ctx context.Context) (*native.Core, error) {
-	coreOnce.Do(func() { theCore, coreErr = native.New(context.WithoutCancel(ctx)) })
+	coreOnce.Do(func() { theCore, coreErr = native.New(context.WithoutCancel(ctx), CoreOptions()...) })
 	return theCore, coreErr
+}
+
+// CoreCacheDirEnv names the environment variable that sets the directory
+// the compiled native core is cached in. Unset, the core is cached under
+// the user's cache directory (os.UserCacheDir), and "off" caches nothing.
+// The process compiles the core when the directory holds no compiled core
+// and stores it there when the directory is writable; a directory it can't
+// use, or no user cache directory, leaves it compiling each time.
+const CoreCacheDirEnv = "WORKFLOW_CORE_CACHE_DIR"
+
+// CoreOptions returns the options the process's native core is compiled
+// with, from CoreCacheDirEnv.
+func CoreOptions() []native.Option {
+	switch dir := os.Getenv(CoreCacheDirEnv); dir {
+	case "":
+		return nil
+	case "off":
+		return []native.Option{native.WithoutCache()}
+	default:
+		return []native.Option{native.WithCacheDir(dir)}
+	}
 }
 
 // session is a delivery's session with the native core, which the delivery
@@ -402,6 +406,9 @@ type session struct {
 	mu     sync.Mutex
 	native *native.Session
 	freed  bool
+	// instance is the instance the session runs on, which counts the bytes
+	// the calls move.
+	instance *pooled
 	// callers holds the context each step was scheduled with in this
 	// delivery, by step ID, whose values the step sees when it runs inline.
 	callersMu sync.Mutex
@@ -435,7 +442,9 @@ func (s *session) send(ctx context.Context, message []byte) ([]byte, error) {
 	if s.freed {
 		return nil, errSessionFreed
 	}
-	return s.native.Send(ctx, message)
+	output, err := s.native.Send(ctx, message)
+	s.instance.add(message, output)
+	return output, err
 }
 
 // free frees the session. A step still running after it gets errors.
@@ -470,6 +479,9 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 		output, err = s.native.StepCommand(ctx, encoded)
 	default:
 		output, err = s.native.Command(ctx, encoded)
+	}
+	if !s.freed {
+		s.instance.add(encoded, output)
 	}
 	s.mu.Unlock()
 	if err != nil {

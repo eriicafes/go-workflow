@@ -106,3 +106,50 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 		t.Fatalf("output = %+v err = %v", output, err)
 	}
 }
+
+// resumeFirst resumes the hook token with payload, through the World it
+// wraps, before the first write of a step_started it passes on.
+type resumeFirst struct {
+	worlds.World
+	token, payload string
+	once           sync.Once
+}
+
+func (w *resumeFirst) EventsCreateBatch(ctx context.Context, params worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+	if params.Events[0].EventType == worlds.EventTypeStepStarted {
+		var err error
+		w.once.Do(func() {
+			err = workflow.ResumeHook(workflow.NewContext(ctx, workflow.NewClient(w.World)), w.token, w.payload)
+		})
+		if err != nil {
+			return worlds.EventBatchResult{}, err
+		}
+	}
+	return w.World.EventsCreateBatch(ctx, params)
+}
+
+func TestDeliveryWaitingOnAnInlineStepReadsAnEventItsStepStartSkipped(t *testing.T) {
+	logPoll, feedPoll := runtime.LogPollInterval, runtime.FeedPollInterval
+	runtime.LogPollInterval, runtime.FeedPollInterval = 20*time.Millisecond, time.Hour
+	defer func() { runtime.LogPollInterval, runtime.FeedPollInterval = logPoll, feedPoll }()
+
+	registry := feedRegistry()
+	base := localtest.NewManual(t)
+	defer base.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), 30*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, feedInput{Token: "skipped"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The hook's payload lands in the slot before the inline step's start,
+	// which the start's write skips over.
+	world := &resumeFirst{World: base, token: "skipped", payload: "skipped"}
+	message := base.QueuedMessages()[0]
+	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(pollOnly{world})}).Execute(ctx, message.Message, message.Meta); err != nil {
+		t.Fatalf("delivery: %v", err)
+	}
+	if output, err := run.Value(ctx); err != nil || output.Payload != "skipped" {
+		t.Fatalf("output = %+v err = %v", output, err)
+	}
+}
