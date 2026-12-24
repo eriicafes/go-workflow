@@ -40,10 +40,12 @@ func ExecutionFromContext(ctx context.Context) (*Execution, bool) {
 	return execution, ok
 }
 
-// Execution is one replay of a workflow, or one attempt of a step, within a
-// delivery. In a replay it sends the workflow's durable operations to the
-// native core as commands, and hands the workflow the activation's jobs one at
-// a time as it waits, so concurrent awaits settle in log order.
+// Execution is the workflow a delivery holds, or one attempt of a step,
+// within a delivery. For a workflow it sends the durable operations to the
+// native core as commands, and hands the workflow its activations' jobs one
+// at a time as it waits, so concurrent awaits settle in log order. The
+// workflow replays from its start on the jobs of the activation that starts
+// it, then takes the jobs of each later activation where it waits.
 type Execution struct {
 	baseURL string
 	ctx     context.Context
@@ -53,8 +55,13 @@ type Execution struct {
 	// step is the running step whose code this execution serves, if any:
 	// its commands go to the core as that step's.
 	step protocol.StepID
-	// jobs are the activation's jobs. horizon counts those applied.
+	// live is the workflow the execution runs for, which parks it between
+	// activations; nil for a step attempt.
+	live *liveWorkflow
+	// jobs are the jobs of the latest activation, which follow the base
+	// jobs of the earlier ones. horizon counts the jobs applied.
 	jobs    []protocol.Job
+	base    int
 	horizon int
 	// clock is the replay clock: the at of the last job applied.
 	clock time.Time
@@ -90,8 +97,8 @@ type Execution struct {
 	keysErr  error
 }
 
-// newExecution returns a workflow replay of activation, or a step attempt's
-// Execution when activation has no jobs.
+// newExecution returns the Execution of a workflow that replays from jobs,
+// which start with StartWorkflow, or of a step attempt when jobs is empty.
 func newExecution(ctx context.Context, world worlds.World, baseURL string, run protocol.RunInfo, session *session, jobs []protocol.Job) *Execution {
 	e := &Execution{
 		world:     world,
@@ -202,9 +209,10 @@ func (e *Execution) OnAdvance(fn func()) {
 	fn()
 }
 
-// Wait applies the activation's next job and runs the work it unblocks. With
-// every job applied, the workflow waits on jobs this activation does not
-// hold, so the replay ends and the delivery yields.
+// Wait applies the next job and runs the work it unblocks. With every job
+// applied, the workflow waits on jobs it has not received: it yields, parked,
+// and takes the next activation's jobs, or ends once the delivery discards
+// it.
 func (e *Execution) Wait() {
 	if e.exitCause != nil {
 		panic(e.exitCause)
@@ -212,10 +220,18 @@ func (e *Execution) Wait() {
 	if e.childRuns != nil {
 		e.childRuns.beforeWait()
 	}
-	if e.horizon >= len(e.jobs) {
-		e.Suspend()
+	for e.horizon >= e.base+len(e.jobs) {
+		if e.live == nil {
+			e.Suspend()
+		}
+		jobs, ok := e.live.park()
+		if !ok {
+			e.Suspend()
+		}
+		e.base += len(e.jobs)
+		e.jobs = jobs
 	}
-	e.apply(e.jobs[e.horizon])
+	e.apply(e.jobs[e.horizon-e.base])
 	e.horizon++
 	e.advanced()
 }
@@ -283,13 +299,15 @@ func (e *Execution) apply(job protocol.Job) {
 	}
 }
 
-// Suspend ends the replay: the workflow waits on jobs it has not received.
+// Suspend ends the workflow, which waits on jobs it will not receive: the
+// delivery discarded it.
 func (e *Execution) Suspend() {
 	e.suspended = true
 	panic(e.exit(errReplaySuspended))
 }
 
-// IsSuspended reports whether the replay ended waiting.
+// IsSuspended reports whether the workflow ended waiting, discarded by its
+// delivery.
 func (e *Execution) IsSuspended() bool { return e.suspended }
 
 // EncodePayload encodes value as devalue text, which the native core wraps
@@ -350,8 +368,8 @@ func (r randReader) Read(p []byte) (int, error) {
 }
 
 var (
-	// errReplaySuspended ends a replay whose workflow waits on jobs the
-	// activation does not hold.
+	// errReplaySuspended ends a workflow that waits on jobs it will not
+	// receive.
 	errReplaySuspended = errors.New("workflow: replay suspended")
 	// errReplayStopped ends a replay the native core found diverged.
 	errReplayStopped = errors.New("workflow: replay diverged")
