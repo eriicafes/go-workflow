@@ -18,29 +18,28 @@ import (
 // copy: a view records the slot of each event holding one, and reads load it
 // with worlds.EventPayload. A slot of 0 means no such event.
 
-// runRecord is the materialized run, stored as its row's doc. EventCount and
-// SeqInBand are the row's seq and seq_in_band columns. The run's input is
-// always in slot 1, its run_created event.
+// runRecord is the materialized run. Its view is its row's doc, the CBOR of
+// the protocol's run, and EventCount, SeqInBand and its slots are columns of
+// the row. The run's input is always in slot 1, its run_created event.
 type runRecord struct {
 	worlds.Run
-	EventCount       int            `json:"-"`
-	SeqInBand        int            `json:"-"`
-	StartedEventID   worlds.EventID `json:"startedEventId,omitempty"`
-	CancelledEventID worlds.EventID `json:"cancelledEventId,omitempty"`
+	EventCount int
+	SeqInBand  int
 	// OutputSlot is the run_completed event and ErrorSlot the run_failed event.
-	OutputSlot int `json:"outputSlot,omitempty"`
-	ErrorSlot  int `json:"errorSlot,omitempty"`
+	OutputSlot int
+	ErrorSlot  int
 }
 
-// stepRecord is the materialized step. InputSlot is its step_created event,
-// or the step_started that created an inline step.
+// stepRecord is the materialized step. Its view is its row's doc, the CBOR
+// of the protocol's step, and its slots are columns of the row. InputSlot is
+// its step_created event, or the step_started that created an inline step.
 // OutputSlot is its step_completed, and ErrorSlot its latest step_failed or
 // step_retrying, which a step_completed keeps.
 type stepRecord struct {
 	worlds.Step
-	InputSlot  int `json:"inputSlot,omitempty"`
-	OutputSlot int `json:"outputSlot,omitempty"`
-	ErrorSlot  int `json:"errorSlot,omitempty"`
+	InputSlot  int
+	OutputSlot int
+	ErrorSlot  int
 }
 
 // hookRecord is the materialized hook. MetadataSlot is its hook_created event
