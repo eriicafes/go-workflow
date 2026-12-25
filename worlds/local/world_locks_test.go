@@ -114,7 +114,7 @@ func TestLockTickDeliveriesRunOneAtATime(t *testing.T) {
 func tickInput(id string) worlds.QueueParams {
 	return worlds.QueueParams{
 		QueueName: worlds.LockTickQueueName(testQueue),
-		Message:   worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: id}},
+		Message:   worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: id, DeploymentID: "dpl_1"}},
 	}
 }
 

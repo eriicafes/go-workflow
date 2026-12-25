@@ -233,7 +233,7 @@ func TestStreamReadsFromTheBeginningOnAnInvalidCursor(t *testing.T) {
 func writeThroughWriter(t *testing.T, world *World) []string {
 	t.Helper()
 	ctx := context.Background()
-	runID, err := worlds.CreateRun(ctx, world, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{WorkflowName: "wf"}})
+	runID, err := worlds.CreateRun(ctx, world, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{WorkflowName: "wf", Input: runInput(t)}})
 	if err != nil {
 		t.Fatal(err)
 	}

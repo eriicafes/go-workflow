@@ -120,7 +120,7 @@ func TestSDKQueueLeavesStartAndWakeUpToTheirOwnDeliveries(t *testing.T) {
 	recorder.queue(t, spec9(runA))
 	recorder.waitFor(t, 1)
 	start := spec9(runA)
-	start.RunInput = &worlds.RunInput{WorkflowName: "wf", DeploymentID: "dpl"}
+	start.RunInput = &worlds.RunInput{Input: []byte("input"), WorkflowName: "wf", DeploymentID: "dpl"}
 	startID := recorder.queue(t, start)
 	// A message waits behind the run's delivery once its sender's goroutine
 	// reaches the run's gate, so the next is sent after that.
@@ -211,7 +211,7 @@ func TestSDKQueueDeliversAHandoffBeforeWhatQueuedBehindIt(t *testing.T) {
 	recorder.waitFor(t, 1)
 	// Not coalescible, so only the handoff's place decides which goes next.
 	start := spec9(runA)
-	start.RunInput = &worlds.RunInput{WorkflowName: "wf", DeploymentID: "dpl"}
+	start.RunInput = &worlds.RunInput{Input: []byte("input"), WorkflowName: "wf", DeploymentID: "dpl"}
 	startID := recorder.queue(t, start)
 	waitWaiters(t, recorder.world, runA, 1)
 	close(recorder.release)

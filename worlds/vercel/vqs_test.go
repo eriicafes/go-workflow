@@ -205,7 +205,7 @@ func TestQueueKeysOrchestratorMessagesByTheirRun(t *testing.T) {
 		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: spec, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1"}}),
 		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: 8}),
 		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunContext: &worlds.RunDispatchContext{SpecVersion: spec}}),
-		{QueueName: worlds.LockTickQueueName(worlds.WorkflowQueueName("wf")), Message: worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: "lock:a"}}},
+		{QueueName: worlds.LockTickQueueName(worlds.WorkflowQueueName("wf")), Message: worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: "lock:a", DeploymentID: "dpl_1"}}},
 	} {
 		if _, err := world.Queue(ctx, input); err != nil {
 			t.Fatal(err)
