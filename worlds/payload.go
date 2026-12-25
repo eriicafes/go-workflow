@@ -70,10 +70,11 @@ func protection(keys *RunKeys, sealTo []byte) protocol.Protection {
 	return protocol.Protection{None: &protocol.ProtectionNone{}}
 }
 
-// compressionCodec returns the codec payloads are compressed with: zstd, or
-// gzip with WORKFLOW_COMPRESSION_CODEC=gzip. WORKFLOW_DISABLE_COMPRESSION=1
-// turns compression off.
-func compressionCodec() protocol.Codec {
+// CompressionCodec returns the codec payloads are compressed with, as the
+// Workflow SDK's writers read it from the environment: zstd, or gzip with
+// WORKFLOW_COMPRESSION_CODEC=gzip. WORKFLOW_DISABLE_COMPRESSION=1 turns
+// compression off.
+func CompressionCodec() protocol.Codec {
 	switch {
 	case os.Getenv("WORKFLOW_DISABLE_COMPRESSION") == "1":
 		return protocol.CodecNone
@@ -117,7 +118,7 @@ func EncodePayload(value any, options PayloadOptions) ([]byte, error) {
 // EncodeDevaluePayload encodes devalue text, as devalue.Marshal returns it, as
 // a payload, for a value encoded before its run's keys are known.
 func EncodeDevaluePayload(data []byte, options PayloadOptions) ([]byte, error) {
-	wrap := &protocol.PureCallWrap{Value: protocol.DevalueValue(data), Codec: compressionCodec(), Protection: new(options.protection()), Entropy: entropy()}
+	wrap := &protocol.PureCallWrap{Value: protocol.DevalueValue(data), Codec: CompressionCodec(), Protection: new(options.protection()), Entropy: entropy()}
 	if options.NoCompression {
 		wrap.Codec = protocol.CodecNone
 	}

@@ -525,18 +525,22 @@ func FromStep(step worlds.Step) protocol.Step {
 	}
 }
 
-// FromHook returns the protocol's form of a hook.
+// FromHook returns the protocol's form of a hook. A hook stored without a
+// resume context, which always names its workflow, has none, and the core
+// reads its run instead.
 func FromHook(hook worlds.Hook) protocol.Hook {
 	converted := protocol.Hook{
 		RunID: protocol.RunID(hook.RunID), HookID: protocol.HookID(hook.HookID), Token: hook.Token,
 		IsWebhook: hook.IsWebhook, IsSystem: hook.IsSystem, Metadata: hook.Metadata, SpecVersion: uint32(hook.SpecVersion),
 		CreatedAt: timestamp(hook.CreatedAt), TokenRetentionUntil: optionalTimestamp(hook.TokenRetentionUntil),
-		ResumeContext: protocol.HookResumeContext{
-			WorkflowName: hook.ResumeContext.WorkflowName, RunSpecVersion: uint32(hook.ResumeContext.RunSpecVersion),
-			DeploymentID: hook.ResumeContext.DeploymentID, EncryptionPublicKey: hook.ResumeContext.EncryptionPublicKey,
-			WorkflowCoreVersion: hook.ResumeContext.WorkflowCoreVersion, NodeVersion: hook.ResumeContext.NodeVersion,
-			TraceCarrier: hook.ResumeContext.TraceCarrier,
-		},
+	}
+	if resume := hook.ResumeContext; resume.WorkflowName != "" {
+		converted.ResumeContext = &protocol.HookResumeContext{
+			WorkflowName: resume.WorkflowName, RunSpecVersion: uint32(resume.RunSpecVersion),
+			DeploymentID: resume.DeploymentID, EncryptionPublicKey: resume.EncryptionPublicKey,
+			WorkflowCoreVersion: resume.WorkflowCoreVersion, NodeVersion: resume.NodeVersion,
+			TraceCarrier: resume.TraceCarrier,
+		}
 	}
 	if claim := hook.ClaimedFrom; claim != nil {
 		converted.ClaimedFrom = &protocol.HookForceClaim{RunID: protocol.RunID(claim.RunID), HookID: protocol.HookID(claim.HookID), DeploymentID: claim.DeploymentID, WorkflowName: claim.WorkflowName}
