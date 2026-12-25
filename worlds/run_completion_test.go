@@ -4,13 +4,13 @@ import (
 	"context"
 	"testing"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
 func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 	ctx := context.Background()
-	world := localtest.NewManual(t)
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 	parent, child := worlds.NewRunID(), worlds.NewRunID()
 	for _, runID := range []worlds.RunID{parent, child} {
@@ -36,7 +36,7 @@ func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 	if len(received) != 1 || received[0] != (worlds.ChildRunCompletion{RunID: child, Status: worlds.StatusFailed}) {
 		t.Fatalf("payloads = %v, want the child's completion", received)
 	}
-	if queued := world.QueuedMessages(); len(queued) == 0 || queued[len(queued)-1].Message.RunID() != parent {
+	if queued := world.Held(); len(queued) == 0 || queued[len(queued)-1].Message.RunID() != parent {
 		t.Fatalf("queued = %#v, want a delivery of the parent", queued)
 	}
 }

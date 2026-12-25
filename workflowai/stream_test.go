@@ -11,7 +11,7 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/provider"
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/workflowai"
 )
 
@@ -24,7 +24,7 @@ func TestUIMessageChunksResume(t *testing.T) {
 		}
 
 		testModel = &fakeModel{responses: []func() ([]provider.StreamChunk, error){text("Hello!")}}
-		world := localtest.New(t, testRegistry(ChatWorkflow))
+		world := testsupport.New(t, testRegistry(ChatWorkflow))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, Chat{Messages: []workflowai.ModelMessage{user("hi")}})

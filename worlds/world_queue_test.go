@@ -5,13 +5,13 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
 // refusingQueue refuses the deliveries of the run refuse names with cause.
 type refusingQueue struct {
-	*localtest.Manual
+	*testsupport.AppendOnlyWorld
 	refuse worlds.RunID
 	cause  error
 }
@@ -20,7 +20,7 @@ func (q refusingQueue) Queue(ctx context.Context, input worlds.QueueParams) (wor
 	if input.Message.RunID() == q.refuse {
 		return worlds.QueueResult{}, q.cause
 	}
-	return q.Manual.Queue(ctx, input)
+	return q.AppendOnlyWorld.Queue(ctx, input)
 }
 
 func (q refusingQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
@@ -28,16 +28,16 @@ func (q refusingQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchPa
 }
 
 // shortQueue answers a batch with one result too few.
-type shortQueue struct{ *localtest.Manual }
+type shortQueue struct{ *testsupport.AppendOnlyWorld }
 
 func (q shortQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
-	results, err := q.Manual.QueueBatch(ctx, input)
+	results, err := q.AppendOnlyWorld.QueueBatch(ctx, input)
 	return results[:len(results)-1], err
 }
 
 func TestQueueBatchReportsEachItemsOutcome(t *testing.T) {
 	ctx := context.Background()
-	manual := localtest.NewManual(t)
+	manual := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer manual.Close()
 	items := worlds.QueueBatchParams{QueueName: worlds.WorkflowQueueName("w")}
 	for _, runID := range []worlds.RunID{"wrun_a", "wrun_b", "wrun_c"} {
@@ -47,7 +47,7 @@ func TestQueueBatchReportsEachItemsOutcome(t *testing.T) {
 	// A refused item is reported in its own result, in the order of the
 	// items, and the others are stored.
 	busy := &worlds.ThrottleError{}
-	world := refusingQueue{Manual: manual, refuse: "wrun_b", cause: busy}
+	world := refusingQueue{AppendOnlyWorld: manual, refuse: "wrun_b", cause: busy}
 	results, err := world.QueueBatch(ctx, items)
 	if err != nil || len(results) != 3 || results[0].Err != nil || results[0].MessageID == "" || !errors.Is(results[1].Err, busy) || !results[1].Retryable || results[1].MessageID != "" || results[2].Err != nil || results[2].MessageID == "" {
 		t.Fatalf("batch = %+v, %v, want the second item refused retryably", results, err)

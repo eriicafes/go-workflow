@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -49,7 +49,7 @@ func TestCancellationConstructorsReturnErrorsInStepContext(t *testing.T) {
 		return workflow.Step(ctx, step, struct{}{})
 	})
 	workflow.RegisterStep(registry, step)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer stop()
@@ -106,7 +106,7 @@ func TestCancelledStepRecordsItsOwnResultAndAbortsWithoutRetry(t *testing.T) {
 	workflow.RegisterStep(registry, gaveUpStep)
 	workflow.RegisterStep(registry, threwStep, workflow.StepOptions{MaxRetries: 1})
 	// The steps run inline, at once, while the flow cancels them.
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
@@ -156,7 +156,7 @@ func TestStepCanCancelItsDurableContext(t *testing.T) {
 		return cancellationOutput{Cancelled: aborted(err)}, nil
 	})
 	workflow.RegisterStep(registry, step)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -219,7 +219,7 @@ func TestCancelAnyPreservesBaseValuesAndObservesEverySource(t *testing.T) {
 				return cancellationOutput{Cause: context.Cause(combined).Error(), Cancelled: err == nil}, nil
 			})
 			workflow.RegisterStep(registry, step)
-			world := localtest.New(t, registry)
+			world := testsupport.New(t, registry)
 			defer world.Close()
 			ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 3*time.Second)
 			defer stop()
@@ -347,7 +347,7 @@ func TestDeadlineCancellationStopsWorkWithoutCancellingRun(t *testing.T) {
 				workflow.RegisterStep(registry, step)
 				// The step runs inline, and the flow sees the deadline pass
 				// while it runs.
-				world := localtest.New(t, registry)
+				world := testsupport.New(t, registry)
 				defer world.Close()
 				ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
 				run, err := workflow.Start(ctx, cancellationInput{})
@@ -398,7 +398,7 @@ func TestWorkflowAbortIsRecordedOnceOnItsControllerHook(t *testing.T) {
 		}
 		return cancellationOutput{Cancelled: cancelCtx.Err() != nil, Cause: context.Cause(cancelCtx).Error()}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()

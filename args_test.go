@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -23,7 +23,7 @@ func TestArgsAreTheWorkflowsArgumentList(t *testing.T) {
 	Register(registry, func(_ context.Context, input addArgs) (int, error) {
 		return input.A + input.B, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(NewContext(context.Background(), NewClient(world)), 30*time.Second)
 	defer cancel()

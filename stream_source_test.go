@@ -14,7 +14,7 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -100,7 +100,7 @@ func slowly[T any](values ...T) iter.Seq2[T, error] {
 }
 
 func TestStreamsPassInStartArguments(t *testing.T) {
-	for name, world := range map[string]workflow.World{"plain": localtest.New(t, streamedRegistry()), "encrypted": keyedWorld(t, streamedRegistry())} {
+	for name, world := range map[string]workflow.World{"plain": testsupport.New(t, streamedRegistry()), "encrypted": keyedWorld(t, streamedRegistry())} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 			defer cancel()
@@ -138,7 +138,7 @@ func TestStreamsPassInStartArguments(t *testing.T) {
 }
 
 func TestStreamsInStreamedValuesArePipedToo(t *testing.T) {
-	world := localtest.New(t, streamedRegistry())
+	world := testsupport.New(t, streamedRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
 	groups := workflow.ReaderFrom(slowly(
@@ -155,7 +155,7 @@ func TestStreamsInStreamedValuesArePipedToo(t *testing.T) {
 }
 
 func TestByteStreamsPassInStartArguments(t *testing.T) {
-	world := localtest.New(t, streamedRegistry())
+	world := testsupport.New(t, streamedRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
 	body := workflow.ReaderFromBytes(iotest.OneByteReader(strings.NewReader("hello world")))
@@ -189,7 +189,7 @@ func watched(read *atomic.Bool, values ...int) iter.Seq2[int, error] {
 }
 
 func TestARefusedHookedStartLeavesItsSourceUnread(t *testing.T) {
-	world := localtest.New(t, streamedRegistry())
+	world := testsupport.New(t, streamedRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
 	var firstRead, refusedRead atomic.Bool
@@ -229,7 +229,7 @@ func TestARefusedHookedStartLeavesItsSourceUnread(t *testing.T) {
 }
 
 func TestAFailingSourceAbortsItsStream(t *testing.T) {
-	world := localtest.New(t, streamedRegistry())
+	world := testsupport.New(t, streamedRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
 	broke := errors.New("the source broke")
@@ -277,7 +277,7 @@ func TestSourceReadersEncodeOnlyInStartArguments(t *testing.T) {
 		t.Fatal("read a source reader")
 	}
 	// A start that fails before its run is created leaves the source unread.
-	world := localtest.New(t, streamedRegistry())
+	world := testsupport.New(t, streamedRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
 	var read atomic.Bool

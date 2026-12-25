@@ -14,13 +14,13 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/fxamacker/cbor/v2"
 )
 
 func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	manifest := worlds.Functions{Workflows: map[string]worlds.WorkflowFunction{"workflow//example.com/app//Order": {}}}.Manifest()
 	handler := rpc.Handler(world, "", rpc.WithManifest(manifest))
@@ -64,7 +64,7 @@ func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
 }
 
 func TestClientManifestIsUnsupportedWithoutAManifest(t *testing.T) {
-	assertRPCError(t, rpcResponseOf(t, rpc.Handler(localtest.New(t, nil), ""), "client.manifest", nil), "unimplemented")
+	assertRPCError(t, rpcResponseOf(t, rpc.Handler(testsupport.New(t, nil), ""), "client.manifest", nil), "unimplemented")
 }
 
 func TestManifestListsFunctionsByPackage(t *testing.T) {
@@ -91,7 +91,7 @@ func TestManifestListsFunctionsByPackage(t *testing.T) {
 
 func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 	ctx := context.Background()
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "usage", Input: []byte(`"AQID"`)}); err != nil {
@@ -140,13 +140,13 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 }
 
 func TestRunUsageOfAMissingRunIsNotFound(t *testing.T) {
-	response := rpcResponseOf(t, rpc.Handler(localtest.New(t, nil), ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
+	response := rpcResponseOf(t, rpc.Handler(testsupport.New(t, nil), ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
 	assertRPCError(t, response, "not_found")
 }
 
 func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 	ctx := context.Background()
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "stream"}); err != nil {
@@ -189,7 +189,7 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 }
 
 func TestTheEventFeedSendsARunsEvents(t *testing.T) {
-	world := localtest.NewPushing(t, nil)
+	world := testsupport.New(t, nil, testsupport.WithEventsFeed())
 	ctx := context.Background()
 	runID := worlds.NewRunID()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "feed"}); err != nil {
@@ -224,7 +224,7 @@ func TestTheEventFeedSendsARunsEvents(t *testing.T) {
 }
 
 func TestTheEventFeedOfAWorldWithoutOneAnswersAnError(t *testing.T) {
-	server := httptest.NewServer(rpc.Handler(localtest.New(t, nil), ""))
+	server := httptest.NewServer(rpc.Handler(testsupport.New(t, nil), ""))
 	defer server.Close()
 	response, err := http.Get(server.URL + "/v1/workflow/runs/wrun_1/events")
 	if err != nil {
@@ -238,7 +238,7 @@ func TestTheEventFeedOfAWorldWithoutOneAnswersAnError(t *testing.T) {
 }
 
 func TestTheFeedIsListedOnlyBesideTheStreamRead(t *testing.T) {
-	world := localtest.NewPushing(t, nil)
+	world := testsupport.New(t, nil, testsupport.WithEventsFeed())
 	var spec worlds.Spec
 	if err := cbor.Unmarshal(rpcOutput(t, rpc.Handler(world, ""), "world.spec", nil), &spec); err != nil || !spec.Features.EventsFeed {
 		t.Fatalf("features = %#v, err = %v", spec.Features, err)
@@ -249,13 +249,13 @@ func TestTheFeedIsListedOnlyBesideTheStreamRead(t *testing.T) {
 }
 
 func TestUnlistedBatchesAreUnknownMethods(t *testing.T) {
-	handler := rpc.Handler(localtest.New(t, nil), "")
+	handler := rpc.Handler(testsupport.New(t, nil), "")
 	response := rpcResponseOf(t, handler, "runs.cancelMany", map[string]any{"runIds": []string{"wrun_1"}})
 	assertRPCError(t, response, "invalid_argument")
 }
 
 func TestStreamReadNeedsTheClientToken(t *testing.T) {
-	handler := rpc.Handler(localtest.New(t, nil), "", rpc.WithClientToken("secret"))
+	handler := rpc.Handler(testsupport.New(t, nil), "", rpc.WithClientToken("secret"))
 	request := httptest.NewRequest(http.MethodGet, httpPrefix+"/runs/wrun_x/streams/out", nil)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)

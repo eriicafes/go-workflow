@@ -14,7 +14,7 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
@@ -192,11 +192,11 @@ func startServer(t *testing.T, mode mode) *server {
 	var world worlds.World
 	switch mode {
 	case modePlain:
-		world = plainWorld{localtest.New(t, nil)}
+		world = plainWorld{testsupport.New(t, nil)}
 	case modeBatches, modeRefuses:
-		world = batchWorld{World: localtest.New(t, nil), refuses: mode == modeRefuses}
+		world = batchWorld{World: testsupport.New(t, nil), refuses: mode == modeRefuses}
 	case modeFeed:
-		world = localtest.NewPushing(t, nil)
+		world = testsupport.New(t, nil, testsupport.WithEventsFeed())
 	}
 	s := &server{}
 	record := rpc.WithClientMiddleware(func(next http.Handler) http.Handler {

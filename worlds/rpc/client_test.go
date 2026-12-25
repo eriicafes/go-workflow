@@ -15,9 +15,8 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/core"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
-	localworld "github.com/eriicafes/go-workflow/worlds/local"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 )
 
@@ -25,7 +24,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 	for _, mode := range []string{"direct resume", "HTTP resume", "webhook"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
-			base := localtest.NewManual(t)
+			base := testsupport.New(t, nil, testsupport.HoldQueue())
 			defer base.Close()
 			world := &hookTakeoverWorld{World: base}
 			for _, id := range []worlds.RunID{runOld, runNew} {
@@ -81,7 +80,7 @@ func TestNewHTTPClientExecutesWorkflow(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
 		return clientOutput{Value: input.Value}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
@@ -104,7 +103,7 @@ func TestHTTPClientWritesAndReadsRunStreams(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
 		return clientOutput{Value: input.Value}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
@@ -140,7 +139,7 @@ func TestHTTPClientWritesAndReadsRunStreams(t *testing.T) {
 }
 
 func TestHTTPClientCachesItsSpec(t *testing.T) {
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	var requests atomic.Int32
 	handler := rpc.Handler(world, "")
@@ -166,7 +165,7 @@ func TestHTTPClientCachesItsSpec(t *testing.T) {
 }
 
 func TestHTTPClientReadsStreamsFromAChunkIndex(t *testing.T) {
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	ctx := context.Background()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStream, WorkflowName: "stream"}); err != nil {
 		t.Fatal(err)
@@ -182,7 +181,7 @@ func TestHTTPClientReadsStreamsFromAChunkIndex(t *testing.T) {
 }
 
 func TestHTTPClientReturnsWorldErrors(t *testing.T) {
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
@@ -211,7 +210,7 @@ func TestHTTPClientReturnsWorldErrors(t *testing.T) {
 func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 	ctx := context.Background()
 	next := time.UnixMilli(1_700_000_005_000).UTC()
-	world := tickingWorld{World: localtest.New(t, nil), next: next}
+	world := tickingWorld{AppendOnlyWorld: testsupport.New(t, nil), next: next}
 	defer world.Close()
 	server := httptest.NewServer(rpc.Handler(world, httpPrefix))
 	defer server.Close()
@@ -226,7 +225,7 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 		t.Fatalf("LocksTick = %+v, %v, want %+v", result, err, want)
 	}
 
-	plain := localtest.New(t, nil)
+	plain := testsupport.New(t, nil)
 	defer plain.Close()
 	unsupported := httptest.NewServer(rpc.Handler(untickedWorld{plain}, httpPrefix))
 	defer unsupported.Close()
@@ -243,7 +242,7 @@ func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
 		LockTick:     &worlds.LockTickRef{ID: "tick_a", At: retryAt},
 		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_b", CorrelationID: "lock_2", FencingToken: 4}},
 	}
-	world := earlyWorld{World: localtest.New(t, nil), err: early}
+	world := earlyWorld{AppendOnlyWorld: testsupport.New(t, nil), err: early}
 	defer world.Close()
 	server := httptest.NewServer(rpc.Handler(world, httpPrefix))
 	defer server.Close()
@@ -257,7 +256,7 @@ func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
 
 func TestHTTPClientReturnsALockRefusalByItsCode(t *testing.T) {
 	refused := &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: "lock call lock_1 does not hold fencing token 7"}
-	world := earlyWorld{World: localtest.New(t, nil), err: refused}
+	world := earlyWorld{AppendOnlyWorld: testsupport.New(t, nil), err: refused}
 	defer world.Close()
 	server := httptest.NewServer(rpc.Handler(world, httpPrefix))
 	defer server.Close()
@@ -275,7 +274,7 @@ func TestSDKTooEarlyCarriesTheLockTickOfAWaitingCall(t *testing.T) {
 		{RetryAfter: 900 * time.Second, RetryAt: &at, LockTick: &worlds.LockTickRef{ID: "lt:1", At: at}},
 		{RetryAfter: time.Second},
 	} {
-		world := earlyWorld{World: localtest.New(t, nil), err: early}
+		world := earlyWorld{AppendOnlyWorld: testsupport.New(t, nil), err: early}
 		server := httptest.NewServer(rpc.Handler(world, httpPrefix))
 		_, err := rpc.NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 		server.Close()
@@ -342,7 +341,7 @@ var runStream = worlds.NewRunID()
 // of a new run.
 
 type tickingWorld struct {
-	*localworld.World
+	*testsupport.AppendOnlyWorld
 	next time.Time
 }
 
@@ -368,7 +367,7 @@ func (w untickedWorld) Capabilities() worlds.Capabilities {
 // earlyWorld refuses every event with err.
 
 type earlyWorld struct {
-	*localworld.World
+	*testsupport.AppendOnlyWorld
 	err error
 }
 

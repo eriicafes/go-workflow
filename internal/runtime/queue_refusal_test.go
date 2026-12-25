@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -21,10 +21,10 @@ var refusal = fmt.Errorf("%w: due more than 1h ahead", worlds.ErrQueueDelayUnsup
 // hourQueue hops waits every 15 minutes and refuses a message due more than
 // an hour ahead, or a hop of a wait due later, as the AWS World does without
 // Config.Scheduler.
-type hourQueue struct{ *localtest.Manual }
+type hourQueue struct{ *testsupport.AppendOnlyWorld }
 
 func (w hourQueue) Features() worlds.Features {
-	features := w.Manual.Features()
+	features := w.AppendOnlyWorld.Features()
 	features.MaxQueueDelay = 15 * time.Minute
 	return features
 }
@@ -34,7 +34,7 @@ func (w hourQueue) Queue(ctx context.Context, input worlds.QueueParams) (worlds.
 	if input.Opts.Delay > time.Hour || beyond {
 		return worlds.QueueResult{}, refusal
 	}
-	return w.Manual.Queue(ctx, input)
+	return w.AppendOnlyWorld.Queue(ctx, input)
 }
 
 func (w hourQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
@@ -93,7 +93,7 @@ func TestQueueRefusalOfALongTimerFailsTheRun(t *testing.T) {
 		{"a rate limit wait beyond an hour", started(refusedRateInput{Period: 2 * time.Hour}), true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			base := localtest.NewManual(t)
+			base := testsupport.New(t, nil, testsupport.HoldQueue())
 			defer base.Close()
 			world := hourQueue{base}
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
@@ -104,8 +104,8 @@ func TestQueueRefusalOfALongTimerFailsTheRun(t *testing.T) {
 			}
 			executor := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 			// Deliver what is due now, as the queue would, until nothing is.
-			for executed := 0; executed < len(base.QueuedMessages()); executed++ {
-				message := base.QueuedMessages()[executed]
+			for executed := 0; executed < len(base.Held()); executed++ {
+				message := base.Held()[executed]
 				if message.Input.Opts.Delay > 0 {
 					continue
 				}

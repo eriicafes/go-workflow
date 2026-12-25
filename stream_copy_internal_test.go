@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -18,7 +18,7 @@ type resumeInput struct{ Struct[struct{}] }
 func TestAResumedCopyContinuesTheStream(t *testing.T) {
 	registry := new(Registry)
 	Register(registry, func(context.Context, resumeInput) (struct{}, error) { return struct{}{}, nil })
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	client := NewClient(world)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

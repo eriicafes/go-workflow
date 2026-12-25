@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
@@ -221,7 +221,7 @@ func (f *fakeVQS) published() [][]byte {
 
 // newWorlds returns count Worlds sharing one fake backend, as instances of
 // one deployment would, with a fake Vercel Queues API.
-func newWorlds(t *testing.T, count int, options ...localtest.Option) ([]*World, *fakeVQS, *fakeBackend) {
+func newWorlds(t *testing.T, count int, options ...testsupport.Option) ([]*World, *fakeVQS, *fakeBackend) {
 	t.Helper()
 	backend := newFakeBackend(t, options...)
 	queue := &fakeVQS{}
@@ -253,7 +253,7 @@ func TestConformance(t *testing.T) {
 
 func TestWorldVectors(t *testing.T) {
 	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
-		all, _, _ := newWorlds(t, 1, localtest.WithClock(now))
+		all, _, _ := newWorlds(t, 1, testsupport.WithClock(now))
 		return all[0]
 	}, vectorDivergences)
 }

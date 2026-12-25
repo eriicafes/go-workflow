@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 )
 
 type metadataInput struct{}
@@ -21,7 +21,7 @@ type metadataOutput struct {
 func (metadataInput) Workflow(metadataOutput) {}
 
 func TestMiddlewareAddsClientToRequestContext(t *testing.T) {
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	handler := workflow.Middleware(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if _, err := workflow.Start(request.Context(), metadataInput{}); err != nil {
@@ -52,7 +52,7 @@ func TestWorkflowAndStepMetadataAreAvailableDuringExecution(t *testing.T) {
 		return value, nil
 	})
 	workflow.RegisterStep(registry, metadata)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()

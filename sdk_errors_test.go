@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -85,7 +85,7 @@ func TestSDKStepErrorsThatAreNotFatalAreRetried(t *testing.T) {
 		return sdkRetriedOutput{}, nil
 	})
 	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 1})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
@@ -116,7 +116,7 @@ func TestSDKAnErrorWrappingAFatalErrorIsNotRetried(t *testing.T) {
 		return sdkWrappedFatalOutput{}, err
 	})
 	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 3})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
@@ -191,7 +191,7 @@ func awaitChildInStep(t *testing.T, fail bool) awaitedChild {
 		return sdkAwaitChildOutput{}, err
 	})
 	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 3})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()

@@ -10,8 +10,8 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -149,7 +149,7 @@ func copiesRegistry() *workflow.Registry {
 }
 
 func TestChildRunsReadCopiesOfTheirParentsStreams(t *testing.T) {
-	for name, world := range map[string]workflow.World{"plain": localtest.New(t, copiesRegistry()), "encrypted": keyedWorld(t, copiesRegistry())} {
+	for name, world := range map[string]workflow.World{"plain": testsupport.New(t, copiesRegistry()), "encrypted": keyedWorld(t, copiesRegistry())} {
 		for _, fromStep := range []bool{false, true} {
 			label := name + "/from workflow code"
 			if fromStep {
@@ -250,7 +250,7 @@ func TestAnotherRunsReaderPassedToStartIsCopiedWhileItIsWritten(t *testing.T) {
 }
 
 func TestCopiedStreamsCopyTheReadersTheyHold(t *testing.T) {
-	world := localtest.New(t, copiesRegistry())
+	world := testsupport.New(t, copiesRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
 	source, err := workflow.Start(ctx, groupsInput{})
@@ -276,7 +276,7 @@ func TestCopiedStreamsCopyTheReadersTheyHold(t *testing.T) {
 }
 
 func TestByteStreamsAreCopiedAsTheyAre(t *testing.T) {
-	world := localtest.New(t, copiesRegistry())
+	world := testsupport.New(t, copiesRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
 	source, err := workflow.Start(ctx, bytesInput{})
@@ -312,7 +312,7 @@ func TestByteStreamsAreCopiedAsTheyAre(t *testing.T) {
 }
 
 func TestARefusedHookedStartCopiesNothing(t *testing.T) {
-	world := localtest.New(t, ticksRegistry(copiesRegistry()))
+	world := testsupport.New(t, ticksRegistry(copiesRegistry()))
 	ctx, source := startTicks(t, world)
 	held := workflow.ReaderFrom(slowly(1))
 	holder, err := workflow.Start(ctx, holdsStreamed{Numbers: held, Token: "copies:one"}, workflow.StartOptions{Hook: &workflow.StartHook{Token: "copies:one"}})
@@ -582,7 +582,7 @@ func copiesOf(t *testing.T, ctx context.Context, world workflow.World, runID str
 func TestAStepReturningAnotherRunsReaderCopiesTheStream(t *testing.T) {
 	for _, mode := range []string{"inline", "queued"} {
 		for name, newWorld := range map[string]func(*testing.T) workflow.World{
-			"plain":     func(t *testing.T) workflow.World { return localtest.New(t, relayRegistry()) },
+			"plain":     func(t *testing.T) workflow.World { return testsupport.New(t, relayRegistry()) },
 			"encrypted": func(t *testing.T) workflow.World { return keyedWorld(t, relayRegistry()) },
 		} {
 			for _, failOnce := range []bool{false, true} {
@@ -750,7 +750,7 @@ func TestAStepReturningASourceReaderPipesItIntoItsRun(t *testing.T) {
 }
 
 func TestAWorkflowReadingAChildsReaderReadsACopy(t *testing.T) {
-	for name, world := range map[string]workflow.World{"plain": localtest.New(t, relayRegistry()), "encrypted": keyedWorld(t, relayRegistry())} {
+	for name, world := range map[string]workflow.World{"plain": testsupport.New(t, relayRegistry()), "encrypted": keyedWorld(t, relayRegistry())} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 			defer cancel()

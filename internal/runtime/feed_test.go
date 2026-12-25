@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -53,7 +53,7 @@ func TestDeliveryWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog(t *
 	t.Setenv("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS", "3600000")
 	t.Setenv("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS", "3600000")
 
-	world := localtest.NewPushing(t, feedRegistry())
+	world := testsupport.New(t, feedRegistry(), testsupport.WithEventsFeed())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, feedInput{Token: "feed"})
@@ -76,7 +76,7 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 	t.Setenv("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS", "3600000")
 
 	registry := feedRegistry()
-	base := localtest.NewManual(t)
+	base := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer base.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), 30*time.Second)
 	defer cancel()
@@ -88,7 +88,7 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 	go func() { resumed <- workflow.ResumeHookWithRetries(ctx, "poll", "polled", 1000, 20*time.Millisecond) }()
 	// The delivery waits on its inline step until the poll brings it the
 	// payload.
-	message := base.QueuedMessages()[0]
+	message := base.Held()[0]
 	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(pollOnly{base})}).Execute(ctx, message.Message, message.Meta); err != nil {
 		select {
 		case resumeErr := <-resumed:
@@ -131,7 +131,7 @@ func TestDeliveryWaitingOnAnInlineStepReadsAnEventItsStepStartSkipped(t *testing
 	t.Setenv("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS", "3600000")
 
 	registry := feedRegistry()
-	base := localtest.NewManual(t)
+	base := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer base.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), 30*time.Second)
 	defer cancel()
@@ -142,7 +142,7 @@ func TestDeliveryWaitingOnAnInlineStepReadsAnEventItsStepStartSkipped(t *testing
 	// The hook's payload lands in the slot before the inline step's start,
 	// which the start's write skips over.
 	world := &resumeFirst{World: base, token: "skipped", payload: "skipped"}
-	message := base.QueuedMessages()[0]
+	message := base.Held()[0]
 	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(pollOnly{world})}).Execute(ctx, message.Message, message.Meta); err != nil {
 		t.Fatalf("delivery: %v", err)
 	}
