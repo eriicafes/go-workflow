@@ -534,7 +534,8 @@ func FromHook(hook worlds.Hook) protocol.Hook {
 		ResumeContext: protocol.HookResumeContext{
 			WorkflowName: hook.ResumeContext.WorkflowName, RunSpecVersion: uint32(hook.ResumeContext.RunSpecVersion),
 			DeploymentID: hook.ResumeContext.DeploymentID, EncryptionPublicKey: hook.ResumeContext.EncryptionPublicKey,
-			WorkflowCoreVersion: hook.ResumeContext.WorkflowCoreVersion,
+			WorkflowCoreVersion: hook.ResumeContext.WorkflowCoreVersion, NodeVersion: hook.ResumeContext.NodeVersion,
+			TraceCarrier: hook.ResumeContext.TraceCarrier,
 		},
 	}
 	if claim := hook.ClaimedFrom; claim != nil {
