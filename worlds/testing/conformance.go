@@ -1,3 +1,8 @@
+// Package testingworld holds the conformance suites a World implementation
+// runs from its own tests: Conformance runs the World contract against a
+// World, ConformanceShared runs it against two instances sharing one
+// backend, ConformanceDelivery runs runs through a World's queue, and
+// WorldVectors plays the World vectors of workflow-sdk-native against it.
 package testingworld
 
 import (
