@@ -47,6 +47,10 @@ type PayloadOptions struct {
 	// SpecVersion is the spec version of the run the payload is written
 	// into, which compresses it from version 5; zero is the core's.
 	SpecVersion int
+	// Reader is the resume context of another run the payload is written
+	// into: the payload is written at its spec version, in only the formats
+	// its recorded runtime reads, as the Workflow SDK's writers detect them.
+	Reader *HookResumeContext
 }
 
 // protection returns how options protect a payload.
@@ -119,6 +123,12 @@ func EncodeDevaluePayload(data []byte, options PayloadOptions) ([]byte, error) {
 	}
 	if options.SpecVersion > 0 {
 		wrap.SpecVersion = new(uint32(options.SpecVersion))
+	}
+	if reader := options.Reader; reader != nil {
+		if reader.RunSpecVersion > 0 {
+			wrap.SpecVersion = new(uint32(reader.RunSpecVersion))
+		}
+		wrap.Reader = &protocol.PayloadReader{WorkflowCoreVersion: reader.WorkflowCoreVersion, NodeVersion: reader.NodeVersion}
 	}
 	return pureBytes(protocol.PureCall{Wrap: wrap})
 }
