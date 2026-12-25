@@ -520,5 +520,9 @@ func TestCapabilitiesMintTheSpecVersionSent(t *testing.T) {
 // vectorDivergences lists the World vectors' calls the World answers
 // otherwise, as the backend does.
 var vectorDivergences = testingworld.Divergences{
+	"run_started on a running run appends nothing": {
+		2: "the backend refuses a run_started of a running run as run-already-started, as world-vercel's does, and the World answers it with no event and no run",
+		3: "the backend refuses a run_started of a running run as run-already-started, as world-vercel's does, and the World answers it with no event and no run",
+	},
 	"a lock_acquired that names no lock_created of its call is refused": {9: "a lock_acquired names its lock_created to the backend by slot alone, so a key other than its call's is not sent and not refused"},
 }

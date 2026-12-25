@@ -83,8 +83,13 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	result.LockHandoffs = append(result.LockHandoffs, handoffs...)
 	if runtime.RunAlreadyStarted(err) {
 		// A run_started of a started run appends nothing, and answers with
-		// the events after the writer's.
-		result = worlds.EventResult{}
+		// the run, as the Workflow SDK's Worlds do, and the events after the
+		// writer's.
+		run, readErr := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: worlds.ResolveDataAll})
+		if readErr != nil {
+			return worlds.EventResult{}, readErr
+		}
+		result = worlds.EventResult{Run: &run}
 		if input.EventCount == nil {
 			return result, nil
 		}

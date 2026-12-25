@@ -23,6 +23,10 @@ type sqsAPI interface {
 const (
 	// maxSQSDelay is the longest DelaySeconds SQS accepts.
 	maxSQSDelay = 15 * time.Minute
+	// maxSQSOnlyDelay is the furthest ahead a delivery may be due without
+	// Config.Scheduler: SQS reaches it in hops of maxSQSDelay, its message
+	// sent again on each early arrival.
+	maxSQSOnlyDelay = time.Hour
 	// maxSQSVisibility is the longest visibility timeout SQS accepts.
 	maxSQSVisibility = 12 * time.Hour
 	// visibilityHeartbeat is how often a running delivery extends its
@@ -34,6 +38,27 @@ const (
 	// redelivers it.
 	maxRetryBackoff = 15 * time.Minute
 )
+
+// errDueBeyondSQS refuses, without Config.Scheduler, a delivery due more
+// than maxSQSOnlyDelay ahead.
+var errDueBeyondSQS error = dueBeyondSQSError{}
+
+type dueBeyondSQSError struct{}
+
+func (dueBeyondSQSError) Error() string {
+	return "workflow/aws: a delivery due more than 1h ahead requires Config.Scheduler"
+}
+
+func (dueBeyondSQSError) Unwrap() error { return worlds.ErrQueueDelayUnsupported }
+
+// waitBeyond reports whether message is a hop of the timer of a wait due
+// after limit.
+func waitBeyond(message worlds.QueuePayload, limit time.Time) bool {
+	if !message.Intermediate() {
+		return false
+	}
+	return message.WorkflowInvoke.WaitContinuation.ResumeAt.After(limit)
+}
 
 // queueMessage is the SQS and Scheduler message body. The queue item stays
 // authoritative, and the body only identifies it, with its message when it

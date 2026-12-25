@@ -231,8 +231,11 @@ mux.Handle(core.WebhookPath+"{token}", awsworld.Webhook(world))
 lambdaurl.Start(mux)
 ```
 
-SQS delays deliveries by at most 15 minutes. Set `Config.Scheduler` to deliver
-work due later through EventBridge Scheduler.
+SQS delays deliveries by at most 15 minutes, and without `Config.Scheduler` the
+World reaches an hour in 15-minute hops and refuses a delivery due later,
+failing its run. Set `Config.Scheduler` to deliver work due later through
+EventBridge Scheduler, where waits hop every 23 hours as the Workflow SDK's
+do; retention needs it too.
 
 ### Retention
 

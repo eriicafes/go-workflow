@@ -57,7 +57,7 @@ building `awsworld.Config` directly.
 | `visibility_timeout_seconds` | `360` | Keep above the worker Lambda timeout. |
 | `message_retention_seconds` | `1209600` | Queue and dead-letter retention (14 days, the SQS maximum). |
 | `max_receive_count` | `50` | Deliveries before a message moves to the dead-letter queue. Must exceed the runtime's 48, so it fails the run first. |
-| `enable_scheduler` | `true` | Create the schedule group and Scheduler role. Without them, deliveries due more than 15 minutes ahead fail. |
+| `enable_scheduler` | `true` | Create the schedule group and Scheduler role. Without them, deliveries due more than an hour ahead fail. |
 | `worker_function_name` | `null` | Worker Lambda; creates the event source mapping when set. |
 | `batch_size` | `10` | Messages per worker invocation. |
 | `maximum_concurrency` | `null` | Cap on concurrent worker invocations (2-1000). |

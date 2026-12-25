@@ -107,11 +107,10 @@ func (d *delivery) awaitSteps(ctx, stepsCtx context.Context, await protocol.Next
 // and tells the feed the delivery wrote. The core replays for the other
 // writers' events a write reports from the slots it skipped, so the feed
 // needn't wake it for them.
-func (d *delivery) observe(answers []protocol.HostInput) {
+func (d *delivery) observe(answers []protocol.EffectCompletion) {
 	wrote := false
-	for _, answer := range answers {
-		completed := answer.EffectCompleted
-		if completed == nil || completed.Result.Ok == nil {
+	for _, completed := range answers {
+		if completed.Result.Ok == nil {
 			continue
 		}
 		result := completed.Result.Ok
@@ -120,14 +119,12 @@ func (d *delivery) observe(answers []protocol.HostInput) {
 			d.know(result.Events.Data)
 		case result.Event != nil:
 			wrote = true
-			d.know([]protocol.Event{result.Event.Event})
-			d.know(result.Event.Events)
+			d.knowAppended(result.Event)
 		case result.EventBatch != nil:
 			wrote = true
 			for _, item := range result.EventBatch.Results {
 				if item.Ok != nil {
-					d.know([]protocol.Event{item.Ok.Event})
-					d.know(item.Ok.Events)
+					d.knowAppended(item.Ok)
 				}
 			}
 			d.know(result.EventBatch.Events)
@@ -148,6 +145,15 @@ func (d *delivery) know(events []protocol.Event) {
 		}
 		d.knownSlot++
 	}
+}
+
+// knowAppended records the events a write's result reports: the one it
+// appended, when it appended one, and those of the slots it skipped.
+func (d *delivery) knowAppended(result *protocol.EventResult) {
+	if result.Event != nil {
+		d.know([]protocol.Event{*result.Event})
+	}
+	d.know(result.Events)
 }
 
 // close stops the feed. It does not wait for steps still running.

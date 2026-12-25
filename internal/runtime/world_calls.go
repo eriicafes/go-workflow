@@ -95,7 +95,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
-		return protocol.WorldResult{Event: &protocol.EventResult{Event: converted}}, nil
+		return protocol.WorldResult{Event: &protocol.EventResult{Event: &converted}}, nil
 	case request.EventsCreate != nil:
 		result, err := createEvent(ctx, world, request.EventsCreate.Input, forCore)
 		if err != nil {
@@ -206,11 +206,6 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 	if err != nil {
 		return protocol.EventResult{}, err
 	}
-	if created.EventID == "" && event.EventType == worlds.EventTypeRunStarted {
-		// A World accepts a run_started of a run that started without
-		// appending it, where the SDK's Worlds refuse it.
-		return protocol.EventResult{}, errRunAlreadyStarted
-	}
 	if event.EventType == worlds.EventTypeRunStarted && created.Run != nil {
 		// The core takes the run a run_started answers with in place of
 		// reading it, so the delivery's span records it here.
@@ -218,9 +213,6 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 	}
 	return fromEventResult(runID, event, created)
 }
-
-// errRunAlreadyStarted is a run_started of a run that started.
-var errRunAlreadyStarted = errors.New("workflow: run already started")
 
 // createRunEvent creates run runID from a run_created event.
 func createRunEvent(ctx context.Context, world worlds.World, runID worlds.RunID, event worlds.EventsCreateRequest) (protocol.EventResult, error) {
@@ -246,9 +238,13 @@ func createRunEvent(ctx context.Context, world worlds.World, runID worlds.RunID,
 // ReadEventEntity sets the entity an event changed on result when the World
 // answered without it, reading it as a caller of such a World does: the run
 // of a run event or a hook_conflict, the step of a step event, and the hook
-// of a hook_received.
+// of a hook_received. An answer without an event, as a run_started of a
+// started run's, has none.
 func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.EventResult) error {
 	event := result.Event
+	if event == nil {
+		return nil
+	}
 	switch worlds.EventType(event.EventType) {
 	case worlds.EventTypeRunCreated, worlds.EventTypeRunStarted, worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled, worlds.EventTypeAttrSet, worlds.EventTypeHookConflict:
 		if result.Run != nil {
@@ -363,9 +359,14 @@ func fromEventResult(runID worlds.RunID, event worlds.EventsCreateRequest, creat
 	if tick := created.LockTick; tick != nil {
 		result.LockTick = &protocol.LockTickRef{ID: tick.ID, At: timestamp(tick.At)}
 	}
-	var err error
-	if result.Event, err = FromEvent(written); err != nil {
-		return protocol.EventResult{}, err
+	// A run_started of a run that started appends no event, and the result
+	// holds the run alone, as the SDK's Worlds answer it.
+	if written.EventID != "" {
+		appended, err := FromEvent(written)
+		if err != nil {
+			return protocol.EventResult{}, err
+		}
+		result.Event = &appended
 	}
 	for _, event := range created.Events {
 		converted, err := FromEvent(event)
@@ -441,6 +442,10 @@ func worldError(err error) *protocol.WorldError {
 		failure.Code, failure.Sentinel = "invalid_argument", lockRefused.Code
 	case errors.Is(err, worlds.ErrEventInvalid):
 		failure.Code = "invalid_argument"
+	case errors.Is(err, worlds.ErrQueueDelayUnsupported):
+		// A message due beyond the World's queue, which the core fails the
+		// run for, since no retry brings it closer.
+		failure.Code, failure.Sentinel = "invalid_argument", "queue_delay_unsupported"
 	case errors.Is(err, worlds.ErrAttributeInvalid):
 		// A write past the run's attribute limits, which only the World can
 		// check and no replay can fix.

@@ -61,22 +61,23 @@ type Config struct {
 	// World's deliveries. It is required.
 	QueueURL string
 	// Scheduler, when set, delivers work due more than 15 minutes ahead, beyond
-	// the SQS delay limit. Without it, such a delivery is sent with a 15-minute
-	// delay and sent again on each early arrival until it is due.
+	// the SQS delay limit. Without it, a delivery due up to an hour ahead is
+	// sent with a 15-minute delay and sent again on each early arrival until
+	// it is due, and one due later is refused: a run whose sleep, retry, rate
+	// limit wait, or hook or lock timeout is due more than an hour ahead
+	// fails, as does a hook whose token is retained more than an hour.
 	Scheduler *SchedulerConfig
 	// DataRetention is how long after a run finishes its data is deleted:
 	// its inputs, outputs, errors, event payloads, hook metadata and stream
 	// chunks. The run's items are kept and read as expired. Zero keeps the
 	// data. A run created with $retention "0" loses its data as it finishes,
-	// whatever DataRetention is. DataRetention over 15 minutes requires
-	// Scheduler.
+	// whatever DataRetention is. DataRetention requires Scheduler.
 	DataRetention time.Duration
 	// MetadataRetention is how long after a run finishes the run and every
 	// item of it are deleted, by the run's expiry delivery. A run with a hook
 	// whose token is still retained keeps its items until that retention
 	// ends, and every run until its ID's 24-hour creation window has closed.
-	// Zero keeps the runs. MetadataRetention over 15 minutes requires
-	// Scheduler.
+	// Zero keeps the runs. MetadataRetention requires Scheduler.
 	MetadataRetention time.Duration
 	// EncryptionKeys are the root keys run payloads are encrypted with, each
 	// from the run creation time its From names, so a key is rotated by
@@ -186,10 +187,10 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 	switch {
 	case config.DataRetention < 0 || config.MetadataRetention < 0:
 		return nil, errors.New("workflow/aws: retention cannot be negative")
-	case config.DataRetention > maxSQSDelay && config.Scheduler == nil:
-		return nil, errors.New("workflow/aws: DataRetention over 15 minutes requires Scheduler")
-	case config.MetadataRetention > maxSQSDelay && config.Scheduler == nil:
-		return nil, errors.New("workflow/aws: MetadataRetention over 15 minutes requires Scheduler")
+	case config.DataRetention > 0 && config.Scheduler == nil:
+		return nil, errors.New("workflow/aws: DataRetention requires Config.Scheduler")
+	case config.MetadataRetention > 0 && config.Scheduler == nil:
+		return nil, errors.New("workflow/aws: MetadataRetention requires Config.Scheduler")
 	case config.MaxLockWaiters < 0 || config.MaxLockConcurrency < 0 || config.MaxRunEndRecords < 0:
 		return nil, errors.New("workflow/aws: lock and run end limits cannot be negative")
 	}
@@ -243,8 +244,12 @@ func (w *World) Capabilities() worlds.Capabilities {
 func (w *World) Features() worlds.Features {
 	features := worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true}
 	if w.scheduler == nil {
-		// Without Scheduler a delivery is due within SQS's delay limit.
+		// Without Scheduler a wait's timer hops within SQS's longest delay,
+		// and the queue refuses a delivery due more than maxSQSOnlyDelay
+		// ahead.
 		features.MaxQueueDelay = maxSQSDelay
+	} else {
+		features.MaxQueueDelay = worlds.WaitContinuationMaxDelay
 	}
 	return features
 }

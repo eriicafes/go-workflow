@@ -91,6 +91,10 @@ var (
 	// its orchestrator completes. Waking the run asks the orchestrator to
 	// complete the wait instead.
 	ErrWaitCompletionOutOfBand = errors.New("workflow: wait_completed is written only by the run's orchestrator")
+	// ErrQueueDelayUnsupported is returned for a message due further ahead
+	// than the World's queue reaches. The runtime fails the run that queued
+	// it, since no retry brings the message closer.
+	ErrQueueDelayUnsupported = errors.New("workflow: the World's queue does not reach a message due that far ahead")
 )
 
 func init() {

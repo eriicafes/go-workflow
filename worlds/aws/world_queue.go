@@ -48,7 +48,12 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.Que
 	publishDelay := delay
 	if w.scheduler == nil {
 		// Without Scheduler a message due later than SQS's longest delay
-		// arrives after it, early, and deliver sends it again for the rest.
+		// arrives after it, early, and deliver sends it again for the rest,
+		// up to maxSQSOnlyDelay. A wait's timer hops every maxSQSDelay, and
+		// one for a wait due later is refused with the rest.
+		if delay > maxSQSOnlyDelay || waitBeyond(input.Message, time.Now().Add(maxSQSOnlyDelay)) {
+			return worlds.QueueResult{}, errDueBeyondSQS
+		}
 		publishDelay = min(delay, maxSQSDelay)
 	}
 	id := ulid.Make().String()

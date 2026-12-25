@@ -2,8 +2,10 @@ package sdkdrift
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -87,11 +89,11 @@ func TestCheckSurfaceReportsWhatIsNotAccountedFor(t *testing.T) {
 }
 
 func TestGoIdentifiersNamesMembersAndEmbeddedMethods(t *testing.T) {
-	identifiers, err := GoIdentifiers(map[string]string{"worlds": filepath.Join("..", "..", "worlds"), "rpc": filepath.Join("..", "..", "worlds", "rpc")})
+	identifiers, err := GoIdentifiers(map[string]string{"worlds": filepath.Join("..", "..", "worlds"), "rpc": filepath.Join("..", "..", "worlds", "rpc"), "protocol": protocolDir(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"worlds.World", "worlds.World.RunsGet", "worlds.Storage.EventsCreate", "worlds.Capabilities.Locks", "rpc.Handler", "worlds.SpecVersion"} {
+	for _, name := range []string{"worlds.World", "worlds.World.RunsGet", "worlds.Storage.EventsCreate", "worlds.Capabilities", "protocol.Capabilities.Locks", "rpc.Handler", "worlds.SpecVersion"} {
 		if !identifiers[name] {
 			t.Errorf("%s not found", name)
 		}
@@ -113,6 +115,7 @@ func TestSDKSurfaceIsAccountedFor(t *testing.T) {
 		"workflow": filepath.Join("..", ".."),
 		"worlds":   filepath.Join("..", "..", "worlds"),
 		"rpc":      filepath.Join("..", "..", "worlds", "rpc"),
+		"protocol": protocolDir(t),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -135,4 +138,15 @@ func TestSDKSurfaceIsAccountedFor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// protocolDir returns the directory of the native core's protocol package,
+// which declares the types worlds aliases, such as worlds.Capabilities.
+func protocolDir(t *testing.T) string {
+	t.Helper()
+	output, err := exec.Command("go", "list", "-f", "{{.Dir}}", "github.com/eriicafes/workflow-sdk-native/go/protocol").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(output))
 }

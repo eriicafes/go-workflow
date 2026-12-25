@@ -114,8 +114,9 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		Now:             r.now(),
 		Entropy:         make(protocol.Payload, 32),
 		DeploymentID:    r.world.DeploymentID(),
-		Capabilities:    capabilities(r.world),
-		Features:        features(r.world),
+		Capabilities:    new(r.world.Capabilities()),
+		Methods:         methods(r.world),
+		MaxQueueDelayMs: maxQueueDelay(r.world),
 		Registry:        registry(functions),
 		Limits:          limits(ctx),
 	}
@@ -147,27 +148,28 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		if err := protocol.Unmarshal(output, &next); err != nil {
 			return protocol.NextDone{}, fmt.Errorf("workflow: decode the core's request: %w", err)
 		}
-		var answers []protocol.HostInput
+		var answer protocol.HostInput
 		switch {
 		case next.Done != nil:
 			r.reportRunEnds(ctx, meta, d.ends)
 			return *next.Done, nil
 		case next.Effects != nil:
-			answers = r.effects(ctx, next.Effects.Effects)
-			d.observe(answers)
-			d.ends = append(d.ends, runEnds(next.Effects.Effects, answers)...)
+			completed := r.effects(ctx, next.Effects.Effects)
+			d.observe(completed)
+			d.ends = append(d.ends, runEnds(next.Effects.Effects, completed)...)
+			answer = protocol.HostInput{EffectsCompleted: &protocol.HostInputEffectsCompleted{Completed: completed}}
 		case next.Activate != nil:
 			result, err := d.activate(ctx, functions.Workflows, *next.Activate)
 			if err != nil {
 				return protocol.NextDone{}, err
 			}
-			answers = append(answers, protocol.HostInput{Yield: &protocol.HostInputYield{Result: result}})
+			answer = protocol.HostInput{Yield: &protocol.HostInputYield{Result: result}}
 		case next.AwaitSteps != nil:
-			answer, err := d.awaitSteps(ctx, stepsCtx, *next.AwaitSteps)
+			stepsAnswer, err := d.awaitSteps(ctx, stepsCtx, *next.AwaitSteps)
 			if err != nil {
 				return protocol.NextDone{}, err
 			}
-			answers = append(answers, answer)
+			answer = stepsAnswer
 		case next.Wait != nil:
 			wait := timeOf(next.Wait.Until).Sub(r.Now())
 			select {
@@ -175,26 +177,24 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 				return protocol.NextDone{}, ctx.Err()
 			case <-time.After(wait):
 			}
-			answers = append(answers, protocol.HostInput{Woke: &protocol.HostInputWoke{}})
+			answer = protocol.HostInput{Woke: &protocol.HostInputWoke{}}
 		default:
 			return protocol.NextDone{}, errors.New("workflow: the core asked for something the runtime does not know")
 		}
-		for _, answer := range answers {
-			message, err := protocol.Marshal(protocol.HostMessage{Now: r.now(), Input: answer})
-			if err != nil {
-				return protocol.NextDone{}, err
-			}
-			if output, err = s.send(ctx, message); err != nil {
-				return protocol.NextDone{}, err
-			}
+		message, err := protocol.Marshal(protocol.HostMessage{Now: r.now(), Input: answer})
+		if err != nil {
+			return protocol.NextDone{}, err
+		}
+		if output, err = s.send(ctx, message); err != nil {
+			return protocol.NextDone{}, err
 		}
 	}
 }
 
 // effects makes the World calls the native core asked for, at once. A lone
 // call runs on the delivery's goroutine.
-func (r *Runtime) effects(ctx context.Context, effects []protocol.Effect) []protocol.HostInput {
-	answers := make([]protocol.HostInput, len(effects))
+func (r *Runtime) effects(ctx context.Context, effects []protocol.Effect) []protocol.EffectCompletion {
+	answers := make([]protocol.EffectCompletion, len(effects))
 	if len(effects) == 1 {
 		answers[0] = r.inlineEffect(ctx, effects[0])
 		return answers
@@ -208,15 +208,15 @@ func (r *Runtime) effects(ctx context.Context, effects []protocol.Effect) []prot
 }
 
 // effect makes one World call and returns its answer.
-func (r *Runtime) effect(ctx context.Context, effect protocol.Effect) protocol.HostInput {
-	return protocol.HostInput{EffectCompleted: &protocol.HostInputEffectCompleted{ID: effect.ID, Result: callWorld(ctx, r.world, effect.Call, true)}}
+func (r *Runtime) effect(ctx context.Context, effect protocol.Effect) protocol.EffectCompletion {
+	return protocol.EffectCompletion{ID: effect.ID, Result: callWorld(ctx, r.world, effect.Call, true)}
 }
 
 // inlineEffect makes one World call on the calling goroutine. A panic in
 // the call ends the process, as it does in a call on a goroutine of its
 // own, rather than unwinding into the delivery's caller, which may recover
 // it: the panic is raised again on a new goroutine with the call's stack.
-func (r *Runtime) inlineEffect(ctx context.Context, effect protocol.Effect) protocol.HostInput {
+func (r *Runtime) inlineEffect(ctx context.Context, effect protocol.Effect) protocol.EffectCompletion {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			stack := debug.Stack()
@@ -493,51 +493,47 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 	return reply, nil
 }
 
-// capabilities returns the capabilities world declares, which the native
-// core relies on.
-func capabilities(world worlds.World) *protocol.Capabilities {
-	capabilities := world.Capabilities()
-	return &protocol.Capabilities{
-		HookRetention:       active(capabilities.HookRetention),
-		AtomicStartHook:     active(capabilities.AtomicStartHook),
-		MaxConcurrency:      capabilities.MaxConcurrency,
-		InBandFence:         capabilities.InBandFence,
-		ConsumedThrough:     capabilities.ConsumedThrough,
-		BatchOutcomeBarrier: capabilities.BatchOutcomeBarrier,
-		RateLimits:          capabilities.RateLimits,
-		RateEventsInBatch:   capabilities.RateEventsInBatch,
-		Locks:               capabilities.Locks,
-		LockTicks:           capabilities.LockTicks,
-		HookResumeDedup:     capabilities.HookResumeDedup,
-		ResolvedHookResume:  capabilities.ResolvedHookResume,
-		HookForceClaim:      capabilities.HookForceClaim,
-		DeploymentAffinity:  capabilities.DeploymentAffinity,
-	}
-}
-
-// features returns the optional members world declares, which the native
-// core may use.
-func features(world worlds.World) *protocol.Features {
+// methods returns the dotted names of the Workflow SDK World methods world
+// has, by its features, from which the native core takes the members it
+// uses.
+func methods(world worlds.World) []string {
 	declared := world.Features()
-	features := &protocol.Features{
-		Analytics:      declared.Analytics,
-		CreateBatch:    declared.CreateBatch,
-		DeleteData:     declared.DeleteData,
-		RegionalRunIDs: declared.RegionalRunIDs,
-		SetAttributes:  declared.SetAttributes,
+	var methods []string
+	for _, method := range featureMethods {
+		if method.has(declared) {
+			methods = append(methods, method.name)
+		}
 	}
-	if declared.MaxQueueDelay > 0 {
-		delay := uint64(declared.MaxQueueDelay.Milliseconds())
-		features.MaxQueueDelayMs = &delay
-	}
-	return features
+	return methods
 }
 
-func active(capability *worlds.Active) *protocol.Active {
-	if capability == nil {
+// featureMethods names the Workflow SDK World method each feature stands
+// for.
+var featureMethods = []struct {
+	name string
+	has  func(worlds.Features) bool
+}{
+	{"analytics.*", func(f worlds.Features) bool { return f.Analytics }},
+	{"runs.experimentalSetAttributes", func(f worlds.Features) bool { return f.SetAttributes }},
+	{"runs.deleteDataMany", func(f worlds.Features) bool { return f.DeleteData }},
+	{"regionForRunId", func(f worlds.Features) bool { return f.RegionalRunIDs }},
+	{"events.createBatch", func(f worlds.Features) bool { return f.CreateBatch }},
+	{"getManifest", func(f worlds.Features) bool { return f.Manifest }},
+	{"streams.get", func(f worlds.Features) bool { return f.StreamRead }},
+	{"experimental_usage.*", func(f worlds.Features) bool { return f.Usage }},
+	{"runs.getMany", func(f worlds.Features) bool { return f.GetMany }},
+	{"runs.cancelMany", func(f worlds.Features) bool { return f.CancelMany }},
+	{"events.subscribe", func(f worlds.Features) bool { return f.EventsFeed }},
+}
+
+// maxQueueDelay returns the furthest ahead world's queue takes a message,
+// when it has a limit.
+func maxQueueDelay(world worlds.World) *protocol.Millis {
+	delay := world.Features().MaxQueueDelay
+	if delay <= 0 {
 		return nil
 	}
-	return &protocol.Active{Active: capability.Active}
+	return new(protocol.Millis(delay.Milliseconds()))
 }
 
 // registry lists the workflows and steps of functions.

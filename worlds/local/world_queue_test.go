@@ -443,10 +443,12 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 	}
 }
 
+// The queue takes a message due any time ahead, and declares the Workflow
+// SDK's limit so long waits hop as the SDK's do on every World.
 func TestFeaturesReportTheQueueContract(t *testing.T) {
 	t.Parallel()
 	capabilities := (&World{}).Features()
-	if capabilities.MaxQueueDelay != 0 {
+	if capabilities.MaxQueueDelay != worlds.WaitContinuationMaxDelay {
 		t.Fatalf("capabilities = %+v", capabilities)
 	}
 }

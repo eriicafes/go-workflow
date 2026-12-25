@@ -34,6 +34,32 @@ func TestLimitsReadTheReplayTimeoutAndEventCeilingFromTheEnvironment(t *testing.
 	}
 }
 
+func TestLimitsReadTheWaitHopsFromTheEnvironment(t *testing.T) {
+	for _, test := range []struct {
+		name, maxDelay, threshold   string
+		wantMaxDelay, wantThreshold int64 // -1 for unset
+	}{
+		{name: "unset", wantMaxDelay: -1, wantThreshold: -1},
+		{name: "set", maxDelay: "60", threshold: "7.5", wantMaxDelay: 60000, wantThreshold: 7500},
+		{name: "below minimum", maxDelay: "0", threshold: "-3", wantMaxDelay: 1000, wantThreshold: 0},
+		{name: "invalid", maxDelay: "1.5", threshold: "soon", wantMaxDelay: -1, wantThreshold: -1},
+		{name: "infinite", maxDelay: "Inf", threshold: "NaN", wantMaxDelay: -1, wantThreshold: -1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", test.maxDelay)
+			t.Setenv("WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", test.threshold)
+			got := limits(context.Background())
+			check := func(field string, value *protocol.Millis, want int64) {
+				if (value == nil) != (want < 0) || value != nil && int64(*value) != want {
+					t.Errorf("%s = %v, want %d", field, value, want)
+				}
+			}
+			check("WaitContinuationMaxDelay", got.WaitContinuationMaxDelay, test.wantMaxDelay)
+			check("NearElapsedWaitThreshold", got.NearElapsedWaitThreshold, test.wantThreshold)
+		})
+	}
+}
+
 func TestLimitsReadTheInlineStepLimitsFromTheEnvironment(t *testing.T) {
 	for _, test := range []struct {
 		name, steps, timeout, margin string

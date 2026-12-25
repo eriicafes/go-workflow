@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,7 +19,8 @@ const maxInlineStepsLimit = 16
 
 // limits returns the delivery's execution limits, as the Workflow SDK sets
 // them from the environment: the inline step limit, window and margin, the
-// replay timeout and the event ceiling. The native core's defaults apply to
+// replay timeout, the event ceiling, and the longest hop and near-elapsed
+// threshold of waits. The native core's defaults apply to
 // the rest. Without WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's
 // deadline as the SDK's follows the runtime deadline.
 func limits(ctx context.Context) *protocol.Limits {
@@ -28,7 +30,37 @@ func limits(ctx context.Context) *protocol.Limits {
 		InlineStepDeadlineMargin: inlineStepDeadlineMargin(),
 		ReplayTimeout:            replayTimeout(),
 		MaxEvents:                maxEventsOverride(),
+		WaitContinuationMaxDelay: envSeconds("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", true, 1),
+		NearElapsedWaitThreshold: envSeconds("WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", false, 0),
 	}
+}
+
+// envSeconds returns the seconds the variable name sets, in milliseconds, as
+// the Workflow SDK's envNumber reads them, or nil for the native core's
+// default: a value that isn't a finite number, or an integer when integer
+// is set, is ignored, and one below min is clamped to it. The longest hop of
+// a wait's timer it sets applies only when it is below the World's
+// MaxQueueDelay.
+func envSeconds(name string, integer bool, min float64) *protocol.Millis {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil
+	}
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsInf(seconds, 0) || math.IsNaN(seconds) || integer && seconds != math.Trunc(seconds) {
+		kind := "finite number"
+		if integer {
+			kind = "finite integer"
+		}
+		warnEnvOnce(raw, "workflow: ignoring "+name+": not a "+kind+"; using default")
+		return nil
+	}
+	if seconds < min {
+		warnEnvOnce(raw, "workflow: "+name+" below minimum; clamped")
+		seconds = min
+	}
+	ms := protocol.Millis(math.Min(seconds*1000, math.MaxInt64))
+	return &ms
 }
 
 // maxInlineSteps returns how many new steps a flow runs inline at once, as
