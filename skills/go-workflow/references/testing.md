@@ -60,8 +60,8 @@ stream closes; a reader of the run's own stream keeps its name.
 
 ## Workflow tests
 
-Use `testingworld` (`github.com/eriicafes/go-workflow/worlds/testing`) inside
-a `testing/synctest` bubble. `testingworld.New(t)` opens a Local World in the
+Use `workflowtest` (`github.com/eriicafes/go-workflow/workflowtest`) inside
+a `testing/synctest` bubble. `workflowtest.New(t)` opens a Local World in the
 test's temporary directory that runs every delivery in-process, and closes it
 when the test ends. Open it with the bubble's `t` so its workers and timers use
 the fake clock:
@@ -69,7 +69,7 @@ the fake clock:
 ```go
 func TestGreeting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := testingworld.New(t)
+		w := workflowtest.New(t)
 
 		ctx := w.Context(t.Context())
 		run, err := workflow.Start(ctx, GreetingInput{Name: "Ada"})
@@ -88,7 +88,7 @@ func TestGreeting(t *testing.T) {
 ```
 
 Import `testing`, `testing/synctest`, the root SDK, and
-`testingworld "github.com/eriicafes/go-workflow/worlds/testing"`. This example is a test in
+`github.com/eriicafes/go-workflow/workflowtest`. This example is a test in
 the workflows package, with a `//use:workflow` workflow `greeting` and a
 `GreetingInput` type whose marker declares a string output; adapt them to the
 application's package. The World executes `workflow.Registered()`, which holds
@@ -97,16 +97,14 @@ workflow functions in isolation, register them by hand in a registry of their
 own, whose zero value is ready to use: `registry := new(workflow.Registry)`,
 then `workflow.Register(registry, greeting)` and
 `workflow.RegisterStep(registry, ...)` for each step, and open the World with
-`testingworld.New(t, testingworld.WithExecutor(registry))`.
-`testingworld.WithConfig` changes the Local World's `Config` and
-`testingworld.WithClock` its `Config.Now`.
+`workflowtest.New(t, workflowtest.WithExecutor(registry))`.
 
 The World's helpers match `@workflow/vitest`:
 
 - `w.WaitForSleep(ctx, run)` returns the correlation ID of the run's pending
   sleep, skipping one a `WakeUp` is already completing; pass it to
   `run.WakeUp(ctx, workflow.StopSleepOptions{CorrelationIDs: []string{id}})`.
-- `w.WaitForHook(ctx, run, testingworld.WaitForHookOptions{Token: ..., NotHookID: ...})`
+- `w.WaitForHook(ctx, run, workflowtest.WaitForHookOptions{Token: ..., NotHookID: ...})`
   returns a hook that hasn't received a payload, skipping system hooks; resume
   it with `workflow.ResumeHook(ctx, hook.Token, value)`.
 - `w.ResumeWebhook(token, request)` sends an `*http.Request` to a webhook in
@@ -114,7 +112,7 @@ The World's helpers match `@workflow/vitest`:
   response, or 404 for an unknown token).
 - `w.Events(ctx, run)` returns the run's event log, oldest first.
 
-The wait helpers fail with `testingworld.ErrWaitTimeout` after 30 seconds,
+The wait helpers fail with `workflowtest.ErrWaitTimeout` after 30 seconds,
 reading every 100ms (`Timeout`, `PollInterval` options); inside the bubble
 that is fake time.
 

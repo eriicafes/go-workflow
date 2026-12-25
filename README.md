@@ -546,16 +546,15 @@ depth.
 
 ## Testing
 
-[`testingworld`](worlds/testing) (`worlds/testing`) tests workflows end to
-end, as the Workflow SDK's `@workflow/vitest` does. `testingworld.New(t)` opens
-a Local World in the test's temporary directory that runs every delivery
+[`workflowtest`](workflowtest) tests workflows end to end, as the Workflow
+SDK's `@workflow/vitest` does. `workflowtest.New(t)` opens a Local World in the test's temporary directory that runs every delivery
 in-process with `workflow.Registered()`, and closes it when the test ends.
 Inside a `testing/synctest` bubble, sleeps and retry delays of any length pass
 on the fake clock.
 
 ```go
 synctest.Test(t, func(t *testing.T) {
-	w := testingworld.New(t)
+	w := workflowtest.New(t)
 	ctx := w.Context(t.Context())
 	run, err := workflow.Start(ctx, ReviewOrder{OrderID: "42"})
 	if err != nil {
@@ -575,7 +574,8 @@ synctest.Test(t, func(t *testing.T) {
 
 `WaitForSleep` returns a pending sleep's ID for `run.WakeUp`, `ResumeWebhook`
 sends a webhook a request in process, and `Events` reads a run's log. The
-package also holds the conformance suites a World implementation runs. The
+conformance suites a World implementation runs are in
+[`testingworld`](worlds/testing) (`worlds/testing`). The
 [Testing guide](https://go-workflow.vercel.app/docs/testing) covers it.
 
 ## Development

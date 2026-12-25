@@ -4,9 +4,9 @@ description: "End-to-end tests on a test Local World with a fake clock."
 icon: FlaskConical
 ---
 
-Test workflows end to end with `testingworld`
-(`github.com/eriicafes/go-workflow/worlds/testing`), the Go counterpart of the
-Workflow SDK's `@workflow/vitest`. `testingworld.New` opens a
+Test workflows end to end with `workflowtest`
+(`github.com/eriicafes/go-workflow/workflowtest`), the Go counterpart of the
+Workflow SDK's `@workflow/vitest`. `workflowtest.New` opens a
 [Local World](/docs/worlds/local) in the test's temporary directory that runs
 every delivery in-process, and closes it when the test ends. Inside a
 [`testing/synctest`](https://pkg.go.dev/testing/synctest) bubble it runs on a
@@ -27,12 +27,12 @@ import (
 	"testing/synctest"
 
 	"github.com/eriicafes/go-workflow"
-	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+	"github.com/eriicafes/go-workflow/workflowtest"
 )
 
 func TestGenerateReport(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := testingworld.New(t)
+		w := workflowtest.New(t)
 
 		ctx := w.Context(t.Context())
 		run, err := workflow.Start(ctx, GenerateReport{Topic: "go"})
@@ -56,20 +56,15 @@ func TestGenerateReport(t *testing.T) {
 `workflow.ResumeHook` and a run's methods read; `w.Client()` returns it. The
 World embeds the `*localworld.World`, so its methods read the runs directly.
 
-| Option | What it does |
-| --- | --- |
-| `testingworld.WithExecutor(registry)` | Executes deliveries with `registry`, such as a `workflow.Registry` of some workflows, rather than `workflow.Registered()`. |
-| `testingworld.WithConfig(func(*localworld.Config))` | Changes the Local World's `Config` before it opens. |
-| `testingworld.WithClock(now)` | Decides the World's calls by `now`, as `Config.Now` does. |
-
 To test workflow functions in isolation, register them in a registry of their
-own, whose zero value is ready to use:
+own, whose zero value is ready to use, and execute deliveries with it with
+`workflowtest.WithExecutor` rather than `workflow.Registered()`:
 
 ```go
 registry := new(workflow.Registry)
 workflow.Register(registry, generateReport)
 workflow.RegisterStep(registry, render)
-w := testingworld.New(t, testingworld.WithExecutor(registry))
+w := workflowtest.New(t, workflowtest.WithExecutor(registry))
 ```
 
 <Callout type="warn" title="Open the World inside the bubble">
@@ -112,7 +107,7 @@ func monthly(ctx context.Context, input Monthly) (MonthlyResult, error) {
 ```go
 func TestMonthly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := testingworld.New(t)
+		w := workflowtest.New(t)
 
 		ctx := w.Context(t.Context())
 		run, err := workflow.Start(ctx, Monthly{CustomerID: "c_1"})
@@ -179,7 +174,7 @@ and returns it, skipping the framework's own hooks. Resume it right after:
 
 ```go
 synctest.Test(t, func(t *testing.T) {
-	w := testingworld.New(t)
+	w := workflowtest.New(t)
 
 	ctx := w.Context(t.Context())
 	run, err := workflow.Start(ctx, ReviewOrder{OrderID: "42"})
@@ -187,7 +182,7 @@ synctest.Test(t, func(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hook, err := w.WaitForHook(ctx, run, testingworld.WaitForHookOptions{Token: "approve:42"})
+	hook, err := w.WaitForHook(ctx, run, workflowtest.WaitForHookOptions{Token: "approve:42"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +205,7 @@ synctest.Test(t, func(t *testing.T) {
 `WaitForHookOptions.Token` waits for the hook with that token, and
 `NotHookID` skips a hook seen before, when a workflow creates several hooks
 with the same token. The wait helpers give up with
-`testingworld.ErrWaitTimeout` after 30 seconds, reading the run every 100ms;
+`workflowtest.ErrWaitTimeout` after 30 seconds, reading the run every 100ms;
 their options' `Timeout` and `PollInterval` change both. Inside the bubble
 those are fake time too, so a timeout returns at once.
 
@@ -261,7 +256,7 @@ Wrap your handlers with `workflow.Middleware` and the World's client:
 
 ```go
 synctest.Test(t, func(t *testing.T) {
-	w := testingworld.New(t)
+	w := workflowtest.New(t)
 
 	handler := workflow.Middleware(routes(), w.Client())
 	request := httptest.NewRequest(http.MethodPost, "/reports", strings.NewReader(`{"topic":"go"}`))
