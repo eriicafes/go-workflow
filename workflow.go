@@ -395,7 +395,7 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 		}
 		text, err := runtime.ChildRunOutcome(execution, awaitID)
 		if err != nil {
-			return value, err
+			return value, runError(err)
 		}
 		// Readers and writers in the output read and write the run's
 		// streams.
@@ -408,6 +408,25 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 		r.returned, r.returnedIn = result, execution
 	}
 	return result
+}
+
+// runError returns the error a read of a run's value recorded, an *Error,
+// as the error Value documents: the run's *RunFailedError,
+// *RunCancelledError or *RunExpiredError, which the log records as plain
+// Errors named after the Workflow SDK's classes.
+func runError(err error) error {
+	var failed *RunFailedError
+	var cancelled *RunCancelledError
+	var expired *RunExpiredError
+	switch {
+	case errors.As(err, &failed):
+		return failed
+	case errors.As(err, &cancelled):
+		return cancelled
+	case errors.As(err, &expired):
+		return expired
+	}
+	return err
 }
 
 // output returns the output of run, as waitForRun returned it with err.
@@ -494,11 +513,11 @@ func waitForRun(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
 // streams name copies of them in the step's run, as the SDK's step returns
 // the run's ReadableStreams.
 var readReturnValue = worlds.NewStepFunction(protocol.ReadReturnValueStep, 3, func(ctx context.Context, input []byte) ([]byte, error) {
-	var args runtime.StepArgs[worlds.RunID]
-	if err := devalue.UnmarshalContext(ctx, input, &args); err != nil {
+	runID, err := readReturnValueRun(input)
+	if err != nil {
 		return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
 	}
-	run, err := waitForRun(ctx, args.Args[0])
+	run, err := waitForRun(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -524,6 +543,28 @@ var readReturnValue = worlds.NewStepFunction(protocol.ReadReturnValueStep, 3, fu
 	}
 	return copied, spawnStepStreams(ctx, execution, streams)
 })
+
+// readReturnValueRun returns the run a readReturnValue input names: the
+// runId of the Run instance that is its thisVal, as the Workflow SDK's
+// step method reads it.
+func readReturnValueRun(input []byte) (worlds.RunID, error) {
+	var instance struct {
+		ClassID string `json:"classId"`
+		Data    struct {
+			RunID worlds.RunID `json:"runId"`
+		} `json:"data"`
+	}
+	args := struct {
+		ThisVal devalue.Reduced `json:"thisVal"`
+	}{ThisVal: devalue.Reduced{Value: &instance}}
+	if err := devalue.Unmarshal(input, &args); err != nil {
+		return "", err
+	}
+	if args.ThisVal.Type != "Instance" || instance.ClassID != protocol.RunClassID || instance.Data.RunID == "" {
+		return "", fmt.Errorf("%w: the input names no %s", devalue.ErrInvalid, protocol.RunClassID)
+	}
+	return instance.Data.RunID, nil
+}
 
 // readFinishedRuns is the built-in step the native core reads which of
 // runIDs have finished with, in their order. A run that cannot be found is
