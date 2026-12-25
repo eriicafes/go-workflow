@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
@@ -134,7 +133,7 @@ func TestChunkCursors(t *testing.T) {
 
 func TestStreamCursorsOutOfRangeDoNotPanic(t *testing.T) {
 	ctx := context.Background()
-	world := localtest.NewManual(t)
+	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
 	runID := runCursors
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)

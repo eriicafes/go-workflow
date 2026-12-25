@@ -6,14 +6,14 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 	"github.com/fxamacker/cbor/v2"
 )
 
 func TestRootPrefixServesTheClientRoutesAtTheRoot(t *testing.T) {
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	response := httptest.NewRecorder()
 	rpc.Handler(world, "/").ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/rpc", nil))
@@ -23,7 +23,7 @@ func TestRootPrefixServesTheClientRoutesAtTheRoot(t *testing.T) {
 }
 
 func TestCBORRPCAndDefaultPrefix(t *testing.T) {
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	handler := rpc.Handler(world, "")
 	data, err := runCreatedJSON(worlds.EventRunCreatedRequest{RunID: runRpc, WorkflowName: "rpc"})
 	if err != nil {

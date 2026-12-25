@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -24,7 +24,7 @@ func TestLifecycleHooks(t *testing.T) {
 		}
 		return lifecycleOutput{Value: 7}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()

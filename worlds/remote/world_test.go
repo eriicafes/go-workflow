@@ -11,7 +11,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	workflow "github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
@@ -145,7 +145,7 @@ func TestRunsRecordTheAppsDeployment(t *testing.T) {
 func TestWorldVectors(t *testing.T) {
 	t.Parallel()
 	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
-		served := localtest.New(t, nil, localtest.WithClock(now))
+		served := testsupport.New(t, nil, testsupport.WithClock(now))
 		server := httptest.NewServer(rpc.Handler(served, "/v1/workflow"))
 		t.Cleanup(server.Close)
 		world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: server.URL + "/v1/workflow"})
@@ -163,7 +163,7 @@ func serve(t *testing.T, options []rpc.Option) (*httptest.Server, string) {
 	t.Helper()
 	app := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(app.Close)
-	world := localtest.New(t, remoteworld.Executor{FlowURL: remoteworld.FlowURLString(app.URL + "/.well-known/workflow/v1/flow"), Token: token})
+	world := testsupport.New(t, remoteworld.Executor{FlowURL: remoteworld.FlowURLString(app.URL + "/.well-known/workflow/v1/flow"), Token: token})
 	if options == nil {
 		options = []rpc.Option{rpc.WithClientToken(token)}
 	}

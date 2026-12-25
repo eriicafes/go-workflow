@@ -12,7 +12,7 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -34,7 +34,7 @@ func TestRunStreamsReadFromAChunkIndex(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -96,7 +96,7 @@ func TestWriteValueWritesAValueChunk(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -135,7 +135,7 @@ func TestNamedStreamReadsLastChunksAndClosedWritersRejectWrites(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -199,7 +199,7 @@ func TestStepStreamReaderAndWriterUseTheActiveStep(t *testing.T) {
 		return workflow.Step(ctx, readOwnStream, struct{}{})
 	})
 	workflow.RegisterStep(registry, readOwnStream)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -252,7 +252,7 @@ func TestWritersDoNotWaitForEachOther(t *testing.T) {
 		return interleaveOutput{}, err
 	})
 	workflow.RegisterStep(registry, interleave)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -304,7 +304,7 @@ func TestWritersDoNotWaitForEachOther(t *testing.T) {
 }
 
 func TestWriterOfAMissingRunIsAFatalKeyLookupError(t *testing.T) {
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -328,7 +328,7 @@ func TestStreamWritesAndReadsRecordClientSpans(t *testing.T) {
 	workflow.Register(registry, func(_ context.Context, input streamInput) (streamOutput, error) {
 		return streamOutput{Value: input.Value}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
 	defer cancel()
@@ -421,7 +421,7 @@ func ticksRegistry(registries ...*workflow.Registry) *workflow.Registry {
 }
 
 func TestValuesDecodesEachWrittenValue(t *testing.T) {
-	world := localtest.New(t, ticksRegistry())
+	world := testsupport.New(t, ticksRegistry())
 	ctx, run := startTicks(t, world)
 	writer, err := run.Writer(ctx, workflow.WriterOptions{Name: "ticks"})
 	if err != nil {
@@ -536,7 +536,7 @@ func numbersRegistry() *workflow.Registry {
 }
 
 func TestReadersPassBetweenWorkflowCodeStepsAndClients(t *testing.T) {
-	world := localtest.New(t, numbersRegistry())
+	world := testsupport.New(t, numbersRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, numbersInput{Count: 3})
@@ -612,14 +612,14 @@ func writerRegistry() *workflow.Registry {
 }
 
 // keyedWorld returns a Local World whose runs are encrypted.
-func keyedWorld(t *testing.T, registry *workflow.Registry) *localtest.Keyed {
-	return localtest.NewKeyed(t, registry, func(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
+func keyedWorld(t *testing.T, registry *workflow.Registry) *testsupport.AppendOnlyWorld {
+	return testsupport.New(t, registry, testsupport.WithRunKeys(func(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
 		return worlds.DeriveRunKey(bytes.Repeat([]byte{7}, 32), "streams", runID)
-	})
+	}))
 }
 
 func TestWritersPassToStepsAndChildRuns(t *testing.T) {
-	for name, world := range map[string]workflow.World{"plain": localtest.New(t, writerRegistry()), "encrypted": keyedWorld(t, writerRegistry())} {
+	for name, world := range map[string]workflow.World{"plain": testsupport.New(t, writerRegistry()), "encrypted": keyedWorld(t, writerRegistry())} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 			defer cancel()
@@ -731,7 +731,7 @@ func TestByteStreamsAndBodiesReadAsBytes(t *testing.T) {
 	})
 	workflow.Register(registry, passReader)
 	workflow.RegisterStep(registry, writeBytes)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	ctx, _ := startTicks(t, world)
 
 	// pass has a run decode a reader the Workflow SDK encoded and return it,

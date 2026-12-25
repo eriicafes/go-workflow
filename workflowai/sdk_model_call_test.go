@@ -22,7 +22,7 @@ import (
 	promptutils "github.com/digitallysavvy/go-ai/pkg/providerutils/prompt"
 	"github.com/digitallysavvy/go-ai/pkg/telemetry"
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/workflowai"
 )
 
@@ -1687,7 +1687,7 @@ type sdkModelCallResult struct {
 // raw stream parts are read until the stream closes.
 func sdkModelCallRunAgent(t *testing.T, generate bool, messages []workflowai.ModelMessage) sdkModelCallResult {
 	t.Helper()
-	world := localtest.New(t, testRegistry(sdkModelCallWorkflow))
+	world := testsupport.New(t, testRegistry(sdkModelCallWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, sdkModelCallChat{Messages: messages, Generate: generate})

@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/eriicafes/go-workflow/core"
-	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -47,7 +47,7 @@ func TestWebhookURLIsTheSDKRoute(t *testing.T) {
 }
 
 func TestWebhookOnlyResumesWebhooks(t *testing.T) {
-	world := localtest.NewManual(t)
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 	ctx := context.Background()
 	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runWebhook, WorkflowName: "webhook"})

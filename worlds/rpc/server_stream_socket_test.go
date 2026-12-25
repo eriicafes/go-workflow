@@ -17,7 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/fxamacker/cbor/v2"
 )
@@ -88,7 +88,7 @@ func TestStreamSocketURL(t *testing.T) {
 
 func TestStreamSocketWritesAndCloses(t *testing.T) {
 	ctx := context.Background()
-	world := localtest.NewManual(t)
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 	server, upgrades := socketServer(t, world)
 	for _, name := range []string{"out", ""} {
@@ -140,7 +140,7 @@ func TestStreamSocketWritesAndCloses(t *testing.T) {
 
 func TestStreamSocketReportsAClosedStream(t *testing.T) {
 	ctx := context.Background()
-	world := localtest.NewManual(t)
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 	server, _ := socketServer(t, world)
 	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: "wrun_closed", Name: "out"}); err != nil {
@@ -167,7 +167,7 @@ func TestStreamSocketFallsBack(t *testing.T) {
 	ctx := context.Background()
 	// Each subtest writes its own stream: a stream's name is unique across
 	// runs, as the SDK names streams.
-	world := localtest.NewManual(t)
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 
 	t.Run("Declined", func(t *testing.T) {
@@ -280,7 +280,7 @@ func TestHTTPClientWritesStreamsOverTheSocket(t *testing.T) {
 	workflow.Register(registry, func(context.Context, socketClientInput) (socketClientOutput, error) {
 		return socketClientOutput{}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	server, upgrades := socketServer(t, world)
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewHTTPClient(server.URL+"/v1/workflow")), 5*time.Second)
@@ -317,7 +317,7 @@ func TestHTTPClientWritesStreamsOverTheSocket(t *testing.T) {
 }
 
 func TestClientWritesThroughRPCWithoutAStreamSocket(t *testing.T) {
-	world := localtest.New(t, nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	ctx := context.Background()
 	runID := worlds.NewRunID()
@@ -436,7 +436,7 @@ func (s *scriptedSocket) open(t *testing.T, world worlds.World, runID worlds.Run
 func TestStreamSocketWriterWaitsOutARateLimit(t *testing.T) {
 	defer rpc.SetStreamSocketThrottle(time.Millisecond, 20*time.Millisecond)()
 	ctx := context.Background()
-	world := localtest.NewManual(t)
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 	ack := func(kind string) map[string]any { return map[string]any{"type": kind + "_ack"} }
 	throttled := func(retryAfter string) map[string]any {
@@ -549,7 +549,7 @@ func TestStreamSocketWriterWaitsOutARateLimit(t *testing.T) {
 
 // throttledStreamWorld refuses its first stream write for its rate limit.
 type throttledStreamWorld struct {
-	*localtest.Manual
+	*testsupport.AppendOnlyWorld
 	refused atomic.Int32
 }
 
@@ -557,15 +557,15 @@ func (w *throttledStreamWorld) StreamsWriteMulti(ctx context.Context, input worl
 	if string(input.Chunks[0]) == "limited" && w.refused.Add(1) == 1 {
 		return &worlds.ThrottleError{After: 1500 * time.Millisecond}
 	}
-	return w.Manual.StreamsWriteMulti(ctx, input)
+	return w.AppendOnlyWorld.StreamsWriteMulti(ctx, input)
 }
 
 func TestStreamSocketServerRefusesAThrottledWriteAsRetryable(t *testing.T) {
 	defer rpc.SetStreamSocketThrottle(time.Millisecond, time.Hour)()
 	ctx := context.Background()
-	manual := localtest.NewManual(t)
+	manual := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer manual.Close()
-	world := &throttledStreamWorld{Manual: manual}
+	world := &throttledStreamWorld{AppendOnlyWorld: manual}
 	server, _ := socketServer(t, world)
 
 	// The server answers the World's rate limit with a 429 naming the wait

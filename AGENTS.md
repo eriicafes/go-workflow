@@ -18,9 +18,8 @@ read them.
 - `worlds/`: the `World` interface, the logic Worlds share, and the client.
   - `worlds/rpc`: a World's RPC over HTTP: the handler of its RPC and stream
     routes, and the client that calls them.
-  - World backends: `local` (SQLite, which the module's tests run on through
-    `internal/localtest`), `postgres`, `aws` (DynamoDB, SQS, Scheduler),
-    `vercel`, `remote`.
+  - World backends: `local` (SQLite), `postgres`, `aws` (DynamoDB, SQS,
+    Scheduler), `vercel`, `remote`.
 - `worlds/testing/` (`testingworld`): a Local World for testing workflows
   (`New`) with `@workflow/vitest`'s wait helpers, and the World conformance
   cases. Topic files (`steps.go`, `hooks.go`, …) hold the cases, and the
@@ -35,6 +34,10 @@ read them.
   the registration of functions marked with `//use:` directives, added
   with `-overlay` (`internal/workflowgen`, `internal/directive`). Tests of
   packages with directives that use `workflow.Registered()` need it.
+- `internal/testsupport`: `AppendOnlyWorld`, the in-memory Store World the
+  module's tests of the runtime and of code built on the World contract run
+  on, modelled on the Workflow SDK's `test-support/append-only-world.ts`.
+  Tests of a World's own behaviour run on that World.
 - `internal/`: `devalue` and `envelope` (the SDK's payload formats),
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
   skipped, and that the SDK's World interfaces and exports are mirrored).

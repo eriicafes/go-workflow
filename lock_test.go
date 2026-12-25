@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 )
 
 type lockInput struct{}
@@ -61,7 +61,7 @@ func TestCreateLockHoldsReleasesAndHandsOnASlot(t *testing.T) {
 			LeaseExpiresAt: first.LeaseExpiresAt, StartedAt: startedAt,
 		}, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
 	defer cancel()
@@ -107,7 +107,7 @@ func TestCreateRateLimitWaitsForItsSlot(t *testing.T) {
 		}
 		return output, nil
 	})
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()

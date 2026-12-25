@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -18,7 +18,7 @@ import (
 // does, even when the delivery's caller recovers panics.
 func TestALoneWorldCallThatPanicsEndsTheProcess(t *testing.T) {
 	if os.Getenv("WORKFLOW_TEST_PANICKING_WORLD") != "" {
-		world := panickingWorld{localtest.New(t, nil)}
+		world := panickingWorld{testsupport.New(t, nil)}
 		defer func() {
 			if recover() != nil {
 				os.Exit(3)

@@ -22,7 +22,7 @@ import (
 	providererrors "github.com/digitallysavvy/go-ai/pkg/provider/errors"
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/workflowai"
 )
 
@@ -1379,7 +1379,7 @@ func TestSDKRunToolCallConcurrencyOrder(t *testing.T) {
 							input.Messages = sdkRunApprovalMessages()
 						}
 
-						world := localtest.New(t, testRegistry(sdkRunWorkflow))
+						world := testsupport.New(t, testRegistry(sdkRunWorkflow))
 						defer world.Close()
 						ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 						run, err := workflow.Start(ctx, input)
@@ -2244,7 +2244,7 @@ func TestSDKRunBoundaryHookPastDeadline(t *testing.T) {
 		sdkRunSetup(sdkRunNewModel(sdkRunAttemptResponse(sdkRunE2EResponse(sdkRunCall("wait-call", "wait", `{}`))), sdkRunAttemptResponse(sdkRunE2EResponse(types.TextContent{Text: "unused"}))))
 		testOptions.Tools = sdkRunHookTools()
 		testCallOptions.Timeout = 5 * time.Second
-		world := localtest.New(t, testRegistry(sdkRunWorkflow))
+		world := testsupport.New(t, testRegistry(sdkRunWorkflow))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Wait for the user."})
@@ -2282,7 +2282,7 @@ func TestSDKRunBoundaryCancelWhileHookWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sdkRunSetup(sdkRunNewModel(sdkRunE2EResponse(sdkRunCall("wait-call", "wait", `{}`)), sdkRunE2EResponse(types.TextContent{Text: "unused"})))
 		testOptions.Tools = sdkRunHookTools()
-		world := localtest.New(t, testRegistry(sdkRunWorkflow))
+		world := testsupport.New(t, testRegistry(sdkRunWorkflow))
 		defer world.Close()
 		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 		run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Wait for the user."})
@@ -2330,7 +2330,7 @@ func TestSDKRunBoundaryRichResult(t *testing.T) {
 					_, err := hook.Next(ctx)
 					return err
 				}
-				world := localtest.New(t, testRegistry(sdkRunWorkflow))
+				world := testsupport.New(t, testRegistry(sdkRunWorkflow))
 				defer world.Close()
 				ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 				run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Return rich content."})
@@ -2510,7 +2510,7 @@ func (o sdkRunOutcome) partTypes() []string {
 // produced. It reads the stream of a Stream after the run ends.
 func sdkRunDo(t *testing.T, input sdkRunInput) sdkRunOutcome {
 	t.Helper()
-	world := localtest.New(t, testRegistry(sdkRunWorkflow))
+	world := testsupport.New(t, testRegistry(sdkRunWorkflow))
 	defer world.Close()
 	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
 	run, err := workflow.Start(ctx, input)

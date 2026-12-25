@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -65,7 +65,7 @@ func TestThenRecoversAndRunsDependentStepsAcrossReplay(t *testing.T) {
 	})
 	workflow.RegisterStep(registry, missing)
 	workflow.RegisterStep(registry, length)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -117,7 +117,7 @@ func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 	workflow.RegisterStep(registry, increment)
 	workflow.RegisterStep(registry, blocks)
 	workflow.RegisterStep(registry, waits)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -151,7 +151,7 @@ func TestThenFollowsNestedChainWithoutAnotherEvent(t *testing.T) {
 		return composedOutput{Value: value}, err
 	})
 	workflow.RegisterStep(registry, increment)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 	defer cancel()
@@ -190,7 +190,7 @@ func TestThenAdoptsReturnedResultFailure(t *testing.T) {
 				return composedOutput{Name: "failed"}, nil
 			})
 			workflow.RegisterStep(registry, fails)
-			world := localtest.New(t, registry)
+			world := testsupport.New(t, registry)
 			defer world.Close()
 			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
 			defer cancel()
@@ -217,7 +217,7 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 		{name: "immediate failure", failure: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			world := localtest.NewManual(t)
+			world := testsupport.New(t, nil, testsupport.HoldQueue())
 			defer world.Close()
 			fn := func(ctx context.Context, _ composedInput) (composedOutput, error) {
 				first := workflow.Background(ctx, increment, 0)
@@ -260,8 +260,8 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
 			// The manual queue executes first, middle, then last before replaying
 			// the flow, so every result is visible when Select compares them.
-			for len(world.QueuedMessages()) != 0 {
-				message := world.QueuedMessages()[0]
+			for len(world.Held()) != 0 {
+				message := world.Held()[0]
 				if err := execute(ctx, bound, message); err != nil {
 					t.Fatal(err)
 				}

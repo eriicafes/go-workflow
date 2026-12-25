@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/localtest"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -31,7 +31,7 @@ func TestNewClientExecutesWorkflowAndDurableStep(t *testing.T) {
 		return clientOutput{Value: value}, err
 	})
 	workflow.RegisterStep(registry, increment)
-	world := localtest.New(t, registry)
+	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
@@ -114,7 +114,7 @@ func (f roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, erro
 
 func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 	ctx := context.Background()
-	world := localtest.NewManual(t)
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runResume, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
@@ -140,14 +140,14 @@ func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 	if _, ok := errors.AsType[*worlds.HookNotFoundError](err); !ok {
 		t.Fatalf("error = %v, want &HookNotFoundError{}", err)
 	}
-	if queued := world.QueuedMessages(); len(queued) != 2 || queued[1].Message.RunID() != runResume || !queued[1].Message.SerializedFlow() {
+	if queued := world.Held(); len(queued) != 2 || queued[1].Message.RunID() != runResume || !queued[1].Message.SerializedFlow() {
 		t.Fatalf("queued = %#v, want a flow of the run for each resume", queued)
 	}
 }
 
 func TestCreateRunQueuesAPendingRunAgain(t *testing.T) {
 	ctx := context.Background()
-	world := localtest.NewManual(t)
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 	input := worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{RunID: runRetried, WorkflowName: "flow"}}
 	if _, err := worlds.CreateRun(ctx, queueOutage{world}, input); !errors.Is(err, errQueueUnavailable) {
@@ -167,7 +167,7 @@ var errQueueUnavailable = errors.New("queue unavailable")
 
 // queueOutage fails every Queue call.
 
-type queueOutage struct{ *localtest.Manual }
+type queueOutage struct{ *testsupport.AppendOnlyWorld }
 
 func (queueOutage) Queue(context.Context, worlds.QueueParams) (worlds.QueueResult, error) {
 	return worlds.QueueResult{}, errQueueUnavailable
