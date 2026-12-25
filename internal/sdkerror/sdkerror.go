@@ -16,6 +16,7 @@
 package sdkerror
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,11 +189,22 @@ func (e *Error) goType() string {
 	return e.Type
 }
 
+// abortPrefix starts the message of the FatalError the Workflow SDK records
+// a step's abort as.
+const abortPrefix = "Aborted: "
+
 // Is reports whether the error has the type and message of target, or for
 // an error of a registered type, whether that type's own Is matches target.
+// The Workflow SDK records a step's abort as a FatalError "Aborted: " and
+// the abort's message, without its cause, so that error matches the
+// context error a cancelled Go step returned, context.Canceled or
+// context.DeadlineExceeded, by its message.
 func (e *Error) Is(target error) bool {
 	if target == nil {
 		return false
+	}
+	if (target == context.Canceled || target == context.DeadlineExceeded) && e.Type == "FatalError" && e.Cause == nil && e.Message == abortPrefix+target.Error() {
+		return true
 	}
 	if e.goType() == typeName(reflect.TypeOf(target)) && e.Message == target.Error() {
 		return true
