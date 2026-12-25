@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/coretest"
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -23,7 +23,7 @@ import (
 func TestMain(m *testing.M) {
 	workflow.Register(nil, greet)
 	workflow.RegisterStep(nil, greeting)
-	coretest.Main(m)
+	nativecoretest.Main(m)
 }
 
 const day = 24 * time.Hour

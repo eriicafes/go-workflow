@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
 	native "github.com/eriicafes/workflow-sdk-native/go/core"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
@@ -295,18 +294,6 @@ func (r *Runtime) clock() time.Time {
 	}
 	return time.Now()
 }
-
-// Warm compiles the process's native core, which the first delivery
-// otherwise compiles. Tests call it before their deadlines start: the
-// compile takes seconds under the race detector.
-func Warm(ctx context.Context) error {
-	_, err := nativecore.Core(ctx)
-	return err
-}
-
-// CoreCacheDirEnv names the environment variable that sets the directory
-// the compiled native core is cached in (see nativecore.CacheDirEnv).
-const CoreCacheDirEnv = nativecore.CacheDirEnv
 
 // session is a delivery's session with the native core, which the delivery
 // loop, workflow code and running steps call. Its lock serializes the calls,
