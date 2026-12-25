@@ -51,18 +51,37 @@ func Options() []native.Option {
 }
 
 // pure holds the idle instances pure calls run on. A pure call takes
-// microseconds, so the instances are few: at most one per slot, which bounds
-// the calls that run at once; a call beyond it waits for an instance.
+// microseconds, so the instances are few: at most one per processor that
+// runs Go code at once, which bounds the calls that run at once; a call
+// beyond it waits for an instance. The wait is on a condition rather than a
+// channel, so a call in a synctest bubble shares the instances with calls
+// outside it.
 var pure struct {
 	sync.Mutex
-	idle []*native.Instance
+	idle    []*native.Instance
+	running int
+	free    sync.Cond
 }
 
-// slots is the semaphore of the pure calls that run at once: one per
-// processor that runs Go code at once.
-var slots = sync.OnceValue(func() chan struct{} {
-	return make(chan struct{}, max(runtime.GOMAXPROCS(0), 1))
-})
+func init() { pure.free.L = &pure.Mutex }
+
+// acquire waits for a slot of the pure calls that run at once.
+func acquire() {
+	pure.Lock()
+	for pure.running >= max(runtime.GOMAXPROCS(0), 1) {
+		pure.free.Wait()
+	}
+	pure.running++
+	pure.Unlock()
+}
+
+// release frees the slot acquire took.
+func release() {
+	pure.Lock()
+	pure.running--
+	pure.Unlock()
+	pure.free.Signal()
+}
 
 // Pure answers call, one of the core's pure functions. A call the core
 // refuses returns its message as the error.
@@ -72,9 +91,8 @@ func Pure(call protocol.PureCall) (protocol.PureReply, error) {
 	if err != nil {
 		return protocol.PureReply{}, err
 	}
-	slots := slots()
-	slots <- struct{}{}
-	defer func() { <-slots }()
+	acquire()
+	defer release()
 	instance, err := take(ctx)
 	if err != nil {
 		return protocol.PureReply{}, err
