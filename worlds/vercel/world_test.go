@@ -21,6 +21,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // fakeVQS plays the Vercel Queues API: it stores published messages, one per
@@ -440,7 +441,11 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := worlds.EncodeRunFailed(worlds.ErrMaxEventsExceeded, worlds.PayloadOptions{})
+	payload, err := worlds.EncodeErrorPayload(worlds.ErrMaxEventsExceeded, worlds.PayloadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := protocol.Marshal(protocol.RunFailedData{Error: payload, ErrorCode: "MAX_EVENTS_EXCEEDED"})
 	if err != nil {
 		t.Fatal(err)
 	}

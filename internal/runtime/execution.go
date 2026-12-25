@@ -74,7 +74,9 @@ type Execution struct {
 	received  map[string][][]byte
 	conflicts map[string]worlds.RunID
 	claims    map[string]protocol.HookForceClaim
-	childRuns *childRunCompletion
+	// aborts holds the reason of each abort controller's recorded abort,
+	// by hook, nil for an abort without one.
+	aborts map[string]protocol.EncodedValue
 	// rateFailures holds the rate limit calls that failed, with the slot
 	// that was too late when the World said; locks holds each lock call's
 	// jobs; and held the slots workflow code holds.
@@ -109,6 +111,7 @@ func newExecution(ctx context.Context, world worlds.World, run protocol.RunInfo,
 		received:  make(map[string][][]byte),
 		conflicts: make(map[string]worlds.RunID),
 		claims:    make(map[string]protocol.HookForceClaim),
+		aborts:    make(map[string]protocol.EncodedValue),
 
 		rateFailures: make(map[string]*protocol.Timestamp),
 		locks:        make(map[string]*lockJobs),
@@ -154,7 +157,7 @@ func (e *Execution) Encrypted() bool { return e.run.Encryption }
 
 // UserStreamName returns the name of the run's user stream with name, its
 // namespace, or of its default stream when name is empty.
-func (e *Execution) UserStreamName(name string) string {
+func (e *Execution) UserStreamName(name string) (string, error) {
 	return worlds.UserStreamName(worlds.RunID(e.run.RunID), name)
 }
 
@@ -214,9 +217,6 @@ func (e *Execution) Wait() {
 	if e.exitCause != nil {
 		panic(e.exitCause)
 	}
-	if e.childRuns != nil {
-		e.childRuns.beforeWait()
-	}
 	for e.horizon >= e.base+len(e.jobs) {
 		if e.live == nil {
 			e.Suspend()
@@ -273,6 +273,21 @@ func (e *Execution) apply(job protocol.Job) {
 		e.clock = timeOf(job.HookClaimed.At)
 		e.claims[string(job.HookClaimed.HookID)] = job.HookClaimed.ClaimedBy
 		e.settled[hookClaimedID(string(job.HookClaimed.HookID))] = position
+	case job.ChildRunCompleted != nil:
+		e.clock = timeOf(job.ChildRunCompleted.At)
+		id := job.ChildRunCompleted.AwaitID
+		e.results[id] = stepResult{output: job.ChildRunCompleted.Output}
+		e.settled[id] = position
+	case job.ChildRunFailed != nil:
+		e.clock = timeOf(job.ChildRunFailed.At)
+		id := job.ChildRunFailed.AwaitID
+		e.results[id] = stepResult{err: job.ChildRunFailed.Error, failed: true}
+		e.settled[id] = position
+	case job.Aborted != nil:
+		e.clock = timeOf(job.Aborted.At)
+		id := string(job.Aborted.HookID)
+		e.aborts[id] = job.Aborted.Reason
+		e.settled[abortID(id)] = position
 	case job.AttributesSet != nil:
 		e.settled[job.AttributesSet.AttributesID] = position
 	case job.Cancel != nil:
@@ -404,6 +419,7 @@ const cancelID = "cancel"
 
 func hookCreationID(hookID string) string        { return hookID + ":created" }
 func hookClaimedID(hookID string) string         { return hookID + ":claimed" }
+func abortID(hookID string) string               { return hookID + ":aborted" }
 func hookPayloadID(hookID string, n int) string  { return fmt.Sprintf("%s:payload:%d", hookID, n) }
 func lockReleaseID(lockID string) string         { return lockID + ":released" }
 func timeOf(ms protocol.Timestamp) time.Time     { return time.UnixMilli(int64(ms)).UTC() }

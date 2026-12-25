@@ -379,3 +379,61 @@ func aborted(err error) bool {
 	fatal := errors.As(err, new(worlds.FatalError)) || errors.As(err, &recorded) && recorded.Type == "FatalError"
 	return fatal && errors.Is(err, context.Canceled) && err.Error() == "Aborted: context canceled"
 }
+
+func TestWorkflowAbortIsRecordedOnceOnItsControllerHook(t *testing.T) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
+		cancelCtx, cancel, err := workflow.WithCancelCause(ctx)
+		if err != nil {
+			return cancellationOutput{}, err
+		}
+		if err := cancel(errors.New("stop work")); err != nil {
+			return cancellationOutput{}, err
+		}
+		if err := cancel(errors.New("ignored")); err != nil {
+			return cancellationOutput{}, err
+		}
+		if err := workflow.Sleep(ctx, time.Millisecond); err != nil {
+			return cancellationOutput{}, err
+		}
+		return cancellationOutput{Cancelled: cancelCtx.Err() != nil, Cause: context.Cause(cancelCtx).Error()}, nil
+	})
+	world := localtest.New(t, registry)
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, cancellationInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := run.Value(ctx)
+	if err != nil || !output.Cancelled || output.Cause != "stop work" {
+		t.Fatalf("output=%#v err=%v", output, err)
+	}
+	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	controllers := map[string]bool{}
+	received := 0
+	for _, event := range events.Data {
+		switch event.EventType {
+		case worlds.EventTypeHookCreated:
+			var data worlds.DataHookCreated
+			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(data.Token, "abrt_") || !data.IsSystem {
+				t.Fatalf("hook = %#v, want a system abort controller hook", data)
+			}
+			controllers[event.CorrelationID] = true
+		case worlds.EventTypeHookReceived:
+			if controllers[event.CorrelationID] {
+				received++
+			}
+		}
+	}
+	if len(controllers) != 1 || received != 1 {
+		t.Fatalf("controllers=%d aborts=%d, want one abort recorded on one controller", len(controllers), received)
+	}
+}

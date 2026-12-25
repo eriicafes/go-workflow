@@ -43,7 +43,6 @@
 package workflow
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -65,6 +64,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 type (
@@ -375,28 +375,34 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 	if child && r.returned != nil && r.returnedIn == execution {
 		return r.returned
 	}
-	var released func() bool
-	var read *Result[worlds.Run]
+	// The await starts when the promise is first awaited.
+	var awaitID string
+	var awaitErr error
+	awaited := false
 	result := &Result[Out]{}
 	result.settled = func() bool {
-		if read == nil {
-			if child {
-				if released == nil {
-					released = runtime.AwaitChildRun(execution, r.id, readFinishedRuns)
-				}
-				if !released() {
-					return false
-				}
-			}
-			read = inlineBackground(execution.Context(), readReturnValue, r.id)
-			result.id = read.id
+		if !awaited {
+			awaited = true
+			awaitID, awaitErr = runtime.AwaitChildRun(execution, r.id, child)
+			result.id = awaitID
 		}
-		settled, _, _ := read.done(ctx)
-		return settled
+		return awaitErr != nil || execution.Settled(awaitID)
 	}
 	result.outcome = func() (Out, error) {
-		run, err := read.Value(ctx)
-		return r.output(ctx, run, err)
+		var value Out
+		if awaitErr != nil {
+			return value, awaitErr
+		}
+		text, err := runtime.ChildRunOutcome(execution, awaitID)
+		if err != nil {
+			return value, err
+		}
+		// Readers and writers in the output read and write the run's
+		// streams.
+		if err := devalue.UnmarshalContext(withStreamRun(ctx, r.client, r.id), text, &value); err != nil {
+			return value, fmt.Errorf("workflow: decode run output: %w", err)
+		}
+		return value, nil
 	}
 	if child {
 		r.returned, r.returnedIn = result, execution
@@ -407,30 +413,45 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 // output returns the output of run, as waitForRun returned it with err.
 func (r *Run[Out]) output(ctx context.Context, run worlds.Run, err error) (Out, error) {
 	var zero Out
-	switch {
-	case err != nil:
-		return zero, err
-	case run.RunID == "":
-		return zero, worlds.ErrRunNotFound
-	case run.Status != worlds.StatusCancelled && worlds.RunDataExpired(run, time.Now()):
-		return zero, &RunExpiredError{RunID: run.RunID, RunStatus: run.Status, ExpiredAt: *run.ExpiredAt}
-	}
-	keys, err := r.client.RunKeys(ctx, worlds.RunKeysParams{RunID: run.RunID, DeploymentID: run.DeploymentID})
 	if err != nil {
 		return zero, err
+	}
+	text, err := runText(ctx, r.client, run)
+	if err != nil {
+		return zero, err
+	}
+	// Readers and writers in the output read and write the run's streams.
+	if err := devalue.UnmarshalContext(withStreamRun(ctx, r.client, run.RunID), text, &zero); err != nil {
+		return zero, fmt.Errorf("workflow: decode run output: %w", err)
+	}
+	return zero, nil
+}
+
+// runText returns the output of run, a run waitForRun returned, as devalue
+// text, or its *RunFailedError, *RunCancelledError or *RunExpiredError, or
+// worlds.ErrRunNotFound for the zero Run.
+func runText(ctx context.Context, client Client, run worlds.Run) ([]byte, error) {
+	switch {
+	case run.RunID == "":
+		return nil, worlds.ErrRunNotFound
+	case run.Status != worlds.StatusCancelled && worlds.RunDataExpired(run, time.Now()):
+		return nil, &RunExpiredError{RunID: run.RunID, RunStatus: run.Status, ExpiredAt: *run.ExpiredAt}
+	}
+	keys, err := client.RunKeys(ctx, worlds.RunKeysParams{RunID: run.RunID, DeploymentID: run.DeploymentID})
+	if err != nil {
+		return nil, err
 	}
 	switch {
 	case run.Status == worlds.StatusCompleted:
 	case len(run.Error) != 0:
-		return zero, &RunFailedError{RunID: run.RunID, ErrorCode: run.ErrorCode, Cause: worlds.DecodeErrorPayload(run.Error, keys)}
+		return nil, &RunFailedError{RunID: run.RunID, ErrorCode: run.ErrorCode, Cause: worlds.DecodeErrorPayload(run.Error, keys)}
 	default:
-		return zero, &RunCancelledError{RunID: run.RunID}
+		return nil, &RunCancelledError{RunID: run.RunID}
 	}
-	// Readers and writers in the output read and write the run's streams.
-	if err := worlds.DecodePayloadContext(withStreamRun(ctx, r.client, run.RunID), run.Output, keys, &zero); err != nil {
-		return zero, fmt.Errorf("workflow: decode run output: %w", err)
+	if len(run.Output) == 0 {
+		return []byte("[-1]"), nil
 	}
-	return zero, nil
+	return worlds.OpenPayload(run.Output, keys)
 }
 
 // waitForRun waits for runID to finish and returns it without its input, or
@@ -465,50 +486,48 @@ func waitForRun(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
 	}
 }
 
-// readReturnValue is the inline step ReturnValue reads a run with: it waits
-// for the run as waitForRun does, and the readers its output holds of the
-// run's streams name copies of them in the step's run, as the Workflow SDK's
-// returnValue step returns the run's ReadableStreams. Writers that name no
-// run are given the run's ID.
-func readReturnValue(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
-	run, err := waitForRun(ctx, runID)
-	if err != nil || run.Status != worlds.StatusCompleted || len(run.Output) == 0 || run.ExpiredAt != nil {
-		return run, err
+// readReturnValue is the built-in step the native core reads an awaited
+// run's value with, as the Workflow SDK's returnValue step does: it waits
+// for the run as waitForRun does and returns its output, or fails for good
+// with the run's *RunFailedError, *RunCancelledError or *RunExpiredError,
+// or with worlds.ErrRunNotFound. The readers its output holds of the run's
+// streams name copies of them in the step's run, as the SDK's step returns
+// the run's ReadableStreams.
+var readReturnValue = worlds.NewStepFunction(protocol.ReadReturnValueStep, 3, func(ctx context.Context, input []byte) ([]byte, error) {
+	var args runtime.StepArgs[worlds.RunID]
+	if err := devalue.UnmarshalContext(ctx, input, &args); err != nil {
+		return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
 	}
-	execution, ok := stepExecutionFromContext(ctx)
-	if !ok {
-		return worlds.Run{}, ErrNoWorkflow
+	run, err := waitForRun(ctx, args.Args[0])
+	if err != nil {
+		return nil, err
 	}
 	client, err := clientFromContext(ctx)
 	if err != nil {
-		return worlds.Run{}, err
+		return nil, err
 	}
-	keys, err := client.RunKeys(ctx, worlds.RunKeysParams{RunID: run.RunID, DeploymentID: run.DeploymentID})
-	if err != nil {
-		return worlds.Run{}, err
+	text, err := runText(ctx, client, run)
+	if errors.Is(err, worlds.ErrRunNotFound) {
+		return nil, worlds.FatalError{Cause: err}
 	}
-	text, err := worlds.OpenPayload(run.Output, keys)
-	if err != nil {
-		return worlds.Run{}, err
+	if err != nil || run.Status != worlds.StatusCompleted {
+		return nil, err
+	}
+	execution, ok := stepExecutionFromContext(ctx)
+	if !ok {
+		return nil, ErrNoWorkflow
 	}
 	streams := &payloadStreams{runID: execution.Run().RunID}
 	copied, err := copyStreams(ctx, text, runStream{client: client, runID: run.RunID, deploymentID: run.DeploymentID}, streams)
 	if err != nil {
-		return worlds.Run{}, err
+		return nil, err
 	}
-	if len(streams.claimed) == 0 && bytes.Equal(copied, text) {
-		return run, nil
-	}
-	if run.Output, err = worlds.EncodeDevaluePayload(copied, worlds.PayloadOptions{Keys: keys}); err != nil {
-		streams.notPiped()
-		return worlds.Run{}, err
-	}
-	return run, spawnStepStreams(ctx, execution, streams)
-}
+	return copied, spawnStepStreams(ctx, execution, streams)
+})
 
-// readFinishedRuns is the inline step that reports which of runIDs have
-// finished, in their order. A run that cannot be found is reported as
-// finished, so reading its output reports it.
+// readFinishedRuns is the built-in step the native core reads which of
+// runIDs have finished with, in their order. A run that cannot be found is
+// reported as finished, so reading its output reports it.
 func readFinishedRuns(ctx context.Context, runIDs []worlds.RunID) ([]worlds.RunID, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
@@ -637,7 +656,7 @@ func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOptions) (Stream
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		return nil, ErrNotInStep
 	}
-	return newStreamReader(ctx, r.client, r.id, readerOption(options)), nil
+	return newStreamReader(ctx, r.client, r.id, readerOption(options))
 }
 
 // Writer returns a writer for the run's stream, for step context and for use
@@ -656,7 +675,11 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (Stream
 	if err != nil {
 		return nil, err
 	}
-	return newStreamWriter(ctx, r.client, r.id, worlds.UserStreamName(r.id, writerOption(options).Name), frame)
+	name, err := worlds.UserStreamName(r.id, writerOption(options).Name)
+	if err != nil {
+		return nil, err
+	}
+	return newStreamWriter(ctx, r.client, r.id, name, frame)
 }
 
 // workflowFunction returns the WorkflowFunction that executes workflow In
@@ -913,7 +936,7 @@ func (settings startSettings) runExecutionContext(ctx context.Context, encrypted
 	}
 	executionContext := map[string]any{
 		worlds.ExecutionContextTraceCarrier:        trace,
-		worlds.ExecutionContextWorkflowCoreVersion: Version,
+		worlds.ExecutionContextWorkflowCoreVersion: protocol.WorkflowCoreVersion,
 		worlds.ExecutionContextFeatures:            map[string]any{"encryption": encrypted},
 	}
 	if settings.ReplayedFrom != "" {

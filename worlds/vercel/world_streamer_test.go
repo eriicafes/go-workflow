@@ -237,7 +237,7 @@ func writeThroughWriter(t *testing.T, world *World) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer, err := world.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: worlds.UserStreamName(runID, "")})
+	writer, err := world.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: worlds.MustUserStreamName(runID, "")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func writeThroughWriter(t *testing.T, world *World) []string {
 	if err := writer.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: worlds.UserStreamName(runID, "")})
+	result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: worlds.MustUserStreamName(runID, "")})
 	if err != nil {
 		t.Fatal(err)
 	}

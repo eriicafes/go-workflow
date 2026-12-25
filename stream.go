@@ -89,13 +89,20 @@ func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
 	execution, ok := stepExecutionFromContext(ctx)
 	if !ok {
 		if execution, ok := workflowExecutionFromContext(ctx); ok {
-			runID := execution.Run().RunID
-			return newPendingStreamWriter(ctx, runID, execution.UserStreamName(opts.Name)), nil
+			name, err := execution.UserStreamName(opts.Name)
+			if err != nil {
+				return nil, err
+			}
+			return newPendingStreamWriter(ctx, execution.Run().RunID, name), nil
 		}
 		return nil, ErrNoWorkflow
 	}
 	runID := execution.Run().RunID
-	writer, err := newStreamWriter(ctx, NewClient(execution.World()), runID, execution.UserStreamName(opts.Name), execution.StreamFrame)
+	name, err := execution.UserStreamName(opts.Name)
+	if err != nil {
+		return nil, err
+	}
+	writer, err := newStreamWriter(ctx, NewClient(execution.World()), runID, name, execution.StreamFrame)
 	if err != nil {
 		return nil, err
 	}
@@ -459,7 +466,10 @@ func Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error)
 		return nil, err
 	}
 	run := execution.Run()
-	reader := newStreamReader(ctx, NewClient(execution.World()), run.RunID, readerOption(options))
+	reader, err := newStreamReader(ctx, NewClient(execution.World()), run.RunID, readerOption(options))
+	if err != nil {
+		return nil, err
+	}
 	reader.deploymentID = run.DeploymentID
 	return reader, nil
 }
@@ -576,8 +586,12 @@ type streamValue struct {
 	isRaw bool
 }
 
-func newStreamReader(ctx context.Context, client Client, runID worlds.RunID, options ReaderOptions) *streamReader {
-	return &streamReader{ctx: ctx, client: client, runID: runID, name: worlds.UserStreamName(runID, options.Name), startIndex: options.StartIndex}
+func newStreamReader(ctx context.Context, client Client, runID worlds.RunID, options ReaderOptions) (*streamReader, error) {
+	name, err := worlds.UserStreamName(runID, options.Name)
+	if err != nil {
+		return nil, err
+	}
+	return &streamReader{ctx: ctx, client: client, runID: runID, name: name, startIndex: options.StartIndex}, nil
 }
 
 // streamReaderOf returns a reader of the stream ref names, or of its body,

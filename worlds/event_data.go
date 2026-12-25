@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -271,51 +270,6 @@ func DecodeRunFailed(data []byte) []byte {
 		return nil
 	}
 	return failed.Error
-}
-
-// EncodeRunFailed returns the Data of a run_failed event for err, its
-// payload written with options.
-func EncodeRunFailed(err error, options PayloadOptions) ([]byte, error) {
-	payload, encodeErr := EncodeErrorPayload(err, options)
-	if encodeErr != nil {
-		return nil, encodeErr
-	}
-	return protocol.Marshal(protocol.RunFailedData{Error: payload, ErrorCode: runErrorCode(err)})
-}
-
-// RunFailedErrorCode returns the ErrorCode of a run_failed event's Data,
-// "" when it has none.
-func RunFailedErrorCode(data []byte) string {
-	var failed protocol.RunFailedData
-	if protocol.Unmarshal(data, &failed) != nil {
-		return ""
-	}
-	return failed.ErrorCode
-}
-
-// RunErrorCoder is implemented by an error that names the ErrorCode of the
-// run_failed event a run that failed with it records.
-type RunErrorCoder interface{ RunErrorCode() string }
-
-// runErrorCode returns the ErrorCode of the error a run failed with.
-func runErrorCode(err error) string {
-	var coder RunErrorCoder
-	coded := errors.As(err, &coder)
-	switch {
-	case coded && coder.RunErrorCode() == "REPLAY_DIVERGENCE":
-		return "REPLAY_DIVERGENCE"
-	case errors.Is(err, ErrCorruptedEventLog):
-		return "CORRUPTED_EVENT_LOG"
-	case errors.Is(err, ErrMaxEventsExceeded):
-		return "MAX_EVENTS_EXCEEDED"
-	case errors.Is(err, ErrDeploymentMismatch):
-		return "DEPLOYMENT_MISMATCH"
-	case errors.Is(err, ErrWorkflowNotRegistered):
-		return "WORKFLOW_NOT_REGISTERED"
-	case coded:
-		return coder.RunErrorCode()
-	}
-	return "USER_ERROR"
 }
 
 // DataStepCreated is the Data of a step_created event. The step's options
