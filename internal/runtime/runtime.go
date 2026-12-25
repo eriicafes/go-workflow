@@ -23,7 +23,8 @@ type Runtime struct {
 	world     worlds.World
 	baseURL   string
 	instances *instancePool
-	// Now is the Runtime's clock.
+	// Now is the Runtime's clock. Nil is a Store World's clock, else
+	// time.Now.
 	Now func() time.Time
 }
 
@@ -49,7 +50,7 @@ func WithBaseURL(baseURL string) RuntimeOption {
 // NewRuntime returns a Runtime that executes deliveries for runs recorded in
 // world.
 func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
-	runtime := &Runtime{world: world, Now: time.Now}
+	runtime := &Runtime{world: world}
 	for _, option := range options {
 		option(runtime)
 	}
@@ -278,7 +279,21 @@ func EncodeError(err error) []byte {
 	return text
 }
 
-func (r *Runtime) now() protocol.Timestamp { return timestampOf(r.Now()) }
+func (r *Runtime) now() protocol.Timestamp { return timestampOf(r.clock()) }
+
+// clock returns the time by the Runtime's clock. A delivery decides a Store
+// World's writes, which take the Store's time.
+func (r *Runtime) clock() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	if store, ok := r.world.(worlds.Store); ok {
+		if now := store.StoreConfig().Now; now != nil {
+			return now()
+		}
+	}
+	return time.Now()
+}
 
 // Warm compiles the process's native core, which the first delivery
 // otherwise compiles. Tests call it before their deadlines start: the
