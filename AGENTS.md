@@ -90,9 +90,8 @@ SDK_DIR=/path/to/vercel/workflow AI_SDK_DIR=/path/to/vercel/ai \
 
 CI pins both commits (`SDK_COMMIT`, `AI_SDK_COMMIT`).
 
-- A ported test goes in an `sdk_`-prefixed file beside the source it tests, in
-  the same package (`worlds/sdk_rate_limits_test.go` for `rate_limits.go`). Its
-  name starts with `TestSDK` (conformance cases with `SDK`), and it carries one
+- A ported test goes in the test file of the source it tests
+  (`worlds/world_locks_test.go` for `world_locks.go`). Its name starts with `TestSDK` (conformance cases with `SDK`), and it carries one
   comment line per upstream test it covers:
   `// SDK: <upstream file> > <describe> > <test name>` for the Workflow SDK, or
   `// AI SDK: ...` for `@ai-sdk/workflow`.
@@ -109,7 +108,8 @@ CI pins both commits (`SDK_COMMIT`, `AI_SDK_COMMIT`).
 ## Code conventions
 
 - Name test files after the file they test (`world_streamer_test.go`), never
-  after a topic. Shared test helpers live once in one of those files; don't add
+  after a topic. Tests of a file that need its package's unexported names go
+  in `<file>_internal_test.go` when its other tests are external. Shared test helpers live once in one of those files; don't add
   catch-all files like `export_test.go`. In `worlds/remote/tests`, shared
   helpers are in `helpers.ts`.
 - Put a file's main content first and helpers at the bottom. Split large files
