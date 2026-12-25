@@ -1,6 +1,6 @@
 // Package directive parses the //use:workflow and //use:step comments that
 // mark functions for workflowgen, and checks the functions they mark. The generator and the
-// check analyzer share it, so both accept the same directives.
+// workflowcheck analyzer share it, so both accept the same directives.
 package directive
 
 import (

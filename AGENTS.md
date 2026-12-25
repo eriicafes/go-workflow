@@ -31,7 +31,7 @@ read them.
   WorkflowAgent.
 - `workflowdev/`: a go-dev target that builds with the registration, a hook
   that runs the analyzer, and the web UI.
-- `check/` and `cmd/workflowcheck`: a `go vet` analyzer for workflow code.
+- `workflowcheck/` and `cmd/workflowcheck`: a `go vet` analyzer for workflow code.
 - `cmd/workflow`: runs `go build`, `test` and the other build commands with
   the registration of functions marked with `//use:` directives, added
   with `-overlay` (`internal/workflowgen`, `internal/directive`). Tests of

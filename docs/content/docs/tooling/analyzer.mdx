@@ -5,7 +5,7 @@ icon: ScanSearch
 sidebarTitle: "Analyzer"
 ---
 
-The `check` package provides a static analyzer that reports workflow code that
+The `workflowcheck` package provides a static analyzer that reports workflow code that
 breaks deterministic replay and calls that misuse the workflow API. The
 `workflowcheck` command runs it as a `go vet` tool.
 
@@ -117,14 +117,14 @@ func Bad(ctx context.Context, input workflows.Report) (workflows.ReportResult, e
 
 ## Using the analyzer as a library
 
-`check.Analyzer` is a standard `*analysis.Analyzer`, so it plugs into
+`workflowcheck.Analyzer` is a standard `*analysis.Analyzer`, so it plugs into
 `multichecker`, `singlechecker`, or `analysistest`:
 
 ```go
 import (
-	"github.com/eriicafes/go-workflow/check"
+	"github.com/eriicafes/go-workflow/workflowcheck"
 	"golang.org/x/tools/go/analysis/singlechecker"
 )
 
-func main() { singlechecker.Main(check.Analyzer) }
+func main() { singlechecker.Main(workflowcheck.Analyzer) }
 ```

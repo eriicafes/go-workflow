@@ -1,8 +1,8 @@
-// Package check provides Analyzer, a static analyzer that reports workflow functions
+// Package workflowcheck provides Analyzer, a static analyzer that reports workflow functions
 // that cannot replay deterministically and calls that misuse the workflow API.
 // The workflowcheck command runs it with go vet, and workflowdev runs it before
 // every go-dev start or reload.
-package check
+package workflowcheck
 
 import (
 	"go/ast"
