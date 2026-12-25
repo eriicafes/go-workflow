@@ -14,15 +14,16 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// Waits hop every 23 hours with Scheduler, as the Workflow SDK's do, and
-// within SQS's longest delay without it.
+// The queue takes a message due any time ahead with Scheduler, so waits hop
+// as the Workflow SDK's do, and caps the hops at SQS's longest delay
+// without it.
 func TestFeaturesReportTheQueueContract(t *testing.T) {
 	without := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil).Features()
 	if without.MaxQueueDelay != maxSQSDelay {
 		t.Fatalf("features without Scheduler = %+v", without)
 	}
 	with := testWorld(t, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()).Features()
-	if with.MaxQueueDelay != worlds.WaitContinuationMaxDelay {
+	if with.MaxQueueDelay != 0 {
 		t.Fatalf("features with Scheduler = %+v", with)
 	}
 }

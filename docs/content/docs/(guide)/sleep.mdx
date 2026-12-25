@@ -102,25 +102,26 @@ also triggers its cancellation.
 
 ## Delivery limits
 
-Each World reports how far ahead its queue can schedule a delivery
-(`Features().MaxQueueDelay`). A timer further away is reached in hops
-anchored on its deadline: the last hop is due with the timer, each earlier one
-the World's limit before the next, and a hop's delivery only queues the next
-one. A step retry that is further away than the limit asks for its message
-again when it is delivered early.
+A timer further away than 23 hours, the Workflow SDK's hop on every World,
+is reached in hops anchored on its deadline: the last hop is due with the
+timer, each earlier one a hop before the next, and a hop's delivery only
+queues the next one. A World whose queue reaches less far reports its limit
+(`Features().MaxQueueDelay`), which caps the hop. A step retry that is
+further away than the limit asks for its message again when it is delivered
+early.
 
 | World | Delay limit |
 | --- | --- |
 | Vercel | 23 hours |
-| AWS | 23 hours with `Config.Scheduler` (EventBridge Scheduler), as the Workflow SDK hops on every World; without it, 15 minutes, and a run whose timer is due more than an hour ahead fails |
-| Postgres | 23 hours, as the Workflow SDK hops on every World |
-| Local | 23 hours, as the Workflow SDK hops on every World |
+| AWS | None with `Config.Scheduler` (EventBridge Scheduler); without it, 15 minutes, and a run whose timer is due more than an hour ahead fails |
+| Postgres | None |
+| Local | None |
 
 Two environment variables tune the hops, read as the Workflow SDK reads them:
 
 | Variable | Effect | Default |
 | --- | --- | --- |
-| `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | The longest hop, an integer of at least 1 second. Timers hop at the smaller of it and the World's limit, so it never lifts a World's. | The World's limit |
+| `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | The longest hop, an integer of at least 1 second. Timers hop at the smaller of it and the World's limit. | 23 hours |
 | `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` | How close to due, in seconds, a wait is for a redelivered orchestrator to arm its timer again whatever delivery owns it, when above 5 seconds. | 2 |
 
 A value that isn't a number, or not an integer where one is wanted, is ignored;

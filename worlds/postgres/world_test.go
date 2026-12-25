@@ -399,10 +399,10 @@ func newTestWorld(t testing.TB) *World {
 	return testWorld(t, testPool(t, url, schema), Config{})
 }
 
-// The queue takes a message due any time ahead, and declares the Workflow
-// SDK's limit so long waits hop as the SDK's do on every World.
-func TestFeaturesDeclareTheSDKsHops(t *testing.T) {
-	if features := (&World{}).Features(); features.MaxQueueDelay != worlds.WaitContinuationMaxDelay {
+// The queue takes a message due any time ahead, so it declares no limit and
+// long waits hop as the Workflow SDK's do.
+func TestFeaturesDeclareNoQueueLimit(t *testing.T) {
+	if features := (&World{}).Features(); features.MaxQueueDelay != 0 {
 		t.Fatalf("features = %+v", features)
 	}
 }
