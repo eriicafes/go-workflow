@@ -20,10 +20,12 @@ read them.
     routes, and the client that calls them.
   - World backends: `local` (SQLite), `postgres`, `aws` (DynamoDB, SQS,
     Scheduler), `vercel`, `remote`.
-- `worlds/testing/` (`testingworld`): a Local World for testing workflows
-  (`New`) with `@workflow/vitest`'s wait helpers, and the World conformance
-  cases. Topic files (`steps.go`, `hooks.go`, …) hold the cases, and the
-  `sdk_*.go` files hold cases ported from the SDK.
+- `workflowtest/`: a Local World for testing workflows (`New`) with
+  `@workflow/vitest`'s wait helpers.
+- `worlds/testing/` (`testingworld`): the World conformance cases and the
+  World vectors. Topic files (`steps.go`, `hooks.go`, …) hold the cases, and
+  the `sdk_*.go` files hold cases ported from the SDK. No World package
+  imports the root package.
 - `workflowai/`: a durable AI agent on go-ai
   (`github.com/digitallysavvy/go-ai`), ported from `@ai-sdk/workflow`'s
   WorkflowAgent.
