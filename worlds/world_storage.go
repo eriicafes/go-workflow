@@ -655,6 +655,10 @@ type (
 		// waiting longer than another write. It is advisory: a World may
 		// ignore it.
 		AfterStepBody bool
+		// OmitEntityPayloads tells the World that the caller reads no
+		// payload of the result's Run, Step, and Hook, so it may leave out
+		// those it would read again to fill them in.
+		OmitEntityPayloads bool
 		// StepCreatedAt is when the step a step_started starts was created,
 		// set only on the first attempt's step_started of a step created
 		// by a step_created and started by its own delivery, so a World
@@ -675,6 +679,8 @@ type (
 		// of the block, as for EventsCreateParams.EventCount.
 		EventCount *int
 		Events     []EventsCreateRequest
+		// OmitEntityPayloads, as in EventsCreateParams, for every result.
+		OmitEntityPayloads bool `cbor:"-"`
 	}
 	// EventsGetParams holds the arguments to EventsGet.
 	EventsGetParams struct {

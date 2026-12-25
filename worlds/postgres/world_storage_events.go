@@ -33,7 +33,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 	var result worlds.EventResult
 	_, err = w.decide(ctx, input.RunID, call, nil, false, func(s *rulesStore, decision protocol.RulesDecision, _ *worlds.LockTickRef) error {
 		var err error
-		if result, err = eventResult(ctx, s, decision); err != nil {
+		if result, err = eventResult(ctx, s, decision, false); err != nil {
 			return err
 		}
 		result.Allocated = appended(decision, input.RunID, result.EventID)
@@ -72,7 +72,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	var result worlds.EventResult
 	handoffs, err := w.decide(ctx, input.RunID, call, sweptRunError(input.RunID, input.Event), lockEvent(input.Event.EventType), func(s *rulesStore, decision protocol.RulesDecision, tick *worlds.LockTickRef) error {
 		var err error
-		if result, err = eventResult(ctx, s, decision); err != nil {
+		if result, err = eventResult(ctx, s, decision, input.OmitEntityPayloads); err != nil {
 			return err
 		}
 		if result.Allocated == 0 {
@@ -148,6 +148,9 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 				item.Allocated = appended(decision, input.RunID, item.EventID)
 			}
 			allocated += item.Allocated
+			if input.OmitEntityPayloads {
+				continue
+			}
 			if err := s.withPayloads(ctx, &item.EventResult); err != nil {
 				return err
 			}
@@ -218,8 +221,8 @@ func lockEvent(eventType worlds.EventType) bool {
 }
 
 // eventResult returns the result of a decision on one event, with the
-// payloads of its entities.
-func eventResult(ctx context.Context, s *rulesStore, decision protocol.RulesDecision) (worlds.EventResult, error) {
+// payloads of its entities unless omitted.
+func eventResult(ctx context.Context, s *rulesStore, decision protocol.RulesDecision, omitPayloads bool) (worlds.EventResult, error) {
 	answer := decision.Result.Event
 	if answer == nil {
 		return worlds.EventResult{}, errors.New("workflow/postgres: the World rules answered a write without its event")
@@ -227,6 +230,9 @@ func eventResult(ctx context.Context, s *rulesStore, decision protocol.RulesDeci
 	result, err := runtime.ToEventResult(*answer)
 	if err != nil {
 		return worlds.EventResult{}, err
+	}
+	if omitPayloads {
+		return result, nil
 	}
 	return result, s.withPayloads(ctx, &result)
 }

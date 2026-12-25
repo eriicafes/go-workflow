@@ -36,7 +36,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	result, err := w.eventResult(ctx, decided)
+	result, err := w.eventResult(ctx, decided, false)
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -80,7 +80,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	result, err := w.eventResult(ctx, decided)
+	result, err := w.eventResult(ctx, decided, input.OmitEntityPayloads)
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -148,8 +148,10 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		allocated += item.Allocated
 		answered = append(answered, &item.EventResult)
 	}
-	if err := w.withPayloads(ctx, decided, answered...); err != nil {
-		return worlds.EventBatchResult{}, err
+	if !input.OmitEntityPayloads {
+		if err := w.withPayloads(ctx, decided, answered...); err != nil {
+			return worlds.EventBatchResult{}, err
+		}
 	}
 	result.Allocated = cmp.Or(result.Allocated, allocated)
 	runtime.AddReclaimHandoffs(&result, decided.handoffs)
@@ -270,8 +272,8 @@ func (w *World) runExists(ctx context.Context, runID worlds.RunID) error {
 }
 
 // eventResult returns the result of a decision on one event, with the
-// payloads of its entities.
-func (w *World) eventResult(ctx context.Context, decided decision) (worlds.EventResult, error) {
+// payloads of its entities unless omitted.
+func (w *World) eventResult(ctx context.Context, decided decision, omitPayloads bool) (worlds.EventResult, error) {
 	answer := decided.Result.Event
 	if answer == nil {
 		return worlds.EventResult{}, errors.New("workflow/aws: the World rules answered a write without its event")
@@ -282,6 +284,9 @@ func (w *World) eventResult(ctx context.Context, decided decision) (worlds.Event
 	}
 	if result.MaxEvents == nil {
 		result.MaxEvents = new(worlds.MaxEventsPerRun())
+	}
+	if omitPayloads {
+		return result, nil
 	}
 	return result, w.withPayloads(ctx, decided, &result)
 }
