@@ -12,24 +12,15 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/examples/basic/workflows"
-	localworld "github.com/eriicafes/go-workflow/worlds/local"
+	"github.com/eriicafes/go-workflow/workflowtest"
 )
 
 func TestReportWorkflows(t *testing.T) {
-	world, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, workflow.Registered())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := world.Prepare(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	defer world.Close()
+	w := workflowtest.New(t)
+	handler := workflow.Middleware(routes(), w.Client())
 
-	handler := workflow.Middleware(routes(), workflow.NewClient(world))
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(w.Context(t.Context()), 30*time.Second)
 	defer cancel()
-	ctx = workflow.NewContext(ctx, workflow.NewClient(world))
 
 	reportID := post(t, handler, "/reports", url.Values{"topic": {"durable workflows"}}, "/reports/")
 	run, err := workflow.GetRun[workflows.GenerateReportResult](ctx, reportID)
