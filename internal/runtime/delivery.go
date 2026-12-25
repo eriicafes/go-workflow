@@ -25,8 +25,6 @@ type delivery struct {
 	// stepsCtx bounds the steps the core starts: they run until they
 	// return, unless the delivery fails first.
 	stepsCtx context.Context
-	// ends are the run_completed and run_failed events the delivery wrote.
-	ends []RunEnd
 	// inbox holds the answers of the steps, timers and push.
 	inbox inbox
 	// stop ends the timers and push once the delivery ends.
@@ -125,20 +123,76 @@ func (d *delivery) calls(ctx context.Context, calls []protocol.ActionWorldCall) 
 	case 0:
 		return nil
 	case 1:
-		results[0] = d.inlineCall(ctx, calls[0].Call)
+		results[0] = d.once(calls[0], func() protocol.ResultWorldResultOrWorldError { return d.inlineCall(ctx, calls[0].Call) })
 	default:
 		var wg sync.WaitGroup
 		for i, call := range calls {
-			wg.Go(func() { results[i] = callWorld(ctx, d.runtime.world, call.Call) })
+			wg.Go(func() {
+				results[i] = d.once(call, func() protocol.ResultWorldResultOrWorldError { return callWorld(ctx, d.runtime.world, call.Call) })
+			})
 		}
 		wg.Wait()
 	}
 	answers := make([]protocol.Answer, len(calls))
 	for i, call := range calls {
-		d.ends = append(d.ends, runEnds(call.Call, results[i])...)
 		answers[i] = protocol.Answer{WorldResult: &protocol.AnswerWorldResult{ID: call.ID, Result: results[i]}}
 	}
 	return answers
+}
+
+// once makes a call the core keys with once at most once in the process:
+// a repeat of a call it made is answered with what a queue answers without
+// a message, and a key whose call failed is forgotten.
+func (d *delivery) once(call protocol.ActionWorldCall, do func() protocol.ResultWorldResultOrWorldError) protocol.ResultWorldResultOrWorldError {
+	if call.Once == nil {
+		return do()
+	}
+	key := *call.Once
+	if !sentOnce.add(key) {
+		return protocol.ResultWorldResultOrWorldError{Ok: &protocol.WorldResult{Queued: &protocol.QueueResult{}}}
+	}
+	result := do()
+	if result.Err != nil {
+		sentOnce.remove(key)
+	}
+	return result
+}
+
+// sentOnce holds the keys of the calls the process made once.
+var sentOnce = onceKeys{max: 10_000}
+
+// onceKeys remembers the newest keys, up to max.
+type onceKeys struct {
+	mu    sync.Mutex
+	max   int
+	keys  map[string]struct{}
+	order []string
+}
+
+// add records key and reports whether it was new.
+func (k *onceKeys) add(key string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if _, ok := k.keys[key]; ok {
+		return false
+	}
+	if k.keys == nil {
+		k.keys = make(map[string]struct{})
+	}
+	k.keys[key] = struct{}{}
+	k.order = append(k.order, key)
+	for len(k.order) > k.max {
+		delete(k.keys, k.order[0])
+		k.order = k.order[1:]
+	}
+	return true
+}
+
+// remove forgets key.
+func (k *onceKeys) remove(key string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.keys, key)
 }
 
 // inlineCall makes one World call on the calling goroutine. A panic in the
@@ -157,7 +211,7 @@ func (d *delivery) inlineCall(ctx context.Context, call protocol.WorldCall) prot
 }
 
 // watch subscribes to the World's push of the run's events, when it has
-// one, and feeds the core the events it pushes and its failure.
+// one, and feeds the core the IDs of the events it pushes and its failure.
 func (d *delivery) watch(ctx context.Context, watch protocol.ActionWatch) {
 	subscriber, ok := worlds.EventsFeed(d.runtime.world)
 	if !ok {
@@ -165,10 +219,7 @@ func (d *delivery) watch(ctx context.Context, watch protocol.ActionWatch) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	unsubscribe := subscriber.EventsSubscribe(ctx, worlds.RunID(watch.RunID), watch.AfterSlot, func(event worlds.Event) {
-		// An event the core can't read is left to its poll.
-		if converted, err := FromEvent(event); err == nil {
-			d.inbox.put(protocol.Answer{Events: &protocol.AnswerEvents{Events: []protocol.Event{converted}}})
-		}
+		d.inbox.put(protocol.Answer{Events: &protocol.AnswerEvents{EventIDs: []protocol.EventID{protocol.EventID(event.EventID)}}})
 	}, func(error) {
 		d.inbox.put(protocol.Answer{Watched: &protocol.AnswerWatched{Live: false}})
 	})
@@ -239,17 +290,14 @@ func (d *delivery) transact(ctx context.Context, action protocol.Action) (protoc
 	return protocol.Answer{Store: &protocol.AnswerStore{Answer: answer}}, rest, nil
 }
 
-// observeCommit records what a committed write of the delivery appended:
-// the ends of its run it reports, and the run a run_started started, which the
-// delivery's span records.
+// observeCommit records the run a committed run_started of the delivery
+// started, which the delivery's span records.
 func (d *delivery) observeCommit(ctx context.Context, commit protocol.StoreCommit) {
 	started := false
 	for _, event := range commit.Events {
 		if worlds.RunID(event.RunID) != d.runID {
 			continue
 		}
-		given := protocol.NewEvent{EventType: event.EventType, Data: event.Data}
-		d.ends = appendRunEnd(d.ends, event.RunID, given)
 		started = started || worlds.EventType(event.EventType) == worlds.EventTypeRunStarted
 	}
 	if !started {

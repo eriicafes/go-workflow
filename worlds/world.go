@@ -22,7 +22,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/oklog/ulid/v2"
 )
@@ -636,7 +635,7 @@ func RunDelivery(ctx context.Context, world World, runID RunID) (QueueParams, er
 // none, encrypted with the run's key from client, or unencrypted when the run
 // has no key.
 func HookPayloadOptions(ctx context.Context, client Client, hook Hook) (PayloadOptions, error) {
-	if publicKey := envelope.DecodePublicKey(hook.ResumeContext.EncryptionPublicKey); publicKey != nil {
+	if publicKey := DecodePublicKey(hook.ResumeContext.EncryptionPublicKey); publicKey != nil {
 		return PayloadOptions{SealTo: publicKey}, nil
 	}
 	keys, err := client.RunKeys(ctx, RunKeysParams{RunID: hook.RunID, DeploymentID: hook.ResumeContext.DeploymentID})

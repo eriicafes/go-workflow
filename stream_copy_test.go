@@ -10,7 +10,6 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -180,9 +179,9 @@ func TestChildRunsReadCopiesOfTheirParentsStreams(t *testing.T) {
 					t.Fatalf("from step %v: the child reads the parent's stream %s", fromStep, parent)
 				}
 				// The copy is sealed to the child's public key.
-				want := envelope.PrefixDevalue
+				want := worlds.PayloadPrefixDevalue
 				if name == "encrypted" {
-					want = envelope.PrefixSealed
+					want = worlds.PayloadPrefixSealed
 				}
 				if prefix := storedPrefix(t, ctx, world, output.Child, copied); prefix != want {
 					t.Fatalf("from step %v: copied frame = %q, want %q", fromStep, prefix, want)
@@ -241,7 +240,7 @@ func TestAnotherRunsReaderPassedToStartIsCopiedWhileItIsWritten(t *testing.T) {
 	if err := workflow.Piped(ctx, numbers); err != nil {
 		t.Fatal(err)
 	}
-	if prefix := storedPrefix(t, ctx, world, run.ID(), argumentStream(t, ctx, world, run.ID())); prefix != envelope.PrefixSealed {
+	if prefix := storedPrefix(t, ctx, world, run.ID(), argumentStream(t, ctx, world, run.ID())); prefix != worlds.PayloadPrefixSealed {
 		t.Fatalf("copied frame = %q, want sealed", prefix)
 	}
 	// The source's own reader still reads its stream.
@@ -635,9 +634,9 @@ func TestAStepReturningAnotherRunsReaderCopiesTheStream(t *testing.T) {
 					if want := map[bool]int{false: 1, true: 2}[failOnce]; len(copies) != want {
 						t.Fatalf("copies = %q, want %d", copies, want)
 					}
-					want := envelope.PrefixDevalue
+					want := worlds.PayloadPrefixDevalue
 					if name == "encrypted" {
-						want = envelope.PrefixSealed
+						want = worlds.PayloadPrefixSealed
 					}
 					for _, copied := range copies {
 						if prefix := storedPrefix(t, ctx, world, run.ID(), copied); prefix != want {
@@ -745,7 +744,7 @@ func TestAStepReturningASourceReaderPipesItIntoItsRun(t *testing.T) {
 	if sum, err := run.Value(ctx); err != nil || sum != 6 {
 		t.Fatalf("sum = %d, %v", sum, err)
 	}
-	if prefix := storedPrefix(t, ctx, world, run.ID(), argumentStream(t, ctx, world, run.ID())); prefix != envelope.PrefixSealed {
+	if prefix := storedPrefix(t, ctx, world, run.ID(), argumentStream(t, ctx, world, run.ID())); prefix != worlds.PayloadPrefixSealed {
 		t.Fatalf("piped frame = %q, want sealed", prefix)
 	}
 }
@@ -801,7 +800,7 @@ func TestHookPayloadsCopyTheStreamsTheyHold(t *testing.T) {
 			if sum, err := run.Value(ctx); err != nil || sum != 6 {
 				t.Fatalf("sum = %d, %v", sum, err)
 			}
-			if prefix := storedPrefix(t, ctx, world, run.ID(), argumentStream(t, ctx, world, run.ID())); prefix != envelope.PrefixSealed {
+			if prefix := storedPrefix(t, ctx, world, run.ID(), argumentStream(t, ctx, world, run.ID())); prefix != worlds.PayloadPrefixSealed {
 				t.Fatalf("copied frame = %q, want sealed", prefix)
 			}
 		})

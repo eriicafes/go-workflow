@@ -12,7 +12,6 @@ import (
 
 	"github.com/fxamacker/cbor/v2"
 
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -123,10 +122,15 @@ func TestRunsWaitAsksForTheHoldItsDeadlineAllows(t *testing.T) {
 }
 
 func TestEntityViewsReturnPayloadsUncompressed(t *testing.T) {
-	plain := envelope.Encode(envelope.PrefixDevalue, bytes.Repeat([]byte(`["a long value"]`), 200))
-	encrypted := envelope.Encode(envelope.PrefixEncrypted, []byte("sealed"))
-	for _, codec := range []envelope.Codec{envelope.CodecGzip, envelope.CodecZstd} {
-		stored := envelope.Compress(plain, codec)
+	text := bytes.Repeat([]byte(`["a long value"]`), 200)
+	plain := append([]byte(worlds.PayloadPrefixDevalue), text...)
+	encrypted := append([]byte(worlds.PayloadPrefixEncrypted), "sealed"...)
+	for _, codec := range []string{"gzip", "zstd"} {
+		t.Setenv("WORKFLOW_COMPRESSION_CODEC", codec)
+		stored, err := worlds.EncodeDevaluePayload(text, worlds.PayloadOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if bytes.Equal(stored, plain) {
 			t.Fatalf("%s did not compress the payload", codec)
 		}

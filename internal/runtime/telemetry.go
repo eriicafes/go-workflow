@@ -232,14 +232,14 @@ func runTraced(ctx context.Context, run func(context.Context) ([]byte, error)) (
 
 // traceStepOutcome records the outcome of a step attempt on its step.execute
 // span, as the Workflow SDK does: completed when cause is nil, and otherwise
-// the error cause and either the retry due at retryAfter or the step's
-// failure.
-func traceStepOutcome(span trace.Span, invocation protocol.StepInvocation, cause error, retryAfter *time.Time) {
+// the error cause and either the retry due retryAfter later or the step's
+// failure. An aborted step fails, as the SDK fails an AbortError.
+func traceStepOutcome(span trace.Span, invocation protocol.StepInvocation, cause error, aborted bool, retryAfter time.Duration) {
 	if cause == nil {
 		span.SetAttributes(attribute.String("step.status", "completed"))
 		return
 	}
-	fatal := worlds.IsFatal(cause)
+	fatal := worlds.IsFatal(cause) || aborted
 	category := "transient"
 	if fatal {
 		category = "fatal"
@@ -263,8 +263,8 @@ func traceStepOutcome(span trace.Span, invocation protocol.StepInvocation, cause
 		span.SetAttributes(attribute.String("step.status", "failed"), attribute.Bool("step.retry.exhausted", true))
 	default:
 		seconds := int64(1)
-		if retryAfter != nil {
-			seconds = max(1, int64(math.Ceil(time.Until(*retryAfter).Seconds())))
+		if retryAfter > 0 {
+			seconds = max(1, int64(math.Ceil(retryAfter.Seconds())))
 		}
 		span.SetAttributes(attribute.Int64("step.retry.timeout_seconds", seconds), attribute.Bool("step.retry.will_retry", true))
 	}

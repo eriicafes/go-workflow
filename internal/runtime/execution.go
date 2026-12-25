@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -156,10 +155,7 @@ func (e *Execution) Encrypted() bool { return e.run.Encryption }
 // UserStreamName returns the name of the run's user stream with name, its
 // namespace, or of its default stream when name is empty.
 func (e *Execution) UserStreamName(name string) string {
-	if name == "" {
-		return e.run.StreamPrefix
-	}
-	return e.run.StreamPrefix + "_" + base64.RawURLEncoding.EncodeToString([]byte(name))
+	return worlds.UserStreamName(worlds.RunID(e.run.RunID), name)
 }
 
 // Now returns the replay clock.
@@ -168,15 +164,6 @@ func (e *Execution) Now() time.Time { return e.clock }
 // RandReader returns a reader of the run's random bytes, drawn from its seed
 // in order with its IDs, as the Workflow SDK's crypto.getRandomValues does.
 func (e *Execution) RandReader() io.Reader { return randReader{e} }
-
-// Random draws n values in [0, 1) from the run's seed.
-func (e *Execution) Random(n int) []float64 {
-	reply := e.command(protocol.Command{Random: &protocol.CommandRandom{Count: uint32(n)}})
-	if reply.Random == nil {
-		panic(e.exit(deliveryError{cause: errors.New("workflow: the core did not draw random values")}))
-	}
-	return reply.Random.Values
-}
 
 // ULID draws the next ULID from the run's seed, as the SDK's generateUlid
 // does.
@@ -391,10 +378,11 @@ func (r randReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	for i, value := range r.e.Random(len(p)) {
-		p[i] = byte(value * 256)
+	reply := r.e.command(protocol.Command{RandomBytes: &protocol.CommandRandomBytes{Count: uint32(len(p))}})
+	if reply.Bytes == nil {
+		panic(r.e.exit(deliveryError{cause: errors.New("workflow: the core did not draw random bytes")}))
 	}
-	return len(p), nil
+	return copy(p, reply.Bytes.Bytes), nil
 }
 
 var (

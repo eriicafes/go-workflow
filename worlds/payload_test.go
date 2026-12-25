@@ -14,8 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/eriicafes/go-workflow/internal/envelope"
 )
 
 // sdkVectors are payloads the Workflow SDK encoded, written by
@@ -56,7 +54,7 @@ func TestPayloadKeysMatchTheSDK(t *testing.T) {
 	if err != nil || !bytes.Equal(keys.PublicKey, vectors.PublicKey) {
 		t.Fatalf("public key = %x err=%v, want %x", keys.PublicKey, err, vectors.PublicKey)
 	}
-	if got := envelope.DecodePublicKey(envelope.EncodePublicKey(keys.PublicKey)); !bytes.Equal(got, keys.PublicKey) {
+	if got := DecodePublicKey(EncodePublicKey(keys.PublicKey)); !bytes.Equal(got, keys.PublicKey) {
 		t.Fatalf("public key round trip = %x", got)
 	}
 }
@@ -185,11 +183,11 @@ func TestPayloadDecodesSDKShapesAndEnvelopes(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"zstd", "gzip"} {
-		if envelope.Peek(vectors.Compressed[name]) != envelope.Prefix(name) {
-			t.Fatalf("%s vector is %q", name, envelope.Peek(vectors.Compressed[name]))
+		if PeekPayload(vectors.Compressed[name]) != PayloadPrefix(name) {
+			t.Fatalf("%s vector is %q", name, PeekPayload(vectors.Compressed[name]))
 		}
-		text, err := envelope.Unwrap(vectors.Compressed[name], nil)
-		plain, _ := envelope.Unwrap(vectors.Compressed["plain"], nil)
+		text, err := OpenPayload(vectors.Compressed[name], nil)
+		plain, _ := OpenPayload(vectors.Compressed["plain"], nil)
 		if err != nil || !bytes.Equal(text, plain) {
 			t.Fatalf("%s: err=%v", name, err)
 		}
@@ -249,9 +247,9 @@ func TestPayloadRoundTrips(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		wantLabel := map[string]envelope.Prefix{"plain": envelope.PrefixZstd, "gzip": envelope.PrefixGzip, "encr": envelope.PrefixEncrypted, "encp": envelope.PrefixSealed, "stored": envelope.PrefixDevalue}[name]
-		if envelope.Peek(payload) != wantLabel {
-			t.Fatalf("%s label = %q", name, envelope.Peek(payload))
+		wantLabel := map[string]PayloadPrefix{"plain": PayloadPrefixZstd, "gzip": PayloadPrefixGzip, "encr": PayloadPrefixEncrypted, "encp": PayloadPrefixSealed, "stored": PayloadPrefixDevalue}[name]
+		if PeekPayload(payload) != wantLabel {
+			t.Fatalf("%s label = %q", name, PeekPayload(payload))
 		}
 		var got payloadRecord
 		if err := DecodePayload(payload, keys, &got); err != nil {
@@ -272,14 +270,11 @@ func TestPayloadRoundTrips(t *testing.T) {
 
 func TestPayloadStreamFrames(t *testing.T) {
 	keys, _ := NewRunKeys(bytes.Repeat([]byte{9}, 32))
-	sealer, err := envelope.NewSealer(keys.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sealer := keys.PublicKey
 	var chunk []byte
 	for _, frame := range []struct {
 		keys   *RunKeys
-		sealer *envelope.Sealer
+		sealer []byte
 	}{{nil, nil}, {keys, nil}, {nil, sealer}} {
 		encoded, err := EncodeStreamFrame([]byte("chunk"), frame.keys, frame.sealer)
 		if err != nil {
@@ -339,10 +334,10 @@ func TestWriteGoPayloadVectors(t *testing.T) {
 			result[mode][name] = base64.StdEncoding.EncodeToString(payload)
 		}
 	}
-	sealer, _ := envelope.NewSealer(keys.PublicKey)
+	sealer := keys.PublicKey
 	for mode, frame := range map[string]struct {
 		keys   *RunKeys
-		sealer *envelope.Sealer
+		sealer []byte
 	}{"plain": {}, "encr": {keys, nil}, "encp": {nil, sealer}} {
 		encoded, err := EncodeStreamFrame([]byte("hi"), frame.keys, frame.sealer)
 		if err != nil {

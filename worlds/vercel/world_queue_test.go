@@ -180,7 +180,11 @@ func readBody(t *testing.T, body []byte) queueEnvelope {
 
 func TestLockTickMessagesRunOneAtATimePerTick(t *testing.T) {
 	tick := worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: "lock:a", DeploymentID: "dpl_1"}}
-	if key := concurrencyKey(tick, worlds.QueueOptions{}); key != worlds.LockTickConcurrencyKey("lock:a") {
-		t.Fatalf("lock tick concurrency key = %q, want %q", key, worlds.LockTickConcurrencyKey("lock:a"))
+	send, err := (&World{}).prepareSend("q", tick, worlds.QueueOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if send.ConcurrencyKey != worlds.LockTickConcurrencyKey("lock:a") {
+		t.Fatalf("lock tick concurrency key = %q, want %q", send.ConcurrencyKey, worlds.LockTickConcurrencyKey("lock:a"))
 	}
 }

@@ -179,27 +179,6 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// coalescible reports whether a serialized flow may be coalesced into the
-// running delivery of its run, which re-runs to cover it: it carries nothing
-// the run's log does not hold. A run's first delivery carries its creation, a
-// wake names waits the log does not, and a recovery flow asks its delivery
-// to send again what the queue lost, so those are never coalesced.
-func coalescible(message worlds.QueuePayload) bool {
-	invoke := message.WorkflowInvoke
-	return invoke != nil && invoke.RunInput == nil && invoke.HookInput == nil && len(invoke.CompleteWaits) == 0 && !invoke.Recovery
-}
-
-// gateKey returns the key of the gate a message takes, and false for one
-// that takes none: a serialized flow takes its run's, and a lock tick its
-// tick's, so one delivery of each tick runs at a time, as a queue with
-// concurrency keys runs them under worlds.LockTickConcurrencyKey.
-func gateKey(message worlds.QueuePayload) (worlds.RunID, bool) {
-	if tick := message.LockTick; tick != nil {
-		return worlds.RunID(worlds.LockTickConcurrencyKey(tick.ID)), true
-	}
-	return message.RunID(), message.SerializedFlow()
-}
-
 // run delivers a message until a delivery succeeds, it is coalesced into
 // another, or the World closes.
 func (q *queue) run(ctx context.Context, m *message) {
@@ -209,7 +188,9 @@ func (q *queue) run(ctx context.Context, m *message) {
 	if !sleep(ctx, time.Until(m.notBefore)) {
 		return
 	}
-	gate, serialized := gateKey(m.input.Message)
+	// A message the core can't route takes no gate.
+	route, _ := worlds.RouteMessage(m.input.Message, m.input.Opts)
+	gate, serialized := worlds.RunID(route.GateKey), route.GateKey != ""
 	var lease *lease
 	held := false
 	release := func() {
@@ -230,7 +211,7 @@ func (q *queue) run(ctx context.Context, m *message) {
 		if serialized {
 			var coalesced bool
 			var err error
-			lease, coalesced, err = q.gate.acquire(ctx, gate, coalescible(m.input.Message))
+			lease, coalesced, err = q.gate.acquire(ctx, gate, route.Coalescible)
 			if err != nil || coalesced {
 				return false
 			}

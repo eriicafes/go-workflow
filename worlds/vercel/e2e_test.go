@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -87,7 +86,7 @@ func TestWorkflowsRunEndToEndEncrypted(t *testing.T) {
 	if err != nil || len(runs.Data) != 1 {
 		t.Fatalf("runs = %#v err=%v", runs, err)
 	}
-	if envelope.Peek(runs.Data[0].Output) != envelope.PrefixEncrypted || runs.Data[0].EncryptionPublicKey == "" {
+	if worlds.PeekPayload(runs.Data[0].Output) != worlds.PayloadPrefixEncrypted || runs.Data[0].EncryptionPublicKey == "" {
 		t.Fatalf("run output %q is not encrypted", runs.Data[0].Output)
 	}
 }
@@ -173,7 +172,7 @@ func TestStreamsRunEndToEndEncrypted(t *testing.T) {
 		if err != nil || len(names) != 2 {
 			t.Fatalf("streams = %q, %v", names, err)
 		}
-		prefixes := map[envelope.Prefix]bool{}
+		prefixes := map[worlds.PayloadPrefix]bool{}
 		for _, name := range names {
 			chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(runID), Name: name})
 			if err != nil || len(chunks.Data) == 0 {
@@ -183,9 +182,9 @@ func TestStreamsRunEndToEndEncrypted(t *testing.T) {
 			if err != nil || len(frames) == 0 {
 				t.Fatalf("%s frame = %q, %v", name, chunks.Data[0].Data, err)
 			}
-			prefixes[envelope.Peek(frames[0])] = true
+			prefixes[worlds.PeekPayload(frames[0])] = true
 		}
-		if !prefixes[envelope.PrefixSealed] || !prefixes[envelope.PrefixEncrypted] {
+		if !prefixes[worlds.PayloadPrefixSealed] || !prefixes[worlds.PayloadPrefixEncrypted] {
 			t.Fatalf("stored frames = %v", prefixes)
 		}
 	}

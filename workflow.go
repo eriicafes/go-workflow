@@ -58,7 +58,6 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/oklog/ulid/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -488,7 +487,7 @@ func readReturnValue(ctx context.Context, runID worlds.RunID) (worlds.Run, error
 	if err != nil {
 		return worlds.Run{}, err
 	}
-	text, err := envelope.Unwrap(run.Output, keys)
+	text, err := worlds.OpenPayload(run.Output, keys)
 	if err != nil {
 		return worlds.Run{}, err
 	}
@@ -1082,7 +1081,7 @@ func runCreateInputText(runID worlds.RunID, deploymentID, name string, text []by
 	}
 	create := worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: name, Input: encoded, DeploymentID: deploymentID}
 	if keys != nil {
-		create.EncryptionPublicKey = envelope.EncodePublicKey(keys.PublicKey)
+		create.EncryptionPublicKey = worlds.EncodePublicKey(keys.PublicKey)
 	}
 	return create, nil
 }

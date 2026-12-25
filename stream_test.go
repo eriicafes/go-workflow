@@ -12,7 +12,6 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel"
@@ -641,11 +640,11 @@ func TestWritersPassToStepsAndChildRuns(t *testing.T) {
 					t.Fatalf("child %v: stream = %q, %v", child, values, err)
 				}
 				// Another run's step seals its chunks to the run's public key.
-				want := envelope.PrefixDevalue
+				want := worlds.PayloadPrefixDevalue
 				if name == "encrypted" {
-					want = envelope.PrefixEncrypted
+					want = worlds.PayloadPrefixEncrypted
 					if child {
-						want = envelope.PrefixSealed
+						want = worlds.PayloadPrefixSealed
 					}
 				}
 				if prefix := storedPrefix(t, ctx, world, run.ID(), worlds.UserStreamName(worlds.RunID(run.ID()), "progress")); prefix != want {
@@ -680,7 +679,7 @@ func TestRunWritersPassToOtherRuns(t *testing.T) {
 	if values, err := collect[string](reader); err != nil || !slices.Equal(values, []string{"written by " + writer.ID()}) {
 		t.Fatalf("stream = %q, %v", values, err)
 	}
-	if prefix := storedPrefix(t, ctx, world, target.ID(), worlds.UserStreamName(worlds.RunID(target.ID()), "progress")); prefix != envelope.PrefixSealed {
+	if prefix := storedPrefix(t, ctx, world, target.ID(), worlds.UserStreamName(worlds.RunID(target.ID()), "progress")); prefix != worlds.PayloadPrefixSealed {
 		t.Fatalf("stored frame = %q, want sealed", prefix)
 	}
 }
@@ -760,7 +759,7 @@ func TestByteStreamsAndBodiesReadAsBytes(t *testing.T) {
 		return reader
 	}
 	framed := pass(`[{"Reader":1},["ReadableStream",2],{"name":3,"type":4,"framing":5},"strm_framed","bytes","framed-v1"]`, "strm_framed",
-		envelope.AppendFrame(envelope.AppendFrame(nil, []byte("hello ")), []byte("world")))
+		worlds.AppendByteFrame(worlds.AppendByteFrame(nil, []byte("hello ")), []byte("world")))
 	if parts, err := collect[[]byte](framed); err != nil || !slices.Equal(stringsOf(parts), []string{"hello ", "world"}) {
 		t.Fatalf("framed parts = %q, %v", parts, err)
 	}
@@ -864,7 +863,7 @@ func stringsOf(parts [][]byte) []string {
 
 // storedPrefix returns the format prefix of the first frame stored in the
 // stream name of run runID.
-func storedPrefix(t *testing.T, ctx context.Context, world workflow.World, runID, name string) envelope.Prefix {
+func storedPrefix(t *testing.T, ctx context.Context, world workflow.World, runID, name string) worlds.PayloadPrefix {
 	t.Helper()
 	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(runID), Name: name})
 	if err != nil || len(chunks.Data) == 0 {
@@ -874,7 +873,7 @@ func storedPrefix(t *testing.T, ctx context.Context, world workflow.World, runID
 	if err != nil || len(frames) == 0 {
 		t.Fatalf("frames = %v, %v", frames, err)
 	}
-	return envelope.Peek(frames[0])
+	return worlds.PeekPayload(frames[0])
 }
 
 // otherReader is a StreamReader of another package.

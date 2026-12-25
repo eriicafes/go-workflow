@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/nativecore"
 	native "github.com/eriicafes/workflow-sdk-native/go/core"
 )
 
@@ -154,7 +155,7 @@ func (p *instancePool) instantiate(ctx context.Context, overflow bool) (*pooled,
 
 // newInstance returns a new instance of the process's native core.
 func newInstance(ctx context.Context) (*native.Instance, error) {
-	c, err := nativeCore(ctx)
+	c, err := nativecore.Core(ctx)
 	if err != nil {
 		return nil, err
 	}
