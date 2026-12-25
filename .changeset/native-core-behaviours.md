@@ -1,0 +1,5 @@
+---
+"go-workflow": minor
+---
+
+Take from the native core what the Runtime and Worlds kept copies of: it answers health checks, resumes a parent's child-run completion hook when a child run ends (retried after 250 ms, 1 s, 3 s and 6 s), reports the runs a delivery ended to the lifecycle hooks with their workflow's name, names the near-due timers a process sends once, fails an aborted step as the Workflow SDK does with the delay of a retry measured on its own clock, and draws a workflow's random bytes. Payloads, stream frames, stream names, run keys and a queue's routing (a message's gate, concurrency key, spec version and whether it may be coalesced) are the core's: `internal/envelope` is gone, `worlds.RunKeys` holds the key and its public key, `worlds.EncodeStreamFrame` seals to a public key's bytes, and `worlds.RouteMessage`, `worlds.OpenPayload` and `worlds.PeekPayload` are new. Payloads written for a run compress only from spec version 5, as the SDK writes them, and the Postgres World reads a message's spec version from its run input or context as well.

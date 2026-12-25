@@ -18,7 +18,6 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -877,7 +876,7 @@ func TestStartOptions(t *testing.T) {
 	if created.Attributes["tier"] != "gold" || created.Attributes[worlds.RetentionAttribute] != "0" {
 		t.Fatalf("attributes = %#v", created.Attributes)
 	}
-	if label := envelope.Peek(created.Input); label != envelope.PrefixDevalue {
+	if label := worlds.PeekPayload(created.Input); label != worlds.PayloadPrefixDevalue {
 		t.Fatalf("uncompressed input label = %q", label)
 	}
 	unblock()
@@ -1730,14 +1729,14 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 	}
 
 	stored, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())})
-	if err != nil || envelope.DecodePublicKey(stored.EncryptionPublicKey) == nil {
+	if err != nil || worlds.DecodePublicKey(stored.EncryptionPublicKey) == nil {
 		t.Fatalf("run = %#v err=%v", stored, err)
 	}
 	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
-	labels := map[worlds.EventType]envelope.Prefix{}
+	labels := map[worlds.EventType]worlds.PayloadPrefix{}
 	for _, event := range events.Data {
 		if bytes.Contains(event.Data, []byte("secret")) {
 			t.Fatalf("%s holds plaintext: %s", event.EventType, event.Data)
@@ -1747,17 +1746,17 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 		for _, field := range []string{"input", "result", "output", "payload"} {
 			var payload []byte
 			if json.Unmarshal(data[field], &payload) == nil && len(payload) > 0 {
-				labels[event.EventType] = envelope.Peek(payload)
+				labels[event.EventType] = worlds.PeekPayload(payload)
 			}
 		}
 	}
-	want := map[worlds.EventType]envelope.Prefix{
-		worlds.EventTypeRunCreated: envelope.PrefixEncrypted,
+	want := map[worlds.EventType]worlds.PayloadPrefix{
+		worlds.EventTypeRunCreated: worlds.PayloadPrefixEncrypted,
 		// The step runs inline, so its first step_started holds its input.
-		worlds.EventTypeStepStarted:   envelope.PrefixEncrypted,
-		worlds.EventTypeStepCompleted: envelope.PrefixEncrypted,
-		worlds.EventTypeHookReceived:  envelope.PrefixSealed,
-		worlds.EventTypeRunCompleted:  envelope.PrefixEncrypted,
+		worlds.EventTypeStepStarted:   worlds.PayloadPrefixEncrypted,
+		worlds.EventTypeStepCompleted: worlds.PayloadPrefixEncrypted,
+		worlds.EventTypeHookReceived:  worlds.PayloadPrefixSealed,
+		worlds.EventTypeRunCompleted:  worlds.PayloadPrefixEncrypted,
 	}
 	for eventType, label := range want {
 		if labels[eventType] != label {
@@ -1771,9 +1770,9 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 	if err != nil || len(chunks.Data) != 2 {
 		t.Fatalf("stream = %#v err=%v", chunks, err)
 	}
-	for index, label := range []envelope.Prefix{envelope.PrefixEncrypted, envelope.PrefixSealed} {
+	for index, label := range []worlds.PayloadPrefix{worlds.PayloadPrefixEncrypted, worlds.PayloadPrefixSealed} {
 		payloads, err := worlds.SplitStreamFrames(chunks.Data[index].Data)
-		if err != nil || len(payloads) != 1 || envelope.Peek(payloads[0]) != label {
+		if err != nil || len(payloads) != 1 || worlds.PeekPayload(payloads[0]) != label {
 			t.Fatalf("frame %d = %q err=%v, want %s", index, chunks.Data[index].Data, err, label)
 		}
 	}

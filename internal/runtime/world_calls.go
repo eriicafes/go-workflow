@@ -156,6 +156,20 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Done: true}, nil
+	case request.StreamsClose != nil:
+		input := request.StreamsClose.Input
+		if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: worlds.RunID(input.RunID), Name: input.Name}); err != nil {
+			return protocol.WorldResult{}, err
+		}
+		return protocol.WorldResult{Done: true}, nil
+	case request.HooksGetByToken != nil:
+		input := request.HooksGetByToken.Input
+		hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: input.Token, ResolveData: worlds.ResolveData(input.ResolveData)})
+		if err != nil {
+			return protocol.WorldResult{}, err
+		}
+		converted := FromHook(hook)
+		return protocol.WorldResult{Hook: &converted}, nil
 	case request.RunsGetEncryptionKey != nil:
 		input := request.RunsGetEncryptionKey.Input
 		var key []byte

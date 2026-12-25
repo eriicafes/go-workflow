@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -296,13 +295,7 @@ func (c claimedStream) pipeInto(ctx context.Context, client Client, runID worlds
 // the stream open. A copy that resumes continues after the chunks the stream
 // holds, and does nothing once it is closed.
 func pipeSource(ctx context.Context, client Client, runID worlds.RunID, name string, source streamSource, publicKey []byte) error {
-	var sealer *envelope.Sealer
-	if publicKey != nil {
-		var err error
-		if sealer, err = envelope.NewSealer(publicKey); err != nil {
-			return err
-		}
-	}
+	sealer := publicKey
 	skip := 0
 	if source.stream != nil && source.stream.resume {
 		info, err := client.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: name})
@@ -338,7 +331,7 @@ func pipeSource(ctx context.Context, client Client, runID worlds.RunID, name str
 
 // pipeValues writes each value of values as one payload frame, piping the
 // readers made of sources it holds into the same run.
-func pipeValues(ctx context.Context, client Client, runID worlds.RunID, writer *streamWriter, values iter.Seq2[any, error], publicKey []byte, sealer *envelope.Sealer) error {
+func pipeValues(ctx context.Context, client Client, runID worlds.RunID, writer *streamWriter, values iter.Seq2[any, error], publicKey []byte, sealer []byte) error {
 	for value, err := range values {
 		if err != nil {
 			return err
@@ -366,7 +359,7 @@ func pipeValues(ctx context.Context, client Client, runID worlds.RunID, writer *
 // object stream's payloads sealed with sealer, the readers they hold of
 // stream's run copied into run runID too. It waits for the chunks written
 // while it copies, until the stream is closed.
-func pipeStream(ctx context.Context, client Client, runID worlds.RunID, writer *streamWriter, stream runStream, skip int, publicKey []byte, sealer *envelope.Sealer) error {
+func pipeStream(ctx context.Context, client Client, runID worlds.RunID, writer *streamWriter, stream runStream, skip int, publicKey []byte, sealer []byte) error {
 	reader := &streamReader{ctx: ctx, client: stream.client, runID: stream.runID, deploymentID: stream.deploymentID, name: stream.name, startIndex: stream.startIndex, bytes: stream.bytes}
 	var chunk []byte
 	for copied := 0; ; {
@@ -457,7 +450,7 @@ func pipeBytes(writer *streamWriter, reader io.Reader) error {
 	for {
 		n, err := reader.Read(buffer)
 		if n > 0 {
-			if err := writer.writeFrame(envelope.AppendFrame(make([]byte, 0, 4+n), buffer[:n])); err != nil {
+			if err := writer.writeFrame(worlds.AppendByteFrame(make([]byte, 0, 4+n), buffer[:n])); err != nil {
 				return err
 			}
 		}

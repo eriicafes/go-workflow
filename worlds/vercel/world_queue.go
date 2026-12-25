@@ -75,10 +75,6 @@ func (r *stepRecorder) header() string {
 	return string(encoded)
 }
 
-// specVersionSingleOrchestrator is the first spec version whose runs have
-// one orchestrator at a time.
-const specVersionSingleOrchestrator = 9
-
 // Queue publishes the message to Vercel Queues in the envelope the Workflow
 // SDK's CBOR transport writes, with input.Opts.IdempotencyKey as its
 // idempotency key. The orchestrator message of a run with one orchestrator
@@ -115,13 +111,17 @@ func (w *World) prepareSend(queueName string, message worlds.QueuePayload, opts 
 	if err != nil {
 		return vqsSend{}, err
 	}
+	route, err := worlds.RouteMessage(message, opts)
+	if err != nil {
+		return vqsSend{}, err
+	}
 	send := vqsSend{
 		Body:           body,
 		QueueName:      queueName,
 		DeploymentID:   deploymentID,
 		RunID:          message.RunID(),
 		IdempotencyKey: opts.IdempotencyKey,
-		ConcurrencyKey: concurrencyKey(message, opts),
+		ConcurrencyKey: route.ConcurrencyKey,
 		Delay:          opts.Delay,
 		Retention:      opts.Retention,
 	}
@@ -448,7 +448,8 @@ func (c *consumer) rotate(ctx context.Context, delivery vqsDelivery, message que
 // retries.
 func continuation(message worlds.QueuePayload) (*worlds.WorkflowInvokePayload, bool) {
 	invoke := message.WorkflowInvoke
-	if !message.SerializedFlow() || runSpecVersion(invoke) < specVersionSingleOrchestrator {
+	route, err := worlds.RouteMessage(message, worlds.QueueOptions{})
+	if err != nil || !message.SerializedFlow() || route.ConcurrencyKey == "" {
 		return nil, false
 	}
 	return &worlds.WorkflowInvokePayload{
@@ -458,32 +459,6 @@ func continuation(message worlds.QueuePayload) (*worlds.WorkflowInvokePayload, b
 		WaitContinuation: invoke.WaitContinuation,
 		CompleteWaits:    invoke.CompleteWaits,
 		HookInput:        invoke.HookInput,
-		RunSpecVersion:   runSpecVersion(invoke),
+		RunSpecVersion:   route.SpecVersion,
 	}, true
-}
-
-// concurrencyKey returns the concurrency key of a message: the run ID of the
-// orchestrator message of a run with one orchestrator at a time, other than
-// an intermediate hop of a wait's timer, "lock-tick:<id>" for a lock tick,
-// and "" for anything else.
-func concurrencyKey(message worlds.QueuePayload, opts worlds.QueueOptions) string {
-	switch {
-	case message.LockTick != nil:
-		return "lock-tick:" + message.LockTick.ID
-	case message.SerializedFlow() && max(runSpecVersion(message.WorkflowInvoke), opts.SpecVersion) >= specVersionSingleOrchestrator:
-		return string(message.WorkflowInvoke.RunID)
-	}
-	return ""
-}
-
-// runSpecVersion returns the spec version of a run's message: its run input's,
-// else its run context's, else its RunSpecVersion.
-func runSpecVersion(invoke *worlds.WorkflowInvokePayload) int {
-	switch {
-	case invoke.RunInput != nil:
-		return invoke.RunInput.SpecVersion
-	case invoke.RunContext != nil:
-		return invoke.RunContext.SpecVersion
-	}
-	return invoke.RunSpecVersion
 }

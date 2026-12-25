@@ -7,11 +7,11 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
 	native "github.com/eriicafes/workflow-sdk-native/go/core"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
@@ -66,9 +66,6 @@ func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
 // Execute removes any Client NewClientContext put in ctx, so a run never
 // uses a Client it inherited from the context its delivery runs in.
 func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (_ worlds.QueueHandlerResult, err error) {
-	if check := message.HealthCheck; check != nil {
-		return worlds.QueueHandlerResult{}, AnswerHealthCheck(ctx, r.world, *check)
-	}
 	ctx, span := r.startDeliverySpan(ctx, message, meta)
 	defer func() { span.end(err) }()
 	ctx = worlds.NewClientContext(ctx, nil)
@@ -76,12 +73,10 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	if err != nil {
 		return worlds.QueueHandlerResult{}, err
 	}
-	if done.NotifyParent != nil {
-		r.notifyParent(ctx, *done.NotifyParent)
+	for _, failure := range done.Errors {
+		slog.ErrorContext(ctx, failure, "runId", message.RunID())
 	}
-	if done.Refusal != nil {
-		slog.ErrorContext(ctx, *done.Refusal, "runId", message.RunID())
-	}
+	r.reportRunEnds(ctx, done.RunEnded)
 	switch outcome := done.Outcome; {
 	case outcome.Ack != nil:
 		return worlds.QueueHandlerResult{}, nil
@@ -148,11 +143,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	d := &delivery{runtime: r, functions: functions, session: s, runID: message.RunID(), store: store, stepsCtx: stepsCtx}
 	d.inbox.signal = make(chan struct{}, 1)
 	defer d.close()
-	done, err := d.run(ctx, turn)
-	if err == nil {
-		r.reportRunEnds(ctx, meta, d.ends)
-	}
-	return done, err
+	return d.run(ctx, turn)
 }
 
 // runWorkflow calls the workflow function on input. A runtime exit stands even
@@ -203,12 +194,12 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 	stepCtx, span := startStepSpan(execution.ctx, invocation)
 	var cause error
 	defer func() {
-		var retryAfter *time.Time
-		if failed := outcome.Failed; failed != nil && failed.RetryAfter != nil {
-			due := timeOf(*failed.RetryAfter)
-			retryAfter = &due
+		var retryAfter time.Duration
+		failed := outcome.Failed
+		if failed != nil && failed.RetryAfterMs != nil {
+			retryAfter = time.Duration(*failed.RetryAfterMs) * time.Millisecond
 		}
-		traceStepOutcome(span, invocation, cause, retryAfter)
+		traceStepOutcome(span, invocation, cause, failed != nil && failed.Aborted, retryAfter)
 		span.End()
 	}()
 	stepCtx = context.WithValue(stepCtx, stepContextKey{}, metadata)
@@ -238,14 +229,14 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 	if returnErr := returned.run(); returnErr != nil && err == nil {
 		err = returnErr
 	}
-	// A step that returns its cancelled context's error is aborted, unless
-	// the delivery itself stopped.
-	if aborted(err) && ctx.Err() == nil {
-		err = worlds.FatalError{Cause: fmt.Errorf("Aborted: %w", err)}
-	}
 	if err != nil {
 		cause = err
-		return failedOutcome(err)
+		outcome = failedOutcome(err)
+		// A step that returns its cancelled context's error is aborted,
+		// unless the delivery itself stopped: the core fails it as the
+		// SDK fails an AbortError.
+		outcome.Failed.Aborted = aborted(err) && ctx.Err() == nil
+		return outcome
 	}
 	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: protocol.DevalueValue(output)}}
 }
@@ -268,12 +259,12 @@ func aborted(err error) bool {
 }
 
 // failedOutcome returns the outcome of a step attempt that failed with err.
+// A retry's delay goes as it is, which the core makes a time by its clock.
 func failedOutcome(err error) protocol.StepOutcome {
 	failed := &protocol.StepOutcomeFailed{Error: protocol.DevalueValue(EncodeError(err)), Fatal: worlds.IsFatal(err), Message: err.Error()}
 	var retryable worlds.RetryableError
 	if errors.As(err, &retryable) && retryable.After > 0 {
-		due := timestampOf(time.Now().Add(retryable.After))
-		failed.RetryAfter = &due
+		failed.RetryAfterMs = new(protocol.Millis(retryable.After.Milliseconds()))
 	}
 	return protocol.StepOutcome{Failed: failed}
 }
@@ -289,47 +280,17 @@ func EncodeError(err error) []byte {
 
 func (r *Runtime) now() protocol.Timestamp { return timestampOf(r.Now()) }
 
-var (
-	coreOnce sync.Once
-	coreErr  error
-	theCore  *native.Core
-)
-
 // Warm compiles the process's native core, which the first delivery
 // otherwise compiles. Tests call it before their deadlines start: the
 // compile takes seconds under the race detector.
 func Warm(ctx context.Context) error {
-	_, err := nativeCore(ctx)
+	_, err := nativecore.Core(ctx)
 	return err
 }
 
-// nativeCore returns the process's native core, compiled once, or loaded
-// from the compile cache CoreOptions names.
-func nativeCore(ctx context.Context) (*native.Core, error) {
-	coreOnce.Do(func() { theCore, coreErr = native.New(context.WithoutCancel(ctx), CoreOptions()...) })
-	return theCore, coreErr
-}
-
 // CoreCacheDirEnv names the environment variable that sets the directory
-// the compiled native core is cached in. Unset, the core is cached under
-// the user's cache directory (os.UserCacheDir), and "off" caches nothing.
-// The process compiles the core when the directory holds no compiled core
-// and stores it there when the directory is writable; a directory it can't
-// use, or no user cache directory, leaves it compiling each time.
-const CoreCacheDirEnv = "WORKFLOW_CORE_CACHE_DIR"
-
-// CoreOptions returns the options the process's native core is compiled
-// with, from CoreCacheDirEnv.
-func CoreOptions() []native.Option {
-	switch dir := os.Getenv(CoreCacheDirEnv); dir {
-	case "":
-		return nil
-	case "off":
-		return []native.Option{native.WithoutCache()}
-	default:
-		return []native.Option{native.WithCacheDir(dir)}
-	}
-}
+// the compiled native core is cached in (see nativecore.CacheDirEnv).
+const CoreCacheDirEnv = nativecore.CacheDirEnv
 
 // session is a delivery's session with the native core, which the delivery
 // loop, workflow code and running steps call. Its lock serializes the calls,

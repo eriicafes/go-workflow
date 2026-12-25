@@ -14,7 +14,6 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -123,11 +122,11 @@ func TestStreamsPassInStartArguments(t *testing.T) {
 				t.Fatalf("chunks = %+v, %v", chunks, err)
 			}
 			frames, _ := worlds.SplitStreamFrames(chunks.Data[0].Data)
-			want := envelope.PrefixDevalue
+			want := worlds.PayloadPrefixDevalue
 			if name == "encrypted" {
-				want = envelope.PrefixSealed
+				want = worlds.PayloadPrefixSealed
 			}
-			if prefix := envelope.Peek(frames[0]); prefix != want {
+			if prefix := worlds.PeekPayload(frames[0]); prefix != want {
 				t.Fatalf("stored frame = %q, want %q", prefix, want)
 			}
 			// A source is piped into one run only.

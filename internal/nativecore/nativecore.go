@@ -1,0 +1,119 @@
+// Package nativecore holds the process's native core: compiled once, and
+// called for its pure functions by every package that needs one, such as
+// the payload envelope, stream names and frames, run keys and a queue's
+// routing.
+package nativecore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+
+	native "github.com/eriicafes/workflow-sdk-native/go/core"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+)
+
+var (
+	coreOnce sync.Once
+	coreErr  error
+	theCore  *native.Core
+)
+
+// Core returns the process's native core, compiled once, or loaded from the
+// compile cache Options names.
+func Core(ctx context.Context) (*native.Core, error) {
+	coreOnce.Do(func() { theCore, coreErr = native.New(context.WithoutCancel(ctx), Options()...) })
+	return theCore, coreErr
+}
+
+// CacheDirEnv names the environment variable that sets the directory the
+// compiled native core is cached in. Unset, the core is cached under the
+// user's cache directory (os.UserCacheDir), and "off" caches nothing. The
+// process compiles the core when the directory holds no compiled core and
+// stores it there when the directory is writable; a directory it can't
+// use, or no user cache directory, leaves it compiling each time.
+const CacheDirEnv = "WORKFLOW_CORE_CACHE_DIR"
+
+// Options returns the options the process's native core is compiled with,
+// from CacheDirEnv.
+func Options() []native.Option {
+	switch dir := os.Getenv(CacheDirEnv); dir {
+	case "":
+		return nil
+	case "off":
+		return []native.Option{native.WithoutCache()}
+	default:
+		return []native.Option{native.WithCacheDir(dir)}
+	}
+}
+
+// pure holds the idle instances pure calls run on. A pure call takes
+// microseconds, so the instances are few: as many as calls run at once.
+var pure struct {
+	sync.Mutex
+	idle []*native.Instance
+}
+
+// Pure answers call, one of the core's pure functions. A call the core
+// refuses returns its message as the error.
+func Pure(call protocol.PureCall) (protocol.PureReply, error) {
+	ctx := context.Background()
+	encoded, err := protocol.Marshal(call)
+	if err != nil {
+		return protocol.PureReply{}, err
+	}
+	instance, err := take(ctx)
+	if err != nil {
+		return protocol.PureReply{}, err
+	}
+	output, err := instance.Pure(ctx, encoded)
+	if status, ok := errors.AsType[*native.StatusError](err); ok && status.Status != statusPanicked {
+		give(instance)
+		return protocol.PureReply{}, errors.New(status.Message)
+	}
+	if err != nil {
+		// The instance may hold a trapped module.
+		instance.Close(ctx)
+		return protocol.PureReply{}, err
+	}
+	give(instance)
+	var reply protocol.PureReply
+	if err := protocol.Unmarshal(output, &reply); err != nil {
+		return protocol.PureReply{}, fmt.Errorf("workflow: decode the core's reply: %w", err)
+	}
+	return reply, nil
+}
+
+// statusPanicked is the status of a call the core panicked in.
+const statusPanicked = 4
+
+// maxIdle bounds the idle instances pure calls keep.
+const maxIdle = 8
+
+func take(ctx context.Context) (*native.Instance, error) {
+	pure.Lock()
+	if n := len(pure.idle); n > 0 {
+		instance := pure.idle[n-1]
+		pure.idle = pure.idle[:n-1]
+		pure.Unlock()
+		return instance, nil
+	}
+	pure.Unlock()
+	c, err := Core(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.Instantiate(ctx)
+}
+
+func give(instance *native.Instance) {
+	pure.Lock()
+	defer pure.Unlock()
+	if len(pure.idle) < maxIdle {
+		pure.idle = append(pure.idle, instance)
+		return
+	}
+	go instance.Close(context.Background())
+}

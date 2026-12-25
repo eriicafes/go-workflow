@@ -14,7 +14,6 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -103,13 +102,13 @@ func entityPayload(values map[string]any, field string) ([]byte, error) {
 // decompressPayload returns data without the compression it was stored
 // under.
 func decompressPayload(data []byte) []byte {
-	prefix, body, err := envelope.Decode(data)
-	if err != nil {
+	if len(data) < 4 {
 		return data
 	}
+	prefix, body := string(data[:4]), data[4:]
 	var inner []byte
 	switch prefix {
-	case envelope.PrefixGzip:
+	case "gzip":
 		reader, err := gzip.NewReader(bytes.NewReader(body))
 		if err != nil {
 			return data
@@ -117,7 +116,7 @@ func decompressPayload(data []byte) []byte {
 		if inner, err = io.ReadAll(io.LimitReader(reader, maxResponseBytes)); err != nil {
 			return data
 		}
-	case envelope.PrefixZstd:
+	case "zstd":
 		decoder, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxResponseBytes))
 		if err != nil {
 			return data

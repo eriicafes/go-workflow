@@ -2,23 +2,33 @@ package worlds
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
-	"strings"
+	"fmt"
 	"sync"
 	"time"
+
+	"github.com/eriicafes/go-workflow/internal/nativecore"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // UserStreamName returns the stored name of the user stream name of run
-// runID: strm_ and the run ID's ULID, then _user, and for a named stream _
-// and the name in unpadded base64url. The empty name is the run's default
-// stream.
+// runID, as the native core names it: strm_ and the run ID's ULID, then
+// _user, and for a named stream _ and the name in unpadded base64url. The
+// empty name is the run's default stream. It panics when the process has no
+// native core.
 func UserStreamName(runID RunID, name string) string {
-	stored := strings.Replace(string(runID), "wrun_", "strm_", 1) + "_user"
-	if name == "" {
-		return stored
+	call := &protocol.PureCallStreamName{RunID: protocol.RunID(runID)}
+	if name != "" {
+		call.Namespace = &name
 	}
-	return stored + "_" + base64.RawURLEncoding.EncodeToString([]byte(name))
+	reply, err := nativecore.Pure(protocol.PureCall{StreamName: call})
+	if err == nil && reply.Name == nil {
+		err = errors.New("the core answered without a name")
+	}
+	if err != nil {
+		panic(fmt.Sprintf("workflow: name run %s's stream %q: %v", runID, name, err))
+	}
+	return reply.Name.Name
 }
 
 // Streamer stores streams, which are named, ordered sequences of chunks that

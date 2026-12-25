@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/envelope"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"go.opentelemetry.io/otel/attribute"
@@ -803,12 +802,12 @@ func (r *streamReader) decodeChunk(chunk worlds.StreamChunk) error {
 			r.values = append(r.values, streamValue{index: chunk.Index, raw: frame, isRaw: true})
 			continue
 		}
-		if prefix := envelope.Peek(frame); prefix == envelope.PrefixEncrypted || prefix == envelope.PrefixSealed {
+		if worlds.PayloadProtected(frame) {
 			if err := r.resolveKeys(); err != nil {
 				return err
 			}
 		}
-		text, err := envelope.Unwrap(frame, r.keys)
+		text, err := worlds.OpenPayload(frame, r.keys)
 		if err != nil {
 			return err
 		}
@@ -919,12 +918,8 @@ func outsideStreamFrame(ctx context.Context, client Client, runID worlds.RunID) 
 	if err != nil {
 		return nil, keyLookupError(runID, err)
 	}
-	if publicKey := envelope.DecodePublicKey(run.EncryptionPublicKey); publicKey != nil {
-		sealer, err := envelope.NewSealer(publicKey)
-		if err != nil {
-			return nil, err
-		}
-		return func(value any) ([]byte, error) { return worlds.EncodeStreamFrame(value, nil, sealer) }, nil
+	if publicKey := worlds.DecodePublicKey(run.EncryptionPublicKey); publicKey != nil {
+		return func(value any) ([]byte, error) { return worlds.EncodeStreamFrame(value, nil, publicKey) }, nil
 	}
 	keys, err := client.RunKeys(ctx, worlds.RunKeysParams{RunID: runID, DeploymentID: run.DeploymentID})
 	if err != nil {
@@ -993,5 +988,5 @@ func byteFrame(value any) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("workflow: a byte stream takes []byte, not %T", value)
 	}
-	return envelope.AppendFrame(make([]byte, 0, 4+len(data)), data), nil
+	return worlds.AppendByteFrame(make([]byte, 0, 4+len(data)), data), nil
 }

@@ -1,6 +1,7 @@
 package postgresworld
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -64,12 +65,14 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.Que
 		value := string(invoke.StepID)
 		stepID = &value
 	}
-	// A lock tick's messages are serialized under its concurrency key, in
-	// place of a run, so one delivery per tick runs at a time.
-	runID, serialized := string(input.Message.RunID()), input.Message.SerializedFlow()
-	if tick := input.Message.LockTick; tick != nil {
-		runID, serialized = worlds.LockTickConcurrencyKey(tick.ID), true
+	// A message is serialized under its gate: a run's flows under the run,
+	// and a lock tick's messages under the tick, so one delivery per tick
+	// runs at a time.
+	route, err := worlds.RouteMessage(input.Message, input.Opts)
+	if err != nil {
+		return worlds.QueueResult{}, fmt.Errorf("workflow/postgres: queue: %w", err)
 	}
+	runID, serialized := cmp.Or(route.GateKey, string(input.Message.RunID())), route.GateKey != ""
 	for attempt := 1; ; attempt++ {
 		var id string
 		err := w.inTx(ctx, func(tx pgx.Tx) error {
@@ -372,10 +375,9 @@ func (w *World) deliver(ctx context.Context, item delivery) {
 // a step retried in place many times on one message is not failed for
 // exceeding its deliveries.
 func redeliveryHandoffs(item delivery, after time.Duration) int {
-	single := item.stored.Opts.SpecVersion >= specVersionSingleOrchestrator
-	if invoke := item.stored.Message.WorkflowInvoke; invoke != nil {
-		single = single || invoke.RunSpecVersion >= specVersionSingleOrchestrator
-	}
+	// The run's spec version is the message's, as the core reads it.
+	route, _ := worlds.RouteMessage(item.stored.Message, item.stored.Opts)
+	single := max(item.stored.Opts.SpecVersion, route.SpecVersion) >= specVersionSingleOrchestrator
 	switch {
 	case after == 0 && single:
 		return 1

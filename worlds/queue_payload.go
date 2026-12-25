@@ -153,9 +153,9 @@ type (
 		// when the sender did not know it.
 		StartedAt time.Time
 	}
-	// HealthCheckPayload is a health check probe, which the delivery
-	// answers on the stream HealthCheckStreamName of the run
-	// HealthCheckRunID.
+	// HealthCheckPayload is a health check probe, which the native core
+	// answers on the stream __health_check__<CorrelationID> of the run
+	// wrun_hc_<CorrelationID>.
 	HealthCheckPayload struct {
 		CorrelationID string
 		// ProbeRunID is the run the prober is about to create, whose public
