@@ -209,7 +209,7 @@ func (r *Runtime) effects(ctx context.Context, effects []protocol.Effect) []prot
 
 // effect makes one World call and returns its answer.
 func (r *Runtime) effect(ctx context.Context, effect protocol.Effect) protocol.HostInput {
-	return protocol.HostInput{EffectCompleted: &protocol.HostInputEffectCompleted{ID: effect.ID, Result: CallWorld(ctx, r.world, effect.Call)}}
+	return protocol.HostInput{EffectCompleted: &protocol.HostInputEffectCompleted{ID: effect.ID, Result: callWorld(ctx, r.world, effect.Call, true)}}
 }
 
 // inlineEffect makes one World call on the calling goroutine. A panic in
