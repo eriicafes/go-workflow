@@ -249,8 +249,18 @@ reports `LockTicks` implements `Locks`, whose `LocksTick` runs a lock tick:
 it hands the free slots of a key to its waiting calls, and names the next
 tick while calls still wait. The built-in Worlds decide lock and rate limit
 calls with the SDK's World rules, run by the native core, in the write that
-records a call. `DecideLockRelease` does a key's housekeeping, which a lock
-tick runs with no call, on the `LockKeyState` a World stores.
+records a call, and a lock tick with the same rules on the `LockKeyState` a
+World stores.
+
+A World whose writes the native core decides is a `Store`: `StoreConfig`
+gives the core its tag and limits, and `Transact` runs one transaction, in
+which the core reads the World's records (`StoreReader`) and returns the
+commit the World applies, or `ErrStoreConflict` when what it read changed
+before the commit, which the core decides again. A delivery's writes are
+decided in the delivery's own session, and a client's, such as
+`EventsCreate`, in a call session. The local, Postgres and AWS Worlds are
+Stores; the Vercel and Remote Worlds send their writes to a backend that
+decides them.
 
 `DeploymentID` returns the deployment whose code the World's deliveries
 execute, or `""`. Runs created through the World's Client record it on

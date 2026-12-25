@@ -322,7 +322,7 @@ func TestInBandBatchStopsAtARefusedOutcome(t *testing.T) {
 		events[index].CorrelationID += "_unfenced"
 	}
 	unfenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: events})
-	if err != nil || unfenced.Results[1].Err == nil || unfenced.Results[2].Err != nil || unfenced.Allocated != 2 {
+	if err != nil || unfenced.Results[1].Err == nil || unfenced.Results[2].Err != nil || unfenced.Allocated != 0 {
 		t.Fatalf("out-of-band batch = %+v err=%v", unfenced, err)
 	}
 }

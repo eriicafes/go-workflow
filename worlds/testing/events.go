@@ -22,7 +22,7 @@ func conformEventDeltas(t *testing.T, world worlds.World) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started.EventID != worlds.EventIDForSlot(2) || started.Allocated != 1 || len(started.Events) != 1 || started.Events[0].EventType != worlds.EventTypeRunCreated {
+	if started.EventID != worlds.EventIDForSlot(2) || started.Allocated != 0 || len(started.Events) != 0 {
 		t.Fatalf("started = %#v", started)
 	}
 	plain := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", conformWait)
@@ -274,11 +274,11 @@ func conformBatch(t *testing.T, world worlds.World) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Results) != 3 || result.Allocated != 3 || result.Results[0].EventID != worlds.EventIDForSlot(2) || result.Results[2].EventID != worlds.EventIDForSlot(4) || result.Results[2].EventType != worlds.EventTypeStepStarted {
+	if len(result.Results) != 3 || result.Allocated != 0 || result.Results[0].EventID != worlds.EventIDForSlot(2) || result.Results[2].EventID != worlds.EventIDForSlot(4) || result.Results[2].EventType != worlds.EventTypeStepStarted {
 		t.Fatalf("batch result = %#v", result)
 	}
 	for _, item := range result.Results {
-		if item.Err != nil || item.Allocated != 1 {
+		if item.Err != nil || item.Allocated != 0 {
 			t.Fatalf("batch item = %#v", item)
 		}
 	}
@@ -308,7 +308,7 @@ func conformBatch(t *testing.T, world worlds.World) {
 		conformEvent(t, worlds.EventTypeStepCompleted, "step_a", worlds.DataStepResult{StepName: "a", Result: []byte(`"out"`)}),
 		{EventType: worlds.EventTypeRunStarted},
 	}})
-	if err != nil || len(mixed.Results) != 4 || mixed.Allocated != 2 {
+	if err != nil || len(mixed.Results) != 4 || mixed.Allocated != 0 {
 		t.Fatalf("mixed batch = %#v err=%v", mixed, err)
 	}
 	if mixed.Results[0].Err != nil || !errors.Is(mixed.Results[1].Err, worlds.ErrEntityConflict) || mixed.Results[2].Err != nil || mixed.Results[3].Err == nil {

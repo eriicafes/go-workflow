@@ -49,7 +49,7 @@ func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
 		checkLockRefused(t, "claim with another "+name, err, worlds.LockRequestMismatch)
 	}
 
-	_, err = writeInBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", worlds.DataLockAcquired{CreatedSlot: &createdSlot})
+	_, err = writeInBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", worlds.DataLockAcquired{CreatedSlot: &createdSlot, LockTicks: true})
 	early, ok := errors.AsType[*worlds.TooEarlyError](err)
 	if !ok || early.RetryAt == nil || early.RetryAfter < time.Second || early.LockTick == nil || early.LockTick.ID != queued.LockTick.ID {
 		t.Fatalf("waiting claim = %v", err)

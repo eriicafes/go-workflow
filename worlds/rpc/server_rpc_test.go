@@ -265,8 +265,9 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 	if err := cbor.Unmarshal(step["step"], &value); err != nil || value.StepID != "step_rpc" || value.StepName != "pkg.step" {
 		t.Fatalf("step event step = %#v err=%v", value, err)
 	}
+	// An out-of-band write allocates no in-band position.
 	var allocated int
-	if err := cbor.Unmarshal(step["allocated"], &allocated); err != nil || allocated != 1 {
+	if err := cbor.Unmarshal(step["allocated"], &allocated); err != nil || allocated != 0 {
 		t.Fatalf("step event allocated = %d err=%v", allocated, err)
 	}
 
@@ -293,7 +294,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 		t.Fatalf("wait result = %#v", results[2])
 	}
 	var allocated2 int
-	if err := cbor.Unmarshal(batch["allocated"], &allocated2); err != nil || allocated2 != 2 {
+	if err := cbor.Unmarshal(batch["allocated"], &allocated2); err != nil || allocated2 != 0 {
 		t.Fatalf("batch allocated = %d err=%v", allocated2, err)
 	}
 }

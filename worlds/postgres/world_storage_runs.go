@@ -181,9 +181,9 @@ func statusStrings(values []worlds.Status) []string {
 	return result
 }
 
-// RunsDeleteDataMany deletes the data of each run as the World rules decide
-// it, in a transaction per run, so a failure leaves the other runs of the
+// RunsDeleteDataMany deletes the data of each run as the native core
+// decides it, in a transaction per run, so a failure leaves the other runs of the
 // request deleted.
 func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
-	return runtime.DeleteRunsData(ctx, input, w.commitCall)
+	return runtime.DeleteRunsData(ctx, w, input)
 }

@@ -524,5 +524,8 @@ var vectorDivergences = testingworld.Divergences{
 		2: "the backend refuses a run_started of a running run as run-already-started, as world-vercel's does, and the World answers it with no event and no run",
 		3: "the backend refuses a run_started of a running run as run-already-started, as world-vercel's does, and the World answers it with no event and no run",
 	},
+	"a run_started of a started run answers with the run and the events after the writer's": {
+		2: "an event written without an occurredAt is sent with the client's time, which the backend stamps it with, not the vector's",
+	},
 	"a lock_acquired that names no lock_created of its call is refused": {9: "a lock_acquired names its lock_created to the backend by slot alone, so a key other than its call's is not sent and not refused"},
 }

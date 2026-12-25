@@ -2,6 +2,8 @@ package runtime
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -162,4 +164,101 @@ func (d *delivery) close() {
 	if d.feed != nil {
 		d.feed.close()
 	}
+}
+
+// transact runs the Store transaction next opens, a write the core decides
+// in the delivery, and returns the answer to its commit. It answers each of
+// the core's reads in the transaction, and observes the events the
+// transaction read and committed.
+func (d *delivery) transact(ctx context.Context, store worlds.Store, next *protocol.Next) (protocol.StoreAnswer, error) {
+	var sessionErr error
+	var committed protocol.StoreCommit
+	err := store.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
+		for {
+			switch {
+			case next.Read != nil:
+				records, err := read(next.Read.Reads)
+				if err != nil {
+					return protocol.StoreCommit{}, err
+				}
+				for _, record := range records {
+					if record.Events != nil {
+						d.know(d.own(record.Events.Events))
+					}
+				}
+				if sessionErr = d.answerStore(ctx, protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}}, next); sessionErr != nil {
+					return protocol.StoreCommit{}, sessionErr
+				}
+			case next.Commit != nil:
+				committed = next.Commit.Commit
+				return committed, nil
+			default:
+				sessionErr = errors.New("workflow: the core ended a Store transaction without its commit")
+				return protocol.StoreCommit{}, sessionErr
+			}
+		}
+	})
+	if sessionErr != nil {
+		return protocol.StoreAnswer{}, sessionErr
+	}
+	answer := storeAnswer(err)
+	if answer.Committed != nil {
+		d.observeCommit(ctx, committed)
+	}
+	return answer, nil
+}
+
+// answerStore answers a read of the core's Store transaction, and sets next
+// to what the core asks next.
+func (d *delivery) answerStore(ctx context.Context, answer protocol.StoreAnswer, next *protocol.Next) error {
+	message, err := protocol.Marshal(protocol.HostMessage{Now: d.runtime.now(), Input: protocol.HostInput{Store: &protocol.HostInputStore{Answer: answer}}})
+	if err != nil {
+		return err
+	}
+	output, err := d.session.send(ctx, message)
+	if err != nil {
+		return err
+	}
+	*next = protocol.Next{}
+	if err := protocol.Unmarshal(output, next); err != nil {
+		return fmt.Errorf("workflow: decode the core's request: %w", err)
+	}
+	return nil
+}
+
+// observeCommit records what a committed write of the delivery appended:
+// the events of its run, which tell the feed the delivery wrote, the run
+// ends it reports, and the run a run_started started, which the delivery's
+// span records.
+func (d *delivery) observeCommit(ctx context.Context, commit protocol.StoreCommit) {
+	own := d.own(commit.Events)
+	d.know(own)
+	if len(own) > 0 && d.feed != nil {
+		d.feed.noteActivity()
+	}
+	started := false
+	for _, event := range own {
+		given := protocol.NewEvent{EventType: event.EventType, Data: event.Data}
+		d.ends = appendRunEnd(d.ends, event.RunID, given)
+		started = started || worlds.EventType(event.EventType) == worlds.EventTypeRunStarted
+	}
+	if !started {
+		return
+	}
+	for _, write := range commit.Writes {
+		if write.PutRun != nil && worlds.RunID(write.PutRun.Record.Run.RunID) == d.runID {
+			traceRun(ctx, ToRun(write.PutRun.Record.Run))
+		}
+	}
+}
+
+// own returns the events of events that are of the delivery's run.
+func (d *delivery) own(events []protocol.Event) []protocol.Event {
+	var own []protocol.Event
+	for _, event := range events {
+		if worlds.RunID(event.RunID) == d.runID {
+			own = append(own, event)
+		}
+	}
+	return own
 }

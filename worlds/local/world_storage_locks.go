@@ -1,9 +1,7 @@
 package localworld
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,11 +88,4 @@ func (s *store) queryLockCalls(query string, args ...any) ([]lockCall, error) {
 		calls = append(calls, value)
 	}
 	return calls, rows.Err()
-}
-
-// lockTickID returns the ID of the tick that serves a key's queue for a
-// deployment: a digest, as a key may hold any character.
-func lockTickID(tag, key, deploymentID string) string {
-	sum := sha256.Sum256([]byte(tag + "\x00" + key + "\x00" + deploymentID))
-	return "lt_" + hex.EncodeToString(sum[:16])
 }

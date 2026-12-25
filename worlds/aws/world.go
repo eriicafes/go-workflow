@@ -18,7 +18,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/eriicafes/go-workflow/core"
-	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -153,8 +152,8 @@ type World struct {
 	// encryptionKey resolves a run's key, or is nil when runs are stored
 	// unencrypted.
 	encryptionKey worlds.EncryptionKeyFunc
-	// limits are the World rules' limits, from Config.
-	limits runtime.RulesLimits
+	// limits are the Store's limits, from Config.
+	limits worlds.StoreLimits
 }
 
 // New returns a World that uses the supplied clients, which carry the region,
@@ -201,7 +200,7 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 	config.MaxLockWaiters = cmp.Or(config.MaxLockWaiters, DefaultMaxLockWaiters)
 	config.MaxLockConcurrency = cmp.Or(config.MaxLockConcurrency, DefaultMaxLockConcurrency)
 	config.MaxRunEndRecords = cmp.Or(config.MaxRunEndRecords, DefaultMaxRunEndRecords)
-	limits := runtime.RulesLimits{HookRetention: hookRetentionDays * 24 * time.Hour, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: config.DataRetention, MetadataRetention: config.MetadataRetention}
+	limits := worlds.StoreLimits{HookRetention: hookRetentionDays * 24 * time.Hour, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: config.DataRetention, MetadataRetention: config.MetadataRetention}
 	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient, encryptionKey: encryptionKey, limits: limits}, nil
 }
 

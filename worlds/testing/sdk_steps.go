@@ -221,7 +221,7 @@ func conformSDKLazySteps(t *testing.T, world worlds.World) {
 	t.Run("created on the fly", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		result, err := lazy(runID, "lazy_step_1", []byte(`[7,8,9]`))
-		if err != nil || result.Allocated != 1 {
+		if err != nil || result.Allocated != 0 {
 			t.Fatalf("lazy step_started = %+v err = %v", result, err)
 		}
 		if step := get(t, runID, "lazy_step_1"); step.StepName != "lazy-step" || step.Status != worlds.StatusRunning || step.Attempt != 1 || string(step.Input) != `[7,8,9]` {
@@ -258,7 +258,7 @@ func conformSDKLazySteps(t *testing.T, world worlds.World) {
 	})
 	t.Run("second lazy step_started", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
-		if first, err := lazy(runID, "lazy_step_3", []byte(`[1]`)); err != nil || first.Allocated != 1 {
+		if first, err := lazy(runID, "lazy_step_3", []byte(`[1]`)); err != nil || first.Allocated != 0 {
 			t.Fatalf("first lazy step_started = %+v err = %v", first, err)
 		}
 		if step := get(t, runID, "lazy_step_3"); step.Attempt != 1 {

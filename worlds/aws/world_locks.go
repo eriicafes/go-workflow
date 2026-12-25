@@ -2,7 +2,6 @@ package awsworld
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
@@ -15,24 +14,17 @@ import (
 
 var _ worlds.Locks = (*World)(nil)
 
-// LocksTick runs a lock tick as the World rules decide it: it closes the
-// calls of ended runs holding or handed a slot of the tick's key, closes
-// holders whose lease ran out, sends back grants nobody claimed, hands free
-// slots to the queue's heads, and names the next tick while the tick's
-// deployment has calls waiting on the key, keeping the tick's item for
-// lockTickRetention more. It commits the key's new state conditioned on the
-// version it read, deciding again while another writer changed it. A tick
-// the World never named, or whose item expired, is refused with
+// LocksTick runs a lock tick as the native core decides it (see
+// runtime.TickLock), keeping the tick's item for lockTickRetention more
+// while it names a next tick. It commits the key's new state conditioned on
+// the version it read, deciding again while another writer changed it. A
+// tick the World never named, or whose item expired, is refused with
 // worlds.ErrEventInvalid.
 func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
-	decided, err := w.decide(ctx, "", runtime.RulesLocksTick(input), false)
+	result, err := runtime.TickLock(ctx, w, input)
 	if err != nil {
 		return worlds.LocksTickResult{}, err
 	}
-	if decided.Result.LockTick == nil {
-		return worlds.LocksTickResult{}, errors.New("workflow/aws: the World rules answered a lock tick without its result")
-	}
-	result := runtime.ToLocksTickResult(*decided.Result.LockTick)
 	if result.Next != nil {
 		if _, err := w.dynamo.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 			TableName:                 awsv2.String(w.config.TableName),

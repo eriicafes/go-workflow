@@ -35,7 +35,7 @@ func conformHookTokens(t *testing.T, world worlds.World) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claimed.EventID != worlds.EventIDForSlot(2) || claimed.EventType != worlds.EventTypeHookCreated || claimed.Allocated != 1 || claimed.Hook == nil || claimed.Hook.ResumeContext.WorkflowName != "conformance" || claimed.Hook.ClaimedFrom != nil || len(claimed.Events) != 1 {
+	if claimed.EventID != worlds.EventIDForSlot(2) || claimed.EventType != worlds.EventTypeHookCreated || claimed.Allocated != 0 || claimed.Hook == nil || claimed.Hook.ResumeContext.WorkflowName != "conformance" || claimed.Hook.ClaimedFrom != nil || len(claimed.Events) != 0 {
 		t.Fatalf("claim = %#v", claimed)
 	}
 	hook, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_a"})
@@ -142,7 +142,7 @@ func conformHooksForce(t *testing.T, world worlds.World) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forced.Hook == nil || forced.Hook.ClaimedFrom == nil || forced.Hook.ClaimedFrom.RunID != owner || forced.EventType != worlds.EventTypeHookCreated || forced.Allocated != 1 {
+	if forced.Hook == nil || forced.Hook.ClaimedFrom == nil || forced.Hook.ClaimedFrom.RunID != owner || forced.EventType != worlds.EventTypeHookCreated || forced.Allocated != 0 {
 		t.Fatalf("forced claim = %#v", forced)
 	}
 	// The claim names the run it took the token from by what wakes it.
@@ -397,7 +397,7 @@ func conformResumeDedup(t *testing.T, world worlds.World) {
 		return world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_resume", Data: data}, ResumeID: resumeID, ResumePayloadDigest: worlds.ResumeDigest([]byte(payload))})
 	}
 	first, err := resume("resume_a", `"one"`)
-	if err != nil || first.Allocated != 1 {
+	if err != nil || first.Allocated != 0 {
 		t.Fatalf("resume = %+v err = %v", first, err)
 	}
 	repeat, err := resume("resume_a", `"one"`)

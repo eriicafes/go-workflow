@@ -19,6 +19,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/localtest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -489,8 +490,9 @@ var inlineCounter atomic.Int64
 
 func nextInlineValue(context.Context, struct{}) (int64, error) { return inlineCounter.Add(1), nil }
 
-// flakyEventWorld fails EventsCreate for events of eventType with err for its
-// first failures calls.
+// flakyEventWorld fails the writes of events of eventType with err for its
+// first failures writes: client writes, and the Store transactions whose
+// commit appends one.
 type flakyEventWorld struct {
 	*localtest.Manual
 	eventType worlds.EventType
@@ -503,6 +505,21 @@ func (w *flakyEventWorld) EventsCreate(ctx context.Context, input worlds.EventsC
 		return worlds.EventResult{}, w.err
 	}
 	return w.Manual.EventsCreate(ctx, input)
+}
+
+func (w *flakyEventWorld) Transact(ctx context.Context, write func(worlds.StoreReader) (protocol.StoreCommit, error)) error {
+	return w.Manual.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
+		commit, err := write(read)
+		if err != nil {
+			return commit, err
+		}
+		for _, event := range commit.Events {
+			if worlds.EventType(event.EventType) == w.eventType && w.failures.Add(-1) >= 0 {
+				return protocol.StoreCommit{}, w.err
+			}
+		}
+		return commit, nil
+	})
 }
 
 // retriedFor reports whether err, a delivery's outcome, retries the

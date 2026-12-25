@@ -99,7 +99,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	return worlds.EventResult{EventID: event.EventID, EventType: worlds.EventTypeRunCreated, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Run: run, Allocated: 1, MaxEvents: response.MaxEvents}, nil
+	return worlds.EventResult{EventID: event.EventID, EventType: worlds.EventTypeRunCreated, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Run: run, MaxEvents: response.MaxEvents}, nil
 }
 
 func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
@@ -167,7 +167,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		// The run started before. It is not started again, and the answer
 		// holds no event.
 		var result worlds.EventResult
-		if err := w.catchUp(ctx, input, &result, held, hasHeld); err != nil {
+		if err := w.catchUp(ctx, input, &result, held, hasHeld, true); err != nil {
 			return worlds.EventResult{}, err
 		}
 		return result, nil
@@ -180,9 +180,11 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
-	allocated := 1
+	// Only an in-band write reports what it allocated; one that reports
+	// none appended its event.
+	allocated, repeat := 0, false
 	if response.Allocated != nil {
-		allocated = *response.Allocated
+		allocated, repeat = *response.Allocated, *response.Allocated == 0
 	}
 	result := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, Allocated: allocated}
 	result.LockHandoffs, result.LockTick = decodeLockHandoffs(response.LockHandoffs), decodeLockTick(response.LockTick)
@@ -196,7 +198,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 			return worlds.EventResult{}, err
 		}
 		result.Step = &step
-		result.StepCreated = input.Event.EventType == worlds.EventTypeStepCreated && allocated > 0
+		result.StepCreated = input.Event.EventType == worlds.EventTypeStepCreated && !repeat
 	}
 	if response.Wait != nil {
 		result.Wait = toWait(response.Wait)
@@ -220,7 +222,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		}
 		return result, nil
 	}
-	if err := w.catchUp(ctx, input, &result, held, hasHeld); err != nil {
+	if err := w.catchUp(ctx, input, &result, held, hasHeld, repeat); err != nil {
 		return worlds.EventResult{}, err
 	}
 	return result, nil
@@ -251,8 +253,9 @@ func heldCount(params worlds.EventsCreateParams) (int, bool) {
 // catchUp sets result.Events to the events after the ones the writer holds
 // that were in the log before the appended event, which the backend reports
 // only for an in-band write. For run_started it also reads the run's event
-// ceiling when the write did not name it.
-func (w *World) catchUp(ctx context.Context, input worlds.EventsCreateParams, result *worlds.EventResult, held int, hasHeld bool) error {
+// ceiling when the write did not name it. repeat says the write appended
+// nothing.
+func (w *World) catchUp(ctx context.Context, input worlds.EventsCreateParams, result *worlds.EventResult, held int, hasHeld, repeat bool) error {
 	if !hasHeld && input.Event.EventType != worlds.EventTypeRunStarted {
 		return nil
 	}
@@ -265,14 +268,16 @@ func (w *World) catchUp(ctx context.Context, input worlds.EventsCreateParams, re
 		// The listing names the run's event ceiling when the write did not.
 		result.MaxEvents = page.MaxEvents
 	}
-	if !hasHeld {
+	if !hasHeld || held < 1 {
+		// A writer that holds no event is sent none, as the Workflow SDK's
+		// Worlds send.
 		return nil
 	}
 	for _, event := range page.Events {
 		// An appended event and the ones after it were not in the log before
 		// the call. A repeat appended nothing, and the event it returns was.
 		slot, err := worlds.EventSlot(event.EventID)
-		if err != nil || (result.Allocated > 0 && appended > 0 && slot >= appended) {
+		if err != nil || (!repeat && appended > 0 && slot >= appended) {
 			continue
 		}
 		result.Events = append(result.Events, event)
@@ -379,12 +384,15 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		if err != nil {
 			return worlds.EventBatchResult{}, err
 		}
-		one := worlds.EventResult{EventID: appended.EventID, EventType: appended.EventType, CreatedAt: appended.CreatedAt, Data: appended.Data, Event: &appended, Allocated: 1}
+		one := worlds.EventResult{EventID: appended.EventID, EventType: appended.EventType, CreatedAt: appended.CreatedAt, Data: appended.Data, Event: &appended}
+		if item.Allocated != nil {
+			one.Allocated = *item.Allocated
+		}
 		one.LockHandoffs, one.LockTick = decodeLockHandoffs(item.LockHandoffs), decodeLockTick(item.LockTick)
 		if one.Run, err = responseRun(item.createResponse); err != nil {
 			return worlds.EventBatchResult{}, err
 		}
-		result.Allocated++
+		result.Allocated += one.Allocated
 		if item.Step != nil {
 			step, err := toStep(item.Step, worlds.ResolveDataAll)
 			if err != nil {

@@ -361,11 +361,11 @@ type callRun struct {
 func newCallRun(t *testing.T, world *World) *callRun {
 	t.Helper()
 	run := &callRun{world: world, id: worlds.NewRunID()}
-	created, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: run.id, WorkflowName: "lockWorkflow", DeploymentID: "dpl_lock", Input: []byte(`[]`)})
-	if err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: run.id, WorkflowName: "lockWorkflow", DeploymentID: "dpl_lock", Input: []byte(`[]`)}); err != nil {
 		t.Fatal(err)
 	}
-	run.count = created.Allocated
+	// The run's run_created holds its first in-band position.
+	run.count = 1
 	run.commit(t, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted})
 	return run
 }

@@ -110,36 +110,6 @@ func TestLockTickDeliveriesRunOneAtATime(t *testing.T) {
 	}
 }
 
-// TestLockTickAt checks when a key's tick is next due and whether the
-// deployment has calls waiting.
-func TestLockTickAt(t *testing.T) {
-	t.Parallel()
-	now := time.Now()
-	held := worlds.LockEntry{Status: worlds.LockEntryHeld, LeaseExpiresAt: now.Add(time.Minute), Wake: worlds.LockWake{DeploymentID: "dpl"}}
-	queued := worlds.LockEntry{Status: worlds.LockEntryQueued, Wake: worlds.LockWake{DeploymentID: "dpl"}}
-	granted := worlds.LockEntry{Status: worlds.LockEntryGranted, GrantedAt: now, Wake: worlds.LockWake{DeploymentID: "other"}}
-	expired := held
-	expired.LeaseExpiresAt = now.Add(-time.Minute)
-	for name, check := range map[string]struct {
-		entries    worlds.LockEntries
-		deployment string
-		at         time.Time
-		waiting    bool
-	}{
-		"empty":                {nil, "dpl", now.Add(worlds.LockMaxBackstop), false},
-		"held alone":           {worlds.LockEntries{held}, "dpl", now.Add(time.Minute), false},
-		"queued behind a held": {worlds.LockEntries{held, queued}, "dpl", now.Add(time.Minute), true},
-		"another deployment":   {worlds.LockEntries{held, queued}, "other", now.Add(time.Minute), false},
-		"granted":              {worlds.LockEntries{granted}, "other", graceRunsOut(granted), true},
-		"lease ran out":        {worlds.LockEntries{expired, queued}, "dpl", now, true},
-	} {
-		at, waiting := lockTickAt(worlds.LockKeyState{Entries: check.entries}, check.deployment, now)
-		if !at.Equal(check.at) || waiting != check.waiting {
-			t.Errorf("%s = %s waiting=%v, want %s waiting=%v", name, at, waiting, check.at, check.waiting)
-		}
-	}
-}
-
 // tickInput returns the message of tick id on the lock tick queue.
 func tickInput(id string) worlds.QueueParams {
 	return worlds.QueueParams{

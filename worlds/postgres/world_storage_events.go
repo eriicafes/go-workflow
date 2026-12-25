@@ -1,7 +1,6 @@
 package postgresworld
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,8 +12,8 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// EventsCreateRun creates the run input describes, as the World rules
-// decide it. A run without a SpecVersion is created at the newest one the
+// EventsCreateRun creates the run input describes, as the native core
+// decides it. A run without a SpecVersion is created at the newest one the
 // World's capabilities allow, so its calls can use them. A run
 // Config.MetadataRetention deleted is not created again: it is deleted only
 // once run creation refuses its ID as too old.
@@ -22,152 +21,38 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 	if input.RunID == "" {
 		return worlds.EventResult{}, fmt.Errorf("%w: a run needs an ID", worlds.ErrEventInvalid)
 	}
-	if input.StartHook != nil && input.StartHook.Token == "" {
-		return worlds.EventResult{}, fmt.Errorf("%w: a start hook needs a token", worlds.ErrEventInvalid)
-	}
-	input.SpecVersion = cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(w.Capabilities()))
-	call, err := runtime.RulesCreateRun(input)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	var result worlds.EventResult
-	_, err = w.decide(ctx, input.RunID, call, nil, false, func(s *rulesStore, decision protocol.RulesDecision, _ *worlds.LockTickRef) error {
-		var err error
-		if result, err = eventResult(ctx, s, decision, false); err != nil {
-			return err
-		}
-		result.Allocated = appended(decision, input.RunID, result.EventID)
-		return nil
-	})
-	return result, err
+	return runtime.CreateRun(ctx, w, input)
 }
 
-// EventsCreate appends input's event as the World rules decide it. The
+// EventsCreate appends input's event as the native core decides it. The
 // events after SinceCursor are those the writer skipped, unless it gives
 // EventCount. A resume sent without its payload's digest is recorded with
-// it, so a repeat of the resume with another payload is refused. A write to
-// a run Config.MetadataRetention deleted, a resilient start included, is
-// refused as one to a finished run (see sweptRunError).
+// it, as world-postgres records it, so a repeat of the resume with another
+// payload is refused. A write to a run Config.MetadataRetention deleted, a
+// resilient start included, is refused as one to a finished run.
 func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if err := checkRequest(input.RunID, input.Event); err != nil {
 		return worlds.EventResult{}, err
 	}
-	if input.Event.EventType == worlds.EventTypeRunStarted && len(input.Event.Data) > 0 && input.Event.SpecVersion == 0 {
-		// A run_started that creates its run creates it at the newest spec
-		// version the World's capabilities allow.
-		input.Event.SpecVersion = worlds.MintedSpecVersion(w.Capabilities())
-	}
 	if input.ResumeID != "" && input.ResumePayloadDigest == "" && input.Event.EventType == worlds.EventTypeHookReceived {
 		input.ResumePayloadDigest = worlds.ResumeDigest(worlds.DecodeHookReceived(input.Event.Data))
 	}
-	if input.EventCount == nil && input.SinceCursor != "" {
-		if slot, err := worlds.EventSlot(worlds.EventID(input.SinceCursor)); err == nil {
-			input.EventCount = new(int(min(slot, maxSlot)))
-		}
-	}
-	call, err := runtime.RulesCreate(input)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	var result worlds.EventResult
-	handoffs, err := w.decide(ctx, input.RunID, call, sweptRunError(input.RunID, input.Event), lockEvent(input.Event.EventType), func(s *rulesStore, decision protocol.RulesDecision, tick *worlds.LockTickRef) error {
-		var err error
-		if result, err = eventResult(ctx, s, decision, input.OmitEntityPayloads); err != nil {
-			return err
-		}
-		if result.Allocated == 0 {
-			result.Allocated = appended(decision, input.RunID, result.EventID)
-		}
-		if input.EventCount != nil && *input.EventCount < 1 && result.Event != nil {
-			// The World rules report the events behind a write from the
-			// writer's first event on; a writer that held none is sent all.
-			if result.Events, err = s.w.eventsBetween(ctx, s.tx, input.RunID, 0, uint64(eventSlot(*result.Event))); err != nil {
-				return err
-			}
-		}
-		result.Events = worlds.ResolveEvents(result.Events, input.ResolveData)
-		if tick != nil {
-			result.LockTick = tick
-		}
-		return nil
-	})
-	result.LockHandoffs = append(result.LockHandoffs, handoffs...)
-	if runtime.RunAlreadyStarted(err) {
-		// A run_started of a started run appends nothing, and answers with
-		// the run, as the Workflow SDK's Worlds do, and the events after the
-		// writer's.
-		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: worlds.ResolveDataAll})
-		if err != nil {
-			return worlds.EventResult{}, err
-		}
-		result = worlds.EventResult{Run: &run}
-		if input.EventCount == nil {
-			return result, nil
-		}
-		events, err := w.eventsBetween(ctx, w.pool, input.RunID, uint64(max(*input.EventCount, 0)), maxSlot+1)
-		result.Events = worlds.ResolveEvents(events, input.ResolveData)
-		return result, err
-	}
-	return result, err
+	return runtime.CreateEvent(ctx, w, input)
 }
 
-// EventsCreateBatch appends input's events as the World rules decide them,
-// in one transaction. A batch to a run Config.MetadataRetention deleted is
-// refused as its first event alone would be.
+// EventsCreateBatch appends input's events as the native core decides
+// them, in one transaction. A batch to a run Config.MetadataRetention
+// deleted is refused as its first event alone would be.
 func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
 	for _, event := range input.Events {
-		if lockEvent(event.EventType) {
-			// A lock write answers with its handoffs and tick, or is refused
-			// while it waits keeping what it decided: it goes alone.
-			return worlds.EventBatchResult{}, fmt.Errorf("%w: %s cannot be written in a batch", worlds.ErrEventInvalid, event.EventType)
-		}
 		if err := checkRequest(input.RunID, event); err != nil {
 			return worlds.EventBatchResult{}, err
 		}
 	}
-	call, err := runtime.RulesCreateBatch(input)
-	if err != nil {
-		return worlds.EventBatchResult{}, err
-	}
-	var result worlds.EventBatchResult
-	var first worlds.EventsCreateRequest
-	if len(input.Events) > 0 {
-		first = input.Events[0]
-	}
-	handoffs, err := w.decide(ctx, input.RunID, call, sweptRunError(input.RunID, first), false, func(s *rulesStore, decision protocol.RulesDecision, _ *worlds.LockTickRef) error {
-		batch := decision.Result.EventBatch
-		if batch == nil {
-			return errors.New("workflow/postgres: the World rules answered a batch without its results")
-		}
-		var err error
-		if result, err = runtime.ToEventBatchResult(*batch); err != nil {
-			return err
-		}
-		allocated := 0
-		for i := range result.Results {
-			item := &result.Results[i]
-			if item.Err != nil {
-				continue
-			}
-			if item.Allocated == 0 {
-				item.Allocated = appended(decision, input.RunID, item.EventID)
-			}
-			allocated += item.Allocated
-			if input.OmitEntityPayloads {
-				continue
-			}
-			if err := s.withPayloads(ctx, &item.EventResult); err != nil {
-				return err
-			}
-		}
-		result.Allocated = cmp.Or(result.Allocated, allocated)
-		return nil
-	})
-	runtime.AddReclaimHandoffs(&result, handoffs)
-	return result, err
+	return runtime.CreateEventBatch(ctx, w, input)
 }
 
-// checkRequest refuses, before the World rules decide it, an event the
+// checkRequest refuses, before the native core decides it, an event the
 // World never appends:
 //   - one of a type a writer may not append;
 //   - a step, hook, wait, rate limit, or lock event without the correlation
@@ -214,32 +99,6 @@ func correlated(eventType worlds.EventType) bool {
 		return true
 	}
 	return false
-}
-
-// lockEvent reports whether eventType is a lock call's.
-func lockEvent(eventType worlds.EventType) bool {
-	switch eventType {
-	case worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased, worlds.EventTypeLockFailed:
-		return true
-	}
-	return false
-}
-
-// eventResult returns the result of a decision on one event, with the
-// payloads of its entities unless omitted.
-func eventResult(ctx context.Context, s *rulesStore, decision protocol.RulesDecision, omitPayloads bool) (worlds.EventResult, error) {
-	answer := decision.Result.Event
-	if answer == nil {
-		return worlds.EventResult{}, errors.New("workflow/postgres: the World rules answered a write without its event")
-	}
-	result, err := runtime.ToEventResult(*answer)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	if omitPayloads {
-		return result, nil
-	}
-	return result, s.withPayloads(ctx, &result)
 }
 
 // eventsBetween returns the run's events strictly between slots after and

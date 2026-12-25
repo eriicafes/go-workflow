@@ -56,7 +56,7 @@ func (w *World) queueExpiry(ctx context.Context, runID worlds.RunID, workflowNam
 // for the run's next expiry, or deletes it when nothing is left to expire.
 func (w *World) expireRun(ctx context.Context, id string, record queueRecord) error {
 	runID := record.message.RunID()
-	expired, err := runtime.ExpireRun(ctx, runID, w.commitCall)
+	expired, err := runtime.ExpireRun(ctx, w, runID)
 	w.wake(ctx, expired.LockHandoffs)
 	if err != nil {
 		return err
@@ -72,9 +72,9 @@ func (w *World) expireRun(ctx context.Context, id string, record queueRecord) er
 func expiryMessageID(runID worlds.RunID) string { return "expire-" + string(runID) }
 
 // queueReclaim stores the reclaim message of the run runID, whose end is
-// about to commit, due reclaimRecoveryDelay from now, and publishes it. The
-// World deletes it once the run's release ends; when the process ending the
-// run stops first, its delivery releases what the run still holds.
+// about to commit, due reclaimRecoveryDelay from now, and publishes it. Its
+// delivery releases what the run still holds when the process ending the
+// run stopped before the release ended, and finds nothing left otherwise.
 func (w *World) queueReclaim(ctx context.Context, runID worlds.RunID, workflowName string) error {
 	return w.queueRunTask(ctx, reclaimMessageID(runID), "reclaim", runID, workflowName, w.now().Add(reclaimRecoveryDelay))
 }
@@ -126,9 +126,13 @@ func (w *World) queueRunTask(ctx context.Context, id, kind string, runID worlds.
 // recoverReclaim releases what the ended run of a reclaim message still
 // holds, and wakes the runs of the waiting calls that handed slots to.
 func (w *World) recoverReclaim(ctx context.Context, record queueRecord) error {
-	handoffs, err := w.reclaim(ctx, record.message.RunID())
+	runID := record.message.RunID()
+	handoffs, err := runtime.ReclaimRun(ctx, w, runID)
 	w.wake(ctx, handoffs)
-	return err
+	if err != nil {
+		return err
+	}
+	return w.deleteQueueRecord(ctx, reclaimMessageID(runID))
 }
 
 // wake queues the deliveries that wake the runs handoffs gave slots to.

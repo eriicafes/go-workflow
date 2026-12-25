@@ -123,6 +123,10 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	if environments, ok := r.world.(worlds.Environments); ok {
 		start.Environment = environments.Environment()
 	}
+	store, _ := r.world.(worlds.Store)
+	if store != nil {
+		start.Store = new(fromStoreConfig(store.StoreConfig()))
+	}
 	rand.Read(start.Entropy)
 	encoded, err := protocol.Marshal(start)
 	if err != nil {
@@ -158,6 +162,15 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 			d.observe(completed)
 			d.ends = append(d.ends, runEnds(next.Effects.Effects, completed)...)
 			answer = protocol.HostInput{EffectsCompleted: &protocol.HostInputEffectsCompleted{Completed: completed}}
+		case next.Read != nil, next.Commit != nil:
+			if store == nil {
+				return protocol.NextDone{}, errors.New("workflow: the core asked a World that is not a Store for its records")
+			}
+			storeAnswer, err := d.transact(ctx, store, &next)
+			if err != nil {
+				return protocol.NextDone{}, err
+			}
+			answer = protocol.HostInput{Store: &protocol.HostInputStore{Answer: storeAnswer}}
 		case next.Activate != nil:
 			result, err := d.activate(ctx, functions.Workflows, *next.Activate)
 			if err != nil {
@@ -209,7 +222,7 @@ func (r *Runtime) effects(ctx context.Context, effects []protocol.Effect) []prot
 
 // effect makes one World call and returns its answer.
 func (r *Runtime) effect(ctx context.Context, effect protocol.Effect) protocol.EffectCompletion {
-	return protocol.EffectCompletion{ID: effect.ID, Result: callWorld(ctx, r.world, effect.Call, true)}
+	return protocol.EffectCompletion{ID: effect.ID, Result: callWorld(ctx, r.world, effect.Call)}
 }
 
 // inlineEffect makes one World call on the calling goroutine. A panic in

@@ -2,6 +2,7 @@ package awsworld
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // TestRunEndReleasesTheRestThroughReclaims checks a run that ends holding
@@ -34,8 +36,17 @@ func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
 		t.Fatalf("run end handoffs = %+v, want lock_w alone", ended.LockHandoffs)
 	}
 	checkReleased(t, world, holder, n)
-	if record, found, err := world.queueRecord(context.Background(), reclaimMessageID(holder)); err != nil || found {
-		t.Fatalf("reclaim message = %+v found = %v err = %v, want it deleted once the release ended", record, found, err)
+	// The reclaim message stays queued for a process that stops before the
+	// release ends; its delivery finds nothing left and deletes it.
+	record, found, err := world.queueRecord(context.Background(), reclaimMessageID(holder))
+	if err != nil || !found {
+		t.Fatalf("reclaim message found = %v err = %v, want it queued with the run's end", found, err)
+	}
+	if err := world.recoverReclaim(context.Background(), record); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := world.queueRecord(context.Background(), reclaimMessageID(holder)); err != nil || found {
+		t.Fatalf("reclaim message found = %v err = %v, want it deleted by its delivery", found, err)
 	}
 }
 
@@ -62,23 +73,32 @@ func createLocksAndHooks(t *testing.T, world *World, runID worlds.RunID, n int) 
 // test unless it left something to release.
 func endAlone(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
-	ctx := context.Background()
-	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)})
-	if err != nil {
-		t.Fatal(err)
+	stopped := &stopsAfterCommit{World: world}
+	if _, err := runtime.CreateEvent(context.Background(), stopped, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)}); err != nil || stopped.reclaim == nil {
+		t.Fatalf("end err = %v reclaim = %v, want a reclaim left", err, stopped.reclaim)
 	}
-	store := newRulesStore(world)
-	decided, err := runtime.Decide(ctx, store, runtime.NewRulesStart(call, world.now(), "", world.limits))
-	if err != nil || decided.Error != nil || decided.ReclaimPending == nil {
-		t.Fatalf("end = %+v err = %v, want a reclaim pending", decided, err)
+}
+
+// stopsAfterCommit is a World whose process stops once a transaction
+// committed: every later transaction fails. reclaim is the run the commit
+// left to runs.reclaim.
+type stopsAfterCommit struct {
+	*World
+	committed bool
+	reclaim   *protocol.RunID
+}
+
+func (w *stopsAfterCommit) Transact(ctx context.Context, write func(worlds.StoreReader) (protocol.StoreCommit, error)) error {
+	if w.committed {
+		return errors.New("stopped")
 	}
-	plan, err := store.plan(ctx, decided, runID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := world.transact(ctx, plan.items); err != nil {
-		t.Fatal(err)
-	}
+	err := w.World.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
+		commit, err := write(read)
+		w.reclaim = commit.Reclaim
+		return commit, err
+	})
+	w.committed = err == nil
+	return err
 }
 
 // checkReleased fails the test unless the run's n lock calls are closed and

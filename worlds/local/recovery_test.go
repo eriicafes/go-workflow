@@ -3,12 +3,14 @@ package localworld
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // SDK: packages/world/src/recovery.test.ts > reenqueueActiveRuns > marks each message as a recovery after the queue lost its messages, and only then
@@ -125,12 +127,9 @@ func TestRecoveryReleasesWhatAnEndedRunHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: page.Snapshot.SeqInBand})
-	if err != nil {
+	stopped := &stopsAfterCommit{World: world}
+	if _, err := runtime.CreateEvent(ctx, stopped, worlds.EventsCreateParams{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: page.Snapshot.SeqInBand}); err != nil {
 		t.Fatal(err)
-	}
-	if decision, err := world.commitCall(ctx, call); err != nil || decision.ReclaimPending == nil {
-		t.Fatalf("end = %+v err = %v, want a reclaim pending", decision, err)
 	}
 	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open == 0 {
 		t.Fatal("the end released every call, want some left to recovery")
@@ -151,4 +150,20 @@ func TestRecoveryReleasesWhatAnEndedRunHolds(t *testing.T) {
 	if _, err := writeCall(world, waiter, lockAcquired(t, world, waiter, waiting)); err != nil {
 		t.Fatalf("claim of the handed slot: %v", err)
 	}
+}
+
+// stopsAfterCommit is a World whose process stops once a transaction
+// committed: every later transaction fails.
+type stopsAfterCommit struct {
+	*World
+	committed bool
+}
+
+func (w *stopsAfterCommit) Transact(ctx context.Context, write func(worlds.StoreReader) (protocol.StoreCommit, error)) error {
+	if w.committed {
+		return errors.New("stopped")
+	}
+	err := w.World.Transact(ctx, write)
+	w.committed = err == nil
+	return err
 }
