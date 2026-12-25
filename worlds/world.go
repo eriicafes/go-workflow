@@ -56,9 +56,10 @@ type Capabilities = protocol.Capabilities
 // Active is a capability that can be declared and turned off.
 type Active = protocol.Active
 
-// WaitContinuationMaxDelay is the furthest ahead the Workflow SDK queues a
-// wait's timer on any World, its WAIT_CONTINUATION_MAX_DELAY_SECONDS: 23
-// hours, an hour under Vercel Queues' message retention.
+// WaitContinuationMaxDelay is the longest hop of a wait's timer unless
+// WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS sets another, as the Workflow
+// SDK's WAIT_CONTINUATION_MAX_DELAY_SECONDS: 23 hours, an hour under Vercel
+// Queues' message retention.
 const WaitContinuationMaxDelay = 23 * time.Hour
 
 // Features names the optional World members that are not capabilities. Each
@@ -79,9 +80,10 @@ type Features struct {
 	// Without it, events are written one at a time with EventsCreate.
 	CreateBatch bool
 	// MaxQueueDelay is the furthest ahead the World's queue accepts a
-	// message. The runtime reaches a later timer in hops. Zero means no
-	// limit. A World whose queue reaches further declares
-	// WaitContinuationMaxDelay to hop as the Workflow SDK does.
+	// message, which caps the hops of a wait's timer
+	// (WaitContinuationMaxDelay, or what
+	// WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS sets). Zero means no
+	// limit.
 	MaxQueueDelay time.Duration
 	// Manifest reports that the server serves client.manifest.
 	Manifest bool

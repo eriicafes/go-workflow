@@ -245,10 +245,8 @@ func (w *World) Features() worlds.Features {
 	if w.scheduler == nil {
 		// Without Scheduler a wait's timer hops within SQS's longest delay,
 		// and the queue refuses a delivery due more than maxSQSOnlyDelay
-		// ahead.
+		// ahead. With it the queue takes a message due any time ahead.
 		features.MaxQueueDelay = maxSQSDelay
-	} else {
-		features.MaxQueueDelay = worlds.WaitContinuationMaxDelay
 	}
 	return features
 }

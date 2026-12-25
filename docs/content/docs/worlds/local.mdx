@@ -230,9 +230,9 @@ The queue is kept in memory.
 - **Counts.** `QueueMeta.DeliveryCount` counts every delivery, and `Attempt`
   the same without handoffs and re-runs.
 
-`Opts.Delay` has no limit. `Features().MaxQueueDelay` is
-`worlds.WaitContinuationMaxDelay`, 23 hours, so long waits hop as the Workflow
-SDK's do on every World.
+`Opts.Delay` has no limit, so `Features().MaxQueueDelay` is unset and long
+waits hop every 23 hours, as the Workflow SDK's do, or at the hop
+`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets.
 
 ## Restart recovery
 

@@ -70,9 +70,10 @@ as its JSON and its `QueueOptions`, then publishes the message ID:
   delivery either way.
 
 If publishing fails the record is deleted and the error returned.
-`Features().MaxQueueDelay` is 23 hours with `Config.Scheduler`, so the
-runtime reaches a later wait in hops, as the Workflow SDK does on every World,
-and any delay is scheduled directly. Without it, `MaxQueueDelay` is 15
+`Features().MaxQueueDelay` is unset with `Config.Scheduler`: any delay is
+scheduled directly, and the runtime reaches a later wait in 23-hour hops, as
+the Workflow SDK does on every World, or the hop
+`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets. Without it, `MaxQueueDelay` is 15
 minutes: a wait's timer hops every 15 minutes, a delivery due up to an hour
 ahead is sent with a 15-minute delay, arrives early, and is sent again for
 the rest until it is due, and a delivery due more than an hour ahead, or a

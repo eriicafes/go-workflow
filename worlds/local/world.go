@@ -431,7 +431,7 @@ func (w *World) Capabilities() worlds.Capabilities {
 // Features reports the optional members the World implements.
 func (w *World) Features() worlds.Features {
 	// Long waits hop as the Workflow SDK's do on every World.
-	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true, MaxQueueDelay: worlds.WaitContinuationMaxDelay}
+	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true}
 }
 
 // RPC returns a handler serving the World's RPC and stream endpoints under

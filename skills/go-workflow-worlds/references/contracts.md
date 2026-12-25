@@ -165,8 +165,10 @@ and a World's `Flow` serves that route for a Go app, at `core.FlowPath`.
 
 Deliver one serialized flow of a run at a time (`QueuePayload.SerializedFlow`),
 and one delivery of a lock tick at a time (`worlds.LockTickConcurrencyKey`).
-Report the furthest delay the queue accepts as `Features.MaxQueueDelay`; the
-runtime reaches later timers in hops. Every World copies
+Report the furthest delay the queue accepts as `Features.MaxQueueDelay` when
+it has a limit, which caps the hops a wait's timer takes: 23 hours, as the
+Workflow SDK hops on every World, or what
+`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets. Every World copies
 the run's resume context onto the hooks it creates (Hook.ResumeContext, built
 with Run.HookResumeContext, or EventRunCreatedRequest.HookResumeContext for a
 start hook), which ResumeHook uses instead of reading the run. A Workflow SDK
