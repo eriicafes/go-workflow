@@ -534,14 +534,16 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 		return result, err
 	}
 	// The hook carries the context of its run, so resuming it reads no run.
+	// The wake names the run's spec version, which picks its transport: the
+	// spec 1 one, which every deployment reads, when it is unknown.
 	// A wake carries no key, so it is never absorbed by a flow that is
 	// already ending.
 	// The wake continues the run's trace rather than the resumer's, as the
 	// Workflow SDK sends the run's trace with a resume.
 	queue := QueueParams{
 		QueueName: WorkflowQueueName(hook.ResumeContext.WorkflowName),
-		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: hook.RunID, RunSpecVersion: SpecVersion, TraceCarrier: continuousTraceCarrier(hook.ResumeContext.TraceCarrier)}},
-		Opts:      QueueOptions{SpecVersion: SpecVersion},
+		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: hook.RunID, RunSpecVersion: hook.ResumeContext.RunSpecVersion, TraceCarrier: continuousTraceCarrier(hook.ResumeContext.TraceCarrier)}},
+		Opts:      QueueOptions{SpecVersion: max(hook.ResumeContext.RunSpecVersion, 1)},
 	}
 	if world.Capabilities().DeploymentAffinity {
 		queue.Opts.DeploymentID = hook.ResumeContext.DeploymentID
@@ -633,16 +635,18 @@ func RunDelivery(ctx context.Context, world World, runID RunID) (QueueParams, er
 // HookPayloadOptions returns how a payload sent to hook from outside its run
 // is written: sealed to the run's public key, or, for a run that published
 // none, encrypted with the run's key from client, or unencrypted when the run
-// has no key.
+// has no key; and in the formats the run's recorded runtime reads, which
+// leaves it unencrypted for a runtime that reads no run-key encryption.
 func HookPayloadOptions(ctx context.Context, client Client, hook Hook) (PayloadOptions, error) {
+	reader := &hook.ResumeContext
 	if publicKey := DecodePublicKey(hook.ResumeContext.EncryptionPublicKey); publicKey != nil {
-		return PayloadOptions{SealTo: publicKey}, nil
+		return PayloadOptions{SealTo: publicKey, Reader: reader}, nil
 	}
 	keys, err := client.RunKeys(ctx, RunKeysParams{RunID: hook.RunID, DeploymentID: hook.ResumeContext.DeploymentID})
 	if err != nil {
 		return PayloadOptions{}, err
 	}
-	return PayloadOptions{Keys: keys}, nil
+	return PayloadOptions{Keys: keys, Reader: reader}, nil
 }
 
 // runIDTime returns the time a run ID was minted at: the time of its ULID,
