@@ -57,10 +57,17 @@ func Compress(data []byte, codec Codec) []byte {
 }
 
 // newZstdEncoder returns an encoder at zstd level 3, or nil if one cannot be
-// made. It is made for the call, as unzstd's decoder is, since an encoder's
-// channels cannot be shared across synctest bubbles.
+// made. It entropy codes the literals of blocks without matches and writes
+// no checksum, as libzstd does, so payloads are stored about the size the
+// Workflow SDK stores them. It is made for the call, as unzstd's decoder
+// is, since an encoder's channels cannot be shared across synctest bubbles.
 func newZstdEncoder() *zstd.Encoder {
-	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
+	encoder, err := zstd.NewWriter(nil,
+		zstd.WithEncoderLevel(zstd.SpeedDefault),
+		zstd.WithAllLitEntropyCompression(true),
+		zstd.WithEncoderCRC(false),
+		zstd.WithEncoderConcurrency(1),
+	)
 	if err != nil {
 		return nil
 	}
