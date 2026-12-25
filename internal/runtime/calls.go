@@ -1,127 +1,20 @@
 package runtime
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"math"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
-	native "github.com/eriicafes/workflow-sdk-native/go/core"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// The World rules are the native core's decision of an events.create,
-// events.createBatch, locks.tick, runs.reclaim, runs.deleteData or
-// runs.expire call. A World runs them inside the transaction it commits in: Decide answers the reads they ask for from the World's
-// RulesStore, and the World appends the decision's events, applies its
-// writes in order, and answers with its result or its refusal. A refusal's
-// events and writes commit too.
-
-// RulesStore answers the World rules' reads from a World's records.
-type RulesStore interface {
-	// Read returns the record read names, or a record with None set when
-	// the World holds none.
-	Read(ctx context.Context, read protocol.RulesRead) (protocol.RulesRecord, error)
-}
-
-// RulesPrefetcher is a RulesStore that reads the records of a round of
-// reads together: Decide calls Prefetch with every read of a round before
-// Read answers each of them.
-type RulesPrefetcher interface {
-	Prefetch(ctx context.Context, reads []protocol.RulesRead) error
-}
-
-// Decide runs the World rules on start until they decide, answering each
-// read from store, and returns their decision. It returns store's errors as
-// they are.
-//
-// The rules receive the call's payloads of protocol.ReferencedPayloadSize or
-// more as references, and the decision Decide returns holds the payloads
-// themselves. start is left as it was, so a World may decide it again.
-func Decide(ctx context.Context, store RulesStore, start protocol.RulesStart) (protocol.RulesDecision, error) {
-	call := start.Call
-	start.Call = detachEventData(start.Call)
-	payloads := protocol.ReferencePayloads(&start.Call)
-	message, err := protocol.Marshal(start)
-	if err != nil {
-		return protocol.RulesDecision{}, fmt.Errorf("workflow: encode the World rules' start: %w", err)
-	}
-	instance, err := rulesInstances.acquire(ctx)
-	if err != nil {
-		return protocol.RulesDecision{}, fmt.Errorf("workflow: the World rules: %w", err)
-	}
-	decision, reusable, err := decide(ctx, instance, store, message, call)
-	rulesInstances.release(ctx, instance, reusable)
-	if err != nil {
-		return protocol.RulesDecision{}, err
-	}
-	if err := payloads.Resolve(&decision); err != nil {
-		return protocol.RulesDecision{}, fmt.Errorf("workflow: the World rules: %w", err)
-	}
-	return decision, nil
-}
-
-// RulesLimits are a World's limits on what the World rules decide.
-type RulesLimits struct {
-	// HookRetention is the longest a hook token's retention may reach past
-	// the World's clock.
-	HookRetention time.Duration
-	// MaxLockWaiters is the most calls that may wait on one lock key; a call
-	// that would wait beyond it fails with waitlist_full. Zero leaves the
-	// Workflow SDK's 100,000.
-	MaxLockWaiters int
-	// MaxLockConcurrency is the most concurrency a lock call may ask for; a
-	// call asking for more fails with concurrency_too_high. Zero sets no
-	// maximum.
-	MaxLockConcurrency int
-	// MaxRunEndRecords is the most record writes the release of an ended
-	// run adds to one decision; what doesn't fit is left to runs.reclaim,
-	// see ReclaimRun. Zero releases everything with the run's end.
-	MaxRunEndRecords int
-	// DataRetention is how long after a run ends its data is kept: the write
-	// that ends a run sets its ExpiredAt that long after its end, and
-	// runs.expire deletes the data once that has passed, see ExpireRun. Zero
-	// keeps the data.
-	DataRetention time.Duration
-	// MetadataRetention is how long after a run ends runs.expire deletes the
-	// run with every record of it, or later, once the token retention of its
-	// last retained hook ends. Zero keeps the runs.
-	MetadataRetention time.Duration
-}
-
-// NewRulesStart returns the start of the World rules on call at now, for a
-// World of tag ("" for none) with limits.
-func NewRulesStart(call protocol.RulesCall, now time.Time, tag string, limits RulesLimits) protocol.RulesStart {
-	start := protocol.RulesStart{Call: call, Now: protocol.Timestamp(now.UnixMilli()), Limits: protocol.RulesLimits{
-		MaxEvents:         uint32(worlds.MaxEventsPerRun()),
-		HookRetentionDays: limits.HookRetention.Hours() / 24,
-	}}
-	if tag != "" {
-		start.Tag = &tag
-	}
-	if limits.MaxLockWaiters > 0 {
-		start.Limits.MaxLockWaiters = new(uint64(limits.MaxLockWaiters))
-	}
-	if limits.MaxLockConcurrency > 0 {
-		start.Limits.MaxLockConcurrency = new(uint64(limits.MaxLockConcurrency))
-	}
-	if limits.MaxRunEndRecords > 0 {
-		start.Limits.MaxRunEndRecords = new(uint32(min(limits.MaxRunEndRecords, math.MaxUint32)))
-	}
-	if limits.DataRetention > 0 {
-		start.Limits.DataRetentionMs = new(retentionMs(limits.DataRetention))
-	}
-	if limits.MetadataRetention > 0 {
-		start.Limits.MetadataRetentionMs = new(retentionMs(limits.MetadataRetention))
-	}
-	return start
-}
+// The World rules calls a Store's writes are decided as, and the
+// conversions between the World rules' records and results and the
+// worlds package's.
 
 // RulesCreateRun returns the World rules call that creates the run input
 // describes with its run_created, at input's SpecVersion.
@@ -198,37 +91,6 @@ func RulesExpire(runID worlds.RunID) protocol.RulesCall {
 	return protocol.RulesCall{RunsExpire: &protocol.RulesCallRunsExpire{Input: protocol.RunsExpireParams{RunID: protocol.RunID(runID)}}}
 }
 
-// DeleteRunsData deletes the data of the runs input names, as
-// RunsDeleteDataMany does: it checks input, then calls commit, which
-// decides and commits a World rules call in a transaction of its own, with
-// runs.deleteData for each run in order, and counts the outcomes. A run whose
-// commit fails is failed with internal_error, retryable, and the others are
-// deleted still. It returns ctx's error once ctx is done.
-func DeleteRunsData(ctx context.Context, input worlds.RunsDeleteDataManyRequest, commit func(context.Context, protocol.RulesCall) (protocol.RulesDecision, error)) (worlds.RunsDeleteDataManyResult, error) {
-	if err := worlds.CheckDeleteDataInput(input); err != nil {
-		return worlds.RunsDeleteDataManyResult{}, err
-	}
-	results := make([]worlds.RunsDeleteDataResult, len(input.RunIDs))
-	for i, id := range input.RunIDs {
-		decision, err := commit(ctx, RulesDeleteData(id))
-		if err == nil && decision.Error != nil {
-			err = RulesError(*decision.Error)
-		}
-		if err == nil && (decision.Result == nil || decision.Result.RunDataDeleted == nil) {
-			err = errors.New("workflow: the World rules answered runs.deleteData without its outcome")
-		}
-		if err != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return worlds.RunsDeleteDataManyResult{}, ctxErr
-			}
-			results[i] = worlds.RunsDeleteDataResult{RunID: id, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: true}
-			continue
-		}
-		results[i] = ToDeleteRunDataResult(*decision.Result.RunDataDeleted)
-	}
-	return worlds.NewDeleteDataResult(results), nil
-}
-
 // ToDeleteRunDataResult returns the World's form of one run's outcome of
 // runs.deleteData.
 func ToDeleteRunDataResult(result protocol.DeleteRunDataResult) worlds.RunsDeleteDataResult {
@@ -246,111 +108,6 @@ func ToDeleteRunDataResult(result protocol.DeleteRunDataResult) worlds.RunsDelet
 		converted.Retryable = *result.Retryable
 	}
 	return converted
-}
-
-// RunExpired is what ExpireRun did to a run.
-type RunExpired struct {
-	// Purged reports that the run's data was deleted.
-	Purged bool
-	// HooksDeleted counts the run's hooks deleted with their tokens, their
-	// token retention over.
-	HooksDeleted int
-	// Deleted reports that the run was deleted with every record of it.
-	Deleted bool
-	// NextAt is when the run next has something due, or nil when nothing is
-	// left to expire or the run hasn't ended.
-	NextAt *time.Time
-	// LockHandoffs are the slots the run's release handed on, whose runs
-	// the World wakes.
-	LockHandoffs []worlds.LockHandoff
-}
-
-// ExpireRun does what retention has made due for the run runID at the
-// World's clock: it calls commit, which decides and commits a World rules
-// call in a transaction of its own, with runs.expire. When the decision
-// leaves the run's release unfinished, it continues it with ReclaimRun and
-// calls runs.expire again, which then finds the release done.
-func ExpireRun(ctx context.Context, runID worlds.RunID, commit func(context.Context, protocol.RulesCall) (protocol.RulesDecision, error)) (RunExpired, error) {
-	var expired RunExpired
-	for range maxExpireRounds {
-		decision, err := commit(ctx, RulesExpire(runID))
-		if err != nil {
-			return expired, err
-		}
-		if decision.Error != nil {
-			return expired, RulesError(*decision.Error)
-		}
-		if decision.Result == nil || decision.Result.RunExpired == nil {
-			return expired, errors.New("workflow: the World rules answered runs.expire without its result")
-		}
-		result := decision.Result.RunExpired
-		expired.Purged = expired.Purged || result.Purged
-		expired.HooksDeleted += int(result.HooksDeleted)
-		expired.Deleted = expired.Deleted || result.Deleted
-		expired.NextAt = optionalTime(result.NextAt)
-		expired.LockHandoffs = append(expired.LockHandoffs, ToLockHandoffs(decision.LockHandoffs)...)
-		if pending := decision.ReclaimPending; pending == nil || worlds.RunID(*pending) != runID {
-			return expired, nil
-		}
-		handoffs, err := ReclaimRun(ctx, runID, commit)
-		expired.LockHandoffs = append(expired.LockHandoffs, handoffs...)
-		if err != nil {
-			return expired, err
-		}
-	}
-	return expired, fmt.Errorf("workflow: the expiry of run %s left its release unfinished after %d rounds", runID, maxExpireRounds)
-}
-
-// maxExpireRounds bounds the runs.expire calls of one ExpireRun: the
-// release a first call leaves is done by ReclaimRun, so the second finds
-// none.
-const maxExpireRounds = 4
-
-// ReclaimRun continues the release of the ended run runID, which a
-// committed decision named in ReclaimPending: it calls reclaim, which
-// decides and commits a runs.reclaim call, until a decision no longer
-// names the run, and returns the slots the reclaims handed on. Each
-// reclaim releases at least one of the run's lock calls or hooks, so the
-// run's events bound the calls; past that bound it returns an error.
-func ReclaimRun(ctx context.Context, runID worlds.RunID, reclaim func(context.Context, protocol.RulesCall) (protocol.RulesDecision, error)) ([]worlds.LockHandoff, error) {
-	var handoffs []worlds.LockHandoff
-	call := RulesReclaim(runID)
-	for range worlds.MaxEventsPerRun() + 1 {
-		decision, err := reclaim(ctx, call)
-		if err != nil {
-			return handoffs, err
-		}
-		if decision.Error != nil {
-			return handoffs, RulesError(*decision.Error)
-		}
-		handoffs = append(handoffs, ToLockHandoffs(decision.LockHandoffs)...)
-		if pending := decision.ReclaimPending; pending == nil || worlds.RunID(*pending) != runID {
-			return handoffs, nil
-		}
-	}
-	return handoffs, fmt.Errorf("workflow: the release of run %s did not end after %d reclaims", runID, worlds.MaxEventsPerRun()+1)
-}
-
-// AddReclaimHandoffs adds the slots a run's reclaims handed on to the
-// batch result whose event ended the run: to that event's result, or to the
-// batch's last appended event when none ended a run.
-func AddReclaimHandoffs(result *worlds.EventBatchResult, handoffs []worlds.LockHandoff) {
-	if len(handoffs) == 0 {
-		return
-	}
-	target := -1
-	for i, item := range result.Results {
-		if item.Err != nil {
-			continue
-		}
-		target = i
-		if item.EventType == worlds.EventTypeRunCompleted || item.EventType == worlds.EventTypeRunFailed || item.EventType == worlds.EventTypeRunCancelled {
-			break
-		}
-	}
-	if target >= 0 {
-		result.Results[target].LockHandoffs = append(result.Results[target].LockHandoffs, handoffs...)
-	}
 }
 
 // LockHandoffWakes returns the deliveries that wake the runs handoffs gave
@@ -390,16 +147,18 @@ func ToLocksTickResult(result protocol.LockTickResult) worlds.LocksTickResult {
 }
 
 // ToEventResult returns the World's form of an event's result. StepCreated
-// is also set for a step_created that holds its step.
+// is also set for a step_created that holds its step. A result without an
+// event, as a client's run_started of a started run is answered with, has
+// no EventID.
 func ToEventResult(result protocol.EventResult) (worlds.EventResult, error) {
-	if result.Event == nil {
-		return worlds.EventResult{}, errors.New("workflow: an event's result holds no event")
+	converted := worlds.EventResult{HasMore: result.HasMore, StepCreated: result.StepCreated, LockHandoffs: ToLockHandoffs(result.LockHandoffs)}
+	if result.Event != nil {
+		event, err := ToEvent(*result.Event)
+		if err != nil {
+			return worlds.EventResult{}, err
+		}
+		converted.EventID, converted.EventType, converted.CreatedAt, converted.Data, converted.Event = event.EventID, event.EventType, event.CreatedAt, event.Data, &event
 	}
-	event, err := ToEvent(*result.Event)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	converted := worlds.EventResult{EventID: event.EventID, EventType: event.EventType, CreatedAt: event.CreatedAt, Data: event.Data, Event: &event, HasMore: result.HasMore, StepCreated: result.StepCreated, LockHandoffs: ToLockHandoffs(result.LockHandoffs)}
 	for _, skipped := range result.Events {
 		value, err := ToEvent(skipped)
 		if err != nil {
@@ -412,7 +171,7 @@ func ToEventResult(result protocol.EventResult) (worlds.EventResult, error) {
 	}
 	if result.Step != nil {
 		converted.Step = new(ToStep(*result.Step))
-		converted.StepCreated = converted.StepCreated || event.EventType == worlds.EventTypeStepCreated
+		converted.StepCreated = converted.StepCreated || converted.EventType == worlds.EventTypeStepCreated
 	}
 	if result.Hook != nil {
 		converted.Hook = new(ToHook(*result.Hook))
@@ -712,7 +471,12 @@ func rulesMatches(failure protocol.WorldError) []error {
 		matches = append(matches, worlds.ErrStepNotStartable)
 	case "in_band_superseded":
 		superseded := &worlds.InBandSupersededError{}
-		if found := supersededAt.FindStringSubmatch(message); found != nil {
+		if failure.Seq != nil {
+			superseded.Seq = int(*failure.Seq)
+		}
+		if failure.SeqInBand != nil {
+			superseded.SeqInBand = int(*failure.SeqInBand)
+		} else if found := supersededAt.FindStringSubmatch(message); found != nil {
 			superseded.SeqInBand, _ = strconv.Atoi(found[1])
 		}
 		matches = append(matches, superseded)
@@ -726,7 +490,7 @@ func rulesMatches(failure protocol.WorldError) []error {
 		}
 		matches = append(matches, early)
 	case "run_already_started":
-		matches = append(matches, errRunAlreadyStarted, worlds.ErrEntityConflict)
+		matches = append(matches, worlds.ErrEntityConflict)
 	case "START_HOOK_ADMISSION_REJECTED":
 		matches = append(matches, worlds.ErrStartHookRejected)
 	case "wait-completion-in-band-only":
@@ -781,52 +545,6 @@ var (
 	// notSupported finds the spec versions in a RunNotSupportedError.
 	notSupported = regexp.MustCompile(`spec version (\d+), but world supports version (\d+)`)
 )
-
-// decide runs one decision on instance, the encoded start of call, and
-// reports whether instance may decide again.
-func decide(ctx context.Context, instance *pooled, store RulesStore, start []byte, call protocol.RulesCall) (protocol.RulesDecision, bool, error) {
-	session, output, err := instance.StartRules(ctx, start)
-	instance.called()
-	if status, ok := errors.AsType[*native.StatusError](err); ok && status.Status == statusUndecodable {
-		// The core could not read the call: an event its schema refuses.
-		return protocol.RulesDecision{}, true, fmt.Errorf("%w: %s", worlds.ErrEventInvalid, undecodableEvent(call, status.Message))
-	}
-	if err != nil {
-		return protocol.RulesDecision{}, false, fmt.Errorf("workflow: start the World rules: %w", err)
-	}
-	for {
-		var next protocol.RulesNext
-		if err := protocol.Unmarshal(output, &next); err != nil {
-			return protocol.RulesDecision{}, false, fmt.Errorf("workflow: decode the World rules' request: %w", err)
-		}
-		switch {
-		case next.Done != nil:
-			return next.Done.Decision, session.Free(ctx) == nil, nil
-		case next.Read != nil:
-			if prefetcher, ok := store.(RulesPrefetcher); ok {
-				if err := prefetcher.Prefetch(ctx, next.Read.Reads); err != nil {
-					return protocol.RulesDecision{}, session.Free(ctx) == nil, err
-				}
-			}
-			answer := protocol.RulesAnswer{Answers: make([]protocol.RulesRecord, len(next.Read.Reads))}
-			for i, read := range next.Read.Reads {
-				if answer.Answers[i], err = store.Read(ctx, read); err != nil {
-					return protocol.RulesDecision{}, session.Free(ctx) == nil, err
-				}
-			}
-			message, err := protocol.Marshal(answer)
-			if err != nil {
-				return protocol.RulesDecision{}, session.Free(ctx) == nil, fmt.Errorf("workflow: encode the World rules' answer: %w", err)
-			}
-			if output, err = session.Send(ctx, message); err != nil {
-				return protocol.RulesDecision{}, false, fmt.Errorf("workflow: the World rules: %w", err)
-			}
-			instance.called()
-		default:
-			return protocol.RulesDecision{}, false, errors.New("workflow: the World rules asked for something the runtime does not know")
-		}
-	}
-}
 
 // fromNewEvent returns the protocol's form of an event to append, at its
 // spec version.
@@ -889,15 +607,6 @@ func worldEventData(data protocol.RawValue) []byte {
 	return data
 }
 
-// errRunAlreadyStarted is a run_started of a run that started.
-var errRunAlreadyStarted = errors.New("workflow: run already started")
-
-// RunAlreadyStarted reports whether err is the World rules' refusal of a
-// run_started of a run that started.
-func RunAlreadyStarted(err error) bool {
-	return errors.Is(err, errRunAlreadyStarted)
-}
-
 // runTerminalStatus returns the run's status a refusal on a run in a
 // terminal state names.
 func runTerminalStatus(message string) (worlds.Status, bool) {
@@ -945,21 +654,4 @@ func msTime(ms *int64) time.Time {
 		return time.Time{}
 	}
 	return time.UnixMilli(*ms).UTC()
-}
-
-// detachEventData returns call with copies of its events, so
-// protocol.ReferencePayloads, which sets their data, leaves call's events
-// as they were. The data is shared: ReferencePayloads writes new data and
-// leaves the old as it was.
-func detachEventData(call protocol.RulesCall) protocol.RulesCall {
-	if create := call.EventsCreate; create != nil {
-		detached := *create
-		call.EventsCreate = &detached
-	}
-	if batch := call.EventsCreateBatch; batch != nil {
-		detached := *batch
-		detached.Input.Events = slices.Clone(batch.Input.Events)
-		call.EventsCreateBatch = &detached
-	}
-	return call
 }

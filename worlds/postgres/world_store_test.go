@@ -9,6 +9,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // TestRunEndReleasesTheRestThroughReclaims checks a run that ends holding
@@ -111,13 +112,32 @@ func createLocksAndHooks(t *testing.T, world *World, runID worlds.RunID, n int) 
 // test unless it left something to release.
 func endAlone(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
-	call, err := runtime.RulesCreate(worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)})
-	if err != nil {
-		t.Fatal(err)
+	stopped := &stopsAfterCommit{World: world}
+	if _, err := runtime.CreateEvent(context.Background(), stopped, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)}); err != nil || stopped.reclaim == nil {
+		t.Fatalf("end err = %v reclaim = %v, want a reclaim left", err, stopped.reclaim)
 	}
-	if decision, err := world.commitCall(context.Background(), call); err != nil || decision.ReclaimPending == nil {
-		t.Fatalf("end = %+v err = %v, want a reclaim pending", decision, err)
+}
+
+// stopsAfterCommit is a World whose process stops once a transaction
+// committed: every later transaction fails. reclaim is the run the commit
+// left to runs.reclaim.
+type stopsAfterCommit struct {
+	*World
+	committed bool
+	reclaim   *protocol.RunID
+}
+
+func (w *stopsAfterCommit) Transact(ctx context.Context, write func(worlds.StoreReader) (protocol.StoreCommit, error)) error {
+	if w.committed {
+		return errors.New("stopped")
 	}
+	err := w.World.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
+		commit, err := write(read)
+		w.reclaim = commit.Reclaim
+		return commit, err
+	})
+	w.committed = err == nil
+	return err
 }
 
 // checkReleased fails the test unless the run holds no open lock call,

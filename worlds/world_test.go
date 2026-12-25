@@ -44,7 +44,9 @@ func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if started.EventID != worlds.EventIDForSlot(2) || len(started.Events) != 1 || started.Events[0].EventType != worlds.EventTypeRunCreated {
+	// A writer that holds no event is sent none, as the Workflow SDK's
+	// Worlds send.
+	if started.EventID != worlds.EventIDForSlot(2) || len(started.Events) != 0 {
 		t.Fatalf("unexpected stale writer result: %#v", started)
 	}
 	firstPage, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runTest, Pagination: worlds.PaginationOptions{Limit: 1}})
@@ -156,7 +158,7 @@ func TestEventResultReportsMaterializedStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !created.StepCreated || created.Allocated != 1 || created.Step == nil || created.Step.StepID != "step_result" || created.Step.StepName != "result" {
+	if !created.StepCreated || created.Allocated != 0 || created.Step == nil || created.Step.StepID != "step_result" || created.Step.StepName != "result" {
 		t.Fatalf("created result = %#v", created)
 	}
 }

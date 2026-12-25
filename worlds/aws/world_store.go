@@ -20,184 +20,86 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// The native core's World rules decide every write of the event log. A
-// write runs them against the table: rulesStore answers their reads with
-// consistent reads, one BatchGetItem per round where it can, and keeps the
-// version of every item it read. The decision commits in one
-// TransactWriteItems whose items are conditioned on those versions, and on
-// the absence of the items read as none, so it commits only while every
-// record it was decided from is unchanged. When a condition fails, the call
-// is decided again from fresh reads.
+// The World is a Store: the native core's sessions decide its writes.
+// rulesStore answers a transaction's reads with consistent reads, one
+// BatchGetItem per round where it can, and keeps the version of every item
+// it read. The commit is one TransactWriteItems whose items are conditioned
+// on those versions, and on the absence of the items read as none, so it
+// commits only while every record it was decided from is unchanged. When a
+// condition fails, the transaction answers worlds.ErrStoreConflict and the
+// session decides the write again from fresh reads.
 //
-// Every item the rules write carries a version attribute, set to a fresh
+// Every item a commit writes carries a version attribute, set to a fresh
 // random value by each write. A run's events, hooks and lock calls are
 // covered by its META item, read before them: every append, and every write
 // of one of its hooks or lock calls, changes its version.
 
 const (
-	// maxAppendAttempts bounds the attempts of one write that loses a race.
+	// maxAppendAttempts bounds the attempts of a stream write that loses a
+	// race.
 	maxAppendAttempts = 64
 	// hookRetentionDays is the longest a hook's token retention may reach
 	// past now. The AWS World keeps a token as long as its hook asks.
 	hookRetentionDays = 100 * 365
 )
 
-// decision is a call the World rules decided and the World committed.
-type decision struct {
-	protocol.RulesDecision
-	// store answered the rules' reads.
-	store *rulesStore
-	// plan is what the commit wrote, or nil when the decision wrote
-	// nothing.
-	plan *commitPlan
-	// tick is the lock tick the commit named for the call's run.
-	tick *worlds.LockTickRef
-	// handoffs are the slots the release of a run the call ended handed
-	// on after the commit, through runs.reclaim.
-	handoffs []worlds.LockHandoff
+var _ worlds.Store = (*World)(nil)
+
+// StoreConfig returns the World's limits. Its commits are conditioned on
+// every item they were decided from, so it checks no conditions of the
+// session's.
+func (w *World) StoreConfig() worlds.StoreConfig {
+	return worlds.StoreConfig{Limits: w.limits, Now: w.now}
 }
 
-// decide runs the World rules on a call to run runID and commits what they
-// decided, deciding again while another writer changed what they read. It
-// returns their refusal, after committing what the refusal recorded. A batch
-// with an event refused because its run does not exist is refused whole,
-// committing nothing. locks names the tick of each lock key the call left
-// calls waiting on, for the run's deployment. When the decision ended a run
-// whose release Config.MaxRunEndRecords left unfinished, decide queues a
-// delivery that releases the rest before it commits, then releases the rest
-// itself once it committed, a transaction per runs.reclaim. A runs.expire
-// leaves the release it names to ExpireRun, and its own delivery recovers
-// it.
-func (w *World) decide(ctx context.Context, runID worlds.RunID, call protocol.RulesCall, locks bool) (decision, error) {
-	recovery := false
-	for attempt := 0; ; attempt++ {
-		if err := ctx.Err(); err != nil {
-			return decision{}, err
-		}
-		store := newRulesStore(w)
-		decided, err := runtime.Decide(ctx, store, runtime.NewRulesStart(call, w.now(), "", w.limits))
-		if err != nil {
-			return decision{}, err
-		}
-		if batch := decided.Result; batch != nil && batch.EventBatch != nil {
-			for _, item := range batch.EventBatch.Results {
-				if item.Err != nil && item.Err.Sentinel == "run_not_found" {
-					return decision{}, runtime.RulesError(*item.Err)
-				}
-			}
-		}
-		result := decision{RulesDecision: decided, store: store}
-		pending := decided.ReclaimPending
-		releases := call.RunsReclaim == nil && call.RunsExpire == nil
-		if pending != nil && releases && !recovery {
-			// A process that stops before the release ends leaves it to
-			// this delivery.
-			workflowName := ""
-			if view := store.runView(worlds.RunID(*pending)); view != nil {
-				workflowName = view.WorkflowName
-			}
-			if err := w.queueReclaim(ctx, worlds.RunID(*pending), workflowName); err != nil {
-				return decision{}, err
-			}
-			recovery = true
-		}
-		if len(decided.Events) > 0 || len(decided.Writes) > 0 {
-			plan, err := store.plan(ctx, decided, runID, locks)
-			if err != nil {
-				return decision{}, err
-			}
-			err = w.transact(ctx, plan.items)
-			if contended(err) {
-				if attempt+1 >= maxAppendAttempts {
-					return decision{}, fmt.Errorf("workflow/aws: write still contended after %d attempts: %w", maxAppendAttempts, err)
-				}
-				if err := sleep(ctx, backoff(attempt, 5*time.Millisecond, 250*time.Millisecond)); err != nil {
-					return decision{}, err
-				}
-				continue
-			}
-			if errors.Is(err, errWriteTooLarge) {
-				return decision{}, fmt.Errorf("%w: %w", worlds.ErrEventInvalid, err)
-			}
-			if err != nil {
-				return decision{}, err
-			}
-			result.plan, result.tick = plan, plan.tick
-			if err := plan.finish(ctx, w, store); err != nil {
-				return decision{}, err
-			}
-		}
-		if pending != nil && releases {
-			if result.handoffs, err = w.reclaim(ctx, worlds.RunID(*pending)); err != nil {
-				return decision{}, err
-			}
-		}
-		if refusal := decided.Error; refusal != nil {
-			if result.tick != nil && refusal.Sentinel == "too_early" {
-				refusal.LockTick = &protocol.LockTickRef{ID: result.tick.ID, At: protocol.Timestamp(result.tick.At.UnixMilli())}
-			}
-			err := runtime.RulesError(*refusal)
-			if superseded, ok := errors.AsType[*worlds.InBandSupersededError](err); ok {
-				// The refusal carries the run's positions too.
-				if view := store.runView(runID); view != nil {
-					superseded.Seq = view.eventCount
-				}
-			}
-			return result, err
-		}
-		if decided.Result == nil {
-			return decision{}, errors.New("workflow/aws: the World rules answered nothing")
-		}
-		return result, nil
-	}
-}
-
-// reclaim releases what the ended run runID still holds, a transaction per
-// runs.reclaim, and returns the slots that handed on. Once the release
-// ended, the delivery queueReclaim queued for it is dropped.
-func (w *World) reclaim(ctx context.Context, runID worlds.RunID) ([]worlds.LockHandoff, error) {
-	handoffs, err := runtime.ReclaimRun(ctx, runID, func(ctx context.Context, call protocol.RulesCall) (protocol.RulesDecision, error) {
-		decided, err := w.decide(ctx, runID, call, false)
-		if refusal := decided.Error; refusal != nil && refusal.Sentinel == "run-not-ended" {
-			// The run's end did not commit: there is nothing to release.
-			return protocol.RulesDecision{}, nil
-		}
-		if err != nil && decided.Error == nil {
-			return protocol.RulesDecision{}, err
-		}
-		return decided.RulesDecision, nil
+// Transact runs write against the table and commits what it returns in one
+// TransactWriteItems, then does what follows the commit (see
+// commitPlan.finish). A commit that names a run whose release it leaves to
+// runs.reclaim first queues a delivery that releases the rest, for a
+// process that stops before the session's reclaims end. A commit that lost
+// a race waits a moment and answers worlds.ErrStoreConflict.
+func (w *World) Transact(ctx context.Context, write func(worlds.StoreReader) (protocol.StoreCommit, error)) error {
+	store := newRulesStore(w)
+	commit, err := write(func(reads []protocol.RulesRead) ([]protocol.RulesRecord, error) {
+		return store.read(ctx, reads)
 	})
 	if err != nil {
-		return handoffs, err
+		return err
 	}
-	return handoffs, w.deleteQueueRecord(ctx, reclaimMessageID(runID))
-}
-
-// commitCall decides and commits call, and returns the World rules'
-// decision, a refusal in its Error.
-func (w *World) commitCall(ctx context.Context, call protocol.RulesCall) (protocol.RulesDecision, error) {
-	decided, err := w.decide(ctx, "", call, false)
-	if err != nil && decided.Error == nil {
-		return protocol.RulesDecision{}, err
+	if len(commit.Events) == 0 && len(commit.Writes) == 0 {
+		return nil
 	}
-	return decided.RulesDecision, nil
-}
-
-// appended returns the positions a decision allocated to the event of the
-// run's log it answers with: one when it appended the event, zero when the
-// event was there already.
-func appended(decided protocol.RulesDecision, runID worlds.RunID, eventID worlds.EventID) int {
-	for _, event := range decided.Events {
-		if worlds.RunID(event.RunID) == runID && worlds.EventID(event.EventID) == eventID {
-			return 1
+	if pending := commit.Reclaim; pending != nil {
+		workflowName := ""
+		if view := store.runView(worlds.RunID(*pending)); view != nil {
+			workflowName = view.WorkflowName
+		}
+		if err := w.queueReclaim(ctx, worlds.RunID(*pending), workflowName); err != nil {
+			return err
 		}
 	}
-	return 0
+	plan, err := store.plan(ctx, commit)
+	if err != nil {
+		return err
+	}
+	err = w.transact(ctx, plan.items)
+	switch {
+	case contended(err):
+		if err := sleep(ctx, backoff(1, 5*time.Millisecond, 250*time.Millisecond)); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: %w", worlds.ErrStoreConflict, err)
+	case errors.Is(err, errWriteTooLarge):
+		return fmt.Errorf("%w: %w", worlds.ErrEventInvalid, err)
+	case err != nil:
+		return err
+	}
+	return plan.finish(ctx, w, store)
 }
 
-// rulesStore answers the World rules' reads with consistent reads of the
+// rulesStore answers a transaction's reads with consistent reads of the
 // table, and keeps every item it read for the commit's conditions. Its
-// records hold no payloads, which the rules do not read.
+// records hold no payloads, except those of the payload reads.
 type rulesStore struct {
 	w *World
 	// items holds every item read, by itemID, nil for an item read as none.
@@ -213,11 +115,37 @@ func newRulesStore(w *World) *rulesStore {
 	return &rulesStore{w: w, items: map[string]map[string]ddb.AttributeValue{}, queries: map[string]protocol.RulesRecord{}}
 }
 
-// Prefetch reads the records of a round of reads. Items are read with
-// consistent BatchGetItem calls: first every item the reads name and the
+// read answers a round of reads. Items are read with consistent
+// BatchGetItem calls: first every item the reads name and the
 // META item of each run whose events they read, then the events and lock
 // ticks, and the queries of a run's partition, once its META item is read.
-func (s *rulesStore) Prefetch(ctx context.Context, reads []protocol.RulesRead) error {
+func (s *rulesStore) read(ctx context.Context, reads []protocol.RulesRead) ([]protocol.RulesRecord, error) {
+	if err := s.prefetch(ctx, reads); err != nil {
+		return nil, err
+	}
+	records := make([]protocol.RulesRecord, len(reads))
+	var payloads []int
+	for i, read := range reads {
+		if read.RunPayloads != nil || read.StepPayloads != nil || read.HookPayloads != nil {
+			payloads = append(payloads, i)
+			continue
+		}
+		record, err := s.record(read)
+		if err != nil {
+			return nil, err
+		}
+		records[i] = record
+	}
+	if len(payloads) > 0 {
+		if err := s.payloads(ctx, reads, payloads, records); err != nil {
+			return nil, err
+		}
+	}
+	return records, nil
+}
+
+// prefetch reads the items and queries of a round of reads.
+func (s *rulesStore) prefetch(ctx context.Context, reads []protocol.RulesRead) error {
 	var first []map[string]ddb.AttributeValue
 	for _, read := range reads {
 		if key := pointKey(read); key != nil && !unconditioned(read) {
@@ -247,12 +175,8 @@ func (s *rulesStore) Prefetch(ctx context.Context, reads []protocol.RulesRead) e
 	return nil
 }
 
-func (s *rulesStore) Read(ctx context.Context, read protocol.RulesRead) (protocol.RulesRecord, error) {
-	if !s.ready(read) {
-		if err := s.Prefetch(ctx, []protocol.RulesRead{read}); err != nil {
-			return protocol.RulesRecord{}, err
-		}
-	}
+// record answers a read of the round prefetch read.
+func (s *rulesStore) record(read protocol.RulesRead) (protocol.RulesRecord, error) {
 	none := protocol.RulesRecord{None: &protocol.RulesRecordNone{}}
 	if key := queryKey(read); key != "" {
 		return s.queries[key], nil
@@ -326,23 +250,58 @@ func (s *rulesStore) Read(ctx context.Context, read protocol.RulesRead) (protoco
 	case read.RateKey != nil:
 		return protocol.RulesRecord{RateKey: &protocol.RulesRecordRateKey{State: protocol.RateKeyState{TatUs: readInt(item, "tat")}}}, nil
 	}
-	return none, errors.New("workflow/aws: the World rules read a record the World does not know")
+	return none, errors.New("workflow/aws: a session read a record the World does not know")
 }
 
-// ready reports whether the store holds what read asks for.
-func (s *rulesStore) ready(read protocol.RulesRead) bool {
-	if key := queryKey(read); key != "" {
-		_, ok := s.queries[key]
-		return ok
+// payloads answers the payload reads of a round, at indexes of reads, into
+// records: the run, step or hook with the payloads its events hold, or none
+// when the table does not hold it.
+func (s *rulesStore) payloads(ctx context.Context, reads []protocol.RulesRead, indexes []int, records []protocol.RulesRecord) error {
+	var keys []map[string]ddb.AttributeValue
+	for _, i := range indexes {
+		switch read := reads[i]; {
+		case read.RunPayloads != nil:
+			keys = append(keys, runKey(string(read.RunPayloads.RunID)))
+		case read.StepPayloads != nil:
+			keys = append(keys, stepKey(string(read.StepPayloads.RunID), string(read.StepPayloads.StepID)))
+		case read.HookPayloads != nil:
+			keys = append(keys, hookKey(string(read.HookPayloads.HookID)))
+		}
 	}
-	key := pointKey(read)
-	if key == nil {
-		return false
+	// The commit's conditions cover what the rules read; the payload reads
+	// only add what the answer carries.
+	if err := s.load(ctx, keys, false); err != nil {
+		return err
 	}
-	if runID, ok := partitionRead(read); ok && !s.has(runKey(runID)) {
-		return false
+	none := protocol.RulesRecord{None: &protocol.RulesRecordNone{}}
+	for n, i := range indexes {
+		item := s.items[itemID(keys[n])]
+		if item == nil {
+			records[i] = none
+			continue
+		}
+		switch read := reads[i]; {
+		case read.RunPayloads != nil:
+			runs, err := s.w.resolveRuns(ctx, []runView{runFromItem(item)}, worlds.ResolveDataAll)
+			if err != nil {
+				return err
+			}
+			records[i] = protocol.RulesRecord{Run: &protocol.RulesRecordRun{Record: protocol.RunRecord{Run: runtime.FromRun(runs[0])}}}
+		case read.StepPayloads != nil:
+			steps, err := s.w.resolveSteps(ctx, []stepView{stepFromItem(item)}, worlds.ResolveDataAll)
+			if err != nil {
+				return err
+			}
+			records[i] = protocol.RulesRecord{Step: &protocol.RulesRecordStep{Step: runtime.FromStep(steps[0])}}
+		case read.HookPayloads != nil:
+			hooks, err := s.w.resolveHooks(ctx, []map[string]ddb.AttributeValue{item}, worlds.ResolveDataAll)
+			if err != nil {
+				return err
+			}
+			records[i] = protocol.RulesRecord{Hook: &protocol.RulesRecordHook{Hook: runtime.FromHook(hooks[0])}}
+		}
 	}
-	return s.has(key)
+	return nil
 }
 
 func (s *rulesStore) has(key map[string]ddb.AttributeValue) bool {
@@ -631,7 +590,7 @@ func (w *World) eventRange(ctx context.Context, runID string, from, to uint64, c
 	return events, err
 }
 
-// commitPlan is the transaction that commits a decision, and what the World
+// commitPlan is the transaction that commits a Store commit, and what the World
 // does once it committed.
 type commitPlan struct {
 	items []ddb.TransactWriteItem
@@ -639,21 +598,16 @@ type commitPlan struct {
 	runs  map[worlds.RunID]runView
 	steps map[string]stepView
 	hooks map[worlds.HookID]hookRef
-	// events are the events the commit appended, by run and event ID.
-	events map[eventRef]worlds.Event
-	// finished are the runs the commit ended, and expireAt when runs.expire
-	// first has something to do for them, or nil when nothing ever is.
-	finished []worlds.Run
-	expireAt *time.Time
+	// expire is the run the commit ended and when runs.expire first has
+	// something to do for it, or nil.
+	expire *protocol.RunExpiry
 	// purged are the runs whose data the commit deleted, and deleted the
 	// runs it deleted with every item of them. Their items go once it
 	// committed.
 	purged  []worlds.RunID
 	deleted []worlds.RunID
-	// clearWaits are the runs whose waits the rules deleted.
+	// clearWaits are the runs whose waits the commit deleted.
 	clearWaits []worlds.RunID
-	// tick is the lock tick named for the call's run.
-	tick *worlds.LockTickRef
 }
 
 // hookRef is a hook the commit wrote, with the event holding its metadata.
@@ -680,12 +634,12 @@ type pendingOp struct {
 	values    map[string]ddb.AttributeValue
 }
 
-// plan builds the transaction that commits decided: its events, each with a
+// plan builds the transaction that commits commit: its events, each with a
 // put that requires its slot to be free, then its writes in order, each
 // item's last write conditioned on the item as the rules read it, and a
 // ConditionCheck of every other item read.
-func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, callRun worlds.RunID, locks bool) (*commitPlan, error) {
-	p := &commitPlan{runs: map[worlds.RunID]runView{}, steps: map[string]stepView{}, hooks: map[worlds.HookID]hookRef{}, events: map[eventRef]worlds.Event{}, expireAt: optionalTime(decided.ExpireAt)}
+func (s *rulesStore) plan(ctx context.Context, commit protocol.StoreCommit) (*commitPlan, error) {
+	p := &commitPlan{runs: map[worlds.RunID]runView{}, steps: map[string]stepView{}, hooks: map[worlds.HookID]hookRef{}, expire: commit.Expire}
 	ops := map[string]*pendingOp{}
 	var order []string
 	op := func(key map[string]ddb.AttributeValue) *pendingOp {
@@ -699,7 +653,7 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 		return created
 	}
 	scrub := map[eventRef]bool{}
-	for _, write := range decided.Writes {
+	for _, write := range commit.Writes {
 		if purge := write.PurgeStepWrite; purge != nil {
 			scrub[eventRef{worlds.RunID(purge.RunID), worlds.EventIDForSlot(purge.Slot)}] = true
 		}
@@ -707,11 +661,11 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 
 	// The events, and the slots of those holding a run's, step's or hook's
 	// payloads.
-	var eventItems []ddb.TransactWriteItem
+	var eventItems, tickItems []ddb.TransactWriteItem
 	lastSlot := map[worlds.RunID]uint64{}
 	firstSlot := map[worlds.RunID]uint64{}
 	slots := payloadSlots{}
-	for _, value := range decided.Events {
+	for _, value := range commit.Events {
 		event, err := runtime.ToEvent(value)
 		if err != nil {
 			return nil, err
@@ -725,7 +679,6 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 			event.Data = worlds.ScrubEventData(event.EventType, event.Data)
 			delete(scrub, ref)
 		}
-		p.events[ref] = event
 		slots.record(event)
 		if firstSlot[event.RunID] == 0 {
 			firstSlot[event.RunID] = slot
@@ -743,7 +696,7 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 		}
 		return pending
 	}
-	for _, write := range decided.Writes {
+	for _, write := range commit.Writes {
 		switch {
 		case write.PutRun != nil:
 			record := write.PutRun.Record
@@ -926,8 +879,13 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 				pending := op(eventKey(string(ref.runID), write.PurgeStepWrite.Slot))
 				pending.put, pending.condition = eventItem(event, write.PurgeStepWrite.Slot), "attribute_exists(pk)"
 			}
+		case write.PutLockTick != nil:
+			// A tick names its key for good: a put keeps its item another
+			// lockTickRetention.
+			tick := write.PutLockTick
+			tickItems = append(tickItems, ddb.TransactWriteItem{Put: &ddb.Put{TableName: awsv2.String(s.w.config.TableName), Item: lockTickItem(tick.ID, tick.Key, tick.Tag, tick.DeploymentID, s.w.now())}})
 		default:
-			return nil, errors.New("workflow/aws: the World rules wrote a record the World does not know")
+			return nil, errors.New("workflow/aws: a session wrote a record the World does not know")
 		}
 	}
 
@@ -941,10 +899,6 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 	for runID, view := range metas {
 		if result := slots.runs[runID]; result != "" {
 			view.resultEventID = result
-		}
-		before := s.runView(runID)
-		if view.Status.Terminal() && (before == nil || !before.Status.Terminal()) {
-			p.finished = append(p.finished, view.Run)
 		}
 		p.runs[runID] = *view
 	}
@@ -997,34 +951,6 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 		pending.update["version"] = avn(rand.Int64())
 	}
 
-	// Lock ticks: each lock key the call left calls of its run's deployment
-	// waiting on names the tick that serves it.
-	var tickItems []ddb.TransactWriteItem
-	if locks {
-		deploymentID := ""
-		if view, ok := p.runs[callRun]; ok {
-			deploymentID = view.DeploymentID
-		} else if view := s.runView(callRun); view != nil {
-			deploymentID = view.DeploymentID
-		}
-		now := s.w.now()
-		for _, write := range decided.Writes {
-			if write.PutLockKey == nil {
-				continue
-			}
-			state := runtime.ToLockKeyState(write.PutLockKey.State)
-			if !lockWaiters(state, deploymentID) {
-				continue
-			}
-			id := lockTickID(write.PutLockKey.Key, write.PutLockKey.Tag, deploymentID)
-			item := lockTickItem(id, write.PutLockKey.Key, write.PutLockKey.Tag, deploymentID, now)
-			tickItems = append(tickItems, ddb.TransactWriteItem{Put: &ddb.Put{TableName: awsv2.String(s.w.config.TableName), Item: item}})
-			if p.tick == nil {
-				p.tick = &worlds.LockTickRef{ID: id, At: lockTickAt(state, now)}
-			}
-		}
-	}
-
 	table := awsv2.String(s.w.config.TableName)
 	written := map[string]bool{}
 	p.items = append(p.items, eventItems...)
@@ -1073,12 +999,12 @@ func (s *rulesStore) plan(ctx context.Context, decided protocol.RulesDecision, c
 	return p, nil
 }
 
-// finish does what follows a committed decision: the deletion of the
-// waits of the runs it ended, the deletion of the items of the runs whose
-// data it purged or that it deleted, and the expiry delivery of each run it
-// ended, due at the decision's ExpireAt, when the run first has something
-// to expire, and not queued when nothing of it ever does. Deleting waits is
-// best effort: the rules treat an ended run's waits as deleted. A purge or
+// finish does what follows a commit: the deletion of the waits of the runs
+// it ended, the deletion of the items of the runs whose data it purged or
+// that it deleted, and the expiry delivery of the run it ended, due when
+// the run first has something to expire, and not queued when nothing of it
+// ever does. Deleting waits is best effort: the rules treat an ended run's
+// waits as deleted. A purge or
 // deletion that fails is queued to run again through the run's expiry.
 func (p *commitPlan) finish(ctx context.Context, w *World, store *rulesStore) error {
 	for _, runID := range p.clearWaits {
@@ -1121,15 +1047,11 @@ func (p *commitPlan) finish(ctx context.Context, w *World, store *rulesStore) er
 			}
 		}
 	}
-	if p.expireAt == nil {
+	if p.expire == nil {
 		return nil
 	}
-	for _, run := range p.finished {
-		if err := w.queueExpiry(ctx, run.RunID, run.WorkflowName, *p.expireAt); err != nil {
-			return err
-		}
-	}
-	return nil
+	runID := worlds.RunID(p.expire.RunID)
+	return w.queueExpiry(ctx, runID, workflowName(runID), time.UnixMilli(int64(p.expire.At)).UTC())
 }
 
 // hookRun returns the run of a hook the rules wrote: as the commit writes
@@ -1193,152 +1115,6 @@ func (p *payloadSlots) record(event worlds.Event) {
 	case worlds.EventTypeHookCreated:
 		p.hooks[worlds.HookID(event.CorrelationID)] = event.EventID
 	}
-}
-
-// withPayloads sets the payloads of the run, step, and hook of results that
-// the rules left out, from the events that hold them: those the decision
-// appended, and the others read with one BatchGetItem.
-func (w *World) withPayloads(ctx context.Context, d decision, results ...*worlds.EventResult) error {
-	type want struct {
-		result *worlds.EventResult
-		run    *runView
-		step   *stepView
-		hook   *hookRef
-	}
-	var wants []want
-	var refs []eventRef
-	now := w.now()
-	for _, result := range results {
-		entry := want{result: result}
-		if run := result.Run; run != nil {
-			if view := d.view(run.RunID); view != nil && !worlds.RunDataExpired(view.Run, now) {
-				entry.run = view
-				refs = append(refs, eventRef{run.RunID, runInputEventID}, eventRef{run.RunID, view.resultEventID})
-			}
-		}
-		if step := result.Step; step != nil {
-			key := itemID(stepKey(string(step.RunID), string(step.StepID)))
-			view, ok := d.plan.stepView(key)
-			if !ok {
-				if item := d.store.items[key]; item != nil {
-					view, ok = stepFromItem(item), true
-				}
-			}
-			if ok {
-				entry.step = &view
-				refs = append(refs, eventRef{step.RunID, view.createdEventID}, eventRef{step.RunID, view.resultEventID}, eventRef{step.RunID, view.errorEventID})
-			}
-		}
-		if hook := result.Hook; hook != nil {
-			ref, ok := d.plan.hookRef(hook.HookID)
-			if !ok {
-				if item := d.store.items[itemID(hookKey(string(hook.HookID)))]; item != nil && readString(item, "runId") == string(hook.RunID) {
-					stored, err := hookFromItem(item)
-					if err != nil {
-						return err
-					}
-					ref, ok = hookRef{hook: stored, createdEventID: worlds.EventID(readString(item, "createdEventId"))}, true
-				}
-			}
-			if ok && ref.hook.RunID == hook.RunID {
-				entry.hook = &ref
-				refs = append(refs, eventRef{hook.RunID, ref.createdEventID})
-			}
-		}
-		wants = append(wants, entry)
-	}
-	var missing []eventRef
-	for _, ref := range refs {
-		if _, ok := d.plan.event(ref); !ok && ref.eventID != "" {
-			missing = append(missing, ref)
-		}
-	}
-	fetched, err := w.payloadEvents(ctx, missing)
-	if err != nil {
-		return err
-	}
-	event := func(ref eventRef) worlds.Event {
-		if found, ok := d.plan.event(ref); ok {
-			return found
-		}
-		return fetched[ref]
-	}
-	for _, entry := range wants {
-		if view := entry.run; view != nil {
-			run := entry.result.Run
-			if run.Input == nil {
-				run.Input = worlds.EventPayload(event(eventRef{run.RunID, runInputEventID}))
-			}
-			output, failure := resultPayloads(event(eventRef{run.RunID, view.resultEventID}), worlds.ResolveDataAll)
-			if run.Output == nil && run.Status == worlds.StatusCompleted {
-				run.Output = output
-			}
-			if run.Error == nil && run.Status == worlds.StatusFailed {
-				run.Error = failure
-			}
-		}
-		if view := entry.step; view != nil {
-			step := entry.result.Step
-			if step.Input == nil {
-				step.Input = worlds.EventPayload(event(eventRef{step.RunID, view.createdEventID}))
-			}
-			if output, _ := resultPayloads(event(eventRef{step.RunID, view.resultEventID}), worlds.ResolveDataAll); step.Output == nil && step.Status == worlds.StatusCompleted {
-				step.Output = output
-			}
-			if _, failure := resultPayloads(event(eventRef{step.RunID, view.errorEventID}), worlds.ResolveDataAll); step.Error == nil {
-				step.Error = failure
-			}
-		}
-		if ref := entry.hook; ref != nil {
-			hook := entry.result.Hook
-			created := event(eventRef{hook.RunID, ref.createdEventID})
-			if hook.Metadata == nil {
-				if hook.HookID == worlds.StartHookID(hook.RunID) {
-					if start := worlds.RunStartHook(created.Data); start != nil {
-						hook.Metadata = start.Metadata
-					}
-				} else {
-					hook.Metadata = worlds.EventPayload(created)
-				}
-			}
-			hook.ResumeContext = ref.hook.ResumeContext
-		}
-	}
-	return nil
-}
-
-// view returns a run as the decision left it.
-func (d decision) view(runID worlds.RunID) *runView {
-	if d.plan != nil {
-		if view, ok := d.plan.runs[runID]; ok {
-			return &view
-		}
-	}
-	return d.store.runView(runID)
-}
-
-func (p *commitPlan) stepView(id string) (stepView, bool) {
-	if p == nil {
-		return stepView{}, false
-	}
-	view, ok := p.steps[id]
-	return view, ok
-}
-
-func (p *commitPlan) hookRef(id worlds.HookID) (hookRef, bool) {
-	if p == nil {
-		return hookRef{}, false
-	}
-	ref, ok := p.hooks[id]
-	return ref, ok
-}
-
-func (p *commitPlan) event(ref eventRef) (worlds.Event, bool) {
-	if p == nil {
-		return worlds.Event{}, false
-	}
-	event, ok := p.events[ref]
-	return event, ok
 }
 
 // flag has a META item's update set the boolean attribute name.

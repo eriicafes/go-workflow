@@ -23,8 +23,9 @@ import (
 type Divergences map[string]map[int]string
 
 // WorldVectors plays the World vectors of workflow-sdk-native
-// (spec/vectors/world and spec/vectors/world-local) against Worlds created
-// by newWorld, a fresh World per vector. Each call is made at the time its
+// (spec/vectors/world and spec/vectors/world-local), and the Store vectors
+// (spec/vectors/store) that set no Store limits, against Worlds created by
+// newWorld, a fresh World per vector. Each call is made at the time its
 // entry names, which the World reads from now. A World passes a call when
 // its answer holds what the vector's does, where a field one leaves out
 // equals the other's default, leaving out what each World writes its own
@@ -46,6 +47,9 @@ func WorldVectors(t *testing.T, newWorld func(t *testing.T, now func() time.Time
 	diverges = mergedDivergences(diverges)
 	for _, vector := range vectors {
 		t.Run(vector.Name, func(t *testing.T) {
+			if len(vector.Limits) > 0 {
+				t.Skip("the vector sets Store limits, which the World is configured with")
+			}
 			var clock atomic.Int64
 			now := func() time.Time { return time.UnixMilli(clock.Load()).UTC() }
 			world := newWorld(t, now)
@@ -129,11 +133,12 @@ func mergedDivergences(diverges Divergences) Divergences {
 	return merged
 }
 
-// worldVector is a World vector: calls in order, each with its time in Unix
-// milliseconds and its result.
+// worldVector is a World or Store vector: calls in order, each with its
+// time in Unix milliseconds and its result, and a Store vector's limits.
 type worldVector struct {
-	Name   string `json:"name"`
-	Kind   string `json:"kind"`
+	Name   string         `json:"name"`
+	Kind   string         `json:"kind"`
+	Limits map[string]any `json:"limits"`
 	Script []struct {
 		Now    int64 `json:"now"`
 		Call   any   `json:"call"`
@@ -147,7 +152,7 @@ func readWorldVectors(t *testing.T) []worldVector {
 	t.Helper()
 	directory := worldVectorsDir()
 	var files []string
-	for _, kind := range []string{"world", "world-local"} {
+	for _, kind := range []string{"world", "world-local", "store"} {
 		matches, _ := filepath.Glob(filepath.Join(directory, kind, "*.json"))
 		files = append(files, matches...)
 	}
@@ -164,7 +169,7 @@ func readWorldVectors(t *testing.T) []worldVector {
 		if err := json.Unmarshal(data, &vector); err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}
-		if vector.Kind == "world" {
+		if vector.Kind == "world" || vector.Kind == "store" {
 			vectors = append(vectors, vector)
 		}
 	}
@@ -245,8 +250,9 @@ func withWorldCursors(value any, cursors map[string]string) any {
 // normalizeVectorValue returns value without what each World writes its own
 // way: error messages, page cursors, maxEvents, which some Worlds report on
 // more answers, allocated, which the reference World leaves its callers to
-// infer, a hook_received's resumeId, and the lockTick a World that runs
-// lock ticks names. Wait IDs are written as the
+// infer, a hook_received's resumeId, the lockTick a World that runs
+// lock ticks names, and an error's seq and seqInBand, which the SDK's
+// InBandSupersededError carries but the World vectors leave out. Wait IDs are written as the
 // reference World writes them, {runId}:{correlationId}, rather than
 // {runId}-{correlationId}.
 func normalizeVectorValue(value any) any {
@@ -259,6 +265,10 @@ func normalizeVectorValue(value any) any {
 				continue
 			}
 			normalized[name] = normalizeVectorValue(element)
+		}
+		if _, refusal := normalized["sentinel"]; refusal {
+			delete(normalized, "seq")
+			delete(normalized, "seqInBand")
 		}
 		waitID, _ := normalized["waitId"].(string)
 		runID, _ := normalized["runId"].(string)

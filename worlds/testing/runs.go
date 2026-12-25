@@ -22,7 +22,7 @@ func conformRunCreate(t *testing.T, world worlds.World) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.EventID != worlds.EventIDForSlot(1) || created.EventType != worlds.EventTypeRunCreated || created.Allocated != 1 || len(created.Events) != 0 {
+	if created.EventID != worlds.EventIDForSlot(1) || created.EventType != worlds.EventTypeRunCreated || created.Allocated != 0 || len(created.Events) != 0 {
 		t.Fatalf("create result = %#v", created)
 	}
 	_, err = world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "conformance"})
@@ -116,7 +116,7 @@ func conformRunLifecycle(t *testing.T, world worlds.World) {
 	// Cancelling a cancelled run records the request and leaves the run as
 	// it was.
 	again, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: cancelled, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
-	if err != nil || again.EventID == cancel.EventID || again.Allocated != 1 {
+	if err != nil || again.EventID == cancel.EventID || again.Allocated != 0 {
 		t.Fatalf("repeated run_cancelled = %#v err=%v", again, err)
 	}
 	if events := conformAllEvents(t, world, cancelled); len(events) != 3 {

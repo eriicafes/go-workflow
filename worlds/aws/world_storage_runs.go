@@ -95,9 +95,9 @@ func runsIndex(workflowName string, status []worlds.Status) indexQuery {
 	return indexQuery{index: listIndex, partition: "RUNS", status: status}
 }
 
-// RunsDeleteDataMany deletes the data of each run as the World rules decide
+// RunsDeleteDataMany deletes the data of each run as the native core decides
 // it, in a transaction per run, so a failure leaves the other runs of the
 // request deleted.
 func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
-	return runtime.DeleteRunsData(ctx, input, w.commitCall)
+	return runtime.DeleteRunsData(ctx, w, input)
 }

@@ -510,8 +510,9 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The claim of a taken token commits its hook_conflict.
 	commitErr := errors.New("registration unavailable")
-	world := &flakyEventWorld{Manual: base, eventType: worlds.EventTypeHookCreated, err: commitErr}
+	world := &flakyEventWorld{Manual: base, eventType: worlds.EventTypeHookConflict, err: commitErr}
 	registry2 := new(workflow.Registry)
 	workflow.Register(registry2, fn)
 	workflow.RegisterStep(registry2, nothing)

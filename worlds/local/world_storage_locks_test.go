@@ -39,7 +39,7 @@ func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
 		t.Fatalf("waiter data = %s err=%v", queued.Data, err)
 	}
 	slot, _ := worlds.EventSlot(queued.EventID)
-	claim := callEvent(t, worlds.EventTypeLockAcquired, "lock_b", worlds.DataLockAcquired{CreatedSlot: &slot})
+	claim := callEvent(t, worlds.EventTypeLockAcquired, "lock_b", worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true})
 	_, err = writeInBand(t, world, waiter, claim)
 	early, ok := errors.AsType[*worlds.TooEarlyError](err)
 	if !ok || early.RetryAfter < time.Second || early.RetryAt == nil || early.LockTick == nil || early.LockTick.ID != queued.LockTick.ID {
@@ -202,11 +202,11 @@ func TestLockWritesNameTheTickOfTheirKey(t *testing.T) {
 	if err != nil || waiting.LockTick == nil || !worlds.IsLockTickID(waiting.LockTick.ID) || waiting.LockTick.At.Before(time.Now().Add(-time.Second)) {
 		t.Fatalf("a waiting call = %+v, %v, want a tick", waiting, err)
 	}
-	// Any lock answer names it while the deployment has calls waiting,
-	// a call handed a slot it has not claimed among them.
+	// Only the lock writes that ask for ticks name them: a release hands
+	// its slot on and names none.
 	released, err := writeCall(w, a, lockReleased(call.CorrelationID, tokenOf(t, held)))
-	if err != nil || len(released.LockHandoffs) != 1 || released.LockTick == nil || released.LockTick.ID != waiting.LockTick.ID {
-		t.Fatalf("release = %+v, %v, want a handoff and the key's tick", released, err)
+	if err != nil || len(released.LockHandoffs) != 1 || released.LockTick != nil {
+		t.Fatalf("release = %+v, %v, want a handoff and no tick", released, err)
 	}
 	// Once it claims the slot, nothing waits.
 	claimed, err := writeCall(w, b, lockAcquired(t, w, b, waiting))

@@ -16,7 +16,6 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 const (
@@ -44,8 +43,8 @@ const (
 // and, Config.MetadataRetention after the run ended, or once its last
 // retained token's retention ends, the run with every row of it. Its ID is
 // then recorded in workflow_swept_runs, as the Workflow SDK's world-postgres
-// records it: a late message for the run, such as a step settling after the
-// run ended, is refused as on a finished run (sweptRunError) instead of
+// records it, and read as swept: a late message for the run, such as a step
+// settling after the run ended, is refused as on a finished run instead of
 // creating the run again, and a write to one of its streams is dropped.
 // Reads find the run missing, as any other. The records are never deleted:
 // what they refuse can arrive at any time, such as a message whose
@@ -150,7 +149,7 @@ func (w *World) dueRuns(ctx context.Context) ([]worlds.RunID, error) {
 // per runs.expire or runs.reclaim, and wakes the runs of the waiting calls
 // the run's release handed slots to.
 func (w *World) expire(ctx context.Context, runID worlds.RunID) (runtime.RunExpired, error) {
-	expired, err := runtime.ExpireRun(ctx, runID, w.commitCall)
+	expired, err := runtime.ExpireRun(ctx, w, runID)
 	w.wake(ctx, expired.LockHandoffs)
 	return expired, err
 }
@@ -176,7 +175,11 @@ func (w *World) reclaimEndedRuns(ctx context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		w.wake(ctx, w.reclaim(ctx, id))
+		handoffs, err := runtime.ReclaimRun(ctx, w, id)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("workflow/postgres: release the lock calls and hooks of run %s: %v", id, err)
+		}
+		w.wake(ctx, handoffs)
 	}
 	return nil
 }
@@ -195,29 +198,6 @@ func (w *World) runSwept(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (bo
 	var swept bool
 	err := tx.QueryRow(ctx, w.q(`SELECT EXISTS (SELECT 1 FROM workflow.workflow_swept_runs WHERE run_id = $1)`), runID).Scan(&swept)
 	return swept, err
-}
-
-// sweptRunError is the refusal of event, written to the run runID once
-// Config.MetadataRetention deleted it, as the Workflow SDK's world-postgres
-// refuses it. Only finished runs are deleted, so it is the refusal event
-// gets on a finished run: a *RunExpiredError for a run_started, a
-// hook_received and a step_started that does not create its step, which
-// the runtime drops rather than retries, and ErrEntityConflict for every
-// other event.
-func sweptRunError(runID worlds.RunID, event worlds.EventsCreateRequest) error {
-	switch {
-	case event.EventType == worlds.EventTypeRunStarted, event.EventType == worlds.EventTypeHookReceived,
-		event.EventType == worlds.EventTypeStepStarted && !startCreatesStep(event.Data):
-		return &worlds.RunExpiredError{RunID: runID}
-	}
-	return fmt.Errorf("%w: run %s was deleted by retention", worlds.ErrEntityConflict, runID)
-}
-
-// startCreatesStep reports whether a step_started's data creates its step,
-// as the World rules read it: it names the step and carries its input.
-func startCreatesStep(data []byte) bool {
-	var started protocol.StepStartedData
-	return len(data) != 0 && protocol.Unmarshal(data, &started) == nil && started.StepName != "" && started.Input != nil
 }
 
 // purgeRunData deletes a run's data in tx, which holds the run's lock,

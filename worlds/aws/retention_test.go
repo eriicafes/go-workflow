@@ -138,7 +138,7 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 
 	clock.add(25*time.Hour - time.Millisecond)
 	for _, runID := range []worlds.RunID{plain, kept} {
-		expired, err := runtime.ExpireRun(ctx, runID, world.commitCall)
+		expired, err := runtime.ExpireRun(ctx, world, runID)
 		if err != nil || expired.Deleted || expired.NextAt == nil {
 			t.Fatalf("expiry before it is due = %+v, %v", expired, err)
 		}
@@ -316,7 +316,7 @@ func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
 	endAlone(t, world, holder)
 	clock.add(25 * time.Hour)
 	sent := len(world.sqs.(*fakeSQS).sent())
-	expired, err := runtime.ExpireRun(ctx, holder, world.commitCall)
+	expired, err := runtime.ExpireRun(ctx, world, holder)
 	if err != nil || !expired.Deleted {
 		t.Fatalf("expiry = %+v, %v, want the run deleted", expired, err)
 	}

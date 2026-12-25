@@ -17,14 +17,12 @@ import (
 
 // CallWorld makes one World call and returns its result.
 func CallWorld(ctx context.Context, world worlds.World, request protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
-	return callWorld(ctx, world, request, false)
+	return callWorld(ctx, world, request)
 }
 
-// callWorld makes request on world. With forCore, the answers to writes
-// leave out the payloads of their runs, steps, and hooks, which the core
-// doesn't read, except the run a run_started answers with.
-func callWorld(ctx context.Context, world worlds.World, request protocol.WorldCall, forCore bool) protocol.ResultWorldResultOrWorldError {
-	result, err := dispatch(ctx, world, request, forCore)
+// callWorld makes request on world.
+func callWorld(ctx context.Context, world worlds.World, request protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
+	result, err := dispatch(ctx, world, request)
 	if err != nil {
 		failure := worldError(err)
 		switch failure.Code {
@@ -43,7 +41,7 @@ func callWorld(ctx context.Context, world worlds.World, request protocol.WorldCa
 	return protocol.ResultWorldResultOrWorldError{Ok: &result}
 }
 
-func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCall, forCore bool) (protocol.WorldResult, error) {
+func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCall) (protocol.WorldResult, error) {
 	switch {
 	case request.RunsGet != nil:
 		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(request.RunsGet.Input.RunID), ResolveData: worlds.ResolveDataAll})
@@ -97,13 +95,13 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		}
 		return protocol.WorldResult{Event: &protocol.EventResult{Event: &converted}}, nil
 	case request.EventsCreate != nil:
-		result, err := createEvent(ctx, world, request.EventsCreate.Input, forCore)
+		result, err := createEvent(ctx, world, request.EventsCreate.Input)
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Event: &result}, nil
 	case request.EventsCreateBatch != nil:
-		result, err := createEventBatch(ctx, world, request.EventsCreateBatch.Input, forCore)
+		result, err := createEventBatch(ctx, world, request.EventsCreateBatch.Input)
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
@@ -175,7 +173,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 	return protocol.WorldResult{}, fmt.Errorf("%w: the host does not make this World call", errors.ErrUnsupported)
 }
 
-func createEvent(ctx context.Context, world worlds.World, input protocol.EventsCreateInput, forCore bool) (protocol.EventResult, error) {
+func createEvent(ctx context.Context, world worlds.World, input protocol.EventsCreateInput) (protocol.EventResult, error) {
 	event, err := toNewEvent(input.Event)
 	if err != nil {
 		return protocol.EventResult{}, err
@@ -184,7 +182,7 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 		return createRunEvent(ctx, world, worlds.RunID(input.RunID), event)
 	}
 	runID := worlds.RunID(input.RunID)
-	params := worlds.EventsCreateParams{RunID: runID, Event: event, ResolveData: worlds.EventsResolveDataAll, OmitEntityPayloads: forCore && event.EventType != worlds.EventTypeRunStarted}
+	params := worlds.EventsCreateParams{RunID: runID, Event: event, ResolveData: worlds.EventsResolveDataAll}
 	if given := input.Options; given != nil {
 		params.EventCount = optionalInt(given.EventCount)
 		params.InBand = given.InBand
@@ -282,9 +280,9 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 
 // createEventBatch makes an events.createBatch call: each event's result or
 // refusal, in order.
-func createEventBatch(ctx context.Context, world worlds.World, input protocol.EventsCreateBatchInput, forCore bool) (protocol.EventBatchResult, error) {
+func createEventBatch(ctx context.Context, world worlds.World, input protocol.EventsCreateBatchInput) (protocol.EventBatchResult, error) {
 	runID := worlds.RunID(input.RunID)
-	batch := worlds.EventsCreateBatchParams{RunID: runID, EventCount: optionalInt(input.EventCount), OmitEntityPayloads: forCore}
+	batch := worlds.EventsCreateBatchParams{RunID: runID, EventCount: optionalInt(input.EventCount)}
 	batch.InBand = input.InBand
 	if input.ExpectedSeqInBand != nil {
 		batch.ExpectedSeqInBand = int(*input.ExpectedSeqInBand)
@@ -451,8 +449,6 @@ func worldError(err error) *protocol.WorldError {
 		// check and no replay can fix.
 		name := "AttributeValidationError"
 		failure.Code, failure.Name = "invalid_argument", &name
-	case errors.Is(err, errRunAlreadyStarted):
-		failure.Code, failure.Sentinel = "conflict", "run_already_started"
 	case errors.Is(err, worlds.ErrStepNotStartable):
 		failure.Code, failure.Sentinel = "conflict", "step_not_startable"
 	case errors.Is(err, worlds.ErrWaitCompletionOutOfBand):

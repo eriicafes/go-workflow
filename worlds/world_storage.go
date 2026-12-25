@@ -59,9 +59,9 @@ type StorageSteps interface {
 type StorageEvents interface {
 	// EventsCreateRun creates the identified run and its initial run_created
 	// event, recording SpecVersion on the run. It does not deduplicate calls.
-	// It returns ErrRunAlreadyExists when the run already exists. Its result
-	// has Allocated set to one: run_created takes the first position and
-	// counts as in-band, without being fenced.
+	// It returns ErrRunAlreadyExists when the run already exists.
+	// run_created takes the first position and counts as in-band, without
+	// being fenced, so its result's Allocated is zero.
 	EventsCreateRun(context.Context, EventRunCreatedRequest) (EventResult, error)
 	// EventsCreate appends a lifecycle event to a run. Events in the result are
 	// selected by EventsCreateParams. For a step_created event, Step holds the
@@ -619,7 +619,9 @@ type (
 		// position it decided the write from. When set, Events holds every
 		// event after that count that was in the log before this call, plus
 		// an induced same-run disposal on force claim. The primary returned
-		// event is not included. It takes precedence over SinceCursor.
+		// event is not included. A caller that holds no event, with a count
+		// under one, is sent none, as the Workflow SDK's Worlds send. It
+		// takes precedence over SinceCursor.
 		//
 		// For an in-band write, Events is the skipped-slot report: every
 		// event between EventCount and the write's own position, in order.
@@ -655,10 +657,6 @@ type (
 		// waiting longer than another write. It is advisory: a World may
 		// ignore it.
 		AfterStepBody bool
-		// OmitEntityPayloads tells the World that the caller reads no
-		// payload of the result's Run, Step, and Hook, so it may leave out
-		// those it would read again to fill them in.
-		OmitEntityPayloads bool
 		// StepCreatedAt is when the step a step_started starts was created,
 		// set only on the first attempt's step_started of a step created
 		// by a step_created and started by its own delivery, so a World
@@ -679,8 +677,6 @@ type (
 		// of the block, as for EventsCreateParams.EventCount.
 		EventCount *int
 		Events     []EventsCreateRequest
-		// OmitEntityPayloads, as in EventsCreateParams, for every result.
-		OmitEntityPayloads bool `cbor:"-"`
 	}
 	// EventsGetParams holds the arguments to EventsGet.
 	EventsGetParams struct {
@@ -753,8 +749,9 @@ type (
 		Data []byte
 		// StepCreated reports whether this call appended the step_created event.
 		StepCreated bool
-		// Allocated is the number of positions this call allocated: one for
-		// an appended event, zero when nothing was appended.
+		// Allocated is, for an in-band write, the number of positions it
+		// allocated: one when it appended its event, zero when the log held
+		// it already. It is zero for an out-of-band write.
 		Allocated int
 		// MaxEvents is, on a write of the run's lifecycle such as
 		// run_created or run_started, the most events the World lets the run
@@ -777,7 +774,8 @@ type (
 		// EventResult.
 		Events  []Event
 		HasMore bool
-		// Allocated is the number of events the batch appended.
+		// Allocated is, for an in-band batch, the number of events it
+		// appended, and zero for an out-of-band one.
 		Allocated int
 	}
 	// EventBatchItemResult is one event's outcome in an EventBatchResult: Err is

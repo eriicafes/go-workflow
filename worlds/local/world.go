@@ -17,7 +17,6 @@ import (
 
 	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/flowroute"
-	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 )
@@ -124,7 +123,7 @@ type World struct {
 	skipRecovery bool
 	// limits are the World rules' limits: the hook retention limit and
 	// Config's lock and run end limits.
-	limits runtime.RulesLimits
+	limits worlds.StoreLimits
 	// deploymentID is Config.DeploymentID, or its default.
 	deploymentID string
 	// deploymentAffinity is Config.DeploymentAffinity.
@@ -142,8 +141,6 @@ type World struct {
 
 	changesMu sync.Mutex
 	changes   chan struct{}
-	// deciding counts the rules decisions of writes in progress.
-	deciding decisions
 
 	queue *queue
 	// execute executes a delivery with the World's executor, posts it to
@@ -183,7 +180,7 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, httpPrefix: config.HTTPPrefix, limits: runtime.RulesLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords}, skipRecovery: config.SkipRecovery, deploymentID: cmp.Or(config.DeploymentID, DefaultDeploymentID), deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, httpPrefix: config.HTTPPrefix, limits: worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords}, skipRecovery: config.SkipRecovery, deploymentID: cmp.Or(config.DeploymentID, DefaultDeploymentID), deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
 	if world.now == nil {
 		world.now = time.Now
 	}

@@ -1,9 +1,7 @@
 package awsworld
 
 import (
-	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,155 +16,37 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// lastSlot is past every slot of a run's log.
-const lastSlot = 1 << 62
-
-// EventsCreateRun creates the run input describes, as the World rules
-// decide it. A run without a SpecVersion is created at the newest one the
+// EventsCreateRun creates the run input describes, as the native core
+// decides it. A run without a SpecVersion is created at the newest one the
 // World's capabilities allow, so its calls can use them.
 func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
-	if input.StartHook != nil && input.StartHook.Token == "" {
-		return worlds.EventResult{}, fmt.Errorf("%w: a start hook needs a token", worlds.ErrEventInvalid)
-	}
-	if input.StartHook != nil {
+	if input.StartHook != nil && input.StartHook.Token != "" {
 		if err := w.checkRetention(input.StartHook.TokenRetentionUntil); err != nil {
 			return worlds.EventResult{}, err
 		}
 	}
-	input.SpecVersion = cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(w.Capabilities()))
-	call, err := runtime.RulesCreateRun(input)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	decided, err := w.decide(ctx, input.RunID, call, false)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	result, err := w.eventResult(ctx, decided, false)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	result.Allocated = appended(decided.RulesDecision, input.RunID, result.EventID)
-	return result, nil
+	return runtime.CreateRun(ctx, w, input)
 }
 
-// EventsCreate appends input's event as the World rules decide it. The
+// EventsCreate appends input's event as the native core decides it. The
 // events after SinceCursor are those the writer skipped, unless it gives
 // EventCount.
 func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
 	if err := w.checkRequest(input.RunID, input.Event); err != nil {
 		return worlds.EventResult{}, err
 	}
-	if input.Event.EventType == worlds.EventTypeRunStarted && len(input.Event.Data) > 0 && input.Event.SpecVersion == 0 {
-		// A run_started that creates its run creates it at the newest spec
-		// version the World's capabilities allow.
-		input.Event.SpecVersion = worlds.MintedSpecVersion(w.Capabilities())
-	}
-	if input.EventCount == nil && input.SinceCursor != "" {
-		if slot, err := worlds.EventSlot(worlds.EventID(input.SinceCursor)); err == nil && slot > 0 {
-			input.EventCount = new(int(slot))
-		}
-	}
-	call, err := runtime.RulesCreate(input)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	decided, err := w.decide(ctx, input.RunID, call, isLockEvent(input.Event.EventType))
-	if runtime.RunAlreadyStarted(err) {
-		// A run_started of a started run appends nothing, and answers with
-		// the run, as the Workflow SDK's Worlds do, and the events after the
-		// writer's.
-		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: worlds.ResolveDataAll})
-		if err != nil {
-			return worlds.EventResult{}, err
-		}
-		result := worlds.EventResult{Run: &run}
-		if input.EventCount == nil {
-			return result, nil
-		}
-		events, err := w.eventRange(ctx, string(input.RunID), uint64(max(*input.EventCount, 0))+1, lastSlot, "", "", false)
-		result.Events = worlds.ResolveEvents(events, input.ResolveData)
-		return result, err
-	}
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	result, err := w.eventResult(ctx, decided, input.OmitEntityPayloads)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	if result.Allocated == 0 {
-		result.Allocated = appended(decided.RulesDecision, input.RunID, result.EventID)
-	}
-	if input.EventCount != nil && *input.EventCount < 1 && result.Event != nil {
-		// The World rules report the events behind a write from the
-		// writer's first event on; a writer that held none is sent all.
-		slot, err := worlds.EventSlot(result.Event.EventID)
-		if err != nil {
-			return worlds.EventResult{}, err
-		}
-		if result.Events, err = w.eventRange(ctx, string(input.RunID), 1, slot-1, "", "", false); err != nil {
-			return worlds.EventResult{}, err
-		}
-	}
-	result.Events = worlds.ResolveEvents(result.Events, input.ResolveData)
-	result.LockHandoffs = append(result.LockHandoffs, decided.handoffs...)
-	if decided.tick != nil {
-		result.LockTick = decided.tick
-	}
-	return result, nil
+	return runtime.CreateEvent(ctx, w, input)
 }
 
-// EventsCreateBatch appends input's events as the World rules decide them,
-// in one transaction.
+// EventsCreateBatch appends input's events as the native core decides
+// them, in one transaction.
 func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
 	for _, event := range input.Events {
-		if isLockEvent(event.EventType) {
-			// A lock write answers with its handoffs and tick, or is refused
-			// while it waits keeping what it decided: it goes alone.
-			return worlds.EventBatchResult{}, fmt.Errorf("%w: %s cannot be written in a batch", worlds.ErrEventInvalid, event.EventType)
-		}
 		if err := w.checkRequest(input.RunID, event); err != nil {
 			return worlds.EventBatchResult{}, err
 		}
 	}
-	call, err := runtime.RulesCreateBatch(input)
-	if err != nil {
-		return worlds.EventBatchResult{}, err
-	}
-	decided, err := w.decide(ctx, input.RunID, call, false)
-	if err != nil {
-		return worlds.EventBatchResult{}, err
-	}
-	batch := decided.Result.EventBatch
-	if batch == nil {
-		return worlds.EventBatchResult{}, errors.New("workflow/aws: the World rules answered a batch without its results")
-	}
-	result, err := runtime.ToEventBatchResult(*batch)
-	if err != nil {
-		return worlds.EventBatchResult{}, err
-	}
-	allocated := 0
-	var answered []*worlds.EventResult
-	for i := range result.Results {
-		item := &result.Results[i]
-		if item.Err != nil {
-			continue
-		}
-		if item.Allocated == 0 {
-			item.Allocated = appended(decided.RulesDecision, input.RunID, item.EventID)
-		}
-		allocated += item.Allocated
-		answered = append(answered, &item.EventResult)
-	}
-	if !input.OmitEntityPayloads {
-		if err := w.withPayloads(ctx, decided, answered...); err != nil {
-			return worlds.EventBatchResult{}, err
-		}
-	}
-	result.Allocated = cmp.Or(result.Allocated, allocated)
-	runtime.AddReclaimHandoffs(&result, decided.handoffs)
-	return result, nil
+	return runtime.CreateEventBatch(ctx, w, input)
 }
 
 func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
@@ -282,27 +162,7 @@ func (w *World) runExists(ctx context.Context, runID worlds.RunID) error {
 	return nil
 }
 
-// eventResult returns the result of a decision on one event, with the
-// payloads of its entities unless omitted.
-func (w *World) eventResult(ctx context.Context, decided decision, omitPayloads bool) (worlds.EventResult, error) {
-	answer := decided.Result.Event
-	if answer == nil {
-		return worlds.EventResult{}, errors.New("workflow/aws: the World rules answered a write without its event")
-	}
-	result, err := runtime.ToEventResult(*answer)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	if result.MaxEvents == nil {
-		result.MaxEvents = new(worlds.MaxEventsPerRun())
-	}
-	if omitPayloads {
-		return result, nil
-	}
-	return result, w.withPayloads(ctx, decided, &result)
-}
-
-// checkRequest refuses, before the World rules decide it, an event the
+// checkRequest refuses, before the native core decides it, an event the
 // World never appends:
 //   - one of a type a writer may not append;
 //   - one whose run ID or correlation ID, when it has one, is empty;

@@ -20,7 +20,6 @@ import (
 
 	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/flowroute"
-	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -173,7 +172,7 @@ type World struct {
 	announcing sync.WaitGroup
 	// limits are the World rules' limits: Config.HookRetentionLimit, and
 	// Config's lock and run end limits.
-	limits runtime.RulesLimits
+	limits worlds.StoreLimits
 	// skipRecovery is Config.SkipRecovery.
 	skipRecovery bool
 	// deploymentID is Config.DeploymentID, or its default.
@@ -278,7 +277,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	}
 	world := &World{
 		qualifier:          schema,
-		limits:             runtime.RulesLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: dataRetention, MetadataRetention: metadataRetention},
+		limits:             worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: dataRetention, MetadataRetention: metadataRetention},
 		pool:               pool,
 		baseURL:            baseURL,
 		flowURL:            flowURL,

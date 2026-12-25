@@ -868,8 +868,6 @@ func (r wireEventResult) EventResult() worlds.EventResult {
 	result := worlds.EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, Events: r.Events, LockHandoffs: r.LockHandoffs, LockTick: r.LockTick, MaxEvents: r.MaxEvents}
 	if r.Event != nil {
 		result.EventID, result.EventType, result.CreatedAt, result.Data = r.Event.EventID, r.Event.EventType, r.Event.CreatedAt, r.Event.Data
-		// Without an allocation, a committed event is taken as appended.
-		result.Allocated = 1
 	}
 	if r.Allocated != nil {
 		result.Allocated = *r.Allocated

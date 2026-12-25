@@ -1,10 +1,7 @@
 package awsworld
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
-	"slices"
 	"strings"
 	"time"
 
@@ -26,70 +23,13 @@ import (
 //   - LOCKTICK#<tickID> / META names the key, tag and deployment of a lock
 //     tick.
 //
-// The World rules decide on a key's state as they read it, and the World
-// commits the new state in the transaction that appends their events,
-// conditioned on the version they read.
+// The native core decides on a key's state as it read it, and the World
+// commits the new state in the transaction that appends its events,
+// conditioned on the version it read.
 
-const (
-	// lockTickRetention is how long a lock tick's item lives after the last
-	// write that named the tick.
-	lockTickRetention = 30 * 24 * time.Hour
-	// lockTickHeartbeat is the longest a tick waits before it runs again
-	// while its deployment has calls waiting on its key.
-	lockTickHeartbeat = worlds.LockFarBackstop
-)
-
-// lockWaiters reports whether state has calls of deployment deploymentID
-// waiting for a slot.
-func lockWaiters(state worlds.LockKeyState, deploymentID string) bool {
-	return slices.ContainsFunc(state.Entries, func(entry worlds.LockEntry) bool {
-		return entry.Status != worlds.LockEntryHeld && entry.Wake.DeploymentID == deploymentID
-	})
-}
-
-// lockTickAt returns when a tick of a key in state should run next: when
-// the first lease runs out or the first unclaimed grant may move on, and
-// within lockTickHeartbeat.
-func lockTickAt(state worlds.LockKeyState, now time.Time) time.Time {
-	at := now.Add(lockTickHeartbeat)
-	for _, entry := range state.Entries {
-		var due time.Time
-		switch entry.Status {
-		case worlds.LockEntryHeld:
-			due = entry.LeaseExpiresAt
-		case worlds.LockEntryGranted:
-			due = grantMovesOnAt(entry)
-		}
-		if !due.IsZero() && due.Before(at) {
-			at = due
-		}
-	}
-	if at.Before(now) {
-		at = now
-	}
-	return wholeMs(at)
-}
-
-// grantMovesOnAt returns the first instant worlds.LockGraceRanOut holds for
-// a granted entry.
-func grantMovesOnAt(entry worlds.LockEntry) time.Time {
-	comesBy := entry.GrantedAt.Add(worlds.LockNearHeadBackstop)
-	if !entry.RetryAt.IsZero() && entry.RetryAt.Before(comesBy) {
-		comesBy = entry.RetryAt
-	}
-	at := comesBy.Add(worlds.LockRetrySlack)
-	if graced := entry.GrantedAt.Add(worlds.LockGrantGrace); graced.After(at) {
-		return graced
-	}
-	return at
-}
-
-// lockTickID returns the tick serving the queue of key of tag for
-// deployment deploymentID: a hash, so any key fits the tick ID's characters.
-func lockTickID(lockKey, tag, deploymentID string) string {
-	sum := sha256.Sum256([]byte(tag + "\x00" + lockKey + "\x00" + deploymentID))
-	return "lk:" + base64.RawURLEncoding.EncodeToString(sum[:])
-}
+// lockTickRetention is how long a lock tick's item lives after the last
+// write that named the tick.
+const lockTickRetention = 30 * 24 * time.Hour
 
 const lockCallPrefix = "LOCKCALL#"
 

@@ -551,7 +551,10 @@ func (f *fakeBackend) createBatch(ctx context.Context, writer http.ResponseWrite
 			}
 		}
 	}
-	answer := map[string]any{"results": results, "allocated": allocated}
+	answer := map[string]any{"results": results}
+	if fence != nil {
+		answer["allocated"] = allocated
+	}
 	if report != nil {
 		answer["events"], answer["hasMore"] = skipped, false
 	}
@@ -638,7 +641,7 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		f.mu.Unlock()
 		run, _ := f.store.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
 		events, _ := f.store.EventsList(ctx, worlds.EventsListParams{RunID: runID})
-		return outcome{status: http.StatusOK, answer: map[string]any{"event": f.wireEvent(events.Data[0], true), "run": f.wireRun(run, nil), "allocated": 1}}
+		return outcome{status: http.StatusOK, answer: map[string]any{"event": f.wireEvent(events.Data[0], true), "run": f.wireRun(run, nil)}}
 	}
 	create := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: wire.CorrelationID, Data: data, OccurredAt: occurred, SpecVersion: spec}
 	if through, ok := asInt(in.Meta["consumedThrough"]); ok {
@@ -666,7 +669,11 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 	if err != nil {
 		return refuse(err)
 	}
-	answer := map[string]any{"event": f.wireEvent(event, true), "allocated": result.Allocated}
+	answer := map[string]any{"event": f.wireEvent(event, true)}
+	if fence != nil {
+		// Only an in-band write reports what it allocated.
+		answer["allocated"] = result.Allocated
+	}
 	if len(result.LockHandoffs) > 0 {
 		answer["lockHandoffs"] = wireLockHandoffs(result.LockHandoffs)
 	}

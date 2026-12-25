@@ -10,9 +10,10 @@ import (
 )
 
 // instancePool holds the instances of the native core that one kind of
-// work runs on: a Runtime's deliveries, or the process's World rules
-// decisions. Each kind has a pool of its own, so a delivery that holds an
-// instance while its World write decides never waits on its own kind.
+// work runs on: a Runtime's deliveries, or the process's call sessions.
+// Each kind has a pool of its own, so a delivery that holds an instance
+// while a World write it makes runs a call session never waits on its own
+// kind.
 //
 // At most max instances of a pool live at once, and a caller beyond them
 // waits for one to be released. The pool progresses while its instances
@@ -171,6 +172,3 @@ const (
 	// of one step of 1 MiB to 9.2 MiB.
 	largeInstanceBytes = 8 << 20
 )
-
-// rulesInstances holds the native core instances World rules decide on.
-var rulesInstances = newInstancePool(0)

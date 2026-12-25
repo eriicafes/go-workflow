@@ -116,7 +116,11 @@ func (w *World) recoverReclaims(ctx context.Context) error {
 		return err
 	}
 	for _, runID := range runIDs {
-		for _, wake := range runtime.LockHandoffWakes(w.reclaim(ctx, runID)) {
+		handoffs, err := runtime.ReclaimRun(ctx, w, runID)
+		if err != nil {
+			log.Printf("workflow/local: release the lock calls and hooks of run %s: %v", runID, err)
+		}
+		for _, wake := range runtime.LockHandoffWakes(handoffs) {
 			if _, err := w.Queue(ctx, wake); err != nil {
 				log.Printf("workflow/local: wake run %s for its lock slot: %v", wake.Message.WorkflowInvoke.RunID, err)
 			}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"time"
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -19,66 +18,10 @@ import (
 
 var _ worlds.Locks = (*World)(nil)
 
-// LocksTick runs a tick the World named, as the World rules decide it: it
-// closes the calls of ended runs holding or handed a slot of the tick's
-// key, closes leases that ran out, sends back grants nobody claimed, hands
-// the free slots to the key's waiting calls, and names the next tick while
-// the tick's deployment still has calls waiting on the key. A tick the
-// World does not know is refused with worlds.ErrEventInvalid.
+// LocksTick runs a tick the World named, as the native core decides it:
+// see runtime.TickLock.
 func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
-	decision, err := w.commitCall(ctx, runtime.RulesLocksTick(input))
-	if err != nil {
-		return worlds.LocksTickResult{}, err
-	}
-	if decision.Error != nil {
-		return worlds.LocksTickResult{}, runtime.RulesError(*decision.Error)
-	}
-	if decision.Result == nil || decision.Result.LockTick == nil {
-		return worlds.LocksTickResult{}, errors.New("workflow/local: the World rules answered a lock tick without its result")
-	}
-	return runtime.ToLocksTickResult(*decision.Result.LockTick), nil
-}
-
-// lockTickAt returns when the key whose state is state next changes by time
-// alone: a lease that runs out, or a grant whose grace runs out, at the
-// latest a LockMaxBackstop from now and never before now. waiting reports
-// whether deploymentID has calls waiting on the key, queued or granted a
-// slot they have not claimed.
-func lockTickAt(state worlds.LockKeyState, deploymentID string, now time.Time) (at time.Time, waiting bool) {
-	at = now.Add(worlds.LockMaxBackstop)
-	for _, entry := range state.Entries {
-		if entry.Status != worlds.LockEntryHeld && entry.Wake.DeploymentID == deploymentID {
-			waiting = true
-		}
-		var changes time.Time
-		switch entry.Status {
-		case worlds.LockEntryHeld:
-			changes = entry.LeaseExpiresAt
-		case worlds.LockEntryGranted:
-			changes = graceRunsOut(entry)
-		}
-		if !changes.IsZero() && changes.Before(at) {
-			at = changes
-		}
-	}
-	if at.Before(now) {
-		at = now
-	}
-	return at, waiting
-}
-
-// graceRunsOut returns when worlds.LockGraceRanOut first holds for a
-// granted entry.
-func graceRunsOut(entry worlds.LockEntry) time.Time {
-	comesBy := entry.GrantedAt.Add(worlds.LockNearHeadBackstop)
-	if !entry.RetryAt.IsZero() && entry.RetryAt.Before(comesBy) {
-		comesBy = entry.RetryAt
-	}
-	at := comesBy.Add(worlds.LockRetrySlack)
-	if grace := entry.GrantedAt.Add(worlds.LockGrantGrace); grace.After(at) {
-		at = grace
-	}
-	return at
+	return runtime.TickLock(ctx, w, input)
 }
 
 // lockTick is a tick the World named: the key it serves.

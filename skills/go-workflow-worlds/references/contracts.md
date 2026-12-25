@@ -32,10 +32,12 @@ and `worlds.RunIDMaxLead` (five minutes) after now, and attributes within
 `worlds.CheckAttributes`' limits; an `attr_set` follows `worlds.CheckAttrSet`
 (`ErrAttributeInvalid`). A World may refuse a resume whose digest is not
 `worlds.ResumeDigest` of its payload, as the SDK's Postgres World does and the
-Postgres and AWS Worlds do. The local, Postgres and AWS Worlds decide all of
-this with the Workflow SDK's World rules, run by the native core
-(`runtime.Decide` in `internal/runtime/rules.go`), inside the transaction
-they commit in. `hook_disposed`
+Postgres and AWS Worlds do. The local, Postgres and AWS Worlds are
+`worlds.Store`s: the native core decides all of this with the Workflow SDK's
+World rules in a session that reads the World's records and returns the
+commit inside one `Store.Transact`, a delivery's writes in the delivery's
+session and a client's in a call session (`runtime.Call` and the helpers in
+`internal/runtime/store.go`). `hook_disposed`
 and `hook_received` need a hook of the same run (`*HookNotFoundError`), so a repeated disposal is refused.
 
 Preserve event order, correlation IDs, timestamps, pagination, ResolveData,
@@ -185,7 +187,8 @@ lock files as references.
 The World decides each call and commits the decision in place of the
 request, atomically with the event write, in one transaction or under one
 lock on the key. The local, Postgres and AWS Worlds decide them with the
-Workflow SDK's World rules, run by the native core (`runtime.Decide`):
+Workflow SDK's World rules, run by the native core in sessions on the World's
+`worlds.Store`:
 
 - Rate limits: store each key's tat. A `rate_created` is checked
   (`ErrRateLimitCallInvalid`, and a key in the reserved `$` namespace unless
@@ -267,16 +270,19 @@ and to interrupt, since it runs at least once, and keep late writes to a
 finished run from extending or escaping its expiry.
 
 The built-in Worlds let the World rules decide retention: they pass the
-retentions as `runtime.RulesLimits`, which sets `ExpiredAt` in the write
-that ends a run, and decide each candidate run with `runtime.ExpireRun`
-(`runs.expire`, followed by `runs.reclaim` while the run still holds more than
+retentions as `worlds.StoreLimits` in their `StoreConfig`, which sets
+`ExpiredAt` in the write that ends a run, and decide each candidate run with
+`runtime.ExpireRun` (`runs.expire`, followed by `runs.reclaim` while the run still holds more than
 one transaction releases) and each run of `RunsDeleteDataMany` with
 `runtime.DeleteRunsData` (`runs.deleteData`), one transaction per decision.
 The World applies `PurgeRun` by deleting the run's payloads and stream chunks
 and setting the run record's `DataPurged`, and `DeleteRun` by deleting every
 record of the run except lock and rate limit keys and lock ticks. The rules
 keep no memory of a deleted run, so a World that refuses a deleted run's ID
-records it itself, as the Postgres World's `workflow_swept_runs` does. The
-decision that ends a run reports in `ExpireAt` when `runs.expire` first has
-something to do for it, or nil when nothing ever will, so a World that
-schedules each run's expiry, as the AWS World does, queues the first then.
+records it itself and reads it as `Swept`, as the Postgres World's
+`workflow_swept_runs` does. The commit that ends a run carries in `Expire`
+when `runs.expire` first has something to do for it, or nil when nothing ever
+will, so a World that schedules each run's expiry, as the AWS World does,
+queues the first then. A commit that leaves the rest of the run's release to
+`runs.reclaim` names the run in `Reclaim`, which the AWS World records as a
+delayed delivery that finishes the release if the process stops first.

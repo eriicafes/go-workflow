@@ -106,21 +106,20 @@ func TestConcurrentStartHookAdmissions(t *testing.T) {
 	if err := a.pool.QueryRow(ctx, `SELECT run_id FROM workflow_hooks WHERE token = 'raced' AND claims_token`).Scan(&winner); err != nil {
 		t.Fatal(err)
 	}
-	created := 0
 	for got := range answers {
 		if got.runID == winner {
 			if got.err != nil || got.result.EventID != worlds.EventIDForSlot(1) {
 				t.Fatalf("copy of the accepted candidate = %#v err=%v", got.result, got.err)
 			}
-			created += got.result.Allocated
 			continue
 		}
 		if conflict, ok := errors.AsType[*worlds.HookConflictError](got.err); !ok || conflict.RunID != winner {
 			t.Fatalf("copy of refused candidate %s = %v, want a conflict naming %s", got.runID, got.err, winner)
 		}
 	}
-	if created != 1 {
-		t.Fatalf("copies of the accepted candidate created %d runs", created)
+	var created int
+	if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_events WHERE run_id = $1 AND type = 'run_created'`, winner).Scan(&created); err != nil || created != 1 {
+		t.Fatalf("copies of the accepted candidate created %d runs, err %v", created, err)
 	}
 	for _, runID := range runs {
 		conflicting := rejection(t, a, runID)
@@ -311,7 +310,7 @@ func TestBatchOutcomeBarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if open.Results[0].Err != nil || open.Results[1].Err == nil || open.Results[2].Err != nil || open.Allocated != 2 {
+	if open.Results[0].Err != nil || open.Results[1].Err == nil || open.Results[2].Err != nil || open.Allocated != 0 {
 		t.Fatalf("out-of-band batch = %+v", open)
 	}
 }

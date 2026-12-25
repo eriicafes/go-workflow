@@ -49,7 +49,7 @@ func conformSteps(t *testing.T, world worlds.World) {
 	// Starting a running step records a new attempt, so a delivery can take
 	// over a step whose previous attempt's delivery died.
 	restarted, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_a", worlds.DataStepStarted{StepName: "fetch", Attempt: 2})})
-	if err != nil || restarted.EventID == started.EventID || restarted.Allocated != 1 {
+	if err != nil || restarted.EventID == started.EventID || restarted.Allocated != 0 {
 		t.Fatalf("restarted step = %#v err=%v", restarted, err)
 	}
 	step, err = world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
@@ -233,7 +233,7 @@ func conformInlineSteps(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
 	creation := worlds.DataStepStarted{StepName: "inline", WorkflowName: "conformance", Attempt: 1, Input: json.RawMessage(`"inline-in"`), Inline: true}
 	started := conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_inline", creation)
-	if started.Allocated != 1 {
+	if started.Allocated != 0 {
 		t.Fatalf("creating step_started = %#v", started)
 	}
 	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"})

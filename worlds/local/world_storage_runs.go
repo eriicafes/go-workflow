@@ -3,13 +3,11 @@ package localworld
 import (
 	"context"
 	"errors"
-	"log"
 	"slices"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
@@ -120,30 +118,11 @@ func matchesRun(run worlds.Run, workflowName string, statuses []worlds.Status) b
 	return (workflowName == "" || run.WorkflowName == workflowName) && (len(statuses) == 0 || slices.Contains(statuses, run.Status))
 }
 
-// RunsDeleteDataMany deletes the data of each run as the World rules decide
-// it, in a write transaction per run.
+// RunsDeleteDataMany deletes the data of each run as the native core
+// decides it, in a write transaction per run.
 func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
 	if _, err := w.usable(); err != nil {
 		return worlds.RunsDeleteDataManyResult{}, err
 	}
-	deleted := false
-	result, err := runtime.DeleteRunsData(ctx, input, func(ctx context.Context, call protocol.RulesCall) (protocol.RulesDecision, error) {
-		var committed protocol.RulesDecision
-		err := w.decided(ctx, worlds.RunID(call.RunsDeleteData.Input.RunID), call, func(s *store, decision protocol.RulesDecision) error {
-			committed = decision
-			purged, err := s.commit(decision)
-			deleted = deleted || purged
-			return err
-		})
-		decision := committed
-		if err != nil && ctx.Err() == nil {
-			log.Printf("workflow/local: delete the data of run %s: %v", call.RunsDeleteData.Input.RunID, err)
-		}
-		return decision, err
-	})
-	// The deleted bytes stay in the WAL until it is checkpointed.
-	if deleted {
-		w.maintain(ctx)
-	}
-	return result, err
+	return runtime.DeleteRunsData(ctx, w, input)
 }

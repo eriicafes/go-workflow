@@ -78,7 +78,7 @@ func TestInstancePoolClosesALargeInstance(t *testing.T) {
 	}
 	// The core refuses zeros as a RulesStart after its memory grew to
 	// hold them.
-	if _, _, err := large.StartRules(ctx, make([]byte, largeInstanceBytes)); err == nil {
+	if _, _, err := large.StartCall(ctx, make([]byte, largeInstanceBytes)); err == nil {
 		t.Fatal("the core decoded zeros as a RulesStart")
 	}
 	if size := large.MemorySize(); size <= largeInstanceBytes {
@@ -93,7 +93,7 @@ func TestInstancePoolClosesALargeInstance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := small.StartRules(ctx, make([]byte, largeInstanceBytes/4)); err == nil {
+	if _, _, err := small.StartCall(ctx, make([]byte, largeInstanceBytes/4)); err == nil {
 		t.Fatal("the core decoded zeros as a RulesStart")
 	}
 	pool.release(ctx, small, true)
