@@ -85,7 +85,7 @@ func startWriter(ctx context.Context, out workflow.StreamWriter) (string, error)
 // startUnnamedWriter decodes a writer of the run's stream progress that
 // names no run, and passes it to startWriter.
 func startUnnamedWriter(ctx context.Context, _ struct{}) (string, error) {
-	name := worlds.UserStreamName(worlds.RunID(workflow.GetWorkflowMetadata(ctx).RunID), "progress")
+	name := worlds.MustUserStreamName(worlds.RunID(workflow.GetWorkflowMetadata(ctx).RunID), "progress")
 	var holder struct{ Out workflow.StreamWriter }
 	if err := devalue.UnmarshalContext(ctx, []byte(`[{"Out":1},["WritableStream",2],{"name":3},"`+name+`"]`), &holder); err != nil {
 		return "", err
@@ -684,7 +684,7 @@ func TestAStepReturningItsRunsReaderKeepsTheName(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if name := worlds.UserStreamName(worlds.RunID(run.ID()), "numbers"); !strings.Contains(string(encoded), name) {
+			if name := worlds.MustUserStreamName(worlds.RunID(run.ID()), "numbers"); !strings.Contains(string(encoded), name) {
 				t.Fatalf("reader = %s, want the stream %s", encoded, name)
 			}
 		})

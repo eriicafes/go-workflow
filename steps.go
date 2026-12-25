@@ -24,8 +24,14 @@ type StepOptions struct {
 // stepFunction returns the StepFunction that executes the step fn, named by
 // fn's function name, with the retries the last of options sets.
 func stepFunction[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.StepFunction {
+	return namedStepFunction(worlds.StepName(fn), fn, options...)
+}
+
+// namedStepFunction is stepFunction with the step's name, for a built-in
+// step the native core schedules by name.
+func namedStepFunction[In, Out any](name string, fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.StepFunction {
 	option := stepOptions(options)
-	return worlds.NewStepFunction(worlds.StepName(fn), option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
+	return worlds.NewStepFunction(name, option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
 		var args runtime.StepArgs[In]
 		// Readers and writers in the input open in this step.
 		if err := devalue.UnmarshalContext(ctx, input, &args); err != nil {

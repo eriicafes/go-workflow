@@ -14,9 +14,9 @@ import (
 // UserStreamName returns the stored name of the user stream name of run
 // runID, as the native core names it: strm_ and the run ID's ULID, then
 // _user, and for a named stream _ and the name in unpadded base64url. The
-// empty name is the run's default stream. It panics when the process has no
+// empty name is the run's default stream. It fails when the process has no
 // native core.
-func UserStreamName(runID RunID, name string) string {
+func UserStreamName(runID RunID, name string) (string, error) {
 	call := &protocol.PureCallStreamName{RunID: protocol.RunID(runID)}
 	if name != "" {
 		call.Namespace = &name
@@ -26,9 +26,19 @@ func UserStreamName(runID RunID, name string) string {
 		err = errors.New("the core answered without a name")
 	}
 	if err != nil {
-		panic(fmt.Sprintf("workflow: name run %s's stream %q: %v", runID, name, err))
+		return "", fmt.Errorf("workflow: name run %s's stream %q: %w", runID, name, err)
 	}
-	return reply.Name.Name
+	return reply.Name.Name, nil
+}
+
+// MustUserStreamName is UserStreamName for a process that loaded its native
+// core, such as a test's: it panics when naming fails.
+func MustUserStreamName(runID RunID, name string) string {
+	stored, err := UserStreamName(runID, name)
+	if err != nil {
+		panic(err)
+	}
+	return stored
 }
 
 // Streamer stores streams, which are named, ordered sequences of chunks that

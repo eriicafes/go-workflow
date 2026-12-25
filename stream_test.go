@@ -647,7 +647,7 @@ func TestWritersPassToStepsAndChildRuns(t *testing.T) {
 						want = worlds.PayloadPrefixSealed
 					}
 				}
-				if prefix := storedPrefix(t, ctx, world, run.ID(), worlds.UserStreamName(worlds.RunID(run.ID()), "progress")); prefix != want {
+				if prefix := storedPrefix(t, ctx, world, run.ID(), worlds.MustUserStreamName(worlds.RunID(run.ID()), "progress")); prefix != want {
 					t.Fatalf("child %v: stored frame = %q, want %q", child, prefix, want)
 				}
 			}
@@ -679,7 +679,7 @@ func TestRunWritersPassToOtherRuns(t *testing.T) {
 	if values, err := collect[string](reader); err != nil || !slices.Equal(values, []string{"written by " + writer.ID()}) {
 		t.Fatalf("stream = %q, %v", values, err)
 	}
-	if prefix := storedPrefix(t, ctx, world, target.ID(), worlds.UserStreamName(worlds.RunID(target.ID()), "progress")); prefix != worlds.PayloadPrefixSealed {
+	if prefix := storedPrefix(t, ctx, world, target.ID(), worlds.MustUserStreamName(worlds.RunID(target.ID()), "progress")); prefix != worlds.PayloadPrefixSealed {
 		t.Fatalf("stored frame = %q, want sealed", prefix)
 	}
 }

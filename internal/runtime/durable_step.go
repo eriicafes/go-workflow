@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -91,6 +92,45 @@ func scheduleStep[Out, In any](ctx context.Context, options DurableStepOptions, 
 	}
 	execution.session.scheduled(reply.StepScheduled.CorrelationID, ctx)
 	return DurableStepResult[Out]{StepID: worlds.StepID(reply.StepScheduled.CorrelationID)}
+}
+
+// AwaitChildRun awaits the value of run runID, as the Workflow SDK's
+// run.returnValue does, and returns the await, which settles once the
+// value or the run's error arrives; ChildRunOutcome reads it. child says
+// the run awaiting started runID: it is awaited on the run's child-run
+// completion hook, which the native core keeps, so the wait holds no
+// worker, and awaiting it again is the same await.
+func AwaitChildRun(execution *Execution, runID worlds.RunID, child bool) (string, error) {
+	reply := execution.command(protocol.Command{AwaitChildRun: &protocol.CommandAwaitChildRun{RunID: protocol.RunID(runID), Child: child}})
+	if reply.Rejected != nil {
+		return "", worlds.FatalError{Cause: fmt.Errorf("%s", reply.Rejected.Message)}
+	}
+	if reply.ChildRunAwaited == nil {
+		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not await run %s", runID)}))
+	}
+	return reply.ChildRunAwaited.AwaitID, nil
+}
+
+// ChildRunOutcome returns the outcome of a settled await of AwaitChildRun:
+// the run's value as devalue text, or the error reading it failed with,
+// such as the run's *worlds.RunFailedError.
+func ChildRunOutcome(execution *Execution, awaitID string) ([]byte, error) {
+	result, ok := execution.results[awaitID]
+	if !ok {
+		return nil, fmt.Errorf("workflow: await %s has not settled", awaitID)
+	}
+	if result.failed {
+		var err error
+		if decodeErr := execution.DecodePayload(result.err, &err); decodeErr != nil {
+			return nil, &worlds.Error{Message: decodeErr.Error()}
+		}
+		return nil, err
+	}
+	text, ok := result.output.Devalue()
+	if !ok {
+		return nil, errors.New("workflow: a value of the native core lacks its devl prefix")
+	}
+	return text, nil
 }
 
 // StepOutcome returns the result of a settled step: its output, or its error

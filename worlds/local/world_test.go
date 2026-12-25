@@ -322,7 +322,7 @@ func TestTagIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A stream name carries its run.
-		if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: id, Name: worlds.UserStreamName(id, "out"), Chunk: []byte("x")}); err != nil {
+		if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: id, Name: worlds.MustUserStreamName(id, "out"), Chunk: []byte("x")}); err != nil {
 			t.Fatal(err)
 		}
 	}

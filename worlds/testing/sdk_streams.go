@@ -17,9 +17,9 @@ import (
 const sdkStreamWait = 10 * time.Second
 
 // sdkStream names a stream of runID. Streams are keyed by name alone, so the
-// name holds the run, as worlds.UserStreamName builds it.
+// name holds the run, as worlds.MustUserStreamName builds it.
 func sdkStream(runID worlds.RunID, name string) string {
-	return worlds.UserStreamName(runID, name)
+	return worlds.MustUserStreamName(runID, name)
 }
 
 func sdkWrite(t *testing.T, world worlds.World, runID worlds.RunID, name string, chunks ...string) {

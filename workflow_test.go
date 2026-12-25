@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds/rpc"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/localtest"
@@ -178,7 +179,7 @@ func TestRunValueWaitsForAChildThroughTheCompletionHook(t *testing.T) {
 			}
 			// The child is started, read unfinished, and read once it resumed
 			// the hook.
-			if fmt.Sprint(steps) != "[startChild readFinishedRuns readReturnValue]" {
+			if fmt.Sprint(steps) != "[startChild read_finished_runs read_return_value]" {
 				t.Fatalf("steps = %v", steps)
 			}
 			child, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(output.ChildIDs[0])})
@@ -216,7 +217,7 @@ func TestRunReturnValueReadsChildrenAwaitedTogetherInOneStep(t *testing.T) {
 	}
 	reads := 0
 	for _, step := range steps {
-		if step == "readFinishedRuns" {
+		if step == "read_finished_runs" {
 			reads++
 		}
 	}
@@ -291,7 +292,7 @@ func TestRunValueInWorkflowReadsFinishedAndCancelledRuns(t *testing.T) {
 	// Each child is read finished once awaited, so no hook payload is waited
 	// for.
 	_, _, steps := completionHookEvents(t, ctx, world, run.ID())
-	if fmt.Sprint(steps) != "[startChild readFinishedRuns readReturnValue startChild runCancel readFinishedRuns readReturnValue readReturnValue]" {
+	if fmt.Sprint(steps) != "[startChild read_finished_runs read_return_value startChild runCancel read_finished_runs read_return_value read_return_value]" {
 		t.Fatalf("steps = %v", steps)
 	}
 	if _, err := run.ReturnValue(ctx).Value(ctx); !errors.Is(err, workflow.ErrNoWorkflow) {
@@ -914,7 +915,7 @@ func TestStartOptions(t *testing.T) {
 	// Every run records the core version whose formats it reads and whether
 	// its payloads are encrypted.
 	features, _ := replayed.ExecutionContext[worlds.ExecutionContextFeatures].(map[string]any)
-	if replayed.ExecutionContext[worlds.ExecutionContextWorkflowCoreVersion] != workflow.Version || features["encryption"] != false {
+	if replayed.ExecutionContext[worlds.ExecutionContextWorkflowCoreVersion] != protocol.WorkflowCoreVersion || features["encryption"] != false {
 		t.Fatalf("execution context = %+v", replayed.ExecutionContext)
 	}
 	if _, err := workflow.Start(ctx, optionsChildInput{}, workflow.StartOptions{ReplayedFromRunID: "wrun_missing"}); !errors.Is(err, workflow.ErrStartOptionsInvalid) {
@@ -1766,7 +1767,7 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 
 	// The stream holds the step's frame, encrypted, and the outside writer's,
 	// sealed, and reads back as written.
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: worlds.UserStreamName(worlds.RunID(run.ID()), "")})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: worlds.MustUserStreamName(worlds.RunID(run.ID()), "")})
 	if err != nil || len(chunks.Data) != 2 {
 		t.Fatalf("stream = %#v err=%v", chunks, err)
 	}

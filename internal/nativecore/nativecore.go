@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 
 	native "github.com/eriicafes/workflow-sdk-native/go/core"
@@ -50,11 +51,18 @@ func Options() []native.Option {
 }
 
 // pure holds the idle instances pure calls run on. A pure call takes
-// microseconds, so the instances are few: as many as calls run at once.
+// microseconds, so the instances are few: at most one per slot, which bounds
+// the calls that run at once; a call beyond it waits for an instance.
 var pure struct {
 	sync.Mutex
 	idle []*native.Instance
 }
+
+// slots is the semaphore of the pure calls that run at once: one per
+// processor that runs Go code at once.
+var slots = sync.OnceValue(func() chan struct{} {
+	return make(chan struct{}, max(runtime.GOMAXPROCS(0), 1))
+})
 
 // Pure answers call, one of the core's pure functions. A call the core
 // refuses returns its message as the error.
@@ -64,6 +72,9 @@ func Pure(call protocol.PureCall) (protocol.PureReply, error) {
 	if err != nil {
 		return protocol.PureReply{}, err
 	}
+	slots := slots()
+	slots <- struct{}{}
+	defer func() { <-slots }()
 	instance, err := take(ctx)
 	if err != nil {
 		return protocol.PureReply{}, err
@@ -89,9 +100,6 @@ func Pure(call protocol.PureCall) (protocol.PureReply, error) {
 // statusPanicked is the status of a call the core panicked in.
 const statusPanicked = 4
 
-// maxIdle bounds the idle instances pure calls keep.
-const maxIdle = 8
-
 func take(ctx context.Context) (*native.Instance, error) {
 	pure.Lock()
 	if n := len(pure.idle); n > 0 {
@@ -111,9 +119,5 @@ func take(ctx context.Context) (*native.Instance, error) {
 func give(instance *native.Instance) {
 	pure.Lock()
 	defer pure.Unlock()
-	if len(pure.idle) < maxIdle {
-		pure.idle = append(pure.idle, instance)
-		return
-	}
-	go instance.Close(context.Background())
+	pure.idle = append(pure.idle, instance)
 }

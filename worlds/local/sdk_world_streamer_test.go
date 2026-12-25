@@ -96,7 +96,7 @@ func TestSDKTaggedStreamersShareNames(t *testing.T) {
 			prefix string
 		}{{first, "first"}, {second, "second"}} {
 			for j := range 3 {
-				name := worlds.UserStreamName(runID, fmt.Sprintf("%s-%d-%d", streamer.prefix, i, j))
+				name := worlds.MustUserStreamName(runID, fmt.Sprintf("%s-%d-%d", streamer.prefix, i, j))
 				names = append(names, name)
 				writers.Go(func() {
 					errs <- streamer.world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: []byte(streamer.prefix)})

@@ -10,8 +10,7 @@ import (
 //go:embed package.json
 var packageJSON []byte
 
-// Version is the version of this release of go-workflow, which every run
-// records as the version of the runtime that started it.
+// Version is the version of this release of go-workflow.
 var Version = func() string {
 	var manifest struct {
 		Version string `json:"version"`

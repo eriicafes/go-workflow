@@ -459,7 +459,7 @@ func lookupStep(steps map[string]worlds.StepFunction, name string) (worlds.StepF
 
 // builtinSteps are the steps every Runtime registers: the ones go-workflow's
 // own APIs call.
-var builtinSteps = map[string]worlds.StepFunction{cancelStepName: cancelStep}
+var builtinSteps = map[string]worlds.StepFunction{}
 
 // RegisterStep registers a step every Runtime runs, for a step go-workflow's
 // own APIs call. It is called from package initialization.

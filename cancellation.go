@@ -81,8 +81,7 @@ func CancelFunc(ctx context.Context) (func() error, bool) {
 	for _, ref := range runtime.CancellationReferences(ctx) {
 		if ref.CanCancel {
 			return func() error {
-				_, err := runtime.CancelContext(context.WithoutCancel(ctx), ref, context.Canceled)
-				return err
+				return runtime.CancelContext(context.WithoutCancel(ctx), ref, context.Canceled)
 			}, true
 		}
 	}
