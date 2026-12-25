@@ -11,7 +11,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/nativecore"
 )
 
-// TestCoreOptionsFollowTheCacheDirectoryVariable checks CoreCacheDirEnv
+// TestCoreOptionsFollowTheCacheDirectoryVariable checks CacheDirEnv
 // sets the native core's compile cache: the default unset, none with
 // "off", and a directory otherwise.
 func TestCoreOptionsFollowTheCacheDirectoryVariable(t *testing.T) {
