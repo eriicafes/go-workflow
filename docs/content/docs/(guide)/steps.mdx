@@ -85,14 +85,22 @@ finish within it; after that it queues new steps, so a long-running flow hands
 its work to other deliveries. The window is two minutes, or, when the ctx a
 delivery runs with has a deadline such as a Lambda invocation's, five minutes
 for a deadline at least ten minutes away and ten minutes for one at least 25
-minutes away. The margin is one minute. The environment sets both, as in the
-Workflow SDK:
+minutes away. The margin is one minute.
+
+While it waits on its inline steps, the delivery takes the events other
+writers add to the run, such as a hook's payload, from the World's push of the
+run's events when it has one, and reads the log's tail every two seconds, or
+every ten seconds while the push is up.
+
+The environment sets these, as in the Workflow SDK:
 
 | Variable | Sets |
 | --- | --- |
 | `WORKFLOW_MAX_INLINE_STEPS` | How many steps run inline at once: 3 by default, at most 16, 0 for none. |
 | `WORKFLOW_V2_TIMEOUT_MS` | The inline window, in milliseconds, in place of the one the deadline gives. |
 | `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS` | The margin, in milliseconds: 60000 by default. |
+| `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` | How often the delivery reads the log's tail without a push, in milliseconds: 2000 by default, 0 for never. |
+| `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` | How often it reads the log's tail while the push is up, in milliseconds: 10000 by default. |
 
 If the flow dies before an inline step finishes, the next flow of the run
 finds its attempt without a result and runs another. Only one flow of a run

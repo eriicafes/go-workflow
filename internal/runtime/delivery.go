@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -11,186 +12,216 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// delivery holds what a delivery's loop keeps beside the native core: the
-// steps the core started and, for a flow delivery, the live feed of the run's
-// log.
+// delivery carries out the native core's turns for one delivery: it makes
+// the World calls and Store transactions, replays the workflow, starts the
+// steps, arms the timers and subscribes to the push of the run's events the
+// core asks for, and feeds the core what each returns.
 type delivery struct {
-	runtime       *Runtime
-	stepFunctions map[string]worlds.StepFunction
-	session       *session
-	runID         worlds.RunID
-	// flow is set for an orchestrator delivery, which watches the run's log
-	// while its inline steps run.
-	flow bool
+	runtime   *Runtime
+	functions worlds.Functions
+	session   *session
+	runID     worlds.RunID
+	store     worlds.Store
+	// stepsCtx bounds the steps the core starts: they run until they
+	// return, unless the delivery fails first.
+	stepsCtx context.Context
 	// ends are the run_completed and run_failed events the delivery wrote.
 	ends []RunEnd
-
-	// known holds the events the core has: those the delivery wrote, read
-	// from the log, or had reported by a write. An event the feed brings
-	// that is not among them is another writer's. knownSlot is the highest
-	// slot it knows every slot up to, where the feed starts: a write
-	// answered without its skipped slots leaves a gap below it that may
-	// hold another writer's event.
-	known     map[worlds.EventID]struct{}
-	knownSlot uint64
-	feed      *liveFeed
-	// grew is set when the feed brought another writer's event the core has
-	// not been told of.
-	grew bool
-
-	steps struct {
-		mu     sync.Mutex
-		done   []protocol.StepCompletion
-		signal chan struct{}
-	}
-
-	// workflow is the workflow the delivery holds between activations.
+	// inbox holds the answers of the steps, timers and push.
+	inbox inbox
+	// stop ends the timers and push once the delivery ends.
+	stop []func()
+	// workflow is the workflow the delivery holds between replays.
 	workflow *liveWorkflow
 }
 
-// awaitSteps starts the steps the core asks for and returns once a step
-// returns, the core's until passes, or another writer adds to the run's log,
-// as the Workflow SDK's awaitInlineProgress waits.
-func (d *delivery) awaitSteps(ctx, stepsCtx context.Context, await protocol.NextAwaitSteps) (protocol.HostInput, error) {
-	for _, invocation := range await.Start {
-		go func() {
-			outcome := d.runtime.runStep(stepsCtx, d.stepFunctions, d.session, invocation)
-			d.steps.mu.Lock()
-			d.steps.done = append(d.steps.done, protocol.StepCompletion{StepID: invocation.StepID, Outcome: outcome})
-			d.steps.mu.Unlock()
-			select {
-			case d.steps.signal <- struct{}{}:
-			default:
-			}
-		}()
-	}
-	if d.flow && d.feed == nil {
-		d.feed = newLiveFeed(ctx, d.runtime.world, d.runID, d.knownSlot)
-	}
-	var timer <-chan time.Time
-	if await.Until != nil {
-		t := time.NewTimer(max(0, timeOf(*await.Until).Sub(d.runtime.Now())))
-		defer t.Stop()
-		timer = t.C
-	}
-	var feedSignal <-chan struct{}
-	if d.feed != nil {
-		feedSignal = d.feed.signal
-	}
+// run carries out turns until the core is done with the delivery.
+func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.ActionDone, error) {
+	queue := turn.Actions
+	var answers []protocol.Answer
 	for {
-		d.steps.mu.Lock()
-		done := d.steps.done
-		d.steps.done = nil
-		d.steps.mu.Unlock()
-		if len(done) > 0 {
-			return protocol.HostInput{StepsCompleted: &protocol.HostInputStepsCompleted{Completed: done}}, nil
-		}
-		if d.grew {
-			d.grew = false
-			return protocol.HostInput{Woke: &protocol.HostInputWoke{LogGrew: true}}, nil
-		}
-		select {
-		case <-ctx.Done():
-			return protocol.HostInput{}, ctx.Err()
-		case <-d.steps.signal:
-		case <-feedSignal:
-			for _, event := range d.feed.take() {
-				if _, ok := d.known[event.EventID]; !ok {
-					d.grew = true
+		var calls []protocol.ActionWorldCall
+		for len(queue) > 0 {
+			action := queue[0]
+			queue = queue[1:]
+			switch {
+			case action.Done != nil:
+				return *action.Done, nil
+			case action.WorldCall != nil:
+				calls = append(calls, *action.WorldCall)
+			case action.Read != nil, action.Commit != nil:
+				answer, rest, err := d.transact(ctx, action)
+				if err != nil {
+					return protocol.ActionDone{}, err
 				}
+				answers = append(answers, answer)
+				queue = append(queue, rest...)
+			case action.Replay != nil:
+				result, err := d.replay(ctx, action.Replay.Jobs)
+				if err != nil {
+					return protocol.ActionDone{}, err
+				}
+				answers = append(answers, protocol.Answer{Replayed: &protocol.AnswerReplayed{Result: result}})
+			case action.StartStep != nil:
+				invocation := *action.StartStep
+				go func() {
+					outcome := d.runtime.runStep(d.stepsCtx, d.functions.Steps, d.session, invocation)
+					d.inbox.put(protocol.Answer{StepDone: &protocol.AnswerStepDone{StepID: invocation.StepID, Outcome: outcome}})
+				}()
+			case action.Timer != nil:
+				id := action.Timer.ID
+				timer := time.AfterFunc(timeOf(action.Timer.At).Sub(d.runtime.Now()), func() {
+					d.inbox.put(protocol.Answer{Fired: &protocol.AnswerFired{ID: id}})
+				})
+				d.stop = append(d.stop, func() { timer.Stop() })
+			case action.Watch != nil:
+				d.watch(ctx, *action.Watch)
+			default:
+				return protocol.ActionDone{}, errors.New("workflow: the core asked for something the runtime does not know")
 			}
-		case <-timer:
-			return protocol.HostInput{Woke: &protocol.HostInputWoke{}}, nil
 		}
-	}
-}
-
-// observe records the events the core learns from its World calls' results,
-// and tells the feed the delivery wrote. The core replays for the other
-// writers' events a write reports from the slots it skipped, so the feed
-// needn't wake it for them.
-func (d *delivery) observe(answers []protocol.EffectCompletion) {
-	wrote := false
-	for _, completed := range answers {
-		if completed.Result.Ok == nil {
+		answers = append(answers, d.calls(ctx, calls)...)
+		if len(answers) == 0 {
+			select {
+			case <-ctx.Done():
+				return protocol.ActionDone{}, ctx.Err()
+			case <-d.inbox.signal:
+			}
+		}
+		answers = append(answers, d.inbox.take()...)
+		if len(answers) == 0 {
 			continue
 		}
-		result := completed.Result.Ok
-		switch {
-		case result.Events != nil:
-			d.know(result.Events.Data)
-		case result.Event != nil:
-			wrote = true
-			d.knowAppended(result.Event)
-		case result.EventBatch != nil:
-			wrote = true
-			for _, item := range result.EventBatch.Results {
-				if item.Ok != nil {
-					d.knowAppended(item.Ok)
-				}
-			}
-			d.know(result.EventBatch.Events)
+		next, err := d.feed(ctx, answers)
+		if err != nil {
+			return protocol.ActionDone{}, err
 		}
-	}
-	if wrote && d.feed != nil {
-		d.feed.noteActivity()
+		queue, answers = next.Actions, nil
 	}
 }
 
-func (d *delivery) know(events []protocol.Event) {
-	for _, event := range events {
-		d.known[worlds.EventID(event.EventID)] = struct{}{}
+// feed feeds the core answers and returns its next turn.
+func (d *delivery) feed(ctx context.Context, answers []protocol.Answer) (protocol.Turn, error) {
+	message, err := protocol.Marshal(protocol.Feed{Now: d.runtime.now(), Answers: answers})
+	if err != nil {
+		return protocol.Turn{}, err
 	}
-	for {
-		if _, ok := d.known[worlds.EventIDForSlot(d.knownSlot+1)]; !ok {
-			return
+	output, err := d.session.feed(ctx, message)
+	if err != nil {
+		return protocol.Turn{}, err
+	}
+	var turn protocol.Turn
+	if err := protocol.Unmarshal(output, &turn); err != nil {
+		return protocol.Turn{}, fmt.Errorf("workflow: decode the core's turn: %w", err)
+	}
+	return turn, nil
+}
+
+// calls makes a turn's World calls at once and returns their answers. A
+// lone call runs on the delivery's goroutine.
+func (d *delivery) calls(ctx context.Context, calls []protocol.ActionWorldCall) []protocol.Answer {
+	results := make([]protocol.ResultWorldResultOrWorldError, len(calls))
+	switch len(calls) {
+	case 0:
+		return nil
+	case 1:
+		results[0] = d.inlineCall(ctx, calls[0].Call)
+	default:
+		var wg sync.WaitGroup
+		for i, call := range calls {
+			wg.Go(func() { results[i] = callWorld(ctx, d.runtime.world, call.Call) })
 		}
-		d.knownSlot++
+		wg.Wait()
 	}
+	answers := make([]protocol.Answer, len(calls))
+	for i, call := range calls {
+		d.ends = append(d.ends, runEnds(call.Call, results[i])...)
+		answers[i] = protocol.Answer{WorldResult: &protocol.AnswerWorldResult{ID: call.ID, Result: results[i]}}
+	}
+	return answers
 }
 
-// knowAppended records the events a write's result reports: the one it
-// appended, when it appended one, and those of the slots it skipped.
-func (d *delivery) knowAppended(result *protocol.EventResult) {
-	if result.Event != nil {
-		d.know([]protocol.Event{*result.Event})
-	}
-	d.know(result.Events)
+// inlineCall makes one World call on the calling goroutine. A panic in the
+// call ends the process, as it does in a call on a goroutine of its own,
+// rather than unwinding into the delivery's caller, which may recover it:
+// the panic is raised again on a new goroutine with the call's stack.
+func (d *delivery) inlineCall(ctx context.Context, call protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			stack := debug.Stack()
+			go func() { panic(fmt.Sprintf("%v\n\n%s", recovered, stack)) }()
+			select {}
+		}
+	}()
+	return callWorld(ctx, d.runtime.world, call)
 }
 
-// close stops the feed. It does not wait for steps still running.
+// watch subscribes to the World's push of the run's events, when it has
+// one, and feeds the core the events it pushes and its failure.
+func (d *delivery) watch(ctx context.Context, watch protocol.ActionWatch) {
+	subscriber, ok := worlds.EventsFeed(d.runtime.world)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	unsubscribe := subscriber.EventsSubscribe(ctx, worlds.RunID(watch.RunID), watch.AfterSlot, func(event worlds.Event) {
+		// An event the core can't read is left to its poll.
+		if converted, err := FromEvent(event); err == nil {
+			d.inbox.put(protocol.Answer{Events: &protocol.AnswerEvents{Events: []protocol.Event{converted}}})
+		}
+	}, func(error) {
+		d.inbox.put(protocol.Answer{Watched: &protocol.AnswerWatched{Live: false}})
+	})
+	d.stop = append(d.stop, func() {
+		cancel()
+		unsubscribe()
+	})
+}
+
+// close stops the timers, the push and the workflow. It does not wait for
+// steps still running.
 func (d *delivery) close() {
-	d.discardWorkflow()
-	if d.feed != nil {
-		d.feed.close()
+	for _, stop := range d.stop {
+		stop()
 	}
+	d.discardWorkflow()
 }
 
-// transact runs the Store transaction next opens, a write the core decides
-// in the delivery, and returns the answer to its commit. It answers each of
-// the core's reads in the transaction, and observes the events the
-// transaction read and committed.
-func (d *delivery) transact(ctx context.Context, store worlds.Store, next *protocol.Next) (protocol.StoreAnswer, error) {
+// transact runs the Store transaction action opens, a write the core
+// decides in the delivery, and returns the answer to its commit with the
+// actions of the turns the core returned for its reads other than the
+// transaction's own.
+func (d *delivery) transact(ctx context.Context, action protocol.Action) (protocol.Answer, []protocol.Action, error) {
+	if d.store == nil {
+		return protocol.Answer{}, nil, errors.New("workflow: the core asked a World that is not a Store for its records")
+	}
 	var sessionErr error
 	var committed protocol.StoreCommit
-	err := store.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
+	var rest []protocol.Action
+	err := d.store.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
 		for {
 			switch {
-			case next.Read != nil:
-				records, err := read(next.Read.Reads)
+			case action.Read != nil:
+				records, err := read(action.Read.Reads)
 				if err != nil {
 					return protocol.StoreCommit{}, err
 				}
-				for _, record := range records {
-					if record.Events != nil {
-						d.know(d.own(record.Events.Events))
+				answer := protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}}
+				turn, err := d.feed(ctx, []protocol.Answer{{Store: &protocol.AnswerStore{Answer: answer}}})
+				if err != nil {
+					sessionErr = err
+					return protocol.StoreCommit{}, err
+				}
+				action = protocol.Action{}
+				for _, next := range turn.Actions {
+					if (next.Read != nil || next.Commit != nil) && action.Read == nil && action.Commit == nil {
+						action = next
+					} else {
+						rest = append(rest, next)
 					}
 				}
-				if sessionErr = d.answerStore(ctx, protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}}, next); sessionErr != nil {
-					return protocol.StoreCommit{}, sessionErr
-				}
-			case next.Commit != nil:
-				committed = next.Commit.Commit
+			case action.Commit != nil:
+				committed = action.Commit.Commit
 				return committed, nil
 			default:
 				sessionErr = errors.New("workflow: the core ended a Store transaction without its commit")
@@ -199,45 +230,24 @@ func (d *delivery) transact(ctx context.Context, store worlds.Store, next *proto
 		}
 	})
 	if sessionErr != nil {
-		return protocol.StoreAnswer{}, sessionErr
+		return protocol.Answer{}, nil, sessionErr
 	}
 	answer := storeAnswer(err)
 	if answer.Committed != nil {
 		d.observeCommit(ctx, committed)
 	}
-	return answer, nil
-}
-
-// answerStore answers a read of the core's Store transaction, and sets next
-// to what the core asks next.
-func (d *delivery) answerStore(ctx context.Context, answer protocol.StoreAnswer, next *protocol.Next) error {
-	message, err := protocol.Marshal(protocol.HostMessage{Now: d.runtime.now(), Input: protocol.HostInput{Store: &protocol.HostInputStore{Answer: answer}}})
-	if err != nil {
-		return err
-	}
-	output, err := d.session.send(ctx, message)
-	if err != nil {
-		return err
-	}
-	*next = protocol.Next{}
-	if err := protocol.Unmarshal(output, next); err != nil {
-		return fmt.Errorf("workflow: decode the core's request: %w", err)
-	}
-	return nil
+	return protocol.Answer{Store: &protocol.AnswerStore{Answer: answer}}, rest, nil
 }
 
 // observeCommit records what a committed write of the delivery appended:
-// the events of its run, which tell the feed the delivery wrote, the run
-// ends it reports, and the run a run_started started, which the delivery's
-// span records.
+// the ends of its run it reports, and the run a run_started started, which the
+// delivery's span records.
 func (d *delivery) observeCommit(ctx context.Context, commit protocol.StoreCommit) {
-	own := d.own(commit.Events)
-	d.know(own)
-	if len(own) > 0 && d.feed != nil {
-		d.feed.noteActivity()
-	}
 	started := false
-	for _, event := range own {
+	for _, event := range commit.Events {
+		if worlds.RunID(event.RunID) != d.runID {
+			continue
+		}
 		given := protocol.NewEvent{EventType: event.EventType, Data: event.Data}
 		d.ends = appendRunEnd(d.ends, event.RunID, given)
 		started = started || worlds.EventType(event.EventType) == worlds.EventTypeRunStarted
@@ -252,13 +262,30 @@ func (d *delivery) observeCommit(ctx context.Context, commit protocol.StoreCommi
 	}
 }
 
-// own returns the events of events that are of the delivery's run.
-func (d *delivery) own(events []protocol.Event) []protocol.Event {
-	var own []protocol.Event
-	for _, event := range events {
-		if worlds.RunID(event.RunID) == d.runID {
-			own = append(own, event)
-		}
+// inbox holds the answers the steps, timers and push send the delivery.
+type inbox struct {
+	mu      sync.Mutex
+	answers []protocol.Answer
+	// signal is ready when answers are.
+	signal chan struct{}
+}
+
+// put adds an answer.
+func (i *inbox) put(answer protocol.Answer) {
+	i.mu.Lock()
+	i.answers = append(i.answers, answer)
+	i.mu.Unlock()
+	select {
+	case i.signal <- struct{}{}:
+	default:
 	}
-	return own
+}
+
+// take returns the answers held.
+func (i *inbox) take() []protocol.Answer {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	answers := i.answers
+	i.answers = nil
+	return answers
 }

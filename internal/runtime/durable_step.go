@@ -72,25 +72,25 @@ func scheduleStep[Out, In any](ctx context.Context, options DurableStepOptions, 
 	if refs := CancellationReferences(ctx); len(refs) > 0 {
 		args.ClosureVars = &stepClosure{Cancellations: refs}
 	}
-	schedule := &protocol.CommandScheduleStep{Name: options.Name, Inline: inline}
+	schedule := &protocol.CommandStep{StepName: options.Name, Inline: inline}
 	encoded, err := execution.EncodePayload(args)
 	if err != nil {
 		// The core records the step as failed with the error, as the SDK
 		// does, and the workflow takes it as the step's result.
 		schedule.Input = protocol.EncodedValue{}
-		schedule.InputError = EncodeError(&worlds.SerializationError{Message: "Failed to serialize step arguments", Cause: err})
+		schedule.InputError = protocol.DevalueValue(EncodeError(&worlds.SerializationError{Message: "Failed to serialize step arguments", Cause: err}))
 	} else {
 		schedule.Input = encoded
 	}
-	reply := execution.command(protocol.Command{ScheduleStep: schedule})
+	reply := execution.command(protocol.Command{Step: schedule})
 	if reply.Rejected != nil {
 		return DurableStepResult[Out]{Err: worlds.FatalError{Cause: fmt.Errorf("%s", reply.Rejected.Message)}}
 	}
 	if reply.StepScheduled == nil {
 		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not schedule step %q", options.Name)}))
 	}
-	execution.session.scheduled(reply.StepScheduled.StepID, ctx)
-	return DurableStepResult[Out]{StepID: worlds.StepID(reply.StepScheduled.StepID)}
+	execution.session.scheduled(reply.StepScheduled.CorrelationID, ctx)
+	return DurableStepResult[Out]{StepID: worlds.StepID(reply.StepScheduled.CorrelationID)}
 }
 
 // StepOutcome returns the result of a settled step: its output, or its error
@@ -101,22 +101,20 @@ func StepOutcome[Out any](execution *Execution, stepID worlds.StepID) (Out, erro
 	if !ok {
 		return data, fmt.Errorf("workflow: step %s has not settled", stepID)
 	}
-	if result.Err != nil {
-		return data, DecodeError(*result.Err)
+	if result.failed {
+		return data, decodeError(result.err)
 	}
-	if result.Ok != nil {
-		if err := execution.DecodePayload(*result.Ok, &data); err != nil {
-			return data, fmt.Errorf("workflow: decode step output: %w", err)
-		}
+	if err := execution.DecodePayload(result.output, &data); err != nil {
+		return data, fmt.Errorf("workflow: decode step output: %w", err)
 	}
 	return data, nil
 }
 
-// DecodeError decodes an error the native core hands back as devalue text.
-// Text that cannot be read becomes an Error saying so.
-func DecodeError(text []byte) *worlds.Error {
+// decodeError decodes an error the native core hands back. A value that
+// cannot be read becomes an Error saying so.
+func decodeError(value protocol.EncodedValue) *worlds.Error {
 	var err error
-	if decodeErr := (&Execution{}).DecodePayload(text, &err); decodeErr != nil {
+	if decodeErr := (&Execution{}).DecodePayload(value, &err); decodeErr != nil {
 		return &worlds.Error{Message: decodeErr.Error()}
 	}
 	if recorded, ok := err.(*worlds.Error); ok {

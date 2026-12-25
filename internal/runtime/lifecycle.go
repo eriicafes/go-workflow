@@ -23,21 +23,18 @@ type RunEnd struct {
 // context detached from its cancellation. It must not block the delivery.
 var RunEnded func(ctx context.Context, world worlds.World, end RunEnd)
 
-// runEnds returns the run_completed and run_failed events among calls that
-// the World recorded, as answers report.
-func runEnds(effects []protocol.Effect, answers []protocol.EffectCompletion) []RunEnd {
+// runEnds returns the run_completed and run_failed events of call that the
+// World recorded, as its result reports.
+func runEnds(call protocol.WorldCall, result protocol.ResultWorldResultOrWorldError) []RunEnd {
 	var ends []RunEnd
-	for i, effect := range effects {
-		result := answers[i].Result.Ok
-		switch call := effect.Call; {
-		case result == nil:
-		case call.EventsCreate != nil:
-			ends = appendRunEnd(ends, call.EventsCreate.Input.RunID, call.EventsCreate.Input.Event)
-		case call.EventsCreateBatch != nil && result.EventBatch != nil:
-			for j, event := range call.EventsCreateBatch.Input.Events {
-				if j < len(result.EventBatch.Results) && result.EventBatch.Results[j].Ok != nil {
-					ends = appendRunEnd(ends, call.EventsCreateBatch.Input.RunID, event)
-				}
+	switch ok := result.Ok; {
+	case ok == nil:
+	case call.EventsCreate != nil:
+		ends = appendRunEnd(ends, call.EventsCreate.Input.RunID, call.EventsCreate.Input.Event)
+	case call.EventsCreateBatch != nil && ok.EventBatch != nil:
+		for j, event := range call.EventsCreateBatch.Input.Events {
+			if j < len(ok.EventBatch.Results) && ok.EventBatch.Results[j].Ok != nil {
+				ends = appendRunEnd(ends, call.EventsCreateBatch.Input.RunID, event)
 			}
 		}
 	}

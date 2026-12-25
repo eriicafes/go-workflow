@@ -50,9 +50,8 @@ func feedRegistry() *workflow.Registry {
 func TestDeliveryWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog(t *testing.T) {
 	// The delivery would read the log only after an hour, so the payload can
 	// only reach it through the World's push.
-	logPoll, feedPoll := runtime.LogPollInterval, runtime.FeedPollInterval
-	runtime.LogPollInterval, runtime.FeedPollInterval = time.Hour, time.Hour
-	defer func() { runtime.LogPollInterval, runtime.FeedPollInterval = logPoll, feedPoll }()
+	t.Setenv("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS", "3600000")
+	t.Setenv("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS", "3600000")
 
 	world := localtest.NewPushing(t, feedRegistry())
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
@@ -73,9 +72,8 @@ func TestDeliveryWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog(t *
 type pollOnly struct{ worlds.World }
 
 func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
-	logPoll, feedPoll := runtime.LogPollInterval, runtime.FeedPollInterval
-	runtime.LogPollInterval, runtime.FeedPollInterval = 20*time.Millisecond, time.Hour
-	defer func() { runtime.LogPollInterval, runtime.FeedPollInterval = logPoll, feedPoll }()
+	t.Setenv("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS", "20")
+	t.Setenv("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS", "3600000")
 
 	registry := feedRegistry()
 	base := localtest.NewManual(t)
@@ -129,9 +127,8 @@ func (w *resumeFirst) EventsCreateBatch(ctx context.Context, params worlds.Event
 }
 
 func TestDeliveryWaitingOnAnInlineStepReadsAnEventItsStepStartSkipped(t *testing.T) {
-	logPoll, feedPoll := runtime.LogPollInterval, runtime.FeedPollInterval
-	runtime.LogPollInterval, runtime.FeedPollInterval = 20*time.Millisecond, time.Hour
-	defer func() { runtime.LogPollInterval, runtime.FeedPollInterval = logPoll, feedPoll }()
+	t.Setenv("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS", "20")
+	t.Setenv("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS", "3600000")
 
 	registry := feedRegistry()
 	base := localtest.NewManual(t)

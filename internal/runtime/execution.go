@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -42,12 +43,11 @@ func ExecutionFromContext(ctx context.Context) (*Execution, bool) {
 
 // Execution is the workflow a delivery holds, or one attempt of a step,
 // within a delivery. For a workflow it sends the durable operations to the
-// native core as commands, and hands the workflow its activations' jobs one
+// native core as commands, and hands the workflow its replays' jobs one
 // at a time as it waits, so concurrent awaits settle in log order. The
-// workflow replays from its start on the jobs of the activation that starts
-// it, then takes the jobs of each later activation where it waits.
+// workflow replays from its start on the jobs of the replay that starts it,
+// then takes the jobs of each later replay where it waits.
 type Execution struct {
-	baseURL string
 	ctx     context.Context
 	world   worlds.World
 	run     protocol.RunInfo
@@ -56,9 +56,9 @@ type Execution struct {
 	// its commands go to the core as that step's.
 	step protocol.StepID
 	// live is the workflow the execution runs for, which parks it between
-	// activations; nil for a step attempt.
+	// replays; nil for a step attempt.
 	live *liveWorkflow
-	// jobs are the jobs of the latest activation, which follow the base
+	// jobs are the jobs of the latest replay, which follow the base
 	// jobs of the earlier ones. horizon counts the jobs applied.
 	jobs    []protocol.Job
 	base    int
@@ -68,7 +68,7 @@ type Execution struct {
 	// settled maps the ID each applied job settles to its position, and
 	// results holds the results of steps.
 	settled map[string]int
-	results map[string]protocol.ResultEncodedValueOrEncodedValue
+	results map[string]stepResult
 	// received holds each hook's payloads in order, conflicts the run that
 	// holds a conflicting hook's token, and claims the hook that took a
 	// hook's token.
@@ -99,15 +99,14 @@ type Execution struct {
 
 // newExecution returns the Execution of a workflow that replays from jobs,
 // which start with StartWorkflow, or of a step attempt when jobs is empty.
-func newExecution(ctx context.Context, world worlds.World, baseURL string, run protocol.RunInfo, session *session, jobs []protocol.Job) *Execution {
+func newExecution(ctx context.Context, world worlds.World, run protocol.RunInfo, session *session, jobs []protocol.Job) *Execution {
 	e := &Execution{
 		world:     world,
-		baseURL:   baseURL,
 		run:       run,
 		session:   session,
 		jobs:      jobs,
 		settled:   make(map[string]int),
-		results:   make(map[string]protocol.ResultEncodedValueOrEncodedValue),
+		results:   make(map[string]stepResult),
 		received:  make(map[string][][]byte),
 		conflicts: make(map[string]worlds.RunID),
 		claims:    make(map[string]protocol.HookForceClaim),
@@ -126,8 +125,9 @@ func newExecution(ctx context.Context, world worlds.World, baseURL string, run p
 // World returns the World the run is recorded in.
 func (e *Execution) World() worlds.World { return e.world }
 
-// BaseURL returns the app's base URL the Runtime was given, or "".
-func (e *Execution) BaseURL() string { return e.baseURL }
+// URL returns the app's URL, the base URL the Runtime was given without its
+// query, fragment and trailing slashes, or "".
+func (e *Execution) URL() string { return e.run.URL }
 
 // Context returns the execution's context.
 func (e *Execution) Context() context.Context { return e.ctx }
@@ -148,9 +148,19 @@ func (e *Execution) Run() worlds.Run {
 // RootRunID returns the first run of the run's lineage.
 func (e *Execution) RootRunID() worlds.RunID { return worlds.RunID(e.run.RootRunID) }
 
-// Encrypted reports whether the run's payloads are encrypted. The native core
-// opens and seals them, so workflow code never sees the difference.
-func (e *Execution) Encrypted() bool { return false }
+// Encrypted reports whether the run's payloads are encrypted: it has a key.
+// The native core opens and seals them, so workflow code never sees the
+// difference.
+func (e *Execution) Encrypted() bool { return e.run.Encryption }
+
+// UserStreamName returns the name of the run's user stream with name, its
+// namespace, or of its default stream when name is empty.
+func (e *Execution) UserStreamName(name string) string {
+	if name == "" {
+		return e.run.StreamPrefix
+	}
+	return e.run.StreamPrefix + "_" + base64.RawURLEncoding.EncodeToString([]byte(name))
+}
 
 // Now returns the replay clock.
 func (e *Execution) Now() time.Time { return e.clock }
@@ -210,9 +220,9 @@ func (e *Execution) OnAdvance(fn func()) {
 }
 
 // Wait applies the next job and runs the work it unblocks. With every job
-// applied, the workflow waits on jobs it has not received: it yields, parked,
-// and takes the next activation's jobs, or ends once the delivery discards
-// it.
+// applied, the workflow waits on jobs it has not received: it suspends,
+// parked, and takes the next replay's jobs, or ends once the delivery
+// discards it.
 func (e *Execution) Wait() {
 	if e.exitCause != nil {
 		panic(e.exitCause)
@@ -247,14 +257,19 @@ func (e *Execution) advanced() {
 func (e *Execution) apply(job protocol.Job) {
 	position := e.horizon
 	switch {
-	case job.ResolveStep != nil:
-		e.clock = timeOf(job.ResolveStep.At)
-		id := string(job.ResolveStep.StepID)
-		e.results[id] = job.ResolveStep.Result
+	case job.StepCompleted != nil:
+		e.clock = timeOf(job.StepCompleted.At)
+		id := string(job.StepCompleted.CorrelationID)
+		e.results[id] = stepResult{output: job.StepCompleted.Output}
 		e.settled[id] = position
-	case job.FireWait != nil:
-		e.clock = timeOf(job.FireWait.At)
-		e.settled[string(job.FireWait.WaitID)] = position
+	case job.StepFailed != nil:
+		e.clock = timeOf(job.StepFailed.At)
+		id := string(job.StepFailed.CorrelationID)
+		e.results[id] = stepResult{err: job.StepFailed.Error, failed: true}
+		e.settled[id] = position
+	case job.WaitCompleted != nil:
+		e.clock = timeOf(job.WaitCompleted.At)
+		e.settled[string(job.WaitCompleted.CorrelationID)] = position
 	case job.HookCreated != nil:
 		e.clock = timeOf(job.HookCreated.At)
 		e.settled[hookCreationID(string(job.HookCreated.HookID))] = position
@@ -310,19 +325,27 @@ func (e *Execution) Suspend() {
 // delivery.
 func (e *Execution) IsSuspended() bool { return e.suspended }
 
-// EncodePayload encodes value as devalue text, which the native core wraps
-// in the run's payload envelope.
+// EncodePayload encodes value as a value of the native core: devalue text
+// behind its prefix, which the core wraps in the run's payload envelope.
 func (e *Execution) EncodePayload(value any) ([]byte, error) {
-	return devalue.Marshal(value)
+	text, err := devalue.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return protocol.DevalueValue(text), nil
 }
 
-// DecodePayload decodes devalue text into value, a pointer. Empty text
-// leaves value as it is.
+// DecodePayload decodes a value of the native core into value, a pointer.
+// An empty value leaves value as it is.
 func (e *Execution) DecodePayload(data []byte, value any) error {
 	if len(data) == 0 {
 		return nil
 	}
-	return devalue.Unmarshal(data, value)
+	text, ok := protocol.EncodedValue(data).Devalue()
+	if !ok {
+		return errors.New("workflow: a value of the native core lacks its devl prefix")
+	}
+	return devalue.Unmarshal(text, value)
 }
 
 // command sends a command to the native core and returns its reply. A reply
@@ -352,6 +375,13 @@ func (e *Execution) exit(cause error) error {
 		e.exitCause = cause
 	}
 	return cause
+}
+
+// stepResult is a settled step's result: its output, or the error it
+// failed with.
+type stepResult struct {
+	output, err protocol.EncodedValue
+	failed      bool
 }
 
 // randReader reads random bytes from an Execution's seed.

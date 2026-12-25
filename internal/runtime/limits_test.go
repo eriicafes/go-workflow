@@ -60,6 +60,22 @@ func TestLimitsReadTheWaitHopsFromTheEnvironment(t *testing.T) {
 	}
 }
 
+func TestLimitsReadThePollIntervalsFromTheEnvironment(t *testing.T) {
+	t.Setenv("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS", "0")
+	t.Setenv("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS", "30000")
+	got := limits(context.Background())
+	if got.OrchestratorPollInterval == nil || *got.OrchestratorPollInterval != 0 {
+		t.Errorf("OrchestratorPollInterval = %v, want 0", got.OrchestratorPollInterval)
+	}
+	if got.OrchestratorFeedPollInterval == nil || *got.OrchestratorFeedPollInterval != 30000 {
+		t.Errorf("OrchestratorFeedPollInterval = %v, want 30000", got.OrchestratorFeedPollInterval)
+	}
+	t.Setenv("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS", "-1")
+	if got := limits(context.Background()); got.OrchestratorPollInterval != nil {
+		t.Errorf("OrchestratorPollInterval = %v, want unset", *got.OrchestratorPollInterval)
+	}
+}
+
 func TestLimitsReadTheInlineStepLimitsFromTheEnvironment(t *testing.T) {
 	for _, test := range []struct {
 		name, steps, timeout, margin string
