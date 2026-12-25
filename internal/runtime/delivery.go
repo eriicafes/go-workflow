@@ -68,7 +68,7 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 				}()
 			case action.Timer != nil:
 				id := action.Timer.ID
-				timer := time.AfterFunc(timeOf(action.Timer.At).Sub(d.runtime.Now()), func() {
+				timer := time.AfterFunc(timeOf(action.Timer.At).Sub(d.runtime.clock()), func() {
 					d.inbox.put(protocol.Answer{Fired: &protocol.AnswerFired{ID: id}})
 				})
 				d.stop = append(d.stop, func() { timer.Stop() })
