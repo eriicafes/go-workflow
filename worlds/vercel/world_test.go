@@ -420,6 +420,17 @@ func staticOIDCToken(token string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) { return token, nil }
 }
 
+// runInput returns the argument list of a run without arguments, as a
+// payload.
+func runInput(t *testing.T) []byte {
+	t.Helper()
+	input, err := worlds.EncodePayload([]any{}, worlds.PayloadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input
+}
+
 // waitFor polls condition until it holds or a second passes.
 func waitFor(t *testing.T, condition func() bool) {
 	t.Helper()
@@ -434,7 +445,7 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	all, _, backend := newWorlds(t, 1)
 	world := all[0]
 	ctx := context.WithValue(context.Background(), requestIDKey{}, "iad1::abc-123")
-	runID, err := worlds.CreateRun(ctx, world, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{WorkflowName: "wf"}})
+	runID, err := worlds.CreateRun(ctx, world, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{WorkflowName: "wf", Input: runInput(t)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +491,7 @@ func TestRunsCreatedInARegionAreRoutedThere(t *testing.T) {
 	if region, ok := world.RegionForRunID(runID); !ok || region != RegionSYD1 {
 		t.Fatalf("run %s region = %s, %t", runID, region, ok)
 	}
-	if _, err := client.RunsCreate(ctx, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf"}}); err != nil {
+	if _, err := client.RunsCreate(ctx, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Input: runInput(t)}}); err != nil {
 		t.Fatal(err)
 	}
 	if region := messageRegion(runID); region != RegionSYD1 {
