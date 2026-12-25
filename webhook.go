@@ -35,7 +35,7 @@ func CreateWebhook[T any](ctx context.Context, options ...WebhookOptions) (*Webh
 	if !ok {
 		return nil, ErrNoWorkflow
 	}
-	baseURL := execution.BaseURL()
+	baseURL := execution.URL()
 	if baseURL == "" {
 		return nil, errors.New("workflow: create webhook: the runtime has no base URL")
 	}

@@ -63,7 +63,7 @@ func GetWorkflowMetadata(ctx context.Context) WorkflowMetadata {
 		Name:      run.WorkflowName,
 		RunID:     string(run.RunID),
 		StartedAt: startedAt,
-		URL:       execution.BaseURL(),
+		URL:       execution.URL(),
 		Features:  WorkflowFeatures{Encryption: execution.Encrypted()},
 	}
 }

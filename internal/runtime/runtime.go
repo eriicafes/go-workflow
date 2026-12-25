@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"runtime/debug"
 	"sort"
 	"sync"
 	"time"
@@ -95,17 +94,17 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 }
 
 // deliver runs one delivery through the native core and returns how it ended.
-func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (_ protocol.NextDone, err error) {
+func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (_ protocol.ActionDone, err error) {
 	instance, err := r.instances.acquire(ctx)
 	if err != nil {
-		return protocol.NextDone{}, err
+		return protocol.ActionDone{}, err
 	}
 	// An instance whose delivery failed may hold a trapped module.
 	defer func() { r.instances.release(ctx, instance, err == nil) }()
 
 	payload, err := fromQueuePayload(message)
 	if err != nil {
-		return protocol.NextDone{}, err
+		return protocol.ActionDone{}, err
 	}
 	start := protocol.DeliveryStart{
 		ProtocolVersion: protocol.Version,
@@ -114,6 +113,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		Now:             r.now(),
 		Entropy:         make(protocol.Payload, 32),
 		DeploymentID:    r.world.DeploymentID(),
+		BaseURL:         r.baseURL,
 		Capabilities:    new(r.world.Capabilities()),
 		Methods:         methods(r.world),
 		MaxQueueDelayMs: maxQueueDelay(r.world),
@@ -130,114 +130,29 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	rand.Read(start.Entropy)
 	encoded, err := protocol.Marshal(start)
 	if err != nil {
-		return protocol.NextDone{}, err
+		return protocol.ActionDone{}, err
 	}
 	nativeSession, output, err := instance.Start(ctx, encoded)
 	instance.called()
 	if err != nil {
-		return protocol.NextDone{}, err
+		return protocol.ActionDone{}, err
 	}
 	s := &session{native: nativeSession, instance: instance}
 	defer s.free(ctx)
-	// Steps the core starts run until they return, unless the delivery
-	// fails first.
+	var turn protocol.Turn
+	if err := protocol.Unmarshal(output, &turn); err != nil {
+		return protocol.ActionDone{}, fmt.Errorf("workflow: decode the core's turn: %w", err)
+	}
 	stepsCtx, stopSteps := context.WithCancel(ctx)
 	defer stopSteps()
-	invoke := message.WorkflowInvoke
-	d := &delivery{runtime: r, stepFunctions: functions.Steps, session: s, runID: message.RunID(), flow: invoke != nil && invoke.StepID == "", known: map[worlds.EventID]struct{}{}}
-	d.steps.signal = make(chan struct{}, 1)
+	d := &delivery{runtime: r, functions: functions, session: s, runID: message.RunID(), store: store, stepsCtx: stepsCtx}
+	d.inbox.signal = make(chan struct{}, 1)
 	defer d.close()
-	for {
-		var next protocol.Next
-		if err := protocol.Unmarshal(output, &next); err != nil {
-			return protocol.NextDone{}, fmt.Errorf("workflow: decode the core's request: %w", err)
-		}
-		var answer protocol.HostInput
-		switch {
-		case next.Done != nil:
-			r.reportRunEnds(ctx, meta, d.ends)
-			return *next.Done, nil
-		case next.Effects != nil:
-			completed := r.effects(ctx, next.Effects.Effects)
-			d.observe(completed)
-			d.ends = append(d.ends, runEnds(next.Effects.Effects, completed)...)
-			answer = protocol.HostInput{EffectsCompleted: &protocol.HostInputEffectsCompleted{Completed: completed}}
-		case next.Read != nil, next.Commit != nil:
-			if store == nil {
-				return protocol.NextDone{}, errors.New("workflow: the core asked a World that is not a Store for its records")
-			}
-			storeAnswer, err := d.transact(ctx, store, &next)
-			if err != nil {
-				return protocol.NextDone{}, err
-			}
-			answer = protocol.HostInput{Store: &protocol.HostInputStore{Answer: storeAnswer}}
-		case next.Activate != nil:
-			result, err := d.activate(ctx, functions.Workflows, *next.Activate)
-			if err != nil {
-				return protocol.NextDone{}, err
-			}
-			answer = protocol.HostInput{Yield: &protocol.HostInputYield{Result: result}}
-		case next.AwaitSteps != nil:
-			stepsAnswer, err := d.awaitSteps(ctx, stepsCtx, *next.AwaitSteps)
-			if err != nil {
-				return protocol.NextDone{}, err
-			}
-			answer = stepsAnswer
-		case next.Wait != nil:
-			wait := timeOf(next.Wait.Until).Sub(r.Now())
-			select {
-			case <-ctx.Done():
-				return protocol.NextDone{}, ctx.Err()
-			case <-time.After(wait):
-			}
-			answer = protocol.HostInput{Woke: &protocol.HostInputWoke{}}
-		default:
-			return protocol.NextDone{}, errors.New("workflow: the core asked for something the runtime does not know")
-		}
-		message, err := protocol.Marshal(protocol.HostMessage{Now: r.now(), Input: answer})
-		if err != nil {
-			return protocol.NextDone{}, err
-		}
-		if output, err = s.send(ctx, message); err != nil {
-			return protocol.NextDone{}, err
-		}
+	done, err := d.run(ctx, turn)
+	if err == nil {
+		r.reportRunEnds(ctx, meta, d.ends)
 	}
-}
-
-// effects makes the World calls the native core asked for, at once. A lone
-// call runs on the delivery's goroutine.
-func (r *Runtime) effects(ctx context.Context, effects []protocol.Effect) []protocol.EffectCompletion {
-	answers := make([]protocol.EffectCompletion, len(effects))
-	if len(effects) == 1 {
-		answers[0] = r.inlineEffect(ctx, effects[0])
-		return answers
-	}
-	var wg sync.WaitGroup
-	for i, effect := range effects {
-		wg.Go(func() { answers[i] = r.effect(ctx, effect) })
-	}
-	wg.Wait()
-	return answers
-}
-
-// effect makes one World call and returns its answer.
-func (r *Runtime) effect(ctx context.Context, effect protocol.Effect) protocol.EffectCompletion {
-	return protocol.EffectCompletion{ID: effect.ID, Result: callWorld(ctx, r.world, effect.Call)}
-}
-
-// inlineEffect makes one World call on the calling goroutine. A panic in
-// the call ends the process, as it does in a call on a goroutine of its
-// own, rather than unwinding into the delivery's caller, which may recover
-// it: the panic is raised again on a new goroutine with the call's stack.
-func (r *Runtime) inlineEffect(ctx context.Context, effect protocol.Effect) protocol.EffectCompletion {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			stack := debug.Stack()
-			go func() { panic(fmt.Sprintf("%v\n\n%s", recovered, stack)) }()
-			select {}
-		}
-	}()
-	return r.effect(ctx, effect)
+	return done, err
 }
 
 // runWorkflow calls the workflow function on input. A runtime exit stands even
@@ -276,7 +191,7 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 	if caller, ok := s.caller(invocation.StepID); ok {
 		runCtx = valuesFrom{Context: ctx, values: caller}
 	}
-	execution := newExecution(runCtx, r.world, r.baseURL, invocation.Run, s, nil)
+	execution := newExecution(runCtx, r.world, invocation.Run, s, nil)
 	execution.step = invocation.StepID
 	metadata := StepMetadata{
 		ID:          worlds.StepID(invocation.StepID),
@@ -305,7 +220,12 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 			outcome = failedOutcome(cause)
 		}
 	}()
-	stepCtx, stop, err := stepCancelContext(stepCtx, execution, stepCancellations(invocation.Input))
+	input, ok := invocation.Input.Devalue()
+	if !ok {
+		cause = errors.New("workflow: the step's input lacks its devl prefix")
+		return failedOutcome(cause)
+	}
+	stepCtx, stop, err := stepCancelContext(stepCtx, execution, stepCancellations(input))
 	if err != nil {
 		cause = err
 		return failedOutcome(err)
@@ -314,7 +234,7 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 	if executions, ok := r.world.(worlds.StepExecutions); ok {
 		executions.RecordStepExecution(ctx, worlds.StepID(invocation.StepID))
 	}
-	output, err := runTraced(stepCtx, func(ctx context.Context) ([]byte, error) { return function.Call(ctx, invocation.Input) })
+	output, err := runTraced(stepCtx, func(ctx context.Context) ([]byte, error) { return function.Call(ctx, input) })
 	if returnErr := returned.run(); returnErr != nil && err == nil {
 		err = returnErr
 	}
@@ -327,7 +247,7 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 		cause = err
 		return failedOutcome(err)
 	}
-	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: output}}
+	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: protocol.DevalueValue(output)}}
 }
 
 // valuesFrom is a context cancelled with its Context whose values come
@@ -349,7 +269,7 @@ func aborted(err error) bool {
 
 // failedOutcome returns the outcome of a step attempt that failed with err.
 func failedOutcome(err error) protocol.StepOutcome {
-	failed := &protocol.StepOutcomeFailed{Error: EncodeError(err), Fatal: worlds.IsFatal(err), Message: err.Error()}
+	failed := &protocol.StepOutcomeFailed{Error: protocol.DevalueValue(EncodeError(err)), Fatal: worlds.IsFatal(err), Message: err.Error()}
 	var retryable worlds.RetryableError
 	if errors.As(err, &retryable) && retryable.After > 0 {
 		due := timestampOf(time.Now().Add(retryable.After))
@@ -447,14 +367,14 @@ func (s *session) caller(step protocol.StepID) (context.Context, bool) {
 
 var errSessionFreed = errors.New("workflow: the delivery has ended")
 
-// send answers the core with an encoded HostMessage.
-func (s *session) send(ctx context.Context, message []byte) ([]byte, error) {
+// feed feeds the core an encoded Feed and returns its encoded Turn.
+func (s *session) feed(ctx context.Context, message []byte) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.freed {
 		return nil, errSessionFreed
 	}
-	output, err := s.native.Send(ctx, message)
+	output, err := s.native.Feed(ctx, message)
 	s.instance.called()
 	return output, err
 }

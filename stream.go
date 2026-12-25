@@ -91,12 +91,12 @@ func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
 	if !ok {
 		if execution, ok := workflowExecutionFromContext(ctx); ok {
 			runID := execution.Run().RunID
-			return newPendingStreamWriter(ctx, runID, worlds.UserStreamName(runID, opts.Name)), nil
+			return newPendingStreamWriter(ctx, runID, execution.UserStreamName(opts.Name)), nil
 		}
 		return nil, ErrNoWorkflow
 	}
 	runID := execution.Run().RunID
-	writer, err := newStreamWriter(ctx, NewClient(execution.World()), runID, worlds.UserStreamName(runID, opts.Name), execution.StreamFrame)
+	writer, err := newStreamWriter(ctx, NewClient(execution.World()), runID, execution.UserStreamName(opts.Name), execution.StreamFrame)
 	if err != nil {
 		return nil, err
 	}

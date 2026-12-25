@@ -19,8 +19,9 @@ const maxInlineStepsLimit = 16
 
 // limits returns the delivery's execution limits, as the Workflow SDK sets
 // them from the environment: the inline step limit, window and margin, the
-// replay timeout, the event ceiling, and the longest hop and near-elapsed
-// threshold of waits. The native core's defaults apply to
+// replay timeout, the event ceiling, the longest hop and near-elapsed
+// threshold of waits, and the poll intervals of an orchestrator's feed of
+// its run's log. The native core's defaults apply to
 // the rest. Without WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's
 // deadline as the SDK's follows the runtime deadline.
 func limits(ctx context.Context) *protocol.Limits {
@@ -32,6 +33,10 @@ func limits(ctx context.Context) *protocol.Limits {
 		MaxEvents:                maxEventsOverride(),
 		WaitContinuationMaxDelay: envSeconds("WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS", true, 1),
 		NearElapsedWaitThreshold: envSeconds("WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS", false, 0),
+		// How often an orchestrator polls its run's log while it waits
+		// without the World's push, 0 for never, and while the push is up.
+		OrchestratorPollInterval:     envMillis("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS"),
+		OrchestratorFeedPollInterval: envMillis("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS"),
 	}
 }
 
@@ -127,6 +132,21 @@ func inlineStepDeadlineMargin() *protocol.Millis {
 	}
 	margin := protocol.Millis(ms)
 	return &margin
+}
+
+// envMillis returns the nonnegative milliseconds the variable name sets, or
+// nil for the native core's default.
+func envMillis(name string) *protocol.Millis {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil
+	}
+	ms, err := strconv.ParseFloat(raw, 64)
+	if err != nil || ms < 0 || ms > math.MaxInt64 {
+		return nil
+	}
+	millis := protocol.Millis(ms)
+	return &millis
 }
 
 // replayTimeout returns the replay budget WORKFLOW_REPLAY_TIMEOUT_MS sets, as
