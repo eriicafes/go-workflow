@@ -110,6 +110,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		Entropy:         make(protocol.Payload, 32),
 		DeploymentID:    r.world.DeploymentID(),
 		BaseURL:         r.baseURL,
+		Codec:           worlds.CompressionCodec(),
 		Capabilities:    new(r.world.Capabilities()),
 		Methods:         methods(r.world),
 		MaxQueueDelayMs: maxQueueDelay(r.world),
