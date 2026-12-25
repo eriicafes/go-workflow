@@ -87,12 +87,16 @@ func (w *World) queueReclaim(ctx context.Context, runID worlds.RunID, workflowNa
 // and a schedule of the same due time that already exists counts as
 // published. Without
 // Config.Scheduler, a message due beyond the SQS delay limit is sent again
-// on each early arrival until it is due.
+// on each early arrival until it is due, and one due more than
+// maxSQSOnlyDelay ahead is refused.
 func (w *World) queueRunTask(ctx context.Context, id, kind string, runID worlds.RunID, workflowName string, due time.Time) error {
 	input := worlds.QueueParams{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}
 	queue := w.target()
 	delay := max(due.Sub(w.now()), 0)
 	if w.scheduler == nil {
+		if delay > maxSQSOnlyDelay {
+			return errDueBeyondSQS
+		}
 		delay = min(delay, maxSQSDelay)
 	}
 	item, err := queueItem(id, input, time.Now())

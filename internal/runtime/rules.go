@@ -392,7 +392,10 @@ func ToLocksTickResult(result protocol.LockTickResult) worlds.LocksTickResult {
 // ToEventResult returns the World's form of an event's result. StepCreated
 // is also set for a step_created that holds its step.
 func ToEventResult(result protocol.EventResult) (worlds.EventResult, error) {
-	event, err := ToEvent(result.Event)
+	if result.Event == nil {
+		return worlds.EventResult{}, errors.New("workflow: an event's result holds no event")
+	}
+	event, err := ToEvent(*result.Event)
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -885,6 +888,9 @@ func worldEventData(data protocol.RawValue) []byte {
 	}
 	return data
 }
+
+// errRunAlreadyStarted is a run_started of a run that started.
+var errRunAlreadyStarted = errors.New("workflow: run already started")
 
 // RunAlreadyStarted reports whether err is the World rules' refusal of a
 // run_started of a run that started.

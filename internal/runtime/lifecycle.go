@@ -25,10 +25,10 @@ var RunEnded func(ctx context.Context, world worlds.World, end RunEnd)
 
 // runEnds returns the run_completed and run_failed events among calls that
 // the World recorded, as answers report.
-func runEnds(effects []protocol.Effect, answers []protocol.HostInput) []RunEnd {
+func runEnds(effects []protocol.Effect, answers []protocol.EffectCompletion) []RunEnd {
 	var ends []RunEnd
 	for i, effect := range effects {
-		result := answers[i].EffectCompleted.Result.Ok
+		result := answers[i].Result.Ok
 		switch call := effect.Call; {
 		case result == nil:
 		case call.EventsCreate != nil:

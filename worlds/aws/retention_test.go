@@ -20,21 +20,17 @@ import (
 )
 
 func TestRetentionRequiresScheduler(t *testing.T) {
-	config := Config{BaseURL: testBaseURL, TableName: "workflow", QueueURL: testQueueURL, DataRetention: time.Hour}
-	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
-		t.Fatal("New accepted a retention over 15 minutes without Scheduler")
+	config := Config{BaseURL: testBaseURL, TableName: "workflow", QueueURL: testQueueURL, DataRetention: time.Minute}
+	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil || err.Error() != "workflow/aws: DataRetention requires Config.Scheduler" {
+		t.Fatalf("New without Scheduler and a retention: err = %v", err)
 	}
-	config.DataRetention = 10 * time.Minute
+	config.DataRetention, config.MetadataRetention = 0, time.Minute
+	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil || err.Error() != "workflow/aws: MetadataRetention requires Config.Scheduler" {
+		t.Fatalf("New without Scheduler and a metadata retention: err = %v", err)
+	}
+	config.MetadataRetention = 0
 	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err != nil {
-		t.Fatalf("New rejected a retention SQS can delay without Scheduler: %v", err)
-	}
-	config.DataRetention, config.MetadataRetention = 0, 30*24*time.Hour
-	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
-		t.Fatal("New accepted a metadata retention over 15 minutes without Scheduler")
-	}
-	config.MetadataRetention = 10 * time.Minute
-	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err != nil {
-		t.Fatalf("New rejected a metadata retention SQS can delay without Scheduler: %v", err)
+		t.Fatalf("New without Scheduler or retention: %v", err)
 	}
 	for _, negative := range []Config{{DataRetention: -time.Second}, {MetadataRetention: -time.Second}} {
 		negative.BaseURL, negative.TableName, negative.QueueURL = testBaseURL, "workflow", testQueueURL
@@ -550,4 +546,28 @@ func (c *testClock) add(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.now = c.now.Add(d)
+}
+
+// Without Scheduler, a hook whose token is retained more than an hour ahead
+// is refused before the World rules decide it: the run's expiry delivery,
+// which deletes the token, would be due beyond what SQS reaches.
+func TestHookRetentionBeyondAnHourRequiresScheduler(t *testing.T) {
+	world := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil)
+	hook := func(until time.Time) worlds.EventsCreateRequest {
+		return worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"kept","tokenRetentionUntil":"`+until.UTC().Format(time.RFC3339Nano)+`"}`)}
+	}
+	err := world.checkRequest("wrun_1", hook(world.now().Add(2*time.Hour)))
+	if !errors.Is(err, worlds.ErrEventInvalid) || !errors.Is(err, errDueBeyondSQS) {
+		t.Fatalf("hook retained 2h: err = %v, want the refusal", err)
+	}
+	if err := world.checkRequest("wrun_1", hook(world.now().Add(30*time.Minute))); err != nil {
+		t.Fatalf("hook retained 30m: %v", err)
+	}
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: "wrun_2", WorkflowName: "retention", StartHook: &worlds.StartHook{Token: "start", TokenRetentionUntil: new(world.now().Add(2 * time.Hour))}}); !errors.Is(err, errDueBeyondSQS) {
+		t.Fatalf("start hook retained 2h: err = %v, want the refusal", err)
+	}
+	scheduled := testWorld(t, newFakeDynamo(), &fakeSQS{}, newFakeScheduler())
+	if err := scheduled.checkRequest("wrun_1", hook(scheduled.now().Add(48*time.Hour))); err != nil {
+		t.Fatalf("with Scheduler: %v", err)
+	}
 }

@@ -69,13 +69,19 @@ as its JSON and its `QueueOptions`, then publishes the message ID:
   delivery carrying its input) is sent as its ID alone; the record holds the
   delivery either way.
 
-If publishing fails the record is deleted and the error returned. Without
-`Config.Scheduler`, a delivery due more than 15 minutes ahead is sent with a
-15-minute delay, arrives early, and is sent again for the rest until it is
-due, and `Capabilities().MaxQueueDelay` reports 15 minutes, so the Go runtime
-reaches a later timer in hops of at most 15 minutes. With `Scheduler`,
-`MaxQueueDelay` is zero and any delay is scheduled directly. `New` rejects a
-`SchedulerConfig` without a client, target ARN, and role ARN.
+If publishing fails the record is deleted and the error returned.
+`Features().MaxQueueDelay` is 23 hours with `Config.Scheduler`, so the
+runtime reaches a later wait in hops, as the Workflow SDK does on every World,
+and any delay is scheduled directly. Without it, `MaxQueueDelay` is 15
+minutes: a wait's timer hops every 15 minutes, a delivery due up to an hour
+ahead is sent with a 15-minute delay, arrives early, and is sent again for
+the rest until it is due, and a delivery due more than an hour ahead, or a
+hop of a wait due later, is refused with `workflow/aws: a delivery due more
+than 1h ahead requires Config.Scheduler`. The runtime fails
+the run that queued it, since no retry brings it closer: a sleep, a step
+retry, a rate limit wait, or a hook or lock timeout due more than an hour
+ahead needs `Scheduler`. `New` rejects a `SchedulerConfig` without a client,
+target ARN, and role ARN.
 
 **Deduplication.** A delivery with an `IdempotencyKey` claims the key with a
 `DEDUPE#<runID>#<sha256(key)>` item that lasts 24 hours
@@ -207,7 +213,9 @@ commit that finishes the run, `RunsDeleteDataMany` deletes it on demand, a
 transaction per run, and `Config.DataRetention` sets `expiredAt` when the run
 finishes. A run whose end leaves something to expire, its data, the run itself
 or a hook whose token it retains, gets a `QUEUE#expire-<runID>` delivery, due
-when the first of them expires (through Scheduler beyond 15 minutes), whether
+when the first of them expires (through Scheduler beyond 15 minutes: `New`
+refuses a retention without `Scheduler`, and the World a hook whose token is
+retained more than an hour), whether
 or not a retention is configured; a run with nothing to expire gets none. The
 delivery deletes the run's data once `expiredAt` has passed, its hooks once
 their token retention ends, and, `Config.MetadataRetention` after the run
@@ -285,9 +293,11 @@ and `GetQueueAttributes` (for the event source mapping), and, with
   fails with `lock_failed` reason `concurrency_too_high` or `waitlist_full`.
   At both defaults the state stays under 300 KB. A stream write holds at most
   99 chunks.
-- **15-minute SQS delay.** Queueing a longer delay needs `Scheduler`.
-  Without it, the runtime reaches its timers in 15-minute hops, and a longer
-  redelivery waits in 15-minute hops too.
+- **15-minute SQS delay.** Without `Scheduler`, a delivery is due at most an
+  hour ahead, reached in 15-minute hops; a run whose timer is due later fails,
+  `DataRetention` and `MetadataRetention` are refused by `New`, and a hook
+  whose token is retained more than an hour is refused. A longer redelivery
+  waits in 15-minute hops.
 - **Hot keys.** Appends to one run are serialized by the version of its
   `META` item and retried with jittered backoff (up to 64 attempts), so heavy concurrent
   appends to one run trade throughput for retries. Run and hook creation writes to the `RUNS` and

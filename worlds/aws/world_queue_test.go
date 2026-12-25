@@ -14,20 +14,22 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
+// Waits hop every 23 hours with Scheduler, as the Workflow SDK's do, and
+// within SQS's longest delay without it.
 func TestFeaturesReportTheQueueContract(t *testing.T) {
 	without := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil).Features()
-	if without.MaxQueueDelay != 15*time.Minute {
+	if without.MaxQueueDelay != maxSQSDelay {
 		t.Fatalf("features without Scheduler = %+v", without)
 	}
 	with := testWorld(t, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()).Features()
-	if with.MaxQueueDelay != 0 {
+	if with.MaxQueueDelay != worlds.WaitContinuationMaxDelay {
 		t.Fatalf("features with Scheduler = %+v", with)
 	}
 }
 
-// A delivery due beyond SQS's longest delay is accepted without Scheduler,
-// as a Workflow SDK runtime queues one through world-remote: it is sent with
-// that delay, and each early arrival sends it again until it is due.
+// A delivery due beyond SQS's longest delay, up to an hour, is accepted
+// without Scheduler: it is sent with that delay, and each early arrival
+// sends it again until it is due.
 func TestQueueHoldsALongDelayWithoutScheduler(t *testing.T) {
 	ctx := context.Background()
 	dynamo, queue := newFakeDynamo(), &fakeSQS{}
@@ -51,6 +53,44 @@ func TestQueueHoldsALongDelayWithoutScheduler(t *testing.T) {
 	}
 	if sent := queue.sent(); len(sent) != 2 || sent[1].DelaySeconds != int32(maxSQSDelay/time.Second) {
 		t.Fatalf("early arrival re-sent %d messages, want one more delayed %ds", len(queue.sent())-1, int32(maxSQSDelay/time.Second))
+	}
+}
+
+// A delivery due more than an hour ahead is refused without Scheduler, with
+// an error the runtime fails the run with, and nothing is stored or sent.
+func TestQueueRefusesADeliveryBeyondAnHourWithoutScheduler(t *testing.T) {
+	ctx := context.Background()
+	dynamo, queue := newFakeDynamo(), &fakeSQS{}
+	world := testWorld(t, dynamo, queue, nil)
+	_, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_later"}, worlds.QueueOptions{Delay: maxSQSOnlyDelay + time.Second}))
+	if !errors.Is(err, worlds.ErrQueueDelayUnsupported) || err.Error() != "workflow/aws: a delivery due more than 1h ahead requires Config.Scheduler" {
+		t.Fatalf("err = %v, want the refusal of a delivery due beyond an hour", err)
+	}
+	if sent := queue.sent(); len(sent) != 0 {
+		t.Fatalf("sent %d messages, want none", len(sent))
+	}
+	// A wait's hop is refused when its wait is due beyond the hour, and
+	// accepted when it is due within it.
+	hop := func(resumeAt time.Time) worlds.QueueParams {
+		hopAt := time.Now().Add(maxSQSDelay)
+		return testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_hop", WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1", ResumeAt: &resumeAt, HopAt: &hopAt}}, worlds.QueueOptions{Delay: maxSQSDelay})
+	}
+	if _, err := world.Queue(ctx, hop(time.Now().Add(2*time.Hour))); !errors.Is(err, errDueBeyondSQS) {
+		t.Fatalf("hop of a wait due in 2h: err = %v, want the refusal", err)
+	}
+	if _, err := world.Queue(ctx, hop(time.Now().Add(50*time.Minute))); err != nil {
+		t.Fatalf("hop of a wait due in 50m: %v", err)
+	}
+	if err := world.queueRunTask(ctx, "expire-wrun_later", "expire", "wrun_later", "wf", world.now().Add(2*time.Hour)); !errors.Is(err, errDueBeyondSQS) {
+		t.Fatalf("run task due in 2h: err = %v, want the refusal", err)
+	}
+	if err := world.queueRunTask(ctx, "expire-wrun_soon", "expire", "wrun_soon", "wf", world.now().Add(time.Hour)); err != nil {
+		t.Fatalf("run task due in 1h: %v", err)
+	}
+
+	scheduled := testWorld(t, newFakeDynamo(), &fakeSQS{}, newFakeScheduler())
+	if _, err := scheduled.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_later"}, worlds.QueueOptions{Delay: 48 * time.Hour})); err != nil {
+		t.Fatalf("with Scheduler: %v", err)
 	}
 }
 

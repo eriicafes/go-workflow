@@ -47,63 +47,19 @@ type World interface {
 	DeploymentID() string
 }
 
-// Capabilities is the World behavior the runtime adapts to, under the names
-// of the Workflow SDK's WorldCapabilities. Each is unsupported when unset, so
-// a World that declares nothing gets the conservative behavior.
-type Capabilities struct {
-	// HookRetention reports that the World keeps a hook's token past the
-	// hook's end, until its TokenRetentionUntil.
-	HookRetention *Active `cbor:"hookRetention,omitempty"`
-	// AtomicStartHook reports that EventsCreateRun creates a run's
-	// StartHook with the run.
-	AtomicStartHook *Active `cbor:"atomicStartHook,omitempty"`
-	// MaxConcurrency reports that the World's queue delivers a run's flow
-	// messages one at a time.
-	MaxConcurrency bool `cbor:"maxConcurrency,omitempty"`
-	// InBandFence reports that the World fences in-band writes: EventsList
-	// reports the run's in-band count, and a stale in-band write is refused
-	// as in_band_superseded.
-	InBandFence bool `cbor:"inBandFence,omitempty"`
-	// ConsumedThrough reports that an in-band write's answer reports the
-	// slots it consumed.
-	ConsumedThrough bool `cbor:"consumedThrough,omitempty"`
-	// BatchOutcomeBarrier reports that EventsCreateBatch reports every
-	// item's outcome before any later write of the run is admitted.
-	BatchOutcomeBarrier bool `cbor:"batchOutcomeBarrier,omitempty"`
-	// RateLimits reports that the World admits rate limit events.
-	RateLimits bool `cbor:"rateLimits,omitempty"`
-	// RateEventsInBatch reports that rate limit events may be written with
-	// EventsCreateBatch.
-	RateEventsInBatch bool `cbor:"rateEventsInBatch,omitempty"`
-	// Locks reports that the World admits lock events.
-	Locks bool `cbor:"locks,omitempty"`
-	// LockTicks reports that the World implements Locks: it may answer a
-	// waiting lock call with a tick instead of a retry time.
-	LockTicks bool `cbor:"lockTicks,omitempty"`
-	// HookResumeDedup reports that the World writes a hook_received once
-	// for its EventsCreateParams.ResumeID.
-	HookResumeDedup bool `cbor:"hookResumeDedup,omitempty"`
-	// ResolvedHookResume reports that a hook resume returns the hook it
-	// resolved.
-	ResolvedHookResume bool `cbor:"resolvedHookResume,omitempty"`
-	// HookClaimedFrom reports that a hook created with Force can take its
-	// token from the run that holds it.
-	HookForceClaim bool `cbor:"hookForceClaim,omitempty"`
-	// DeploymentAffinity reports that the World's deployments are atomic and
-	// its queue can address a delivery to one. Runs created through the
-	// World's Client are then pinned to World.DeploymentID, and the Runtime
-	// replays a run only on the deployment it is pinned to, re-routing other
-	// deliveries there.
-	DeploymentAffinity bool `cbor:"deploymentAffinity,omitempty"`
-}
+// Capabilities is the World behavior the runtime adapts to, as the Workflow
+// SDK's WorldCapabilities names it. Each is unsupported when unset, so a
+// World that declares nothing gets the conservative behavior. The native
+// core reads them as the World declares them.
+type Capabilities = protocol.Capabilities
 
 // Active is a capability that can be declared and turned off.
-type Active struct {
-	Active bool `cbor:"active"`
-}
+type Active = protocol.Active
 
-// On reports whether a is declared and active.
-func (a *Active) On() bool { return a != nil && a.Active }
+// WaitContinuationMaxDelay is the furthest ahead the Workflow SDK queues a
+// wait's timer on any World, its WAIT_CONTINUATION_MAX_DELAY_SECONDS: 23
+// hours, an hour under Vercel Queues' message retention.
+const WaitContinuationMaxDelay = 23 * time.Hour
 
 // Features names the optional World members that are not capabilities. Each
 // is off when unset.
@@ -124,7 +80,8 @@ type Features struct {
 	CreateBatch bool
 	// MaxQueueDelay is the furthest ahead the World's queue accepts a
 	// message. The runtime reaches a later timer in hops. Zero means no
-	// limit.
+	// limit. A World whose queue reaches further declares
+	// WaitContinuationMaxDelay to hop as the Workflow SDK does.
 	MaxQueueDelay time.Duration
 	// Manifest reports that the server serves client.manifest.
 	Manifest bool

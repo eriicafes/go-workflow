@@ -595,8 +595,8 @@ func EventDataJSON(eventType EventType, data []byte) ([]byte, error) {
 }
 
 // EventDataFromJSON returns an event's JSON Data, as EventDataJSON writes
-// it, in the CBOR a World stores: payloads become byte strings, times Unix
-// milliseconds, null members are left out, and a run_created or
+// it, in the CBOR a World stores: payloads become byte strings, times tag 1
+// times, null members are left out, and a run_created or
 // step_created without input has it empty. Empty Data returns nil.
 func EventDataFromJSON(eventType EventType, data []byte) ([]byte, error) {
 	if len(data) == 0 {
@@ -706,7 +706,7 @@ func fromJSON(value any, kind string) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			return parsed.UnixMilli(), nil
+			return protocol.Timestamp(parsed.UnixMilli()), nil
 		}
 		return value, nil
 	case []any:
@@ -734,6 +734,8 @@ func fromJSON(value any, kind string) (any, error) {
 // toJSON returns a protocol value of kind in its JSON form.
 func toJSON(value any, kind string) any {
 	switch value := value.(type) {
+	case protocol.Timestamp:
+		return isoTime(int64(value))
 	case uint64:
 		if kind == "time" {
 			return isoTime(int64(min(value, math.MaxInt64)))

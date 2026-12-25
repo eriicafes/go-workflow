@@ -125,12 +125,12 @@ atomically, so duplicate and stale deliveries are harmless. A failed delivery is
 retried with backoff, and the runtime gives up on a delivery after 48 attempts,
 failing its run or step.
 
-| World | Native max delay | Failed delivery backoff |
+| World | Max delay | Failed delivery backoff |
 | --- | --- | --- |
 | Vercel | 23 hours (the runtime hops further) | 5 s up to 15 min |
-| AWS | 15 min (the runtime hops further), unlimited with Scheduler | 1 s up to 15 min |
-| Postgres | unlimited | 1 s up to 5 min |
-| Local | unlimited | 100 ms up to 30 s |
+| AWS | 23 hours with Scheduler (the runtime hops further, as the Workflow SDK does); without it, 15 minutes, up to 1 hour in hops, and a run whose timer is due later fails | 1 s up to 15 min |
+| Postgres | 23 hours (the runtime hops further, as the Workflow SDK does) | 1 s up to 5 min |
+| Local | 23 hours (the runtime hops further, as the Workflow SDK does) | 100 ms up to 30 s |
 
 ## Security
 

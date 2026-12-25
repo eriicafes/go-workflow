@@ -112,6 +112,16 @@ again when it is delivered early.
 | World | Delay limit |
 | --- | --- |
 | Vercel | 23 hours |
-| AWS | 15 minutes, none with `Config.Scheduler` (EventBridge Scheduler) |
-| Postgres | none |
-| Local | none |
+| AWS | 23 hours with `Config.Scheduler` (EventBridge Scheduler), as the Workflow SDK hops on every World; without it, 15 minutes, and a run whose timer is due more than an hour ahead fails |
+| Postgres | 23 hours, as the Workflow SDK hops on every World |
+| Local | 23 hours, as the Workflow SDK hops on every World |
+
+Two environment variables tune the hops, read as the Workflow SDK reads them:
+
+| Variable | Effect | Default |
+| --- | --- | --- |
+| `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | The longest hop, an integer of at least 1 second. Timers hop at the smaller of it and the World's limit, so it never lifts a World's. | The World's limit |
+| `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` | How close to due, in seconds, a wait is for a redelivered orchestrator to arm its timer again whatever delivery owns it, when above 5 seconds. | 2 |
+
+A value that isn't a number, or not an integer where one is wanted, is ignored;
+one below the minimum is raised to it.

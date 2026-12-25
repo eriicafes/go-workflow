@@ -398,3 +398,11 @@ func newTestWorld(t testing.TB) *World {
 	url, schema := testSchema(t)
 	return testWorld(t, testPool(t, url, schema), Config{})
 }
+
+// The queue takes a message due any time ahead, and declares the Workflow
+// SDK's limit so long waits hop as the SDK's do on every World.
+func TestFeaturesDeclareTheSDKsHops(t *testing.T) {
+	if features := (&World{}).Features(); features.MaxQueueDelay != worlds.WaitContinuationMaxDelay {
+		t.Fatalf("features = %+v", features)
+	}
+}

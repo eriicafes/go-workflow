@@ -80,9 +80,9 @@ lambdaurl.Start(mux)
 | `EncryptionKeyFunc` | Optional. Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `TableName` | Required. DynamoDB table, laid out as `CreateTable` creates it. |
 | `QueueURL` | Required. SQS standard queue that carries the World's deliveries. |
-| `Scheduler` | Optional. Delivers work due more than 15 minutes ahead. |
-| `DataRetention` | Optional. How long after a run finishes its data is deleted. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
-| `MetadataRetention` | Optional. How long after a run finishes the run and every item of it are deleted. Over 15 minutes requires `Scheduler`. See [Retention](#retention). |
+| `Scheduler` | Optional. Delivers work due more than 15 minutes ahead. Without it, work is due at most an hour ahead. |
+| `DataRetention` | Optional. How long after a run finishes its data is deleted. Requires `Scheduler`. See [Retention](#retention). |
+| `MetadataRetention` | Optional. How long after a run finishes the run and every item of it are deleted. Requires `Scheduler`. See [Retention](#retention). |
 | `MaxLockWaiters` | Optional. The most calls that may wait on one lock key, so its state fits its item. Defaults to 150. See [Limits](#limits). |
 | `MaxLockConcurrency` | Optional. The most concurrency a lock call may ask for, so a key's holders fit its item. Defaults to 500. See [Limits](#limits). |
 | `MaxRunEndRecords` | Optional. The most lock calls closed, lock key states, hooks and tokens a transaction that ends a run, or releases what it still holds, writes. Defaults to 20. See [Limits](#limits). |
@@ -132,11 +132,19 @@ options included, then publishes the message ID:
   carrying its input) is sent as its ID alone; the record holds the delivery
   either way.
 
-If publishing fails the record is deleted and the error returned. Without
-`Config.Scheduler`, a delivery due more than 15 minutes ahead returns an
-error, and `Features().MaxQueueDelay` reports 15 minutes, so the runtime
-reaches a later timer in hops of at most 15 minutes. With `Scheduler`,
-`MaxQueueDelay` is zero and any delay is scheduled directly.
+If publishing fails the record is deleted and the error returned.
+`Features().MaxQueueDelay` is 23 hours with `Config.Scheduler`, so the
+runtime reaches a later wait in hops, as the Workflow SDK does on every World,
+and any delay is scheduled directly. Without it, `MaxQueueDelay` is 15
+minutes: a wait's timer hops every 15 minutes, a delivery due up to an hour
+ahead is sent with a 15-minute delay, arrives early, and is sent again for
+the rest until it is due, and a delivery due more than an hour ahead, or a
+hop of a wait due later, is refused with `workflow/aws: a delivery due more
+than 1h ahead requires Config.Scheduler`. The runtime fails
+the run that queued it, since no retry brings it closer: a sleep, a step
+retry, a rate limit wait, or a hook or lock timeout due more than an hour
+ahead needs `Scheduler`, and so does a hook whose token is retained more than
+an hour.
 
 **Deduplication.** A delivery with an `IdempotencyKey` claims the key with a
 `DEDUPE#<runID>#<sha256(key)>` item that lasts 24 hours
@@ -205,7 +213,7 @@ deletes every message, so failed deliveries are not retried.
 </Callout>
 
 `Scheduler` can be omitted when the World only serves `RPC` and `Webhook`, or when no
-delay is longer than 15 minutes.
+run waits more than an hour and no retention is set.
 
 ## Start hooks
 
@@ -244,7 +252,8 @@ A run whose end leaves something to expire, its data, the run itself or a hook
 whose token it retains, gets an expiry delivery, whether or not a retention is
 configured. It is a `QUEUE#expire-<runID>` record published like any delivery
 (through Scheduler beyond 15 minutes, so `New` requires `Scheduler` for a
-longer retention), due when its data, a hook or the run itself first expires,
+retention, and the World refuses a hook whose token is retained more than an
+hour without it), due when its data, a hook or the run itself first expires,
 by `Config.Now`. A run with nothing to expire gets none. The `Flow` handler
 deletes what is due, a transaction per decision, releasing what the run still
 holds before deleting it, and queues the delivery again for the next expiry.
@@ -403,9 +412,9 @@ The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
   (default 150) calls wait on a key; past them a call fails with `lock_failed`
   reason `concurrency_too_high` or `waitlist_full`. At both defaults the state
   stays under 300 KB. A stream write holds at most 99 chunks.
-- **15-minute SQS delay.** Queueing a longer delay needs `Scheduler`.
-  Without it, the runtime reaches its timers in 15-minute hops, and a longer
-  redelivery waits in 15-minute hops too.
+- **15-minute SQS delay.** Without `Scheduler`, a delivery is due at most an
+  hour ahead, reached in 15-minute hops; a run whose timer is due later fails,
+  and a longer redelivery waits in 15-minute hops.
 - **Hot keys.** Appends to one run are serialized by the version of its `META`
   item and
   retried with jittered backoff, so heavy concurrent appends to one run trade

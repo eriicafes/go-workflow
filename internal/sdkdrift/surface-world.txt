@@ -70,20 +70,20 @@ World.telemetry -- the SDK's write namespace for observability signals; Go recor
 World.uploadDynamicWorkflowCode -- dynamic workflow code; Go workflows are compiled in.
 World.validateRunExecutionContext -- a World's check of the executionContext a start passes; Go Worlds check run creation with the native core's World rules.
 
-WorldCapabilities.atomicStartHook = worlds.Capabilities.AtomicStartHook
-WorldCapabilities.batchOutcomeBarrier = worlds.Capabilities.BatchOutcomeBarrier
-WorldCapabilities.consumedThrough = worlds.Capabilities.ConsumedThrough
-WorldCapabilities.deploymentAffinity = worlds.Capabilities.DeploymentAffinity
+WorldCapabilities.atomicStartHook = protocol.Capabilities.AtomicStartHook
+WorldCapabilities.batchOutcomeBarrier = protocol.Capabilities.BatchOutcomeBarrier
+WorldCapabilities.consumedThrough = protocol.Capabilities.ConsumedThrough
+WorldCapabilities.deploymentAffinity = protocol.Capabilities.DeploymentAffinity
 WorldCapabilities.dynamicWorkflowCode -- dynamic workflow code; Go workflows are compiled in.
 WorldCapabilities.experimental_queueHold -- holding a delivery in the queue while the run waits; Go Worlds redeliver after a time instead.
-WorldCapabilities.hookForceClaim = worlds.Capabilities.HookForceClaim
-WorldCapabilities.hookResumeDedup = worlds.Capabilities.HookResumeDedup
-WorldCapabilities.hookRetention = worlds.Capabilities.HookRetention
-WorldCapabilities.inBandFence = worlds.Capabilities.InBandFence
+WorldCapabilities.hookForceClaim = protocol.Capabilities.HookForceClaim
+WorldCapabilities.hookResumeDedup = protocol.Capabilities.HookResumeDedup
+WorldCapabilities.hookRetention = protocol.Capabilities.HookRetention
+WorldCapabilities.inBandFence = protocol.Capabilities.InBandFence
 WorldCapabilities.invoke -- out-of-band invocations of a run's executor; no Go World declares it.
-WorldCapabilities.lockTicks = worlds.Capabilities.LockTicks
-WorldCapabilities.locks = worlds.Capabilities.Locks
-WorldCapabilities.maxConcurrency = worlds.Capabilities.MaxConcurrency
-WorldCapabilities.rateEventsInBatch = worlds.Capabilities.RateEventsInBatch
-WorldCapabilities.rateLimits = worlds.Capabilities.RateLimits
-WorldCapabilities.resolvedHookResume = worlds.Capabilities.ResolvedHookResume
+WorldCapabilities.lockTicks = protocol.Capabilities.LockTicks
+WorldCapabilities.locks = protocol.Capabilities.Locks
+WorldCapabilities.maxConcurrency = protocol.Capabilities.MaxConcurrency
+WorldCapabilities.rateEventsInBatch = protocol.Capabilities.RateEventsInBatch
+WorldCapabilities.rateLimits = protocol.Capabilities.RateLimits
+WorldCapabilities.resolvedHookResume = protocol.Capabilities.ResolvedHookResume

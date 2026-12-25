@@ -8,7 +8,7 @@
 packages/world/src/analytics.test.ts > AnalyticsEventSchema -- Zod parsing of request provenance fields (vercelId, requestId, computeInstanceId) on analytics events; worlds.AnalyticsEvent has no such fields.
 packages/world/src/attributes.test.ts > attribute schemas > leaves reserved-key policy to the contextual validator -- the split between the SDK's Zod attribute schema and its contextual validator; Go checks attributes in one place, CheckAttributeChanges, whose reserved-key rule is ported in testingworld's SDKAttributeLimits.
 packages/world/src/attributes.test.ts > applyAttributeChanges > returns a new object (does not mutate input) -- JavaScript object identity of the SDK's applyAttributeChanges helper; Go Worlds apply attribute changes to their own stored run.
-packages/world/src/capabilities.test.ts -- the SDK's wire format of a peer World's capabilities, parsed with Zod; a Go World reports worlds.Capabilities, a struct of its own fields, and peers exchange it in CBOR.
+packages/world/src/capabilities.test.ts -- the SDK's wire format of a peer World's capabilities, parsed with Zod; a Go World reports worlds.Capabilities, the native core's protocol.Capabilities, and peers exchange it in CBOR.
 packages/world/src/event-metadata.test.ts > event metadata > classifies mutually exclusive entity events -- the SDK's entity event classes for its storage layer; Go has no event classes.
 packages/world/src/event-metadata.test.ts > event metadata > identifies sealed-log filler events without loading event schemas -- loading Zod event schemas lazily; Go compares an event's EventType with worlds.EventTypeNoop.
 packages/world/src/events.test.ts > dynamic workflow code storage shape -- dynamic workflow code; Go workflows are compiled in.

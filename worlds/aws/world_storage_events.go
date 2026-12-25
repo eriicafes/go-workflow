@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -26,6 +27,11 @@ const lastSlot = 1 << 62
 func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
 	if input.StartHook != nil && input.StartHook.Token == "" {
 		return worlds.EventResult{}, fmt.Errorf("%w: a start hook needs a token", worlds.ErrEventInvalid)
+	}
+	if input.StartHook != nil {
+		if err := w.checkRetention(input.StartHook.TokenRetentionUntil); err != nil {
+			return worlds.EventResult{}, err
+		}
 	}
 	input.SpecVersion = cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(w.Capabilities()))
 	call, err := runtime.RulesCreateRun(input)
@@ -48,7 +54,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 // events after SinceCursor are those the writer skipped, unless it gives
 // EventCount.
 func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
-	if err := checkRequest(input.RunID, input.Event); err != nil {
+	if err := w.checkRequest(input.RunID, input.Event); err != nil {
 		return worlds.EventResult{}, err
 	}
 	if input.Event.EventType == worlds.EventTypeRunStarted && len(input.Event.Data) > 0 && input.Event.SpecVersion == 0 {
@@ -68,8 +74,13 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	decided, err := w.decide(ctx, input.RunID, call, isLockEvent(input.Event.EventType))
 	if runtime.RunAlreadyStarted(err) {
 		// A run_started of a started run appends nothing, and answers with
-		// the events after the writer's.
-		result := worlds.EventResult{}
+		// the run, as the Workflow SDK's Worlds do, and the events after the
+		// writer's.
+		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: worlds.ResolveDataAll})
+		if err != nil {
+			return worlds.EventResult{}, err
+		}
+		result := worlds.EventResult{Run: &run}
 		if input.EventCount == nil {
 			return result, nil
 		}
@@ -115,7 +126,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 			// while it waits keeping what it decided: it goes alone.
 			return worlds.EventBatchResult{}, fmt.Errorf("%w: %s cannot be written in a batch", worlds.ErrEventInvalid, event.EventType)
 		}
-		if err := checkRequest(input.RunID, event); err != nil {
+		if err := w.checkRequest(input.RunID, event); err != nil {
 			return worlds.EventBatchResult{}, err
 		}
 	}
@@ -296,11 +307,13 @@ func (w *World) eventResult(ctx context.Context, decided decision, omitPayloads 
 //   - one of a type a writer may not append;
 //   - one whose run ID or correlation ID, when it has one, is empty;
 //   - a hook_created, or a run_started's start hook, without a token;
-//   - an attr_set whose data is over worlds.MaxAttrSetDataBytes.
+//   - an attr_set whose data is over worlds.MaxAttrSetDataBytes;
+//   - without Config.Scheduler, a hook whose token is retained past
+//     maxSQSOnlyDelay (see checkRetention).
 //
 // A step, hook, wait, rate limit, or lock event names its entity by its
 // correlation ID, so it must have one.
-func checkRequest(runID worlds.RunID, event worlds.EventsCreateRequest) error {
+func (w *World) checkRequest(runID worlds.RunID, event worlds.EventsCreateRequest) error {
 	if !event.EventType.Creatable() {
 		return fmt.Errorf("%w: %s is not appended by a writer", worlds.ErrEventInvalid, event.EventType)
 	}
@@ -316,9 +329,15 @@ func checkRequest(runID worlds.RunID, event worlds.EventsCreateRequest) error {
 		if protocol.Unmarshal(event.Data, &created) != nil || created.Token == "" {
 			return fmt.Errorf("%w: a hook needs a token", worlds.ErrEventInvalid)
 		}
+		if until := created.TokenRetentionUntil; until != nil {
+			return w.checkRetention(new(time.UnixMilli(int64(*until))))
+		}
 	case worlds.EventTypeRunStarted:
-		if start := worlds.RunStartHook(event.Data); start != nil && start.Token == "" {
-			return fmt.Errorf("%w: a start hook needs a token", worlds.ErrEventInvalid)
+		if start := worlds.RunStartHook(event.Data); start != nil {
+			if start.Token == "" {
+				return fmt.Errorf("%w: a start hook needs a token", worlds.ErrEventInvalid)
+			}
+			return w.checkRetention(start.TokenRetentionUntil)
 		}
 	case worlds.EventTypeAttrSet:
 		if worlds.AttrSetDataSize(event.Data) > worlds.MaxAttrSetDataBytes {
@@ -326,6 +345,16 @@ func checkRequest(runID worlds.RunID, event worlds.EventsCreateRequest) error {
 		}
 	}
 	return nil
+}
+
+// checkRetention refuses, without Config.Scheduler, a hook token retained
+// until more than maxSQSOnlyDelay ahead: the run's expiry delivery, which
+// deletes the token, would be due beyond what SQS reaches.
+func (w *World) checkRetention(until *time.Time) error {
+	if w.scheduler != nil || until == nil || until.Sub(w.now()) <= maxSQSOnlyDelay {
+		return nil
+	}
+	return fmt.Errorf("%w: hook token retention: %w", worlds.ErrEventInvalid, errDueBeyondSQS)
 }
 
 // correlated reports whether an event of eventType belongs to the step,

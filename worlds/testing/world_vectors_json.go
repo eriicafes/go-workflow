@@ -157,9 +157,11 @@ func pascalCase(tag string) string {
 }
 
 // fromCBORValue returns a decoded CBOR value as JSON holds it: byte strings
-// in base64 and numbers as float64.
+// in base64, and numbers and times, in Unix milliseconds, as float64.
 func fromCBORValue(value any) (any, error) {
 	switch value := value.(type) {
+	case protocol.Timestamp:
+		return float64(value), nil
 	case []byte:
 		return base64.StdEncoding.EncodeToString(value), nil
 	case uint64:
