@@ -1,12 +1,12 @@
 // Package worldkit is what a World package is built with: the Runtime it
 // executes deliveries with, which runs each delivery through the Workflow
 // SDK's native core, the paths of the routes an app mounts, the handler of
-// its webhook route, and the health check of its flow route.
+// its webhook route, the health check of its flow route, and the probe that
+// checks a deployment's health through a World's queue.
 package worldkit
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -67,33 +67,6 @@ const WebhookPath = webhook.Path
 // with one, otherwise from a path ending in WebhookPath and the token, under
 // any prefix.
 func Webhook(world worlds.World) http.Handler { return webhookHandler(world) }
-
-// WithHealthCheck wraps handler, an app's flow route, to answer a request
-// with a __health query parameter as the Workflow SDK's withHealthCheck
-// does: 200 with the JSON object {healthy, endpoint, specVersion}, endpoint
-// the request's path, with CORS headers that let another origin check, and
-// 204 to an OPTIONS preflight. A nil handler answers other requests with 404.
-func WithHealthCheck(handler http.Handler) http.Handler {
-	if handler == nil {
-		handler = http.NotFoundHandler()
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !r.URL.Query().Has("__health") {
-			handler.ServeHTTP(w, r)
-			return
-		}
-		header := w.Header()
-		header.Set("Access-Control-Allow-Origin", "*")
-		header.Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, HEAD")
-		header.Set("Access-Control-Allow-Headers", "Content-Type")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		header.Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"healthy": true, "endpoint": r.URL.Path, "specVersion": worlds.SpecVersion})
-	})
-}
 
 // webhookRequestMaxBytes bounds a webhook request body.
 const webhookRequestMaxBytes = 128 << 10

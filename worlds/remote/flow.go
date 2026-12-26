@@ -37,7 +37,7 @@ func Flow(world *World, executor worlds.Executor, middleware ...func(http.Handle
 	}
 	// The route refuses a request that is not a delivery before it is
 	// authorized, as the Workflow SDK's does.
-	return worldkit.WithHealthCheck(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	return worldkit.WithHealthCheck(world, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost {
 			route.ServeHTTP(writer, request)
 			return

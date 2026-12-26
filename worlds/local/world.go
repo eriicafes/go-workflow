@@ -465,7 +465,7 @@ func Flow(world *World, executor worlds.Executor) http.Handler {
 	key.regenerate()
 	bound := worlds.BoundExecutor{Executor: executor, Runtime: world.runtime}
 	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
-	return worldkit.WithHealthCheck(flowroute.RequireKey(route, key.verify))
+	return worldkit.WithHealthCheck(world, flowroute.RequireKey(route, key.verify))
 }
 
 // post delivers message to the flow route with the app's queue key, reading

@@ -85,7 +85,7 @@ reading data written by older go-workflow versions, so no migrations are needed.
 
 `internal/sdkdrift` checks that every upstream test is either ported or
 skipped, and that every member of the SDK's World interfaces and every export
-of `workflow` and `workflow/api` is mirrored or skipped:
+of `workflow`, `workflow/api` and `workflow/runtime` is mirrored or skipped:
 
 ```sh
 SDK_DIR=/path/to/vercel/workflow AI_SDK_DIR=/path/to/vercel/ai \

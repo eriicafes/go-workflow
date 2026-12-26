@@ -46,6 +46,11 @@ var Surfaces = []Surface{
 		Files:    []string{"packages/workflow/src/api.ts"},
 		Mappings: "surface-api.txt",
 	},
+	{
+		Name:     "workflow/runtime exports",
+		Files:    []string{"packages/workflow/src/runtime.ts"},
+		Mappings: "surface-runtime.txt",
+	},
 }
 
 // Names returns the surface's names in the checkout at root: each
@@ -73,7 +78,7 @@ func (surface Surface) Names(root string) ([]string, error) {
 type Mapping struct {
 	Name string
 	// Go is "<package>.<identifier>", with ".<member>" for a method, field
-	// or interface method, where package is workflow or worlds.
+	// or interface method, where package is workflow, worlds or worldkit.
 	Go     string
 	Reason string
 	// File and Line are where the mapping is written.
