@@ -1,6 +1,7 @@
 package worlds
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -387,7 +388,8 @@ func (p *QueuePayload) read(wire wirePayload) error {
 	*p = QueuePayload{}
 	switch {
 	case wire.HealthCheck:
-		p.HealthCheck = &HealthCheckPayload{CorrelationID: wire.CorrelationID, ProbeRunID: RunID(wire.ProbeRunID)}
+		// runId is the Workflow SDK's earlier name of probeRunId.
+		p.HealthCheck = &HealthCheckPayload{CorrelationID: wire.CorrelationID, ProbeRunID: RunID(cmp.Or(wire.ProbeRunID, wire.RunID))}
 		return nil
 	case wire.LockTick:
 		if !IsLockTickID(wire.ID) {
