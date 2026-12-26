@@ -38,6 +38,9 @@ type (
 		Created bool
 		// Conflict is the run holding the token of a hook that conflicted.
 		Conflict worlds.RunID
+		// ForceUnsupported is the message a forced hook's conflict fails
+		// with when the World does not support forcing.
+		ForceUnsupported string
 		// Payloads are the payloads the hook received, in order.
 		Payloads [][]byte
 		// ClaimedBy is the hook that took the token, once applied.
@@ -85,7 +88,7 @@ func DurableDisposeHook(execution *Execution, hookID worlds.HookID) {
 // Hook returns the hook's state as of the jobs applied.
 func (e *Execution) Hook(hookID worlds.HookID) HookState {
 	id := string(hookID)
-	state := HookState{Created: e.Settled(hookCreationID(id)), Conflict: e.conflicts[id], Payloads: e.received[id]}
+	state := HookState{Created: e.Settled(hookCreationID(id)), Conflict: e.conflicts[id], ForceUnsupported: e.forceUnsupported[id], Payloads: e.received[id]}
 	if claim, ok := e.claims[id]; ok {
 		state.ClaimedBy = &worlds.HookClaimedFrom{RunID: worlds.RunID(claim.RunID), HookID: worlds.HookID(claim.HookID)}
 	}
