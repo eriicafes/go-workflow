@@ -512,8 +512,11 @@ func logRecord(ctx context.Context, record protocol.LogRecord) {
 		args = append(args, key, record.Attributes[key])
 	}
 	level := slog.LevelWarn
-	if record.Level == protocol.LogLevelInfo {
+	switch record.Level {
+	case protocol.LogLevelInfo:
 		level = slog.LevelInfo
+	case protocol.LogLevelError:
+		level = slog.LevelError
 	}
 	slog.Log(ctx, level, record.Message, args...)
 }
