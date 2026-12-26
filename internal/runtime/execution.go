@@ -69,11 +69,13 @@ type Execution struct {
 	settled map[string]int
 	results map[string]stepResult
 	// received holds each hook's payloads in order, conflicts the run that
-	// holds a conflicting hook's token, and claims the hook that took a
-	// hook's token.
-	received  map[string][][]byte
-	conflicts map[string]worlds.RunID
-	claims    map[string]protocol.HookForceClaim
+	// holds a conflicting hook's token, forceUnsupported the message of a
+	// conflict a World that cannot force answered, and claims the hook that
+	// took a hook's token.
+	received         map[string][][]byte
+	conflicts        map[string]worlds.RunID
+	forceUnsupported map[string]string
+	claims           map[string]protocol.HookForceClaim
 	// aborts holds the reason of each abort controller's recorded abort,
 	// by hook, nil for an abort without one.
 	aborts map[string]protocol.EncodedValue
@@ -105,16 +107,17 @@ type Execution struct {
 // which start with StartWorkflow, or of a step attempt when jobs is empty.
 func newExecution(ctx context.Context, world worlds.World, run protocol.RunInfo, session *session, jobs []protocol.Job) *Execution {
 	e := &Execution{
-		world:     world,
-		run:       run,
-		session:   session,
-		jobs:      jobs,
-		settled:   make(map[string]int),
-		results:   make(map[string]stepResult),
-		received:  make(map[string][][]byte),
-		conflicts: make(map[string]worlds.RunID),
-		claims:    make(map[string]protocol.HookForceClaim),
-		aborts:    make(map[string]protocol.EncodedValue),
+		world:            world,
+		run:              run,
+		session:          session,
+		jobs:             jobs,
+		settled:          make(map[string]int),
+		results:          make(map[string]stepResult),
+		received:         make(map[string][][]byte),
+		conflicts:        make(map[string]worlds.RunID),
+		forceUnsupported: make(map[string]string),
+		claims:           make(map[string]protocol.HookForceClaim),
+		aborts:           make(map[string]protocol.EncodedValue),
 
 		rateFailures: make(map[string]*protocol.Timestamp),
 		locks:        make(map[string]*lockJobs),
@@ -268,6 +271,9 @@ func (e *Execution) apply(job protocol.Job) {
 		e.clock = timeOf(job.HookConflict.At)
 		e.settled[hookCreationID(string(job.HookConflict.HookID))] = position
 		e.conflicts[string(job.HookConflict.HookID)] = worlds.RunID(job.HookConflict.ConflictingRunID)
+		if job.HookConflict.ForceUnsupported != nil {
+			e.forceUnsupported[string(job.HookConflict.HookID)] = *job.HookConflict.ForceUnsupported
+		}
 	case job.HookReceived != nil:
 		e.clock = timeOf(job.HookReceived.At)
 		id := string(job.HookReceived.HookID)

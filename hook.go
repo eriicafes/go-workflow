@@ -59,7 +59,7 @@ func (d HookDefinition[T]) Create(ctx context.Context) *Hook[T] {
 	if !ok {
 		return &Hook[T]{err: ErrNoWorkflow}
 	}
-	hook := &Hook[T]{token: d.token, executionState: execution}
+	hook := &Hook[T]{token: d.token, force: d.force, executionState: execution}
 	var metadata []byte
 	if d.metadata != nil {
 		encoded, err := execution.EncodePayload(d.metadata)
@@ -83,6 +83,8 @@ func CreateHook[T any](ctx context.Context, options ...HookOptions) *Hook[T] {
 type Hook[T any] struct {
 	token string
 	id    worlds.HookID
+	// force reports that the hook asked for a forced claim.
+	force bool
 	// consumed counts the payloads Next has taken.
 	consumed       int
 	disposed       bool
@@ -131,6 +133,8 @@ func (h *Hook[T]) settlementID() (string, bool) {
 func (h *Hook[T]) outcome() (bool, error) {
 	state := h.executionState.Hook(h.id)
 	switch {
+	case state.Conflict != "" && h.force && state.ForceUnsupported != "":
+		return true, FatalError(errors.New(state.ForceUnsupported))
 	case state.Conflict != "":
 		return true, &worlds.HookConflictError{Token: h.token, RunID: state.Conflict}
 	case len(state.Payloads) > h.consumed:
