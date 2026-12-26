@@ -86,7 +86,7 @@ packages/errors/src/max-events-exceeded-error.test.ts > formatErrorMessageWithDe
 packages/errors/src/max-events-exceeded-error.test.ts > MaxEventsExceededError > frames a QuickJS hint above the docs link -- the native core writes the error a run fails with at its event ceiling, as the SDK frames it; its orchestrator-max-events vectors pin the message.
 packages/errors/src/max-events-exceeded-error.test.ts > MaxEventsExceededError > says the count is a lower bound when the log was not read to its end -- the native core writes the error a run fails with at its event ceiling; its orchestrator-max-events vectors pin the message.
 packages/errors/src/replay-divergence-error.test.ts -- the SDK's ReplayDivergenceError class and its name-based is(); the native core detects a replay divergence and writes its error, which Go code never sees.
-packages/errors/src/runtime-decryption-error.test.ts -- the SDK's RuntimeDecryptionError class, its docs link and diagnostic context; Go reports a payload that does not decrypt as a wrapped error of internal/envelope.
+packages/errors/src/runtime-decryption-error.test.ts -- the SDK's RuntimeDecryptionError class, its docs link and diagnostic context; Go reports a payload that does not decrypt as the wrapped error the native core returns.
 packages/errors/src/serialization-error.test.ts > SerializationError > renders the hint as a framed `╰▶ hint:` branch -- framing hints below an error's title; worlds.SerializationError carries no hint, and its message is its title and its cause's message.
 
 # Lock and rate limit calls, a run's creation and its spec version: the

@@ -56,18 +56,18 @@ World has no `RPC`, since the process that serves its World serves that:
 | Function | Serves |
 | --- | --- |
 | `RPC(world, options...)` | the RPC and stream endpoints under `Config.HTTPPrefix` (default `/v1/workflow`), used by `workflow.NewHTTPClient` and the [web UI](/docs/tooling/web-ui) |
-| `Webhook(world)` | [webhook](/docs/webhooks) requests, mounted at `/.well-known/workflow/v1/webhook/{token}` (`core.WebhookPath+"{token}"`) |
-| `Flow(world, executor)` | the World's deliveries: the app's flow route at `/.well-known/workflow/v1/flow` (`core.FlowPath`) for the local, Postgres and remote Worlds, the Vercel Queues consumer, and the SQS Lambda handler |
+| `Webhook(world)` | [webhook](/docs/webhooks) requests, mounted at `/.well-known/workflow/v1/webhook/{token}` (`worldkit.WebhookPath+"{token}"`) |
+| `Flow(world, executor)` | the World's deliveries: the app's flow route at `/.well-known/workflow/v1/flow` (`worldkit.FlowPath`) for the local, Postgres and remote Worlds, the Vercel Queues consumer, and the SQS Lambda handler |
 
 A flow route answers a request with a `__health` query parameter as the
-Workflow SDK's `withHealthCheck` does (`core.WithHealthCheck`).
+Workflow SDK's `withHealthCheck` does (`worldkit.WithHealthCheck`).
 
 The webhook route is outside the prefix, at the Workflow SDK's path. An app
 mounts each handler on its own mux:
 
 ```go
 mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 ```
 
 See [HTTP Endpoints](/docs/reference/http) for details.
@@ -156,7 +156,7 @@ since webhook callers can't send your credentials:
 ```go
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", postgresworld.RPC(world, rpc.WithClientToken(os.Getenv("WORKFLOW_REMOTE_TOKEN"))))
-mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 

@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -403,9 +402,9 @@ func pipeStream(ctx context.Context, client Client, runID worlds.RunID, writer *
 // the readers it holds of that run's streams copied into the run streams
 // pipes into, as renameStreams renames them.
 func copyStreams(ctx context.Context, text []byte, origin runStream, streams *payloadStreams) ([]byte, error) {
-	return renameStreams(ctx, text, origin.runID, func(ref runtime.StreamRef) string {
+	return renameStreams(ctx, text, origin.runID, func(ref devalue.StreamRef) string {
 		stream := origin
-		stream.name, stream.startIndex, stream.bytes, stream.resume = ref.Name, 0, ref.Type == runtime.StreamTypeBytes, false
+		stream.name, stream.startIndex, stream.bytes, stream.resume = ref.Name, 0, ref.Type == devalue.StreamTypeBytes, false
 		if ref.StartIndex != nil {
 			stream.startIndex = *ref.StartIndex
 		}
@@ -419,28 +418,28 @@ func copyStreams(ctx context.Context, text []byte, origin runStream, streams *pa
 // reader's start index, so the copy is named with no start index. Writers
 // that name no run are given runID. This is how the Workflow SDK's start
 // passes another run's streams to the run it starts.
-func renameStreams(ctx context.Context, text []byte, runID worlds.RunID, rename func(runtime.StreamRef) string) ([]byte, error) {
-	if !bytes.Contains(text, []byte(`"`+runtime.ReadableStreamType+`"`)) && !bytes.Contains(text, []byte(`"`+runtime.WritableStreamType+`"`)) {
+func renameStreams(ctx context.Context, text []byte, runID worlds.RunID, rename func(devalue.StreamRef) string) ([]byte, error) {
+	if !bytes.Contains(text, []byte(`"`+devalue.ReadableStreamType+`"`)) && !bytes.Contains(text, []byte(`"`+devalue.WritableStreamType+`"`)) {
 		return text, nil
 	}
-	types := []string{runtime.ReadableStreamType, runtime.WritableStreamType}
+	types := []string{devalue.ReadableStreamType, devalue.WritableStreamType}
 	return devalue.ReplaceReduced(ctx, text, types, func(value devalue.Reduced) (any, bool, error) {
-		ref, err := runtime.ParseStreamRef(value, value.Type)
+		ref, err := devalue.ParseStreamRef(value, value.Type)
 		if err != nil || ref == nil {
 			return nil, false, err
 		}
-		if value.Type == runtime.WritableStreamType {
+		if value.Type == devalue.WritableStreamType {
 			if ref.RunID != "" {
 				return nil, false, nil
 			}
 			ref.RunID = string(runID)
-			return ref.Reduce(runtime.WritableStreamType), true, nil
+			return ref.Reduce(devalue.WritableStreamType), true, nil
 		}
 		if ref.Name == "" {
 			return nil, false, nil
 		}
-		copied := runtime.StreamRef{Name: rename(*ref), Type: ref.Type, Framing: ref.Framing}
-		return copied.Reduce(runtime.ReadableStreamType), true, nil
+		copied := devalue.StreamRef{Name: rename(*ref), Type: ref.Type, Framing: ref.Framing}
+		return copied.Reduce(devalue.ReadableStreamType), true, nil
 	})
 }
 

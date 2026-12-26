@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 	_ "modernc.org/sqlite"
 )
 
@@ -669,12 +669,12 @@ func TestAWorldWithoutAnExecutorDeliversToTheFlowRoute(t *testing.T) {
 	dir := t.TempDir()
 	delivered := make(chan worlds.QueuePayload, 1)
 	app := httptest.NewUnstartedServer(nil)
-	world, err := localworld.Open(localworld.Config{Dir: dir, FlowURL: "http://" + app.Listener.Addr().String() + core.FlowPath}, nil)
+	world, err := localworld.Open(localworld.Config{Dir: dir, FlowURL: "http://" + app.Listener.Addr().String() + worldkit.FlowPath}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle(core.FlowPath, localworld.Flow(world, executorFunc(func(_ context.Context, _ worlds.Runtime, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	mux.Handle(worldkit.FlowPath, localworld.Flow(world, executorFunc(func(_ context.Context, _ worlds.Runtime, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		select {
 		case delivered <- message:
 		default:
@@ -729,7 +729,7 @@ func TestTheFlowRouteRefusesADeliveryWithoutTheQueueKey(t *testing.T) {
 		}
 	}
 	health := httptest.NewRecorder()
-	flow.ServeHTTP(health, httptest.NewRequest(http.MethodGet, core.FlowPath+"?__health", nil))
+	flow.ServeHTTP(health, httptest.NewRequest(http.MethodGet, worldkit.FlowPath+"?__health", nil))
 	if health.Code != http.StatusOK || !strings.Contains(health.Body.String(), `"healthy":true`) {
 		t.Fatalf("health check = %d %s", health.Code, health.Body)
 	}
@@ -772,7 +772,7 @@ func TestQueueAuthOffServesEveryDelivery(t *testing.T) {
 
 // deliveryRequest returns a flow delivery without a queue key.
 func deliveryRequest() *http.Request {
-	request := httptest.NewRequest(http.MethodPost, core.FlowPath, strings.NewReader(`{"runId":"wrun_1"}`))
+	request := httptest.NewRequest(http.MethodPost, worldkit.FlowPath, strings.NewReader(`{"runId":"wrun_1"}`))
 	request.Header.Set("x-vqs-queue-name", worlds.WorkflowQueuePrefix+"test")
 	request.Header.Set("x-vqs-message-id", "msg_1")
 	return request

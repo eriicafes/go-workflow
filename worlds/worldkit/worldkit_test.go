@@ -1,4 +1,4 @@
-package core_test
+package worldkit_test
 
 import (
 	"bytes"
@@ -8,14 +8,15 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/eriicafes/go-workflow/core"
-	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
+	"github.com/eriicafes/go-workflow/internal/webhook"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 func TestWithHealthCheckAnswersTheHealthQuery(t *testing.T) {
-	handler := core.WithHealthCheck(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := worldkit.WithHealthCheck(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
 	}))
 	recorder := httptest.NewRecorder()
@@ -41,7 +42,7 @@ func TestWithHealthCheckAnswersTheHealthQuery(t *testing.T) {
 }
 
 func TestWebhookURLIsTheSDKRoute(t *testing.T) {
-	if got := runtime.WebhookURL("https://app.example.com/base/", "a b"); got != "https://app.example.com/base/.well-known/workflow/v1/webhook/a%20b" {
+	if got := webhook.URL("https://app.example.com/base/", "a b"); got != "https://app.example.com/base/.well-known/workflow/v1/webhook/a%20b" {
 		t.Fatalf("WebhookURL = %q", got)
 	}
 }
@@ -75,13 +76,13 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 	}
 	createHook("hook_public", "public", true, nil)
 	createHook("hook_internal", "internal", false, nil)
-	createHook("hook_static", "static", true, runtime.WebhookMetadata{Response: &runtime.WebhookResponse{Status: http.StatusCreated, Header: http.Header{"X-Webhook": {"static"}}, Body: &runtime.StreamRef{BodyInit: []byte("ack")}}})
+	createHook("hook_static", "static", true, webhook.Metadata{Response: &webhook.Response{Status: http.StatusCreated, Header: http.Header{"X-Webhook": {"static"}}, Body: &devalue.StreamRef{BodyInit: []byte("ack")}}})
 
 	handler := http.NewServeMux()
-	handler.Handle(core.WebhookPath+"{token}", core.Webhook(world))
+	handler.Handle(worldkit.WebhookPath+"{token}", worldkit.Webhook(world))
 	serve := func(method, token string, body []byte) *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(method, core.WebhookPath+token, bytes.NewReader(body)))
+		handler.ServeHTTP(response, httptest.NewRequest(method, worldkit.WebhookPath+token, bytes.NewReader(body)))
 		return response
 	}
 	for range 2 {
@@ -98,15 +99,15 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 	// Mounted without a {token} wildcard, the handler reads the token after
 	// WebhookPath under any prefix, and refuses any other path.
 	for path, code := range map[string]int{
-		core.WebhookPath + "static":           http.StatusCreated,
-		"/prod" + core.WebhookPath + "static": http.StatusCreated,
-		core.WebhookPath + "static/":          http.StatusNotFound,
-		core.WebhookPath + "static/extra":     http.StatusNotFound,
-		"/hooks/static":                       http.StatusNotFound,
-		"/static":                             http.StatusNotFound,
+		worldkit.WebhookPath + "static":           http.StatusCreated,
+		"/prod" + worldkit.WebhookPath + "static": http.StatusCreated,
+		worldkit.WebhookPath + "static/":          http.StatusNotFound,
+		worldkit.WebhookPath + "static/extra":     http.StatusNotFound,
+		"/hooks/static":                           http.StatusNotFound,
+		"/static":                                 http.StatusNotFound,
 	} {
 		response := httptest.NewRecorder()
-		core.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, nil))
+		worldkit.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, nil))
 		if response.Code != code {
 			t.Fatalf("POST %s = %d, want %d", path, response.Code, code)
 		}
@@ -123,12 +124,12 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 		if event.EventType != worlds.EventTypeHookReceived {
 			continue
 		}
-		var request runtime.WebhookRequest
+		var request webhook.Request
 		// The URL is absolute, as a Request's is.
-		if err := worlds.DecodePayload(worlds.DecodeHookReceived(event.Data), nil, &request); err != nil || request.Method != http.MethodPatch || request.Body == nil || request.URL != "http://example.com"+core.WebhookPath+"public" {
+		if err := worlds.DecodePayload(worlds.DecodeHookReceived(event.Data), nil, &request); err != nil || request.Method != http.MethodPatch || request.Body == nil || request.URL != "http://example.com"+worldkit.WebhookPath+"public" {
 			t.Fatalf("request = %+v err=%v", request, err)
 		}
-		body, err := runtime.ReadByteStream(ctx, world, runWebhook, *request.Body)
+		body, err := webhook.ReadByteStream(ctx, world, runWebhook, *request.Body)
 		if err != nil || string(body) != "payload" {
 			t.Fatalf("body = %q err=%v", body, err)
 		}

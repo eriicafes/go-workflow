@@ -161,7 +161,7 @@ step starting with a fatal `MAX_DELIVERIES_EXCEEDED` error. The `worlds.QueueHan
 the message without a `Timeout`, and asks for it again after one, a handoff
 when zero. An error is retried as the queue retries failures.
 `remoteworld.Executor` sends deliveries to a Workflow SDK app's flow route,
-and a World's `Flow` serves that route for a Go app, at `core.FlowPath`.
+and a World's `Flow` serves that route for a Go app, at `worldkit.FlowPath`.
 
 Deliver one serialized flow of a run at a time (`QueuePayload.SerializedFlow`),
 and one delivery of a lock tick at a time (`worlds.LockTickConcurrencyKey`).

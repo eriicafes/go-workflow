@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/eriicafes/go-workflow/core"
 	vercelworld "github.com/eriicafes/go-workflow/worlds/vercel"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 func main() {
@@ -24,6 +24,6 @@ func main() {
 	// The World's RPC serves the app's client, and webhooks reach their runs.
 	mux := http.NewServeMux()
 	mux.Handle("/v1/workflow/", vercelworld.RPC(world))
-	mux.Handle(core.WebhookPath+"{token}", vercelworld.Webhook(world))
+	mux.Handle(worldkit.WebhookPath+"{token}", vercelworld.Webhook(world))
 	log.Fatal(http.ListenAndServe(address, mux))
 }

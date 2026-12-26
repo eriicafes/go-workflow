@@ -1,6 +1,8 @@
 // Package worlds defines the World contract that go-workflow records runs in,
 // the logic the Worlds share, and the Client. Package rpc serves a World over
-// HTTP and calls one, and package core executes deliveries against a World.
+// HTTP and calls one, and package worldkit is what World packages are built
+// with: the Runtime that executes deliveries against a World, and the handlers
+// of an app's webhook and flow routes.
 //
 // Each run is an append-only event log, and the runs, steps, and hooks returned
 // by Storage are views derived from those events.

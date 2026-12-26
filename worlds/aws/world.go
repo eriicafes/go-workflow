@@ -17,8 +17,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 // DefaultDeploymentID is the deployment the World reports when
@@ -259,10 +259,10 @@ func RPC(world *World, options ...rpc.Option) http.Handler {
 	return rpc.Handler(world, world.config.HTTPPrefix, options...)
 }
 
-// Webhook returns the handler of the app's webhook route, core.Webhook,
+// Webhook returns the handler of the app's webhook route, worldkit.Webhook,
 // authorized by the hook token in its URL. Mount it at
-// core.WebhookPath+"{token}".
-func Webhook(world *World) http.Handler { return core.Webhook(world) }
+// worldkit.WebhookPath+"{token}".
+func Webhook(world *World) http.Handler { return worldkit.Webhook(world) }
 
 // Flow returns the SQS Lambda handler, which executes deliveries with
 // executor. Attach it through an SQS event source mapping with
@@ -274,7 +274,7 @@ func Flow(world *World, executor worlds.Executor) func(context.Context, events.S
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	bound := worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world, core.WithBaseURL(world.config.BaseURL))}
+	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.config.BaseURL))}
 	return func(ctx context.Context, event events.SQSEvent) (events.SQSEventResponse, error) {
 		return world.consume(ctx, bound, event), nil
 	}

@@ -12,7 +12,7 @@ import "github.com/eriicafes/go-workflow/worlds"
 Package `worlds` defines the World contract that runs are recorded in, the
 workflow and step functions a World executes, and the Client. Package
 [`worlds/rpc`](/docs/reference/rpc) serves a World's RPC over HTTP and calls
-one, and package `core` holds the runtime that executes deliveries against a
+one, and package [`worlds/worldkit`](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds/worldkit) is what World packages are built with: the runtime that executes deliveries against a
 World through the Workflow SDK's native core, and the handlers of an app's
 webhook and flow routes. Full
 godoc is on
@@ -25,7 +25,7 @@ tool builders, and people [implementing a World](/docs/worlds/custom).
 ## Functions and runtime
 
 `WorkflowFunction`, `StepFunction` and `Functions` are in package `worlds`. The
-runtime is in package `core` (`github.com/eriicafes/go-workflow/core`).
+runtime is in package `worldkit` (`github.com/eriicafes/go-workflow/worlds/worldkit`).
 
 `Functions` holds an app's workflow and step functions, each map keyed by
 name. Its zero value holds none.
@@ -58,7 +58,7 @@ type BoundExecutor struct {
 
 func (b BoundExecutor) Execute(ctx context.Context, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
 
-// package core
+// package worldkit
 const FlowPath = "/.well-known/workflow/v1/flow"
 const WebhookPath = "/.well-known/workflow/v1/webhook/"
 
@@ -83,7 +83,7 @@ on a `Runtime` with the workflows and steps it holds, and fails a run whose work
 with `ErrWorkflowNotRegistered`. A [`remoteworld.Executor`](/docs/worlds/remote) sends the delivery to a
 Workflow SDK app instead (see [World Remote](/docs/tooling/world-remote)).
 `BoundExecutor` is an Executor with the Runtime it executes on, which a World
-builds from the executor it is given and `core.NewRuntime(world)`.
+builds from the executor it is given and `worldkit.NewRuntime(world)`.
 
 A Runtime runs each delivery through the native core, which reads the run,
 decides, and records events, while the Runtime makes the World calls it asks
@@ -569,7 +569,7 @@ func RedeliverAfter(timeout time.Duration) QueueHandlerResult
 
 A `Timeout` of zero is a handoff: the message is delivered again at once, and
 the redelivery does not count as an `Attempt`. A World package's `Flow`
-serves deliveries over HTTP, at `core.FlowPath`.
+serves deliveries over HTTP, at `worldkit.FlowPath`.
 
 ```go
 type QueueResult struct {
@@ -760,12 +760,12 @@ and no stream reads reports it.
 ```go
 func NormalizeBaseURL(value string) (string, error)
 
-// package core
+// package worldkit
 func WithHealthCheck(handler http.Handler) http.Handler
 ```
 
 `NormalizeBaseURL` validates an app's base URL and removes its trailing slash.
-`core.WithHealthCheck` wraps an app's flow route, `/.well-known/workflow/v1/flow`,
+`worldkit.WithHealthCheck` wraps an app's flow route, `/.well-known/workflow/v1/flow`,
 to answer a request with a `__health` query parameter as a Workflow SDK app
 does: `{"healthy": true, "endpoint": <path>, "specVersion": ...}` with CORS
 headers. A nil handler answers other requests with 404.

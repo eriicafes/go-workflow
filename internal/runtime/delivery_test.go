@@ -92,7 +92,7 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 	// The delivery waits on its inline step until the poll brings it the
 	// payload.
 	message := base.Held()[0]
-	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(pollOnly{base})}).Execute(ctx, message.Message, message.Meta); err != nil {
+	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(pollOnly{base})}).Execute(ctx, message.Message, message.Meta); err != nil {
 		select {
 		case resumeErr := <-resumed:
 			t.Fatalf("delivery: %v; resume: %v", err, resumeErr)
@@ -146,7 +146,7 @@ func TestDeliveryWaitingOnAnInlineStepReadsAnEventItsStepStartSkipped(t *testing
 	// which the start's write skips over.
 	world := &resumeFirst{World: base, token: "skipped", payload: "skipped"}
 	message := base.Held()[0]
-	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(pollOnly{world})}).Execute(ctx, message.Message, message.Meta); err != nil {
+	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(pollOnly{world})}).Execute(ctx, message.Message, message.Meta); err != nil {
 		t.Fatalf("delivery: %v", err)
 	}
 	if output, err := run.Value(ctx); err != nil || output.Payload != "skipped" {
@@ -242,7 +242,7 @@ func TestQueueRefusalOfALongTimerFailsTheRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			executor := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+			executor := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 			// Deliver what is due now, as the queue would, until nothing is.
 			for executed := 0; executed < len(base.Held()); executed++ {
 				message := base.Held()[executed]

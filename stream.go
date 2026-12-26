@@ -420,13 +420,13 @@ func (w *streamWriter) MarshalPayload() (any, error) {
 		// A writer decoded in a step without a run writes the step's run.
 		runID = execution.Run().RunID
 	}
-	return runtime.StreamRef{Name: w.name, RunID: string(runID)}.Reduce(runtime.WritableStreamType), nil
+	return devalue.StreamRef{Name: w.name, RunID: string(runID)}.Reduce(devalue.WritableStreamType), nil
 }
 
 // UnmarshalPayloadContext decodes the SDK's WritableStream value as a writer
 // that opens on its first write, in ctx.
 func (w *streamWriter) UnmarshalPayloadContext(ctx context.Context, decode func(any) error) error {
-	ref, err := decodeStreamRef(decode, runtime.WritableStreamType)
+	ref, err := decodeStreamRef(decode, devalue.WritableStreamType)
 	if err != nil || ref == nil {
 		return err
 	}
@@ -596,8 +596,8 @@ func newStreamReader(ctx context.Context, client Client, runID worlds.RunID, opt
 
 // streamReaderOf returns a reader of the stream ref names, or of its body,
 // that opens on its first read, in ctx.
-func streamReaderOf(ctx context.Context, ref runtime.StreamRef) *streamReader {
-	r := &streamReader{ctx: ctx, name: ref.Name, bytes: ref.Type == runtime.StreamTypeBytes, framed: ref.Framing == runtime.ByteStreamFraming}
+func streamReaderOf(ctx context.Context, ref devalue.StreamRef) *streamReader {
+	r := &streamReader{ctx: ctx, name: ref.Name, bytes: ref.Type == devalue.StreamTypeBytes, framed: ref.Framing == devalue.ByteStreamFraming}
 	if ref.StartIndex != nil {
 		r.startIndex = *ref.StartIndex
 	}
@@ -704,36 +704,36 @@ func (r *streamReader) MarshalPayloadContext(ctx context.Context) (any, error) {
 		if r.runID != streams.runID {
 			name, pipe := streams.copyStream(r, runStream{client: r.client, runID: r.runID, deploymentID: r.deploymentID, name: r.name, startIndex: r.startIndex, bytes: r.bytes})
 			r.copied = pipe
-			ref := runtime.StreamRef{Name: name}
+			ref := devalue.StreamRef{Name: name}
 			if r.bytes {
-				ref.Type = runtime.StreamTypeBytes
+				ref.Type = devalue.StreamTypeBytes
 				if r.framed {
-					ref.Framing = runtime.ByteStreamFraming
+					ref.Framing = devalue.ByteStreamFraming
 				}
 			}
-			return ref.Reduce(runtime.ReadableStreamType), nil
+			return ref.Reduce(devalue.ReadableStreamType), nil
 		}
 	}
-	ref := runtime.StreamRef{Name: r.name}
+	ref := devalue.StreamRef{Name: r.name}
 	if r.isBody {
-		ref = runtime.StreamRef{BodyInit: r.body}
+		ref = devalue.StreamRef{BodyInit: r.body}
 	}
 	if r.startIndex != 0 {
 		ref.StartIndex = &r.startIndex
 	}
 	if r.bytes {
-		ref.Type = runtime.StreamTypeBytes
+		ref.Type = devalue.StreamTypeBytes
 		if r.framed {
-			ref.Framing = runtime.ByteStreamFraming
+			ref.Framing = devalue.ByteStreamFraming
 		}
 	}
-	return ref.Reduce(runtime.ReadableStreamType), nil
+	return ref.Reduce(devalue.ReadableStreamType), nil
 }
 
 // UnmarshalPayloadContext decodes the SDK's ReadableStream value as a reader
 // that opens on its first read, in ctx.
 func (r *streamReader) UnmarshalPayloadContext(ctx context.Context, decode func(any) error) error {
-	ref, err := decodeStreamRef(decode, runtime.ReadableStreamType)
+	ref, err := decodeStreamRef(decode, devalue.ReadableStreamType)
 	if err != nil || ref == nil {
 		return err
 	}
@@ -976,12 +976,12 @@ func withStreamRun(ctx context.Context, client Client, runID worlds.RunID) conte
 }
 
 // decodeStreamRef decodes a stream reference of type typ, or nil for null.
-func decodeStreamRef(decode func(any) error, typ string) (*runtime.StreamRef, error) {
+func decodeStreamRef(decode func(any) error, typ string) (*devalue.StreamRef, error) {
 	var value any
 	if err := decode(&value); err != nil {
 		return nil, err
 	}
-	return runtime.ParseStreamRef(value, typ)
+	return devalue.ParseStreamRef(value, typ)
 }
 
 // stepExecution returns the Execution of the step ctx belongs to, or

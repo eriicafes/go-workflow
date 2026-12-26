@@ -1048,8 +1048,8 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		// creates the child pipes, named from the run's seed so a replay
 		// and a retried step name the same.
 		var streams []childStream
-		text, err = renameStreams(ctx, text, execution.Run().RunID, func(ref runtime.StreamRef) string {
-			stream := childStream{Name: ref.Name, Bytes: ref.Type == runtime.StreamTypeBytes, Copy: "strm_" + execution.ULID()}
+		text, err = renameStreams(ctx, text, execution.Run().RunID, func(ref devalue.StreamRef) string {
+			stream := childStream{Name: ref.Name, Bytes: ref.Type == devalue.StreamTypeBytes, Copy: "strm_" + execution.ULID()}
 			if ref.StartIndex != nil {
 				stream.StartIndex = *ref.StartIndex
 			}

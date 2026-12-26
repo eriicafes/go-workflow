@@ -40,7 +40,7 @@ To serve webhooks, and clients such as the [web UI](/docs/tooling/web-ui),
 mount the World's handlers:
 
 ```go
-mux.Handle(core.WebhookPath+"{token}", localworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", localworld.Webhook(world))
 mux.Handle("/v1/workflow/", localworld.RPC(world)) // optional: clients and the web UI
 ```
 
@@ -51,7 +51,7 @@ it:
 ```go
 world, err := localworld.Open(localworld.Config{}, nil)
 // ...
-mux.Handle(core.FlowPath, localworld.Flow(world, workflow.Registered()))
+mux.Handle(worldkit.FlowPath, localworld.Flow(world, workflow.Registered()))
 ```
 
 ## Configuration
@@ -61,7 +61,7 @@ mux.Handle(core.FlowPath, localworld.Flow(world, workflow.Registered()))
 | `Dir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | Data directory, created with `0700` permissions. It holds `world.db`. |
 | `Tag` | untagged | Scopes the runs, hooks, and streams this World writes, such as a test's. See [Tags](#tags). |
 | `BaseURL` | `http://localhost:$PORT`, or port 3000 | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
-| `FlowURL` | `core.FlowPath` under `WORKFLOW_LOCAL_BASE_URL`, or under `http://localhost:$PORT` and `BaseURL`'s path | The absolute URL of the app's flow route, which a World opened without an executor posts deliveries to. |
+| `FlowURL` | `worldkit.FlowPath` under `WORKFLOW_LOCAL_BASE_URL`, or under `http://localhost:$PORT` and `BaseURL`'s path | The absolute URL of the app's flow route, which a World opened without an executor posts deliveries to. |
 | `HTTPPrefix` | `/v1/workflow` | Path `RPC(world)` serves the client endpoints under; `/` is the root. |
 | `Concurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
@@ -99,19 +99,19 @@ directory and tag.
 
 `localworld.RPC(world, options...)` serves the RPC and stream endpoints under
 `Config.HTTPPrefix`, and `localworld.Webhook(world)` the webhook endpoint;
-mount it at `core.WebhookPath+"{token}"`
+mount it at `worldkit.WebhookPath+"{token}"`
 (`/.well-known/workflow/v1/webhook/{token}`). The client endpoints are
 unauthenticated unless an option such as `rpc.WithClientToken` protects them.
 Serve `RPC` to use the [web UI](/docs/tooling/web-ui) or a separate
 application process.
 
 `localworld.Flow(world, executor)` serves the app's flow route; mount it at
-`core.FlowPath`. It serves only deliveries that carry the app's queue key in
+`worldkit.FlowPath`. It serves only deliveries that carry the app's queue key in
 the `x-workflow-auth` header, which it writes to `queue-auth-key` in the data
 directory for the app's other processes to send, as the Workflow SDK's local
 World does, and answers others with 401. `WORKFLOW_QUEUE_AUTH=off` serves
 every delivery. It answers a request with a `__health` query parameter as
-`core.WithHealthCheck` does.
+`worldkit.WithHealthCheck` does.
 
 ## Database
 

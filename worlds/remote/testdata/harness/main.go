@@ -45,8 +45,8 @@ import (
 
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
@@ -144,7 +144,7 @@ func main() {
 	})
 	if goApp {
 		mux.Handle("GET "+sdke2e.ManifestPath, sdke2e.ManifestHandler())
-		mux.Handle("/.well-known/workflow/v1/flow", core.WithHealthCheck(nil))
+		mux.Handle("/.well-known/workflow/v1/flow", worldkit.WithHealthCheck(nil))
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"url": baseURL}); err != nil {
 		log.Fatal(err)

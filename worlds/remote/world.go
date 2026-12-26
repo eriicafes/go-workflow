@@ -18,8 +18,8 @@
 //	if err != nil {
 //		return err
 //	}
-//	mux.Handle(core.FlowPath, remoteworld.Flow(world, workflow.Registered()))
-//	mux.Handle(core.WebhookPath+"{token}", remoteworld.Webhook(world))
+//	mux.Handle(worldkit.FlowPath, remoteworld.Flow(world, workflow.Registered()))
+//	mux.Handle(worldkit.WebhookPath+"{token}", remoteworld.Webhook(world))
 package remoteworld
 
 import (

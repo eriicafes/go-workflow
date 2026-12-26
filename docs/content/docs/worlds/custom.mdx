@@ -138,7 +138,7 @@ type World interface {
   accepts in `Features().MaxQueueDelay`, and the runtime reaches later timers
   in hops.
 - **Executing deliveries.** Take a `worlds.Executor`, build one
-  `core.NewRuntime(world, core.WithBaseURL(baseURL))` with the app's public
+  `worldkit.NewRuntime(world, worldkit.WithBaseURL(baseURL))` with the app's public
   URL, which runs make webhook URLs under, and have whatever consumes your
   queue call `executor.Execute(ctx, runtime, message, meta)` for each delivery
   (`worlds.BoundExecutor` pairs the two). A `workflow.Registry` executor runs
@@ -174,16 +174,16 @@ See the [Event Log](/docs/reference/events) reference for event types and the
 ```go
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", rpc.Handler(world, "")) // serves /v1/workflow/rpc and the stream routes
-mux.Handle(core.WebhookPath+"{token}", core.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", worldkit.Webhook(world))
 ```
 
 `rpc.Handler` takes `rpc.Option`s after the prefix: `rpc.WithClientToken` and
 `rpc.WithClientMiddleware` protect the client endpoints, and
-`rpc.WithManifest` serves a manifest. `core.Webhook` serves webhooks at
-`core.WebhookPath`, outside the prefix, authorized by the token in their URL,
+`rpc.WithManifest` serves a manifest. `worldkit.Webhook` serves webhooks at
+`worldkit.WebhookPath`, outside the prefix, authorized by the token in their URL,
 `<BaseURL>/.well-known/workflow/v1/webhook/<token>`. A World that delivers
-over HTTP posts to the app's flow route at `core.FlowPath`, and wraps the
-handler that executes them with `core.WithHealthCheck`. The built-in World
+over HTTP posts to the app's flow route at `worldkit.FlowPath`, and wraps the
+handler that executes them with `worldkit.WithHealthCheck`. The built-in World
 packages export these as `RPC`, `Webhook`, and `Flow`.
 
 ## Conformance

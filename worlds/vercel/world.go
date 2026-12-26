@@ -19,8 +19,8 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 // vercelAPIURL is the root of Vercel's API, which run keys and the latest
@@ -260,10 +260,10 @@ func RPC(world *World, options ...rpc.Option) http.Handler {
 	return rpc.Handler(world, world.config.HTTPPrefix, options...)
 }
 
-// Webhook returns the handler of the app's webhook route, core.Webhook,
+// Webhook returns the handler of the app's webhook route, worldkit.Webhook,
 // authorized by the hook token in its URL. Mount it at
-// core.WebhookPath+"{token}".
-func Webhook(world *World) http.Handler { return core.Webhook(world) }
+// worldkit.WebhookPath+"{token}".
+func Webhook(world *World) http.Handler { return worldkit.Webhook(world) }
 
 // Flow returns the app's flow route, the Vercel Queues push consumer, which
 // executes deliveries with executor. It acknowledges a delivery that succeeds, leaves the message
@@ -273,7 +273,7 @@ func Webhook(world *World) http.Handler { return core.Webhook(world) }
 // Deploy it only as a function with a queue/v2beta trigger on TriggerTopic,
 // or on Config.Topic when it is set. Vercel does not expose such functions
 // publicly, so the handler does not authenticate requests. It answers a
-// request with a __health query parameter as core.WithHealthCheck does.
+// request with a __health query parameter as worldkit.WithHealthCheck does.
 //
 // It panics with worlds.ErrNoFunctions when executor holds no functions (see
 // worlds.CheckExecutor).
@@ -281,5 +281,5 @@ func Flow(world *World, executor worlds.Executor) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	return core.WithHealthCheck(&consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world, core.WithBaseURL(world.config.BaseURL))}.Execute})
+	return worldkit.WithHealthCheck(&consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.config.BaseURL))}.Execute})
 }

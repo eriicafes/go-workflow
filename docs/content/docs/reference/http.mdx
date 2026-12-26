@@ -6,10 +6,10 @@ icon: Network
 
 `rpc.Handler(world, prefix, options...)`, which every World package wraps as
 `RPC(world, options...)` with `Config.HTTPPrefix`, serves three client endpoints
-under a prefix (default `/v1/workflow`). `core.Webhook(world)`, which every
+under a prefix (default `/v1/workflow`). `worldkit.Webhook(world)`, which every
 World package wraps as `Webhook(world)`, serves the webhook endpoint at the
 Workflow SDK's `/.well-known/workflow/v1/webhook/{token}`
-(`core.WebhookPath+"{token}"`), outside the prefix. Neither executes
+(`worldkit.WebhookPath+"{token}"`), outside the prefix. Neither executes
 deliveries. Together they are the world-remote protocol, which
 [`@workflow/world-remote`](/docs/tooling/world-remote) speaks.
 
@@ -168,12 +168,12 @@ its own if you need webhooks but want to keep RPC private.
 
 ## Mounting under another path
 
-Mount `RPC` under its prefix and `Webhook` at `core.WebhookPath+"{token}"`:
+Mount `RPC` under its prefix and `Webhook` at `worldkit.WebhookPath+"{token}"`:
 
 ```go
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 mux.Handle("/", app)
 ```
 

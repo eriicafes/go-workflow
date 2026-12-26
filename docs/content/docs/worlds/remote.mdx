@@ -84,8 +84,8 @@ if err != nil {
 	log.Fatal(err)
 }
 mux := http.NewServeMux()
-mux.Handle(core.FlowPath, remoteworld.Flow(world, workflow.Registered()))
-mux.Handle(core.WebhookPath+"{token}", remoteworld.Webhook(world))
+mux.Handle(worldkit.FlowPath, remoteworld.Flow(world, workflow.Registered()))
+mux.Handle(worldkit.WebhookPath+"{token}", remoteworld.Webhook(world))
 ```
 
 The runs and messages the app's runtime writes go through the World's RPC. A

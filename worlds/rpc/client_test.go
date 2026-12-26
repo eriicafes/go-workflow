@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing.T) {
@@ -42,7 +42,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 			world.takeover.Store(true)
 			if mode == "webhook" {
 				response := httptest.NewRecorder()
-				core.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, core.WebhookPath+"racing-token", bytes.NewBufferString(`{"value":42}`)))
+				worldkit.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, worldkit.WebhookPath+"racing-token", bytes.NewBufferString(`{"value":42}`)))
 				if response.Code != http.StatusServiceUnavailable {
 					t.Fatalf("takeover response=%d body=%s", response.Code, response.Body.String())
 				}

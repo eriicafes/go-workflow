@@ -60,7 +60,7 @@ func TestHookGetConflictClaimsWithoutWaitingForPayload(t *testing.T) {
 	}
 	registry := new(workflow.Registry)
 	workflow.Register(registry, fn)
-	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}, world.Held()[0]); err != nil {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}, world.Held()[0]); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)
@@ -183,7 +183,7 @@ func TestHookRejectsOtherExecution(t *testing.T) {
 				defer cancel()
 				registry := new(workflow.Registry)
 				workflow.Register(registry, fn)
-				bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+				bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 				owner, err := workflow.Start(ctx, hookResumeInput{Token: "owner"})
 				if err != nil {
 					t.Fatal(err)
@@ -233,7 +233,7 @@ func TestHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
 	}
 	// A storage error is not the disposal's failure: the delivery fails and
 	// its redelivery disposes the hook, however many times storage fails.
-	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 	delivery := base.Held()[0]
 	for range 2 {
 		if err := execute(ctx, bound, delivery); !retriedFor(err, storageErr) {
@@ -294,7 +294,7 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 			}
 			registry := new(workflow.Registry)
 			workflow.Register(registry, fn)
-			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 			delivery := world.Held()[0]
 			if err := execute(ctx, bound, delivery); err != nil {
 				t.Fatal(err)
@@ -347,7 +347,7 @@ func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 	delivery := base.Held()[0]
 	// The hook is recorded when the workflow first waits, and a failed
 	// commit retries the delivery.
@@ -503,7 +503,7 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 	ownerDelivery := base.Held()[0]
 	registry := new(workflow.Registry)
 	workflow.Register(registry, ownerWorkflow)
-	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(base)}, ownerDelivery); err != nil {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(base)}, ownerDelivery); err != nil {
 		t.Fatal(err)
 	}
 	run, err := workflow.Start(ctx, hookResumeInput{Token: "ordered-conflict"})
@@ -516,7 +516,7 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 	registry2 := new(workflow.Registry)
 	workflow.Register(registry2, fn)
 	workflow.RegisterStep(registry2, nothing)
-	bound := worlds.BoundExecutor{Executor: registry2, Runtime: runtime.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry2, Runtime: runtime.New(world)}
 	flow := base.Held()[1]
 	if err := execute(ctx, bound, flow); err != nil {
 		t.Fatal(err)

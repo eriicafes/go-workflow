@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -417,7 +417,7 @@ func TestAWorldWithoutAnExecutorDeliversToTheFlowRoute(t *testing.T) {
 	pool := testPool(t, url, schema)
 	delivered := make(chan worlds.QueuePayload, 1)
 	app := httptest.NewUnstartedServer(nil)
-	world := openWorld(t, pool, Config{FlowURL: "http://" + app.Listener.Addr().String() + core.FlowPath}, nil)
+	world := openWorld(t, pool, Config{FlowURL: "http://" + app.Listener.Addr().String() + worldkit.FlowPath}, nil)
 	app.Config.Handler = Flow(world, executorAdapter(func(_ context.Context, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		select {
 		case delivered <- message:
@@ -454,7 +454,7 @@ func TestTheFlowRouteRefusesADeliveryWithoutTheQueueKey(t *testing.T) {
 		return worlds.QueueHandlerResult{}, nil
 	}))
 	for key, want := range map[string]int{"": http.StatusUnauthorized, strings.Repeat("a", 43): http.StatusUnauthorized, b.queueKey: http.StatusOK} {
-		request := httptest.NewRequest(http.MethodPost, core.FlowPath, strings.NewReader(`{"runId":"wrun_1"}`))
+		request := httptest.NewRequest(http.MethodPost, worldkit.FlowPath, strings.NewReader(`{"runId":"wrun_1"}`))
 		request.Header.Set("x-vqs-queue-name", worlds.WorkflowQueuePrefix+"test")
 		request.Header.Set("x-vqs-message-id", "msg_1")
 		if key != "" {
