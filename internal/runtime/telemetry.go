@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"sort"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -253,7 +254,9 @@ func startStepSpan(ctx context.Context, invocation protocol.StepInvocation) (con
 		attribute.Int("step.max_retries", max(int(invocation.MaxAttempts)-1, 0)),
 		attribute.String("step.status", "running"),
 	}
-	return Tracer().Start(ctx, "step.execute "+worlds.DisplayName(invocation.StepName), trace.WithAttributes(append(attributes, latencyAttributes(invocation.Latency)...)...))
+	attributes = append(attributes, latencyAttributes(invocation.Latency)...)
+	attributes = append(attributes, resumeAttributes(invocation.ResumeAttributes)...)
+	return Tracer().Start(ctx, "step.execute "+worlds.DisplayName(invocation.StepName), trace.WithAttributes(attributes...))
 }
 
 // latencyAttributes returns the step latency the native core measured for
@@ -278,6 +281,33 @@ func latencyAttributes(latency *protocol.StepTelemetry) []attribute.KeyValue {
 		}
 	}
 	return append(attributes, attribute.StringSlice("step.latency_optimizations", append([]string{}, latency.Optimizations...)))
+}
+
+// resumeAttributes returns the time to resume of the hook resume an attempt
+// reports, as the Workflow SDK's step executor sets the workflow.resume.*
+// attributes on the attempt's span before the step's code runs.
+func resumeAttributes(values map[string]protocol.Value) []attribute.KeyValue {
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	attributes := make([]attribute.KeyValue, 0, len(names))
+	for _, name := range names {
+		switch value := values[name].(type) {
+		case int64:
+			attributes = append(attributes, attribute.Int64(name, value))
+		case uint64:
+			attributes = append(attributes, attribute.Int64(name, int64(min(value, math.MaxInt64))))
+		case float64:
+			attributes = append(attributes, attribute.Float64(name, value))
+		case string:
+			attributes = append(attributes, attribute.String(name, value))
+		case bool:
+			attributes = append(attributes, attribute.Bool(name, value))
+		}
+	}
+	return attributes
 }
 
 // runTraced runs the step's code in a step.execute span, and records how
