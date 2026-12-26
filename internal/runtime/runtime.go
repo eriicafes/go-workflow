@@ -79,13 +79,12 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	for _, failure := range done.Errors {
 		slog.ErrorContext(ctx, failure, "runId", message.RunID())
 	}
-	for _, warning := range done.Warnings {
-		if claimWarning(warning.Key) {
-			slog.WarnContext(ctx, warning.Message, "runId", message.RunID())
-		}
+	for _, record := range done.Logs {
+		logRecord(ctx, record)
 	}
 	r.reportRunEnds(ctx, done.RunEnded)
 	span.lingered(done.Lingered)
+	span.exit(done.ExitReason, done.Handoff)
 	if message.WorkflowInvoke != nil && message.WorkflowInvoke.StepID == "" {
 		span.turbo(done.Turbo, done.TurboSkippedMessageAgeMs)
 	}
@@ -485,6 +484,29 @@ var builtinSteps = map[string]worlds.StepFunction{}
 // own APIs call. It is called from package initialization.
 func RegisterStep(step worlds.StepFunction) {
 	builtinSteps[step.Name()] = step
+}
+
+// logRecord logs a record the core reports, as the Workflow SDK's runtime
+// logger logs it: a record with a key only once per process, with its
+// attributes.
+func logRecord(ctx context.Context, record protocol.LogRecord) {
+	if record.Once != nil && !claimWarning(*record.Once) {
+		return
+	}
+	keys := make([]string, 0, len(record.Attributes))
+	for key := range record.Attributes {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	args := make([]any, 0, 2*len(keys))
+	for _, key := range keys {
+		args = append(args, key, record.Attributes[key])
+	}
+	level := slog.LevelWarn
+	if record.Level == protocol.LogLevelInfo {
+		level = slog.LevelInfo
+	}
+	slog.Log(ctx, level, record.Message, args...)
 }
 
 // maxWarnedKeys is how many warnings claimWarning remembers before it

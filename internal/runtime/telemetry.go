@@ -149,6 +149,20 @@ func (delivery *deliverySpan) turbo(turbo bool, skippedMessageAgeMs *uint64) {
 	}
 }
 
+// exit records why an orchestrator delivery ended early or restarted in
+// place, and whether it handed its run to the next delivery, as the Workflow
+// SDK's workflow.delivery.exit_reason and workflow.delivery.handoff
+// attributes, when either is known.
+func (delivery *deliverySpan) exit(reason *string, handoff bool) {
+	if reason == nil && !handoff {
+		return
+	}
+	if reason != nil {
+		delivery.span.SetAttributes(attribute.String("workflow.delivery.exit_reason", *reason))
+	}
+	delivery.span.SetAttributes(attribute.Bool("workflow.delivery.handoff", handoff))
+}
+
 // end ends the delivery's span.
 func (delivery *deliverySpan) end(err error) {
 	worlds.EndSpan(delivery.span, err)
