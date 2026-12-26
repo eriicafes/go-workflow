@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -20,7 +19,7 @@ func DurableSetAttributes(execution *Execution, inStep bool, changes []worlds.At
 	reply := execution.command(protocol.Command{SetAttributes: command})
 	switch {
 	case reply.Rejected != nil:
-		return worlds.FatalError{Cause: errors.New(reply.Rejected.Message)}
+		return worlds.FatalError{Cause: rejectionError(reply.Rejected)}
 	case inStep && reply.Call != nil:
 		result := CallWorld(execution.ctx, execution.world, reply.Call.Call)
 		if result.Err != nil {

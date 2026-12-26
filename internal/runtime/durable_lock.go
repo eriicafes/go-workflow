@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -93,7 +92,7 @@ func DurableRateLimit(options DurableRateLimitOptions) DurableRateLimitResult {
 	}
 	reply := execution.command(protocol.Command{RateLimit: command})
 	if reply.Rejected != nil {
-		return DurableRateLimitResult{Err: errors.New(reply.Rejected.Message)}
+		return DurableRateLimitResult{Err: rejectionError(reply.Rejected)}
 	}
 	if reply.RateScheduled == nil {
 		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core scheduled no rate limit call", worlds.ErrInternal)}))
@@ -130,7 +129,7 @@ func DurableLock(options DurableLockOptions) DurableLockResult {
 		AllowReservedKey: options.AllowReservedKey,
 	}})
 	if reply.Rejected != nil {
-		return DurableLockResult{Err: errors.New(reply.Rejected.Message)}
+		return DurableLockResult{Err: rejectionError(reply.Rejected)}
 	}
 	if reply.LockScheduled == nil {
 		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core scheduled no lock call", worlds.ErrInternal)}))

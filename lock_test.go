@@ -127,6 +127,42 @@ func TestCreateRateLimitWaitsForItsSlot(t *testing.T) {
 	}
 }
 
+type refusedCallsInput struct{}
+type refusedCallsOutput struct{ Lock, Rate string }
+
+func (refusedCallsInput) Workflow(refusedCallsOutput) {}
+
+func TestRefusedLockAndRateLimitCallsAreWordedWithGoNames(t *testing.T) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ refusedCallsInput) (refusedCallsOutput, error) {
+		_, lockErr := workflow.CreateLock(ctx, "$reserved").Value(ctx)
+		_, rateErr := workflow.CreateRateLimit(ctx, workflow.RateLimitOptions{Limit: 1, Period: time.Second}).Value(ctx)
+		if lockErr == nil || rateErr == nil {
+			return refusedCallsOutput{}, errors.New("a refused call succeeded")
+		}
+		return refusedCallsOutput{Lock: lockErr.Error(), Rate: rateErr.Error()}, nil
+	})
+	world := testsupport.New(t, registry)
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, refusedCallsInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := run.Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := refusedCallsOutput{
+		Lock: `workflow: lock key "$reserved" has the reserved prefix "$" without LockOptions.AllowReservedKey`,
+		Rate: "workflow: RateLimitOptions.Key is empty",
+	}
+	if output != want {
+		t.Fatalf("refusals = %+v, want %+v", output, want)
+	}
+}
+
 func TestLockAndRateLimitNeedWorkflowContext(t *testing.T) {
 	ctx := context.Background()
 	if _, err := workflow.CreateLock(ctx, "k").Value(ctx); !errors.Is(err, workflow.ErrNoWorkflow) {
