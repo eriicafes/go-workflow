@@ -158,6 +158,12 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		// on the first attempt's start of a step created before it.
 		meta["stepCreatedAt"] = created.UnixMilli()
 	}
+	if input.ReplayDivergenceCount > 0 {
+		meta["replayDivergenceCount"] = input.ReplayDivergenceCount
+		if len(input.ReplayDivergenceEventIDs) > 0 {
+			meta["replayDivergenceEventIds"] = input.ReplayDivergenceEventIDs
+		}
+	}
 	eligible := retriesTransient(input.Event.EventType, input.InBand, input.ResumeID != "")
 	response, err := retryEventWrite(ctx, eligible, recordsStepOutcome(input.Event.EventType, input), func() (createResponse, error) {
 		return w.postEvent(ctx, input.RunID, input.Event.EventType, meta, payload)

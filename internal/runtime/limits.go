@@ -37,6 +37,11 @@ func limits(ctx context.Context) *protocol.Limits {
 		// without the World's push, 0 for never, and while the push is up.
 		OrchestratorPollInterval:     envMillis("WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS"),
 		OrchestratorFeedPollInterval: envMillis("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS"),
+		// How many replays a delivery makes after its replay diverged, and
+		// how many deliveries may run out of replay budget, before the run
+		// fails.
+		ReplayDivergenceMaxRetries: envCount("WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES"),
+		ReplayTimeoutMaxRetries:    envCount("WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES"),
 	}
 }
 
@@ -211,6 +216,23 @@ func maxEventsOverride() *uint32 {
 	}
 	limit := uint32(n)
 	return &limit
+}
+
+// envCount returns the integer the variable name sets, as the Workflow SDK's
+// envNumber reads it, a negative one as 0, or nil for the native core's
+// default.
+func envCount(name string) *uint32 {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil
+	}
+	n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsInf(n, 0) || math.IsNaN(n) || n != math.Trunc(n) {
+		warnEnvOnce(raw, "workflow: ignoring "+name+": not a finite integer; using default")
+		return nil
+	}
+	count := uint32(math.Min(math.Max(n, 0), math.MaxUint32))
+	return &count
 }
 
 // warnedEnv holds the environment values warnEnvOnce has warned about.
