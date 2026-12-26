@@ -1,0 +1,13 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Generates sdk.json, values the Workflow SDK's serializer writes, which the devalue package's tests read.",
+  "scripts": {
+    "generate": "node generate.mjs > sdk.json"
+  },
+  "dependencies": {
+    "@workflow/core": "5.13.0",
+    "@workflow/errors": "5.3.1",
+    "@workflow/serde": "5.0.1"
+  }
+}
