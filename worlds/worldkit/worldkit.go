@@ -13,9 +13,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/stream"
 	"github.com/eriicafes/go-workflow/internal/webhook"
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -149,14 +149,14 @@ func webhookHandler(world worlds.World) http.Handler {
 		// body that is not coming. A resume that is refused leaves the
 		// stream unreferenced in the run.
 		if len(body) > 0 {
-			request.Body = &devalue.StreamRef{Name: worlds.NewStreamName(), Type: devalue.StreamTypeBytes, Framing: devalue.ByteStreamFraming}
-			if err := webhook.WriteByteStream(ctx, world, hook.RunID, request.Body.Name, body); err != nil {
+			request.Body = &stream.Ref{Name: worlds.NewStreamName(), Type: stream.TypeBytes, Framing: stream.FramedV1}
+			if err := stream.WriteBytes(ctx, world, hook.RunID, request.Body.Name, body); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
 		}
 		if metadata.Manual {
-			request.ResponseWritable = &devalue.StreamRef{Name: worlds.NewStreamName()}
+			request.ResponseWritable = &stream.Ref{Name: worlds.NewStreamName()}
 		}
 		options, err := worlds.HookPayloadOptions(ctx, worlds.NewClient(world), hook)
 		if err != nil {
@@ -234,7 +234,7 @@ func writeWebhookResponse(ctx context.Context, w http.ResponseWriter, world worl
 			body = response.Body.BodyInit
 		} else {
 			var err error
-			if body, err = webhook.ReadByteStream(ctx, world, runID, *response.Body); err != nil {
+			if body, err = stream.ReadBytes(ctx, world, runID, *response.Body); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}

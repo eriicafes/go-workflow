@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/eriicafes/go-workflow/internal/devalue"
+	"github.com/eriicafes/go-workflow/internal/stream"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/internal/webhook"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -76,7 +76,7 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 	}
 	createHook("hook_public", "public", true, nil)
 	createHook("hook_internal", "internal", false, nil)
-	createHook("hook_static", "static", true, webhook.Metadata{Response: &webhook.Response{Status: http.StatusCreated, Header: http.Header{"X-Webhook": {"static"}}, Body: &devalue.StreamRef{BodyInit: []byte("ack")}}})
+	createHook("hook_static", "static", true, webhook.Metadata{Response: &webhook.Response{Status: http.StatusCreated, Header: http.Header{"X-Webhook": {"static"}}, Body: &stream.Ref{BodyInit: []byte("ack")}}})
 
 	handler := http.NewServeMux()
 	handler.Handle(worldkit.WebhookPath+"{token}", worldkit.Webhook(world))
@@ -129,7 +129,7 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 		if err := worlds.DecodePayload(worlds.DecodeHookReceived(event.Data), nil, &request); err != nil || request.Method != http.MethodPatch || request.Body == nil || request.URL != "http://example.com"+worldkit.WebhookPath+"public" {
 			t.Fatalf("request = %+v err=%v", request, err)
 		}
-		body, err := webhook.ReadByteStream(ctx, world, runWebhook, *request.Body)
+		body, err := stream.ReadBytes(ctx, world, runWebhook, *request.Body)
 		if err != nil || string(body) != "payload" {
 			t.Fatalf("body = %q err=%v", body, err)
 		}

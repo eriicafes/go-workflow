@@ -1,13 +1,10 @@
 // Package webhook holds the values a webhook's requests are recorded as:
 // the Request that resumes its hook, the Response it answers with and its
-// metadata, and the streams a request's body and a manual response are
-// written to.
+// metadata, and the writing and reading of a manual webhook's response.
 package webhook
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,6 +13,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
+	"github.com/eriicafes/go-workflow/internal/stream"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -35,7 +33,7 @@ func URL(baseURL, token string) string {
 	return strings.TrimRight(baseURL, "/") + Path + url.PathEscape(token)
 }
 
-// streamPollWait is how long one read of a webhook's stream waits.
+// streamPollWait is how long one read of a response stream waits.
 const streamPollWait = time.Second
 
 // Request is the Request value that resumes a webhook's hook.
@@ -45,10 +43,10 @@ type Request struct {
 	Header http.Header
 	// Body is the request body's byte stream, or nil for a request without
 	// one.
-	Body *devalue.StreamRef
+	Body *stream.Ref
 	// ResponseWritable is the stream a manual webhook's response is written
 	// to, or nil for a webhook that does not respond manually.
-	ResponseWritable *devalue.StreamRef
+	ResponseWritable *stream.Ref
 }
 
 // MarshalPayload encodes the request as a Request value.
@@ -58,10 +56,10 @@ func (r Request) MarshalPayload() (any, error) {
 		value["headers"] = http.Header{}
 	}
 	if r.Body != nil {
-		value["body"] = r.Body.Reduce(devalue.ReadableStreamType)
+		value["body"] = r.Body.Reduce(stream.ReadableType)
 	}
 	if r.ResponseWritable != nil {
-		value["responseWritable"] = r.ResponseWritable.Reduce(devalue.WritableStreamType)
+		value["responseWritable"] = r.ResponseWritable.Reduce(stream.WritableType)
 	}
 	return devalue.Reduced{Type: "Request", Value: value}, nil
 }
@@ -80,10 +78,10 @@ func (r *Request) UnmarshalPayload(decode func(any) error) error {
 	r.URL, _ = fields["url"].(string)
 	r.Header, _ = fields["headers"].(http.Header)
 	var err error
-	if r.Body, err = devalue.ParseStreamRef(fields["body"], devalue.ReadableStreamType); err != nil {
+	if r.Body, err = stream.ParseRef(fields["body"], stream.ReadableType); err != nil {
 		return err
 	}
-	r.ResponseWritable, err = devalue.ParseStreamRef(fields["responseWritable"], devalue.WritableStreamType)
+	r.ResponseWritable, err = stream.ParseRef(fields["responseWritable"], stream.WritableType)
 	return err
 }
 
@@ -95,7 +93,7 @@ type Response struct {
 	Header     http.Header
 	// Body is the response body, a ReadableStream made from it or naming a
 	// byte stream of the run.
-	Body *devalue.StreamRef
+	Body *stream.Ref
 }
 
 // MarshalPayload encodes the response as a Response value.
@@ -114,7 +112,7 @@ func (r Response) MarshalPayload() (any, error) {
 	}
 	value := map[string]any{"type": "default", "url": "", "status": status, "statusText": statusText, "headers": header, "body": nil, "redirected": false}
 	if r.Body != nil {
-		value["body"] = r.Body.Reduce(devalue.ReadableStreamType)
+		value["body"] = r.Body.Reduce(stream.ReadableType)
 	}
 	return devalue.Reduced{Type: "Response", Value: value}, nil
 }
@@ -135,7 +133,7 @@ func (r *Response) UnmarshalPayload(decode func(any) error) error {
 	r.StatusText, _ = fields["statusText"].(string)
 	r.Header, _ = fields["headers"].(http.Header)
 	var err error
-	r.Body, err = devalue.ParseStreamRef(fields["body"], devalue.ReadableStreamType)
+	r.Body, err = stream.ParseRef(fields["body"], stream.ReadableType)
 	return err
 }
 
@@ -181,16 +179,6 @@ func (m *Metadata) UnmarshalPayload(decode func(any) error) error {
 		return fmt.Errorf("%w: respondWith is %T", worlds.ErrPayloadInvalid, respondWith)
 	}
 	return nil
-}
-
-// WriteByteStream writes data to a new byte stream of runID in one framed
-// chunk, and closes it.
-func WriteByteStream(ctx context.Context, world worlds.World, runID worlds.RunID, name string, data []byte) error {
-	frame := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(data)), uint32(len(data)))
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: append(frame, data...)}); err != nil {
-		return err
-	}
-	return world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: name})
 }
 
 // WriteResponse writes response as the response to a manual
@@ -254,45 +242,6 @@ func ReadResponse(ctx context.Context, world worlds.World, runID worlds.RunID, n
 		}
 		if err := ctx.Err(); err != nil {
 			return Response{}, err
-		}
-	}
-}
-
-// ReadByteStream returns the whole of a byte stream of runID once it is
-// closed, unframing a framed one, or the body of a ReadableStream made from
-// one in memory.
-func ReadByteStream(ctx context.Context, reader interface {
-	StreamsGetChunks(context.Context, worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error)
-}, runID worlds.RunID, ref devalue.StreamRef) ([]byte, error) {
-	if ref.Name == "" {
-		return bytes.Clone(ref.BodyInit), nil
-	}
-	var out []byte
-	cursor := ""
-	for {
-		page, err := reader.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: ref.Name, Cursor: cursor, Wait: streamPollWait})
-		if err != nil {
-			return nil, err
-		}
-		for _, chunk := range page.Data {
-			if ref.Framing != devalue.ByteStreamFraming {
-				out = append(out, chunk.Data...)
-				continue
-			}
-			frames, err := worlds.SplitStreamFrames(chunk.Data)
-			if err != nil {
-				return nil, err
-			}
-			for _, frame := range frames {
-				out = append(out, frame...)
-			}
-		}
-		if page.Done && !page.HasMore {
-			return out, nil
-		}
-		cursor = page.Cursor
-		if err := ctx.Err(); err != nil {
-			return nil, err
 		}
 	}
 }
