@@ -174,3 +174,16 @@ func TestSDKALockTickMessageIsReadAsATickOnly(t *testing.T) {
 		t.Fatalf("run message = %+v, %v, want a run's message", run, err)
 	}
 }
+
+// TestHealthCheckReadsTheEarlierNameOfItsProbe checks a health check that
+// names its probe runId, as callers released before probeRunId do, probes
+// that run.
+func TestHealthCheckReadsTheEarlierNameOfItsProbe(t *testing.T) {
+	var payload worlds.QueuePayload
+	if err := payload.UnmarshalJSON([]byte(`{"__healthCheck":true,"correlationId":"c","runId":"wrun_a"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if payload.HealthCheck == nil || payload.HealthCheck.ProbeRunID != "wrun_a" {
+		t.Fatalf("payload = %+v, want a health check probing wrun_a", payload)
+	}
+}
