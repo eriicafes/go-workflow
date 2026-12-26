@@ -17,10 +17,12 @@ func writeNode(node any) []byte {
 }
 
 // writer flattens nodes into devalue's array. Equal primitives share one
-// index, as devalue's stringify gives them.
+// index, as devalue's stringify gives them, and so does a shared node
+// wherever it recurs.
 type writer struct {
 	values     [][]byte
 	primitives map[string]int
+	shared     map[*shared]int
 }
 
 func (w *writer) add(node any) int {
@@ -29,6 +31,16 @@ func (w *writer) add(node any) int {
 		return indexUndefined
 	case special:
 		return int(node)
+	case *shared:
+		if index, ok := w.shared[node]; ok {
+			return index
+		}
+		if w.shared == nil {
+			w.shared = map[*shared]int{}
+		}
+		index := w.add(node.node)
+		w.shared[node] = index
+		return index
 	}
 	if literal, ok := primitiveLiteral(node); ok {
 		if index, ok := w.primitives[string(literal)]; ok {
@@ -68,6 +80,13 @@ func (w *writer) add(node any) int {
 	case Typed:
 		out = append(append(append(out, '['), quoteString(node.Type)...), ',')
 		out = append(strconv.AppendInt(out, int64(w.add(node.Value)), 10), ']')
+	case *frozen:
+		out = append(append(append(out, '['), quoteString(FrozenTag)...), ',')
+		out = strconv.AppendInt(out, int64(w.add(node.value)), 10)
+		if node.token != "" {
+			out = append(append(out, ','), quoteString(node.token)...)
+		}
+		out = append(out, ']')
 	}
 	w.values[index] = out
 	return index

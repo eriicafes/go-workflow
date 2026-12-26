@@ -111,7 +111,13 @@ Wrap the state a workflow passes from step to step in `workflow.Frozen[T]`
 (`workflow.Freeze(v)`, `.Value()`), as a JavaScript workflow freezes it:
 a frozen step argument or result is stored as its changes from the version
 it was made from, as the Workflow SDK stores frozen values, rather than
-whole each time.
+whole each time. A frozen value has an identity, as a JavaScript object
+has: the value a step returned, passed on, is known for the version it was
+read as, while `Freeze` makes a new value, however equal. Its pointers, maps
+and slices keep their identities too, so keep the parts state carries from
+version to version as pointers, maps or slices. Within one payload, a
+pointer, map, slice or frozen value is encoded once wherever it recurs and
+decoded as one Go value.
 
 A flow delivery runs the first few steps it declares itself, without a
 separate step delivery, and queues the rest. Failed attempts are retried

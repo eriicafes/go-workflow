@@ -92,6 +92,9 @@ type Execution struct {
 	// when the workflow recovers its panic.
 	exitCause error
 	suspended bool
+	// identities holds the identities of the values the core handed the
+	// workflow from its state, which its step arguments keep.
+	identities *devalue.Identities
 	// keys are the run's payload keys, loaded once for step code.
 	keysOnce sync.Once
 	keys     *worlds.RunKeys
@@ -115,6 +118,7 @@ func newExecution(ctx context.Context, world worlds.World, run protocol.RunInfo,
 
 		rateFailures: make(map[string]*protocol.Timestamp),
 		locks:        make(map[string]*lockJobs),
+		identities:   devalue.NewIdentities(),
 	}
 	if len(jobs) > 0 && jobs[0].StartWorkflow != nil {
 		e.clock = timeOf(jobs[0].StartWorkflow.At)
@@ -338,9 +342,11 @@ func (e *Execution) EncodePayload(value any) ([]byte, error) {
 }
 
 // EncodeStepArgs encodes a step's arguments for the native core, its
-// frozen values marked.
+// frozen values marked, and the values the core handed over from its state
+// marked with their identities.
 func (e *Execution) EncodeStepArgs(value any) ([]byte, error) {
-	text, err := devalue.MarshalContext(devalue.WithFrozenMarks(context.Background()), value)
+	ctx := devalue.WithIdentities(devalue.WithFrozenMarks(context.Background()), e.identities)
+	text, err := devalue.MarshalContext(ctx, value)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +363,7 @@ func (e *Execution) DecodePayload(data []byte, value any) error {
 	if !ok {
 		return errors.New("workflow: a value of the native core lacks its devl prefix")
 	}
-	return devalue.Unmarshal(text, value)
+	return devalue.UnmarshalContext(devalue.WithIdentities(context.Background(), e.identities), text, value)
 }
 
 // command sends a command to the native core and returns its reply. A reply

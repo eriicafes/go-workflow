@@ -116,6 +116,9 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		MaxQueueDelayMs: maxQueueDelay(r.world),
 		Registry:        registry(functions),
 		Limits:          limits(ctx),
+		// Values the core hands over from the run's state keep their
+		// identities (devalue.Identities, Frozen).
+		FrozenIdentity: true,
 	}
 	if environments, ok := r.world.(worlds.Environments); ok {
 		start.Environment = environments.Environment()

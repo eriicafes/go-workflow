@@ -174,6 +174,19 @@ func (p *parser) buildTyped(typ string, rest []any) (any, error) {
 			return nil, fmt.Errorf("%w: empty boxed value", ErrInvalid)
 		}
 		return p.ref(rest[0])
+	case FrozenTag:
+		node := &frozen{value: Undefined{}}
+		if len(rest) > 0 {
+			value, err := p.ref(rest[0])
+			if err != nil {
+				return nil, err
+			}
+			node.value = value
+		}
+		if len(rest) > 1 {
+			node.token, _ = rest[1].(string)
+		}
+		return node, nil
 	case "Set":
 		if len(rest) != 1 {
 			// devalue's own Set: every entry is a reference.

@@ -45,6 +45,26 @@ func addPlainItem(_ context.Context, in plainItem) (frozenCart, error) {
 	return in.Cart, nil
 }
 
+type refrozenCartInput struct {
+	Items []string
+}
+
+func (refrozenCartInput) Workflow(frozenCart) {}
+
+// fillRefrozenCart freezes a new copy of the cart before each step: each
+// copy is a new value, however equal to the one the step returned.
+func fillRefrozenCart(ctx context.Context, input refrozenCartInput) (frozenCart, error) {
+	cart := Freeze(frozenCart{})
+	for _, item := range input.Items {
+		copied := Freeze(frozenCart{Items: slices.Clone(cart.Value().Items)})
+		var err error
+		if cart, err = Step(ctx, addFrozenItem, frozenItem{Cart: copied, Item: item}); err != nil {
+			return frozenCart{}, err
+		}
+	}
+	return cart.Value(), nil
+}
+
 func fillCart(ctx context.Context, input frozenCartInput) (frozenCart, error) {
 	if input.Freeze {
 		cart := Freeze(frozenCart{})
@@ -121,6 +141,57 @@ func TestFrozenStepValuesAreStoredAsStateReferences(t *testing.T) {
 			if refs != freeze {
 				t.Fatalf("freeze %v: step %d input %q output %q", freeze, i, step.Input, step.Output)
 			}
+		}
+	}
+}
+
+// A frozen value a step returned is passed on as a reference to the
+// version it was read as; an equal value frozen anew is a new value,
+// written whole, as the Workflow SDK writes a new object.
+func TestFrozenValuesAreKnownByIdentity(t *testing.T) {
+	registry := new(Registry)
+	Register(registry, fillCart)
+	Register(registry, fillRefrozenCart)
+	RegisterStep(registry, addFrozenItem)
+	world := testsupport.New(t, registry)
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(NewContext(context.Background(), NewClient(world)), 30*time.Second)
+	defer cancel()
+	items := []string{"a", "b", "c"}
+	for _, refreeze := range []bool{false, true} {
+		var run *Run[frozenCart]
+		var err error
+		if refreeze {
+			run, err = Start(ctx, refrozenCartInput{Items: items})
+		} else {
+			run, err = Start(ctx, frozenCartInput{Items: items, Freeze: true})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cart, err := run.Value(ctx); err != nil || !slices.Equal(cart.Items, items) {
+			t.Fatalf("refreeze %v: cart = %+v, %v", refreeze, cart, err)
+		}
+		steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The first step's cart is new, so it is written whole. Steps can
+		// share a creation time, so count rather than order them.
+		var refs int
+		for _, step := range steps.Data {
+			if strings.Contains(string(step.Input), `"ref"`) {
+				refs++
+			} else if !strings.Contains(string(step.Input), `"full"`) {
+				t.Fatalf("refreeze %v: input %q holds no state record", refreeze, step.Input)
+			}
+		}
+		want := len(steps.Data) - 1
+		if refreeze {
+			want = 0
+		}
+		if refs != want {
+			t.Fatalf("refreeze %v: %d of %d step inputs are references, want %d", refreeze, refs, len(steps.Data), want)
 		}
 	}
 }

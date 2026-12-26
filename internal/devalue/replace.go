@@ -45,7 +45,7 @@ func ReplaceReduced(ctx context.Context, data []byte, types []string, replace fu
 		if err != nil {
 			return nil, err
 		}
-		decoded, err := (decoder{ctx: ctx}).nodeAny(node)
+		decoded, err := newDecoder(ctx).nodeAny(node)
 		if err != nil {
 			return nil, err
 		}
@@ -60,7 +60,7 @@ func ReplaceReduced(ctx context.Context, data []byte, types []string, replace fu
 		if !ok {
 			continue
 		}
-		encoded, err := (encoder{ctx: ctx}).encodeNode(reflect.ValueOf(replacement), nil)
+		encoded, err := newEncoder(ctx).encodeNode(reflect.ValueOf(replacement))
 		if err != nil {
 			return nil, err
 		}
