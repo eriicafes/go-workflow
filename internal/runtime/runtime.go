@@ -36,6 +36,9 @@ type Runtime struct {
 	// ahead at a time other than the occurredAt it was sent, as the SDK's
 	// disableRunAheadFor: the deliveries started after run no run-ahead.
 	runAheadDisabled atomic.Bool
+	// memories is what the process remembers of the World's runs between
+	// their deliveries.
+	memories memories
 	// Now is the Runtime's clock. Nil is a Store World's clock, else
 	// time.Now.
 	Now func() time.Time
@@ -112,6 +115,9 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	if done.DisableRunAhead {
 		r.runAheadDisabled.Store(true)
 	}
+	if runID, ok := orchestratorRun(message); ok && done.Memory != nil {
+		r.memories.set(runID, *done.Memory)
+	}
 	if message.WorkflowInvoke != nil && message.WorkflowInvoke.StepID == "" {
 		span.turbo(done.Turbo, done.TurboSkippedMessageAgeMs)
 	}
@@ -168,6 +174,11 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	}
 	if environments, ok := r.world.(worlds.Environments); ok {
 		start.Environment = environments.Environment()
+	}
+	if runID, ok := orchestratorRun(message); ok {
+		if memory := r.memories.get(runID); memory != (protocol.RunMemory{}) {
+			start.Memory = &memory
+		}
 	}
 	store, _ := r.world.(worlds.Store)
 	if store != nil {
@@ -595,4 +606,13 @@ func (r *Runtime) capabilities() worlds.Capabilities {
 		capabilities.ConsumedThrough = false
 	}
 	return capabilities
+}
+
+// orchestratorRun returns the run of an orchestrator message.
+func orchestratorRun(message worlds.QueuePayload) (string, bool) {
+	invoke := message.WorkflowInvoke
+	if invoke == nil || invoke.StepID != "" {
+		return "", false
+	}
+	return string(invoke.RunID), true
 }
