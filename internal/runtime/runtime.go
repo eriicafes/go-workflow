@@ -86,6 +86,9 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	}
 	r.reportRunEnds(ctx, done.RunEnded)
 	span.lingered(done.Lingered)
+	if message.WorkflowInvoke != nil && message.WorkflowInvoke.StepID == "" {
+		span.turbo(done.Turbo, done.TurboSkippedMessageAgeMs)
+	}
 	switch outcome := done.Outcome; {
 	case outcome.Ack != nil:
 		return worlds.QueueHandlerResult{}, nil
