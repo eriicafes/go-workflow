@@ -106,7 +106,7 @@ func (e *encoder) encodeNode(v reflect.Value) (any, error) {
 		}
 		return Typed{reduced.Type, value}, nil
 	case timeType:
-		return Typed{"Date", v.Interface().(time.Time).UTC().Format("2006-01-02T15:04:05.000Z")}, nil
+		return Typed{"Date", dateText(v.Interface().(time.Time))}, nil
 	case bigIntType:
 		value := v.Interface().(big.Int)
 		return Typed{"BigInt", value.String()}, nil
@@ -386,4 +386,15 @@ func (e *encoder) encodeStruct(v reflect.Value) (any, error) {
 		object.Set(field.name, node)
 	}
 	return object, nil
+}
+
+// dateText returns t as JavaScript's toISOString writes it: a year outside
+// 0 to 9999 is written with its sign and six digits.
+func dateText(t time.Time) string {
+	t = t.UTC()
+	rest := t.Format("-01-02T15:04:05.000Z")
+	if year := t.Year(); year < 0 || year > 9999 {
+		return fmt.Sprintf("%+07d", year) + rest
+	}
+	return t.Format("2006") + rest
 }

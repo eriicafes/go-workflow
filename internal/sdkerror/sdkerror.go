@@ -34,6 +34,9 @@ type Error struct {
 	Name string `json:"name,omitempty"`
 	// Message is the message property.
 	Message string `json:"message"`
+	// Stack is the stack property, when the error has one: an error read
+	// from a payload the SDK wrote keeps it. Go errors have none.
+	Stack *string `json:"stack,omitempty"`
 	// Fields are the error's other properties, in order, as JSON: a Go
 	// error's data, or the fields of the SDK's type.
 	Fields []Field `json:"fields,omitempty"`
@@ -45,6 +48,10 @@ type Error struct {
 type Field struct {
 	Name  string          `json:"name"`
 	Value json.RawMessage `json:"value"`
+	// Node is the property's value as read from a payload, which a payload
+	// written again holds in place of Value: it keeps what JSON cannot,
+	// such as undefined, Errors and Dates. It is nil for fields made in Go.
+	Node any `json:"-"`
 }
 
 // dataField is the property that holds a Go error's JSON encoding.

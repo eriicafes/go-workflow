@@ -430,12 +430,33 @@ func decodeTime(node any, v reflect.Value) error {
 	if text == "." {
 		return fmt.Errorf("%w: invalid Date", ErrInvalid)
 	}
-	parsed, err := time.Parse(time.RFC3339Nano, text)
+	parsed, err := parseDate(text)
 	if err != nil {
 		return fmt.Errorf("%w: Date: %v", ErrInvalid, err)
 	}
 	v.Set(reflect.ValueOf(parsed))
 	return nil
+}
+
+// parseDate reads a Date's text, including the signed six-digit years
+// JavaScript writes for years outside 0 to 9999.
+func parseDate(text string) (time.Time, error) {
+	if text == "" || (text[0] != '+' && text[0] != '-') {
+		return time.Parse(time.RFC3339Nano, text)
+	}
+	if len(text) < 7 {
+		return time.Time{}, fmt.Errorf("cannot parse %q", text)
+	}
+	year, err := strconv.Atoi(text[:7])
+	if err != nil {
+		return time.Time{}, fmt.Errorf("cannot parse %q: %v", text, err)
+	}
+	// A leap year holds every month and day a Date can have.
+	parsed, err := time.Parse(time.RFC3339Nano, "2000"+text[7:])
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Date(year, parsed.Month(), parsed.Day(), parsed.Hour(), parsed.Minute(), parsed.Second(), parsed.Nanosecond(), time.UTC), nil
 }
 
 func decodeBigInt(node any) (*big.Int, error) {
