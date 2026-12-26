@@ -76,6 +76,43 @@ func TestLimitsReadThePollIntervalsFromTheEnvironment(t *testing.T) {
 	}
 }
 
+func TestOptimizationsReadTheSDKsSwitchesFromTheEnvironment(t *testing.T) {
+	show := func(flag *bool) string {
+		if flag == nil {
+			return "unset"
+		}
+		if *flag {
+			return "true"
+		}
+		return "false"
+	}
+	for _, test := range []struct {
+		name, turbo, inline, background string
+		wantTurbo, wantInline, wantBack string
+	}{
+		{name: "unset", wantTurbo: "unset", wantInline: "unset", wantBack: "unset"},
+		{name: "off", turbo: "FALSE", inline: "0", background: "false", wantTurbo: "false", wantInline: "false", wantBack: "false"},
+		{name: "on", turbo: "1", inline: "true", background: "TRUE", wantTurbo: "true", wantInline: "true", wantBack: "true"},
+		{name: "other", turbo: "yes", inline: "maybe", background: "2", wantTurbo: "true", wantInline: "unset", wantBack: "unset"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("WORKFLOW_TURBO", test.turbo)
+			t.Setenv("WORKFLOW_OPTIMISTIC_INLINE_START", test.inline)
+			t.Setenv("WORKFLOW_OPTIMISTIC_BACKGROUND_START", test.background)
+			got := optimizations()
+			if show(got.Turbo) != test.wantTurbo {
+				t.Errorf("Turbo = %s, want %s", show(got.Turbo), test.wantTurbo)
+			}
+			if show(got.OptimisticInlineStart) != test.wantInline {
+				t.Errorf("OptimisticInlineStart = %s, want %s", show(got.OptimisticInlineStart), test.wantInline)
+			}
+			if show(got.OptimisticBackgroundStart) != test.wantBack {
+				t.Errorf("OptimisticBackgroundStart = %s, want %s", show(got.OptimisticBackgroundStart), test.wantBack)
+			}
+		})
+	}
+}
+
 func TestLimitsReadTheInlineStepLimitsFromTheEnvironment(t *testing.T) {
 	for _, test := range []struct {
 		name, steps, timeout, margin string

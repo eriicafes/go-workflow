@@ -116,6 +116,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		MaxQueueDelayMs: maxQueueDelay(r.world),
 		Registry:        registry(functions),
 		Limits:          limits(ctx),
+		Optimizations:   optimizations(),
 		// Values the core hands over from the run's state keep their
 		// identities (devalue.Identities, Frozen).
 		FrozenIdentity: true,

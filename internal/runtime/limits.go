@@ -40,6 +40,35 @@ func limits(ctx context.Context) *protocol.Limits {
 	}
 }
 
+// optimizations returns the runtime optimizations the environment turns on
+// or off, as the Workflow SDK reads them: WORKFLOW_TURBO is on unless 0 or
+// false, and WORKFLOW_OPTIMISTIC_INLINE_START and
+// WORKFLOW_OPTIMISTIC_BACKGROUND_START are set by 0, 1, false or true, in
+// any case. An empty or other value leaves a setting to the SDK's default.
+func optimizations() *protocol.Optimizations {
+	o := &protocol.Optimizations{
+		OptimisticInlineStart:     envFlag("WORKFLOW_OPTIMISTIC_INLINE_START"),
+		OptimisticBackgroundStart: envFlag("WORKFLOW_OPTIMISTIC_BACKGROUND_START"),
+	}
+	if os.Getenv("WORKFLOW_TURBO") != "" {
+		flag := envFlag("WORKFLOW_TURBO")
+		o.Turbo = new(flag == nil || *flag)
+	}
+	return o
+}
+
+// envFlag returns the setting the variable name makes: false for 0 or false,
+// true for 1 or true, in any case, and nil for anything else.
+func envFlag(name string) *bool {
+	switch strings.ToLower(os.Getenv(name)) {
+	case "0", "false":
+		return new(false)
+	case "1", "true":
+		return new(true)
+	}
+	return nil
+}
+
 // envSeconds returns the seconds the variable name sets, in milliseconds, as
 // the Workflow SDK's envNumber reads them, or nil for the native core's
 // default: a value that isn't a finite number, or an integer when integer
