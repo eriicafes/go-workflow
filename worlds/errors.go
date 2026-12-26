@@ -50,6 +50,10 @@ var (
 	// ErrEventInvalid is returned when an event, event ID, or event cursor is
 	// malformed or names an unknown event type.
 	ErrEventInvalid = errors.New("workflow: event is invalid")
+	// ErrInvalidArgument is returned for a query argument a World cannot
+	// use, such as a malformed cursor or a filter its backend does not
+	// support.
+	ErrInvalidArgument = errors.New("workflow: invalid argument")
 	// ErrEntityConflict reports an event that repeats one the run's log
 	// already holds, such as a second step_created or wait_completed for
 	// the same step or wait. What the event records is already in the log.

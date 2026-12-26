@@ -190,7 +190,7 @@ func (w *World) listEvents(ctx context.Context, runID worlds.RunID, correlationI
 	if pagination.Cursor != "" {
 		slot, err := worlds.EventSlot(worlds.EventID(pagination.Cursor))
 		if err != nil {
-			return worlds.PaginatedResponse[worlds.Event]{}, errInvalidCursor
+			return worlds.PaginatedResponse[worlds.Event]{}, invalidCursor(pagination.Cursor)
 		}
 		if descending {
 			q.where("id < " + q.arg(worlds.EventIDForSlot(slot)))

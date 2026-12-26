@@ -125,7 +125,7 @@ func TestOffsetPage(t *testing.T) {
 	if err != nil || len(page.Data) != 1 || page.HasMore || page.Cursor != "3" {
 		t.Fatalf("second = %#v err=%v", page, err)
 	}
-	if _, err := offsetPage(values, worlds.PaginationOptions{Cursor: "x"}); !errors.Is(err, errInvalidCursor) {
+	if _, err := offsetPage(values, worlds.PaginationOptions{Cursor: "x"}); !errors.Is(err, worlds.ErrInvalidArgument) {
 		t.Fatalf("invalid cursor err = %v", err)
 	}
 }

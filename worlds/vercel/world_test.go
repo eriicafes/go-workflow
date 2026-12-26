@@ -514,14 +514,14 @@ func TestRunFilterRefusals(t *testing.T) {
 	worldsList, _, _ := newWorlds(t, 1)
 	world, ctx := worldsList[0], context.Background()
 	statuses := []worlds.Status{worlds.StatusRunning, worlds.StatusCompleted}
-	if _, err := world.RunsList(ctx, worlds.RunsListParams{Status: statuses}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.RunsList(ctx, worlds.RunsListParams{Status: statuses}); !errors.Is(err, worlds.ErrInvalidArgument) {
 		t.Fatalf("RunsList by two statuses: %v", err)
 	}
-	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{Status: statuses}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{Status: statuses}); !errors.Is(err, worlds.ErrInvalidArgument) {
 		t.Fatalf("analytics RunsList by two statuses: %v", err)
 	}
 	start := time.Now()
-	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{StartTime: &start}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{StartTime: &start}); !errors.Is(err, worlds.ErrInvalidArgument) {
 		t.Fatalf("analytics RunsList with one bound: %v", err)
 	}
 }

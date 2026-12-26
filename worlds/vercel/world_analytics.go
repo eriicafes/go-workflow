@@ -53,9 +53,9 @@ func setWindow(query url.Values, start, end *time.Time) error {
 	case start == nil && end == nil:
 		return nil
 	case start == nil || end == nil:
-		return fmt.Errorf("%w: the Vercel backend needs both StartTime and EndTime, or neither", worlds.ErrEventInvalid)
+		return fmt.Errorf("%w: StartTime and EndTime must be set together", worlds.ErrInvalidArgument)
 	case start.After(*end):
-		return fmt.Errorf("%w: StartTime is after EndTime", worlds.ErrEventInvalid)
+		return fmt.Errorf("%w: StartTime is after EndTime", worlds.ErrInvalidArgument)
 	}
 	query.Set("startTime", start.UTC().Format(time.RFC3339Nano))
 	query.Set("endTime", end.UTC().Format(time.RFC3339Nano))
@@ -89,7 +89,7 @@ func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListP
 	case 1:
 		query.Set("status", string(input.Status[0]))
 	default:
-		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, fmt.Errorf("%w: the Vercel backend filters analytics runs by one status", worlds.ErrEventInvalid)
+		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, fmt.Errorf("%w: more than one status", worlds.ErrInvalidArgument)
 	}
 	if err := setWindow(query, input.StartTime, input.EndTime); err != nil {
 		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err

@@ -744,7 +744,7 @@ func workflowFunction[In worlds.Workflow[Out], Out any](fn func(context.Context,
 		}
 		encoded, err := execution.EncodePayload(output)
 		if err != nil {
-			return nil, fmt.Errorf("workflow: encode %s output: %w", name, err)
+			return nil, &worlds.SerializationError{Message: "Failed to serialize workflow return value", Cause: err}
 		}
 		return encoded, nil
 	})
@@ -1068,7 +1068,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		}
 		text, err := devalue.Marshal(arguments(input))
 		if err != nil {
-			return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
+			return nil, &worlds.SerializationError{Message: "Failed to serialize workflow arguments", Cause: err}
 		}
 		// The readers of this run's streams name copies the step that
 		// creates the child pipes, named from the run's seed so a replay
@@ -1104,7 +1104,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	}()
 	text, err := devalue.MarshalContext(withPayloadStreams(ctx, streams), arguments(input))
 	if err != nil {
-		return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
+		return nil, &worlds.SerializationError{Message: "Failed to serialize workflow arguments", Cause: err}
 	}
 	// The client caches the World's capabilities, so this costs a request
 	// once per client.

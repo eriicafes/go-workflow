@@ -3,6 +3,7 @@ package postgresworld
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -13,8 +14,6 @@ import (
 )
 
 const txAttempts = 5
-
-var errInvalidCursor = errors.New("workflow/postgres: invalid cursor")
 
 // inTx runs fn in a transaction and retries serialization failures and
 // deadlocks, which Postgres may raise between concurrent row-locking writers.
@@ -127,7 +126,7 @@ func offsetPage[T any](values []T, pagination worlds.PaginationOptions) (worlds.
 	if pagination.Cursor != "" {
 		value, err := strconv.Atoi(pagination.Cursor)
 		if err != nil || value < 0 {
-			return worlds.PaginatedResponse[T]{}, errInvalidCursor
+			return worlds.PaginatedResponse[T]{}, invalidCursor(pagination.Cursor)
 		}
 		start = min(value, len(values))
 	}
@@ -153,4 +152,10 @@ func collect[T any](rows pgx.Rows, scan func(pgx.Row) (T, error)) ([]T, error) {
 		values = append(values, value)
 	}
 	return values, rows.Err()
+}
+
+// invalidCursor returns the error of a page asked for at cursor, which the
+// World did not write.
+func invalidCursor(cursor string) error {
+	return fmt.Errorf("%w: cursor %q", worlds.ErrInvalidArgument, cursor)
 }

@@ -216,7 +216,7 @@ func (w *World) WaitForSleep(ctx context.Context, run Run, options ...WaitOption
 		return false, nil
 	})
 	if err != nil {
-		return "", fmt.Errorf("workflowtest: WaitForSleep: %w: no pending sleep found for run %s", err, runID)
+		return "", waitError(err, fmt.Sprintf("no pending sleep of run %s", runID))
 	}
 	return correlationID, nil
 }
@@ -271,7 +271,7 @@ func (w *World) WaitForHook(ctx context.Context, run Run, options ...WaitForHook
 		if option.NotHookID != "" {
 			fmt.Fprintf(&filter, " other than %q", option.NotHookID)
 		}
-		return worlds.Hook{}, fmt.Errorf("workflowtest: WaitForHook: %w: no pending hook found for run %s%s", err, runID, filter.String())
+		return worlds.Hook{}, waitError(err, fmt.Sprintf("no pending hook of run %s%s", runID, filter.String()))
 	}
 	return found, nil
 }
@@ -363,4 +363,13 @@ func last[T any](options []T) T {
 		option = options[len(options)-1]
 	}
 	return option
+}
+
+// waitError returns the error of a wait that found nothing, missing, and
+// ended with err.
+func waitError(err error, missing string) error {
+	if errors.Is(err, ErrWaitTimeout) {
+		return fmt.Errorf("%w: %s", err, missing)
+	}
+	return fmt.Errorf("workflowtest: %s: %w", missing, err)
 }

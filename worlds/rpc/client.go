@@ -96,7 +96,7 @@ func callRPC(ctx context.Context, client *http.Client, endpoint, method string, 
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("workflow: RPC request failed with %s", response.Status)
+		return fmt.Errorf("workflow: RPC %s returned %s", method, response.Status)
 	}
 	var envelope wireResponse
 	if err := cbor.NewDecoder(response.Body).Decode(&envelope); err != nil {

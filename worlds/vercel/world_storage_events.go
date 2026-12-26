@@ -112,7 +112,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	// An attr_set whose data is over the backend's limit is refused before
 	// it is sent.
 	if size := worlds.AttrSetDataSize(input.Event.Data); input.Event.EventType == worlds.EventTypeAttrSet && size > worlds.MaxAttrSetDataBytes {
-		return worlds.EventResult{}, fmt.Errorf("%w: %w: attr_set data is %d bytes, over %d", worlds.ErrAttributeInvalid, worlds.ErrEventInvalid, size, worlds.MaxAttrSetDataBytes)
+		return worlds.EventResult{}, &matchedError{err: fmt.Errorf("workflow/vercel: attr_set data is %d bytes, over %d", size, worlds.MaxAttrSetDataBytes), matches: []error{worlds.ErrAttributeInvalid, worlds.ErrEventInvalid}}
 	}
 	meta, payload, err := encodeEvent(input.Event)
 	if err != nil {

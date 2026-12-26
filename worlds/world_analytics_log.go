@@ -450,7 +450,7 @@ func keyPage[T any](values []T, pagination PaginationOptions, key func(T) string
 	if pagination.Cursor != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(pagination.Cursor)
 		if err != nil {
-			return PaginatedResponse[T]{}, fmt.Errorf("%w: invalid cursor %q", ErrEventInvalid, pagination.Cursor)
+			return PaginatedResponse[T]{}, fmt.Errorf("%w: cursor %q", ErrInvalidArgument, pagination.Cursor)
 		}
 		after := string(raw)
 		start = len(values)

@@ -1032,7 +1032,7 @@ func conformSDKRunsList(t *testing.T, world worlds.World) {
 		}
 		// Vercel's backend filters runs by one status, and refuses several as
 		// invalid.
-		if page, err := world.RunsList(ctx, worlds.RunsListParams{WorkflowName: name, Status: []worlds.Status{worlds.StatusPending, worlds.StatusRunning}}); !errors.Is(err, worlds.ErrEventInvalid) && (err != nil || len(page.Data) != 1) {
+		if page, err := world.RunsList(ctx, worlds.RunsListParams{WorkflowName: name, Status: []worlds.Status{worlds.StatusPending, worlds.StatusRunning}}); !errors.Is(err, worlds.ErrInvalidArgument) && (err != nil || len(page.Data) != 1) {
 			t.Fatalf("pending or running runs = %+v err = %v", page.Data, err)
 		}
 		if page := list(t, worlds.RunsListParams{WorkflowName: name, Status: []worlds.Status{}}); len(page.Data) != 0 {

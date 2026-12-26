@@ -286,7 +286,7 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worl
 	}
 	if len(input.Status) > 1 {
 		// The backend filters by one status, so more are refused.
-		return worlds.PaginatedResponse[worlds.Run]{}, fmt.Errorf("%w: the Vercel backend filters runs by one status", worlds.ErrEventInvalid)
+		return worlds.PaginatedResponse[worlds.Run]{}, fmt.Errorf("%w: more than one status", worlds.ErrInvalidArgument)
 	}
 	var status worlds.Status
 	if len(input.Status) == 1 {

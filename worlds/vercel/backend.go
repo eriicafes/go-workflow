@@ -798,7 +798,7 @@ func classify(err error, eventType worlds.EventType) error {
 		// The cancellation is refused as one of a finished run is, and a
 		// creation as a candidate that is never admitted.
 		if eventType == worlds.EventTypeRunCancelled {
-			return fmt.Errorf("%w: %w: %v", worlds.ErrEntityConflict, &worlds.RunExpiredError{}, err)
+			return &matchedError{err: err, matches: []error{worlds.ErrEntityConflict, &worlds.RunExpiredError{}}}
 		}
 		return fmt.Errorf("%w: %v", worlds.ErrStartHookRejected, err)
 	case api.Status == http.StatusConflict && api.Code == "hook-force-claimed":
@@ -829,7 +829,7 @@ func classify(err error, eventType worlds.EventType) error {
 			// A transition from, or a creation on, a finished run: a 409,
 			// returned as a conflict that is also a RunExpiredError, where a
 			// finished run's other refusals are a 410's RunExpiredError.
-			return fmt.Errorf("%w: %w: %v", worlds.ErrEntityConflict, &worlds.RunExpiredError{}, err)
+			return &matchedError{err: err, matches: []error{worlds.ErrEntityConflict, &worlds.RunExpiredError{}}}
 		}
 		switch eventType {
 		case worlds.EventTypeRunCreated:
@@ -850,7 +850,7 @@ func classify(err error, eventType worlds.EventType) error {
 		return fmt.Errorf("%w: %v", &worlds.RunExpiredError{}, err)
 	case api.Status == http.StatusBadRequest && api.Code == "validation-error" && (eventType == worlds.EventTypeRunCreated || eventType == worlds.EventTypeRunStarted || eventType == worlds.EventTypeAttrSet):
 		// The backend refuses a run's or an attr_set's attributes.
-		return fmt.Errorf("%w: %w: %v", worlds.ErrAttributeInvalid, worlds.ErrEventInvalid, err)
+		return &matchedError{err: err, matches: []error{worlds.ErrAttributeInvalid, worlds.ErrEventInvalid}}
 	case api.Status == http.StatusBadRequest || api.Status == http.StatusUnprocessableEntity || api.Status == http.StatusRequestEntityTooLarge:
 		return fmt.Errorf("%w: %v", worlds.ErrEventInvalid, err)
 	}
@@ -868,3 +868,13 @@ func notFound(err error, want error) error {
 func pathEscape(value string) string { return url.PathEscape(value) }
 
 func itoa(value int) string { return strconv.Itoa(value) }
+
+// matchedError is err, a refusal, matching the errors of the worlds package
+// it maps to without adding their text.
+type matchedError struct {
+	err     error
+	matches []error
+}
+
+func (e *matchedError) Error() string   { return e.err.Error() }
+func (e *matchedError) Unwrap() []error { return append([]error{e.err}, e.matches...) }

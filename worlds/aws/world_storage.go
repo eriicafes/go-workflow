@@ -391,7 +391,7 @@ func decodeCursor(cursor string) (map[string]string, error) {
 		err = json.Unmarshal(data, &values)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("workflow/aws: invalid cursor %q", cursor)
+		return nil, fmt.Errorf("%w: cursor %q", worlds.ErrInvalidArgument, cursor)
 	}
 	return values, nil
 }

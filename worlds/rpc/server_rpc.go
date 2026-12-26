@@ -91,6 +91,7 @@ var rpcErrors = []rpcErrorKind{
 	rpcLockRefusal(worlds.LockNotHeld),
 	rpcLockRefusal(worlds.LockCallUnknown),
 	rpcSentinel("event_invalid", "invalid_argument", worlds.ErrEventInvalid),
+	rpcSentinel("invalid_argument", "invalid_argument", worlds.ErrInvalidArgument),
 	rpcSentinel("entity_conflict", "conflict", worlds.ErrEntityConflict),
 	rpcSentinel("wait_completion_out_of_band", "conflict", worlds.ErrWaitCompletionOutOfBand),
 	rpcType[*worlds.RunNotSupportedError]("run_not_supported", "invalid_argument"),

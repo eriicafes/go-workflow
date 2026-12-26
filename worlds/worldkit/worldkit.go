@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -93,18 +94,18 @@ func webhookHandler(world worlds.World) http.Handler {
 			return
 		}
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			webhookError(ctx, w, token, hook.RunID, err, http.StatusInternalServerError)
 			return
 		}
 		runtime.TraceHookResume(span, hook)
 		keys, err := worlds.RunKeysFor(ctx, world, hook.RunID, hook.ResumeContext.DeploymentID)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			webhookError(ctx, w, token, hook.RunID, err, http.StatusInternalServerError)
 			return
 		}
 		var metadata webhook.Metadata
 		if err := worlds.DecodePayload(hook.Metadata, keys, &metadata); err != nil {
-			http.Error(w, fmt.Errorf("workflow: decode webhook metadata: %w", err).Error(), http.StatusInternalServerError)
+			webhookError(ctx, w, token, hook.RunID, fmt.Errorf("workflow: decode webhook metadata: %w", err), http.StatusInternalServerError)
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, webhookRequestMaxBytes))
@@ -114,7 +115,7 @@ func webhookHandler(world worlds.World) http.Handler {
 				http.Error(w, worlds.ErrWebhookRequestTooLarge.Error(), http.StatusRequestEntityTooLarge)
 				return
 			}
-			http.Error(w, fmt.Errorf("workflow: read webhook body: %w", err).Error(), http.StatusBadRequest)
+			webhookError(ctx, w, token, hook.RunID, fmt.Errorf("workflow: read webhook body: %w", err), http.StatusBadRequest)
 			return
 		}
 		request := webhook.Request{Method: r.Method, URL: requestURL(r), Header: r.Header.Clone()}
@@ -124,7 +125,7 @@ func webhookHandler(world worlds.World) http.Handler {
 		if len(body) > 0 {
 			request.Body = &stream.Ref{Name: worlds.NewStreamName(), Type: stream.TypeBytes, Framing: stream.FramedV1}
 			if err := stream.WriteBytes(ctx, world, hook.RunID, request.Body.Name, body); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				webhookError(ctx, w, token, hook.RunID, err, http.StatusInternalServerError)
 				return
 			}
 		}
@@ -133,12 +134,12 @@ func webhookHandler(world worlds.World) http.Handler {
 		}
 		options, err := worlds.HookPayloadOptions(ctx, worlds.NewClient(world), hook)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			webhookError(ctx, w, token, hook.RunID, err, http.StatusInternalServerError)
 			return
 		}
 		payload, err := worlds.EncodePayload(request, options)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			webhookError(ctx, w, token, hook.RunID, err, http.StatusInternalServerError)
 			return
 		}
 		if _, err = worlds.ResumeHook(ctx, world, hook, payload, ""); err != nil {
@@ -158,7 +159,7 @@ func webhookHandler(world worlds.World) http.Handler {
 					status, err = http.StatusInternalServerError, lookupErr
 				}
 			}
-			http.Error(w, err.Error(), status)
+			webhookError(ctx, w, token, hook.RunID, err, status)
 			return
 		}
 		switch {
@@ -169,7 +170,7 @@ func webhookHandler(world worlds.World) http.Handler {
 				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 					status = http.StatusGatewayTimeout
 				}
-				http.Error(w, err.Error(), status)
+				webhookError(ctx, w, token, hook.RunID, err, status)
 				return
 			}
 			writeWebhookResponse(ctx, w, world, hook.RunID, response)
@@ -208,7 +209,7 @@ func writeWebhookResponse(ctx context.Context, w http.ResponseWriter, world worl
 		} else {
 			var err error
 			if body, err = stream.ReadBytes(ctx, world, runID, *response.Body); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				webhookError(ctx, w, "", runID, err, http.StatusInternalServerError)
 				return
 			}
 		}
@@ -224,4 +225,20 @@ func writeWebhookResponse(ctx context.Context, w http.ResponseWriter, world worl
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
+}
+
+// webhookError answers a webhook request that failed with status. A
+// refusal the requester can act on, a hook that is not found or was taken
+// over, is answered with its message. Any other failure is answered with
+// the status's text and logged, so the body holds nothing of the World's
+// internals.
+func webhookError(ctx context.Context, w http.ResponseWriter, token string, runID worlds.RunID, err error, status int) {
+	if status == http.StatusNotFound || status == http.StatusServiceUnavailable {
+		http.Error(w, err.Error(), status)
+		return
+	}
+	if status >= http.StatusInternalServerError {
+		slog.ErrorContext(ctx, "workflow: webhook request failed", "token", token, "runId", runID, "status", status, "error", err)
+	}
+	http.Error(w, http.StatusText(status), status)
 }
