@@ -66,7 +66,8 @@ func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime
 func WithConcurrency(n int) RuntimeOption
 func WithBaseURL(baseURL string) RuntimeOption
 func Webhook(world worlds.World) http.Handler
-func WithHealthCheck(handler http.Handler) http.Handler
+func WithHealthCheck(world worlds.World, handler http.Handler) http.Handler
+func HealthCheck(ctx context.Context, world worlds.World, options HealthCheckOptions) (HealthCheckResult, error)
 func (*Runtime) Execute(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 ```
 
@@ -101,7 +102,9 @@ their metadata. Each World passes its own `Config.BaseURL`.
 `Webhook` serves the webhook requests of a World's runs; mount it at
 `WebhookPath+"{token}"`. `WithHealthCheck` wraps an app's flow route, mounted
 at `FlowPath`, to answer a request with a `__health` query parameter as the
-Workflow SDK's `withHealthCheck` does. Each World package's `Webhook` and
+Workflow SDK's `withHealthCheck` does, with the World's spec version.
+`HealthCheck` probes a deployment through a World's queue (see Base URL and
+health checks). Each World package's `Webhook` and
 `Flow` are built on them.
 
 `Runtime.Execute` handles one delivery of a `QueuePayload`, with the
@@ -761,14 +764,46 @@ and no stream reads reports it.
 func NormalizeBaseURL(value string) (string, error)
 
 // package worldkit
-func WithHealthCheck(handler http.Handler) http.Handler
+func WithHealthCheck(world worlds.World, handler http.Handler) http.Handler
+func HealthCheck(ctx context.Context, world worlds.World, options HealthCheckOptions) (HealthCheckResult, error)
+
+type HealthCheckOptions struct {
+	Timeout      time.Duration // 30 seconds when zero
+	DeploymentID string        // the deployment to check; the World's own when empty
+	RunID        worlds.RunID  // the run about to be created, whose public key the answer carries
+	Namespace    string        // the deployment's queue namespace; WORKFLOW_QUEUE_NAMESPACE when empty
+}
+
+type HealthCheckResult struct {
+	Healthy                   bool
+	Latency                   time.Duration
+	SpecVersion               int
+	WorkflowCoreVersion       string
+	NodeVersion               string
+	EncryptionPublicKey       string
+	HookResumeInputVersion    int
+	ChildRunCompletionVersion int
+	Format                    protocol.HealthCheckFormat // json, or text for a deployment before the JSON answer
+	DynamicWorkflowVersion    int
+	Capabilities              *worlds.Capabilities
+}
 ```
 
 `NormalizeBaseURL` validates an app's base URL and removes its trailing slash.
 `worldkit.WithHealthCheck` wraps an app's flow route, `/.well-known/workflow/v1/flow`,
 to answer a request with a `__health` query parameter as a Workflow SDK app
-does: `{"healthy": true, "endpoint": <path>, "specVersion": ...}` with CORS
-headers. A nil handler answers other requests with 404.
+does: `{"healthy": true, "endpoint": <path>, "specVersion": ...,
+"workflowCoreVersion": ...}` with CORS headers, `specVersion` the version the
+World declares (`worlds.DeclaredSpecVersion`), and 204 to an `OPTIONS`
+preflight. A nil handler answers other requests with 404.
+
+`worldkit.HealthCheck` checks a deployment as the Workflow SDK's `healthCheck`
+does: it queues a probe on the World's queue, which passes the deployment's
+protection, and reads the stream the deployment's flow route answers it on
+until the answer arrives or the timeout passes, reading again every 100 ms.
+It returns an error when the probe could not be queued, no answer arrived in
+time, or the context ended. The native core makes the probe and reads the
+answer.
 
 ## Payloads
 

@@ -74,7 +74,7 @@ one `worldkit.NewRuntime(world)` (`worlds.BoundExecutor` pairs them), setting
 again after a Timeout (a handoff when zero), and retries on an error.
 A World that delivers over HTTP posts each delivery to the app's flow route,
 `worldkit.FlowPath`, as the Workflow SDK's queue does, and its `Flow` serves that
-route and answers `?__health` as `worldkit.WithHealthCheck` does. Store the message and its
+route and answers `?__health` as `worldkit.WithHealthCheck(world, handler)` does. Store the message and its
 `QueueOptions` unchanged, and keep the same message ID on every redelivery.
 
 Run the adapter's tests and relevant conformance tests; use `-race` for local

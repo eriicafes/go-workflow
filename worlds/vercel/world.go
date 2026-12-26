@@ -281,5 +281,5 @@ func Flow(world *World, executor worlds.Executor) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	return worldkit.WithHealthCheck(&consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.config.BaseURL))}.Execute})
+	return worldkit.WithHealthCheck(world, &consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.config.BaseURL))}.Execute})
 }

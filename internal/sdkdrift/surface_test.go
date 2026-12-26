@@ -114,6 +114,7 @@ func TestSDKSurfaceIsAccountedFor(t *testing.T) {
 	identifiers, err := GoIdentifiers(map[string]string{
 		"workflow": filepath.Join("..", ".."),
 		"worlds":   filepath.Join("..", "..", "worlds"),
+		"worldkit": filepath.Join("..", "..", "worlds", "worldkit"),
 		"rpc":      filepath.Join("..", "..", "worlds", "rpc"),
 		"protocol": protocolDir(t),
 	})

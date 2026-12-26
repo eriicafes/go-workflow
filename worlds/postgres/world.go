@@ -433,7 +433,7 @@ func Flow(world *World, executor worlds.Executor) http.Handler {
 	}
 	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.baseURL))}
 	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
-	return worldkit.WithHealthCheck(flowroute.RequireKey(route, func(presented string) bool {
+	return worldkit.WithHealthCheck(world, flowroute.RequireKey(route, func(presented string) bool {
 		return flowroute.SameKey(presented, world.queueKey)
 	}))
 }

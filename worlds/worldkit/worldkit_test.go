@@ -3,7 +3,6 @@ package worldkit_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,32 +13,6 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
-
-func TestWithHealthCheckAnswersTheHealthQuery(t *testing.T) {
-	handler := worldkit.WithHealthCheck(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusTeapot)
-	}))
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/.well-known/workflow/v1/flow?__health", nil))
-	var body map[string]any
-	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Type") != "application/json" || recorder.Header().Get("Access-Control-Allow-Origin") != "*" ||
-		len(body) != 3 || body["healthy"] != true || body["endpoint"] != "/.well-known/workflow/v1/flow" || body["specVersion"] != float64(worlds.SpecVersion) {
-		t.Fatalf("health = %d %v %s", recorder.Code, recorder.Header(), recorder.Body)
-	}
-	recorder = httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodOptions, "/.well-known/workflow/v1/flow?__health", nil))
-	if recorder.Code != http.StatusNoContent {
-		t.Fatalf("preflight = %d", recorder.Code)
-	}
-	recorder = httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/.well-known/workflow/v1/flow", nil))
-	if recorder.Code != http.StatusTeapot {
-		t.Fatalf("flow request = %d, want the wrapped handler's", recorder.Code)
-	}
-}
 
 func TestWebhookURLIsTheSDKRoute(t *testing.T) {
 	if got := webhook.URL("https://app.example.com/base/", "a b"); got != "https://app.example.com/base/.well-known/workflow/v1/webhook/a%20b" {

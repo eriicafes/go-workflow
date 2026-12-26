@@ -183,7 +183,7 @@ mux.Handle(worldkit.WebhookPath+"{token}", worldkit.Webhook(world))
 `worldkit.WebhookPath`, outside the prefix, authorized by the token in their URL,
 `<BaseURL>/.well-known/workflow/v1/webhook/<token>`. A World that delivers
 over HTTP posts to the app's flow route at `worldkit.FlowPath`, and wraps the
-handler that executes them with `worldkit.WithHealthCheck`. The built-in World
+handler that executes them with `worldkit.WithHealthCheck(world, handler)`. The built-in World
 packages export these as `RPC`, `Webhook`, and `Flow`.
 
 ## Conformance

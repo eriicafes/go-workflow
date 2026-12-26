@@ -1,0 +1,15 @@
+# Exports of the Workflow SDK's workflow/runtime module (packages/workflow
+# src/runtime.ts), each mapped to the Go identifier that mirrors it or
+# skipped with a reason:
+#
+#   <export> = <package>.<identifier>
+#   <export> -- <reason>
+
+createWorld -- builds the World WORKFLOW_TARGET_WORLD names; a Go app opens its World with the World package's constructor.
+getWorld -- the process's World; a Go app holds its World and puts a Client in the context with workflow.NewContext.
+getWorldHandlers -- the build-time World accessor of framework integrations; a Go app builds no bundles.
+HealthCheckOptions = worldkit.HealthCheckOptions
+HealthCheckResult = worldkit.HealthCheckResult
+healthCheck = worldkit.HealthCheck
+setWorld -- sets the process's World; a Go app puts a Client in the context with workflow.NewContext.
+workflowEntrypoint -- the flow route of an SDK app's bundle; each Go World package's Flow serves the flow route.

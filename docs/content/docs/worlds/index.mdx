@@ -60,7 +60,10 @@ World has no `RPC`, since the process that serves its World serves that:
 | `Flow(world, executor)` | the World's deliveries: the app's flow route at `/.well-known/workflow/v1/flow` (`worldkit.FlowPath`) for the local, Postgres and remote Worlds, the Vercel Queues consumer, and the SQS Lambda handler |
 
 A flow route answers a request with a `__health` query parameter as the
-Workflow SDK's `withHealthCheck` does (`worldkit.WithHealthCheck`).
+Workflow SDK's `withHealthCheck` does (`worldkit.WithHealthCheck`), with the
+World's spec version. `worldkit.HealthCheck` checks a deployment as the SDK's
+`healthCheck` does, with a probe through the World's queue that its flow
+route answers on a stream.
 
 The webhook route is outside the prefix, at the Workflow SDK's path. An app
 mounts each handler on its own mux:

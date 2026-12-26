@@ -609,6 +609,16 @@ func continuousTrace(ctx context.Context) bool {
 	return TraceModeFromEnv() == TraceContinuous && trace.SpanContextFromContext(ctx).IsValid()
 }
 
+// QueueParams returns the World's form of input, a message the core made
+// outside a delivery, such as a health check's probe.
+func QueueParams(input protocol.QueueInput) (worlds.QueueParams, error) {
+	message, err := toQueuePayload(input.Message)
+	if err != nil {
+		return worlds.QueueParams{}, err
+	}
+	return worlds.QueueParams{QueueName: input.QueueName, Message: message, Opts: toQueueOptions(input.Opts)}, nil
+}
+
 // toQueuePayload returns the World's form of a message the core sent, which
 // it holds in CBOR as the RPC does, with times in Unix milliseconds.
 func toQueuePayload(message protocol.QueuePayload) (worlds.QueuePayload, error) {
