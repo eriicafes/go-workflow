@@ -44,7 +44,7 @@ func callWorld(ctx context.Context, world worlds.World, request protocol.WorldCa
 func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCall) (protocol.WorldResult, error) {
 	switch {
 	case request.RunsGet != nil:
-		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(request.RunsGet.Input.RunID), ResolveData: worlds.ResolveDataAll})
+		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(request.RunsGet.Input.RunID), ResolveData: worlds.ResolveData(request.RunsGet.Input.ResolveData)})
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
