@@ -95,6 +95,9 @@ func appendChain(nodes []*Error, err error) []*Error {
 	goType := reflect.TypeOf(err)
 	node := &Error{Message: err.Error()}
 	if registered, ok := byGoType[goType]; ok {
+		if registered.message != nil {
+			node.Message = registered.message(err)
+		}
 		node.Fields = registered.fields(err)
 		if registered.named {
 			node.Name = registered.typ
@@ -285,6 +288,9 @@ type registration struct {
 	name    string
 	fields  func(error) []Field
 	restore func(target any, recorded *Error)
+	// message returns the message an error is recorded with, when it is
+	// not its Error text.
+	message func(error) string
 }
 
 var (
@@ -315,6 +321,14 @@ func RegisterNamed[T error](name string, fields func(T) []Field, restore func(ta
 	registered := newRegistration(name, fields, restore)
 	registered.named = true
 	byName[name], byGoType[registered.goType] = registered, registered
+}
+
+// RegisterMessage records errors of type T, registered with Register or
+// RegisterNamed, with the message message returns instead of their Error
+// text, as the SDK words them. RegisterMessage is called from init
+// functions, after T is registered.
+func RegisterMessage[T error](message func(T) string) {
+	byGoType[reflect.TypeFor[T]()].message = func(err error) string { return message(err.(T)) }
 }
 
 // RegisterSentinel records the error value err, and an error that wraps it,

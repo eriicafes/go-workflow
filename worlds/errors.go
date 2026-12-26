@@ -205,6 +205,24 @@ func init() {
 			recorded.Decode("claimedByHookId", &claimed.HookID)
 			*e = claimed
 		})
+	// Hook conflicts and steps that are not registered are recorded with
+	// the Workflow SDK's message, which ends with the link to its docs.
+	sdkerror.RegisterMessage(func(e *HookConflictError) string {
+		if e.Start {
+			return sdkMessage("No run was created: workflow run \""+string(e.RunID)+"\" already owns this hook token", "hook-conflict")
+		}
+		message := "Hook token \"" + e.Token + "\" is already in use by another workflow"
+		if e.RunID != "" {
+			message += " (run \"" + string(e.RunID) + "\")"
+		}
+		return sdkMessage(message, "hook-conflict")
+	})
+	sdkerror.RegisterMessage(func(e *HookForceClaimedError) string {
+		return sdkMessage("Hook token \""+e.Token+"\" was force-claimed by another workflow (run \""+string(e.RunID)+"\")", "hook-force-claimed")
+	})
+	sdkerror.RegisterMessage(func(e *StepNotRegisteredError) string {
+		return sdkMessage(fmt.Sprintf("Step \"%s\" is not registered in the current deployment. This usually indicates a build or bundling issue that caused the step to not be included in the deployment.", e.StepName), "step-not-registered")
+	})
 	sdkerror.Register("RateLimitMaxWaitError",
 		func(e *RateLimitMaxWaitError) []sdkerror.Field {
 			fields := []sdkerror.Field{sdkerror.NewField("key", e.Key)}
@@ -539,7 +557,7 @@ type StepNotRegisteredError struct {
 }
 
 func (e *StepNotRegisteredError) Error() string {
-	return fmt.Sprintf("Step %q is not registered in the current deployment. This usually indicates a build or bundling issue that caused the step to not be included in the deployment.", e.StepName)
+	return fmt.Sprintf("workflow: step %q is not registered", e.StepName)
 }
 
 func (e *StepNotRegisteredError) Fatal() bool { return true }
@@ -882,4 +900,10 @@ func (e *InBandSupersededError) Unwrap() error { return e.Cause }
 func is[E error](err error) bool {
 	_, ok := errors.AsType[E](err)
 	return ok
+}
+
+// sdkMessage returns title as the Workflow SDK frames the message of its
+// error class whose docs are at slug.
+func sdkMessage(title, slug string) string {
+	return title + "\n╰▶ docs: https://workflow-sdk.dev/err/" + slug
 }

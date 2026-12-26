@@ -575,3 +575,27 @@ func TestNamedErrorsAreRecordedWithTheirFields(t *testing.T) {
 		t.Fatalf("recorded MaxEventsExceededError = %+v, read back %+v", recorded, readEvents)
 	}
 }
+
+func TestHookAndStepErrorsAreRecordedWithTheSDKsMessage(t *testing.T) {
+	for _, tc := range []struct {
+		err      error
+		goText   string
+		recorded string
+	}{
+		{&worlds.HookConflictError{Token: "t", RunID: "wrun_1"}, `workflow: hook token "t" is already in use by run wrun_1`, "Hook token \"t\" is already in use by another workflow (run \"wrun_1\")\n╰▶ docs: https://workflow-sdk.dev/err/hook-conflict"},
+		{&worlds.HookConflictError{Token: "t", RunID: "wrun_1", Start: true}, `workflow: run wrun_1 already owns hook token "t"`, "No run was created: workflow run \"wrun_1\" already owns this hook token\n╰▶ docs: https://workflow-sdk.dev/err/hook-conflict"},
+		{&worlds.HookForceClaimedError{Token: "t", RunID: "wrun_2"}, `workflow: hook token "t" was force-claimed by run wrun_2`, "Hook token \"t\" was force-claimed by another workflow (run \"wrun_2\")\n╰▶ docs: https://workflow-sdk.dev/err/hook-force-claimed"},
+		{&worlds.StepNotRegisteredError{StepName: "step//add"}, `workflow: step "step//add" is not registered`, "Step \"step//add\" is not registered in the current deployment. This usually indicates a build or bundling issue that caused the step to not be included in the deployment.\n╰▶ docs: https://workflow-sdk.dev/err/step-not-registered"},
+	} {
+		if got := tc.err.Error(); got != tc.goText {
+			t.Errorf("Error() = %q, want %q", got, tc.goText)
+		}
+		if got := worlds.NewError(tc.err).Message; got != tc.recorded {
+			t.Errorf("recorded message = %q, want %q", got, tc.recorded)
+		}
+	}
+	var conflict *worlds.HookConflictError
+	if recorded := worlds.NewError(&worlds.HookConflictError{Token: "t", RunID: "wrun_1", Start: true}); !errors.As(recorded, &conflict) || conflict.Token != "t" || !conflict.Start {
+		t.Fatalf("read back %+v", conflict)
+	}
+}
