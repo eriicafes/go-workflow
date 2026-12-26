@@ -20,10 +20,11 @@ const maxInlineStepsLimit = 16
 // limits returns the delivery's execution limits, as the Workflow SDK sets
 // them from the environment: the inline step limit, window and margin, the
 // replay timeout, the event ceiling, the longest hop and near-elapsed
-// threshold of waits, and the poll intervals of an orchestrator's feed of
-// its run's log. The native core's defaults apply to
-// the rest. Without WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's
-// deadline as the SDK's follows the runtime deadline.
+// threshold of waits, the poll intervals of an orchestrator's feed of its
+// run's log, the replay retry limits, the most deliveries of a message, the
+// deployment mismatch retries and the rate limit wait. The native core's
+// defaults apply to the rest. Without WORKFLOW_V2_TIMEOUT_MS, the inline
+// window follows ctx's deadline as the SDK's follows the runtime deadline.
 func limits(ctx context.Context) *protocol.Limits {
 	return &protocol.Limits{
 		MaxInlineSteps:           maxInlineSteps(),
@@ -42,6 +43,13 @@ func limits(ctx context.Context) *protocol.Limits {
 		// fails.
 		ReplayDivergenceMaxRetries: envCount("WORKFLOW_REPLAY_DIVERGENCE_MAX_RETRIES"),
 		ReplayTimeoutMaxRetries:    envCount("WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES"),
+		// The most deliveries of a message, which the core clamps to 1
+		// through 48; how often a delivery that reached another deployment
+		// queues its message again; and how far ahead a rate limit slot may
+		// be for an orchestrator to wait for it, 0 for never.
+		MaxDeliveries:                envCount("WORKFLOW_MAX_QUEUE_DELIVERIES"),
+		DeploymentMismatchMaxRetries: envCount("WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES"),
+		RateWait:                     envMillis("WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS"),
 	}
 }
 
