@@ -29,7 +29,7 @@ if err := world.Start(ctx); err != nil {
 
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
@@ -41,7 +41,7 @@ existing pool and leaves it open on `Close`.
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `BaseURL` | `http://localhost:$PORT`, or port 3000 | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
-| `FlowURL` | `core.FlowPath` under `WORKFLOW_LOCAL_BASE_URL`, or under `http://localhost:$PORT` and `BaseURL`'s path | The absolute URL of the app's flow route, which a World opened without an executor posts deliveries to. |
+| `FlowURL` | `worldkit.FlowPath` under `WORKFLOW_LOCAL_BASE_URL`, or under `http://localhost:$PORT` and `BaseURL`'s path | The absolute URL of the app's flow route, which a World opened without an executor posts deliveries to. |
 | `HTTPPrefix` | `/v1/workflow` | Path `RPC(world)` serves the client endpoints under; `/` is the root. |
 | `EncryptionKeys` | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, or none | Dated root keys that encrypt runs' payloads. See [encryption](#encryption). |
 | `EncryptionKeyFunc` | none | Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
@@ -102,14 +102,14 @@ encrypted.
 - **`RPC(world, options...)`**: the RPC and stream endpoints under
   `Config.HTTPPrefix`, with the `rpc.Option`s that protect them.
 - **`Webhook(world)`**: the webhook endpoint; mount it at
-  `core.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`).
+  `worldkit.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`).
 - **`Flow(world, executor)`**: the app's flow route, which a World opened
-  without an executor posts deliveries to; mount it at `core.FlowPath`. It
+  without an executor posts deliveries to; mount it at `worldkit.FlowPath`. It
   serves only deliveries that carry the app's queue key in the
   `x-workflow-auth` header, a key the World generates once and keeps in the
   database for every process sharing it, and answers others with 401.
   `WORKFLOW_QUEUE_AUTH=off` serves every delivery. It answers a request with
-  a `__health` query parameter as `core.WithHealthCheck` does.
+  a `__health` query parameter as `worldkit.WithHealthCheck` does.
 
 When the application and worker share a process, pass the World to
 `workflow.NewClient`. When they are separate, serve `RPC(world)` from the

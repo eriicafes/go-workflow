@@ -9,9 +9,9 @@ import (
 	"os"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/core"
 	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
 	postgresworld "github.com/eriicafes/go-workflow/worlds/postgres"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 func main() {
@@ -38,6 +38,6 @@ func main() {
 	// The World's RPC serves the app's client, and webhooks reach their runs.
 	mux := http.NewServeMux()
 	mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-	mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+	mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 	log.Fatal(http.ListenAndServe(address, mux))
 }

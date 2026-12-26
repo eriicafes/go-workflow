@@ -38,7 +38,7 @@ Entrypoints:
 |---|---|
 | `awsworld.Flow(world, registry)` | SQS Lambda handler that executes workflows |
 | `awsworld.RPC(world)` | CBOR RPC and stream endpoints under `Config.HTTPPrefix` (default `/v1/workflow`) |
-| `awsworld.Webhook(world)` | webhook endpoint; mount it at `core.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`) |
+| `awsworld.Webhook(world)` | webhook endpoint; mount it at `worldkit.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`) |
 
 ```go
 // Queue worker: runs every registered workflow implementation.
@@ -48,7 +48,7 @@ lambda.Start(awsworld.Flow(world, registry))
 // App-facing API: needs no workflow implementations.
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", awsworld.RPC(world))
-mux.Handle(core.WebhookPath+"{token}", awsworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", awsworld.Webhook(world))
 lambda.Start(lambdaurl.Wrap(mux))
 ```
 

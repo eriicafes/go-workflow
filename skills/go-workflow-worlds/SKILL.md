@@ -18,7 +18,7 @@ symbols (`StorageEvents`, `QueueParams`, `QueuePayload`, `Streamer`, `Locks`, or
 
 `World` embeds `Storage`, `Queue`, and `Streamer` and exposes Analytics,
 Capabilities, Features, and DeploymentID. A World passes the app's public URL
-to its runtime with `core.WithBaseURL`; run metadata reports it and webhook
+to its runtime with `worldkit.WithBaseURL`; run metadata reports it and webhook
 URLs are made under it, `<BaseURL>/.well-known/workflow/v1/webhook/<token>`.
 `Capabilities()` returns
 `worlds.Capabilities`, the Workflow SDK's WorldCapabilities, which the runtime
@@ -37,8 +37,8 @@ routes under a prefix, and `rpc.NewClient` returns a `*rpc.Client` that calls
 it; its `Spec` returns the World's `worlds.Spec`: spec version, capabilities
 and features. `worlds/remote` (`remoteworld`) is a World over that RPC. Each
 World package exports `RPC(world, options...)`, its `rpc.Handler` under
-`Config.HTTPPrefix`, `Webhook(world)`, which is `core.Webhook` mounted at
-`core.WebhookPath+"{token}"`, and `Flow`, which executes its deliveries.
+`Config.HTTPPrefix`, `Webhook(world)`, which is `worldkit.Webhook` mounted at
+`worldkit.WebhookPath+"{token}"`, and `Flow`, which executes its deliveries.
 
 Read [backend contracts](references/contracts.md) for the transaction,
 ownership, delivery, lock, rate limit, stream, and retention invariants. Reuse
@@ -67,14 +67,14 @@ invariants rather than exactly-once callback execution.
 For precise delivery control, give the World a queue that holds its
 messages, and execute, acknowledge or redeliver each yourself. A World's consumer hands each delivery's
 `worlds.QueuePayload` and `worlds.QueueMeta` to its `worlds.Executor` with its
-one `core.NewRuntime(world)` (`worlds.BoundExecutor` pairs them), setting
+one `worldkit.NewRuntime(world)` (`worlds.BoundExecutor` pairs them), setting
 `MessageID`, `QueueName`, the 1-based `Attempt` and `DeliveryCount`,
 `CreatedAt` and `DeploymentID` in the meta. It acknowledges a
 `worlds.QueueHandlerResult` without a Timeout, delivers the same message
 again after a Timeout (a handoff when zero), and retries on an error.
 A World that delivers over HTTP posts each delivery to the app's flow route,
-`core.FlowPath`, as the Workflow SDK's queue does, and its `Flow` serves that
-route and answers `?__health` as `core.WithHealthCheck` does. Store the message and its
+`worldkit.FlowPath`, as the Workflow SDK's queue does, and its `Flow` serves that
+route and answers `?__health` as `worldkit.WithHealthCheck` does. Store the message and its
 `QueueOptions` unchanged, and keep the same message ID on every redelivery.
 
 Run the adapter's tests and relevant conformance tests; use `-race` for local

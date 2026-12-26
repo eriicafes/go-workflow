@@ -257,7 +257,7 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 			registry := new(workflow.Registry)
 			workflow.Register(registry, fn)
 			workflow.RegisterStep(registry, increment)
-			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 			// The manual queue executes first, middle, then last before replaying
 			// the flow, so every result is visible when Select compares them.
 			for len(world.Held()) != 0 {

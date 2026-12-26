@@ -61,7 +61,7 @@ if err := world.Start(ctx); err != nil {
 
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
@@ -106,7 +106,7 @@ defer world.Close()
 mux := http.NewServeMux()
 mux.HandleFunc("POST /reports", createReport)
 mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 
 log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, workflow.NewClient(world))))
 ```

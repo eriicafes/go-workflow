@@ -51,7 +51,7 @@ network hop sits between the application and the World. The World runs every
 workflow the imported `workflows` package registers, from
 `workflow.Registered()`. The World's RPC handler is mounted on the
 application's own mux under `/v1/workflow/`, so the web UI can reach it, and
-its webhook handler at `core.WebhookPath+"{token}"`, where webhooks are
+its webhook handler at `worldkit.WebhookPath+"{token}"`, where webhooks are
 served.
 
 ```go
@@ -76,7 +76,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /reports", createReport)
 	mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-	mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+	mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 
 	handler := workflow.Middleware(mux, workflow.NewClient(world))
 	log.Fatal(http.ListenAndServe(":8080", handler))

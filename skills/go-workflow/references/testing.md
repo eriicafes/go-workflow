@@ -21,12 +21,12 @@ workflows whose finished runs are inspected or read later. Check the selected
 World's documentation for whether it supports retention and what it needs.
 
 Mount the World's handlers when providing webhooks or remote RPC:
-`Webhook(world)` at `core.WebhookPath+"{token}"`
+`Webhook(world)` at `worldkit.WebhookPath+"{token}"`
 (`/.well-known/workflow/v1/webhook/{token}`) and `RPC(world)` under
 `/v1/workflow` (or `Config.HTTPPrefix`). Set BaseURL to the app's absolute
 public URL. A World opened without an executor posts deliveries to the app's
 flow route, which `Flow(world, workflow.Registered())` serves at
-`core.FlowPath`. Follow the selected adapter's setup for its worker. The RPC handler has no built-in
+`worldkit.FlowPath`. Follow the selected adapter's setup for its worker. The RPC handler has no built-in
 application authorization, so preserve the application's access controls when
 mounting it.
 

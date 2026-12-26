@@ -163,7 +163,7 @@ handle reads and controls the run with `Value`, `Status`, `Cancel`, and
 Every World package also exports `RPC(world)`, which serves the RPC endpoint
 that clients and the web UI use under `/v1/workflow`, or `Config.HTTPPrefix`,
 and `Webhook(world)`, which serves webhook requests; mount it at the Workflow
-SDK's `/.well-known/workflow/v1/webhook/{token}`, `core.WebhookPath+"{token}"`.
+SDK's `/.well-known/workflow/v1/webhook/{token}`, `worldkit.WebhookPath+"{token}"`.
 `Flow` executes the deliveries of a World that delivers over HTTP or a queue.
 `Config.BaseURL` is the app's public URL, such as `https://app.example.com`,
 which webhook URLs are made under. The local and Postgres Worlds default it to
@@ -187,7 +187,7 @@ if err := world.Start(ctx); err != nil {
 
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-mux.Handle(core.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
@@ -239,7 +239,7 @@ lambda.Start(awsworld.Flow(world, workflow.Registered()))
 // The client-facing function.
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", awsworld.RPC(world))
-mux.Handle(core.WebhookPath+"{token}", awsworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", awsworld.Webhook(world))
 lambdaurl.Start(mux)
 ```
 

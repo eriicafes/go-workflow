@@ -57,7 +57,7 @@ lambda.Start(awsworld.Flow(world, registry))
 // Client-facing API: Function URL, needs no workflow functions.
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", awsworld.RPC(world))
-mux.Handle(core.WebhookPath+"{token}", awsworld.Webhook(world))
+mux.Handle(worldkit.WebhookPath+"{token}", awsworld.Webhook(world))
 lambdaurl.Start(mux)
 ```
 
@@ -67,7 +67,7 @@ lambdaurl.Start(mux)
 | --- | --- |
 | `Flow(world, executor)` | SQS Lambda handler that executes deliveries with `executor`, such as a `workflow.Registry` |
 | `RPC(world, options...)` | the RPC and stream endpoints under `Config.HTTPPrefix` |
-| `Webhook(world)` | the webhook endpoint; mount it at `core.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`) |
+| `Webhook(world)` | the webhook endpoint; mount it at `worldkit.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`) |
 | `CreateTable(ctx, client, name)` | creates the table and waits until it is active |
 
 ## Configuration

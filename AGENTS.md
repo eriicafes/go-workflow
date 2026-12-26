@@ -12,10 +12,12 @@ read them.
 - `*.go` at the root: the `workflow` package that workflow code calls
   (`Register`, `RegisterStep`, `Start`, `Step`, `Sleep`, hooks, webhooks,
   streams, cancellation, `CreateLock`, `CreateRateLimit`).
-- `core/`: the Runtime that executes deliveries through the Workflow SDK's
-  native core (`internal/runtime`), the webhook route's handler and the flow
-  route's health check (`internal/flowroute` holds the flow route's format).
 - `worlds/`: the `World` interface, the logic Worlds share, and the client.
+  - `worlds/worldkit`: what World packages are built with: the Runtime that
+    executes deliveries through the Workflow SDK's native core
+    (`internal/runtime`), the route paths, the webhook route's handler and
+    the flow route's health check (`internal/flowroute` holds the flow
+    route's format).
   - `worlds/rpc`: a World's RPC over HTTP: the handler of its RPC and stream
     routes, and the client that calls them.
   - World backends: `local` (SQLite), `postgres`, `aws` (DynamoDB, SQS,
@@ -40,7 +42,8 @@ read them.
   module's tests of the runtime and of code built on the World contract run
   on, modelled on the Workflow SDK's `test-support/append-only-world.ts`.
   Tests of a World's own behaviour run on that World.
-- `internal/`: `devalue` and `envelope` (the SDK's payload formats),
+- `internal/`: `devalue` (the SDK's payload format, stream references
+  included), `webhook` (the values a webhook's requests are recorded as),
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
   skipped, and that the SDK's World interfaces and exports are mirrored).
 - `worlds/remote/`: the remote World, a World another process serves with

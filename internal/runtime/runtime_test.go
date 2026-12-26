@@ -26,7 +26,7 @@ func TestALoneWorldCallThatPanicsEndsTheProcess(t *testing.T) {
 		}()
 		message := worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_01JQ8Z5K3M4N5P6Q7R8S9T0VWX"}}
 		meta := worlds.QueueMeta{QueueName: "__wkf_workflow_order", MessageID: "msg_1", Attempt: 1}
-		runtime.NewRuntime(world).Execute(context.Background(), worlds.Functions{}, message, meta)
+		runtime.New(world).Execute(context.Background(), worlds.Functions{}, message, meta)
 		os.Exit(4)
 	}
 	command := exec.Command(os.Args[0], "-test.run=^TestALoneWorldCallThatPanicsEndsTheProcess$")

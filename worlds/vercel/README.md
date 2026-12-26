@@ -160,11 +160,11 @@ over HTTP.
 ## Entry points
 
 - **`Flow(world, registry)`**: the Vercel Queues push consumer. It executes
-  workflows and steps, and answers `?__health` as `core.WithHealthCheck` does.
+  workflows and steps, and answers `?__health` as `worldkit.WithHealthCheck` does.
 - **`RPC(world, options...)`**: the RPC and stream endpoints under
   `Config.HTTPPrefix`. Options such as `rpc.WithClientToken` protect them.
 - **`Webhook(world)`**: the token webhooks. Mount it at
-  `/.well-known/workflow/v1/webhook/{token}` (`core.WebhookPath+"{token}"`).
+  `/.well-known/workflow/v1/webhook/{token}` (`worldkit.WebhookPath+"{token}"`).
 
 ## Storage
 

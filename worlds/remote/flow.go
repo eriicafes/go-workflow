@@ -5,15 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 // Flow returns the app's flow route, which executes the deliveries the server
 // pushes with executor. Mount it at /.well-known/workflow/v1/flow, or where
 // the server's Executor posts. It answers a request with a __health query
-// parameter as core.WithHealthCheck does.
+// parameter as worldkit.WithHealthCheck does.
 //
 // Without middleware, the route serves only deliveries that carry the
 // World's token, or every delivery when the World has none. Middleware
@@ -26,7 +26,7 @@ func Flow(world *World, executor worlds.Executor, middleware ...func(http.Handle
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	bound := worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world, core.WithBaseURL(world.baseURL))}
+	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.baseURL))}
 	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
 	if len(middleware) == 0 {
 		middleware = []func(http.Handler) http.Handler{requireToken(world.token)}
@@ -37,7 +37,7 @@ func Flow(world *World, executor worlds.Executor, middleware ...func(http.Handle
 	}
 	// The route refuses a request that is not a delivery before it is
 	// authorized, as the Workflow SDK's does.
-	return core.WithHealthCheck(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	return worldkit.WithHealthCheck(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost {
 			route.ServeHTTP(writer, request)
 			return
@@ -46,10 +46,10 @@ func Flow(world *World, executor worlds.Executor, middleware ...func(http.Handle
 	}))
 }
 
-// Webhook returns the handler of the app's webhook route, core.Webhook,
+// Webhook returns the handler of the app's webhook route, worldkit.Webhook,
 // authorized by the hook token in its URL. Mount it at
-// core.WebhookPath+"{token}".
-func Webhook(world *World) http.Handler { return core.Webhook(world) }
+// worldkit.WebhookPath+"{token}".
+func Webhook(world *World) http.Handler { return worldkit.Webhook(world) }
 
 // requireToken returns middleware that serves only requests that carry
 // token as a bearer token, or every request when token is empty.

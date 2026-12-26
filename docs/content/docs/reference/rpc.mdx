@@ -27,7 +27,7 @@ func WithManifest(manifest worlds.Manifest) Option
 
 `Handler` serves the client endpoints under `prefix`: the RPC at
 `POST <prefix>/rpc`, stream reads, and the stream socket. It does not serve
-webhooks, which [`core.Webhook`](/docs/reference/worlds#functions-and-runtime) and each World's
+webhooks, which [`worldkit.Webhook`](/docs/reference/worlds#functions-and-runtime) and each World's
 `Webhook` serve, or execute deliveries.
 
 The client endpoints are unauthenticated unless an option protects them:

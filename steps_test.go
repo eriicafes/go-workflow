@@ -615,7 +615,7 @@ func TestInlineStepStorageErrorRetriesDeliveryAndCompletesStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	delivery := world.Held()[0]
-	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 	before := inlineCounter.Load()
 	// fn runs, then recording step_completed fails, so the delivery returns
 	// the storage error instead of failing the run.
@@ -714,7 +714,7 @@ func TestInlineStepStorageErrorBeforeItIsCreatedRecordsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}, world.Held()[0]); !retriedFor(err, storageErr) {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}, world.Held()[0]); !retriedFor(err, storageErr) {
 		t.Fatalf("delivery error = %v, want the storage error", err)
 	}
 	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
@@ -752,7 +752,7 @@ func TestInlineStepHandsItsRetryOverOnceItIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := world.Held()[0]
-	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 
 	// The attempt fails, and recording its step_retrying fails, so nothing
 	// hands the retry over.
@@ -962,7 +962,7 @@ func TestBackgroundRunsInlineAndHandsRetriesToStepDeliveries(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+		bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 		stepDeliveries := 0
 		for len(world.Held()) != 0 {
 			message := world.Held()[0]

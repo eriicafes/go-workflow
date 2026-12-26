@@ -783,7 +783,7 @@ func TestDeleteRunsInAStepRetriesFailures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+		bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 		for delivered := 0; delivered < 3 && len(inner.Held()) > 0; delivered++ {
 			message := inner.Held()[0]
 			err := execute(ctx, bound, message)
@@ -1024,7 +1024,7 @@ func TestStartRegion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 	for _, message := range inner.Held() {
 		if message.Message.RunID() != worlds.RunID(parent.ID()) {
 			continue
@@ -1075,7 +1075,7 @@ func TestStartHook(t *testing.T) {
 		if !errors.As(err, &conflict) || conflict.RunID != worlds.RunID(run.ID()) {
 			t.Fatalf("%s: duplicate start error = %v", name, err)
 		}
-		bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+		bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 		for len(world.Held()) != 0 {
 			message := world.Held()[0]
 			if err := execute(ctx, bound, message); err != nil {
@@ -1339,7 +1339,7 @@ func TestStepsIgnoreInheritedClientsButUseExplicitOnes(t *testing.T) {
 	registry2 := new(workflow.Registry)
 	workflow.Register(registry2, fn)
 	workflow.RegisterStep(registry2, startChildren)
-	bound := worlds.BoundExecutor{Executor: registry2, Runtime: runtime.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry2, Runtime: runtime.New(world)}
 	for range 10 {
 		executed := false
 		for _, message := range world.Held() {
@@ -1839,7 +1839,7 @@ func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 	workflow.Register(registry, fn)
 	workflow.RegisterStep(registry, routedStep)
 	t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
-	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 
 	run, err := workflow.Start(ctx, routedInput{})
 	if err != nil {
@@ -1965,7 +1965,7 @@ func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
 	if _, err := inner.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Fatalf("run before its first delivery: %v, want not found", err)
 	}
-	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(world)}
+	bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}
 	for len(inner.Held()) != 0 {
 		message := inner.Held()[0]
 		if err := execute(ctx, bound, message); err != nil {
@@ -2012,7 +2012,7 @@ func TestFirstDeliveryInAnotherEnvironmentIsRefused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.NewRuntime(environmentWorld{lostCreationWorld{inner}, test.consumer})}
+			bound := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(environmentWorld{lostCreationWorld{inner}, test.consumer})}
 			for len(inner.Held()) != 0 {
 				message := inner.Held()[0]
 				if err := execute(ctx, bound, message); err != nil {

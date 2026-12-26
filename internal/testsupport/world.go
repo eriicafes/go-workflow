@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
@@ -39,7 +39,7 @@ const hookRetention = 30 * 24 * time.Hour
 type AppendOnlyWorld struct {
 	options  options
 	executor worlds.Executor
-	runtime  *core.Runtime
+	runtime  *worldkit.Runtime
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -95,7 +95,7 @@ func New(t testing.TB, executor worlds.Executor, options ...Option) *AppendOnlyW
 		w.executor = worlds.Functions{}
 	}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
-	w.runtime = core.NewRuntime(w, core.WithBaseURL(BaseURL))
+	w.runtime = worldkit.NewRuntime(w, worldkit.WithBaseURL(BaseURL))
 	w.queue.inflight = map[string]string{}
 	w.queue.gates = map[string]chan struct{}{}
 	t.Cleanup(func() { _ = w.Close() })
@@ -111,7 +111,7 @@ func (w *AppendOnlyWorld) Close() error {
 }
 
 // Runtime returns the runtime the World executes its deliveries on.
-func (w *AppendOnlyWorld) Runtime() *core.Runtime { return w.runtime }
+func (w *AppendOnlyWorld) Runtime() *worldkit.Runtime { return w.runtime }
 
 // DeploymentID returns DeploymentID: a run's first message creates the run
 // from its run_started only with a deployment.

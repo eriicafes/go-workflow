@@ -1,3 +1,6 @@
+// Package runtime executes deliveries against a World through the Workflow SDK's
+// native core. Runtime makes the World calls the native core asks for, runs the
+// registered steps, and replays the registered workflows on an Execution.
 package runtime
 
 import (
@@ -27,8 +30,8 @@ type Runtime struct {
 	Now func() time.Time
 }
 
-// RuntimeOption configures a Runtime.
-type RuntimeOption func(*Runtime)
+// Option configures a Runtime.
+type Option func(*Runtime)
 
 // WithConcurrency sets how many instances of the native core the Runtime's
 // deliveries run on at once, which it keeps for reuse. It defaults to twice
@@ -36,19 +39,19 @@ type RuntimeOption func(*Runtime)
 // runs on an instance of its own once none of them has been called for
 // 50 ms, such as while every delivery holding one runs a step that waits
 // for another run.
-func WithConcurrency(n int) RuntimeOption {
+func WithConcurrency(n int) Option {
 	return func(r *Runtime) { r.instances = newInstancePool(max(n, 1)) }
 }
 
 // WithBaseURL sets the app's absolute public URL, its origin and any base
 // path, which runs make webhook URLs under and report in their metadata.
-func WithBaseURL(baseURL string) RuntimeOption {
+func WithBaseURL(baseURL string) Option {
 	return func(r *Runtime) { r.baseURL = baseURL }
 }
 
-// NewRuntime returns a Runtime that executes deliveries for runs recorded in
+// New returns a Runtime that executes deliveries for runs recorded in
 // world.
-func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
+func New(world worlds.World, options ...Option) *Runtime {
 	runtime := &Runtime{world: world}
 	for _, option := range options {
 		option(runtime)

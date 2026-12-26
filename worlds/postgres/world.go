@@ -18,9 +18,9 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,7 +36,7 @@ type Config struct {
 	BaseURL string
 	// FlowURL is the absolute URL of the app's flow route, which a World
 	// opened without an executor posts deliveries to. Empty uses
-	// core.FlowPath under WORKFLOW_LOCAL_BASE_URL, or under
+	// worldkit.FlowPath under WORKFLOW_LOCAL_BASE_URL, or under
 	// http://localhost:$PORT and BaseURL's path.
 	FlowURL string
 	// HTTPPrefix is the path RPC serves the client endpoints under, such as
@@ -293,7 +293,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 		deploymentAffinity: config.DeploymentAffinity,
 		clock:              clock,
 	}
-	world.execute = worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world, core.WithBaseURL(world.baseURL))}.Execute
+	world.execute = worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.baseURL))}.Execute
 	if executor == nil {
 		world.execute = world.post
 	}
@@ -394,10 +394,10 @@ func RPC(world *World, options ...rpc.Option) http.Handler {
 	return rpc.Handler(world, world.httpPrefix, options...)
 }
 
-// Webhook returns the handler of the app's webhook route, core.Webhook,
+// Webhook returns the handler of the app's webhook route, worldkit.Webhook,
 // authorized by the hook token in its URL. Mount it at
-// core.WebhookPath+"{token}".
-func Webhook(world *World) http.Handler { return core.Webhook(world) }
+// worldkit.WebhookPath+"{token}".
+func Webhook(world *World) http.Handler { return worldkit.Webhook(world) }
 
 // recoverOnce recovers the active runs unless Config.SkipRecovery or the
 // World already did.
@@ -418,11 +418,11 @@ func (w *World) recoverOnce(ctx context.Context) error {
 }
 
 // Flow returns the app's flow route, which executes deliveries with
-// executor. Mount it at core.FlowPath, where a World opened without an
+// executor. Mount it at worldkit.FlowPath, where a World opened without an
 // executor posts them. It serves only deliveries that carry the app's queue
 // key, which the World generates once and keeps in the database for every
 // process sharing it; WORKFLOW_QUEUE_AUTH=off serves every delivery. It
-// answers a request with a __health query parameter as core.WithHealthCheck
+// answers a request with a __health query parameter as worldkit.WithHealthCheck
 // does.
 //
 // It panics with worlds.ErrNoFunctions when executor holds no functions (see
@@ -431,9 +431,9 @@ func Flow(world *World, executor worlds.Executor) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	bound := worlds.BoundExecutor{Executor: executor, Runtime: core.NewRuntime(world, core.WithBaseURL(world.baseURL))}
+	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.baseURL))}
 	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
-	return core.WithHealthCheck(flowroute.RequireKey(route, func(presented string) bool {
+	return worldkit.WithHealthCheck(flowroute.RequireKey(route, func(presented string) bool {
 		return flowroute.SameKey(presented, world.queueKey)
 	}))
 }

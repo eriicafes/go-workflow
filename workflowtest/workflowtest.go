@@ -77,9 +77,9 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/core"
 	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 // BaseURL is the base URL a World of New makes webhook URLs under.
@@ -288,11 +288,11 @@ func (w *World) Events(ctx context.Context, run Run) ([]worlds.Event, error) {
 // with the webhook's; its method, headers, query and body are kept.
 func (w *World) ResumeWebhook(token string, request *http.Request) *http.Response {
 	request = request.Clone(request.Context())
-	request.URL.Path = core.WebhookPath + token
-	request.URL.RawPath = core.WebhookPath + url.PathEscape(token)
+	request.URL.Path = worldkit.WebhookPath + token
+	request.URL.RawPath = worldkit.WebhookPath + url.PathEscape(token)
 	request.RequestURI = ""
 	recorder := httptest.NewRecorder()
-	core.Webhook(w.World).ServeHTTP(recorder, request)
+	worldkit.Webhook(w.World).ServeHTTP(recorder, request)
 	return recorder.Result()
 }
 
