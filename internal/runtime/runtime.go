@@ -221,8 +221,7 @@ func panicError(recovered any) error {
 func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunction, s *session, invocation protocol.StepInvocation) (outcome protocol.StepOutcome, codeStarted *protocol.Timestamp, span trace.Span) {
 	function, ok := lookupStep(steps, invocation.StepName)
 	if !ok {
-		err := worlds.FatalError{Cause: fmt.Errorf("workflow: step %q is not registered", invocation.StepName)}
-		return failedOutcome(err), nil, nil
+		return failedOutcome(&worlds.StepNotRegisteredError{StepName: invocation.StepName}), nil, nil
 	}
 	// A step scheduled in this delivery sees the values of the context it
 	// was scheduled with, as a direct call would, while the delivery's

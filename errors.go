@@ -54,6 +54,9 @@ type (
 	// RunNotFoundError reports that no run has the requested run ID. It
 	// matches worlds.ErrRunNotFound.
 	RunNotFoundError = worlds.RunNotFoundError
+	// StepNotRegisteredError is the error a step fails with when the
+	// deployment running it has no step of its name. It is fatal.
+	StepNotRegisteredError = worlds.StepNotRegisteredError
 	// MaxEventsExceededError is the error a run fails with when its event
 	// log reaches the most events a run may hold.
 	MaxEventsExceededError = worlds.MaxEventsExceededError

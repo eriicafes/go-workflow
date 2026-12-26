@@ -2,7 +2,7 @@ package workflow
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -114,11 +114,11 @@ func runEnded(ctx context.Context, world worlds.World, end runtime.RunEnd) {
 func runEndCause(ctx context.Context, client Client, end runtime.RunEnd) error {
 	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: end.RunID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
-		return errors.New("workflow: the run's error could not be read")
+		return fmt.Errorf("workflow: read error of run %s: %w", end.RunID, err)
 	}
 	keys, err := client.RunKeys(ctx, worlds.RunKeysParams{RunID: end.RunID, DeploymentID: run.DeploymentID})
 	if err != nil {
-		return errors.New("workflow: the run's error could not be decrypted")
+		return fmt.Errorf("workflow: read keys of run %s: %w", end.RunID, err)
 	}
 	return worlds.DecodeErrorPayload(end.Error, keys)
 }

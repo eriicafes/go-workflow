@@ -138,6 +138,15 @@ func init() {
 			recorded.Decode("runId", &notFound.RunID)
 			*e = notFound
 		})
+	sdkerror.RegisterNamed("StepNotRegisteredError",
+		func(e *StepNotRegisteredError) []sdkerror.Field {
+			return []sdkerror.Field{sdkerror.NewField("stepName", e.StepName)}
+		},
+		func(e **StepNotRegisteredError, recorded *sdkerror.Error) {
+			notRegistered := &StepNotRegisteredError{}
+			recorded.Decode("stepName", &notRegistered.StepName)
+			*e = notRegistered
+		})
 	sdkerror.RegisterNamed("MaxEventsExceededError",
 		func(e *MaxEventsExceededError) []sdkerror.Field {
 			return []sdkerror.Field{
@@ -511,6 +520,20 @@ func (e *RunNotFoundError) Error() string {
 }
 
 func (e *RunNotFoundError) Is(target error) bool { return target == ErrRunNotFound }
+
+// StepNotRegisteredError is the error a step fails with when the
+// deployment running it has no step named StepName. It is fatal, and is
+// recorded as an Error named StepNotRegisteredError with the Workflow SDK's
+// message.
+type StepNotRegisteredError struct {
+	StepName string
+}
+
+func (e *StepNotRegisteredError) Error() string {
+	return fmt.Sprintf("Step %q is not registered in the current deployment. This usually indicates a build or bundling issue that caused the step to not be included in the deployment.", e.StepName)
+}
+
+func (e *StepNotRegisteredError) Fatal() bool { return true }
 
 // MaxEventsExceededError is the error a run fails with when its event log
 // reaches Limit, the most events a run may hold. It matches

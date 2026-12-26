@@ -137,7 +137,7 @@ func (d *delivery) replay(ctx context.Context, jobs []protocol.Job) (protocol.Re
 		run := jobs[0].StartWorkflow.Run
 		function, ok := d.functions.Workflows[run.WorkflowName]
 		if !ok {
-			return protocol.ReplayResult{}, fmt.Errorf("workflow: the core replayed workflow %q, which is not registered", run.WorkflowName)
+			return protocol.ReplayResult{}, fmt.Errorf("%w: %q", worlds.ErrWorkflowNotRegistered, run.WorkflowName)
 		}
 		d.workflow, result, err = startWorkflow(ctx, d.runtime, d.session, function, jobs)
 	} else {

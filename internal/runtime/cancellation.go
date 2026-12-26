@@ -91,7 +91,7 @@ func NewCancelContext(ctx context.Context, execution *Execution) (context.Contex
 func CancelContext(ctx context.Context, ref cancellationReference, cause error) error {
 	execution, ok := ExecutionFromContext(ctx)
 	if !ok || execution.step == "" {
-		return errors.New("workflow: CancelContext runs in a step")
+		return errors.New("workflow: CancelContext can only be called in a step")
 	}
 	if cause == nil {
 		cause = context.Canceled

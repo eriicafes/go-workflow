@@ -557,3 +557,21 @@ func TestSDKALockKeyIsEscapedInErrorMessages(t *testing.T) {
 }
 
 // SDK: packages/errors/src/lock-errors.test.ts > TooEarlyError lockTick > carries the lock tick of a waiting call, and none without one
+
+func TestNamedErrorsAreRecordedWithTheirFields(t *testing.T) {
+	notFound := &worlds.RunNotFoundError{RunID: "wrun_1"}
+	var readRun *worlds.RunNotFoundError
+	if recorded := worlds.NewError(notFound); recorded.Name != "WorkflowRunNotFoundError" || !errors.Is(recorded, worlds.ErrRunNotFound) || !errors.As(recorded, &readRun) || readRun.RunID != "wrun_1" {
+		t.Fatalf("recorded RunNotFoundError = %+v, read back %+v", recorded, readRun)
+	}
+	notRegistered := &worlds.StepNotRegisteredError{StepName: "step//add"}
+	var readStep *worlds.StepNotRegisteredError
+	if recorded := worlds.NewError(notRegistered); recorded.Name != "StepNotRegisteredError" || !errors.As(recorded, &readStep) || readStep.StepName != "step//add" || !worlds.IsFatal(notRegistered) {
+		t.Fatalf("recorded StepNotRegisteredError = %+v, read back %+v", recorded, readStep)
+	}
+	exceeded := &worlds.MaxEventsExceededError{EventCount: 8, Limit: 8}
+	var readEvents *worlds.MaxEventsExceededError
+	if recorded := worlds.NewError(exceeded); recorded.Name != "MaxEventsExceededError" || !errors.Is(recorded, worlds.ErrMaxEventsExceeded) || !errors.As(recorded, &readEvents) || readEvents.Limit != 8 {
+		t.Fatalf("recorded MaxEventsExceededError = %+v, read back %+v", recorded, readEvents)
+	}
+}
