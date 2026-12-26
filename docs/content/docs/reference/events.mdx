@@ -36,7 +36,7 @@ An event's `Data` is the CBOR the native core writes, which Worlds store and
 return as they got it: a map with the Workflow SDK's fields, payloads as byte
 strings, and times as Unix milliseconds. The types below, defined with their
 helpers in `worlds/event_data.go`, and the rate and lock ones in
-`worlds/rate_limits.go` and `worlds/locks.go`, are its JSON view, which the
+`worlds/rate_limits.go` and `worlds/lock_entries.go`, are its JSON view, which the
 Vercel World and World Remote's RPC carry. `worlds.MarshalEventData` and
 `worlds.UnmarshalEventData` convert a type to and from `Data`, and
 `worlds.EventDataJSON` and `worlds.EventDataFromJSON` convert the JSON text.

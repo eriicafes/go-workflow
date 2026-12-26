@@ -199,7 +199,7 @@ Workflow SDK's World rules, run by the native core in sessions on the World's
   `rate_failed` past the call's deadline, which reserves nothing. A
   `rate_acquired` before its slot is a `*worlds.TooEarlyError`; after it, the
   call goes ahead within its grace, is reserved again, or fails.
-- Locks (`worlds/locks.go`): store each key's `LockKeyState`, and each
+- Locks (`worlds/lock_entries.go`): store each key's `LockKeyState`, and each
   call's `LockClosedCall` with its run. A `lock_created` is checked
   (`ErrLockCallInvalid`) and holds a slot, waits in the key's queue, or fails
   with a full waitlist. A `lock_acquired` while the call still waits keeps
