@@ -207,7 +207,7 @@ func endWorkflowRunSpan(span trace.Span, execution *Execution, err error) {
 // the context it was scheduled with, and otherwise the delivery's
 // workflow.execute span.
 func startStepSpan(ctx context.Context, invocation protocol.StepInvocation) (context.Context, trace.Span) {
-	return Tracer().Start(ctx, "step.execute "+worlds.DisplayName(invocation.StepName), trace.WithAttributes(
+	attributes := []attribute.KeyValue{
 		attribute.String("step.name", invocation.StepName),
 		attribute.String("workflow.name", invocation.Run.WorkflowName),
 		attribute.String("workflow.run.id", string(invocation.Run.RunID)),
@@ -215,7 +215,32 @@ func startStepSpan(ctx context.Context, invocation protocol.StepInvocation) (con
 		attribute.Int("step.attempt", int(invocation.Attempt)),
 		attribute.Int("step.max_retries", max(int(invocation.MaxAttempts)-1, 0)),
 		attribute.String("step.status", "running"),
-	))
+	}
+	return Tracer().Start(ctx, "step.execute "+worlds.DisplayName(invocation.StepName), trace.WithAttributes(append(attributes, latencyAttributes(invocation.Latency)...)...))
+}
+
+// latencyAttributes returns the step latency the native core measured for
+// an attempt, as the Workflow SDK sets it on the attempt's span before the
+// step's code runs, or none when the attempt measures none.
+func latencyAttributes(latency *protocol.StepTelemetry) []attribute.KeyValue {
+	if latency == nil {
+		return nil
+	}
+	var attributes []attribute.KeyValue
+	for _, millis := range []struct {
+		name  string
+		value *uint64
+	}{
+		{"step.ttfs_ms", latency.Ttfs},
+		{"step.stso_ms", latency.Stso},
+		{"step.rsfs_ms", latency.Rsfs},
+		{"step.final_scheduling_replay_ms", latency.FinalSchedulingReplay},
+	} {
+		if millis.value != nil {
+			attributes = append(attributes, attribute.Int64(millis.name, int64(min(*millis.value, math.MaxInt64))))
+		}
+	}
+	return append(attributes, attribute.StringSlice("step.latency_optimizations", append([]string{}, latency.Optimizations...)))
 }
 
 // runTraced runs the step's code in a step.execute span, and records how

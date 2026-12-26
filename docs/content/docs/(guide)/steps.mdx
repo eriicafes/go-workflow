@@ -101,6 +101,9 @@ The environment sets these, as in the Workflow SDK:
 | `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS` | The margin, in milliseconds: 60000 by default. |
 | `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` | How often the delivery reads the log's tail without a push, in milliseconds: 2000 by default, 0 for never. |
 | `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` | How often it reads the log's tail while the push is up, in milliseconds: 10000 by default. |
+| `WORKFLOW_TURBO` | Turbo mode, on unless `0` or `false`: a run's first delivery, within 15 seconds of its start, starts the run without reading it and starts its new inline steps while their creation is written. |
+| `WORKFLOW_OPTIMISTIC_INLINE_START` | `0` or `false` turns off starting steps while their start is written, in turbo and in step deliveries. |
+| `WORKFLOW_OPTIMISTIC_BACKGROUND_START` | `1` or `true` has a step delivery's first attempt start the step while its start is written, for a step that may retry. Off by default. |
 
 If the flow dies before an inline step finishes, the next flow of the run
 finds its attempt without a result and runs another. Only one flow of a run

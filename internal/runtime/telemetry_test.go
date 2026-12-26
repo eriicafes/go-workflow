@@ -311,6 +311,13 @@ func TestStepSpansEachAttempt(t *testing.T) {
 		if attributes["workflow.run.id"].AsString() != run.ID() || attributes["step.attempt"].AsInt64() != int64(i+1) || attributes["step.max_retries"].AsInt64() != 1 {
 			t.Fatalf("attributes = %v", span.Attributes)
 		}
+		// The run's first attempt carries the latency the core measured; a
+		// step delivery's measures none.
+		_, ttfs := attributes["step.ttfs_ms"]
+		_, optimizations := attributes["step.latency_optimizations"]
+		if ttfs != (i == 0) || optimizations != (i == 0) {
+			t.Fatalf("latency attributes = %v", span.Attributes)
+		}
 		if attributes["error.category"].AsString() != "retryable" || !attributes["error.retryable"].AsBool() || attributes["step.error.message"].AsString() != "try again" {
 			t.Fatalf("error attributes = %v", span.Attributes)
 		}
