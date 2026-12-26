@@ -85,9 +85,6 @@ type Execution struct {
 	rateFailures map[string]*protocol.Timestamp
 	locks        map[string]*lockJobs
 	held         []HeldSlot
-	// cancelled reports that a Cancel job was applied, with its reason.
-	cancelled    bool
-	cancelReason string
 	// continuations react as jobs are applied.
 	continuations []func()
 	// exitCause is the cause of the first runtime exit, which stands even
@@ -205,10 +202,6 @@ func (e *Execution) DeliveredID() string {
 	return id
 }
 
-// Cancelled reports whether the run was cancelled, as of the jobs applied,
-// with the canceller's reason.
-func (e *Execution) Cancelled() (bool, string) { return e.cancelled, e.cancelReason }
-
 // OnAdvance registers workflow work that becomes runnable as jobs are
 // applied, and runs it once now.
 func (e *Execution) OnAdvance(fn func()) {
@@ -300,10 +293,6 @@ func (e *Execution) apply(job protocol.Job) {
 		e.settled[abortID(id)] = position
 	case job.AttributesSet != nil:
 		e.settled[job.AttributesSet.AttributesID] = position
-	case job.Cancel != nil:
-		e.clock = timeOf(job.Cancel.At)
-		e.cancelled, e.cancelReason = true, job.Cancel.Reason
-		e.settled[cancelID] = position
 	case job.RateAcquired != nil:
 		e.clock = timeOf(job.RateAcquired.At)
 		e.settled[job.RateAcquired.RateID] = position
@@ -436,8 +425,6 @@ type deliveryError struct{ cause error }
 
 func (e deliveryError) Error() string { return e.cause.Error() }
 func (e deliveryError) Unwrap() error { return e.cause }
-
-const cancelID = "cancel"
 
 func hookCreationID(hookID string) string        { return hookID + ":created" }
 func hookClaimedID(hookID string) string         { return hookID + ":claimed" }
