@@ -180,15 +180,19 @@ func HealthCheck(ctx context.Context, world worlds.World, options HealthCheckOpt
 func readHealthCheckAnswer(ctx context.Context, world worlds.World, runID worlds.RunID, name string) ([][]byte, bool) {
 	var chunks [][]byte
 	cursor := ""
+	next := 0
 	for {
+		// A page without a cursor ends at the chunks stored so far, so the
+		// next read starts after the last chunk read.
 		readCtx, cancel := context.WithTimeout(ctx, healthCheckReadTimeout)
-		page, err := world.StreamsGetChunks(readCtx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, Wait: healthCheckReadTimeout})
+		page, err := world.StreamsGetChunks(readCtx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, StartIndex: next, Wait: healthCheckReadTimeout})
 		cancel()
 		if err != nil {
 			return nil, false
 		}
 		for _, chunk := range page.Data {
 			chunks = append(chunks, chunk.Data)
+			next = chunk.Index + 1
 		}
 		if page.Done && !page.HasMore {
 			return chunks, true
