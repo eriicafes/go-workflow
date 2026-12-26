@@ -111,6 +111,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		BaseURL:         r.baseURL,
 		Codec:           worlds.CompressionCodec(),
 		Capabilities:    new(r.world.Capabilities()),
+		SpecVersion:     new(uint32(worlds.DeclaredSpecVersion(r.world))),
 		Methods:         methods(r.world),
 		MaxQueueDelayMs: maxQueueDelay(r.world),
 		Registry:        registry(functions),
