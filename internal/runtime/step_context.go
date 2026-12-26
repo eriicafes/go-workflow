@@ -3,7 +3,13 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/eriicafes/go-workflow/internal/webhook"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -48,18 +54,55 @@ type stepReturn struct {
 	done  bool
 }
 
+// run runs the functions registered to run when the step returns, which
+// store what its writers buffered, within the drain timeout, as the Workflow
+// SDK's settleReleasedStepStreams: past it, it returns the SDK's
+// WorkflowRuntimeError and leaves them to finish in the background.
 func (r *stepReturn) run() error {
 	r.mu.Lock()
 	funcs := r.funcs
 	r.funcs, r.done = nil, true
 	r.mu.Unlock()
-	var errs []error
-	for _, fn := range funcs {
-		if err := fn(); err != nil {
-			errs = append(errs, err)
-		}
+	if len(funcs) == 0 {
+		return nil
 	}
-	return errors.Join(errs...)
+	done := make(chan error, 1)
+	go func() {
+		var errs []error
+		for _, fn := range funcs {
+			if err := fn(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		done <- errors.Join(errs...)
+	}()
+	timeout := stepStreamDrainTimeout()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return &worlds.Error{Name: "WorkflowRuntimeError", Message: fmt.Sprintf("Timed out draining step stream writes after %dms", timeout.Milliseconds())}
+	}
+}
+
+// stepStreamDrainTimeout is how long a step waits for what its writers
+// buffered to be stored when it returns: the integer milliseconds, at least
+// 1, WORKFLOW_STEP_STREAM_DRAIN_TIMEOUT_MS sets, as the Workflow SDK's
+// envNumber reads it, else 30 seconds, the SDK's
+// STEP_STREAM_DRAIN_TIMEOUT_MS.
+func stepStreamDrainTimeout() time.Duration {
+	const fallback = 30 * time.Second
+	raw := strings.TrimSpace(os.Getenv("WORKFLOW_STEP_STREAM_DRAIN_TIMEOUT_MS"))
+	if raw == "" {
+		return fallback
+	}
+	ms, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsInf(ms, 0) || math.IsNaN(ms) || ms != math.Trunc(ms) {
+		return fallback
+	}
+	return time.Duration(math.Min(math.Max(ms, 1), float64(math.MaxInt64/int64(time.Millisecond)))) * time.Millisecond
 }
 
 // OnStepReturn registers fn to run when the step function ctx belongs to

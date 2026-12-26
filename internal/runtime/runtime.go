@@ -32,6 +32,10 @@ type Runtime struct {
 	// disableRunAheadLiveOrderFor: the deliveries started after declare no
 	// consumedThrough.
 	liveOrderDisabled atomic.Bool
+	// runAheadDisabled records that the World recorded an outcome written
+	// ahead at a time other than the occurredAt it was sent, as the SDK's
+	// disableRunAheadFor: the deliveries started after run no run-ahead.
+	runAheadDisabled atomic.Bool
 	// Now is the Runtime's clock. Nil is a Store World's clock, else
 	// time.Now.
 	Now func() time.Time
@@ -92,8 +96,23 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	r.reportRunEnds(ctx, done.RunEnded)
 	span.lingered(done.Lingered)
 	span.exit(done.ExitReason, done.Handoff)
+	if done.ExitReason != nil || done.Handoff {
+		// As the Workflow SDK's runSpec9Delivery logs why its delivery
+		// ended early.
+		args := []any{"workflowRunId", message.RunID(), "handoff", done.Handoff, "deliveryCount", meta.DeliveryCount, "attempt", meta.Attempt, "messageId", meta.MessageID}
+		if done.ExitReason != nil {
+			args = append(args, "exit", *done.ExitReason)
+		}
+		if meta.RequestID != "" {
+			args = append(args, "requestId", meta.RequestID)
+		}
+		slog.DebugContext(ctx, "Spec 9 delivery ended early", args...)
+	}
 	if done.DisableRunAheadLiveOrder {
 		r.liveOrderDisabled.Store(true)
+	}
+	if done.DisableRunAhead {
+		r.runAheadDisabled.Store(true)
 	}
 	if message.WorkflowInvoke != nil && message.WorkflowInvoke.StepID == "" {
 		span.turbo(done.Turbo, done.TurboSkippedMessageAgeMs)
@@ -136,7 +155,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		Methods:         methods(r.world),
 		MaxQueueDelayMs: maxQueueDelay(r.world),
 		Registry:        registry(functions),
-		Limits:          limits(ctx),
+		Limits:          r.limits(ctx),
 		Optimizations:   optimizations(),
 		// Values the core hands over from the run's state keep their
 		// identities (devalue.Identities, Frozen).
@@ -549,6 +568,17 @@ func claimWarning(key string) bool {
 	}
 	warned.keys[key] = struct{}{}
 	return true
+}
+
+// limits returns the limits a delivery runs under: no run-ahead once the
+// World recorded an outcome written ahead at another time.
+func (r *Runtime) limits(ctx context.Context) *protocol.Limits {
+	limits := limits(ctx)
+	if r.runAheadDisabled.Load() {
+		zero := uint32(0)
+		limits.RunAheadDepth = &zero
+	}
+	return limits
 }
 
 // capabilities returns the World's capabilities as a delivery declares them:

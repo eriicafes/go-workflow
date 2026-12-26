@@ -262,6 +262,9 @@ func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error
 		DeliveryCount: delivery.DeliveryCount,
 		DeploymentID:  message.DeploymentID,
 	}
+	if id, ok := ctx.Value(requestIDKey{}).(string); ok {
+		meta.RequestID = id
+	}
 	if delivery.DeliveryCount > 0 {
 		// A handoff is not an attempt.
 		meta.Attempt = max(delivery.DeliveryCount-delivery.HandoffCount, 1)

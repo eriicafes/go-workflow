@@ -117,6 +117,9 @@ type (
 		// DeploymentID is the deployment the message was addressed to, when
 		// its sender named one.
 		DeploymentID string
+		// RequestID is the platform's ID of the request delivering the
+		// message, when it has one. The Runtime's logs carry it.
+		RequestID string
 	}
 	// QueueHandlerResult is how an Executor answers a delivery.
 	QueueHandlerResult struct {

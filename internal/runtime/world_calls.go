@@ -741,6 +741,9 @@ func fromQueueMeta(meta worlds.QueueMeta) protocol.QueueMeta {
 		QueueName: meta.QueueName, MessageID: meta.MessageID, Attempt: uint32(meta.Attempt),
 		DeliveryCount: uint32(meta.DeliveryCount), DeploymentID: meta.DeploymentID,
 	}
+	if meta.RequestID != "" {
+		converted.RequestID = &meta.RequestID
+	}
 	if !meta.CreatedAt.IsZero() {
 		converted.CreatedAt = optionalTimestamp(&meta.CreatedAt)
 	}
