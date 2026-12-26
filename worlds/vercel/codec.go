@@ -3,6 +3,7 @@ package vercelworld
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -224,7 +225,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		}
 		// Latency telemetry the backend takes for its metrics and does not
 		// return.
-		for key, value := range map[string]*float64{"ttfs": data.TTFS, "stso": data.STSO, "rsfs": data.RSFS, "finalSchedulingReplay": data.FinalSchedulingReplay} {
+		for key, value := range map[string]*int64{"ttfs": data.TTFS, "stso": data.STSO, "rsfs": data.RSFS, "finalSchedulingReplay": data.FinalSchedulingReplay} {
 			if value != nil {
 				meta[key] = *value
 			}
@@ -235,7 +236,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		if data.EventCount > 0 {
 			meta["eventCount"] = data.EventCount
 		}
-		if len(data.Optimizations) > 0 {
+		if data.Optimizations != nil {
 			meta["optimizations"] = data.Optimizations
 		}
 		if event.EventType == worlds.EventTypeStepCompleted {
@@ -450,14 +451,16 @@ func eventDataFields(wire wireEvent, payload func(field string) json.RawMessage)
 			result.RetryAfter = &value
 		}
 		// Latency telemetry, when the backend returns what it was sent.
-		for key, field := range map[string]**float64{"ttfs": &result.TTFS, "stso": &result.STSO, "rsfs": &result.RSFS, "finalSchedulingReplay": &result.FinalSchedulingReplay} {
+		for key, field := range map[string]**int64{"ttfs": &result.TTFS, "stso": &result.STSO, "rsfs": &result.RSFS, "finalSchedulingReplay": &result.FinalSchedulingReplay} {
 			if value, ok := asFloat(d[key]); ok {
-				*field = &value
+				millis := int64(math.Round(value))
+				*field = &millis
 			}
 		}
 		result.StepCount, _ = asInt(d["stepCount"])
 		result.EventCount, _ = asInt(d["eventCount"])
 		if items, ok := d["optimizations"].([]any); ok {
+			result.Optimizations = make([]string, 0, len(items))
 			for _, item := range items {
 				if name, ok := item.(string); ok {
 					result.Optimizations = append(result.Optimizations, name)

@@ -332,23 +332,24 @@ type DataStepResult struct {
 	//
 	// TTFS is the time from the run's creation to the start of the first
 	// step's function, when nothing but the runtime stood between them.
-	TTFS *float64 `json:"ttfs,omitempty" cbor:"ttfs,omitempty"`
+	TTFS *int64 `json:"ttfs,omitempty" cbor:"ttfs,omitempty"`
 	// STSO is the time from the previous step's result to the start of
 	// this step's function, when the two ran back to back. StepCount is
 	// the number of finished steps and EventCount the number of events in
 	// the log when the step was scheduled, and are set with STSO.
-	STSO       *float64 `json:"stso,omitempty" cbor:"stso,omitempty"`
-	StepCount  int      `json:"stepCount,omitempty" cbor:"stepCount,omitempty"`
-	EventCount int      `json:"eventCount,omitempty" cbor:"eventCount,omitempty"`
+	STSO       *int64 `json:"stso,omitempty" cbor:"stso,omitempty"`
+	StepCount  int    `json:"stepCount,omitempty" cbor:"stepCount,omitempty"`
+	EventCount int    `json:"eventCount,omitempty" cbor:"eventCount,omitempty"`
 	// RSFS is the time from the delivery's run_started to the write of
 	// the first step's start, set with TTFS.
-	RSFS *float64 `json:"rsfs,omitempty" cbor:"rsfs,omitempty"`
+	RSFS *int64 `json:"rsfs,omitempty" cbor:"rsfs,omitempty"`
 	// FinalSchedulingReplay is how long the workflow ran before it
 	// scheduled the step.
-	FinalSchedulingReplay *float64 `json:"finalSchedulingReplay,omitempty" cbor:"finalSchedulingReplay,omitempty"`
-	// Optimizations names the ways the runtime shortened the step's
-	// start, such as "turbo".
-	Optimizations []string `json:"optimizations,omitempty" cbor:"optimizations,omitempty"`
+	FinalSchedulingReplay *int64 `json:"finalSchedulingReplay,omitempty" cbor:"finalSchedulingReplay,omitempty"`
+	// Optimizations names the runtime's modes the measurement ran under,
+	// such as "preclaimedStart"; it is set, if empty, with the fields
+	// above.
+	Optimizations []string `json:"optimizations,omitzero" cbor:"optimizations,omitzero"`
 }
 
 // DataRunCancelled is the Data of a run_cancelled event. A cancellation
