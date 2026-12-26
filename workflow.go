@@ -143,7 +143,7 @@ func (r *Run[Out]) Status(ctx context.Context) (Status, error) {
 		status, err = runStatus(NewContext(ctx, r.client), r.id)
 	}
 	if err == nil && status == "" {
-		return "", worlds.ErrRunNotFound
+		return "", &worlds.RunNotFoundError{RunID: r.id}
 	}
 	return status, err
 }
@@ -191,7 +191,7 @@ func (r *Run[Out]) WorkflowName(ctx context.Context) (string, error) {
 		name, err = runWorkflowName(NewContext(ctx, r.client), r.id)
 	}
 	if err == nil && name == "" {
-		return "", worlds.ErrRunNotFound
+		return "", &worlds.RunNotFoundError{RunID: r.id}
 	}
 	return name, err
 }
@@ -237,7 +237,7 @@ func (r *Run[Out]) times(ctx context.Context) (runTimesOutput, error) {
 		times, err = runTimes(NewContext(ctx, r.client), r.id)
 	}
 	if err == nil && times.CreatedAt.IsZero() {
-		return runTimesOutput{}, worlds.ErrRunNotFound
+		return runTimesOutput{}, &worlds.RunNotFoundError{RunID: r.id}
 	}
 	return times, err
 }
@@ -370,7 +370,7 @@ func (r *Run[Out]) Value(ctx context.Context) (Out, error) {
 func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[Out]{err: ErrNoWorkflow}
+		return &Result[Out]{err: noWorkflow("Run.ReturnValue", inWorkflowCode)}
 	}
 	child := r.parent != "" && r.parent == execution.Run().RunID
 	if child && r.returned != nil && r.returnedIn == execution {
@@ -696,7 +696,7 @@ func runsCancel(ctx context.Context, input worlds.RunsCancelManyRequest) (Cancel
 // returns ErrNotInStep in workflow context.
 func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return nil, ErrNotInStep
+		return nil, inWorkflow("Run.Reader")
 	}
 	return newStreamReader(ctx, r.client, r.id, readerOption(options))
 }
@@ -711,7 +711,7 @@ func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOptions) (Stream
 // written by that run's steps, sealed to this run.
 func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return nil, ErrNotInStep
+		return nil, inWorkflow("Run.Writer")
 	}
 	frame, err := outsideStreamFrame(ctx, r.client, r.id)
 	if err != nil {
@@ -1302,7 +1302,7 @@ const (
 // World does not delete run data, and ErrNotInStep in workflow code.
 func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return DeleteRunsResult{}, ErrNotInStep
+		return DeleteRunsResult{}, inWorkflow("DeleteRuns")
 	}
 	_, inStep := stepExecutionFromContext(ctx)
 	// Inside a step, a request that cannot succeed fails the step rather

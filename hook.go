@@ -57,7 +57,7 @@ func DefineHook[T any](options ...HookOptions) HookDefinition[T] {
 func (d HookDefinition[T]) Create(ctx context.Context) *Hook[T] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Hook[T]{err: ErrNoWorkflow}
+		return &Hook[T]{err: noWorkflow("HookDefinition.Create", inWorkflowCode)}
 	}
 	hook := &Hook[T]{token: d.token, force: d.force, executionState: execution}
 	var metadata []byte
@@ -148,7 +148,7 @@ func (h *Hook[T]) outcome() (bool, error) {
 func (h *Hook[T]) done(ctx context.Context) (bool, error, error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return false, nil, ErrNoWorkflow
+		return false, nil, noWorkflow("Hook.Next", inWorkflowCode)
 	}
 	if h.executionState != execution {
 		if h.err != nil {
@@ -205,7 +205,7 @@ func (h *Hook[T]) Values(ctx context.Context) iter.Seq2[T, error] {
 func (h *Hook[T]) GetConflict(ctx context.Context) (*Run[any], error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return nil, ErrNoWorkflow
+		return nil, noWorkflow("Hook.GetConflict", inWorkflowCode)
 	}
 	if h.executionState != execution {
 		if h.err != nil {
@@ -237,7 +237,7 @@ func (h *Hook[T]) GetConflict(ctx context.Context) (*Run[any], error) {
 func (h *Hook[T]) Dispose(ctx context.Context) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		panic(ErrNoWorkflow)
+		panic(noWorkflow("Hook.Dispose", inWorkflowCode))
 	}
 	if h.executionState != execution {
 		if h.err != nil {
@@ -258,7 +258,7 @@ func (h *Hook[T]) Dispose(ctx context.Context) {
 // context it returns ErrNotInStep.
 func GetHook[T any](ctx context.Context, token string) (*Hook[T], bool, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return nil, false, ErrNotInStep
+		return nil, false, inWorkflow("GetHook")
 	}
 	client, err := clientFromContext(ctx)
 	if err != nil {
@@ -296,7 +296,7 @@ func ResumeHook[T any](ctx context.Context, token string, value T) error {
 // in.
 func resumeHook[T any](ctx context.Context, token string, value T, resumeID string) (err error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return ErrNotInStep
+		return inWorkflow("ResumeHook")
 	}
 	client, err := clientFromContext(ctx)
 	if err != nil {
@@ -346,7 +346,7 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 // with ErrNotInStep.
 func ResumeHookWithRetries[T any](ctx context.Context, token string, value T, attempts int, interval time.Duration) error {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return ErrNotInStep
+		return inWorkflow("ResumeHookWithRetries")
 	}
 	if attempts <= 0 {
 		return &HookNotFoundError{Token: token}

@@ -27,7 +27,7 @@ func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetPar
 		return worlds.AnalyticsRun{}, err
 	}
 	if !found {
-		return worlds.AnalyticsRun{}, worlds.ErrRunNotFound
+		return worlds.AnalyticsRun{}, &worlds.RunNotFoundError{RunID: input.RunID}
 	}
 	return worlds.NewAnalyticsRun(runFromItem(item).Run), nil
 }

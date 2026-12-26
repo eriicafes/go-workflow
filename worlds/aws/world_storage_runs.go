@@ -22,7 +22,7 @@ func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds
 		return worlds.Run{}, err
 	}
 	if !found {
-		return worlds.Run{}, worlds.ErrRunNotFound
+		return worlds.Run{}, &worlds.RunNotFoundError{RunID: input.RunID}
 	}
 	runs, err := w.resolveRuns(ctx, []runView{runFromItem(item)}, input.ResolveData)
 	if err != nil {

@@ -14,7 +14,8 @@ var (
 	// ErrWorkflowNotRegistered reports that the run's workflow is not registered
 	// with the Runtime.
 	ErrWorkflowNotRegistered = errors.New("workflow: workflow is not registered")
-	// ErrRunNotFound is returned when no run has the requested run ID.
+	// ErrRunNotFound is returned when no run has the requested run ID. A
+	// *RunNotFoundError, which names the run, matches it.
 	ErrRunNotFound = errors.New("workflow: run not found")
 	// ErrRunAlreadyExists is returned by EventsCreateRun when a run with the
 	// requested run ID already exists.
@@ -40,9 +41,10 @@ var (
 	// World whose start hook admission is switched off. Nothing is recorded
 	// for the candidate, so a later copy can still be admitted.
 	ErrStartHookDisabled = errors.New("workflow: start hook admission is switched off")
-	// ErrMaxEventsExceeded is the error a run fails with when its event log
-	// reaches the most events a run may hold.
-	ErrMaxEventsExceeded = errors.New("workflow: run exceeded the maximum events")
+	// ErrMaxEventsExceeded is matched by the error a run fails with when its
+	// event log reaches the most events a run may hold, a
+	// *MaxEventsExceededError.
+	ErrMaxEventsExceeded = errors.New("workflow: run exceeded the maximum events per run")
 	// ErrStreamClosed reports a write to a closed stream.
 	ErrStreamClosed = errors.New("workflow: stream is closed")
 	// ErrEventInvalid is returned when an event, event ID, or event cursor is
@@ -73,7 +75,7 @@ var (
 	// ErrStartHookOptions matches the error of a hook that opens its run's
 	// start hook with Metadata, MinRetention or Force, which only the start
 	// can set. The error carries the Workflow SDK's message.
-	ErrStartHookOptions = errors.New("workflow: a hook opening the run's start hook takes no MinRetention or Force")
+	ErrStartHookOptions = errors.New("workflow: a hook opening the run's start hook takes no Metadata, MinRetention or Force")
 	// ErrAttributeInvalid is returned for run attributes outside the limits
 	// CheckAttributes enforces.
 	ErrAttributeInvalid = errors.New("workflow: invalid run attribute")
@@ -126,6 +128,30 @@ func init() {
 			if recorded.Decode("retryAfter", &ms) {
 				e.After = max(time.Until(time.UnixMilli(int64(ms))), 0)
 			}
+		})
+	sdkerror.RegisterNamed("WorkflowRunNotFoundError",
+		func(e *RunNotFoundError) []sdkerror.Field {
+			return []sdkerror.Field{sdkerror.NewField("runId", e.RunID)}
+		},
+		func(e **RunNotFoundError, recorded *sdkerror.Error) {
+			notFound := &RunNotFoundError{}
+			recorded.Decode("runId", &notFound.RunID)
+			*e = notFound
+		})
+	sdkerror.RegisterNamed("MaxEventsExceededError",
+		func(e *MaxEventsExceededError) []sdkerror.Field {
+			return []sdkerror.Field{
+				sdkerror.NewField("eventCount", e.EventCount),
+				sdkerror.NewField("limit", e.Limit),
+				sdkerror.NewField("eventCountIsLowerBound", e.EventCountIsLowerBound),
+			}
+		},
+		func(e **MaxEventsExceededError, recorded *sdkerror.Error) {
+			exceeded := &MaxEventsExceededError{}
+			recorded.Decode("eventCount", &exceeded.EventCount)
+			recorded.Decode("limit", &exceeded.Limit)
+			recorded.Decode("eventCountIsLowerBound", &exceeded.EventCountIsLowerBound)
+			*e = exceeded
 		})
 	sdkerror.Register("HookConflictError",
 		func(e *HookConflictError) []sdkerror.Field {
@@ -473,6 +499,39 @@ func (e *StartError) Error() string {
 
 func (e *StartError) Unwrap() error { return e.Cause }
 
+// RunNotFoundError reports that no run has the ID RunID. It matches
+// ErrRunNotFound, and is recorded as an Error named
+// WorkflowRunNotFoundError.
+type RunNotFoundError struct {
+	RunID RunID
+}
+
+func (e *RunNotFoundError) Error() string {
+	return fmt.Sprintf("workflow: run %s not found", e.RunID)
+}
+
+func (e *RunNotFoundError) Is(target error) bool { return target == ErrRunNotFound }
+
+// MaxEventsExceededError is the error a run fails with when its event log
+// reaches Limit, the most events a run may hold. It matches
+// ErrMaxEventsExceeded, and is recorded as an Error named
+// MaxEventsExceededError.
+type MaxEventsExceededError struct {
+	// EventCount is the events counted in the run's log.
+	EventCount int
+	// Limit is the most events the run may hold.
+	Limit int
+	// EventCountIsLowerBound reports that counting stopped at Limit, so
+	// the log holds at least EventCount events.
+	EventCountIsLowerBound bool
+}
+
+func (e *MaxEventsExceededError) Error() string {
+	return fmt.Sprintf("workflow: run exceeded the maximum of %d events", e.Limit)
+}
+
+func (e *MaxEventsExceededError) Is(target error) bool { return target == ErrMaxEventsExceeded }
+
 // HookConflictError reports that another active hook holds a hook's token
 // and the claim is not forced. It is recorded as HookConflictError.
 type HookConflictError struct {
@@ -487,10 +546,17 @@ type HookConflictError struct {
 }
 
 func (e *HookConflictError) Error() string {
-	if e.RunID == "" {
-		return "workflow: hook token is already claimed"
+	token := "hook token"
+	if e.Token != "" {
+		token = fmt.Sprintf("hook token %q", e.Token)
 	}
-	return fmt.Sprintf("workflow: hook token is already claimed by run %s", e.RunID)
+	switch {
+	case e.Start && e.RunID != "":
+		return fmt.Sprintf("workflow: run %s already owns %s", e.RunID, token)
+	case e.RunID != "":
+		return fmt.Sprintf("workflow: %s is already in use by run %s", token, e.RunID)
+	}
+	return "workflow: " + token + " is already in use"
 }
 
 // HookForceClaimedError reports that another hook took over a hook's token.
@@ -505,9 +571,9 @@ type HookForceClaimedError struct {
 
 func (e *HookForceClaimedError) Error() string {
 	if e.RunID == "" {
-		return "workflow: hook token was force claimed"
+		return fmt.Sprintf("workflow: hook token %q was force-claimed", e.Token)
 	}
-	return fmt.Sprintf("workflow: hook token was force claimed by run %s", e.RunID)
+	return fmt.Sprintf("workflow: hook token %q was force-claimed by run %s", e.Token, e.RunID)
 }
 
 // HookNotFoundError reports that no hook has the requested token or hook
@@ -518,7 +584,12 @@ type HookNotFoundError struct {
 	Token string
 }
 
-func (e *HookNotFoundError) Error() string { return "workflow: hook not found" }
+func (e *HookNotFoundError) Error() string {
+	if e.Token == "" {
+		return "workflow: hook not found"
+	}
+	return fmt.Sprintf("workflow: hook %q not found", e.Token)
+}
 
 // RunExpiredError reports a run that is no longer available: it finished,
 // so it takes no more events, or its data was deleted. It is recorded as an
@@ -534,6 +605,8 @@ type RunExpiredError struct {
 
 func (e *RunExpiredError) Error() string {
 	if e.RunID != "" && e.RunStatus != "" && !e.ExpiredAt.IsZero() {
+		// Awaiting the run records this, so it keeps the Workflow SDK's
+		// text.
 		state := "is " + string(e.RunStatus)
 		if e.RunStatus == StatusCompleted {
 			state = "completed"
@@ -541,17 +614,17 @@ func (e *RunExpiredError) Error() string {
 		return fmt.Sprintf("Run \"%s\" %s, but its data expired at %s and is no longer readable.",
 			e.RunID, state, e.ExpiredAt.UTC().Format("2006-01-02T15:04:05.000Z"))
 	}
-	message := "workflow: run"
+	run := "run"
 	if e.RunID != "" {
-		message += " " + string(e.RunID)
+		run += " " + string(e.RunID)
 	}
 	switch {
 	case !e.ExpiredAt.IsZero():
-		return message + " data expired"
+		return fmt.Sprintf("workflow: data of %s expired at %s", run, e.ExpiredAt.UTC().Format(time.RFC3339))
 	case e.RunStatus != "":
-		return message + " is in terminal status " + string(e.RunStatus)
+		return fmt.Sprintf("workflow: %s is already %s", run, e.RunStatus)
 	}
-	return message + " expired"
+	return "workflow: " + run + " expired"
 }
 
 // StreamExpiredError reports a read of a stream whose data a World deleted.
@@ -563,7 +636,19 @@ type StreamExpiredError struct {
 	ExpiredAt time.Time
 }
 
-func (e *StreamExpiredError) Error() string { return "workflow: stream expired" }
+func (e *StreamExpiredError) Error() string {
+	message := "workflow: stream"
+	if e.StreamID != "" {
+		message += fmt.Sprintf(" %q", e.StreamID)
+	}
+	if e.RunID != "" {
+		message += " of run " + string(e.RunID)
+	}
+	if e.ExpiredAt.IsZero() {
+		return message + " expired"
+	}
+	return message + " expired at " + e.ExpiredAt.UTC().Format(time.RFC3339)
+}
 
 // RunNotSupportedError reports an event on a run created under a spec
 // version newer than SpecVersionLocks.

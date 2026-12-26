@@ -142,7 +142,7 @@ func (w *World) runExists(ctx context.Context, runID worlds.RunID) error {
 		return err
 	}
 	if !exists {
-		return worlds.ErrRunNotFound
+		return &worlds.RunNotFoundError{RunID: runID}
 	}
 	return nil
 }

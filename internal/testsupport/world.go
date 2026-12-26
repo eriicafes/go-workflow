@@ -228,7 +228,7 @@ func (w *AppendOnlyWorld) RunsGet(ctx context.Context, input worlds.RunsGetParam
 	defer w.mu.RUnlock()
 	record, ok := w.records.runs[input.RunID]
 	if !ok {
-		return worlds.Run{}, worlds.ErrRunNotFound
+		return worlds.Run{}, &worlds.RunNotFoundError{RunID: input.RunID}
 	}
 	return w.records.runView(record, input.ResolveData), nil
 }
@@ -326,7 +326,7 @@ func (w *AppendOnlyWorld) EventsGet(ctx context.Context, input worlds.EventsGetP
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	if _, ok := w.records.runs[input.RunID]; !ok {
-		return worlds.Event{}, worlds.ErrRunNotFound
+		return worlds.Event{}, &worlds.RunNotFoundError{RunID: input.RunID}
 	}
 	event, ok := w.records.event(input.RunID, int(slot))
 	if !ok {

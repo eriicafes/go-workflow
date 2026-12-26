@@ -14,7 +14,7 @@ import (
 func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
 	run, err := scanRun(w.pool.QueryRow(ctx, w.q(runSelect(input.ResolveData, "$2")+` WHERE r.id = $1`), input.RunID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return worlds.Run{}, worlds.ErrRunNotFound
+		return worlds.Run{}, &worlds.RunNotFoundError{RunID: input.RunID}
 	}
 	return run, err
 }

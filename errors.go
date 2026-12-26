@@ -10,12 +10,16 @@ import (
 var (
 	// ErrNoClient reports that the context has no client.
 	ErrNoClient = errors.New("workflow: context has no client")
-	// ErrNoWorkflow reports that an operation requires workflow context.
+	// ErrNoWorkflow is matched by the error of a call made outside the run
+	// context it needs, such as Sleep outside workflow code. The error
+	// names the call.
 	ErrNoWorkflow = errors.New("workflow: context has no active workflow")
-	// ErrNilResult reports a nil result where an operation's result was expected.
-	ErrNilResult = errors.New("workflow: nil result")
-	// ErrNotInStep reports that an operation cannot be called in workflow context.
-	ErrNotInStep = errors.New("workflow: must be called inside a step")
+	// ErrNilResult reports an awaited nil Result.
+	ErrNilResult = errors.New("workflow: awaited a nil Result")
+	// ErrNotInStep is matched by the error of a call workflow code cannot
+	// make, such as ResumeHook, which runs in a step or outside a run. The
+	// error names the call.
+	ErrNotInStep = errors.New("workflow: called in workflow code")
 	// ErrRunCancelled is matched by the *RunCancelledError returned when
 	// awaiting a run that was cancelled.
 	ErrRunCancelled = worlds.ErrRunCancelled
@@ -30,9 +34,9 @@ var (
 	ErrResumeNotQueued = worlds.ErrResumeNotQueued
 	// ErrHookNotActive reports that a hook can no longer receive payloads.
 	ErrHookNotActive = worlds.ErrHookNotActive
-	// ErrHookNotRegistered reports that a hook does not belong to the current
-	// workflow execution.
-	ErrHookNotRegistered = errors.New("workflow: hook is not registered")
+	// ErrHookNotRegistered reports a hook used in a run other than the one
+	// that created it.
+	ErrHookNotRegistered = errors.New("workflow: hook belongs to another run")
 )
 
 type (
@@ -47,6 +51,12 @@ type (
 	// RunExpiredError is returned when awaiting a run whose data was deleted,
 	// such as a run started with RetainNone.
 	RunExpiredError = worlds.RunExpiredError
+	// RunNotFoundError reports that no run has the requested run ID. It
+	// matches worlds.ErrRunNotFound.
+	RunNotFoundError = worlds.RunNotFoundError
+	// MaxEventsExceededError is the error a run fails with when its event
+	// log reaches the most events a run may hold.
+	MaxEventsExceededError = worlds.MaxEventsExceededError
 	// HookNotFoundError reports that no active hook owns the requested
 	// token.
 	HookNotFoundError = worlds.HookNotFoundError
@@ -110,4 +120,35 @@ func RetryableError(cause error, after time.Duration) error {
 		return nil
 	}
 	return worlds.RetryableError{Cause: cause, After: after}
+}
+
+// Where a call can be made, as its context error names it.
+const (
+	inWorkflowCode = "can only be called in workflow code"
+	inRun          = "can only be called in a run"
+	inStep         = "can only be called in a step"
+	notInWorkflow  = "can't be called in workflow code"
+)
+
+// contextError is the error of a call made where it can't be: it names the
+// call and matches err, ErrNoWorkflow or ErrNotInStep.
+type contextError struct {
+	call  string
+	where string
+	err   error
+}
+
+func (e *contextError) Error() string { return "workflow: " + e.call + " " + e.where }
+func (e *contextError) Unwrap() error { return e.err }
+
+// noWorkflow returns the error of call made outside the context named by
+// where, matching ErrNoWorkflow.
+func noWorkflow(call, where string) error {
+	return &contextError{call: call, where: where, err: ErrNoWorkflow}
+}
+
+// inWorkflow returns the error of call made in workflow code, matching
+// ErrNotInStep.
+func inWorkflow(call string) error {
+	return &contextError{call: call, where: notInWorkflow, err: ErrNotInStep}
 }

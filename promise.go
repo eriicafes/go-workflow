@@ -76,7 +76,7 @@ func (p *Result[T]) Unwrap(ctx context.Context) T {
 func Then[T, U any](ctx context.Context, source *Result[T], fn func(T, error) *Result[U]) *Result[U] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[U]{err: ErrNoWorkflow}
+		return &Result[U]{err: noWorkflow("Then", inWorkflowCode)}
 	}
 	var value U
 	var cause error

@@ -22,7 +22,7 @@ func WithCancel(ctx context.Context) (context.Context, func() error, error) {
 func WithCancelCause(ctx context.Context) (context.Context, func(error) error, error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return nil, nil, ErrNoWorkflow
+		return nil, nil, noWorkflow("WithCancelCause", inWorkflowCode)
 	}
 	return runtime.NewCancelContext(ctx, execution)
 }

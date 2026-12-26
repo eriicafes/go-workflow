@@ -1281,7 +1281,7 @@ func TestRunStreamsWorkInStepsNotWorkflowCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output.WorkflowErr != workflow.ErrNotInStep.Error() {
+	if output.WorkflowErr != "workflow: Run.Writer can't be called in workflow code" {
 		t.Fatalf("Run.Writer in workflow code error = %q, want ErrNotInStep", output.WorkflowErr)
 	}
 	reader, err := run.Reader(ctx, workflow.ReaderOptions{Name: "side"})

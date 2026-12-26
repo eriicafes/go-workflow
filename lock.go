@@ -88,7 +88,7 @@ type LockRelease struct {
 func CreateLock(ctx context.Context, key string, options ...LockOptions) *Result[*LockSlot] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[*LockSlot]{err: ErrNoWorkflow}
+		return &Result[*LockSlot]{err: noWorkflow("CreateLock", inWorkflowCode)}
 	}
 	var option LockOptions
 	if len(options) > 0 {
@@ -137,7 +137,7 @@ func CreateLock(ctx context.Context, key string, options ...LockOptions) *Result
 func (s *LockSlot) Release(ctx context.Context) (LockRelease, error) {
 	execution, ok := workflowExecutionFromContext(s.ctx)
 	if !ok {
-		return LockRelease{}, ErrNoWorkflow
+		return LockRelease{}, noWorkflow("LockSlot.Release", inWorkflowCode)
 	}
 	if !s.released {
 		s.released = true
@@ -195,7 +195,7 @@ type RateLimitOptions struct {
 func CreateRateLimit(ctx context.Context, options RateLimitOptions) *Result[struct{}] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[struct{}]{err: ErrNoWorkflow}
+		return &Result[struct{}]{err: noWorkflow("CreateRateLimit", inWorkflowCode)}
 	}
 	call := runtime.DurableRateLimit(runtime.DurableRateLimitOptions{
 		Execution:        execution,

@@ -96,7 +96,7 @@ func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
 			}
 			return newPendingStreamWriter(ctx, execution.Run().RunID, name), nil
 		}
-		return nil, ErrNoWorkflow
+		return nil, noWorkflow("Writer", inRun)
 	}
 	runID := execution.Run().RunID
 	name, err := execution.UserStreamName(opts.Name)
@@ -127,7 +127,7 @@ type NewStreamOptions struct {
 // from the run, for its client to read. It returns ErrNotInStep in workflow
 // context and ErrNoWorkflow outside a run.
 func NewStream(ctx context.Context, options ...NewStreamOptions) (StreamWriter, StreamReader, error) {
-	execution, err := stepExecution(ctx)
+	execution, err := stepExecution(ctx, "NewStream")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -229,7 +229,7 @@ func (w *streamWriter) open() error {
 		return nil
 	}
 	if _, ok := workflowExecutionFromContext(w.ctx); ok {
-		return ErrNotInStep
+		return inWorkflow("StreamWriter.Write")
 	}
 	if execution, ok := stepExecutionFromContext(w.ctx); ok {
 		client := NewClient(execution.World())
@@ -257,7 +257,7 @@ func (w *streamWriter) open() error {
 		}
 		return w.start(bound.client, frame)
 	}
-	return ErrNotInStep
+	return &contextError{call: "StreamWriter.Write", where: inStep, err: ErrNotInStep}
 }
 
 func (w *streamWriter) Write(data []byte) (int, error) {
@@ -462,7 +462,7 @@ type StreamChunk = worlds.StreamChunk
 // once the stream is closed. It must be called in step context. It returns
 // ErrNotInStep in workflow context and ErrNoWorkflow outside a run.
 func Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error) {
-	execution, err := stepExecution(ctx)
+	execution, err := stepExecution(ctx, "Reader")
 	if err != nil {
 		return nil, err
 	}
@@ -619,7 +619,7 @@ func (r *streamReader) open() error {
 		return errors.New("workflow: a reader made with ReaderFrom or ReaderFromBytes is read by the run it is passed to")
 	}
 	if _, ok := workflowExecutionFromContext(r.ctx); ok {
-		return ErrNotInStep
+		return inWorkflow("StreamReader.Read")
 	}
 	if bound, ok := r.ctx.Value(streamRunKey{}).(streamRun); ok {
 		r.client, r.runID = bound.client, bound.runID
@@ -630,7 +630,7 @@ func (r *streamReader) open() error {
 		r.client, r.runID, r.deploymentID = NewClient(execution.World()), run.RunID, run.DeploymentID
 		return nil
 	}
-	return ErrNotInStep
+	return &contextError{call: "StreamReader.Read", where: inStep, err: ErrNotInStep}
 }
 
 func (r *streamReader) Read(data []byte) (int, error) {
@@ -985,16 +985,17 @@ func decodeStreamRef(decode func(any) error, typ string) (*stream.Ref, error) {
 	return stream.ParseRef(value, typ)
 }
 
-// stepExecution returns the Execution of the step ctx belongs to, or
-// ErrNotInStep in workflow context and ErrNoWorkflow outside a run.
-func stepExecution(ctx context.Context) (*runtime.Execution, error) {
+// stepExecution returns the Execution of the step ctx belongs to, or for
+// call an error matching ErrNotInStep in workflow context and ErrNoWorkflow
+// outside a run.
+func stepExecution(ctx context.Context, call string) (*runtime.Execution, error) {
 	if execution, ok := stepExecutionFromContext(ctx); ok {
 		return execution, nil
 	}
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return nil, ErrNotInStep
+		return nil, inWorkflow(call)
 	}
-	return nil, ErrNoWorkflow
+	return nil, noWorkflow(call, inStep)
 }
 
 // byteFrame returns a []byte as one framed-v1 frame of a byte stream.

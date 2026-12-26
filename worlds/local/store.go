@@ -90,26 +90,26 @@ func nullableBytes(value []byte) any {
 // or ErrRunNotFound when the store's tag cannot see it.
 func (s *store) getRun(runID worlds.RunID) (runRecord, error) {
 	condition, args := s.tagged("tag")
-	return s.scanRun(s.q.QueryRowContext(s.ctx, "SELECT "+runColumns+" FROM runs WHERE run_id = ? AND "+condition, append([]any{string(runID)}, args...)...))
+	return s.scanRun(runID, s.q.QueryRowContext(s.ctx, "SELECT "+runColumns+" FROM runs WHERE run_id = ? AND "+condition, append([]any{string(runID)}, args...)...))
 }
 
 // getRunAnyTag returns the run whatever its tag, as a forced claim reads the
 // run whose hook it takes the token from.
 func (s *store) getRunAnyTag(runID worlds.RunID) (runRecord, error) {
-	return s.scanRun(s.q.QueryRowContext(s.ctx, "SELECT "+runColumns+" FROM runs WHERE run_id = ?", string(runID)))
+	return s.scanRun(runID, s.q.QueryRowContext(s.ctx, "SELECT "+runColumns+" FROM runs WHERE run_id = ?", string(runID)))
 }
 
 // runColumns are the columns of a run that scanRun reads.
 const runColumns = "seq, seq_in_band, output_slot, error_slot, doc"
 
-// scanRun reads a run from the runColumns of row: its view from the CBOR
+// scanRun reads run runID from the runColumns of row: its view from the CBOR
 // of its doc, and its counters and slots from their columns.
-func (s *store) scanRun(row interface{ Scan(...any) error }) (runRecord, error) {
+func (s *store) scanRun(runID worlds.RunID, row interface{ Scan(...any) error }) (runRecord, error) {
 	var record runRecord
 	var doc []byte
 	if err := row.Scan(&record.EventCount, &record.SeqInBand, &record.OutputSlot, &record.ErrorSlot, &doc); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return runRecord{}, worlds.ErrRunNotFound
+			return runRecord{}, &worlds.RunNotFoundError{RunID: runID}
 		}
 		return runRecord{}, err
 	}
@@ -176,7 +176,7 @@ func (s *store) listRuns(filter runFilter) ([]runRecord, error) {
 	defer rows.Close()
 	var records []runRecord
 	for rows.Next() {
-		record, err := s.scanRun(rows)
+		record, err := s.scanRun("", rows)
 		if err != nil {
 			return nil, err
 		}

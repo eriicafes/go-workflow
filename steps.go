@@ -116,7 +116,7 @@ func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, e
 func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[Out]{err: ErrNoWorkflow}
+		return &Result[Out]{err: noWorkflow("Background", inWorkflowCode)}
 	}
 	durable := runtime.DurableStep[In, Out](ctx, runtime.DurableStepOptions{
 		Execution: execution,
@@ -168,7 +168,7 @@ func Sleep(ctx context.Context, duration time.Duration) error {
 func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[struct{}]{err: ErrNoWorkflow}
+		return &Result[struct{}]{err: noWorkflow("Timer", inWorkflowCode)}
 	}
 	wait := runtime.DurableWait(runtime.DurableWaitOptions{
 		Execution: execution,
@@ -206,7 +206,7 @@ func Now(ctx context.Context) time.Time {
 func RandReader(ctx context.Context) io.Reader {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return errorReader{ErrNoWorkflow}
+		return errorReader{noWorkflow("RandReader", inWorkflowCode)}
 	}
 	return execution.RandReader()
 }

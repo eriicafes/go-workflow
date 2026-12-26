@@ -23,7 +23,7 @@ const analyticsRunColumns = "id, name, status::text, deployment_id, coalesce(spe
 func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
 	run, err := scanAnalyticsRun(a.world.pool.QueryRow(ctx, a.world.q(`SELECT `+analyticsRunColumns+` FROM workflow.workflow_runs WHERE id = $1`), input.RunID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return worlds.AnalyticsRun{}, worlds.ErrRunNotFound
+		return worlds.AnalyticsRun{}, &worlds.RunNotFoundError{RunID: input.RunID}
 	}
 	return run, err
 }

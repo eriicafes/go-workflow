@@ -34,7 +34,7 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 	execution, inWorkflow := workflowExecutionFromContext(ctx)
 	stepExecution, inStep := stepExecutionFromContext(ctx)
 	if !inWorkflow && !inStep {
-		return ErrNoWorkflow
+		return noWorkflow("SetAttributes", inRun)
 	}
 	if attributes == nil {
 		return FatalError(errors.New("SetAttributes requires a mapping, got nil"))

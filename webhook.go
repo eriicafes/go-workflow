@@ -35,7 +35,7 @@ type WebhookOptions struct {
 func CreateWebhook[T any](ctx context.Context, options ...WebhookOptions) (*Webhook[T], error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return nil, ErrNoWorkflow
+		return nil, noWorkflow("CreateWebhook", inWorkflowCode)
 	}
 	baseURL := execution.URL()
 	if baseURL == "" {
@@ -136,7 +136,7 @@ func (r *WebhookRequest[T]) UnmarshalPayload(decode func(any) error) error {
 // Body returns the request body. It must be called in step context.
 func (r *WebhookRequest[T]) Body(ctx context.Context) ([]byte, error) {
 	if _, ok := stepExecutionFromContext(ctx); !ok {
-		return nil, ErrNotInStep
+		return nil, inWorkflow("WebhookRequest.Body")
 	}
 	if r.value.Body == nil {
 		return []byte{}, nil
@@ -165,7 +165,7 @@ func (r *WebhookRequest[T]) JSON(ctx context.Context) (T, error) {
 func (r *WebhookRequest[T]) RespondWith(ctx context.Context, response *http.Response) error {
 	execution, ok := stepExecutionFromContext(ctx)
 	if !ok {
-		return ErrNotInStep
+		return inWorkflow("WebhookRequest.RespondWith")
 	}
 	if r.value.ResponseWritable == nil {
 		return FatalError(fmt.Errorf("workflow: webhook does not use a manual response"))

@@ -513,20 +513,20 @@ func numbersRegistry() *workflow.Registry {
 		}
 		var refusals []string
 		if _, err := numbers.Next(); err != nil {
-			refusals = append(refusals, err.Error())
+			refusals = append(refusals, refusal(err))
 		}
 		if _, err := workflow.Reader(ctx); err != nil {
-			refusals = append(refusals, err.Error())
+			refusals = append(refusals, refusal(err))
 		}
 		if _, _, err := workflow.NewStream(ctx); err != nil {
-			refusals = append(refusals, err.Error())
+			refusals = append(refusals, refusal(err))
 		}
 		writer, err := workflow.Writer(ctx)
 		if err != nil {
 			return producedNumbers{}, err
 		}
 		if err := writer.WriteValue(1); err != nil {
-			refusals = append(refusals, err.Error())
+			refusals = append(refusals, refusal(err))
 		}
 		return producedNumbers{Total: total, Numbers: numbers, Refusals: refusals}, nil
 	})
@@ -555,8 +555,8 @@ func TestReadersPassBetweenWorkflowCodeStepsAndClients(t *testing.T) {
 		t.Fatalf("refusals = %q", output.Refusals)
 	}
 	for _, refusal := range output.Refusals {
-		if refusal != workflow.ErrNotInStep.Error() {
-			t.Fatalf("refusal = %q, want %q", refusal, workflow.ErrNotInStep)
+		if !strings.HasPrefix(refusal, "refused: ") {
+			t.Fatalf("refusal = %q, want an error matching ErrNotInStep", refusal)
 		}
 	}
 	// The client reads the stream the run returned, from its first chunk.
@@ -882,3 +882,11 @@ type otherReader struct{}
 func (otherReader) Read([]byte) (int, error)            { return 0, io.EOF }
 func (otherReader) Next() (workflow.StreamChunk, error) { return workflow.StreamChunk{}, io.EOF }
 func (otherReader) TailIndex() (int, error)             { return -1, nil }
+
+// refusal describes err, marked refused when it matches ErrNotInStep.
+func refusal(err error) string {
+	if errors.Is(err, workflow.ErrNotInStep) {
+		return "refused: " + err.Error()
+	}
+	return err.Error()
+}
