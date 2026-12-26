@@ -170,6 +170,17 @@ type DataRunCreated struct {
 	AllowReservedAttributes bool `json:"allowReservedAttributes,omitempty" cbor:"allowReservedAttributes,omitempty"`
 }
 
+// ExecutionContextAllowSpeculativeDecisions is the executionContext key of a
+// run's own setting for speculative decisions, and ExecutionContextWorkflowVM
+// the key of the engine it records, which a run that allows them must, as
+// the Workflow SDK's start stamps them. DefaultWorkflowVM is the engine such
+// a run records when nothing names one.
+const (
+	ExecutionContextAllowSpeculativeDecisions = "allowSpeculativeDecisions"
+	ExecutionContextWorkflowVM                = "workflowVm"
+	DefaultWorkflowVM                         = "node"
+)
+
 // ExecutionContextReplayedFromRunID is the executionContext key naming the
 // run a run was replayed from, so tools link the replay to its source.
 const ExecutionContextReplayedFromRunID = "replayedFromRunId"
