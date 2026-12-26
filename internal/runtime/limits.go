@@ -23,8 +23,8 @@ const maxInlineStepsLimit = 16
 // threshold of waits, the poll intervals of an orchestrator's feed of its
 // run's log, the replay retry limits, the most deliveries of a message, the
 // deployment mismatch retries, the rate limit wait, the lingers, the read
-// deadline, the run-ahead depth and the open wait clock skew, the
-// speculative decisions setting and the warning thresholds. The native core's defaults apply to the rest. Without
+// deadline, the run-ahead depth, the speculative decisions setting and the
+// warning thresholds. The native core's defaults apply to the rest. Without
 // WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's deadline as the
 // SDK's follows the runtime deadline.
 func limits(ctx context.Context) *protocol.Limits {
@@ -55,9 +55,6 @@ func limits(ctx context.Context) *protocol.Limits {
 		// How many inline step outcomes an orchestrator hands its
 		// workflow before they are written; 0 turns running ahead off.
 		RunAheadDepth: envCount("WORKFLOW_RUN_AHEAD_DEPTH"),
-		// The clock skew allowed an open wait, whose window decides which
-		// waits keep an orchestrator from running ahead.
-		OpenWaitClockSkew: envMillis("WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS"),
 		// Whether runs may make speculative decisions.
 		AllowSpeculativeDecisions: SpeculativeDecisionsEnv(),
 		// How long an orchestrator's poll of its run's log may take
