@@ -139,6 +139,16 @@ func (delivery *deliverySpan) lingered(times *protocol.LingerTimes) {
 	)
 }
 
+// turbo records whether an orchestrator delivery took the turbo path, and
+// the age of a first message too old for it, as the Workflow SDK's
+// workflow.turbo and workflow.turbo_skipped_message_age_ms attributes.
+func (delivery *deliverySpan) turbo(turbo bool, skippedMessageAgeMs *uint64) {
+	delivery.span.SetAttributes(attribute.Bool("workflow.turbo", turbo))
+	if skippedMessageAgeMs != nil {
+		delivery.span.SetAttributes(attribute.Int64("workflow.turbo_skipped_message_age_ms", int64(*skippedMessageAgeMs)))
+	}
+}
+
 // end ends the delivery's span.
 func (delivery *deliverySpan) end(err error) {
 	worlds.EndSpan(delivery.span, err)
