@@ -588,11 +588,13 @@ func TestInlineStepRecordsItsResultOnce(t *testing.T) {
 			}
 			// The run's first step records its latencies: from the run's
 			// creation, and from the delivery's run_started, to its start.
+			// The run's first delivery is turbo, and on this World, which runs
+			// ahead, the step's start is written with its creation.
 			var result worlds.DataStepResult
 			if err := worlds.UnmarshalEventData(completed.EventType, completed.Data, &result); err != nil {
 				t.Fatal(err)
 			}
-			if result.TTFS == nil || result.RSFS == nil || result.FinalSchedulingReplay == nil || result.STSO != nil || !slices.Equal(result.Optimizations, []string{"preclaimedStart"}) {
+			if result.TTFS == nil || result.RSFS == nil || result.FinalSchedulingReplay == nil || result.STSO != nil || !slices.Equal(result.Optimizations, []string{"turbo", "preclaimedStart"}) {
 				t.Fatalf("step_completed data = %#v, want the first step's latencies", result)
 			}
 			return
