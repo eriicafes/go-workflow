@@ -79,6 +79,11 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	for _, failure := range done.Errors {
 		slog.ErrorContext(ctx, failure, "runId", message.RunID())
 	}
+	for _, warning := range done.Warnings {
+		if claimWarning(warning.Key) {
+			slog.WarnContext(ctx, warning.Message, "runId", message.RunID())
+		}
+	}
 	r.reportRunEnds(ctx, done.RunEnded)
 	span.lingered(done.Lingered)
 	switch outcome := done.Outcome; {
@@ -477,4 +482,29 @@ var builtinSteps = map[string]worlds.StepFunction{}
 // own APIs call. It is called from package initialization.
 func RegisterStep(step worlds.StepFunction) {
 	builtinSteps[step.Name()] = step
+}
+
+// maxWarnedKeys is how many warnings claimWarning remembers before it
+// forgets them all, as the Workflow SDK's MAX_WARNED_KEYS.
+const maxWarnedKeys = 10_000
+
+// warned holds the keys of the warnings this process logged.
+var warned = struct {
+	sync.Mutex
+	keys map[string]struct{}
+}{keys: map[string]struct{}{}}
+
+// claimWarning records the warning of key as logged, and reports whether
+// this process had not logged it before.
+func claimWarning(key string) bool {
+	warned.Lock()
+	defer warned.Unlock()
+	if _, ok := warned.keys[key]; ok {
+		return false
+	}
+	if len(warned.keys) >= maxWarnedKeys {
+		clear(warned.keys)
+	}
+	warned.keys[key] = struct{}{}
+	return true
 }
