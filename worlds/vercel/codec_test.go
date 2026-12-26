@@ -54,8 +54,8 @@ func TestHookEventsCarryTheirToken(t *testing.T) {
 }
 
 func TestStepResultCarriesItsLatencies(t *testing.T) {
-	ttfs, stso := 12.5, 3.0
-	data, _ := worlds.MarshalEventData(worlds.EventTypeStepCompleted, worlds.DataStepResult{StepName: "step", Attempt: 1, TTFS: &ttfs, STSO: &stso, StepCount: 2, EventCount: 9, Optimizations: []string{"turbo"}})
+	ttfs, stso := int64(12), int64(3)
+	data, _ := worlds.MarshalEventData(worlds.EventTypeStepCompleted, worlds.DataStepResult{StepName: "step", Attempt: 1, TTFS: &ttfs, STSO: &stso, StepCount: 2, EventCount: 9, Optimizations: []string{"preclaimedStart"}})
 	meta, _, err := encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_1", Data: data})
 	if err != nil {
 		t.Fatal(err)
@@ -64,10 +64,17 @@ func TestStepResultCarriesItsLatencies(t *testing.T) {
 		t.Fatalf("step_completed meta = %v, want its latencies", meta)
 	}
 	// They are read back from an event that carries them.
-	stored, err := eventData(wireEvent{EventType: string(worlds.EventTypeStepCompleted), Data: map[string]any{"stepName": "step", "ttfs": 12.5, "stso": uint64(3), "stepCount": uint64(2), "eventCount": uint64(9), "optimizations": []any{"turbo"}}})
+	stored, err := eventData(wireEvent{EventType: string(worlds.EventTypeStepCompleted), Data: map[string]any{"stepName": "step", "ttfs": uint64(12), "stso": 3.0, "stepCount": uint64(2), "eventCount": uint64(9), "optimizations": []any{"preclaimedStart"}}})
 	var back worlds.DataStepResult
 	if err != nil || worlds.UnmarshalEventData(worlds.EventTypeStepCompleted, stored, &back) != nil || back.TTFS == nil || *back.TTFS != ttfs || back.STSO == nil || *back.STSO != stso || back.StepCount != 2 || back.EventCount != 9 || len(back.Optimizations) != 1 || back.RSFS != nil {
 		t.Fatalf("stored step_completed = %s, %v", stored, err)
+	}
+	// Measurements made under no optimization name an empty list, as the
+	// SDK's do.
+	none, _ := worlds.MarshalEventData(worlds.EventTypeStepCompleted, worlds.DataStepResult{StepName: "step", Attempt: 1, TTFS: &ttfs, Optimizations: []string{}})
+	meta, _, _ = encodeEvent(worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_1", Data: none})
+	if optimizations, ok := meta["optimizations"].([]string); !ok || len(optimizations) != 0 {
+		t.Fatalf("step_completed meta = %v, want an empty optimizations list", meta)
 	}
 	// One without them names none.
 	plain, _ := worlds.MarshalEventData(worlds.EventTypeStepCompleted, worlds.DataStepResult{StepName: "step", Attempt: 1})
