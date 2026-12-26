@@ -90,7 +90,7 @@ func Connect(ctx context.Context, config Config) (*World, error) {
 	config.DeploymentID = cmp.Or(config.DeploymentID, os.Getenv("WORKFLOW_REMOTE_DEPLOYMENT_ID"))
 	parsed, err := url.ParseRequestURI(config.URL)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return nil, errors.New("workflow: the remote World's URL must be an absolute HTTP URL")
+		return nil, fmt.Errorf("workflow/remote: invalid URL %q", config.URL)
 	}
 	client := config.Client
 	if client == nil {

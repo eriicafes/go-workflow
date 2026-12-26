@@ -305,7 +305,7 @@ func TestCreateWebhookNeedsABaseURL(t *testing.T) {
 	if err := execute(ctx, worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}, queued[0]); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := run.Value(ctx); err == nil || !strings.Contains(err.Error(), "no base URL") {
+	if _, err := run.Value(ctx); err == nil || !strings.Contains(err.Error(), "base URL") {
 		t.Fatalf("run error = %v, want one naming the missing base URL", err)
 	}
 }

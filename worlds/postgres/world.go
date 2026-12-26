@@ -235,7 +235,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	baseURL := "http://localhost:" + cmp.Or(os.Getenv("PORT"), "3000")
 	if config.BaseURL != "" {
 		if baseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
-			return nil, fmt.Errorf("workflow/postgres: invalid base URL: %w", err)
+			return nil, err
 		}
 	}
 	flowURL, err := flowroute.LocalURL(config.FlowURL, baseURL)
@@ -475,7 +475,7 @@ func hookRetentionLimit(configured time.Duration) (time.Duration, error) {
 	if raw := os.Getenv("WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS"); raw != "" {
 		days, err := strconv.ParseFloat(raw, 64)
 		if err != nil || days <= 0 {
-			return 0, errors.New("workflow/postgres: WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS must be a positive number")
+			return 0, fmt.Errorf("workflow/postgres: WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS must be a positive number of days, got %q", raw)
 		}
 		return time.Duration(days * float64(24*time.Hour)), nil
 	}

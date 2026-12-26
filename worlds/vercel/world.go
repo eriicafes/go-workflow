@@ -126,7 +126,7 @@ func New(config Config) (*World, error) {
 	}
 	baseURL, err := worlds.NormalizeBaseURL(baseURL)
 	if err != nil {
-		return nil, fmt.Errorf("workflow/vercel: invalid base URL: %w", err)
+		return nil, err
 	}
 	config.BaseURL = baseURL
 	if config.Token != "" && config.ProjectID == "" {

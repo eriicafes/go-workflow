@@ -136,7 +136,7 @@ func StreamSocketURL(base string, runID worlds.RunID, name, writerID string) (st
 	}
 	scheme := map[string]string{"https": "wss", "http": "ws"}[parsed.Scheme]
 	if scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("workflow: stream socket base URL must be an absolute http or https URL: %q", base)
+		return "", fmt.Errorf("workflow: invalid stream socket base URL %q", base)
 	}
 	return scheme + "://" + parsed.Host + strings.TrimRight(parsed.EscapedPath(), "/") +
 		"/websockets/v1/runs/" + url.PathEscape(string(runID)) + "/streams/" + url.PathEscape(name) +

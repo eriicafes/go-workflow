@@ -167,15 +167,15 @@ func (l EncryptionKeyList) Parse(value string) ([]EncryptionKeyEntry, error) {
 func (l EncryptionKeyList) invalid(err error) error {
 	var list keyListError
 	if errors.As(err, &list) {
-		return fmt.Errorf("invalid %s World encryption keys: %s", l.World, string(list))
+		return fmt.Errorf("workflow: invalid %s World encryption keys: %s", l.World, string(list))
 	}
-	return err
+	return fmt.Errorf("workflow: invalid %s World encryption keys: %w", l.World, err)
 }
 
 // keyListError is the error of a malformed key list.
 type keyListError string
 
-func (e keyListError) Error() string { return "invalid encryption keys: " + string(e) }
+func (e keyListError) Error() string { return "workflow: invalid encryption keys: " + string(e) }
 
 // rootKeySize is the size of a root key.
 const rootKeySize = 32
@@ -198,7 +198,7 @@ func parseKeyFrom(id string, raw json.RawMessage) (time.Time, error) {
 			return time.UnixMilli(int64(value)).UTC(), nil
 		case string:
 			if !absoluteTime.MatchString(value) {
-				return time.Time{}, keyListError(fmt.Sprintf("entry %q: from must be an ISO 8601 time with Z or a UTC offset, such as 2027-01-15T00:00:00Z", id))
+				return time.Time{}, keyListError(fmt.Sprintf("entry %q: from is not an ISO 8601 time with a zone", id))
 			}
 			for _, layout := range []string{time.DateOnly, "2006-01-02T15:04Z07:00", time.RFC3339Nano} {
 				if from, err := time.Parse(layout, strings.ToUpper(value)); err == nil {

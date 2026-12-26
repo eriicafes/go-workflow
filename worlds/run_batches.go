@@ -108,7 +108,7 @@ func CheckCancelInput(input RunsCancelManyRequest) error {
 		seen[id] = true
 	}
 	if len(input.CancelReason) > MaxCancelReasonLength {
-		return fmt.Errorf("%w: cancel reason over %d characters", ErrCancelInvalid, MaxCancelReasonLength)
+		return fmt.Errorf("%w: cancel reason is over %d characters", ErrCancelInvalid, MaxCancelReasonLength)
 	}
 	return nil
 }

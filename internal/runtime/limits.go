@@ -288,7 +288,7 @@ func envThreshold(name string) *uint32 {
 	}
 	n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
 	if err != nil || n != math.Trunc(n) || n < 0 || n > math.MaxUint32 {
-		warnEnvOnce(raw, "Ignoring "+name+": not a nonnegative integer; using default")
+		warnEnvOnce(raw, "workflow: ignoring "+name+": not a nonnegative integer; using default")
 		return nil
 	}
 	threshold := uint32(n)

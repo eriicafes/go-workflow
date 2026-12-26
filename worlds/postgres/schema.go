@@ -315,11 +315,11 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, schema qualifier) error {
 			return err
 		}
 		if current > len(migrations) {
-			return fmt.Errorf("database schema version %d is newer than supported version %d", current, len(migrations))
+			return fmt.Errorf("workflow/postgres: database schema version %d is newer than supported version %d", current, len(migrations))
 		}
 		for version := current + 1; version <= len(migrations); version++ {
 			if _, err := tx.Exec(ctx, schema.q(migrations[version-1])); err != nil {
-				return fmt.Errorf("migration %d: %w", version, err)
+				return fmt.Errorf("workflow/postgres: migration %d: %w", version, err)
 			}
 			if _, err := tx.Exec(ctx, schema.q(`INSERT INTO workflow.workflow_schema_version (version) VALUES ($1)`), version); err != nil {
 				return err

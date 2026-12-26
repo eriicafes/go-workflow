@@ -37,7 +37,7 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 		return noWorkflow("SetAttributes", inRun)
 	}
 	if attributes == nil {
-		return FatalError(errors.New("SetAttributes requires a mapping, got nil"))
+		return FatalError(errors.New("workflow: SetAttributes needs a non-nil map"))
 	}
 	keys := make([]string, 0, len(attributes))
 	for key := range attributes {

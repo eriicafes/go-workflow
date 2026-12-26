@@ -103,8 +103,10 @@ func (b BoundExecutor) Execute(ctx context.Context, message QueuePayload, meta Q
 }
 
 // ErrNoFunctions is the error CheckExecutor returns for an executor that holds
-// no workflows or steps.
-var ErrNoFunctions = errors.New("workflow: no workflows or steps are registered; build with the workflow command, so the functions //use: directives mark register, or register them with workflow.Register before the World starts")
+// no workflows or steps. Build with the workflow command, so the functions
+// //use: directives mark register, or register them with workflow.Register
+// before the World starts.
+var ErrNoFunctions = errors.New("workflow: no workflows or steps are registered")
 
 // CheckExecutor returns ErrNoFunctions when executor is a registry, a value
 // with a Functions method such as a workflow.Registry, that holds no

@@ -300,7 +300,7 @@ func migrate(ctx context.Context, conn *sql.Conn) error {
 		var value int
 		err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&value)
 		if err == nil && value > schemaVersion {
-			err = fmt.Errorf("workflow/local: database schema %d is newer than %d", value, schemaVersion)
+			err = fmt.Errorf("workflow/local: database schema version %d is newer than supported version %d", value, schemaVersion)
 		}
 		return value, err
 	}
@@ -456,7 +456,7 @@ func hookRetentionLimit(configured time.Duration) (time.Duration, error) {
 	if raw := os.Getenv("WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS"); raw != "" {
 		days, err := strconv.ParseFloat(raw, 64)
 		if err != nil || days <= 0 {
-			return 0, errors.New("workflow/local: WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS must be a positive number")
+			return 0, fmt.Errorf("workflow/local: WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS must be a positive number of days, got %q", raw)
 		}
 		return time.Duration(days * float64(24*time.Hour)), nil
 	}

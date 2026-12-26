@@ -179,7 +179,7 @@ func CreateRunID(world World, id RunID, region Region) RunID {
 func NormalizeBaseURL(value string) (string, error) {
 	parsed, err := url.ParseRequestURI(value)
 	if err != nil || parsed.Host == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", fmt.Errorf("workflow: base URL must be an absolute HTTP URL without a query or fragment")
+		return "", fmt.Errorf("workflow: invalid base URL %q", value)
 	}
 	return strings.TrimRight(value, "/"), nil
 }

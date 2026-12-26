@@ -384,7 +384,7 @@ func EncodeRunCancelled(reason string) ([]byte, error) {
 		return nil, nil
 	}
 	if units := len(utf16.Encode([]rune(reason))); units > MaxCancelReasonLength {
-		return nil, fmt.Errorf("%w: cancel reason is %d characters, over the limit of %d", ErrEventInvalid, units, MaxCancelReasonLength)
+		return nil, fmt.Errorf("%w: cancel reason is over %d characters", ErrEventInvalid, MaxCancelReasonLength)
 	}
 	return protocol.Marshal(protocol.RunCancelledData{CancelReason: reason})
 }

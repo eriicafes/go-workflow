@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -178,7 +177,7 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 		return nil, err
 	}
 	if config.BaseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
-		return nil, fmt.Errorf("workflow/aws: invalid base URL: %w", err)
+		return nil, err
 	}
 	if config.Scheduler != nil && (schedulerClient == nil || config.Scheduler.TargetARN == "" || config.Scheduler.RoleARN == "") {
 		return nil, errors.New("workflow/aws: scheduler requires a client, target ARN, and role ARN")

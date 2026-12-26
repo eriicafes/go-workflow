@@ -107,7 +107,7 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.Que
 			return worlds.QueueResult{MessageID: id}, nil
 		}
 		if attempt == txAttempts {
-			return worlds.QueueResult{}, errors.New("workflow/postgres: queue: idempotency key contention")
+			return worlds.QueueResult{}, fmt.Errorf("workflow/postgres: idempotency key %q of run %s is contended", input.Opts.IdempotencyKey, input.Message.RunID())
 		}
 	}
 }
