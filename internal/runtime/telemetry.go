@@ -255,7 +255,6 @@ func startStepSpan(ctx context.Context, invocation protocol.StepInvocation) (con
 		attribute.String("step.status", "running"),
 	}
 	attributes = append(attributes, latencyAttributes(invocation.Latency)...)
-	attributes = append(attributes, resumeAttributes(invocation.ResumeAttributes)...)
 	return Tracer().Start(ctx, "step.execute "+worlds.DisplayName(invocation.StepName), trace.WithAttributes(attributes...))
 }
 
@@ -284,8 +283,9 @@ func latencyAttributes(latency *protocol.StepTelemetry) []attribute.KeyValue {
 }
 
 // resumeAttributes returns the time to resume of the hook resume an attempt
-// reports, as the Workflow SDK's step executor sets the workflow.resume.*
-// attributes on the attempt's span before the step's code runs.
+// reports, which the core computes once the attempt returned, as the
+// Workflow SDK's step executor sets the workflow.resume.* attributes on the
+// attempt's span.
 func resumeAttributes(values map[string]protocol.Value) []attribute.KeyValue {
 	names := make([]string, 0, len(values))
 	for name := range values {

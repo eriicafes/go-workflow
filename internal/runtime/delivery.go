@@ -10,6 +10,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // delivery carries out the native core's turns for one delivery: it makes
@@ -31,12 +32,24 @@ type delivery struct {
 	stop []func()
 	// workflow is the workflow the delivery holds between replays.
 	workflow *liveWorkflow
+	// open holds the spans of the steps that returned, open until the
+	// turn that answers their StepDone sets the attributes the core
+	// reports for them.
+	open sync.Map
 }
 
 // run carries out turns until the core is done with the delivery.
 func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.ActionDone, error) {
 	queue := turn.Actions
 	var answers []protocol.Answer
+	// ending holds the steps whose StepDone the last feed brought.
+	var ending []protocol.StepID
+	defer func() {
+		d.open.Range(func(_, span any) bool {
+			span.(trace.Span).End()
+			return true
+		})
+	}()
 	for {
 		var calls []protocol.ActionWorldCall
 		for len(queue) > 0 {
@@ -63,9 +76,16 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 			case action.StartStep != nil:
 				invocation := *action.StartStep
 				go func() {
-					outcome := d.runtime.runStep(d.stepsCtx, d.functions.Steps, d.session, invocation)
-					d.inbox.put(protocol.Answer{StepDone: &protocol.AnswerStepDone{StepID: invocation.StepID, Outcome: outcome}})
+					outcome, codeStarted, span := d.runtime.runStep(d.stepsCtx, d.functions.Steps, d.session, invocation)
+					if span != nil {
+						d.open.Store(invocation.StepID, span)
+					}
+					d.inbox.put(protocol.Answer{StepDone: &protocol.AnswerStepDone{StepID: invocation.StepID, Outcome: outcome, CodeStartedAt: codeStarted}})
 				}()
+			case action.StepAttributes != nil:
+				if span, ok := d.open.Load(action.StepAttributes.StepID); ok {
+					span.(trace.Span).SetAttributes(resumeAttributes(action.StepAttributes.Attributes)...)
+				}
 			case action.Timer != nil:
 				id := action.Timer.ID
 				timer := time.AfterFunc(timeOf(action.Timer.At).Sub(d.runtime.clock()), func() {
@@ -78,6 +98,12 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 				return protocol.ActionDone{}, errors.New("workflow: the core asked for something the runtime does not know")
 			}
 		}
+		for _, stepID := range ending {
+			if span, ok := d.open.LoadAndDelete(stepID); ok {
+				span.(trace.Span).End()
+			}
+		}
+		ending = ending[:0]
 		answers = append(answers, d.calls(ctx, calls)...)
 		if len(answers) == 0 {
 			select {
@@ -89,6 +115,11 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 		answers = append(answers, d.inbox.take()...)
 		if len(answers) == 0 {
 			continue
+		}
+		for _, answer := range answers {
+			if answer.StepDone != nil {
+				ending = append(ending, answer.StepDone.StepID)
+			}
 		}
 		next, err := d.feed(ctx, answers)
 		if err != nil {

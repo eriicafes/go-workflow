@@ -18,6 +18,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 	native "github.com/eriicafes/workflow-sdk-native/go/core"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Runtime executes deliveries through the native core. It implements
@@ -194,12 +195,15 @@ func panicError(recovered any) error {
 	return fmt.Errorf("workflow: panic: %v", recovered)
 }
 
-// runStep runs one attempt of a registered step.
-func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunction, s *session, invocation protocol.StepInvocation) (outcome protocol.StepOutcome) {
+// runStep runs one attempt of a registered step and returns its outcome,
+// when its code started, and its span, which the caller ends once the core
+// set the attributes it reports for the attempt. An attempt of a step that
+// is not registered has neither.
+func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunction, s *session, invocation protocol.StepInvocation) (outcome protocol.StepOutcome, codeStarted *protocol.Timestamp, span trace.Span) {
 	function, ok := lookupStep(steps, invocation.StepName)
 	if !ok {
 		err := worlds.FatalError{Cause: fmt.Errorf("workflow: step %q is not registered", invocation.StepName)}
-		return failedOutcome(err)
+		return failedOutcome(err), nil, nil
 	}
 	// A step scheduled in this delivery sees the values of the context it
 	// was scheduled with, as a direct call would, while the delivery's
@@ -226,7 +230,6 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 			retryAfter = time.Duration(*failed.RetryAfterMs) * time.Millisecond
 		}
 		traceStepOutcome(span, invocation, cause, failed != nil && failed.Aborted, retryAfter)
-		span.End()
 	}()
 	stepCtx = context.WithValue(stepCtx, stepContextKey{}, metadata)
 	returned := &stepReturn{}
@@ -240,17 +243,19 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 	input, ok := invocation.Input.Devalue()
 	if !ok {
 		cause = errors.New("workflow: the step's input lacks its devl prefix")
-		return failedOutcome(cause)
+		return failedOutcome(cause), nil, span
 	}
 	stepCtx, stop, err := stepCancelContext(stepCtx, execution, stepCancellations(input))
 	if err != nil {
 		cause = err
-		return failedOutcome(err)
+		return failedOutcome(err), nil, span
 	}
 	defer stop()
 	if executions, ok := r.world.(worlds.StepExecutions); ok {
 		executions.RecordStepExecution(ctx, worlds.StepID(invocation.StepID))
 	}
+	started := r.now()
+	codeStarted = &started
 	output, err := runTraced(stepCtx, func(ctx context.Context) ([]byte, error) { return function.Call(ctx, input) })
 	if returnErr := returned.run(); returnErr != nil && err == nil {
 		err = returnErr
@@ -262,9 +267,9 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 		// unless the delivery itself stopped: the core fails it as the
 		// SDK fails an AbortError.
 		outcome.Failed.Aborted = aborted(err) && ctx.Err() == nil
-		return outcome
+		return outcome, codeStarted, span
 	}
-	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: protocol.DevalueValue(output)}}
+	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: protocol.DevalueValue(output)}}, codeStarted, span
 }
 
 // valuesFrom is a context cancelled with its Context whose values come
