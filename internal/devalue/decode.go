@@ -17,11 +17,29 @@ import (
 	"github.com/eriicafes/go-workflow/internal/sdkerror"
 )
 
-// decoder decodes nodes into Go values.
-type decoder struct{ ctx context.Context }
+// decoder decodes nodes into Go values. A node that stands for one
+// JavaScript object (an object or array of the payload, or a value the
+// native core handed over with a token) decodes into one Go value wherever
+// it recurs where the Go type is a pointer, map or slice, so values the
+// payload shares are shared.
+type decoder struct {
+	ctx        context.Context
+	identities *Identities
+	decoded    map[decodedKey]reflect.Value
+}
 
-func (d decoder) writeNodeJSON(buffer *bytes.Buffer, node any) error {
-	switch value := node.(type) {
+// decodedKey is a node decoded into a Go type.
+type decodedKey struct {
+	node any
+	t    reflect.Type
+}
+
+func newDecoder(ctx context.Context) *decoder {
+	return &decoder{ctx: ctx, identities: identitiesOf(ctx), decoded: map[decodedKey]reflect.Value{}}
+}
+
+func (d *decoder) writeNodeJSON(buffer *bytes.Buffer, node any) error {
+	switch value := unwrap(node).(type) {
 	case nil, Undefined:
 		buffer.WriteString("null")
 		return nil
@@ -79,7 +97,61 @@ func (d decoder) writeNodeJSON(buffer *bytes.Buffer, node any) error {
 }
 
 // decodeNode stores node in v.
-func (d decoder) decodeNode(node any, v reflect.Value) error {
+func (d *decoder) decodeNode(node any, v reflect.Value) error {
+	if _, ok := node.(Undefined); ok {
+		return nil
+	}
+	frozenNode, isFrozen := node.(*frozen)
+	if isFrozen && v.CanAddr() {
+		if target, ok := v.Addr().Interface().(FrozenUnmarshaler); ok {
+			return target.UnmarshalFrozen(frozenNode.token, func(target any) error {
+				pointer := reflect.ValueOf(target)
+				if pointer.Kind() != reflect.Pointer || pointer.IsNil() {
+					return fmt.Errorf("workflow: decode payload into non-pointer %T", target)
+				}
+				return d.decodeNode(frozenNode.value, pointer.Elem())
+			})
+		}
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice:
+		if identity, ok := nodeIdentity(node); ok {
+			key := decodedKey{identity, v.Type()}
+			if decoded, ok := d.decoded[key]; ok {
+				v.Set(decoded)
+				return nil
+			}
+			if err := d.decodeValue(unwrap(node), v); err != nil {
+				return err
+			}
+			decoded := reflect.New(v.Type()).Elem()
+			decoded.Set(v)
+			d.decoded[key] = decoded
+			if isFrozen {
+				d.identities.add(v, frozenNode.token)
+			}
+			return nil
+		}
+	}
+	return d.decodeValue(unwrap(node), v)
+}
+
+// nodeIdentity returns what makes node one JavaScript object: a frozen
+// node or an object by its address, and a non-empty array by its items'.
+func nodeIdentity(node any) (any, bool) {
+	switch node := node.(type) {
+	case *frozen, *Object:
+		return node, true
+	case []any:
+		if len(node) > 0 {
+			return &node[0], true
+		}
+	}
+	return nil, false
+}
+
+// decodeValue stores node, which a frozen node does not wrap, in v.
+func (d *decoder) decodeValue(node any, v reflect.Value) error {
 	if _, ok := node.(Undefined); ok {
 		return nil
 	}
@@ -416,7 +488,7 @@ func decodeHeaders(node any) (http.Header, error) {
 	return header, nil
 }
 
-func (d decoder) decodeMap(node any, v reflect.Value) error {
+func (d *decoder) decodeMap(node any, v reflect.Value) error {
 	t := v.Type()
 	if v.IsNil() {
 		v.Set(reflect.MakeMap(t))
@@ -460,7 +532,7 @@ func (d decoder) decodeMap(node any, v reflect.Value) error {
 	return fmt.Errorf("%w: cannot decode %s into %s", ErrInvalid, NodeKind(node), t)
 }
 
-func (d decoder) decodeMapKey(key string, v reflect.Value) error {
+func (d *decoder) decodeMapKey(key string, v reflect.Value) error {
 	if v.Kind() == reflect.String {
 		v.SetString(key)
 		return nil
@@ -474,8 +546,8 @@ func (d decoder) decodeMapKey(key string, v reflect.Value) error {
 // nodeAny returns node as the Go value an any holds: objects as
 // map[string]any, arrays as []any, numbers as float64, and the mapped
 // JavaScript types as their Go types.
-func (d decoder) nodeAny(node any) (any, error) {
-	switch value := node.(type) {
+func (d *decoder) nodeAny(node any) (any, error) {
+	switch value := unwrap(node).(type) {
 	case nil, Undefined:
 		return nil, nil
 	case bool, string:

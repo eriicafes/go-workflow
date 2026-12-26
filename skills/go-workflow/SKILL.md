@@ -44,8 +44,10 @@ package symbol to confirm signatures against that version.
   workflow that uses them.
 - Wrap a state object that steps pass on, each changing it a little, in
   `workflow.Frozen[T]` (`workflow.Freeze(v)`, read with `.Value()`, change a
-  copy): it is stored as each step's change, not whole. Leave small or
-  one-off values unfrozen.
+  copy): it is stored as each step's change, not whole. Pass on the value a
+  step returned rather than freezing a copy, which is a new value, and keep
+  parts carried from version to version as pointers, maps or slices, which
+  keep their identity. Leave small or one-off values unfrozen.
 
 ## Respect replay boundaries
 

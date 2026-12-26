@@ -33,8 +33,11 @@ func namedStepFunction[In, Out any](name string, fn func(context.Context, In) (O
 	option := stepOptions(options)
 	return worlds.NewStepFunction(name, option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
 		var args runtime.StepArgs[In]
+		// The values the core hands over from the run's state keep their
+		// identities in the step's output.
+		identities := devalue.NewIdentities()
 		// Readers and writers in the input open in this step.
-		if err := devalue.UnmarshalContext(ctx, input, &args); err != nil {
+		if err := devalue.UnmarshalContext(devalue.WithIdentities(ctx, identities), input, &args); err != nil {
 			return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
 		}
 		output, err := fn(ctx, args.Args[0])
@@ -48,7 +51,7 @@ func namedStepFunction[In, Out any](name string, fn func(context.Context, In) (O
 			return nil, ErrNoWorkflow
 		}
 		streams := &payloadStreams{runID: execution.Run().RunID}
-		encoded, err := devalue.MarshalContext(devalue.WithFrozenMarks(withPayloadStreams(ctx, streams)), output)
+		encoded, err := devalue.MarshalContext(devalue.WithIdentities(devalue.WithFrozenMarks(withPayloadStreams(ctx, streams)), identities), output)
 		if err != nil {
 			streams.notPiped()
 			// A *SerializationError is fatal itself, and is recorded under

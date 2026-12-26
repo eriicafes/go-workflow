@@ -7,6 +7,13 @@
 // *big.Int a BigInt, *url.URL a URL, http.Header Headers, a map with keys
 // other than strings a Map, and an error an Error.
 //
+// Go pointers, maps and slices have identity, as JavaScript objects have:
+// within one value, one is encoded once wherever it recurs, and separate
+// equal ones apart, as devalue writes objects. A slice's identity is its
+// first item's address and its length; an empty slice has none. Decoding
+// gives a node the payload shares one Go value wherever the Go type is a
+// pointer, map or slice.
+//
 // Values are encoded to, and decoded from, a tree of nodes: nil for null,
 // Undefined, bool, string, Number, []any, *Object, Typed for a reduced type,
 // and devalue's special numbers.
@@ -81,7 +88,7 @@ func Marshal(value any) ([]byte, error) {
 // MarshalContext is Marshal, giving ctx to the values that implement
 // ContextMarshaler.
 func MarshalContext(ctx context.Context, value any) ([]byte, error) {
-	node, err := (encoder{ctx: ctx}).encodeNode(reflect.ValueOf(value), nil)
+	node, err := newEncoder(ctx).encodeNode(reflect.ValueOf(value))
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +122,7 @@ func UnmarshalContext(ctx context.Context, data []byte, value any) error {
 	if err != nil {
 		return err
 	}
-	return (decoder{ctx: ctx}).decodeNode(node, target.Elem())
+	return newDecoder(ctx).decodeNode(node, target.Elem())
 }
 
 // NodeJSON returns a node as JSON text, for types decoded from JSON. Numbers
@@ -123,7 +130,7 @@ func UnmarshalContext(ctx context.Context, data []byte, value any) error {
 // reads back as it was, including integers beyond float64's precision.
 func NodeJSON(node any) ([]byte, error) {
 	var buffer bytes.Buffer
-	if err := (decoder{}).writeNodeJSON(&buffer, node); err != nil {
+	if err := newDecoder(nil).writeNodeJSON(&buffer, node); err != nil {
 		return nil, err
 	}
 	return buffer.Bytes(), nil

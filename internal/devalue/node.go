@@ -17,8 +17,9 @@ const (
 )
 
 // A devalue value is decoded to, and encoded from, these nodes: nil for null,
-// Undefined, bool, string, Number, special, []any, *Object, and
-// Typed for a reduced type such as Date or Uint8Array.
+// Undefined, bool, string, Number, special, []any, *Object, Typed for a
+// reduced type such as Date or Uint8Array, *frozen for a frozen value, and
+// *shared for a node written once wherever it recurs.
 type (
 	Undefined struct{}
 	Number    string
@@ -31,7 +32,32 @@ type (
 		Type  string
 		Value any
 	}
+	// frozen is ["Frozen", value], or ["Frozen", value, token].
+	frozen struct {
+		token string
+		value any
+	}
+	// shared is the node of a Go pointer, map, slice or frozen value: one
+	// index wherever it recurs, as devalue gives an object.
+	shared struct {
+		node any
+		done bool
+	}
 )
+
+// unwrap returns the node a frozen node wraps, or node.
+func unwrap(node any) any {
+	for {
+		switch value := node.(type) {
+		case *frozen:
+			node = value.value
+		case *shared:
+			node = value.node
+		default:
+			return node
+		}
+	}
+}
 
 func (o *Object) Set(key string, value any) {
 	o.keys, o.values = append(o.keys, key), append(o.values, value)
@@ -47,7 +73,7 @@ func (o *Object) Get(key string) (any, bool) {
 }
 
 func NodeKind(node any) string {
-	switch node := node.(type) {
+	switch node := unwrap(node).(type) {
 	case Typed:
 		return node.Type
 	case *Object:
@@ -61,7 +87,7 @@ func NodeKind(node any) string {
 }
 
 func NumberText(node any) (string, bool) {
-	switch value := node.(type) {
+	switch value := unwrap(node).(type) {
 	case Number:
 		return string(value), true
 	case Typed:
@@ -87,7 +113,7 @@ func specialFloat(value special) float64 {
 }
 
 func arrayItems(node any) ([]any, bool) {
-	switch value := node.(type) {
+	switch value := unwrap(node).(type) {
 	case []any:
 		return value, true
 	case Typed:
@@ -102,7 +128,7 @@ func arrayItems(node any) ([]any, bool) {
 // bytesOf returns the bytes of a Uint8Array, ArrayBuffer, or base64 string.
 func bytesOf(node any) ([]byte, bool, error) {
 	var text string
-	switch value := node.(type) {
+	switch value := unwrap(node).(type) {
 	case Typed:
 		switch value.Type {
 		case "Uint8Array", "ArrayBuffer", "Uint8ClampedArray", "Int8Array", "DataViewBytes":
@@ -127,7 +153,7 @@ func bytesOf(node any) ([]byte, bool, error) {
 }
 
 func typedString(node any, typ string) (string, error) {
-	switch value := node.(type) {
+	switch value := unwrap(node).(type) {
 	case string:
 		return value, nil
 	case Typed:
