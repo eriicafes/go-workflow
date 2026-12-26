@@ -822,7 +822,7 @@ func TestStreamReadersAndWritersSerializeAsTheWorkflowSDKDoes(t *testing.T) {
 	// A writer keeps its stream's name and run.
 	roundTrip(`[{"In":1,"Out":2},null,["WritableStream",3],{"name":4,"runId":5,"encryptionPublicKey":6},"strm_wrun_1_user","wrun_1","AAAA"]`,
 		`[{"In":1,"Out":2},null,["WritableStream",3],{"name":4,"runId":5},"strm_wrun_1_user","wrun_1"]`)
-	roundTrip(`[{"In":1,"Out":1},null]`, `[{"In":1,"Out":2},null,null]`)
+	roundTrip(`[{"In":1,"Out":1},null]`, `[{"In":1,"Out":1},null]`)
 
 	// A reference needs a stream to name, and of its own type.
 	for _, text := range []string{
