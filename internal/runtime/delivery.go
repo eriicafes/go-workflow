@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"runtime/debug"
@@ -35,6 +36,10 @@ type delivery struct {
 	// turn that answers their StepDone sets the attributes the core
 	// reports for them.
 	open sync.Map
+	// failed holds the errors of the delivery's failed World calls and
+	// Store transactions, so a delivery the core retries for one returns
+	// the error the World returned.
+	failed *failedCalls
 }
 
 // run carries out turns until the core is done with the delivery.
@@ -153,12 +158,14 @@ func (d *delivery) calls(ctx context.Context, calls []protocol.ActionWorldCall) 
 	case 0:
 		return nil
 	case 1:
-		results[0] = d.once(calls[0], func() protocol.ResultWorldResultOrWorldError { return d.inlineCall(ctx, calls[0].Call) })
+		results[0] = d.once(calls[0], func() protocol.ResultWorldResultOrWorldError { return d.failed.keep(d.inlineCall(ctx, calls[0].Call)) })
 	default:
 		var wg sync.WaitGroup
 		for i, call := range calls {
 			wg.Go(func() {
-				results[i] = d.once(call, func() protocol.ResultWorldResultOrWorldError { return callWorld(ctx, d.runtime.world, call.Call) })
+				results[i] = d.once(call, func() protocol.ResultWorldResultOrWorldError {
+					return d.failed.keep(callWorld(ctx, d.runtime.world, call.Call))
+				})
 			})
 		}
 		wg.Wait()
@@ -229,7 +236,7 @@ func (k *onceKeys) remove(key string) {
 // call ends the process, as it does in a call on a goroutine of its own,
 // rather than unwinding into the delivery's caller, which may recover it:
 // the panic is raised again on a new goroutine with the call's stack.
-func (d *delivery) inlineCall(ctx context.Context, call protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
+func (d *delivery) inlineCall(ctx context.Context, call protocol.WorldCall) (protocol.ResultWorldResultOrWorldError, error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			stack := debug.Stack()
@@ -314,6 +321,9 @@ func (d *delivery) transact(ctx context.Context, action protocol.Action) (protoc
 		return protocol.Answer{}, nil, sessionErr
 	}
 	answer := storeAnswer(err)
+	if answer.Failed != nil {
+		d.failed.add(answer.Failed.Error, err)
+	}
 	if answer.Committed != nil {
 		d.observeCommit(ctx, committed)
 	}
@@ -366,4 +376,54 @@ func (i *inbox) take() []protocol.Answer {
 	answers := i.answers
 	i.answers = nil
 	return answers
+}
+
+// failedCalls holds the errors World calls and Store transactions failed
+// with, by the protocol's form of each.
+type failedCalls struct {
+	mu     sync.Mutex
+	failed []failedCall
+}
+
+// failedCall is the error a World call or Store transaction failed with.
+type failedCall struct {
+	// failure is the encoded protocol form of err the core was given.
+	failure []byte
+	err     error
+}
+
+// keep records the error of a failed call and returns its result.
+func (f *failedCalls) keep(result protocol.ResultWorldResultOrWorldError, err error) protocol.ResultWorldResultOrWorldError {
+	if result.Err != nil && err != nil {
+		f.add(*result.Err, err)
+	}
+	return result
+}
+
+// add records err, which the core was given as failure.
+func (f *failedCalls) add(failure protocol.WorldError, err error) {
+	encoded, encodeErr := protocol.Marshal(failure)
+	if encodeErr != nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failed = append(f.failed, failedCall{failure: encoded, err: err})
+}
+
+// errorOf returns the error the World returned that the core gave back as
+// failure, the latest when several match, or nil when none does.
+func (f *failedCalls) errorOf(failure protocol.WorldError) error {
+	encoded, err := protocol.Marshal(failure)
+	if err != nil {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.failed) - 1; i >= 0; i-- {
+		if bytes.Equal(f.failed[i].failure, encoded) {
+			return f.failed[i].err
+		}
+	}
+	return nil
 }

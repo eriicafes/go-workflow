@@ -17,11 +17,13 @@ import (
 
 // CallWorld makes one World call and returns its result.
 func CallWorld(ctx context.Context, world worlds.World, request protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
-	return callWorld(ctx, world, request)
+	result, _ := callWorld(ctx, world, request)
+	return result
 }
 
-// callWorld makes request on world.
-func callWorld(ctx context.Context, world worlds.World, request protocol.WorldCall) protocol.ResultWorldResultOrWorldError {
+// callWorld makes request on world, and returns its result with the error
+// the World returned when the call failed.
+func callWorld(ctx context.Context, world worlds.World, request protocol.WorldCall) (protocol.ResultWorldResultOrWorldError, error) {
 	result, err := dispatch(ctx, world, request)
 	if err != nil {
 		failure := worldError(err)
@@ -36,9 +38,9 @@ func callWorld(ctx context.Context, world worlds.World, request protocol.WorldCa
 			name := "WorkflowWorldError"
 			failure.Name = &name
 		}
-		return protocol.ResultWorldResultOrWorldError{Err: failure}
+		return protocol.ResultWorldResultOrWorldError{Err: failure}, err
 	}
-	return protocol.ResultWorldResultOrWorldError{Ok: &result}
+	return protocol.ResultWorldResultOrWorldError{Ok: &result}, nil
 }
 
 func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCall) (protocol.WorldResult, error) {

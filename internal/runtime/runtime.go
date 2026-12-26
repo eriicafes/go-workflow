@@ -83,7 +83,8 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	ctx, span := r.startDeliverySpan(ctx, message, meta)
 	defer func() { span.end(err) }()
 	ctx = worlds.NewClientContext(ctx, nil)
-	done, err := r.deliver(ctx, functions, message, meta)
+	var failed failedCalls
+	done, err := r.deliver(ctx, functions, message, meta, &failed)
 	if err != nil {
 		return worlds.QueueHandlerResult{}, err
 	}
@@ -120,13 +121,20 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	case outcome.Redeliver != nil:
 		return worlds.RedeliverAfter(time.Duration(outcome.Redeliver.After) * time.Millisecond), nil
 	case outcome.Retry != nil:
+		// As the SDK rethrows the error its World threw.
+		if outcome.Retry.Error != nil {
+			if err := failed.errorOf(*outcome.Retry.Error); err != nil {
+				return worlds.QueueHandlerResult{}, err
+			}
+		}
 		return worlds.QueueHandlerResult{}, errors.New(outcome.Retry.Message)
 	}
 	return worlds.QueueHandlerResult{}, fmt.Errorf("%w: native core gave no outcome", worlds.ErrInternal)
 }
 
 // deliver runs one delivery through the native core and returns how it ended.
-func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (_ protocol.ActionDone, err error) {
+// It keeps the errors of its failed World calls in failed.
+func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta, failed *failedCalls) (_ protocol.ActionDone, err error) {
 	instance, err := r.instances.acquire(ctx)
 	if err != nil {
 		return protocol.ActionDone{}, err
@@ -183,7 +191,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	}
 	stepsCtx, stopSteps := context.WithCancel(ctx)
 	defer stopSteps()
-	d := &delivery{runtime: r, functions: functions, session: s, runID: message.RunID(), store: store, stepsCtx: stepsCtx}
+	d := &delivery{runtime: r, functions: functions, session: s, runID: message.RunID(), store: store, stepsCtx: stepsCtx, failed: failed}
 	d.inbox.signal = make(chan struct{}, 1)
 	defer d.close()
 	return d.run(ctx, turn)

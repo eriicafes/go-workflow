@@ -287,3 +287,40 @@ func started[In worlds.Workflow[Out], Out any](input In) func(ctx context.Contex
 		return run.Status, value, nil
 	}
 }
+
+// worldDown is the error failingWorld's calls fail with.
+type worldDown struct{ call string }
+
+func (e *worldDown) Error() string { return "the World is down: " + e.call }
+
+// failingWorld fails the event reads and writes of the World it wraps.
+type failingWorld struct{ worlds.World }
+
+func (w failingWorld) EventsList(context.Context, worlds.EventsListParams) (worlds.EventsListResponse, error) {
+	return worlds.EventsListResponse{}, &worldDown{call: "events.list"}
+}
+
+func (w failingWorld) EventsCreate(context.Context, worlds.EventsCreateParams) (worlds.EventResult, error) {
+	return worlds.EventResult{}, &worldDown{call: "events.create"}
+}
+
+func (w failingWorld) EventsCreateBatch(context.Context, worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+	return worlds.EventBatchResult{}, &worldDown{call: "events.createBatch"}
+}
+
+func TestDeliveryRetriedForAFailedWorldCallReturnsTheWorldsError(t *testing.T) {
+	registry := feedRegistry()
+	base := testsupport.New(t, nil, testsupport.HoldQueue())
+	defer base.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), 30*time.Second)
+	defer cancel()
+	if _, err := workflow.Start(ctx, feedInput{Token: "down"}); err != nil {
+		t.Fatal(err)
+	}
+	message := base.Held()[0]
+	_, err := (worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(failingWorld{base})}).Execute(ctx, message.Message, message.Meta)
+	var down *worldDown
+	if !errors.As(err, &down) {
+		t.Fatalf("err = %#v, want the World's *worldDown", err)
+	}
+}
