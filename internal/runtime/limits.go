@@ -22,10 +22,10 @@ const maxInlineStepsLimit = 16
 // replay timeout, the event ceiling, the longest hop and near-elapsed
 // threshold of waits, the poll intervals of an orchestrator's feed of its
 // run's log, the replay retry limits, the most deliveries of a message, the
-// deployment mismatch retries, the rate limit wait, the lingers and the read
-// deadline. The native core's defaults apply to the rest. Without
-// WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's deadline as the
-// SDK's follows the runtime deadline.
+// deployment mismatch retries, the rate limit wait, the lingers, the read
+// deadline and the warning thresholds. The native core's defaults apply to
+// the rest. Without WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's
+// deadline as the SDK's follows the runtime deadline.
 func limits(ctx context.Context) *protocol.Limits {
 	return &protocol.Limits{
 		MaxInlineSteps:           maxInlineSteps(),
@@ -54,6 +54,10 @@ func limits(ctx context.Context) *protocol.Limits {
 		// How long an orchestrator's poll of its run's log may take
 		// before it is abandoned; 0 reads without a deadline.
 		OrchestratorReadTimeout: envMillis("WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS"),
+		// When the core warns of a step the run keeps repeating and of one
+		// that keeps running out of retries; 0 turns a warning off.
+		RepeatedStepWarningThreshold:    envThreshold("WORKFLOW_REPEATED_STEP_WARNING_THRESHOLD"),
+		RetryExhaustionWarningThreshold: envThreshold("WORKFLOW_RETRY_EXHAUSTION_WARNING_THRESHOLD"),
 		// How long an orchestrator with nothing left to run stays while its
 		// run waits on a background step, on open hooks, and for a wait due
 		// soon; 0 turns a linger off.
@@ -251,6 +255,23 @@ func envCount(name string) *uint32 {
 	}
 	count := uint32(math.Min(math.Max(n, 0), math.MaxUint32))
 	return &count
+}
+
+// envThreshold reads the warning threshold in the environment variable name
+// as the Workflow SDK does: a nonnegative integer, or else nil, with a
+// warning, for the native core's default.
+func envThreshold(name string) *uint32 {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil
+	}
+	n, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || n != math.Trunc(n) || n < 0 || n > math.MaxUint32 {
+		warnEnvOnce(raw, "Ignoring "+name+": not a nonnegative integer; using default")
+		return nil
+	}
+	threshold := uint32(n)
+	return &threshold
 }
 
 // warnedEnv holds the environment values warnEnvOnce has warned about.
