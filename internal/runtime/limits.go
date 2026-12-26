@@ -23,9 +23,10 @@ const maxInlineStepsLimit = 16
 // threshold of waits, the poll intervals of an orchestrator's feed of its
 // run's log, the replay retry limits, the most deliveries of a message, the
 // deployment mismatch retries, the rate limit wait, the lingers, the read
-// deadline and the warning thresholds. The native core's defaults apply to
-// the rest. Without WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's
-// deadline as the SDK's follows the runtime deadline.
+// deadline, the run-ahead depth and the warning thresholds. The native
+// core's defaults apply to the rest. Without WORKFLOW_V2_TIMEOUT_MS, the
+// inline window follows ctx's deadline as the SDK's follows the runtime
+// deadline.
 func limits(ctx context.Context) *protocol.Limits {
 	return &protocol.Limits{
 		MaxInlineSteps:           maxInlineSteps(),
@@ -51,6 +52,9 @@ func limits(ctx context.Context) *protocol.Limits {
 		MaxDeliveries:                envCount("WORKFLOW_MAX_QUEUE_DELIVERIES"),
 		DeploymentMismatchMaxRetries: envCount("WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES"),
 		RateWait:                     envMillis("WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS"),
+		// How many inline step outcomes an orchestrator hands its
+		// workflow before they are written; 0 turns running ahead off.
+		RunAheadDepth: envCount("WORKFLOW_RUN_AHEAD_DEPTH"),
 		// How long an orchestrator's poll of its run's log may take
 		// before it is abandoned; 0 reads without a deadline.
 		OrchestratorReadTimeout: envMillis("WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS"),
