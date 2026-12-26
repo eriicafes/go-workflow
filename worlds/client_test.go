@@ -112,7 +112,7 @@ func (f roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, erro
 	return f(request)
 }
 
-func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
+func TestResumeHookQueuesNothingWhenTheHookIsGone(t *testing.T) {
 	ctx := context.Background()
 	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
@@ -131,8 +131,8 @@ func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A resume of a disposed hook is refused, as when an earlier resume
-	// recorded its payload but stopped before queueing, and queues anyway.
+	// A resume of a disposed hook is refused as not found and queues
+	// nothing.
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runResume, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_resumed"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -140,8 +140,11 @@ func TestResumeHookQueuesADeliveryWhenTheHookIsNotActive(t *testing.T) {
 	if _, ok := errors.AsType[*worlds.HookNotFoundError](err); !ok {
 		t.Fatalf("error = %v, want &HookNotFoundError{}", err)
 	}
-	if queued := world.Held(); len(queued) != 2 || queued[1].Message.RunID() != runResume || !queued[1].Message.SerializedFlow() {
-		t.Fatalf("queued = %#v, want a flow of the run for each resume", queued)
+	if err.(*worlds.HookNotFoundError).Token != "resume-token" {
+		t.Fatalf("error = %#v, want the hook's token", err)
+	}
+	if queued := world.Held(); len(queued) != 1 || queued[0].Message.RunID() != runResume || !queued[0].Message.SerializedFlow() {
+		t.Fatalf("queued = %#v, want a flow of the run for the first resume only", queued)
 	}
 }
 
