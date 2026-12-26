@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -88,7 +87,7 @@ func scheduleStep[Out, In any](ctx context.Context, options DurableStepOptions, 
 		return DurableStepResult[Out]{Err: worlds.FatalError{Cause: fmt.Errorf("%s", reply.Rejected.Message)}}
 	}
 	if reply.StepScheduled == nil {
-		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not schedule step %q", options.Name)}))
+		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core did not schedule step %q", worlds.ErrInternal, options.Name)}))
 	}
 	execution.session.scheduled(reply.StepScheduled.CorrelationID, ctx)
 	return DurableStepResult[Out]{StepID: worlds.StepID(reply.StepScheduled.CorrelationID)}
@@ -106,7 +105,7 @@ func AwaitChildRun(execution *Execution, runID worlds.RunID, child bool) (string
 		return "", worlds.FatalError{Cause: fmt.Errorf("%s", reply.Rejected.Message)}
 	}
 	if reply.ChildRunAwaited == nil {
-		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not await run %s", runID)}))
+		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core did not await run %s", worlds.ErrInternal, runID)}))
 	}
 	return reply.ChildRunAwaited.AwaitID, nil
 }
@@ -117,7 +116,7 @@ func AwaitChildRun(execution *Execution, runID worlds.RunID, child bool) (string
 func ChildRunOutcome(execution *Execution, awaitID string) ([]byte, error) {
 	result, ok := execution.results[awaitID]
 	if !ok {
-		return nil, fmt.Errorf("workflow: await %s has not settled", awaitID)
+		return nil, fmt.Errorf("%w: await %s has not settled", worlds.ErrInternal, awaitID)
 	}
 	if result.failed {
 		var err error
@@ -128,7 +127,7 @@ func ChildRunOutcome(execution *Execution, awaitID string) ([]byte, error) {
 	}
 	text, ok := result.output.Devalue()
 	if !ok {
-		return nil, errors.New("workflow: a value of the native core lacks its devl prefix")
+		return nil, fmt.Errorf("%w: malformed native core value", worlds.ErrInternal)
 	}
 	return text, nil
 }
@@ -139,7 +138,7 @@ func StepOutcome[Out any](execution *Execution, stepID worlds.StepID) (Out, erro
 	var data Out
 	result, ok := execution.results[string(stepID)]
 	if !ok {
-		return data, fmt.Errorf("workflow: step %s has not settled", stepID)
+		return data, fmt.Errorf("%w: step %s has not settled", worlds.ErrInternal, stepID)
 	}
 	if result.failed {
 		return data, decodeError(result.err)

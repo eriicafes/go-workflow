@@ -32,6 +32,9 @@ var (
 	ErrStartHookOptions = worlds.ErrStartHookOptions
 	// ErrResumeNotQueued reports that a hook payload was recorded but its run was not queued.
 	ErrResumeNotQueued = worlds.ErrResumeNotQueued
+	// ErrInternal is matched by the error of a failure of the runtime's own
+	// invariants. It is a bug of go-workflow, never of workflow code.
+	ErrInternal = worlds.ErrInternal
 	// ErrHookNotActive reports that a hook can no longer receive payloads.
 	ErrHookNotActive = worlds.ErrHookNotActive
 	// ErrHookNotRegistered reports a hook used in a run other than the one

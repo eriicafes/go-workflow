@@ -72,7 +72,7 @@ func (l *liveWorkflow) replay(jobs []protocol.Job) (protocol.ReplayResult, error
 	select {
 	case l.resume <- jobs:
 	case <-l.done:
-		return protocol.ReplayResult{}, errors.New("workflow: the core resumed a workflow that returned")
+		return protocol.ReplayResult{}, fmt.Errorf("%w: native core resumed a finished workflow", worlds.ErrInternal)
 	}
 	return l.wait()
 }
@@ -142,7 +142,7 @@ func (d *delivery) replay(ctx context.Context, jobs []protocol.Job) (protocol.Re
 		d.workflow, result, err = startWorkflow(ctx, d.runtime, d.session, function, jobs)
 	} else {
 		if d.workflow == nil {
-			return protocol.ReplayResult{}, errors.New("workflow: the core resumed a workflow the delivery does not hold")
+			return protocol.ReplayResult{}, fmt.Errorf("%w: native core resumed a workflow this process does not hold", worlds.ErrInternal)
 		}
 		result, err = d.workflow.replay(jobs)
 	}

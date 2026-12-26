@@ -3,7 +3,6 @@ package worldkit
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -145,7 +144,7 @@ func HealthCheck(ctx context.Context, world worlds.World, options HealthCheckOpt
 	}
 	probe := reply.Probe
 	if probe == nil {
-		return HealthCheckResult{}, errors.New("workflow: health check: the core made no probe")
+		return HealthCheckResult{}, fmt.Errorf("%w: native core made no health check probe", worlds.ErrInternal)
 	}
 	params, err := runtime.QueueParams(probe.Queue)
 	if err != nil {

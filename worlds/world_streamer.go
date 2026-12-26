@@ -23,10 +23,10 @@ func UserStreamName(runID RunID, name string) (string, error) {
 	}
 	reply, err := nativecore.Pure(protocol.PureCall{StreamName: call})
 	if err == nil && reply.Name == nil {
-		err = errors.New("the core answered without a name")
+		return "", fmt.Errorf("%w: native core gave no stream name", ErrInternal)
 	}
 	if err != nil {
-		return "", fmt.Errorf("workflow: name run %s's stream %q: %w", runID, name, err)
+		return "", fmt.Errorf("workflow: name stream %q of run %s: %w", name, runID, err)
 	}
 	return reply.Name.Name, nil
 }

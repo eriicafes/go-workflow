@@ -177,7 +177,7 @@ func (e *Execution) RandReader() io.Reader { return randReader{e} }
 func (e *Execution) ULID() string {
 	reply := e.command(protocol.Command{ULID: &protocol.CommandULID{}})
 	if reply.ULID == nil {
-		panic(e.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not draw a ULID")}))
+		panic(e.exit(deliveryError{cause: fmt.Errorf("%w: native core drew no ULID", worlds.ErrInternal)}))
 	}
 	return reply.ULID.ULID
 }
@@ -356,7 +356,7 @@ func (e *Execution) DecodePayload(data []byte, value any) error {
 	}
 	text, ok := protocol.EncodedValue(data).Devalue()
 	if !ok {
-		return errors.New("workflow: a value of the native core lacks its devl prefix")
+		return fmt.Errorf("%w: malformed native core value", worlds.ErrInternal)
 	}
 	return devalue.UnmarshalContext(devalue.WithIdentities(context.Background(), e.identities), text, value)
 }
@@ -370,7 +370,7 @@ func (e *Execution) command(command protocol.Command) protocol.CommandReply {
 		panic(e.exitCause)
 	}
 	if e.session == nil {
-		panic(e.exit(deliveryError{cause: errors.New("workflow: no delivery runs this execution")}))
+		panic(e.exit(deliveryError{cause: fmt.Errorf("%w: execution has no delivery", worlds.ErrInternal)}))
 	}
 	reply, err := e.session.command(e.ctx, e.step, command)
 	if err != nil {
@@ -406,7 +406,7 @@ func (r randReader) Read(p []byte) (int, error) {
 	}
 	reply := r.e.command(protocol.Command{RandomBytes: &protocol.CommandRandomBytes{Count: uint32(len(p))}})
 	if reply.Bytes == nil {
-		panic(r.e.exit(deliveryError{cause: errors.New("workflow: the core did not draw random bytes")}))
+		panic(r.e.exit(deliveryError{cause: fmt.Errorf("%w: native core drew no random bytes", worlds.ErrInternal)}))
 	}
 	return copy(p, reply.Bytes.Bytes), nil
 }

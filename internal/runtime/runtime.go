@@ -125,7 +125,7 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	case outcome.Retry != nil:
 		return worlds.QueueHandlerResult{}, errors.New(outcome.Retry.Message)
 	}
-	return worlds.QueueHandlerResult{}, errors.New("workflow: the core ended the delivery without an outcome")
+	return worlds.QueueHandlerResult{}, fmt.Errorf("%w: native core gave no outcome", worlds.ErrInternal)
 }
 
 // deliver runs one delivery through the native core and returns how it ended.
@@ -182,7 +182,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	defer s.free(ctx)
 	var turn protocol.Turn
 	if err := protocol.Unmarshal(output, &turn); err != nil {
-		return protocol.ActionDone{}, fmt.Errorf("workflow: decode the core's turn: %w", err)
+		return protocol.ActionDone{}, fmt.Errorf("%w: decode native core output: %w", worlds.ErrInternal, err)
 	}
 	stepsCtx, stopSteps := context.WithCancel(ctx)
 	defer stopSteps()
@@ -260,7 +260,7 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 	}()
 	input, ok := invocation.Input.Devalue()
 	if !ok {
-		cause = errors.New("workflow: the step's input lacks its devl prefix")
+		cause = fmt.Errorf("%w: malformed step input", worlds.ErrInternal)
 		return failedOutcome(cause), nil, span
 	}
 	stepCtx, stop, err := stepCancelContext(stepCtx, execution, stepCancellations(input))
@@ -377,7 +377,7 @@ func (s *session) caller(step protocol.StepID) (context.Context, bool) {
 	return ctx, ok
 }
 
-var errSessionFreed = errors.New("workflow: the delivery has ended")
+var errSessionFreed = errors.New("workflow: the run's execution has ended")
 
 // feed feeds the core an encoded Feed and returns its encoded Turn.
 func (s *session) feed(ctx context.Context, message []byte) ([]byte, error) {
@@ -433,7 +433,7 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 	}
 	var reply protocol.CommandReply
 	if err := protocol.Unmarshal(output, &reply); err != nil {
-		return protocol.CommandReply{}, fmt.Errorf("workflow: decode the core's reply: %w", err)
+		return protocol.CommandReply{}, fmt.Errorf("%w: decode native core reply: %w", worlds.ErrInternal, err)
 	}
 	return reply, nil
 }

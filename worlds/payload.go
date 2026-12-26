@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -99,7 +98,7 @@ func pureBytes(call protocol.PureCall) ([]byte, error) {
 		return nil, err
 	}
 	if reply.Bytes == nil {
-		return nil, errors.New("workflow: the core answered without bytes")
+		return nil, fmt.Errorf("%w: native core gave no bytes", ErrInternal)
 	}
 	return reply.Bytes.Bytes, nil
 }
@@ -165,11 +164,11 @@ func OpenPayload(data []byte, keys *RunKeys) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s", ErrPayloadInvalid, err)
 	}
 	if reply.Value == nil {
-		return nil, fmt.Errorf("%w: the core answered without a value", ErrPayloadInvalid)
+		return nil, fmt.Errorf("%w: native core gave no value", ErrInternal)
 	}
 	text, ok := reply.Value.Value.Devalue()
 	if !ok {
-		return nil, fmt.Errorf("%w: the value lacks its devl prefix", ErrPayloadInvalid)
+		return nil, fmt.Errorf("%w: value is not devalue", ErrPayloadInvalid)
 	}
 	return text, nil
 }

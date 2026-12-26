@@ -674,7 +674,7 @@ func fromQueuePayload(message worlds.QueuePayload) (protocol.QueuePayload, error
 	case message.LockTick != nil:
 		return protocol.LockTickPayload{LockTick: true, ID: message.LockTick.ID, DeploymentID: message.LockTick.DeploymentID}, nil
 	case message.WorkflowInvoke == nil:
-		return nil, errors.New("workflow: the queue message has no variant set")
+		return nil, fmt.Errorf("%w: queue message has no variant", worlds.ErrInternal)
 	}
 	invoke := message.WorkflowInvoke
 	payload := protocol.WorkflowInvokePayload{

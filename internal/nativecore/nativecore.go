@@ -110,7 +110,7 @@ func Pure(call protocol.PureCall) (protocol.PureReply, error) {
 	give(instance)
 	var reply protocol.PureReply
 	if err := protocol.Unmarshal(output, &reply); err != nil {
-		return protocol.PureReply{}, fmt.Errorf("workflow: decode the core's reply: %w", err)
+		return protocol.PureReply{}, fmt.Errorf("workflow: decode native core reply: %w", err)
 	}
 	return reply, nil
 }

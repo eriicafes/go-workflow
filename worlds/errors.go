@@ -50,6 +50,11 @@ var (
 	// ErrEventInvalid is returned when an event, event ID, or event cursor is
 	// malformed or names an unknown event type.
 	ErrEventInvalid = errors.New("workflow: event is invalid")
+	// ErrInternal is matched by the error of a failure of the runtime's own
+	// invariants, such as an answer of the native core the runtime does not
+	// expect. It is a bug of go-workflow or of the native core, never of
+	// workflow code.
+	ErrInternal = errors.New("workflow: internal error")
 	// ErrInvalidArgument is returned for a query argument a World cannot
 	// use, such as a malformed cursor or a filter its backend does not
 	// support.

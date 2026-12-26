@@ -34,5 +34,5 @@ func DurableSetAttributes(execution *Execution, inStep bool, changes []worlds.At
 		}
 		return nil
 	}
-	panic(execution.exit(deliveryError{cause: errors.New("workflow: the core did not answer an attribute write")}))
+	panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core did not answer an attribute write", worlds.ErrInternal)}))
 }

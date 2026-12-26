@@ -37,7 +37,7 @@ func Call(ctx context.Context, store worlds.Store, call protocol.RulesCall) (pro
 	}
 	start, err := protocol.Marshal(protocol.CallStart{ProtocolVersion: protocol.Version, Call: call, Now: timestamp(now()), Store: fromStoreConfig(config)})
 	if err != nil {
-		return protocol.WorldResult{}, nil, fmt.Errorf("workflow: encode the call session's start: %w", err)
+		return protocol.WorldResult{}, nil, fmt.Errorf("%w: encode Store call: %w", worlds.ErrInternal, err)
 	}
 	instance, err := callInstances.acquire(ctx)
 	if err != nil {
@@ -58,7 +58,7 @@ func runCall(ctx context.Context, instance *pooled, store worlds.Store, start []
 		return protocol.WorldResult{}, nil, true, fmt.Errorf("%w: %s", worlds.ErrEventInvalid, undecodableEvent(call, status.Message))
 	}
 	if err != nil {
-		return protocol.WorldResult{}, nil, false, fmt.Errorf("workflow: start the call session: %w", err)
+		return protocol.WorldResult{}, nil, false, fmt.Errorf("%w: start Store call: %w", worlds.ErrInternal, err)
 	}
 	var next protocol.CallNext
 	send := func(answer protocol.StoreAnswer) error {
@@ -74,7 +74,7 @@ func runCall(ctx context.Context, instance *pooled, store worlds.Store, start []
 		return protocol.Unmarshal(output, &next)
 	}
 	if err := protocol.Unmarshal(output, &next); err != nil {
-		return protocol.WorldResult{}, nil, false, fmt.Errorf("workflow: decode the call session's request: %w", err)
+		return protocol.WorldResult{}, nil, false, fmt.Errorf("%w: decode Store call request: %w", worlds.ErrInternal, err)
 	}
 	// failed is the Store's last failure, which the call's refusal reports
 	// as the Store returned it.
@@ -90,7 +90,7 @@ func runCall(ctx context.Context, instance *pooled, store worlds.Store, start []
 				return protocol.WorldResult{}, handoffs, reusable, RulesError(*refusal)
 			}
 			if done.Result.Ok == nil {
-				return protocol.WorldResult{}, handoffs, reusable, errors.New("workflow: the call session answered nothing")
+				return protocol.WorldResult{}, handoffs, reusable, fmt.Errorf("%w: Store call answered nothing", worlds.ErrInternal)
 			}
 			return *done.Result.Ok, handoffs, reusable, nil
 		}
@@ -109,20 +109,20 @@ func runCall(ctx context.Context, instance *pooled, store worlds.Store, start []
 				case next.Commit != nil:
 					return next.Commit.Commit, nil
 				default:
-					sessionErr = errors.New("workflow: the call session ended a transaction without its commit")
+					sessionErr = fmt.Errorf("%w: Store transaction ended without a commit", worlds.ErrInternal)
 					return protocol.StoreCommit{}, sessionErr
 				}
 			}
 		})
 		if sessionErr != nil {
-			return protocol.WorldResult{}, nil, false, fmt.Errorf("workflow: the call session: %w", sessionErr)
+			return protocol.WorldResult{}, nil, false, fmt.Errorf("%w: Store call: %w", worlds.ErrInternal, sessionErr)
 		}
 		answer := storeAnswer(err)
 		if answer.Failed != nil {
 			failed = err
 		}
 		if err := send(answer); err != nil {
-			return protocol.WorldResult{}, nil, false, fmt.Errorf("workflow: the call session: %w", err)
+			return protocol.WorldResult{}, nil, false, fmt.Errorf("%w: Store call: %w", worlds.ErrInternal, err)
 		}
 	}
 }
@@ -180,7 +180,7 @@ func callEvent(ctx context.Context, store worlds.Store, call protocol.RulesCall,
 		return worlds.EventResult{}, err
 	}
 	if result.Event == nil {
-		return worlds.EventResult{}, errors.New("workflow: the call session answered a write without its event")
+		return worlds.EventResult{}, fmt.Errorf("%w: Store call answered a write without its event", worlds.ErrInternal)
 	}
 	created, err := ToEventResult(*result.Event)
 	if err != nil {
@@ -208,7 +208,7 @@ func CreateEventBatch(ctx context.Context, w StoreWorld, input worlds.EventsCrea
 		return worlds.EventBatchResult{}, err
 	}
 	if result.EventBatch == nil {
-		return worlds.EventBatchResult{}, errors.New("workflow: the call session answered a batch without its results")
+		return worlds.EventBatchResult{}, fmt.Errorf("%w: Store call answered a batch without its results", worlds.ErrInternal)
 	}
 	return ToEventBatchResult(*result.EventBatch)
 }
@@ -225,7 +225,7 @@ func TickLock(ctx context.Context, store worlds.Store, input worlds.LocksTickPar
 		return worlds.LocksTickResult{}, err
 	}
 	if result.LockTick == nil {
-		return worlds.LocksTickResult{}, errors.New("workflow: the call session answered a lock tick without its result")
+		return worlds.LocksTickResult{}, fmt.Errorf("%w: Store call answered a lock tick without its result", worlds.ErrInternal)
 	}
 	return ToLocksTickResult(*result.LockTick), nil
 }
@@ -268,7 +268,7 @@ func ExpireRun(ctx context.Context, store worlds.Store, runID worlds.RunID) (Run
 		return expired, err
 	}
 	if result.RunExpired == nil {
-		return expired, errors.New("workflow: the call session answered runs.expire without its result")
+		return expired, fmt.Errorf("%w: Store call answered runs.expire without its result", worlds.ErrInternal)
 	}
 	expired.Purged, expired.HooksDeleted, expired.Deleted = result.RunExpired.Purged, int(result.RunExpired.HooksDeleted), result.RunExpired.Deleted
 	expired.NextAt = optionalTime(result.RunExpired.NextAt)
@@ -289,7 +289,7 @@ func DeleteRunsData(ctx context.Context, store worlds.Store, input worlds.RunsDe
 	for i, id := range input.RunIDs {
 		result, _, err := Call(ctx, store, RulesDeleteData(id))
 		if err == nil && result.RunDataDeleted == nil {
-			err = errors.New("workflow: the call session answered runs.deleteData without its outcome")
+			err = fmt.Errorf("%w: Store call answered runs.deleteData without its outcome", worlds.ErrInternal)
 		}
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {

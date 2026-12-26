@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"runtime/debug"
 	"sync"
@@ -95,7 +94,7 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 			case action.Watch != nil:
 				d.watch(ctx, *action.Watch)
 			default:
-				return protocol.ActionDone{}, errors.New("workflow: the core asked for something the runtime does not know")
+				return protocol.ActionDone{}, fmt.Errorf("%w: unknown native core action", worlds.ErrInternal)
 			}
 		}
 		for _, stepID := range ending {
@@ -141,7 +140,7 @@ func (d *delivery) feed(ctx context.Context, answers []protocol.Answer) (protoco
 	}
 	var turn protocol.Turn
 	if err := protocol.Unmarshal(output, &turn); err != nil {
-		return protocol.Turn{}, fmt.Errorf("workflow: decode the core's turn: %w", err)
+		return protocol.Turn{}, fmt.Errorf("%w: decode native core output: %w", worlds.ErrInternal, err)
 	}
 	return turn, nil
 }
@@ -275,7 +274,7 @@ func (d *delivery) close() {
 // transaction's own.
 func (d *delivery) transact(ctx context.Context, action protocol.Action) (protocol.Answer, []protocol.Action, error) {
 	if d.store == nil {
-		return protocol.Answer{}, nil, errors.New("workflow: the core asked a World that is not a Store for its records")
+		return protocol.Answer{}, nil, fmt.Errorf("%w: native core read records of a World that is not a Store", worlds.ErrInternal)
 	}
 	var sessionErr error
 	var committed protocol.StoreCommit
@@ -306,7 +305,7 @@ func (d *delivery) transact(ctx context.Context, action protocol.Action) (protoc
 				committed = action.Commit.Commit
 				return committed, nil
 			default:
-				sessionErr = errors.New("workflow: the core ended a Store transaction without its commit")
+				sessionErr = fmt.Errorf("%w: Store transaction ended without a commit", worlds.ErrInternal)
 				return protocol.StoreCommit{}, sessionErr
 			}
 		}

@@ -96,7 +96,7 @@ func DurableRateLimit(options DurableRateLimitOptions) DurableRateLimitResult {
 		return DurableRateLimitResult{Err: errors.New(reply.Rejected.Message)}
 	}
 	if reply.RateScheduled == nil {
-		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not schedule a rate limit call")}))
+		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core scheduled no rate limit call", worlds.ErrInternal)}))
 	}
 	return DurableRateLimitResult{RateID: reply.RateScheduled.RateID}
 }
@@ -133,7 +133,7 @@ func DurableLock(options DurableLockOptions) DurableLockResult {
 		return DurableLockResult{Err: errors.New(reply.Rejected.Message)}
 	}
 	if reply.LockScheduled == nil {
-		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not schedule a lock call")}))
+		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core scheduled no lock call", worlds.ErrInternal)}))
 	}
 	return DurableLockResult{LockID: reply.LockScheduled.LockID}
 }
@@ -159,7 +159,7 @@ func (e *Execution) LockOutcome(lockID, key string, concurrency uint64) (HeldSlo
 	case jobs != nil && jobs.failed != nil:
 		return HeldSlot{}, lockFailed(key, concurrency, jobs.failed)
 	}
-	return HeldSlot{}, fmt.Errorf("workflow: lock call %s has not settled", lockID)
+	return HeldSlot{}, fmt.Errorf("%w: lock call %s has not settled", worlds.ErrInternal, lockID)
 }
 
 // ReleaseLock gives the slot of lockID back. The release settles under

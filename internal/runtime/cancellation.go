@@ -51,7 +51,7 @@ func NewCancelContext(ctx context.Context, execution *Execution) (context.Contex
 	}
 	created := reply.AbortControllerCreated
 	if created == nil {
-		panic(execution.exit(deliveryError{cause: errors.New("workflow: the core did not create an abort controller")}))
+		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core created no abort controller", worlds.ErrInternal)}))
 	}
 	local, cancel := context.WithCancelCause(ctx)
 	refs := CancellationReferences(ctx)
@@ -102,7 +102,7 @@ func CancelContext(ctx context.Context, ref cancellationReference, cause error) 
 	}
 	record := reply.AbortRecord
 	if record == nil {
-		return errors.New("workflow: the core did not answer the abort")
+		return fmt.Errorf("%w: native core did not answer the abort", worlds.ErrInternal)
 	}
 	if state, ok := ctx.Value(cancelContextKey{}).(*cancellationContext); ok && state != nil && state.cancel != nil {
 		state.cancel(cause)
@@ -120,7 +120,7 @@ func recordAbort(ctx context.Context, execution *Execution, hookID worlds.HookID
 	}
 	text, ok := record.Payload.Devalue()
 	if !ok {
-		return errors.New("workflow: the abort's payload lacks its devl prefix")
+		return fmt.Errorf("%w: malformed abort payload", worlds.ErrInternal)
 	}
 	payload, err := worlds.EncodeDevaluePayload(text, worlds.PayloadOptions{Keys: keys})
 	if err != nil {

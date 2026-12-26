@@ -33,7 +33,7 @@ func DurableWait(options DurableWaitOptions) DurableWaitResult {
 		return DurableWaitResult{Err: worlds.FatalError{Cause: fmt.Errorf("%s", reply.Rejected.Message)}}
 	}
 	if reply.WaitScheduled == nil {
-		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not schedule a wait")}))
+		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core scheduled no wait", worlds.ErrInternal)}))
 	}
 	return DurableWaitResult{WaitID: worlds.WaitID(reply.WaitScheduled.CorrelationID)}
 }

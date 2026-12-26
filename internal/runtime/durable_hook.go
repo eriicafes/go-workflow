@@ -69,7 +69,7 @@ func DurableHook(options DurableHookOptions) DurableHookResult {
 		return DurableHookResult{Token: options.Token, Err: worlds.FatalError{Cause: rejectedHook(reply.Rejected.Message)}}
 	}
 	if reply.HookCreated == nil {
-		panic(execution.exit(deliveryError{cause: fmt.Errorf("workflow: the core did not create a hook")}))
+		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core created no hook", worlds.ErrInternal)}))
 	}
 	return DurableHookResult{HookID: worlds.HookID(reply.HookCreated.HookID), Token: reply.HookCreated.Token}
 }

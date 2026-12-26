@@ -1,7 +1,6 @@
 package worlds
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/eriicafes/go-workflow/internal/nativecore"
@@ -51,7 +50,7 @@ func RouteMessage(message QueuePayload, opts QueueOptions) (Route, error) {
 		return Route{}, fmt.Errorf("workflow: route the queue message: %w", err)
 	}
 	if reply.Route == nil {
-		return Route{}, errors.New("workflow: the core answered without a route")
+		return Route{}, fmt.Errorf("%w: native core gave no route", ErrInternal)
 	}
 	route := Route{Coalescible: reply.Route.Coalescible}
 	if key := reply.Route.GateKey; key != nil {
