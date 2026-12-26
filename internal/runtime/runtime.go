@@ -87,9 +87,6 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	if err != nil {
 		return worlds.QueueHandlerResult{}, err
 	}
-	for _, failure := range done.Errors {
-		slog.ErrorContext(ctx, failure, "runId", message.RunID())
-	}
 	for _, record := range done.Logs {
 		logRecord(ctx, record)
 	}
@@ -536,6 +533,8 @@ func logRecord(ctx context.Context, record protocol.LogRecord) {
 	}
 	level := slog.LevelWarn
 	switch record.Level {
+	case protocol.LogLevelDebug:
+		level = slog.LevelDebug
 	case protocol.LogLevelInfo:
 		level = slog.LevelInfo
 	case protocol.LogLevelError:
