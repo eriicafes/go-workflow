@@ -42,8 +42,9 @@ read them.
   module's tests of the runtime and of code built on the World contract run
   on, modelled on the Workflow SDK's `test-support/append-only-world.ts`.
   Tests of a World's own behaviour run on that World.
-- `internal/`: `devalue` (the SDK's payload format, stream references
-  included), `webhook` (the values a webhook's requests are recorded as),
+- `internal/`: `devalue` (the SDK's payload format), `stream` (references
+  to a run's streams and its byte streams), `webhook` (the values a
+  webhook's requests are recorded as),
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
   skipped, and that the SDK's World interfaces and exports are mirrored).
 - `worlds/remote/`: the remote World, a World another process serves with

@@ -8,8 +8,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/stream"
 	"github.com/eriicafes/go-workflow/internal/webhook"
 )
 
@@ -194,6 +194,6 @@ func webhookResponse(response *http.Response) (webhook.Response, error) {
 	if len(body) > webhookResponseMaxBytes {
 		return webhook.Response{}, fmt.Errorf("workflow: webhook response body exceeds %d bytes", webhookResponseMaxBytes)
 	}
-	value.Body = &devalue.StreamRef{BodyInit: body}
+	value.Body = &stream.Ref{BodyInit: body}
 	return value, nil
 }
