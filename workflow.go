@@ -829,6 +829,15 @@ type StartOptions struct {
 	// Attributes and Retention need 4 or later, and below 5 the input is
 	// stored uncompressed.
 	SpecVersion int
+	// AllowSpeculativeDecisions is the run's own setting for speculative
+	// decisions: its orchestrators keep deciding ahead of their writes while
+	// another writer could add an event that changes the workflow's path, on
+	// a World that stores consumedThrough. Nil uses
+	// WORKFLOW_ALLOW_SPECULATIVE_DECISIONS ("1" or "true", "0" or "false")
+	// where the run starts, and a run with neither follows the variable
+	// where each delivery runs. A run that allows them records its engine,
+	// as the Workflow SDK records "node", so it keeps one.
+	AllowSpeculativeDecisions *bool
 }
 
 var errNoStartHooks = fmt.Errorf("workflow: StartOptions.Hook: the World does not create start hooks: %w", errors.ErrUnsupported)
@@ -870,6 +879,8 @@ type startSettings struct {
 	AllowReservedAttributes bool `json:"allowReservedAttributes,omitempty"`
 	// SpecVersion is StartOptions.SpecVersion.
 	SpecVersion int `json:"specVersion,omitempty"`
+	// SpeculativeDecisions is StartOptions.AllowSpeculativeDecisions.
+	SpeculativeDecisions *bool `json:"allowSpeculativeDecisions,omitempty"`
 }
 
 // settings checks options and returns them as a start step records them.
@@ -915,6 +926,7 @@ func (options StartOptions) settings() (startSettings, error) {
 		NoCompression:           options.NoArgumentCompression,
 		AllowReservedAttributes: options.AllowReservedAttributes,
 		SpecVersion:             options.SpecVersion,
+		SpeculativeDecisions:    options.AllowSpeculativeDecisions,
 	}, nil
 }
 
@@ -966,7 +978,8 @@ func (settings startSettings) startHook(keys *worlds.RunKeys) (*worlds.StartHook
 
 // runExecutionContext returns the ExecutionContext of a run started from ctx:
 // the release that started it, whether it is encrypted, the trace it was
-// started in, the run it replays, and the run ctx belongs to, if any.
+// started in, the run it replays, the run ctx belongs to, if any, and its
+// setting for speculative decisions, if any.
 func (settings startSettings) runExecutionContext(ctx context.Context, encrypted bool) map[string]any {
 	// The carrier is the trace context of ctx as the configured propagator
 	// writes it, and empty outside a trace.
@@ -986,6 +999,18 @@ func (settings startSettings) runExecutionContext(ctx context.Context, encrypted
 	}
 	if execution, ok := runtime.ExecutionFromContext(ctx); ok {
 		executionContext[worlds.ExecutionContextCompletionParentRunID] = string(execution.Run().RunID)
+	}
+	// The run keeps its setting for speculative decisions, and its engine
+	// with it when it allows them, as the Workflow SDK's start stamps them.
+	speculative := settings.SpeculativeDecisions
+	if speculative == nil {
+		speculative = runtime.SpeculativeDecisionsEnv()
+	}
+	if speculative != nil {
+		executionContext[worlds.ExecutionContextAllowSpeculativeDecisions] = *speculative
+		if *speculative {
+			executionContext[worlds.ExecutionContextWorkflowVM] = worlds.DefaultWorkflowVM
+		}
 	}
 	return executionContext
 }

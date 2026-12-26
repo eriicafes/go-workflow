@@ -23,10 +23,10 @@ const maxInlineStepsLimit = 16
 // threshold of waits, the poll intervals of an orchestrator's feed of its
 // run's log, the replay retry limits, the most deliveries of a message, the
 // deployment mismatch retries, the rate limit wait, the lingers, the read
-// deadline, the run-ahead depth and the warning thresholds. The native
-// core's defaults apply to the rest. Without WORKFLOW_V2_TIMEOUT_MS, the
-// inline window follows ctx's deadline as the SDK's follows the runtime
-// deadline.
+// deadline, the run-ahead depth, the speculative decisions setting and the
+// warning thresholds. The native core's defaults apply to the rest. Without
+// WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's deadline as the
+// SDK's follows the runtime deadline.
 func limits(ctx context.Context) *protocol.Limits {
 	return &protocol.Limits{
 		MaxInlineSteps:           maxInlineSteps(),
@@ -55,6 +55,8 @@ func limits(ctx context.Context) *protocol.Limits {
 		// How many inline step outcomes an orchestrator hands its
 		// workflow before they are written; 0 turns running ahead off.
 		RunAheadDepth: envCount("WORKFLOW_RUN_AHEAD_DEPTH"),
+		// Whether runs may make speculative decisions.
+		AllowSpeculativeDecisions: SpeculativeDecisionsEnv(),
 		// How long an orchestrator's poll of its run's log may take
 		// before it is abandoned; 0 reads without a deadline.
 		OrchestratorReadTimeout: envMillis("WORKFLOW_ORCHESTRATOR_READ_TIMEOUT_MS"),
@@ -259,6 +261,21 @@ func envCount(name string) *uint32 {
 	}
 	count := uint32(math.Min(math.Max(n, 0), math.MaxUint32))
 	return &count
+}
+
+// SpeculativeDecisionsEnv reads WORKFLOW_ALLOW_SPECULATIVE_DECISIONS as the
+// Workflow SDK does: "1" or "true" allows speculative decisions, "0" or
+// "false" forbids them, and anything else says nothing (nil).
+func SpeculativeDecisionsEnv() *bool {
+	switch os.Getenv("WORKFLOW_ALLOW_SPECULATIVE_DECISIONS") {
+	case "1", "true":
+		allowed := true
+		return &allowed
+	case "0", "false":
+		allowed := false
+		return &allowed
+	}
+	return nil
 }
 
 // envThreshold reads the warning threshold in the environment variable name
