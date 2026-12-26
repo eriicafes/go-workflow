@@ -42,6 +42,10 @@ package symbol to confirm signatures against that version.
 - Keep step inputs and outputs serializable. Pass business data explicitly
   instead of capturing it in closures. Prefer named step functions beside the
   workflow that uses them.
+- Wrap a state object that steps pass on, each changing it a little, in
+  `workflow.Frozen[T]` (`workflow.Freeze(v)`, read with `.Value()`, change a
+  copy): it is stored as each step's change, not whole. Leave small or
+  one-off values unfrozen.
 
 ## Respect replay boundaries
 

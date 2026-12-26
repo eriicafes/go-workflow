@@ -337,6 +337,16 @@ func (e *Execution) EncodePayload(value any) ([]byte, error) {
 	return protocol.DevalueValue(text), nil
 }
 
+// EncodeStepArgs encodes a step's arguments for the native core, its
+// frozen values marked.
+func (e *Execution) EncodeStepArgs(value any) ([]byte, error) {
+	text, err := devalue.MarshalContext(devalue.WithFrozenMarks(context.Background()), value)
+	if err != nil {
+		return nil, err
+	}
+	return protocol.DevalueValue(text), nil
+}
+
 // DecodePayload decodes a value of the native core into value, a pointer.
 // An empty value leaves value as it is.
 func (e *Execution) DecodePayload(data []byte, value any) error {

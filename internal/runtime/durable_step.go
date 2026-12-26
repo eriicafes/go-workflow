@@ -74,7 +74,7 @@ func scheduleStep[Out, In any](ctx context.Context, options DurableStepOptions, 
 		args.ClosureVars = &stepClosure{Cancellations: refs}
 	}
 	schedule := &protocol.CommandStep{StepName: options.Name, Inline: inline}
-	encoded, err := execution.EncodePayload(args)
+	encoded, err := execution.EncodeStepArgs(args)
 	if err != nil {
 		// The core records the step as failed with the error, as the SDK
 		// does, and the workflow takes it as the step's result.
