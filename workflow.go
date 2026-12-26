@@ -1191,7 +1191,7 @@ func startChild(ctx context.Context, input childStartInput) (_ worlds.RunID, err
 	if root == "" {
 		root = string(parent.RunID)
 	}
-	settings, err := input.Settings.forSpecVersion(worlds.MintedSpecVersion(execution.World().Capabilities()))
+	settings, err := input.Settings.forSpecVersion(worlds.DeclaredSpecVersion(execution.World()))
 	if err != nil {
 		return "", err
 	}

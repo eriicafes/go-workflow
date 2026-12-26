@@ -135,6 +135,10 @@ func (w *World) Analytics() worlds.Analytics {
 // Capabilities reports the capabilities of the server's World.
 func (w *World) Capabilities() worlds.Capabilities { return w.spec.Capabilities }
 
+// SpecVersion reports the spec version of the runs the server's World
+// creates.
+func (w *World) SpecVersion() int { return w.spec.SpecVersion }
+
 // Features reports the optional members of the server's World.
 func (w *World) Features() worlds.Features { return w.spec.Features }
 

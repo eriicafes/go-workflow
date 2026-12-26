@@ -835,6 +835,17 @@ func MintedSpecVersion(capabilities Capabilities) int {
 	return SpecVersion
 }
 
+// DeclaredSpecVersion returns the spec version world declares, the version
+// of the runs it creates, as the Workflow SDK reads a World's specVersion:
+// the version its SpecVersion method reports, as a remote World reports its
+// server's, and else MintedSpecVersion of its capabilities.
+func DeclaredSpecVersion(world World) int {
+	if declared, ok := world.(interface{ SpecVersion() int }); ok {
+		return declared.SpecVersion()
+	}
+	return MintedSpecVersion(world.Capabilities())
+}
+
 // Event is one entry in a run's event log.
 type Event struct {
 	RunID         RunID

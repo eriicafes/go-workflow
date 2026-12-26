@@ -38,7 +38,7 @@ func SpecOf(world World) Spec {
 	_, features.EventsFeed = EventsFeed(world)
 	return Spec{
 		RPCVersion:   RPCVersion,
-		SpecVersion:  MintedSpecVersion(world.Capabilities()),
+		SpecVersion:  DeclaredSpecVersion(world),
 		DeploymentID: world.DeploymentID(),
 		Capabilities: world.Capabilities(),
 		Features:     features,
