@@ -611,7 +611,11 @@ type (
 	// EventsCreateParams holds the arguments to EventsCreate. Its options
 	// select the events returned in EventResult.Events, letting a caller
 	// catch up on events appended since it last read the log, and fence an
-	// in-band write.
+	// in-band write. A run_started that starts its run, or finds it
+	// started, also returns the run's log in Events (its preload), unless
+	// SkipPreload is set: the run's first events, as EventsList returns
+	// them, with EventResult.HasMore set when more follow. A World may
+	// leave the preload out.
 	EventsCreateParams struct {
 		RunID RunID
 		Event EventsCreateRequest
@@ -630,8 +634,12 @@ type (
 		EventCount *int
 		// SinceCursor is the ID of the last event the caller holds. When set
 		// and EventCount is nil, Events holds the earlier events after it, on
-		// the same terms. When both are unset, Events is empty.
+		// the same terms. When both are unset, Events is empty, but for a
+		// run_started's preload.
 		SinceCursor string
+		// SkipPreload asks a run_started for no preload, for a writer that
+		// reads no log from the answer, such as a run's first delivery.
+		SkipPreload bool
 		ResolveData EventsResolveData
 		// InBand makes the append an in-band write: one made by the run's
 		// orchestrator, which fences it with ExpectedSeqInBand, the run's
@@ -736,9 +744,10 @@ type (
 		CreatedAt time.Time
 		// Events holds the events selected by EventsCreateParams.
 		Events []Event
-		// HasMore reports that an in-band write's skipped-slot report in
-		// Events is incomplete. The write was appended, and the writer reads
-		// the log before it uses anything the write resolves.
+		// HasMore reports that Events is incomplete: more of the log follows
+		// a run_started's preload, or an in-band write's skipped-slot report
+		// stops short. The write was appended, and the writer reads the log
+		// before it uses anything the write resolves.
 		HasMore bool
 		// Event is the appended event, set by a World whose write answers
 		// with it, and Run the run the answer holds. A World that sets Event

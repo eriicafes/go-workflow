@@ -78,7 +78,9 @@ func conformRunLifecycle(t *testing.T, world worlds.World) {
 	one := 1
 	replay, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, EventCount: &one})
 	conformStartedAgain(t, replay, err)
-	if err == nil && (len(replay.Events) != 1 || replay.Events[0].EventID != first.EventID) {
+	// A repeat answers with the run's log, its preload, or with the events
+	// after EventCount, or with none.
+	if log := []worlds.EventID{worlds.EventIDForSlot(1), first.EventID}; err == nil && len(replay.Events) > 0 && !slices.Equal(sdkIDs(replay.Events), log) && !slices.Equal(sdkIDs(replay.Events), log[1:]) {
 		t.Fatalf("run_started replay = %#v", replay)
 	}
 	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})

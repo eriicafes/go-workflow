@@ -34,7 +34,7 @@ func RulesCreate(input worlds.EventsCreateParams) (protocol.RulesCall, error) {
 	if err != nil {
 		return protocol.RulesCall{}, err
 	}
-	options := &protocol.EventsCreateOptions{InBand: input.InBand, AfterStepBody: input.AfterStepBody, EventCount: optionalCount(input.EventCount)}
+	options := &protocol.EventsCreateOptions{InBand: input.InBand, AfterStepBody: input.AfterStepBody, EventCount: optionalCount(input.EventCount), SkipPreload: input.SkipPreload}
 	if input.InBand {
 		options.ExpectedSeqInBand = new(uint64(max(input.ExpectedSeqInBand, 0)))
 	}

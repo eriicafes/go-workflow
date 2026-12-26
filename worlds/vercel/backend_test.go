@@ -1499,7 +1499,8 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		consumed := uint64(through)
 		create.ConsumedThrough = &consumed
 	}
-	params := worlds.EventsCreateParams{RunID: runID, Event: create, EventCount: report, ResumeID: str(in.Meta, "resumeId"), ResumePayloadDigest: str(in.Meta, "resumePayloadDigest")}
+	skip, _ := in.Meta["skipPreload"].(bool)
+	params := worlds.EventsCreateParams{RunID: runID, Event: create, EventCount: report, ResumeID: str(in.Meta, "resumeId"), ResumePayloadDigest: str(in.Meta, "resumePayloadDigest"), SkipPreload: skip}
 	if fence != nil {
 		params.InBand, params.ExpectedSeqInBand = true, *fence
 	}

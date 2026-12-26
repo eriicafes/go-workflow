@@ -19,7 +19,7 @@ func conformEventDeltas(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "delta")
 	zero := 0
-	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, EventCount: &zero})
+	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, EventCount: &zero, SkipPreload: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -755,16 +755,29 @@ func conformSDKEventsCreate(t *testing.T, world worlds.World) {
 			t.Fatalf("run_completed = %+v, event %+v err = %v", result, event, err)
 		}
 	})
-	t.Run("run_started without a preload", func(t *testing.T) {
-		// A write returns the run's events only when asked with EventCount
-		// or SinceCursor, so a run_started that asks for neither has none,
-		// a repeat included.
+	t.Run("run_started preload", func(t *testing.T) {
+		// A run_started returns the run's log unless SkipPreload is set, a
+		// repeat included. A World may leave the preload out.
 		runID := sdkRun(t, world, "sdk", []byte(`[]`))
 		started := conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
-		if len(started.Events) != 0 {
-			t.Fatalf("run_started events = %+v, want none", started.Events)
+		log := sdkIDs(conformAllEvents(t, world, runID))
+		if len(started.Events) > 0 && (!slices.Equal(sdkIDs(started.Events), log) || started.HasMore) {
+			t.Fatalf("run_started preload = %v has more %v, want %v", sdkIDs(started.Events), started.HasMore, log)
 		}
-		retried, err := sdkTry(world, runID, worlds.EventTypeRunStarted, "", nil)
+		retried, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}})
+		if err == nil && len(retried.Events) > 0 && !slices.Equal(sdkIDs(retried.Events), log) {
+			t.Fatalf("repeated run_started preload = %v, want %v", sdkIDs(retried.Events), log)
+		}
+		conformStartedAgain(t, retried, err)
+	})
+	t.Run("run_started without a preload", func(t *testing.T) {
+		runID := sdkRun(t, world, "sdk", []byte(`[]`))
+		skipped := worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, SkipPreload: true}
+		started, err := world.EventsCreate(context.Background(), skipped)
+		if err != nil || len(started.Events) != 0 {
+			t.Fatalf("run_started = %+v err = %v, want no events", started.Events, err)
+		}
+		retried, err := world.EventsCreate(context.Background(), skipped)
 		if err == nil && len(retried.Events) != 0 {
 			t.Fatalf("repeated run_started events = %+v, want none", retried.Events)
 		}

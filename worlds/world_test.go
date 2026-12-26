@@ -41,7 +41,7 @@ func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runTest, WorkflowName: "test"}); !errors.Is(err, worlds.ErrRunAlreadyExists) {
 		t.Fatalf("duplicate run error = %v, want ErrRunAlreadyExists", err)
 	}
-	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runTest, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, EventCount: new(0)})
+	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runTest, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, EventCount: new(0), SkipPreload: true})
 	if err != nil {
 		t.Fatal(err)
 	}

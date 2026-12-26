@@ -206,6 +206,7 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 			params.ExpectedSeqInBand = int(*given.ExpectedSeqInBand)
 		}
 		params.AfterStepBody = given.AfterStepBody
+		params.SkipPreload = given.SkipPreload
 		if given.ResumeID != nil {
 			params.ResumeID = *given.ResumeID
 		}

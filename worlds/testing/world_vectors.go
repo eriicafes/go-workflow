@@ -29,8 +29,9 @@ type Divergences map[string]map[int]string
 // entry names, which the World reads from now. A World passes a call when
 // its answer holds what the vector's does, where a field one leaves out
 // equals the other's default, leaving out what each World writes its own
-// way: error messages, page cursors, maxEvents, a hook_received's resumeId
-// and the lock ticks only some Worlds run. A call that pages with a cursor
+// way: error messages, page cursors, maxEvents, a hook_received's resumeId,
+// the lock ticks only some Worlds run, and a run_started's preload, which
+// a World may leave out. A call that pages with a cursor
 // of the vector's pages with the World's cursor from the same answer.
 //
 // A vector stops at its first call that diverges, as the Go Worlds all do
@@ -77,6 +78,7 @@ func WorldVectors(t *testing.T, newWorld func(t *testing.T, now func() time.Time
 				}
 				matchCursors(entry.Result, answer, cursors)
 				want, got := normalizeVectorValue(entry.Result), normalizeVectorValue(answer)
+				want = withoutLeftOutPreload(entry.Call, want, got)
 				path, differs := vectorDiff(want, got, "")
 				if reason, ok := diverges[vector.Name][index]; ok {
 					if !differs {
@@ -102,6 +104,9 @@ func WorldVectors(t *testing.T, newWorld func(t *testing.T, now func() time.Time
 var goWorldDivergences = Divergences{
 	"an in-band write is stamped with its occurredAt": {
 		1: "a run_started written in band with an occurredAt stamps its event with it, but the run's startedAt and updatedAt with the time the World wrote it",
+	},
+	"run_started on a running run appends nothing": {
+		2: "a run_started of a running run answers with the run's log, as world-local's does",
 	},
 	"calls on a run that does not exist": {
 		1: "a run_started carrying no creation for a run that does not exist is refused with run_not_found, where the reference World appends it to a log without a run",
@@ -245,6 +250,37 @@ func withWorldCursors(value any, cursors map[string]string) any {
 		return replaced
 	}
 	return value
+}
+
+// withoutLeftOutPreload returns want without the preload of a run_started,
+// its events and hasMore, when the World's answer, got, leaves the preload
+// out, as a World may.
+func withoutLeftOutPreload(call, want, got any) any {
+	method, _ := field(call, "method").(string)
+	eventType, _ := field(field(field(call, "input"), "event"), "eventType").(string)
+	if method != "events.create" || eventType != string(worlds.EventTypeRunStarted) {
+		return want
+	}
+	if events, _ := field(field(field(got, "ok"), "event"), "events").([]any); len(events) > 0 {
+		return want
+	}
+	event, ok := field(field(want, "ok"), "event").(map[string]any)
+	if !ok {
+		return want
+	}
+	trimmed := make(map[string]any, len(event))
+	for name, element := range event {
+		if name != "events" && name != "hasMore" {
+			trimmed[name] = element
+		}
+	}
+	return map[string]any{"ok": map[string]any{"event": trimmed}}
+}
+
+// field returns the named field of value, a JSON object, or nil.
+func field(value any, name string) any {
+	object, _ := value.(map[string]any)
+	return object[name]
 }
 
 // normalizeVectorValue returns value without what each World writes its own

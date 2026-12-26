@@ -784,6 +784,7 @@ type wireEventsCreateOptions struct {
 	ResumePayloadDigest string
 	AfterStepBody       bool
 	StepCreatedAt       time.Time
+	SkipPreload         bool `cbor:",omitempty"`
 }
 
 // newWireEventsCreate returns params as the events.create RPC method takes
@@ -792,7 +793,7 @@ func newWireEventsCreate(params worlds.EventsCreateParams) wireEventsCreate {
 	return wireEventsCreate{RunID: params.RunID, Event: params.Event, Options: wireEventsCreateOptions{
 		EventCount: params.EventCount, SinceCursor: params.SinceCursor, ResolveData: params.ResolveData,
 		InBand: params.InBand, ExpectedSeqInBand: params.ExpectedSeqInBand, ResumeID: params.ResumeID, ResumePayloadDigest: params.ResumePayloadDigest,
-		AfterStepBody: params.AfterStepBody, StepCreatedAt: params.StepCreatedAt,
+		AfterStepBody: params.AfterStepBody, StepCreatedAt: params.StepCreatedAt, SkipPreload: params.SkipPreload,
 	}}
 }
 
@@ -802,7 +803,7 @@ func (w wireEventsCreate) params() worlds.EventsCreateParams {
 		RunID: w.RunID, Event: w.Event,
 		EventCount: w.Options.EventCount, SinceCursor: w.Options.SinceCursor, ResolveData: w.Options.ResolveData,
 		InBand: w.Options.InBand, ExpectedSeqInBand: w.Options.ExpectedSeqInBand, ResumeID: w.Options.ResumeID, ResumePayloadDigest: w.Options.ResumePayloadDigest,
-		AfterStepBody: w.Options.AfterStepBody, StepCreatedAt: w.Options.StepCreatedAt,
+		AfterStepBody: w.Options.AfterStepBody, StepCreatedAt: w.Options.StepCreatedAt, SkipPreload: w.Options.SkipPreload,
 	}
 }
 
