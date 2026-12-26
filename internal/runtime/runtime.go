@@ -12,6 +12,7 @@ import (
 	"maps"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -25,6 +26,11 @@ type Runtime struct {
 	world     worlds.World
 	baseURL   string
 	instances *instancePool
+	// liveOrderDisabled records that the World answered a write that
+	// carried consumedThrough without it, as the SDK's
+	// disableRunAheadLiveOrderFor: the deliveries started after declare no
+	// consumedThrough.
+	liveOrderDisabled atomic.Bool
 	// Now is the Runtime's clock. Nil is a Store World's clock, else
 	// time.Now.
 	Now func() time.Time
@@ -85,6 +91,9 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	r.reportRunEnds(ctx, done.RunEnded)
 	span.lingered(done.Lingered)
 	span.exit(done.ExitReason, done.Handoff)
+	if done.DisableRunAheadLiveOrder {
+		r.liveOrderDisabled.Store(true)
+	}
 	if message.WorkflowInvoke != nil && message.WorkflowInvoke.StepID == "" {
 		span.turbo(done.Turbo, done.TurboSkippedMessageAgeMs)
 	}
@@ -121,7 +130,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		DeploymentID:    r.world.DeploymentID(),
 		BaseURL:         r.baseURL,
 		Codec:           worlds.CompressionCodec(),
-		Capabilities:    new(r.world.Capabilities()),
+		Capabilities:    new(r.capabilities()),
 		SpecVersion:     new(uint32(worlds.DeclaredSpecVersion(r.world))),
 		Methods:         methods(r.world),
 		MaxQueueDelayMs: maxQueueDelay(r.world),
@@ -532,4 +541,14 @@ func claimWarning(key string) bool {
 	}
 	warned.keys[key] = struct{}{}
 	return true
+}
+
+// capabilities returns the World's capabilities as a delivery declares them:
+// without consumedThrough once the World answered a marked write without it.
+func (r *Runtime) capabilities() worlds.Capabilities {
+	capabilities := r.world.Capabilities()
+	if r.liveOrderDisabled.Load() {
+		capabilities.ConsumedThrough = false
+	}
+	return capabilities
 }
