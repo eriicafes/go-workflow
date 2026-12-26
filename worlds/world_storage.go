@@ -664,6 +664,13 @@ type (
 		// the log. It is telemetry: a World may ignore it, and does not
 		// store it in the event.
 		StepCreatedAt time.Time
+		// ReplayDivergenceCount is how many replays of the writer's delivery
+		// diverged before the replay that made this write got past them,
+		// and ReplayDivergenceEventIDs the events they diverged at, oldest
+		// first. They are telemetry: a World may log them, and never
+		// stores them.
+		ReplayDivergenceCount    int
+		ReplayDivergenceEventIDs []EventID
 	}
 	// EventsCreateBatchParams holds the arguments to EventsCreateBatch.
 	EventsCreateBatchParams struct {

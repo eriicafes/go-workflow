@@ -213,6 +213,12 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 		if given.StepCreatedAt != nil {
 			params.StepCreatedAt = time.UnixMilli(int64(*given.StepCreatedAt)).UTC()
 		}
+		if given.ReplayDivergenceCount != nil {
+			params.ReplayDivergenceCount = int(*given.ReplayDivergenceCount)
+			for _, id := range given.ReplayDivergenceEventIDs {
+				params.ReplayDivergenceEventIDs = append(params.ReplayDivergenceEventIDs, worlds.EventID(id))
+			}
+		}
 	}
 	created, err := world.EventsCreate(ctx, params)
 	if err != nil {
