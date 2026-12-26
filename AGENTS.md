@@ -23,8 +23,8 @@ read them.
 - `workflowtest/`: a Local World for testing workflows (`New`) with
   `@workflow/vitest`'s wait helpers.
 - `worlds/testing/` (`testingworld`): the World conformance cases and the
-  World vectors. Topic files (`steps.go`, `hooks.go`, …) hold the cases, and
-  the `sdk_*.go` files hold cases ported from the SDK. No World package
+  World vectors. Topic files (`steps.go`, `hooks.go`, …) hold the cases,
+  those ported from the SDK marked by their `// SDK:` comments. No World package
   imports the root package.
 - `workflowai/`: a durable AI agent on go-ai
   (`github.com/digitallysavvy/go-ai`), ported from `@ai-sdk/workflow`'s
