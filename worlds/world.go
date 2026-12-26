@@ -490,9 +490,10 @@ func ResumeDigest(payload []byte) string {
 
 // ResumeHook appends payload to hook as a hook_received event and queues a
 // delivery so the hook's run resumes, addressed to the run's deployment. When
-// the World refuses the payload with a *HookNotFoundError or ErrHookNotActive,
-// it still queues the delivery, because an earlier resume may have recorded
-// its payload without queueing one, and returns the error.
+// the World refuses the payload because the hook is gone or its run ended, a
+// *HookNotFoundError, a *RunExpiredError or ErrHookNotActive, it queues
+// nothing and returns a *HookNotFoundError for the hook's token, as the
+// Workflow SDK's resumeHook fails with HookNotFoundError.
 //
 // resumeID names the logical resume, NewResumeID when empty. On a World that
 // deduplicates resumes it is sent with the payload's digest, so a retry of
@@ -530,7 +531,10 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 		}
 		result, err = world.EventsCreate(ctx, input)
 	}
-	if err != nil && !is[*HookNotFoundError](err) && !errors.Is(err, ErrHookNotActive) {
+	if err != nil {
+		if is[*HookNotFoundError](err) || is[*RunExpiredError](err) || errors.Is(err, ErrHookNotActive) {
+			return result, &HookNotFoundError{Token: hook.Token}
+		}
 		return result, err
 	}
 	// The hook carries the context of its run, so resuming it reads no run.
@@ -561,13 +565,10 @@ retry:
 		}
 		_, queueErr = QueueMessage(ctx, world, queue)
 	}
-	if queueErr == nil {
-		return result, err
-	}
-	if err == nil {
+	if queueErr != nil {
 		return result, fmt.Errorf("%w: %w", ErrResumeNotQueued, queueErr)
 	}
-	return result, queueErr
+	return result, nil
 }
 
 // Deployment is the deployment a new run starts on. Its zero value is the
