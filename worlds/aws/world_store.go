@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -1033,7 +1033,7 @@ func (p *commitPlan) finish(ctx context.Context, w *World, store *rulesStore) er
 	}
 	for _, runID := range p.purged {
 		if err := w.purgeRunItems(ctx, runID); err != nil {
-			log.Printf("workflow/aws: delete the data of run %s: %v", runID, err)
+			slog.Warn("workflow/aws: delete run data failed", "runId", runID, "error", err)
 			if err := w.queueExpiry(ctx, runID, workflowName(runID), w.now()); err != nil {
 				return err
 			}
@@ -1041,7 +1041,7 @@ func (p *commitPlan) finish(ctx context.Context, w *World, store *rulesStore) er
 	}
 	for _, runID := range p.deleted {
 		if err := w.deleteRunItems(ctx, runID); err != nil {
-			log.Printf("workflow/aws: delete run %s: %v", runID, err)
+			slog.Warn("workflow/aws: delete run failed", "runId", runID, "error", err)
 			if err := w.queueExpiry(ctx, runID, workflowName(runID), w.now()); err != nil {
 				return err
 			}

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"maps"
 	"math/rand/v2"
 	"mime"
@@ -311,11 +311,11 @@ func retrySend(ctx context.Context, topic string, send func() error) error {
 		}
 		if !retry || time.Since(started)+wait > vqsSendRetryBudget {
 			if attempt > 1 {
-				log.Printf("workflow/vercel: queue send to %s failed after %d attempts: %v", topic, attempt, err)
+				slog.Warn("workflow/vercel: queue send failed", "topic", topic, "attempts", attempt, "error", err)
 			}
 			return err
 		}
-		log.Printf("workflow/vercel: queue send to %s failed (attempt %d), retrying in %s: %v", topic, attempt, wait, err)
+		slog.Warn("workflow/vercel: queue send failed, retrying", "topic", topic, "attempt", attempt, "retryIn", wait, "error", err)
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
@@ -753,7 +753,7 @@ func (w *World) changeVisibility(ctx context.Context, delivery vqsDelivery, seco
 	if outcome := response.Header.Get("Vqs-Experimental-Handoff"); handoff && outcome != "" && outcome != "accepted" {
 		// not_immediate or limit_reached: Vercel Queues redelivers it as an
 		// ordinary retry, which counts as an attempt.
-		log.Printf("workflow/vercel: handoff of queue message %s: %s", delivery.MessageID, outcome)
+		slog.Info("workflow/vercel: queue message handoff", "messageId", delivery.MessageID, "outcome", outcome)
 	}
 	return nil
 }

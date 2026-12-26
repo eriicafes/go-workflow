@@ -3,7 +3,7 @@ package awsworld
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -148,7 +148,7 @@ func (w *World) consume(ctx context.Context, runtime executor, event events.SQSE
 	for i, record := range event.Records {
 		queueURL := w.config.QueueURL
 		if i > 0 && !cutoff.IsZero() && !time.Now().Before(cutoff) {
-			log.Printf("workflow/aws: delivery %s left to another invocation near the deadline", record.MessageId)
+			slog.Info("workflow/aws: message left to another invocation near the deadline", "messageId", record.MessageId)
 			w.setVisibility(ctx, queueURL, record.ReceiptHandle, 0)
 			response.BatchItemFailures = append(response.BatchItemFailures, events.SQSBatchItemFailure{ItemIdentifier: record.MessageId})
 			continue
@@ -157,7 +157,7 @@ func (w *World) consume(ctx context.Context, runtime executor, event events.SQSE
 		err := w.deliver(ctx, runtime, record.Body)
 		stop()
 		if err != nil {
-			log.Printf("workflow/aws: delivery %s failed: %v", record.MessageId, err)
+			slog.Warn("workflow/aws: message failed", "messageId", record.MessageId, "error", err)
 			delay := worlds.DeliveryRetryDelay(err, retryBackoff(record.Attributes["ApproximateReceiveCount"]))
 			w.setVisibility(ctx, queueURL, record.ReceiptHandle, min(delay, maxSQSVisibility))
 			response.BatchItemFailures = append(response.BatchItemFailures, events.SQSBatchItemFailure{ItemIdentifier: record.MessageId})
@@ -202,7 +202,7 @@ func (w *World) setVisibility(ctx context.Context, queueURL, receiptHandle strin
 		VisibilityTimeout: int32(timeout / time.Second),
 	})
 	if err != nil && ctx.Err() == nil {
-		log.Printf("workflow/aws: change message visibility: %v", err)
+		slog.Warn("workflow/aws: change message visibility failed", "error", err)
 	}
 }
 
@@ -223,7 +223,7 @@ func (w *World) deliver(ctx context.Context, runtime executor, body string) erro
 	var message queueMessage
 	if err := json.Unmarshal([]byte(body), &message); err != nil || message.ID == "" {
 		// Redelivering a body that is not a queue message cannot succeed.
-		log.Printf("workflow/aws: dropping invalid queue message: %q", body)
+		slog.Warn("workflow/aws: dropping invalid queue message", "body", body)
 		return nil
 	}
 	record, found, err := w.queueRecord(ctx, message.ID)
@@ -231,7 +231,7 @@ func (w *World) deliver(ctx context.Context, runtime executor, body string) erro
 		return err
 	}
 	if record.expiresAt != nil && time.Now().After(*record.expiresAt) {
-		log.Printf("workflow/aws: dropping delivery %s past its retention", message.ID)
+		slog.Warn("workflow/aws: dropping message past its retention", "messageId", message.ID)
 		return w.deleteQueueRecord(ctx, message.ID)
 	}
 	if record.notBefore != nil {

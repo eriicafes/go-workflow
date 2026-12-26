@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"sync"
 	"time"
@@ -164,9 +164,9 @@ func (w *World) dropExhausted(ctx context.Context, claimed []delivery) []deliver
 			kept = append(kept, item)
 			continue
 		}
-		log.Printf("workflow/postgres: delivery %s for run %s has no attempts left after %d deliveries, dropping it", item.id, item.stored.Message.RunID(), item.deliveries)
+		slog.Warn("workflow/postgres: dropping message with no attempts left", "messageId", item.id, "runId", item.stored.Message.RunID(), "deliveries", item.deliveries)
 		if err := w.dropDelivery(ctx, item); err != nil {
-			log.Printf("workflow/postgres: drop delivery %s: %v", item.id, err)
+			slog.Warn("workflow/postgres: drop message failed", "messageId", item.id, "error", err)
 		}
 	}
 	return kept
@@ -244,7 +244,7 @@ func (w *World) work(ctx context.Context) {
 		if free := w.concurrency - inflight; free > 0 {
 			deliveries, err := w.claim(ctx, free)
 			if err != nil && ctx.Err() == nil {
-				log.Printf("workflow/postgres: claim: %v", err)
+				slog.Warn("workflow/postgres: claim failed", "error", err)
 			}
 			for _, item := range deliveries {
 				inflight++
@@ -307,10 +307,10 @@ func (w *World) deliver(ctx context.Context, item delivery) {
 				tag, err := w.pool.Exec(renewCtx, w.q(`UPDATE workflow.workflow_queue SET lease_until = now() + make_interval(secs => $3) WHERE id = $1 AND deliveries = $2`),
 					item.id, item.deliveries, w.lease.Seconds())
 				if err != nil && renewCtx.Err() == nil {
-					log.Printf("workflow/postgres: renew lease %s: %v", item.id, err)
+					slog.Warn("workflow/postgres: renew lease failed", "messageId", item.id, "error", err)
 				}
 				if err == nil && tag.RowsAffected() == 0 {
-					log.Printf("workflow/postgres: delivery %s lost its lease, cancelling it", item.id)
+					slog.Warn("workflow/postgres: message lost its lease, cancelling it", "messageId", item.id)
 					loseLease()
 					return
 				}
@@ -347,12 +347,12 @@ func (w *World) deliver(ctx context.Context, item delivery) {
 		_, updateErr = w.pool.Exec(finish, w.q(`UPDATE workflow.workflow_queue SET lease_until = NULL, running = false, not_before = now() + make_interval(secs => $3), handoffs = handoffs + $4, payload = $5 WHERE id = $1 AND deliveries = $2`),
 			item.id, item.deliveries, timeout.Seconds(), redeliveryHandoffs(item, timeout), payload)
 	case item.jobAttempts() >= maxJobAttempts:
-		log.Printf("workflow/postgres: delivery %s for run %s failed (attempt %d), and has no attempts left, dropping it: %v", item.id, item.stored.Message.RunID(), item.meta.Attempt, err)
+		slog.Warn("workflow/postgres: dropping failed message with no attempts left", "messageId", item.id, "runId", item.stored.Message.RunID(), "attempt", item.meta.Attempt, "error", err)
 		updateErr = w.dropDelivery(finish, item)
 		notify = false
 	default:
 		delay := worlds.DeliveryRetryDelay(err, backoff(item.jobAttempts()))
-		log.Printf("workflow/postgres: delivery %s for run %s failed (attempt %d, retry in %v): %v", item.id, item.stored.Message.RunID(), item.meta.Attempt, delay, err)
+		slog.Warn("workflow/postgres: message failed", "messageId", item.id, "runId", item.stored.Message.RunID(), "attempt", item.meta.Attempt, "retryIn", delay, "error", err)
 		_, updateErr = w.pool.Exec(finish, w.q(`UPDATE workflow.workflow_queue SET lease_until = NULL, running = false, not_before = now() + make_interval(secs => $3) WHERE id = $1 AND deliveries = $2`),
 			item.id, item.deliveries, delay.Seconds())
 	}
@@ -362,7 +362,7 @@ func (w *World) deliver(ctx context.Context, item delivery) {
 		_, updateErr = w.pool.Exec(finish, `SELECT pg_notify($1, '')`, channelQueue)
 	}
 	if updateErr != nil {
-		log.Printf("workflow/postgres: settle delivery %s: %v", item.id, updateErr)
+		slog.Warn("workflow/postgres: settle message failed", "messageId", item.id, "error", updateErr)
 	}
 }
 

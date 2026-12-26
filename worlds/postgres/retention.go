@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"os"
 	"slices"
@@ -85,7 +85,7 @@ func (w *World) retentionLoop(ctx context.Context) {
 		w.expireDue(ctx)
 		if w.limits.MaxRunEndRecords > 0 {
 			if err := w.reclaimEndedRuns(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("workflow/postgres: release ended runs: %v", err)
+				slog.Warn("workflow/postgres: release ended runs failed", "error", err)
 			}
 		}
 		timer.Reset(retentionInterval)
@@ -101,7 +101,7 @@ func (w *World) expireDue(ctx context.Context) {
 		ids, err := w.dueRuns(ctx)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("workflow/postgres: find runs due to expire: %v", err)
+				slog.Warn("workflow/postgres: find runs due to expire failed", "error", err)
 			}
 			return
 		}
@@ -110,7 +110,7 @@ func (w *World) expireDue(ctx context.Context) {
 			expired, err := w.expire(ctx, id)
 			if err != nil {
 				if ctx.Err() == nil {
-					log.Printf("workflow/postgres: expire run %s: %v", id, err)
+					slog.Warn("workflow/postgres: expire run failed", "runId", id, "error", err)
 				}
 				continue
 			}
@@ -177,7 +177,7 @@ func (w *World) reclaimEndedRuns(ctx context.Context) error {
 	for _, id := range ids {
 		handoffs, err := runtime.ReclaimRun(ctx, w, id)
 		if err != nil && ctx.Err() == nil {
-			log.Printf("workflow/postgres: release the lock calls and hooks of run %s: %v", id, err)
+			slog.Warn("workflow/postgres: release lock calls and hooks failed", "runId", id, "error", err)
 		}
 		w.wake(ctx, handoffs)
 	}
@@ -188,7 +188,7 @@ func (w *World) reclaimEndedRuns(ctx context.Context) error {
 func (w *World) wake(ctx context.Context, handoffs []worlds.LockHandoff) {
 	for _, wake := range runtime.LockHandoffWakes(handoffs) {
 		if _, err := w.Queue(ctx, wake); err != nil {
-			log.Printf("workflow/postgres: wake run %s for its lock slot: %v", wake.Message.WorkflowInvoke.RunID, err)
+			slog.Warn("workflow/postgres: wake run for its lock slot failed", "runId", wake.Message.WorkflowInvoke.RunID, "error", err)
 		}
 	}
 }

@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"math/rand/v2"
 	"strings"
 	"time"
@@ -139,7 +139,7 @@ func (w *World) recoverReclaim(ctx context.Context, record queueRecord) error {
 func (w *World) wake(ctx context.Context, handoffs []worlds.LockHandoff) {
 	for _, wake := range runtime.LockHandoffWakes(handoffs) {
 		if _, err := w.Queue(ctx, wake); err != nil {
-			log.Printf("workflow/aws: wake run %s for its lock slot: %v", wake.Message.WorkflowInvoke.RunID, err)
+			slog.Warn("workflow/aws: wake run for its lock slot failed", "runId", wake.Message.WorkflowInvoke.RunID, "error", err)
 		}
 	}
 }

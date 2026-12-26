@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -531,7 +531,7 @@ func serveStreamSocketMessage(ctx context.Context, writer worlds.StreamWriteSess
 			}
 		}
 		if status == http.StatusInternalServerError {
-			log.Printf("workflow: stream socket %s: %v", request.Type, err)
+			slog.Warn("workflow: stream socket request failed", "type", request.Type, "error", err)
 		}
 		reply, _ := encodeSocketFrame(streamSocketReply{Type: "error", ReqID: request.ReqID, Status: status, Message: err.Error(), RetryAfter: retryAfter}, nil)
 		return reply

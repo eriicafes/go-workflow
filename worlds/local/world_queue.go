@@ -3,7 +3,7 @@ package localworld
 import (
 	"context"
 	"crypto/rand"
-	"log"
+	"log/slog"
 	"os"
 	"strconv"
 	"sync"
@@ -276,12 +276,12 @@ func (q *queue) run(ctx context.Context, m *message) {
 		failed++
 		release()
 		delay := worlds.DeliveryRetryDelay(err, q.retry(failed))
-		log.Printf("workflow/local: delivery %s failed (attempt %d), retrying in %s: %v", m.id, meta.Attempt, delay, err)
+		slog.Warn("workflow/local: message failed", "messageId", m.id, "attempt", meta.Attempt, "retryIn", delay, "error", err)
 		if !sleep(ctx, delay) {
 			return
 		}
 	}
-	log.Printf("workflow/local: delivery %s reached %d deliveries, dropping it", m.id, maxDeliveries)
+	slog.Warn("workflow/local: dropping message after its last delivery", "messageId", m.id, "deliveries", maxDeliveries)
 }
 
 // runGate lets one serialized flow of a run execute at a time, in FIFO

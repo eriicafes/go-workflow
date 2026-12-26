@@ -3,7 +3,7 @@ package worlds
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"time"
 )
 
@@ -62,7 +62,7 @@ func NotifyRunEnd(ctx context.Context, world World, runID RunID, executionContex
 	if executionContext == nil {
 		run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
 		if err != nil {
-			log.Printf("workflow: read run %s to notify its parent: %v", runID, err)
+			slog.Warn("workflow: read run to notify its parent failed", "runId", runID, "error", err)
 			return
 		}
 		executionContext = run.ExecutionContext
@@ -78,7 +78,7 @@ func NotifyRunEnd(ctx context.Context, world World, runID RunID, executionContex
 			return
 		}
 		if attempt == len(notifyRetryDelays) || !errors.Is(err, ErrEntityConflict) && !IsRetryableWorldError(err) {
-			log.Printf("workflow: resume the completion hook of run %s for run %s: %v", parent, runID, err)
+			slog.Warn("workflow: resume completion hook failed", "runId", runID, "parentRunId", parent, "error", err)
 			return
 		}
 		timer := time.NewTimer(notifyRetryDelays[attempt])

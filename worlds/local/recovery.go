@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
@@ -50,7 +50,7 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 	}
 	for _, run := range runs {
 		if err := w.releaseOrphanedSteps(ctx, run.RunID); err != nil {
-			log.Printf("workflow/local: release orphaned steps of run %s: %v", run.RunID, err)
+			slog.Warn("workflow/local: release orphaned steps failed", "runId", run.RunID, "error", err)
 		}
 		flow := runMessage(run, worlds.QueueOptions{})
 		flow.Message.WorkflowInvoke.Recovery = true
@@ -77,7 +77,7 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 			}
 			wake := runMessage(run, worlds.QueueOptions{Delay: delay, IdempotencyKey: fmt.Sprintf("recovery-wait:%s:%s:%d", run.RunID, wait.WaitID, resumeAt.UnixMilli())})
 			if _, err := w.Queue(ctx, wake); err != nil {
-				log.Printf("workflow/local: re-arm wait %s of run %s: %v", wait.WaitID, run.RunID, err)
+				slog.Warn("workflow/local: re-arm wait failed", "runId", run.RunID, "waitId", wait.WaitID, "error", err)
 			}
 		}
 	}
@@ -118,11 +118,11 @@ func (w *World) recoverReclaims(ctx context.Context) error {
 	for _, runID := range runIDs {
 		handoffs, err := runtime.ReclaimRun(ctx, w, runID)
 		if err != nil {
-			log.Printf("workflow/local: release the lock calls and hooks of run %s: %v", runID, err)
+			slog.Warn("workflow/local: release lock calls and hooks failed", "runId", runID, "error", err)
 		}
 		for _, wake := range runtime.LockHandoffWakes(handoffs) {
 			if _, err := w.Queue(ctx, wake); err != nil {
-				log.Printf("workflow/local: wake run %s for its lock slot: %v", wake.Message.WorkflowInvoke.RunID, err)
+				slog.Warn("workflow/local: wake run for its lock slot failed", "runId", wake.Message.WorkflowInvoke.RunID, "error", err)
 			}
 		}
 	}

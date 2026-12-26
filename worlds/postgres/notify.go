@@ -3,7 +3,7 @@ package postgresworld
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -115,7 +115,7 @@ func (n *notifier) run() {
 		if n.ctx.Err() != nil {
 			return
 		}
-		log.Printf("workflow/postgres: listen: %v", err)
+		slog.Warn("workflow/postgres: listen failed", "error", err)
 		n.broadcast()
 		timer := time.NewTimer(delay)
 		select {

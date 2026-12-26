@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -227,7 +227,7 @@ func (c *consumer) ServeHTTP(writer http.ResponseWriter, request *http.Request) 
 		writer.Header().Set(stepIDsHeader, ids)
 	}
 	if err != nil {
-		log.Printf("workflow/vercel: queue message %s: %v", delivery.MessageID, err)
+		slog.Warn("workflow/vercel: queue message failed", "messageId", delivery.MessageID, "error", err)
 		http.Error(writer, "workflow queue delivery failed", status)
 		return
 	}
@@ -244,7 +244,7 @@ func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error
 	if err != nil {
 		// This is not a message of the Workflow SDK's transport, so drop it
 		// rather than retry.
-		log.Printf("workflow/vercel: dropping queue message %s: %v", delivery.MessageID, err)
+		slog.Warn("workflow/vercel: dropping queue message", "messageId", delivery.MessageID, "error", err)
 		return http.StatusOK, c.world.acknowledge(ctx, delivery, 0)
 	}
 	if recorder, ok := ctx.Value(stepRecorderKey{}).(*stepRecorder); ok && message.Payload.WorkflowInvoke != nil && message.Payload.WorkflowInvoke.StepID != "" {
@@ -276,7 +276,7 @@ func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error
 		stop()
 		if errors.Is(err, worlds.ErrRunNotFound) {
 			// Retrying cannot create the run, so drop the delivery.
-			log.Printf("workflow/vercel: queue message %s: %v", delivery.MessageID, err)
+			slog.Warn("workflow/vercel: queue message failed", "messageId", delivery.MessageID, "error", err)
 			result, err = worlds.QueueHandlerResult{}, nil
 		}
 		if err != nil {
@@ -393,7 +393,7 @@ func (c *consumer) renewLease(ctx context.Context, delivery vqsDelivery) func() 
 				return
 			case <-timer.C:
 				if err := c.world.setVisibility(ctx, delivery, vqsLease); err != nil {
-					log.Printf("workflow/vercel: renew queue lease %s: %v", delivery.MessageID, err)
+					slog.Warn("workflow/vercel: renew queue lease failed", "messageId", delivery.MessageID, "error", err)
 				}
 				timer.Reset(vqsLeaseRenewal)
 			}
@@ -441,7 +441,7 @@ func (c *consumer) rotate(ctx context.Context, delivery vqsDelivery, message que
 	if _, err := c.world.Queue(context.WithoutCancel(ctx), worlds.QueueParams{QueueName: message.QueueName, Message: worlds.QueuePayload{WorkflowInvoke: next}, Opts: opts}); err != nil {
 		return false, err
 	}
-	log.Printf("workflow/vercel: continuing run %s on a new message instead of handing off queue message %s (%s; handoffs: %d)", next.RunID, delivery.MessageID, why, delivery.HandoffCount)
+	slog.Info("workflow/vercel: continuing run on a new message instead of a handoff", "runId", next.RunID, "messageId", delivery.MessageID, "reason", why, "handoffs", delivery.HandoffCount)
 	return true, nil
 }
 

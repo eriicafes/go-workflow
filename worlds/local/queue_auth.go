@@ -3,7 +3,7 @@ package localworld
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,7 +118,7 @@ func (k *queueKey) reload() {
 func (k *queueKey) write() {
 	if err := writeQueueKey(k.dir, k.key); err != nil && !k.loggedFail {
 		k.loggedFail = true
-		log.Printf("workflow/local: write the queue key to %s: %v; other processes of the app cannot deliver to its flow route until it is written", filepath.Join(k.dir, queueKeyFile), err)
+		slog.Warn("workflow/local: write queue key failed", "path", filepath.Join(k.dir, queueKeyFile), "error", err)
 	}
 }
 

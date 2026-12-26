@@ -2,7 +2,7 @@ package postgresworld
 
 import (
 	"context"
-	"log"
+	"log/slog"
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/jackc/pgx/v5"
@@ -43,7 +43,7 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			log.Printf("workflow/postgres: failed to re-enqueue run %s: %v", run.runID, err)
+			slog.Warn("workflow/postgres: re-enqueue run failed", "runId", run.runID, "error", err)
 		}
 	}
 	return nil

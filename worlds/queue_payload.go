@@ -479,7 +479,7 @@ func (b *wireBytes) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	if value.Type != "Uint8Array" {
-		return fmt.Errorf("a byte value is a %q", value.Type)
+		return fmt.Errorf("workflow: byte value has type %q", value.Type)
 	}
 	decoded, err := base64.StdEncoding.DecodeString(value.Data)
 	b.data = decoded
@@ -577,7 +577,7 @@ func readRPCTime(data []byte) (time.Time, error) {
 	case float64:
 		return time.UnixMilli(int64(math.Round(value))).UTC(), nil
 	}
-	return time.Time{}, fmt.Errorf("a time is a %T", value)
+	return time.Time{}, fmt.Errorf("workflow: time value has type %T", value)
 }
 
 func unixMilli(at *time.Time) *int64 {

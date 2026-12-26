@@ -2,7 +2,7 @@ package awsworld
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"time"
 
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
@@ -99,7 +99,7 @@ func (l *flowLease) renew(ctx context.Context) {
 		ExpressionAttributeValues: map[string]ddb.AttributeValue{":until": avn(until.UnixMilli()), ":ttl": avn(until.Add(time.Hour).Unix()), ":holder": avs(l.holder)},
 	})
 	if err != nil && ctx.Err() == nil {
-		log.Printf("workflow/aws: renew flow lease of run %s: %v", l.runID, err)
+		slog.Warn("workflow/aws: renew flow lease failed", "runId", l.runID, "error", err)
 	}
 }
 
@@ -119,6 +119,6 @@ func (l *flowLease) release(ctx context.Context) {
 	})
 	if err != nil && !conditional(err) {
 		// The lease expires on its own.
-		log.Printf("workflow/aws: release flow lease of run %s: %v", l.runID, err)
+		slog.Warn("workflow/aws: release flow lease failed", "runId", l.runID, "error", err)
 	}
 }
