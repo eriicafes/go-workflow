@@ -126,6 +126,19 @@ func (r *Runtime) runTraceCarrier(ctx context.Context, message *worlds.WorkflowI
 	return worlds.ExecutionTraceCarrier(run.ExecutionContext)
 }
 
+// lingered records how long the delivery lingered with nothing left to run,
+// by what for, as the Workflow SDK's workflow.linger.*_ms attributes.
+func (delivery *deliverySpan) lingered(times *protocol.LingerTimes) {
+	if times == nil {
+		return
+	}
+	delivery.span.SetAttributes(
+		attribute.Int64("workflow.linger.wait_ms", int64(times.Wait)),
+		attribute.Int64("workflow.linger.step_ms", int64(times.Step)),
+		attribute.Int64("workflow.linger.hook_ms", int64(times.Hook)),
+	)
+}
+
 // end ends the delivery's span.
 func (delivery *deliverySpan) end(err error) {
 	worlds.EndSpan(delivery.span, err)

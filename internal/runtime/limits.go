@@ -22,9 +22,10 @@ const maxInlineStepsLimit = 16
 // replay timeout, the event ceiling, the longest hop and near-elapsed
 // threshold of waits, the poll intervals of an orchestrator's feed of its
 // run's log, the replay retry limits, the most deliveries of a message, the
-// deployment mismatch retries and the rate limit wait. The native core's
-// defaults apply to the rest. Without WORKFLOW_V2_TIMEOUT_MS, the inline
-// window follows ctx's deadline as the SDK's follows the runtime deadline.
+// deployment mismatch retries, the rate limit wait and the lingers. The
+// native core's defaults apply to the rest. Without WORKFLOW_V2_TIMEOUT_MS,
+// the inline window follows ctx's deadline as the SDK's follows the runtime
+// deadline.
 func limits(ctx context.Context) *protocol.Limits {
 	return &protocol.Limits{
 		MaxInlineSteps:           maxInlineSteps(),
@@ -50,6 +51,12 @@ func limits(ctx context.Context) *protocol.Limits {
 		MaxDeliveries:                envCount("WORKFLOW_MAX_QUEUE_DELIVERIES"),
 		DeploymentMismatchMaxRetries: envCount("WORKFLOW_DEPLOYMENT_MISMATCH_MAX_RETRIES"),
 		RateWait:                     envMillis("WORKFLOW_ORCHESTRATOR_RATE_WAIT_MS"),
+		// How long an orchestrator with nothing left to run stays while its
+		// run waits on a background step, on open hooks, and for a wait due
+		// soon; 0 turns a linger off.
+		OrchestratorLinger:     envMillis("WORKFLOW_ORCHESTRATOR_LINGER_MS"),
+		OrchestratorHookLinger: envMillis("WORKFLOW_ORCHESTRATOR_HOOK_LINGER_MS"),
+		OrchestratorWaitLinger: envMillis("WORKFLOW_ORCHESTRATOR_WAIT_LINGER_MS"),
 	}
 }
 

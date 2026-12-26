@@ -80,6 +80,7 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 		slog.ErrorContext(ctx, failure, "runId", message.RunID())
 	}
 	r.reportRunEnds(ctx, done.RunEnded)
+	span.lingered(done.Lingered)
 	switch outcome := done.Outcome; {
 	case outcome.Ack != nil:
 		return worlds.QueueHandlerResult{}, nil
