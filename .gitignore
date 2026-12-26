@@ -6,3 +6,4 @@ dist
 worlds/testdata/payload/go-vectors.json
 worlds/remote/tests/world-testing/.bin
 .env
+.swc/
