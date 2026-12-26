@@ -48,7 +48,7 @@ func namedStepFunction[In, Out any](name string, fn func(context.Context, In) (O
 			return nil, ErrNoWorkflow
 		}
 		streams := &payloadStreams{runID: execution.Run().RunID}
-		encoded, err := devalue.MarshalContext(withPayloadStreams(ctx, streams), output)
+		encoded, err := devalue.MarshalContext(devalue.WithFrozenMarks(withPayloadStreams(ctx, streams)), output)
 		if err != nil {
 			streams.notPiped()
 			// A *SerializationError is fatal itself, and is recorded under

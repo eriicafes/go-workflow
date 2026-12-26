@@ -50,6 +50,8 @@ func IsFatal(err error) bool
 func StepID(ctx context.Context) string
 func GetStepMetadata(ctx context.Context) StepMetadata
 func GetWorkflowMetadata(ctx context.Context) WorkflowMetadata
+func Freeze[T any](value T) Frozen[T]
+func (f Frozen[T]) Value() T
 ```
 
 | Function | Context | Description |
@@ -65,6 +67,8 @@ func GetWorkflowMetadata(ctx context.Context) WorkflowMetadata
 | `StepID` | S | Stable step ID, usable as an idempotency key. |
 | `GetStepMetadata` | S | ID, name, start time, attempt, and maximum attempts of the current step. |
 | `GetWorkflowMetadata` | W, S | Workflow name, run ID, start time, URL, and features. |
+| `Freeze` | W, S | Marks a value frozen. A `Frozen[T]` step argument or result is stored as a state reference, as the SDK stores frozen values (see [Data](/docs/data#state-passed-between-steps)); anywhere else it is encoded as the value. |
+| `Frozen.Value` | — | Returns the frozen value. Change a copy to make the next version. |
 
 ```go
 type StepOptions struct {

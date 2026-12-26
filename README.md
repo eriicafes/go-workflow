@@ -107,6 +107,12 @@ that returns an error fails its run without retrying, wrapped or not. Step
 functions should be idempotent, and `workflow.StepID(ctx)` is a stable
 idempotency key.
 
+Wrap the state a workflow passes from step to step in `workflow.Frozen[T]`
+(`workflow.Freeze(v)`, `.Value()`), as a JavaScript workflow freezes it:
+a frozen step argument or result is stored as its changes from the version
+it was made from, as the Workflow SDK stores frozen values, rather than
+whole each time.
+
 A flow delivery runs the first few steps it declares itself, without a
 separate step delivery, and queues the rest. Failed attempts are retried
 like any step's.

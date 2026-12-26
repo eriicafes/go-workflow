@@ -44,6 +44,36 @@ A run's input is its argument list, `[input]`, and a step's input is
 compressed when that saves at least 5%: with zstd at level 3, or with gzip when `WORKFLOW_COMPRESSION_CODEC=gzip`. `WORKFLOW_DISABLE_COMPRESSION=1` turns
 compression off.
 
+## State passed between steps
+
+A run whose steps pass a state object from one to the next, each returning
+it a little changed, would store the whole object again with every step.
+`workflow.Frozen[T]` marks a value frozen, as a JavaScript workflow freezes
+one with `Object.freeze` or immer: a frozen step argument or result is
+stored as the SDK stores frozen values, as a reference to a version the run
+already holds, or as its changes from the version it was made from
+(`StateRefV1` records). Values that aren't frozen are stored whole.
+
+```go
+type AddItemInput struct {
+	Cart workflow.Frozen[Cart]
+	Item Item
+}
+
+func addItem(ctx context.Context, in AddItemInput) (workflow.Frozen[Cart], error) {
+	cart := in.Cart.Value()
+	cart.Items = append(slices.Clone(cart.Items), in.Item)
+	return workflow.Freeze(cart), nil
+}
+```
+
+`workflow.Freeze` doesn't copy its value, so change a copy of a frozen
+value to make the next version. Freeze values that steps pass on and change
+a little; small or one-off values are better left as they are, since a
+frozen value is stored with the ids of its version. Only step arguments and
+results are stored as state: anywhere else a frozen value is encoded as the
+value itself, and a `Frozen[T]` decodes from a plain `T`.
+
 A stream is a stream of values, as the SDK's `getWritable()` writes one: each
 `Write` or `WriteValue` stores one frame, a big-endian u32 length and the
 chunk's payload, a `Uint8Array` for `Write`'s bytes. Readers return the bytes
