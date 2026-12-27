@@ -392,8 +392,7 @@ The consumer handles each delivery as follows:
 6. On failure sets the visibility to a backoff, a second doubling with each
    delivery up to 15 minutes less up to 25% jitter, and at least the 5 seconds
    Vercel Queues accepts, or the `Retry-After` of the failure when that is
-   longer, and answers `500`. A delivery for a run that no longer exists is dropped. The runtime
-   gives up after 48 attempts.
+   longer, and answers `500`. The runtime gives up after 48 attempts.
 
 The response to a flow's delivery names the steps whose functions it ran, up
 to ten, as a JSON array in `x-vercel-internal-workflow-step-ids`, by which

@@ -274,11 +274,6 @@ func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error
 		stop := c.renewLease(ctx, delivery)
 		result, err := c.execute(ctx, message.Payload, meta)
 		stop()
-		if errors.Is(err, worlds.ErrRunNotFound) {
-			// Retrying cannot create the run, so drop the delivery.
-			slog.Warn("workflow/vercel: queue message failed", "messageId", delivery.MessageID, "error", err)
-			result, err = worlds.QueueHandlerResult{}, nil
-		}
 		if err != nil {
 			return c.retry(ctx, delivery, err)
 		}
