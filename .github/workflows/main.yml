@@ -239,7 +239,7 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
       SDK_DIR: ${{ github.workspace }}/sdk
       # The vercel/workflow commit whose e2e suite and workbench app run.
-      SDK_COMMIT: &sdk-commit 5740909a21b991433bc29f2f4af927a1d36e07cd
+      SDK_COMMIT: &sdk-commit ae9b02952959278fa7a11fd0e5983bf066b80df7
     steps:
       - *checkout
       - uses: actions/checkout@v7

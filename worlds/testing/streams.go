@@ -1060,3 +1060,105 @@ func conformSDKSharedStreamsAnotherInstanceWrites(t *testing.T, a, b worlds.Worl
 	sdkInfo(t, a, runID, name, 6, true)
 	sdkList(t, a, runID, name)
 }
+
+// A live read from an index past the tail waits for that index.
+func conformSDKStreamsLiveReadPastTheTail(t *testing.T, world worlds.World) {
+	runID := conformCreateRun(t, world, "sdk_streams_live_past_tail")
+	name := sdkStream(runID, "past-tail-live")
+	sdkWrite(t, world, runID, name, "0")
+	reader := sdkCollect(world, runID, name, 3)
+	time.Sleep(50 * time.Millisecond)
+	for _, chunk := range []string{"1", "2", "3", "4"} {
+		sdkWrite(t, world, runID, name, chunk)
+	}
+	reader.waitFor(t, 2)
+	sdkClose(t, world, runID, name)
+	sdkExpectTexts(t, "from 3", reader.wait(t), "3", "4")
+}
+
+// Chunks of concurrent writers get one numbering, which a live reader, a
+// reader from the start and a resumed reader all see.
+func conformSDKStreamsConcurrentWriters(t *testing.T, world worlds.World) {
+	const perWriter = 20
+	runID := conformCreateRun(t, world, "sdk_streams_concurrent_writers")
+	name := sdkStream(runID, "concurrent-writers")
+	live := sdkCollect(world, runID, name, 0)
+	var writers sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, writer := range []string{"a", "b"} {
+		writers.Go(func() {
+			for i := range perWriter {
+				if err := world.StreamsWrite(context.Background(), worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: fmt.Appendf(nil, "%s%d", writer, i)}); err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	writers.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	sdkClose(t, world, runID, name)
+	sdkInfo(t, world, runID, name, 2*perWriter-1, true)
+
+	all := sdkReadText(t, world, runID, name, 0)
+	for _, writer := range []string{"a", "b"} {
+		var got, want []string
+		for i := range perWriter {
+			want = append(want, fmt.Sprintf("%s%d", writer, i))
+		}
+		for _, text := range all {
+			if strings.HasPrefix(text, writer) {
+				got = append(got, text)
+			}
+		}
+		sdkExpectTexts(t, "chunks of writer "+writer, got, want...)
+	}
+	sdkExpectTexts(t, "live reader", live.wait(t), all...)
+	sdkExpectTexts(t, "resumed reader", sdkReadText(t, world, runID, name, 15), all[15:]...)
+}
+
+// Cancelling a live read leaves the stream and its other readers alone.
+func conformSDKStreamsCancelALiveRead(t *testing.T, world worlds.World) {
+	runID := conformCreateRun(t, world, "sdk_streams_cancel")
+	name := sdkStream(runID, "cancelled-reader")
+	sdkWrite(t, world, runID, name, "0")
+	other := sdkCollect(world, runID, name, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := sdkReadChunks(ctx, world, runID, name, 1, 1)
+		ended <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Fatal("a cancelled read returned no error")
+		}
+	case <-time.After(sdkStreamWait):
+		t.Fatal("a cancelled read did not end")
+	}
+	sdkWrite(t, world, runID, name, "1")
+	sdkClose(t, world, runID, name)
+	sdkExpectTexts(t, "other reader", other.wait(t), "0", "1")
+	sdkExpectTexts(t, "from 0", sdkReadText(t, world, runID, name, 0), "0", "1")
+}
+
+// A stream needs no stored run: a health check answers through the stream of
+// a run ID that no run has.
+func conformSDKStreamsWithoutARun(t *testing.T, world worlds.World) {
+	id := strings.TrimPrefix(string(conformCreateRun(t, world, "sdk_streams_without_run")), "wrun_")
+	runID := worlds.RunID("wrun_hc_" + id)
+	name := "__health_check__" + id
+	reader := sdkCollect(world, runID, name, 0)
+	sdkWrite(t, world, runID, name, `{"healthy":true}`)
+	sdkClose(t, world, runID, name)
+	sdkExpectTexts(t, "live reader", reader.wait(t), `{"healthy":true}`)
+	sdkExpectTexts(t, "from 0", sdkReadText(t, world, runID, name, 0), `{"healthy":true}`)
+	sdkInfo(t, world, runID, name, 0, true)
+}
