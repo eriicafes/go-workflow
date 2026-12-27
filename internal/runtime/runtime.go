@@ -97,6 +97,7 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 	r.reportRunEnds(ctx, done.RunEnded)
 	span.lingered(done.Lingered)
 	span.exit(done.ExitReason, done.Handoff)
+	span.span.SetAttributes(spanAttributes(done.Attributes)...)
 	if done.ExitReason != nil || done.Handoff {
 		// As the Workflow SDK's runSpec9Delivery logs why its delivery
 		// ended early.
@@ -176,9 +177,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		start.Environment = environments.Environment()
 	}
 	if runID, ok := orchestratorRun(message); ok {
-		if memory := r.memories.get(runID); memory != (protocol.RunMemory{}) {
-			start.Memory = &memory
-		}
+		start.Memory = r.memories.get(runID)
 	}
 	store, _ := r.world.(worlds.Store)
 	if store != nil {

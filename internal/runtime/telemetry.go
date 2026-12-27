@@ -282,11 +282,10 @@ func latencyAttributes(latency *protocol.StepTelemetry) []attribute.KeyValue {
 	return append(attributes, attribute.StringSlice("step.latency_optimizations", append([]string{}, latency.Optimizations...)))
 }
 
-// resumeAttributes returns the time to resume of the hook resume an attempt
-// reports, which the core computes once the attempt returned, as the
-// Workflow SDK's step executor sets the workflow.resume.* attributes on the
-// attempt's span.
-func resumeAttributes(values map[string]protocol.Value) []attribute.KeyValue {
+// spanAttributes returns the attributes the core reports for a span: the
+// workflow.resume.* ones of a step attempt that ends a hook resume, or a
+// delivery's own.
+func spanAttributes(values map[string]protocol.Value) []attribute.KeyValue {
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, name)

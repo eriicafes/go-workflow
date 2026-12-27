@@ -7,9 +7,9 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// maxRememberedRuns is the most runs a Runtime remembers, the Workflow
-// SDK's MAX_TRACKED_RUNS.
-const maxRememberedRuns = 1000
+// maxRememberedRuns is the most runs a Runtime remembers, the MAX_ENTRIES
+// of the Workflow SDK's consumed positions.
+const maxRememberedRuns = 10_000
 
 // memories is what a process remembers of a World's runs between their
 // deliveries, as the native core hands it back (protocol.RunMemory),
@@ -26,17 +26,17 @@ type remembered struct {
 	memory protocol.RunMemory
 }
 
-// get returns what the process remembers of runID, marking it the most
-// recently used.
-func (m *memories) get(runID string) protocol.RunMemory {
+// get returns what the process remembers of runID, or nil, marking it the
+// most recently used.
+func (m *memories) get(runID string) *protocol.RunMemory {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	element, ok := m.runs[runID]
 	if !ok {
-		return protocol.RunMemory{}
+		return nil
 	}
 	m.order.MoveToFront(element)
-	return element.Value.(*remembered).memory
+	return &element.Value.(*remembered).memory
 }
 
 // set keeps memory as what the process remembers of runID; an empty memory
@@ -48,7 +48,7 @@ func (m *memories) set(runID string, memory protocol.RunMemory) {
 		m.order.Remove(element)
 		delete(m.runs, runID)
 	}
-	if memory == (protocol.RunMemory{}) {
+	if memory.RepeatedSteps == nil && memory.Consumed == nil && len(memory.CompletedWaits) == 0 && memory.Invocation == nil {
 		return
 	}
 	if m.runs == nil {

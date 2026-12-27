@@ -88,7 +88,7 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 				}()
 			case action.StepAttributes != nil:
 				if span, ok := d.open.Load(action.StepAttributes.StepID); ok {
-					span.(trace.Span).SetAttributes(resumeAttributes(action.StepAttributes.Attributes)...)
+					span.(trace.Span).SetAttributes(spanAttributes(action.StepAttributes.Attributes)...)
 				}
 			case action.Timer != nil:
 				id := action.Timer.ID

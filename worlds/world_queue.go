@@ -120,6 +120,11 @@ type (
 		// RequestID is the platform's ID of the request delivering the
 		// message, when it has one. The Runtime's logs carry it.
 		RequestID string
+		// InvocationStartedAt is when the function invocation that handles
+		// the message began, and zero when the World does not know it. The
+		// re-runs a World coalesces into one invocation share it, and the
+		// Runtime counts their time for inline steps from it.
+		InvocationStartedAt time.Time
 	}
 	// QueueHandlerResult is how an Executor answers a delivery.
 	QueueHandlerResult struct {

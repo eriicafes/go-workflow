@@ -261,6 +261,8 @@ func (c *consumer) handle(ctx context.Context, delivery vqsDelivery) (int, error
 		CreatedAt:     delivery.CreatedAt,
 		DeliveryCount: delivery.DeliveryCount,
 		DeploymentID:  message.DeploymentID,
+		// Every coalesced re-run shares it.
+		InvocationStartedAt: time.Now(),
 	}
 	if id, ok := ctx.Value(requestIDKey{}).(string); ok {
 		meta.RequestID = id

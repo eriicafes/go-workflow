@@ -757,6 +757,9 @@ func fromQueueMeta(meta worlds.QueueMeta) protocol.QueueMeta {
 	if !meta.CreatedAt.IsZero() {
 		converted.CreatedAt = optionalTimestamp(&meta.CreatedAt)
 	}
+	if !meta.InvocationStartedAt.IsZero() {
+		converted.InvocationStartedAt = optionalTimestamp(&meta.InvocationStartedAt)
+	}
 	return converted
 }
 
