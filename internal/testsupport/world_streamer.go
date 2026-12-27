@@ -83,8 +83,9 @@ func (w *AppendOnlyWorld) StreamsGetChunks(ctx context.Context, input worlds.Str
 			chunks, closed = value.chunks, value.closed
 		}
 		w.mu.RUnlock()
-		start = min(max(start, 0), len(chunks))
-		end := min(start+limit, len(chunks))
+		// A start past the last chunk waits for the chunks up to it.
+		start = max(start, 0)
+		end := max(start, min(start+limit, len(chunks)))
 		result := worlds.StreamChunksResponse{Data: []worlds.StreamChunk{}, Cursor: strconv.Itoa(end), HasMore: end < len(chunks), Done: closed, RetryAfter: streamRetryAfter}
 		for index := start; index < end; index++ {
 			result.Data = append(result.Data, worlds.StreamChunk{Index: index, Data: chunks[index]})
