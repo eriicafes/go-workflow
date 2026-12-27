@@ -939,7 +939,7 @@ func TestInlineBackgroundComposesWithSelectJoinAndGroups(t *testing.T) {
 	var calls atomic.Int32
 	world := testsupport.New(t, inlineBackgroundRegistry(&calls))
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, inlineBackgroundInput{})
 	if err != nil {

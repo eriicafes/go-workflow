@@ -912,8 +912,8 @@ func TestVQSRoutesByRegion(t *testing.T) {
 }
 
 // TestQueueConsumerRetriesAThrottle retries a delivery whose run read the
-// backend throttles with the queue's backoff, as the Workflow SDK's
-// orchestrator throws the throttle to its queue.
+// backend throttles once the throttle's Retry-After has passed, as the
+// Workflow SDK's queue takes the longer of it and its own backoff.
 func TestQueueConsumerRetriesAThrottle(t *testing.T) {
 	server := newRecorder(t, func(recorded) (int, string) { return http.StatusOK, `{"success":true}` })
 	world := newQueueWorld(t, server)
@@ -926,7 +926,7 @@ func TestQueueConsumerRetriesAThrottle(t *testing.T) {
 	response := httptest.NewRecorder()
 	Flow(world, nil).ServeHTTP(response, deliveryRequest("msg_1", flowBody(t, worlds.WorkflowInvokePayload{RunID: "wrun_1"})))
 	retry := server.all()[0]
-	if response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch || retry.Body != `{"visibilityTimeoutSeconds":5}` {
+	if response.Code != http.StatusInternalServerError || retry.Method != http.MethodPatch || retry.Body != `{"visibilityTimeoutSeconds":120}` {
 		t.Fatalf("throttled delivery: status %d request %+v", response.Code, retry)
 	}
 }

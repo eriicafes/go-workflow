@@ -116,17 +116,28 @@ type resumeFirst struct {
 	once           sync.Once
 }
 
+func (w *resumeFirst) EventsCreate(ctx context.Context, params worlds.EventsCreateParams) (worlds.EventResult, error) {
+	if err := w.resume(ctx, params.Event.EventType); err != nil {
+		return worlds.EventResult{}, err
+	}
+	return w.World.EventsCreate(ctx, params)
+}
+
 func (w *resumeFirst) EventsCreateBatch(ctx context.Context, params worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
-	if params.Events[0].EventType == worlds.EventTypeStepStarted {
-		var err error
+	if err := w.resume(ctx, params.Events[0].EventType); err != nil {
+		return worlds.EventBatchResult{}, err
+	}
+	return w.World.EventsCreateBatch(ctx, params)
+}
+
+func (w *resumeFirst) resume(ctx context.Context, first worlds.EventType) error {
+	var err error
+	if first == worlds.EventTypeStepStarted {
 		w.once.Do(func() {
 			err = workflow.ResumeHook(workflow.NewContext(ctx, workflow.NewClient(w.World)), w.token, w.payload)
 		})
-		if err != nil {
-			return worlds.EventBatchResult{}, err
-		}
 	}
-	return w.World.EventsCreateBatch(ctx, params)
+	return err
 }
 
 func TestDeliveryWaitingOnAnInlineStepReadsAnEventItsStepStartSkipped(t *testing.T) {
