@@ -51,7 +51,7 @@ read them.
   `rpc.Handler`, its flow route, and `Executor`, which posts deliveries to a
   Workflow SDK app's flow route. It also holds the tests that drive
   a Go World served by `rpc.Handler` through `@eriicafes/workflow-world-remote`, the JS World of the world-remote protocol,
-  which lives in `../workflow-sdk-native/js/world-remote`. `testdata/` holds the
+  which lives in workflow-sdk-native's `js/world-remote`. `testdata/` holds the
   Go server and the harness of the SDK's suites, `tests/` the vitest tests, the
   SDK's World test suite and the Go ports of the SDK's e2e fixtures.
 - `docs/`: the docs site (Fumadocs on Next.js; see `docs/AGENTS.md`). Guides
@@ -69,31 +69,6 @@ npm ci && npm run check          # type-check worlds/remote/tests
 npm test                         # worlds/remote tests (vitest)
 pnpm --dir docs dev              # docs dev server
 ```
-
-The module and `@eriicafes/workflow-world-remote` come from releases of
-workflow-sdk-native. To build against a checkout beside this one, with its
-wasm module (`scripts/build-wasm.sh`) and `js/world-remote` built, write a
-`go.work`, which git ignores:
-
-```
-go 1.26.0
-
-use (
-	.
-	./examples/basic
-	./examples/durable-agent
-)
-
-replace github.com/eriicafes/workflow-sdk-native/go => ../workflow-sdk-native/go
-```
-
-and run
-`npm install --no-save --no-package-lock ../workflow-sdk-native/js/world-remote`.
-`cmd/workflow`'s Vercel build test needs a module without a workspace, so it
-runs with `GOWORK=off`, on a released version.
-
-After a release, `go get github.com/eriicafes/workflow-sdk-native/go@vX.Y.Z`,
-`go mod tidy` here and in each example, and `npm install` update both.
 
 CI (`.github/workflows/main.yml`) runs `go test -race ./...` with Postgres and
 DynamoDB Local services. Running those locally is not expected: test the
