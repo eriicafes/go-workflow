@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -174,6 +175,48 @@ func TestEventListParameters(t *testing.T) {
 	}
 	if correlated := queries["/v4/events"]; correlated["returnAll"] != nil || correlated["correlationId"][0] != "step_1" || correlated["runId"][0] != "wrun_1" {
 		t.Fatalf("correlation listing = %v, want no returnAll", correlated)
+	}
+}
+
+func TestReplayReadsLeaveStepInputsOut(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	known := true
+	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
+		mu.Lock()
+		refs := request.URL.Query().Get("remoteRefBehavior")
+		asked = append(asked, refs)
+		refuse := !known && refs == skipStepInputs
+		mu.Unlock()
+		if refuse {
+			writeError(writer, http.StatusBadRequest, "validation-error", "Invalid query")
+			return
+		}
+		writer.Header().Set("Content-Type", frameContentType)
+		_, _ = writer.Write(eventFrames(t, true, 1))
+	})
+	read := func() {
+		t.Helper()
+		page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: "wrun_1", ResolveData: worlds.EventsResolveDataSkipStepInputs})
+		if err != nil || len(page.Data) != 1 {
+			t.Fatalf("replay read = %d events, %v, want one", len(page.Data), err)
+		}
+	}
+	read()
+	// A backend that doesn't know the value refuses it, and is asked for the
+	// inputs until it may have been upgraded.
+	known = false
+	read()
+	read()
+	if want := []string{skipStepInputs, skipStepInputs, "resolve", "resolve"}; !slices.Equal(asked, want) {
+		t.Fatalf("remoteRefBehavior asked for = %q, want %q", asked, want)
+	}
+	world.stepInputsUntil.Store(0)
+	known = true
+	asked = nil
+	read()
+	if !slices.Equal(asked, []string{skipStepInputs}) {
+		t.Fatalf("remoteRefBehavior after the reprobe time = %q, want %q", asked, skipStepInputs)
 	}
 }
 

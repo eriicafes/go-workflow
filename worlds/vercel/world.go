@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds/rpc"
@@ -107,6 +108,10 @@ type World struct {
 	// the backend's stream socket after it declined one.
 	socketMutex         sync.Mutex
 	socketDeclinedUntil time.Time
+	// stepInputsUntil is when a read may ask again for a log without step
+	// inputs after the backend refused to leave them out, in Unix
+	// milliseconds.
+	stepInputsUntil atomic.Int64
 	// streamsOverHTTP keeps stream writes on HTTP, set by
 	// WORKFLOW_STREAMS_TRANSPORT=http.
 	streamsOverHTTP bool

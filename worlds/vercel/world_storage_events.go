@@ -583,7 +583,38 @@ func (w *World) readEventLog(ctx context.Context, path string, query url.Values,
 	}
 }
 
+// skipStepInputsReprobe is how long a backend's refusal to leave step inputs
+// out of a log is remembered.
+const skipStepInputsReprobe = 10 * time.Minute
+
+// readEvents reads one list answer of path. A backend that doesn't know
+// skip-step-inputs refuses the read, which then asks for the inputs too.
 func (w *World) readEvents(ctx context.Context, path string, query url.Values) (eventPage, error) {
+	if query.Get("remoteRefBehavior") != skipStepInputs {
+		return w.requestEvents(ctx, path, query)
+	}
+	if time.Now().UnixMilli() >= w.stepInputsUntil.Load() {
+		page, err := w.requestEvents(ctx, path, query)
+		if statusOf(err) != http.StatusBadRequest || codeOf(err) != "validation-error" {
+			return page, err
+		}
+		page, err = w.requestEvents(ctx, path, resolvingQuery(query))
+		if err == nil {
+			w.stepInputsUntil.Store(time.Now().Add(skipStepInputsReprobe).UnixMilli())
+		}
+		return page, err
+	}
+	return w.requestEvents(ctx, path, resolvingQuery(query))
+}
+
+// resolvingQuery is query asking for every payload.
+func resolvingQuery(query url.Values) url.Values {
+	query = maps.Clone(query)
+	query.Set("remoteRefBehavior", "resolve")
+	return query
+}
+
+func (w *World) requestEvents(ctx context.Context, path string, query url.Values) (eventPage, error) {
 	header := http.Header{}
 	header.Set("Accept", frameContentType)
 	response, err := w.api.request(ctx, eventsRequest, http.MethodGet, path, query, nil, header)
@@ -655,10 +686,20 @@ func listQuery(pagination worlds.PaginationOptions) url.Values {
 	return query
 }
 
+// skipStepInputs asks the backend for a log without the inputs of its
+// step_created and step_started events.
+const skipStepInputs = "skip-step-inputs"
+
 // refBehavior is how the backend returns event payloads. Events always
 // carry them, because the payload of step_created and hook_created also holds
-// their metadata. ResolveEventData strips them afterwards.
-func refBehavior(worlds.EventsResolveData) string { return "resolve" }
+// their metadata, except the step inputs a replay leaves out.
+// ResolveEventData strips them afterwards.
+func refBehavior(resolve worlds.EventsResolveData) string {
+	if resolve == worlds.EventsResolveDataSkipStepInputs {
+		return skipStepInputs
+	}
+	return "resolve"
+}
 
 // responseRun returns the run a write's answer holds, or nil when it holds
 // none.
