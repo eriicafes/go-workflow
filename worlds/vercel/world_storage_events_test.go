@@ -446,3 +446,22 @@ func maxEventsOf(maxEvents *int) int {
 	}
 	return *maxEvents
 }
+
+// A delivery to a hook whose token another run took by force names the token
+// it was sent to, as the Workflow SDK's World does, and the hook that took it.
+func TestForceClaimedDeliveryNamesItsToken(t *testing.T) {
+	world := newBackendWorld(t, func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(http.StatusConflict)
+		_, _ = writer.Write([]byte(`{"error":"hook-force-claimed","message":"taken","claimedBy":{"runId":"wrun_new","hookId":"hook_new"}}`))
+	})
+	data, err := worlds.MarshalEventData(worlds.EventTypeHookReceived, worlds.DataHookReceived{Payload: []byte("late"), Token: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_1", Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_a", Data: data}})
+	claimed, ok := errors.AsType[*worlds.HookForceClaimedError](err)
+	if !ok || *claimed != (worlds.HookForceClaimedError{Token: "tok", RunID: "wrun_new", HookID: "hook_new"}) {
+		t.Fatalf("refusal = %#v, want the token and the hook that took it", err)
+	}
+}

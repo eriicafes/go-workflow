@@ -429,6 +429,7 @@ func worldError(err error) *protocol.WorldError {
 	var expired *worlds.RunExpiredError
 	var superseded *worlds.InBandSupersededError
 	var hookConflict *worlds.HookConflictError
+	var hookForceClaimed *worlds.HookForceClaimedError
 	var lockRefused *worlds.LockRefusedError
 	var hookNotFound *worlds.HookNotFoundError
 	switch {
@@ -452,6 +453,11 @@ func worldError(err error) *protocol.WorldError {
 	case errors.As(err, &hookConflict):
 		runID := protocol.RunID(hookConflict.RunID)
 		failure.Code, failure.Sentinel, failure.ConflictingRunID = "conflict", "hook_conflict", &runID
+		failure.Token = &hookConflict.Token
+	case errors.As(err, &hookForceClaimed):
+		runID, hookID := protocol.RunID(hookForceClaimed.RunID), protocol.HookID(hookForceClaimed.HookID)
+		failure.Code, failure.Sentinel, failure.ConflictingRunID = "conflict", "hook_force_claimed", &runID
+		failure.Token, failure.ClaimedByHookID = &hookForceClaimed.Token, &hookID
 	case errors.Is(err, worlds.ErrStartHookRejected):
 		failure.Code, failure.Sentinel = "invalid_argument", "START_HOOK_ADMISSION_REJECTED"
 	case errors.Is(err, worlds.ErrRunNotFound):
@@ -502,6 +508,7 @@ var sdkErrorNames = map[string]string{
 	"run_expired":         "RunExpiredError",
 	"too_early":           "TooEarlyError",
 	"hook_conflict":       "HookConflictError",
+	"hook_force_claimed":  "HookForceClaimedError",
 	"hook_not_found":      "HookNotFoundError",
 	"run_not_found":       "WorkflowRunNotFoundError",
 	"in_band_superseded":  "InBandSupersededError",

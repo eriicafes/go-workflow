@@ -179,7 +179,12 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 		return result, nil
 	}
 	if err != nil {
-		return worlds.EventResult{}, classify(err, input.Event.EventType)
+		err = classify(err, input.Event.EventType)
+		if claimed, ok := errors.AsType[*worlds.HookForceClaimedError](err); ok {
+			// The backend does not name the token, which the delivery does.
+			claimed.Token, _ = meta["hookToken"].(string)
+		}
+		return worlds.EventResult{}, err
 	}
 	wire := wireEventFromMap(response.Event)
 	event, err := toEvent(input.RunID, wire, worlds.EventsResolveDataAll)

@@ -454,13 +454,13 @@ func rulesMatches(failure protocol.WorldError) []error {
 	case "hook_not_found":
 		matches = append(matches, &worlds.HookNotFoundError{})
 	case "hook_conflict":
-		conflict := &worlds.HookConflictError{Token: quoted(message, 0)}
+		conflict := &worlds.HookConflictError{Token: valueOf(failure.Token)}
 		if failure.ConflictingRunID != nil {
 			conflict.RunID = worlds.RunID(*failure.ConflictingRunID)
 		}
 		matches = append(matches, conflict)
 	case "hook_force_claimed":
-		claimed := &worlds.HookForceClaimedError{Token: quoted(message, 0), HookID: worlds.HookID(quoted(message, 2))}
+		claimed := &worlds.HookForceClaimedError{Token: valueOf(failure.Token), HookID: worlds.HookID(valueOf(failure.ClaimedByHookID))}
 		if failure.ConflictingRunID != nil {
 			claimed.RunID = worlds.RunID(*failure.ConflictingRunID)
 		}
@@ -633,6 +633,14 @@ func quoted(message string, index int) string {
 // the run ends.
 func retentionMs(retention time.Duration) uint64 {
 	return uint64((retention + time.Millisecond - 1) / time.Millisecond)
+}
+
+// valueOf returns the text value points to, empty for nil.
+func valueOf[T ~string](value *T) T {
+	if value == nil {
+		return ""
+	}
+	return *value
 }
 
 func optionalCount(count *int) *uint64 {
