@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
@@ -40,6 +41,15 @@ func ExecutionFromContext(ctx context.Context) (*Execution, bool) {
 	return execution, ok
 }
 
+// ResumesHookOf records that the step attempt ctx belongs to, if any,
+// resumes a hook of runID: when that is its own run, the native core writes
+// the attempt's outcome before the workflow takes it.
+func ResumesHookOf(ctx context.Context, runID worlds.RunID) {
+	if execution, ok := ExecutionFromContext(ctx); ok && execution.step != "" && worlds.RunID(execution.run.RunID) == runID {
+		execution.wroteToRun.Store(true)
+	}
+}
+
 // Execution is the workflow a delivery holds, or one attempt of a step,
 // within a delivery. For a workflow it sends the durable operations to the
 // native core as commands, and hands the workflow its replays' jobs one
@@ -54,6 +64,9 @@ type Execution struct {
 	// step is the running step whose code this execution serves, if any:
 	// its commands go to the core as that step's.
 	step protocol.StepID
+	// wroteToRun is set once the step attempt cancels a cancellation context
+	// or resumes a hook of the run.
+	wroteToRun atomic.Bool
 	// live is the workflow the execution runs for, which parks it between
 	// replays; nil for a step attempt.
 	live *liveWorkflow

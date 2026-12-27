@@ -400,7 +400,8 @@ Where it differs, it is for one of these reasons:
 | The rate limit and start-hook waits stop 15 seconds before the context's deadline. The SDK reads the function's deadline from the platform. | A Go function's deadline reaches the World as its context's. Without one, the short budgets apply. |
 | A request names its client as `go-workflow/vercelworld <go version> <os> (<arch>) <deployment>`. | The same shape as the SDK's, naming this client. |
 | With `Token`, the proxy is used whether or not `TeamID` is set. The SDK needs both a project and a team. | A personal account has no team. |
-| Snapshots, dynamic workflow code, OpenTelemetry spans, and the SDK's `skip-step-inputs` event reads are not implemented. | go-workflow has no feature that uses them. |
+| Snapshots, dynamic workflow code and OpenTelemetry spans are not implemented. | go-workflow has no feature that uses them. |
+| An event read that asks for `skip-step-inputs` returns the step inputs too. | A replay ignores them, and reads one back only when an event lacks it. |
 
 ## Security
 

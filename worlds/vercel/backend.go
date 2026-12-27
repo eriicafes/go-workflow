@@ -97,6 +97,9 @@ type apiError struct {
 // another attempt, from a refusal.
 func (e *apiError) HTTPStatus() int { return e.Status }
 
+// ErrorCode is the backend's code for the error, empty for none.
+func (e *apiError) ErrorCode() string { return e.Code }
+
 func (e *apiError) Error() string {
 	message := e.Message
 	if message == "" {

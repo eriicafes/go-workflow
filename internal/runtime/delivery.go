@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"runtime/debug"
 	"sync"
 	"time"
 
@@ -26,8 +25,11 @@ type delivery struct {
 	// stepsCtx bounds the steps the core starts: they run until they
 	// return, unless the delivery fails first.
 	stepsCtx context.Context
-	// inbox holds the answers of the steps, timers and push.
+	// inbox holds the answers of the World calls, replays, steps, timers and
+	// push.
 	inbox inbox
+	// working counts the World calls and the replay in flight.
+	working sync.WaitGroup
 	// stop ends the timers and push once the delivery ends.
 	stop []func()
 	// workflow is the workflow the delivery holds between replays.
@@ -46,6 +48,20 @@ type delivery struct {
 func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.ActionDone, error) {
 	queue := turn.Actions
 	var answers []protocol.Answer
+	// The calls the core no longer waits for, such as a read past its
+	// deadline, end with the delivery.
+	callsCtx, stopCalls := context.WithCancel(ctx)
+	defer d.working.Wait()
+	defer stopCalls()
+	// reads ends the reads of the run's log the core may cancel.
+	reads := make(map[protocol.ActionID]context.CancelFunc)
+	defer func() {
+		for _, cancel := range reads {
+			cancel()
+		}
+	}()
+	// awaitingRun holds the attempts that start once the run did.
+	var awaitingRun []protocol.StepInvocation
 	// ending holds the steps whose StepDone the last feed brought.
 	var ending []protocol.StepID
 	defer func() {
@@ -55,7 +71,6 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 		})
 	}()
 	for {
-		var calls []protocol.ActionWorldCall
 		for len(queue) > 0 {
 			action := queue[0]
 			queue = queue[1:]
@@ -63,7 +78,16 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 			case action.Done != nil:
 				return *action.Done, nil
 			case action.WorldCall != nil:
-				calls = append(calls, *action.WorldCall)
+				call := *action.WorldCall
+				ctx := callsCtx
+				if call.Call.EventsList != nil {
+					ctx, reads[call.ID] = context.WithCancel(callsCtx)
+				}
+				d.call(ctx, call)
+			case action.CancelCall != nil:
+				if cancel, ok := reads[action.CancelCall.ID]; ok {
+					cancel()
+				}
 			case action.Read != nil, action.Commit != nil:
 				answer, rest, err := d.transact(ctx, action)
 				if err != nil {
@@ -72,20 +96,29 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 				answers = append(answers, answer)
 				queue = append(queue, rest...)
 			case action.Replay != nil:
-				result, err := d.replay(ctx, action.Replay.Jobs)
-				if err != nil {
-					return protocol.ActionDone{}, err
-				}
-				answers = append(answers, protocol.Answer{Replayed: &protocol.AnswerReplayed{Result: result}})
-			case action.StartStep != nil:
-				invocation := *action.StartStep
-				go func() {
-					outcome, codeStarted, span := d.runtime.runStep(d.stepsCtx, d.functions.Steps, d.session, invocation)
-					if span != nil {
-						d.open.Store(invocation.StepID, span)
+				// The World calls in flight are answered while it replays.
+				jobs := action.Replay.Jobs
+				d.working.Go(func() {
+					result, err := d.replay(ctx, jobs)
+					if err != nil {
+						d.inbox.fail(err)
+						return
 					}
-					d.inbox.put(protocol.Answer{StepDone: &protocol.AnswerStepDone{StepID: invocation.StepID, Outcome: outcome, CodeStartedAt: codeStarted}})
-				}()
+					d.inbox.put(protocol.Answer{Replayed: &protocol.AnswerReplayed{Result: result}})
+				})
+			case action.StartStep != nil:
+				// What step code writes to its run needs the run's
+				// run_started, so its attempts wait for it.
+				if action.StartStep.AwaitsRunStart {
+					awaitingRun = append(awaitingRun, *action.StartStep)
+					continue
+				}
+				d.startStep(*action.StartStep)
+			case action.RunStarted != nil:
+				for _, invocation := range awaitingRun {
+					d.startStep(invocation)
+				}
+				awaitingRun = nil
 			case action.StepAttributes != nil:
 				if span, ok := d.open.Load(action.StepAttributes.StepID); ok {
 					span.(trace.Span).SetAttributes(spanAttributes(action.StepAttributes.Attributes)...)
@@ -98,6 +131,10 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 				d.stop = append(d.stop, func() { timer.Stop() })
 			case action.Watch != nil:
 				d.watch(ctx, *action.Watch)
+			case action.Log != nil:
+				for _, record := range action.Log.Records {
+					logRecord(ctx, record)
+				}
 			default:
 				return protocol.ActionDone{}, fmt.Errorf("%w: unknown native core action", worlds.ErrInternal)
 			}
@@ -108,7 +145,6 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 			}
 		}
 		ending = ending[:0]
-		answers = append(answers, d.calls(ctx, calls)...)
 		if len(answers) == 0 {
 			select {
 			case <-ctx.Done():
@@ -116,7 +152,11 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 			case <-d.inbox.signal:
 			}
 		}
-		answers = append(answers, d.inbox.take()...)
+		arrived, err := d.inbox.take()
+		if err != nil {
+			return protocol.ActionDone{}, err
+		}
+		answers = append(answers, arrived...)
 		if len(answers) == 0 {
 			continue
 		}
@@ -131,6 +171,20 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 		}
 		queue, answers = next.Actions, nil
 	}
+}
+
+// startStep runs an attempt of a step on a goroutine of its own and sends its
+// outcome to the inbox.
+func (d *delivery) startStep(invocation protocol.StepInvocation) {
+	go func() {
+		attempt := d.runtime.runStep(d.stepsCtx, d.functions.Steps, d.session, invocation)
+		if attempt.span != nil {
+			d.open.Store(invocation.StepID, attempt.span)
+		}
+		d.inbox.put(protocol.Answer{StepDone: &protocol.AnswerStepDone{
+			StepID: invocation.StepID, Outcome: attempt.outcome, CodeStartedAt: attempt.codeStarted, WroteToRun: attempt.wroteToRun,
+		}})
+	}()
 }
 
 // feed feeds the core answers and returns its next turn.
@@ -150,31 +204,16 @@ func (d *delivery) feed(ctx context.Context, answers []protocol.Answer) (protoco
 	return turn, nil
 }
 
-// calls makes a turn's World calls at once and returns their answers. A
-// lone call runs on the delivery's goroutine.
-func (d *delivery) calls(ctx context.Context, calls []protocol.ActionWorldCall) []protocol.Answer {
-	results := make([]protocol.ResultWorldResultOrWorldError, len(calls))
-	switch len(calls) {
-	case 0:
-		return nil
-	case 1:
-		results[0] = d.once(calls[0], func() protocol.ResultWorldResultOrWorldError { return d.failed.keep(d.inlineCall(ctx, calls[0].Call)) })
-	default:
-		var wg sync.WaitGroup
-		for i, call := range calls {
-			wg.Go(func() {
-				results[i] = d.once(call, func() protocol.ResultWorldResultOrWorldError {
-					return d.failed.keep(callWorld(ctx, d.runtime.world, call.Call))
-				})
-			})
-		}
-		wg.Wait()
-	}
-	answers := make([]protocol.Answer, len(calls))
-	for i, call := range calls {
-		answers[i] = protocol.Answer{WorldResult: &protocol.AnswerWorldResult{ID: call.ID, Result: results[i]}}
-	}
-	return answers
+// call makes a World call on a goroutine of its own and sends its answer to
+// the inbox. A panic in the call ends the process rather than unwinding into
+// the delivery's caller, which may recover it.
+func (d *delivery) call(ctx context.Context, call protocol.ActionWorldCall) {
+	d.working.Go(func() {
+		result := d.once(call, func() protocol.ResultWorldResultOrWorldError {
+			return d.failed.keep(callWorld(ctx, d.runtime.world, call.Call))
+		})
+		d.inbox.put(protocol.Answer{WorldResult: &protocol.AnswerWorldResult{ID: call.ID, Result: result}})
+	})
 }
 
 // once makes a call the core keys with once at most once in the process:
@@ -232,23 +271,9 @@ func (k *onceKeys) remove(key string) {
 	delete(k.keys, key)
 }
 
-// inlineCall makes one World call on the calling goroutine. A panic in the
-// call ends the process, as it does in a call on a goroutine of its own,
-// rather than unwinding into the delivery's caller, which may recover it:
-// the panic is raised again on a new goroutine with the call's stack.
-func (d *delivery) inlineCall(ctx context.Context, call protocol.WorldCall) (protocol.ResultWorldResultOrWorldError, error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			stack := debug.Stack()
-			go func() { panic(fmt.Sprintf("%v\n\n%s", recovered, stack)) }()
-			select {}
-		}
-	}()
-	return callWorld(ctx, d.runtime.world, call)
-}
-
 // watch subscribes to the World's push of the run's events, when it has
-// one, and feeds the core the IDs of the events it pushes and its failure.
+// one, and feeds the core the events it pushes, without their data, and its
+// failure.
 func (d *delivery) watch(ctx context.Context, watch protocol.ActionWatch) {
 	subscriber, ok := worlds.EventsFeed(d.runtime.world)
 	if !ok {
@@ -256,7 +281,9 @@ func (d *delivery) watch(ctx context.Context, watch protocol.ActionWatch) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	unsubscribe := subscriber.EventsSubscribe(ctx, worlds.RunID(watch.RunID), watch.AfterSlot, func(event worlds.Event) {
-		d.inbox.put(protocol.Answer{Events: &protocol.AnswerEvents{EventIDs: []protocol.EventID{protocol.EventID(event.EventID)}}})
+		d.inbox.put(protocol.Answer{Events: &protocol.AnswerEvents{Events: []protocol.PushedEvent{{
+			EventID: protocol.EventID(event.EventID), EventType: string(event.EventType), CorrelationID: event.CorrelationID,
+		}}}})
 	}, func(error) {
 		d.inbox.put(protocol.Answer{Watched: &protocol.AnswerWatched{Live: false}})
 	})
@@ -350,11 +377,14 @@ func (d *delivery) observeCommit(ctx context.Context, commit protocol.StoreCommi
 	}
 }
 
-// inbox holds the answers the steps, timers and push send the delivery.
+// inbox holds the answers the World calls, replays, steps, timers and push
+// send the delivery.
 type inbox struct {
 	mu      sync.Mutex
 	answers []protocol.Answer
-	// signal is ready when answers are.
+	// err is the delivery error a replay ended with.
+	err error
+	// signal is ready when answers or err are.
 	signal chan struct{}
 }
 
@@ -363,19 +393,31 @@ func (i *inbox) put(answer protocol.Answer) {
 	i.mu.Lock()
 	i.answers = append(i.answers, answer)
 	i.mu.Unlock()
+	i.ready()
+}
+
+// fail ends the delivery with err.
+func (i *inbox) fail(err error) {
+	i.mu.Lock()
+	i.err = err
+	i.mu.Unlock()
+	i.ready()
+}
+
+func (i *inbox) ready() {
 	select {
 	case i.signal <- struct{}{}:
 	default:
 	}
 }
 
-// take returns the answers held.
-func (i *inbox) take() []protocol.Answer {
+// take returns the answers held, or the error the delivery ends with.
+func (i *inbox) take() ([]protocol.Answer, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	answers := i.answers
 	i.answers = nil
-	return answers
+	return answers, i.err
 }
 
 // failedCalls holds the errors World calls and Store transactions failed

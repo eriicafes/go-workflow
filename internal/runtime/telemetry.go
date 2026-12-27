@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -159,7 +160,9 @@ func (delivery *deliverySpan) exit(reason *string, handoff bool) {
 		return
 	}
 	if reason != nil {
-		delivery.span.SetAttributes(attribute.String("workflow.delivery.exit_reason", *reason))
+		// The reason up to its first colon, so its values are bounded.
+		prefix, _, _ := strings.Cut(*reason, ":")
+		delivery.span.SetAttributes(attribute.String("workflow.delivery.exit_reason", prefix))
 	}
 	delivery.span.SetAttributes(attribute.Bool("workflow.delivery.handoff", handoff))
 }

@@ -336,6 +336,7 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 	if err := streams.pipe(ctx, client, hook.RunID, publicKey); err != nil {
 		return fmt.Errorf("workflow: pipe hook payload streams: %w", err)
 	}
+	runtime.ResumesHookOf(ctx, hook.RunID)
 	return client.HooksResume(ctx, worlds.ClientHooksResumeParams{Token: token, Data: payload, ResumeID: resumeID})
 }
 

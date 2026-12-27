@@ -176,6 +176,9 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	if environments, ok := r.world.(worlds.Environments); ok {
 		start.Environment = environments.Environment()
 	}
+	if deadline, ok := ctx.Deadline(); ok {
+		start.RuntimeDeadline = new(timestampOf(deadline))
+	}
 	if runID, ok := orchestratorRun(message); ok {
 		start.Memory = r.memories.get(runID)
 	}
@@ -229,14 +232,26 @@ func panicError(recovered any) error {
 	return fmt.Errorf("workflow: panic: %v", recovered)
 }
 
-// runStep runs one attempt of a registered step and returns its outcome,
-// when its code started, and its span, which the caller ends once the core
-// set the attributes it reports for the attempt. An attempt of a step that
-// is not registered has neither.
-func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunction, s *session, invocation protocol.StepInvocation) (outcome protocol.StepOutcome, codeStarted *protocol.Timestamp, span trace.Span) {
+// stepAttempt is how one attempt of a step went. An attempt of a step that
+// is not registered has only an outcome.
+type stepAttempt struct {
+	outcome protocol.StepOutcome
+	// codeStarted is when the step's code started.
+	codeStarted *protocol.Timestamp
+	// wroteToRun reports whether the attempt cancelled a cancellation
+	// context or resumed a hook of its own run.
+	wroteToRun bool
+	// span is the attempt's span, which the caller ends once the core set
+	// the attributes it reports for the attempt.
+	span trace.Span
+}
+
+// runStep runs one attempt of a registered step.
+func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunction, s *session, invocation protocol.StepInvocation) (attempt stepAttempt) {
 	function, ok := lookupStep(steps, invocation.StepName)
 	if !ok {
-		return failedOutcome(&worlds.StepNotRegisteredError{StepName: invocation.StepName}), nil, nil
+		attempt.outcome = failedOutcome(&worlds.StepNotRegisteredError{StepName: invocation.StepName})
+		return attempt
 	}
 	// A step scheduled in this delivery sees the values of the context it
 	// was scheduled with, as a direct call would, while the delivery's
@@ -255,10 +270,12 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 		MaxAttempts: int(invocation.MaxAttempts),
 	}
 	stepCtx, span := startStepSpan(execution.ctx, invocation)
+	attempt.span = span
 	var cause error
 	defer func() {
 		var retryAfter time.Duration
-		failed := outcome.Failed
+		attempt.wroteToRun = execution.wroteToRun.Load()
+		failed := attempt.outcome.Failed
 		if failed != nil && failed.RetryAfterMs != nil {
 			retryAfter = time.Duration(*failed.RetryAfterMs) * time.Millisecond
 		}
@@ -270,39 +287,42 @@ func (r *Runtime) runStep(ctx context.Context, steps map[string]worlds.StepFunct
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			cause = panicError(recovered)
-			outcome = failedOutcome(cause)
+			attempt.outcome = failedOutcome(cause)
 		}
 	}()
 	input, ok := invocation.Input.Devalue()
 	if !ok {
 		cause = fmt.Errorf("%w: malformed step input", worlds.ErrInternal)
-		return failedOutcome(cause), nil, span
+		attempt.outcome = failedOutcome(cause)
+		return attempt
 	}
 	stepCtx, stop, err := stepCancelContext(stepCtx, execution, stepCancellations(input))
 	if err != nil {
 		cause = err
-		return failedOutcome(err), nil, span
+		attempt.outcome = failedOutcome(err)
+		return attempt
 	}
 	defer stop()
 	if executions, ok := r.world.(worlds.StepExecutions); ok {
 		executions.RecordStepExecution(ctx, worlds.StepID(invocation.StepID))
 	}
 	started := r.now()
-	codeStarted = &started
+	attempt.codeStarted = &started
 	output, err := runTraced(stepCtx, func(ctx context.Context) ([]byte, error) { return function.Call(ctx, input) })
 	if returnErr := returned.run(); returnErr != nil && err == nil {
 		err = returnErr
 	}
 	if err != nil {
 		cause = err
-		outcome = failedOutcome(err)
+		attempt.outcome = failedOutcome(err)
 		// A step that returns its cancelled context's error is aborted,
 		// unless the delivery itself stopped: the core fails it as the
 		// SDK fails an AbortError.
-		outcome.Failed.Aborted = aborted(err) && ctx.Err() == nil
-		return outcome, codeStarted, span
+		attempt.outcome.Failed.Aborted = aborted(err) && ctx.Err() == nil
+		return attempt
 	}
-	return protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: protocol.DevalueValue(output)}}, codeStarted, span
+	attempt.outcome = protocol.StepOutcome{Completed: &protocol.StepOutcomeCompleted{Output: protocol.DevalueValue(output)}}
+	return attempt
 }
 
 // valuesFrom is a context cancelled with its Context whose values come

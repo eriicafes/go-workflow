@@ -239,6 +239,7 @@ func TestHookDisposalRetriesTheDeliveryOnStorageErrors(t *testing.T) {
 		if err := execute(ctx, bound, delivery); !retriedFor(err, storageErr) {
 			t.Fatalf("delivery error = %v, want the storage error", err)
 		}
+		delivery.Meta.Attempt++
 	}
 	if err := execute(ctx, bound, delivery); err != nil {
 		t.Fatal(err)
@@ -305,6 +306,7 @@ func TestHookCombinatorsRegisterBeforeWaitingForPayload(t *testing.T) {
 			if err := workflow.ResumeHook(ctx, "wait-"+operation, "payload"); err != nil {
 				t.Fatal(err)
 			}
+			delivery.Meta.Attempt++
 			if err := execute(ctx, bound, delivery); err != nil {
 				t.Fatal(err)
 			}
@@ -354,6 +356,7 @@ func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 	if err := execute(ctx, bound, delivery); !retriedFor(err, commitErr) {
 		t.Fatalf("interrupted commit error=%v", err)
 	}
+	delivery.Meta.Attempt++
 	if err := execute(ctx, bound, delivery); err != nil {
 		t.Fatal(err)
 	}
@@ -534,6 +537,7 @@ func TestSelectOrdersHookConflictAfterAnEarlierStepSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.failures.Store(1)
+	flow.Meta.Attempt++
 	if err := execute(ctx, bound, flow); !retriedFor(err, commitErr) {
 		t.Fatalf("interrupted commit error=%v", err)
 	}

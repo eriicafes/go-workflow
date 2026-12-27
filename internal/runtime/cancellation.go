@@ -112,6 +112,7 @@ func CancelContext(ctx context.Context, ref cancellationReference, cause error) 
 
 // recordAbort records the abort step code made.
 func recordAbort(ctx context.Context, execution *Execution, hookID worlds.HookID, record *protocol.CommandReplyAbortRecord) error {
+	execution.wroteToRun.Store(true)
 	world := execution.World()
 	run := execution.Run()
 	keys, err := execution.Keys()

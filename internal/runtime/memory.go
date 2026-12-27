@@ -48,7 +48,7 @@ func (m *memories) set(runID string, memory protocol.RunMemory) {
 		m.order.Remove(element)
 		delete(m.runs, runID)
 	}
-	if memory.RepeatedSteps == nil && memory.Consumed == nil && len(memory.CompletedWaits) == 0 && memory.Invocation == nil {
+	if memory.RepeatedSteps == nil && memory.Consumed == nil && len(memory.CompletedWaits) == 0 && memory.Invocation == nil && memory.FenceRefusals == 0 {
 		return
 	}
 	if m.runs == nil {

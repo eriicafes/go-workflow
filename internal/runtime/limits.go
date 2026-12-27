@@ -55,6 +55,9 @@ func limits(ctx context.Context) *protocol.Limits {
 		// How many inline step outcomes an orchestrator hands its
 		// workflow before they are written; 0 turns running ahead off.
 		RunAheadDepth: envCount("WORKFLOW_RUN_AHEAD_DEPTH"),
+		// How far ahead an open wait counts as about to fall due, before
+		// which an orchestrator runs no further ahead.
+		OpenWaitClockSkew: envMillis("WORKFLOW_OPEN_WAIT_CLOCK_SKEW_MS"),
 		// Whether runs may make speculative decisions.
 		AllowSpeculativeDecisions: SpeculativeDecisionsEnv(),
 		// How long an orchestrator's poll of its run's log may take

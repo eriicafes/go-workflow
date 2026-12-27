@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -55,7 +56,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		return protocol.WorldResult{Run: &converted}, nil
 	case request.EventsList != nil:
 		input := request.EventsList.Input
-		list := worlds.EventsListParams{RunID: worlds.RunID(input.RunID), ResolveData: worlds.EventsResolveDataAll}
+		list := worlds.EventsListParams{RunID: worlds.RunID(input.RunID), ResolveData: worlds.EventsResolveData(input.ResolveData)}
 		if pagination := input.Pagination; pagination != nil {
 			if pagination.Cursor != nil {
 				list.Pagination.Cursor = *pagination.Cursor
@@ -492,12 +493,49 @@ func worldError(err error) *protocol.WorldError {
 	case errors.Is(err, context.DeadlineExceeded):
 		failure.Code, failure.Sentinel = "deadline_exceeded", "deadline_exceeded"
 	}
+	var status interface{ HTTPStatus() int }
+	if errors.As(err, &status) {
+		answered := uint32(status.HTTPStatus())
+		failure.Status = &answered
+		if failure.Sentinel == "" && failure.Code == "internal" {
+			failure.Code = codeOfStatus(answered)
+		}
+	}
+	var code interface{ ErrorCode() string }
+	if failure.Sentinel == "" && errors.As(err, &code) {
+		// The backend's code, which the core knows by the SDK's name.
+		failure.Sentinel = code.ErrorCode()
+	}
 	if failure.Name == nil {
 		if name := sdkErrorNames[failure.Sentinel]; name != "" {
 			failure.Name = &name
 		}
 	}
+	if failure.Name == nil && failure.Sentinel != "throttled" && worlds.IsRetryableWorldError(err) {
+		// A failure that says nothing of the call, after which the core sends
+		// a write again.
+		failure.Name = new("WorkflowWorldError")
+	}
 	return failure
+}
+
+// codeOfStatus returns the class of an error the World answered with an HTTP
+// status, as the JS host classifies it.
+func codeOfStatus(status uint32) protocol.WorldErrorCode {
+	switch status {
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		return "invalid_argument"
+	case http.StatusNotFound:
+		return "not_found"
+	case http.StatusConflict, http.StatusGone, http.StatusPreconditionFailed:
+		return "conflict"
+	case http.StatusTooEarly:
+		return "too_early"
+	case http.StatusTooManyRequests:
+		return "resource_exhausted"
+	default:
+		return "internal"
+	}
 }
 
 // sdkErrorNames names the SDK's class of the World errors it has one for,
