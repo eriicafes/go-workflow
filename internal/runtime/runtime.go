@@ -4,6 +4,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -39,6 +40,8 @@ type Runtime struct {
 	// memories is what the process remembers of the World's runs between
 	// their deliveries.
 	memories memories
+	// host describes the World and functions of the latest delivery.
+	host atomic.Pointer[native.Host]
 	// Now is the Runtime's clock. Nil is a Store World's clock, else
 	// time.Now.
 	Now func() time.Time
@@ -162,19 +165,11 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		DeploymentID:    r.world.DeploymentID(),
 		BaseURL:         r.baseURL,
 		Codec:           worlds.CompressionCodec(),
-		Capabilities:    new(r.capabilities()),
-		SpecVersion:     new(uint32(worlds.DeclaredSpecVersion(r.world))),
-		Methods:         methods(r.world),
-		MaxQueueDelayMs: maxQueueDelay(r.world),
-		Registry:        registry(functions),
 		Limits:          r.limits(ctx),
 		Optimizations:   optimizations(),
 		// Values the core hands over from the run's state keep their
 		// identities (devalue.Identities, Frozen).
 		FrozenIdentity: true,
-	}
-	if environments, ok := r.world.(worlds.Environments); ok {
-		start.Environment = environments.Environment()
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		start.RuntimeDeadline = new(timestampOf(deadline))
@@ -182,16 +177,17 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	if runID, ok := orchestratorRun(message); ok {
 		start.Memory = r.memories.get(runID)
 	}
-	store, _ := r.world.(worlds.Store)
-	if store != nil {
-		start.Store = new(fromStoreConfig(store.StoreConfig()))
-	}
 	rand.Read(start.Entropy)
 	encoded, err := protocol.Marshal(start)
 	if err != nil {
 		return protocol.ActionDone{}, err
 	}
-	nativeSession, output, err := instance.Start(ctx, encoded)
+	store, _ := r.world.(worlds.Store)
+	host, err := r.describe(store, functions)
+	if err != nil {
+		return protocol.ActionDone{}, err
+	}
+	nativeSession, output, err := instance.Start(ctx, host, encoded)
 	instance.called()
 	if err != nil {
 		return protocol.ActionDone{}, err
@@ -208,6 +204,36 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	d.inbox.signal = make(chan struct{}, 1)
 	defer d.close()
 	return d.run(ctx, turn)
+}
+
+// describe returns what the runtime's deliveries have in common: its World and
+// its functions. The deliveries share one description, so that an instance
+// reads it once.
+func (r *Runtime) describe(store worlds.Store, functions worlds.Functions) (*native.Host, error) {
+	host := protocol.Host{
+		Capabilities:    new(r.capabilities()),
+		SpecVersion:     new(uint32(worlds.DeclaredSpecVersion(r.world))),
+		Methods:         methods(r.world),
+		MaxQueueDelayMs: maxQueueDelay(r.world),
+		Registry:        registry(functions),
+	}
+	if environments, ok := r.world.(worlds.Environments); ok {
+		host.Environment = environments.Environment()
+	}
+	if store != nil {
+		host.Store = new(fromStoreConfig(store.StoreConfig()))
+	}
+	encoded, err := protocol.Marshal(host)
+	if err != nil {
+		return nil, err
+	}
+	last := r.host.Load()
+	if last != nil && bytes.Equal(last.Encoded(), encoded) {
+		return last, nil
+	}
+	described := native.NewHost(encoded)
+	r.host.Store(described)
+	return described, nil
 }
 
 // runWorkflow calls the workflow function on input. A runtime exit stands even

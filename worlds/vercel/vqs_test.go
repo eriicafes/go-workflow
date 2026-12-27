@@ -647,7 +647,7 @@ func TestQueueConsumerExecutes(t *testing.T) {
 	if _, err := world[0].EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: consumerID, WorkflowName: "missing", Input: []byte(`devl[[1],null]`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world[0].Queue(ctx, flowInput("missing", worlds.WorkflowInvokePayload{RunID: consumerID})); err != nil {
+	if _, err := world[0].Queue(ctx, flowInput("missing", worlds.WorkflowInvokePayload{RunID: consumerID, RunSpecVersion: worlds.SpecVersion})); err != nil {
 		t.Fatal(err)
 	}
 	published := queue.published()
