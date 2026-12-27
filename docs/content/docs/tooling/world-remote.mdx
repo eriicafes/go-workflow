@@ -5,7 +5,7 @@ icon: Plug
 sidebarTitle: "world-remote"
 ---
 
-`@workflow/world-remote` exposes a World served by `rpc.Handler`, such as a
+`@eriicafes/workflow-world-remote` exposes a World served by `rpc.Handler`, such as a
 World package's `RPC`, or
 any server of the world-remote protocol, as a
 [Workflow SDK](https://workflow-sdk.dev) `World` in JavaScript. It sends its
@@ -25,7 +25,7 @@ as an admin script or a Node service.
 ## Install
 
 ```sh
-npm install @workflow/world-remote
+npm install @eriicafes/workflow-world-remote
 ```
 
 ## Usage
@@ -33,7 +33,7 @@ npm install @workflow/world-remote
 Create the World with the URL of the Go handler, including `/v1/workflow`:
 
 ```ts
-import { createWorld } from "@workflow/world-remote";
+import { createWorld } from "@eriicafes/workflow-world-remote";
 
 const world = await createWorld({
   url: "http://localhost:8080/v1/workflow",
@@ -93,7 +93,7 @@ const world = await createWorld({
 The Workflow SDK CLI and runtime load a World by module name. Set:
 
 ```sh
-export WORKFLOW_TARGET_WORLD=@workflow/world-remote
+export WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote
 export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
 export WORKFLOW_REMOTE_TOKEN=... # when the RPC path is protected
 ```
@@ -122,7 +122,7 @@ if err := world.Prepare(ctx); err != nil {
 log.Fatal(http.ListenAndServe(":8080", localworld.RPC(world, rpc.WithClientToken(token))))
 ```
 
-In the app, set `WORKFLOW_TARGET_WORLD=@workflow/world-remote` with
+In the app, set `WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote` with
 `WORKFLOW_REMOTE_URL` and `WORKFLOW_REMOTE_TOKEN`. The SDK queues its messages
 through world-remote, the Go World stores them and serializes each run's flow,
 and the `remoteworld.Executor` posts each delivery to the flow route, which

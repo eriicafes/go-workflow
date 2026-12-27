@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type Attributes, metrics } from "@opentelemetry/api";
-import { createWorld, type RemoteWorld } from "@workflow/world-remote";
+import { createWorld, type RemoteWorld } from "@eriicafes/workflow-world-remote";
 import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
 import { eventually, startServer, ulid } from "./helpers.js";
 

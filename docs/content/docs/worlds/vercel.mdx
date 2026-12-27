@@ -40,12 +40,12 @@ them, such as `__wkf_workflow_<workflow>`.
 The [`workflow` command](/docs/tooling/codegen)'s `vercel` build adds the
 functions that serve the World to the deployment, after the app's own build,
 as the Workflow SDK's Vercel builder does. In `vercel.ts`, `withWorkflow` from
-`@workflow/native/vercel/go` appends it to the build command, keeping the
+`@eriicafes/workflow-native/vercel/go` appends it to the build command, keeping the
 rest of the config. The step runs go-workflow's command at the version the
 module's `go.mod` requires, so the project installs nothing else:
 
 ```ts
-import { withWorkflow } from "@workflow/native/vercel/go";
+import { withWorkflow } from "@eriicafes/workflow-native/vercel/go";
 
 export const config = withWorkflow({ buildCommand: "pnpm build" });
 ```

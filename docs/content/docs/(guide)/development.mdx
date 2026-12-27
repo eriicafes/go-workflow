@@ -36,7 +36,7 @@ installed in the directory go-dev runs from:
 
 ```sh
 go get github.com/eriicafes/go-dev
-npm install --save-dev workflow @workflow/world-remote
+npm install --save-dev workflow @eriicafes/workflow-world-remote
 ```
 
 </Step>
@@ -139,7 +139,7 @@ go run ./cmd/dev
 ```
 
 - **`workflowdev.Web(baseURL)`** runs `npx workflow web --noBrowser` with
-  `WORKFLOW_TARGET_WORLD=@workflow/world-remote` and
+  `WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote` and
   `WORKFLOW_REMOTE_URL=baseURL`, so the web UI reads runs from the
   application's World.
 - **`workflowdev.Package("./cmd/app")`** builds the application on every start
@@ -180,7 +180,7 @@ event log.
 To run the web UI by hand instead of through go-dev:
 
 ```sh
-export WORKFLOW_TARGET_WORLD=@workflow/world-remote
+export WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote
 export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
 npx workflow web
 ```

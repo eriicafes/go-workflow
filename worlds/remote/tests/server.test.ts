@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { AnalyticsEventSchema, AnalyticsHookSchema, AnalyticsRunSchema, EventSchema, type EventResult, HookSchema, StepSchema, WorkflowRunSchema } from "@workflow/world";
-import { createWorld, type RemoteWorld } from "@workflow/world-remote";
+import { createWorld, type RemoteWorld } from "@eriicafes/workflow-world-remote";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eventually, startServer, text, ulid } from "./helpers.js";
 

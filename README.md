@@ -206,12 +206,12 @@ if err != nil {
 ```
 
 The `workflow` command's `vercel` build, which `withWorkflow` from
-`@workflow/native/vercel/go` adds to a `vercel.ts` build command, writes the
+`@eriicafes/workflow-native/vercel/go` adds to a `vercel.ts` build command, writes the
 functions that execute the marked workflows and resume webhooks into the
 deployment's Build Output API directory:
 
 ```ts
-import { withWorkflow } from "@workflow/native/vercel/go";
+import { withWorkflow } from "@eriicafes/workflow-native/vercel/go";
 
 export const config = withWorkflow({ buildCommand: "pnpm build" });
 ```
@@ -615,10 +615,10 @@ The [`workflowdev`](workflowdev) package integrates with
 process with the registration, `workflowdev.Check` runs the analyzer before
 every start or reload, and `workflowdev.Web` runs the Workflow
 SDK web UI against a World served by `RPC`. The web UI needs the Workflow SDK
-CLI and `@workflow/world-remote`, installed in the directory go-dev runs from.
+CLI and `@eriicafes/workflow-world-remote`, installed in the directory go-dev runs from.
 
 ```sh
-npm install --save-dev workflow @workflow/world-remote
+npm install --save-dev workflow @eriicafes/workflow-world-remote
 ```
 
 ```go

@@ -39,7 +39,7 @@ export WORKFLOW_REMOTE_TOKEN="${WORKFLOW_REMOTE_TOKEN:-sdk-e2e}"
 export WORKFLOW_REMOTE_URL="http://127.0.0.1:$HARNESS_PORT/v1/workflow"
 # The app loads world-remote from this repository's node_modules by path, as
 # the checkout's own node_modules does not have it.
-export WORKFLOW_TARGET_WORLD="$ROOT/node_modules/@workflow/world-remote/dist/index.mjs"
+export WORKFLOW_TARGET_WORLD="$ROOT/node_modules/@eriicafes/workflow-world-remote/dist/index.mjs"
 # Go Worlds create spec 9 runs, which the suite checks against this.
 export WORKFLOW_SPEC_VERSION=9
 # The app serves its manifest, which the suite reads, when built with this.

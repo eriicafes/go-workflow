@@ -34,7 +34,7 @@ require (
 	github.com/aws/smithy-go v1.28.4 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/eriicafes/workflow-sdk-native/go v0.0.0
+	github.com/eriicafes/workflow-sdk-native/go v0.1.0
 	github.com/gabriel-vasile/mimetype v1.4.15 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
@@ -62,4 +62,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/eriicafes/workflow-sdk-native/go => ../workflow-sdk-native/go

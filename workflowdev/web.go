@@ -5,7 +5,7 @@ import (
 )
 
 // Web returns a go-dev command that runs the Workflow SDK web UI through npx,
-// connected through @workflow/world-remote to the World served by
+// connected through @eriicafes/workflow-world-remote to the World served by
 // rpc.Handler at baseURL. A WORKFLOW_REMOTE_TOKEN set in the
 // environment is passed on.
 func Web(baseURL string) dev.Cmd {
@@ -13,7 +13,7 @@ func Web(baseURL string) dev.Cmd {
 		Run:  dev.Binary("npx"),
 		Args: dev.Values("workflow", "web", "--noBrowser"),
 		Env: dev.OsEnv(
-			dev.Pair("WORKFLOW_TARGET_WORLD", "@workflow/world-remote"),
+			dev.Pair("WORKFLOW_TARGET_WORLD", "@eriicafes/workflow-world-remote"),
 			dev.Pair("WORKFLOW_REMOTE_URL", baseURL),
 		),
 	}

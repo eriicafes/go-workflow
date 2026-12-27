@@ -16,13 +16,13 @@ events, hooks, waits, and streams.
 2. Install the Workflow SDK CLI and world-remote:
 
    ```sh
-   npm install --save-dev workflow @workflow/world-remote
+   npm install --save-dev workflow @eriicafes/workflow-world-remote
    ```
 
 3. Point the CLI at world-remote and your handler:
 
    ```sh
-   export WORKFLOW_TARGET_WORLD=@workflow/world-remote
+   export WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote
    export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
    npx workflow web
    ```
@@ -30,7 +30,7 @@ events, hooks, waits, and streams.
 With [go-dev](/docs/tooling/dev), `workflowdev.Web(baseURL)` runs this command for
 you, with `--noBrowser`. [Development](/docs/development) shows the whole setup.
 
-The CLI loads [`@workflow/world-remote`](/docs/tooling/world-remote), which
+The CLI loads [`@eriicafes/workflow-world-remote`](/docs/tooling/world-remote), which
 talks to your handler's RPC endpoint. You don't import it yourself.
 
 <Callout type="warn">

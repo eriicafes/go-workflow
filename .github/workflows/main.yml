@@ -65,8 +65,8 @@ jobs:
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
-    # workflow-sdk-native is checked out beside this repository, where go.mod's
-    # replace and package.json's file dependency find it.
+    # workflow-sdk-native is checked out beside this repository, where the
+    # World and World Remote vector tests find it.
     defaults:
       run:
         working-directory: go-workflow
@@ -75,18 +75,21 @@ jobs:
         uses: actions/checkout@v7
         with:
           path: go-workflow
-      - &checkout-native
-        name: Checkout workflow-sdk-native
-        uses: actions/checkout@v7
-        with:
-          repository: eriicafes/workflow-sdk-native
-          path: workflow-sdk-native
       - &setup-go
         name: Setup Go
         uses: actions/setup-go@v6
         with:
           go-version: '1.26.x'
           cache-dependency-path: go-workflow/go.sum
+      - name: Read the workflow-sdk-native version
+        id: native
+        run: echo "version=$(go list -m -f '{{.Version}}' github.com/eriicafes/workflow-sdk-native/go)" >> "$GITHUB_OUTPUT"
+      - name: Checkout workflow-sdk-native
+        uses: actions/checkout@v7
+        with:
+          repository: eriicafes/workflow-sdk-native
+          ref: ${{ steps.native.outputs.version }}
+          path: workflow-sdk-native
       - name: Vet
         run: go vet ./...
       - name: Wait for backing services
@@ -108,20 +111,11 @@ jobs:
         working-directory: go-workflow
     steps:
       - *checkout
-      - *checkout-native
       - *setup-go
       - &setup-node
         uses: actions/setup-node@v6
         with:
           node-version: 24.x
-      - &setup-pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          package_json_file: workflow-sdk-native/js/package.json
-      - &build-world-remote
-        name: Build world-remote
-        working-directory: workflow-sdk-native/js
-        run: pnpm install --frozen-lockfile --filter @workflow/world-remote && pnpm --filter @workflow/world-remote build
       - run: npm ci
       - name: Type check
         run: npm run check
@@ -171,11 +165,8 @@ jobs:
         working-directory: go-workflow
     steps:
       - *checkout
-      - *checkout-native
       - *setup-go
       - *setup-node
-      - *setup-pnpm
-      - *build-world-remote
       - run: npm ci
       - name: Run the Workflow SDK's World test suite
         run: npm run test:world-testing
@@ -197,15 +188,12 @@ jobs:
         working-directory: go-workflow
     steps:
       - *checkout
-      - *checkout-native
       - *setup-go
       - *setup-node
       # The Go live tests run first, so a backend that refuses the project
       # fails the job in a minute, before the suite waits out its timeouts.
       - name: Run the Vercel World's live tests
         run: go test ./worlds/vercel -run Live -count=1 -timeout 10m -v
-      - *setup-pnpm
-      - *build-world-remote
       - run: npm ci
       - name: Run the Workflow SDK's World test suite
         run: npm run test:world-testing
@@ -254,7 +242,6 @@ jobs:
       SDK_COMMIT: &sdk-commit 5740909a21b991433bc29f2f4af927a1d36e07cd
     steps:
       - *checkout
-      - *checkout-native
       - uses: actions/checkout@v7
         with:
           repository: vercel/workflow
@@ -271,7 +258,6 @@ jobs:
             ~/.cargo/registry
             sdk/target
           key: sdk-cargo-${{ env.SDK_COMMIT }}
-      - *build-world-remote
       - run: npm ci
       - name: Build the Workflow SDK's workbench app
         run: worlds/remote/tests/sdk-e2e/e2e-suite.sh prepare
@@ -301,7 +287,6 @@ jobs:
       WORKFLOW_VERCEL_TEAM: ${{ vars.WORKFLOW_VERCEL_TEAM }}
     steps:
       - *checkout
-      - *checkout-native
       - uses: actions/checkout@v7
         with:
           repository: vercel/workflow
@@ -318,7 +303,6 @@ jobs:
             ~/.cargo/registry
             sdk/target
           key: sdk-cargo-${{ env.SDK_COMMIT }}
-      - *build-world-remote
       - run: npm ci
       - name: Build the Workflow SDK's workbench app
         run: worlds/remote/tests/sdk-e2e/e2e-suite.sh prepare
@@ -359,7 +343,6 @@ jobs:
           ref: ${{ env.AI_SDK_COMMIT }}
           path: ai-sdk
           sparse-checkout: packages/workflow/src
-      - *checkout-native
       - *setup-go
       - name: Check every SDK test is ported or skipped
         working-directory: go-workflow
@@ -375,10 +358,7 @@ jobs:
         working-directory: go-workflow
     steps:
       - *checkout
-      - *checkout-native
       - *setup-node
-      - *setup-pnpm
-      - *build-world-remote
       - run: npm ci
 
       # The package is private, so publishing tags the release instead.

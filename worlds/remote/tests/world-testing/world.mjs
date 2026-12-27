@@ -5,7 +5,7 @@
 // flow route, which the Go World's rpc.RemoteExecutor delivers to.
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { createWorld as createRemoteWorld } from "@workflow/world-remote";
+import { createWorld as createRemoteWorld } from "@eriicafes/workflow-world-remote";
 
 export async function createWorld() {
 	const binary = process.env.HARNESS_BINARY;
