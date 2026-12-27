@@ -164,8 +164,8 @@ type (
 	StreamsCreateWriteSessionOptions struct {
 		RunID RunID
 		Name  string
-		// WriterID identifies the writer, for observability only. NewWriterID
-		// makes one.
+		// WriterID identifies the writer, for observability and to
+		// deduplicate a write sent again. NewWriterID makes one.
 		WriterID string
 	}
 	// StreamsWriteParams holds the arguments to StreamsWrite.

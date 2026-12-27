@@ -75,6 +75,9 @@ type (
 	// StreamExpiredError is returned when reading a stream whose data the
 	// World deleted.
 	StreamExpiredError = worlds.StreamExpiredError
+	// StreamWriteOutcomeUnknownError is returned by a stream writer that
+	// can't tell whether its last write was stored.
+	StreamWriteOutcomeUnknownError = worlds.StreamWriteOutcomeUnknownError
 	// SerializationError is the error of a step whose arguments or return
 	// value could not be encoded. It is fatal.
 	SerializationError = worlds.SerializationError

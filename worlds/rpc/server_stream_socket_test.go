@@ -68,7 +68,7 @@ func openSocketWriter(t *testing.T, world worlds.World, server *httptest.Server,
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer := rpc.OpenStreamSocketWriter(ctx, rpc.StreamSocketOptions{URL: target, Header: header, Fallback: fallback})
+	writer := rpc.OpenStreamSocketWriter(ctx, rpc.StreamSocketOptions{URL: target, Header: func(context.Context) (http.Header, error) { return header, nil }, Fallback: fallback})
 	return writer, fallback
 }
 

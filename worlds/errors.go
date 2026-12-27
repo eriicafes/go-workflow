@@ -369,6 +369,17 @@ func init() {
 			recorded.Decode("runStatus", &expired.RunStatus)
 			*e = expired
 		})
+	sdkerror.RegisterNamed("StreamWriteOutcomeUnknownError",
+		func(*StreamWriteOutcomeUnknownError) []sdkerror.Field { return nil },
+		func(e **StreamWriteOutcomeUnknownError, recorded *sdkerror.Error) {
+			*e = &StreamWriteOutcomeUnknownError{Cause: recorded.Unwrap()}
+		})
+	sdkerror.RegisterMessage(func(e *StreamWriteOutcomeUnknownError) string {
+		if e.Resends == 0 {
+			return fmt.Sprintf("Stream write outcome unknown (%s); the backend has not confirmed it can deduplicate a resend, so the write was not resent", causeMessage(e.Reason))
+		}
+		return fmt.Sprintf("Stream write outcome unknown (%s); %d resend(s) did not settle it: %s", causeMessage(e.Reason), e.Resends, causeMessage(e.Cause))
+	})
 	sdkerror.RegisterNamed("StreamExpiredError",
 		func(e *StreamExpiredError) []sdkerror.Field {
 			return []sdkerror.Field{sdkerror.NewField("runId", e.RunID), sdkerror.NewField("streamId", e.StreamID)}
@@ -911,3 +922,28 @@ func is[E error](err error) bool {
 func sdkMessage(title, slug string) string {
 	return title + "\n╰▶ docs: https://workflow-sdk.dev/err/" + slug
 }
+
+// StreamWriteOutcomeUnknownError reports a stream write that ended without the
+// backend's answer, so its chunks may or may not be stored, and that the World
+// could not settle by sending it again. The writer can't go on: a later write
+// could land ahead of the unknown one. A step that returns it is retried with
+// a new writer, whose chunks may repeat those the failed writer stored. It is
+// recorded as an Error named StreamWriteOutcomeUnknownError.
+type StreamWriteOutcomeUnknownError struct {
+	// Reason is why the write's outcome is unknown.
+	Reason error
+	// Resends is how many times the write was sent again. It is 0 when the
+	// backend has not shown that it stores a write sent again once.
+	Resends int
+	// Cause is the failure of the last resend, or Reason without one.
+	Cause error
+}
+
+func (e *StreamWriteOutcomeUnknownError) Error() string {
+	if e.Resends == 0 {
+		return "workflow: stream write outcome is unknown: " + causeMessage(e.Cause)
+	}
+	return fmt.Sprintf("workflow: stream write outcome is unknown after %d resends: %s", e.Resends, causeMessage(e.Cause))
+}
+
+func (e *StreamWriteOutcomeUnknownError) Unwrap() error { return e.Cause }

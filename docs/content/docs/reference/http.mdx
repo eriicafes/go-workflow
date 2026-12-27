@@ -32,13 +32,14 @@ body.
 
 | Client message | Meta | Body |
 | --- | --- | --- |
-| write | `{ type: "write", reqId, chunkSeq, numChunks }` | each chunk as a u32 length and its bytes |
+| write | `{ type: "write", reqId, chunkSeq, numChunks, writerId }`; `writerId` is optional | each chunk as a u32 length and its bytes |
 | close | `{ type: "close", reqId }` | empty; closes the stream for every writer |
 
 The server answers each with `{ type: "write_ack" | "close_ack", reqId }` or
-`{ type: "error", reqId, status, message, retryAfter }`, where `409` means the
-stream is closed. A `429` is the World's rate limit (`*worlds.ThrottleError`):
-the request did not apply, and `retryAfter` names the seconds to wait. A
+`{ type: "error", reqId, status, message, retryAfter }`. A backend that
+deduplicates writes adds `dedupe` (`applied` or `duplicate`) to a `write_ack`,
+which `Handler` does not. In an error, `409` means the stream is closed. A
+`429` is the World's rate limit (`*worlds.ThrottleError`): the request did not apply, and `retryAfter` names the seconds to wait. A
 writer sends it again under a new `reqId` after that wait, at least a second,
 and leaves the socket for RPC once one request's waits pass 30 seconds. `workflow.NewHTTPClient` and world-remote open the socket
 for each writer and write through RPC while it opens and when it is declined or

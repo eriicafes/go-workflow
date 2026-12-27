@@ -566,6 +566,7 @@ Match a variable with `errors.Is`, and a `*...Error` type with `errors.As`.
 | `*HookForceClaimedError` | Another run took the token with `Force`. |
 | `*StartError` | `Start` with a `Hook` could not confirm the run's admission or its first delivery. |
 | `*RunExpiredError` | `Run.Value` on a run whose data was deleted, such as one started with `RetainNone`. |
+| `*StreamWriteOutcomeUnknownError` | Writing a stream whose World lost a write's answer and could not settle whether it was stored. |
 | `*StreamExpiredError` | Reading a stream whose data the World deleted. |
 | `ErrStartOptionsInvalid` | `Start` with `StartOptions` it cannot use, such as a `ReplayedFromRunID` that is not a run ID. |
 | `ErrStartHookOptions` | A hook that opens its run's start hook with `Metadata`, `MinRetention`, or `Force`, which only `StartOptions.Hook` sets. |

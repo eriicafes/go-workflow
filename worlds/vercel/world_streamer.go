@@ -69,32 +69,33 @@ func (w *World) streamsPath(runID worlds.RunID, name, suffix string) string {
 // and after a rate limit, waited out within the rate limit budget. It is
 // sent again at most streamAppendMaxRetries times. An append the backend
 // answers with a run it does not find yet, as it can for a run created a
-// moment before, is sent again within streamNotFoundBudget.
-func (w *World) putStream(ctx context.Context, runID worlds.RunID, name string, body []byte, header http.Header) error {
+// moment before, is sent again within streamNotFoundBudget. It returns the
+// answer's headers.
+func (w *World) putStream(ctx context.Context, runID worlds.RunID, name string, body []byte, header http.Header) (http.Header, error) {
 	var throttle throttleWaiter
 	notFoundUntil := time.Now().Add(streamNotFoundBudget)
 	notFoundWait := streamAppendRetryBase
 	for retry := 0; ; retry++ {
-		err := w.putStreamRetrying(ctx, runID, name, body, header, 0)
+		answer, err := w.putStreamRetrying(ctx, runID, name, body, header, 0)
 		if errors.Is(err, worlds.ErrRunNotFound) && time.Now().Add(notFoundWait).Before(notFoundUntil) {
 			if sleep(ctx, notFoundWait) != nil {
-				return err
+				return answer, err
 			}
 			notFoundWait = min(2*notFoundWait, time.Second)
 			retry--
 			continue
 		}
 		if err == nil || retry == streamAppendMaxRetries {
-			return err
+			return answer, err
 		}
 		if throttled, ok := errors.AsType[*worlds.ThrottleError](err); ok {
 			if !throttle.wait(ctx, throttled.After) {
-				return err
+				return answer, err
 			}
 			continue
 		}
 		if !connectFailure(ctx, err) || sleep(ctx, streamAppendRetryBase<<retry) != nil {
-			return err
+			return answer, err
 		}
 	}
 }
@@ -116,7 +117,7 @@ func connectFailure(ctx context.Context, err error) bool {
 // transport failure or a 429, 500, 502, 503 or 504: after the answer's
 // Retry-After, or a backoff from streamCloseMinBackoff doubling with each
 // retry, both capped at streamCloseMaxBackoff.
-func (w *World) putStreamRetrying(ctx context.Context, runID worlds.RunID, name string, body []byte, header http.Header, retries int) error {
+func (w *World) putStreamRetrying(ctx context.Context, runID worlds.RunID, name string, body []byte, header http.Header, retries int) (http.Header, error) {
 	if header == nil {
 		header = http.Header{}
 	}
@@ -139,38 +140,43 @@ func (w *World) putStreamRetrying(ctx context.Context, runID worlds.RunID, name 
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return errors.Join(err, ctx.Err())
+			return nil, errors.Join(err, ctx.Err())
 		case <-timer.C:
 		}
 	}
 	if err != nil {
 		if status := statusOf(err); status == http.StatusConflict || status == http.StatusGone {
-			return errors.Join(worlds.ErrStreamClosed, err)
+			return nil, errors.Join(worlds.ErrStreamClosed, err)
 		}
-		return notFound(err, worlds.ErrRunNotFound)
+		return nil, notFound(err, worlds.ErrRunNotFound)
 	}
-	return response.Body.Close()
+	return response.Header, response.Body.Close()
 }
 
 func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
-	return w.putStream(ctx, input.RunID, input.Name, input.Chunk, nil)
+	_, err := w.putStream(ctx, input.RunID, input.Name, input.Chunk, nil)
+	return err
 }
 
 func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
 	for start := 0; start < len(input.Chunks); start += streamChunksPerWrite {
 		chunks := input.Chunks[start:min(start+streamChunksPerWrite, len(input.Chunks))]
-		var body []byte
-		for _, chunk := range chunks {
-			body = binary.BigEndian.AppendUint32(body, uint32(len(chunk)))
-			body = append(body, chunk...)
-		}
-		header := http.Header{}
-		header.Set("X-Stream-Multi", "true")
-		if err := w.putStream(ctx, input.RunID, input.Name, body, header); err != nil {
+		if _, err := w.putChunks(ctx, input.RunID, input.Name, chunks, http.Header{}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// putChunks appends chunks to a stream in one request, with header.
+func (w *World) putChunks(ctx context.Context, runID worlds.RunID, name string, chunks [][]byte, header http.Header) (http.Header, error) {
+	var body []byte
+	for _, chunk := range chunks {
+		body = binary.BigEndian.AppendUint32(body, uint32(len(chunk)))
+		body = append(body, chunk...)
+	}
+	header.Set("X-Stream-Multi", "true")
+	return w.putStream(ctx, runID, name, body, header)
 }
 
 // StreamsClose closes a stream, sending the close again after a transient
@@ -179,7 +185,8 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
 	header := http.Header{}
 	header.Set("X-Stream-Done", "true")
-	return w.putStreamRetrying(ctx, input.RunID, input.Name, nil, header, streamCloseMaxRetries)
+	_, err := w.putStreamRetrying(ctx, input.RunID, input.Name, nil, header, streamCloseMaxRetries)
+	return err
 }
 
 // streamCloseRetryDelay returns the wait before the retry-th retry of a
@@ -243,7 +250,9 @@ type directStreamer struct{ worlds.Streamer }
 // when it is declined or fails. The socket is reachable with a deployment's
 // OIDC token only, so through the API proxy, or with
 // WORKFLOW_STREAMS_TRANSPORT set to http, writes go through HTTP. A writer
-// without a writer ID is given one.
+// without a writer ID is given one. Unless writes go through HTTP only, the
+// writer names itself in each write and sends one whose outcome it lost
+// again, as streamWriter does.
 func (w *World) StreamsCreateWriteSession(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
 	if input.WriterID == "" {
 		input.WriterID = worlds.NewWriterID()
@@ -255,25 +264,25 @@ func (w *World) StreamsCreateWriteSession(ctx context.Context, input worlds.Stre
 	w.socketMutex.Lock()
 	declined := time.Now().Before(w.socketDeclinedUntil)
 	w.socketMutex.Unlock()
-	if w.api.proxy || declined || w.streamsOverHTTP {
+	if w.api.proxy || w.streamsOverHTTP {
 		return direct, nil
 	}
 	target, err := rpc.StreamSocketURL(w.api.baseURL, input.RunID, input.Name, input.WriterID)
-	if err != nil {
-		return direct, nil
-	}
-	header := http.Header{}
-	if err := w.api.authorize(ctx, header); err != nil {
-		return direct, nil
-	}
-	if w.api.userAgent != "" {
-		header.Set("User-Agent", w.api.userAgent)
+	if err != nil || declined {
+		target = ""
 	}
 	return rpc.OpenStreamSocketWriter(ctx, rpc.StreamSocketOptions{
-		URL:      target,
-		Header:   header,
-		Client:   w.api.http,
-		Fallback: direct,
+		URL: target,
+		Header: func(ctx context.Context) (http.Header, error) {
+			header := http.Header{}
+			if w.api.userAgent != "" {
+				header.Set("User-Agent", w.api.userAgent)
+			}
+			return header, w.api.authorize(ctx, header)
+		},
+		Client:       w.api.http,
+		Fallback:     &streamWriter{StreamWriteSession: direct, world: w, input: input},
+		ReplyTimeout: requestTimeout(),
 		OnDecline: func() {
 			w.socketMutex.Lock()
 			w.socketDeclinedUntil = time.Now().Add(streamSocketRetryAfter)

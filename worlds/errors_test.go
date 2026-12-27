@@ -34,6 +34,34 @@ func roundTripError(t *testing.T, err error) *worlds.Error {
 	return worlds.DecodeErrorPayload(data, nil)
 }
 
+// SDK: packages/errors/src/stream-write-outcome-unknown-error.test.ts > StreamWriteOutcomeUnknownError > is a StreamError with its own name
+// SDK: packages/errors/src/stream-write-outcome-unknown-error.test.ts > StreamWriteOutcomeUnknownError > StreamError.is matches it, and its own is() discriminates
+// SDK: packages/errors/src/stream-write-outcome-unknown-error.test.ts > StreamWriteOutcomeUnknownError > matches by name across realms
+func TestStreamWriteOutcomeUnknownErrorKeepsItsNameAndCause(t *testing.T) {
+	closed := errors.New("stream WebSocket closed before reply")
+	for _, test := range []struct {
+		err  *worlds.StreamWriteOutcomeUnknownError
+		want string
+	}{
+		{&worlds.StreamWriteOutcomeUnknownError{Reason: closed, Cause: closed}, "Stream write outcome unknown (stream WebSocket closed before reply); the backend has not confirmed it can deduplicate a resend, so the write was not resent"},
+		{&worlds.StreamWriteOutcomeUnknownError{Reason: closed, Resends: 4, Cause: errSentinel}, "Stream write outcome unknown (stream WebSocket closed before reply); 4 resend(s) did not settle it: sentinel"},
+	} {
+		recorded := roundTripError(t, test.err)
+		if recorded.Name != "StreamWriteOutcomeUnknownError" || recorded.Message != test.want {
+			t.Errorf("recorded %s: %s, want %s", recorded.Name, recorded.Message, test.want)
+		}
+		if revived, ok := errors.AsType[*worlds.StreamWriteOutcomeUnknownError](recorded); !ok || revived.Cause == nil {
+			t.Errorf("recorded error = %#v, want a *StreamWriteOutcomeUnknownError with its cause", recorded)
+		}
+		if worlds.IsFatal(recorded) {
+			t.Errorf("%v is fatal", recorded)
+		}
+	}
+	if _, ok := errors.AsType[*worlds.StreamWriteOutcomeUnknownError](roundTripError(t, closed)); ok {
+		t.Error("another error is a *StreamWriteOutcomeUnknownError")
+	}
+}
+
 func TestStepErrorMatchesChainAfterRoundTrip(t *testing.T) {
 	original := fmt.Errorf("outer: %w", errors.Join(valueError{Code: 7}, &pointerError{Reason: "bad", hidden: "!"}, errSentinel))
 	decoded := roundTripError(t, original)

@@ -68,4 +68,6 @@ while it opens and when it is declined or fails. `OpenStreamSocketWriter` is
 the writing end, for a World whose backend speaks the protocol, as Vercel's
 does. A write whose socket fails before the server acknowledges it is sent
 again through `StreamSocketOptions.Fallback`, so a chunk may be stored twice
-but is never lost.
+but is never lost. With a `Fallback` that is a `ResendingFallback`, for a
+backend that deduplicates a writer's writes, the fallback settles the write
+instead, and the writer fails when it can't.
