@@ -38,3 +38,18 @@ func TestCoreOptionsCompileWithADirectoryTheyCannotUse(t *testing.T) {
 	}
 	core.Close(context.Background())
 }
+
+// TestPreloadCompilesTheCoreTheProcessUses checks a call after Preload uses
+// the core it compiles.
+func TestPreloadCompilesTheCoreTheProcessUses(t *testing.T) {
+	nativecore.Preload()
+	nativecore.Preload()
+	first, err := nativecore.Core(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := nativecore.Core(context.Background())
+	if err != nil || first != second {
+		t.Fatalf("a second core %p, want %p (%v)", second, first, err)
+	}
+}

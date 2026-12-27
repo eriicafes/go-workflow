@@ -29,6 +29,18 @@ func Core(ctx context.Context) (*native.Core, error) {
 	return theCore, coreErr
 }
 
+// preload starts the compile once, so opening more Worlds starts no more
+// goroutines.
+var preload sync.Once
+
+// Preload compiles the process's native core in the background, so it is
+// ready, or closer to it, when the first delivery or call needs it. A World
+// calls it when it is opened. An error is returned by the calls that use the
+// core.
+func Preload() {
+	preload.Do(func() { go Core(context.Background()) })
+}
+
 // CacheDirEnv names the environment variable that sets the directory the
 // compiled native core is cached in. Unset, the core is cached under the
 // user's cache directory (os.UserCacheDir), and "off" caches nothing. The

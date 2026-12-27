@@ -130,8 +130,10 @@ See [Vercel](/docs/worlds/vercel) and [AWS](/docs/worlds/aws).
 
 ### The native core's compile cache
 
-A process compiles the Workflow SDK's native core before its first delivery
-or World write, which takes about a second. The compiled core is cached on
+A process compiles the Workflow SDK's native core, which takes about 0.7
+seconds of CPU time. It starts when a World is opened and goes on in the
+background, and the first delivery or World write waits for what is left, so
+open the World before the app's other startup work. The compiled core is cached on
 disk, under the user's cache directory (`os.UserCacheDir`), so later
 processes on the same machine load it in tens of milliseconds.
 `WORKFLOW_CORE_CACHE_DIR` sets another directory, and `off` turns the cache

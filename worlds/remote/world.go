@@ -32,6 +32,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -115,6 +116,8 @@ func Connect(ctx context.Context, config Config) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The native core compiles while the server answers.
+	nativecore.Preload()
 	endpoint := strings.TrimRight(config.URL, "/")
 	world := &World{Client: rpc.NewClient(endpoint, client), endpoint: endpoint, baseURL: baseURL, token: config.Token, deploymentID: config.DeploymentID}
 	if world.spec, err = world.Spec(ctx); err != nil {

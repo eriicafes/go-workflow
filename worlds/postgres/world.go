@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow/internal/flowroute"
@@ -263,6 +264,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	if err != nil {
 		return nil, err
 	}
+	// The native core compiles while the schema migrates.
+	nativecore.Preload()
 	schema := newQualifier(cmp.Or(config.Schema, defaultSchema))
 	if err := migrate(ctx, pool, schema); err != nil {
 		return nil, err

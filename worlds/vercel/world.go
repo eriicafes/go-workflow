@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -173,6 +174,7 @@ func New(config Config) (*World, error) {
 	if config.DeploymentID != "" {
 		userAgent += " " + config.DeploymentID
 	}
+	nativecore.Preload()
 	world := &World{
 		config: config,
 		http:   config.HTTPClient,

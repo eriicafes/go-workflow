@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
 	native "github.com/eriicafes/workflow-sdk-native/go/core"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
@@ -67,8 +68,9 @@ func WithBaseURL(baseURL string) Option {
 }
 
 // New returns a Runtime that executes deliveries for runs recorded in
-// world.
+// world. It starts compiling the native core in the background.
 func New(world worlds.World, options ...Option) *Runtime {
+	nativecore.Preload()
 	runtime := &Runtime{world: world}
 	for _, option := range options {
 		option(runtime)
