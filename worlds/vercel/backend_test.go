@@ -639,13 +639,13 @@ func TestEntityReadRetriesAnUnreadableAnswer(t *testing.T) {
 	}
 	requests.Store(0)
 	garbled = maxRequestRetries + 1
-	if _, err := world.getRun(context.Background(), "wrun_1", worlds.ResolveDataNone, "", 0); err == nil || requests.Load() != garbled {
+	if _, err := world.getRun(context.Background(), "wrun_1", worlds.ResolveDataNone, "", 0); !errors.Is(err, worlds.ErrWorldContract) || requests.Load() != garbled {
 		t.Fatalf("read of an answer garbled every time = %v after %d requests", err, requests.Load())
 	}
 	// A write's answer is not asked for again: the write may have landed.
 	requests.Store(0)
 	var out map[string]any
-	if err := world.api.do(context.Background(), http.MethodPost, "/v4/runs/purge", nil, map[string]any{}, &out); err == nil || requests.Load() != 1 {
+	if err := world.api.do(context.Background(), http.MethodPost, "/v4/runs/purge", nil, map[string]any{}, &out); !errors.Is(err, worlds.ErrWorldContract) || requests.Load() != 1 {
 		t.Fatalf("write with a garbled answer = %v after %d requests, want one", err, requests.Load())
 	}
 }

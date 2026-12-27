@@ -474,6 +474,8 @@ func worldError(err error) *protocol.WorldError {
 		// A message due beyond the World's queue, which the core fails the
 		// run for, since no retry brings it closer.
 		failure.Code, failure.Sentinel = "invalid_argument", "queue_delay_unsupported"
+	case errors.Is(err, worlds.ErrWorldContract):
+		failure.Code, failure.Sentinel, failure.Name = "invalid_argument", "world_contract", new("WorkflowWorldError")
 	case errors.Is(err, worlds.ErrAttributeInvalid):
 		// A write past the run's attribute limits, which only the World can
 		// check and no replay can fix.

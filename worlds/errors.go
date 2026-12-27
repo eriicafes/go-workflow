@@ -106,6 +106,10 @@ var (
 	// than the World's queue reaches. The runtime fails the run that queued
 	// it, since no retry brings the message closer.
 	ErrQueueDelayUnsupported = errors.New("workflow: the World's queue does not reach a message due that far ahead")
+	// ErrWorldContract matches the error of an answer a World's backend gave
+	// that its client can't read. The runtime fails the run on one, as the
+	// Workflow SDK does, since the call was answered.
+	ErrWorldContract = errors.New("workflow: the World's answer is not readable")
 )
 
 func init() {

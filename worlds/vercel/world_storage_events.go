@@ -366,7 +366,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		}
 		var decoded batchResponse
 		if err := cborDecode.Unmarshal(data, &decoded); err != nil {
-			return batchResponse{}, &transientError{err: fmt.Errorf("workflow/vercel: decode batch answer: %w", err)}
+			return batchResponse{}, &transientError{err: &contractError{err: fmt.Errorf("workflow/vercel: decode batch answer: %w", err)}}
 		}
 		return decoded, nil
 	})
@@ -374,7 +374,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		return worlds.EventBatchResult{}, classify(err, input.Events[0].EventType)
 	}
 	if len(decoded.Results) != len(input.Events) {
-		return worlds.EventBatchResult{}, fmt.Errorf("workflow/vercel: batch answer has %d results for %d events", len(decoded.Results), len(input.Events))
+		return worlds.EventBatchResult{}, &contractError{err: fmt.Errorf("workflow/vercel: batch answer has %d results for %d events", len(decoded.Results), len(input.Events))}
 	}
 	result := worlds.EventBatchResult{Results: make([]worlds.EventBatchItemResult, len(input.Events))}
 	for index, item := range decoded.Results {
@@ -453,10 +453,10 @@ func (w *World) postEvent(ctx context.Context, runID worlds.RunID, eventType wor
 	}
 	var decoded createResponse
 	if err := cborDecode.Unmarshal(data, &decoded); err != nil {
-		return createResponse{}, &transientError{err: fmt.Errorf("workflow/vercel: decode %s answer: %w", eventType, err)}
+		return createResponse{}, &transientError{err: &contractError{err: fmt.Errorf("workflow/vercel: decode %s answer: %w", eventType, err)}}
 	}
 	if decoded.Event == nil {
-		return createResponse{}, fmt.Errorf("workflow/vercel: %s answer has no event", eventType)
+		return createResponse{}, &contractError{err: fmt.Errorf("workflow/vercel: %s answer has no event", eventType)}
 	}
 	decoded.MaxEvents = maxEventsHeader(response.Header)
 	return decoded, nil

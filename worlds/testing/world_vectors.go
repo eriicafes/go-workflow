@@ -29,7 +29,7 @@ type Divergences map[string]map[int]string
 // entry names, which the World reads from now. A World passes a call when
 // its answer holds what the vector's does, where a field one leaves out
 // equals the other's default, leaving out what each World writes its own
-// way: error messages, page cursors, maxEvents, a hook_received's resumeId,
+// way: error messages and HTTP statuses, page cursors, maxEvents, a hook_received's resumeId,
 // the lock ticks only some Worlds run, and a run_started's preload, which
 // a World may leave out. A call that pages with a cursor
 // of the vector's pages with the World's cursor from the same answer.
@@ -284,11 +284,12 @@ func field(value any, name string) any {
 }
 
 // normalizeVectorValue returns value without what each World writes its own
-// way: error messages, page cursors, maxEvents, which some Worlds report on
+// way: error messages and HTTP statuses, page cursors, maxEvents, which some Worlds report on
 // more answers, allocated, which the reference World leaves its callers to
 // infer, a hook_received's resumeId, the lockTick a World that runs
 // lock ticks names, and an error's seq and seqInBand, which the SDK's
-// InBandSupersededError carries but the World vectors leave out. Wait IDs are written as the
+// InBandSupersededError carries but the World vectors leave out, and its HTTP
+// status, which a World has only when it answers over HTTP. Wait IDs are written as the
 // reference World writes them, {runId}:{correlationId}, rather than
 // {runId}-{correlationId}.
 func normalizeVectorValue(value any) any {
@@ -305,6 +306,9 @@ func normalizeVectorValue(value any) any {
 		if _, refusal := normalized["sentinel"]; refusal {
 			delete(normalized, "seq")
 			delete(normalized, "seqInBand")
+		}
+		if _, refusal := normalized["code"]; refusal {
+			delete(normalized, "status")
 		}
 		waitID, _ := normalized["waitId"].(string)
 		runID, _ := normalized["runId"].(string)

@@ -232,6 +232,14 @@ type transientError struct {
 func (e *transientError) Error() string { return e.err.Error() }
 func (e *transientError) Unwrap() error { return e.err }
 
+// contractError is an answer of the backend that can't be decoded. It
+// matches [worlds.ErrWorldContract].
+type contractError struct{ err error }
+
+func (e *contractError) Error() string        { return e.err.Error() }
+func (e *contractError) Unwrap() error        { return e.err }
+func (e *contractError) Is(target error) bool { return target == worlds.ErrWorldContract }
+
 // Timeout reports whether the request ran past its own deadline.
 func (e *transientError) Timeout() bool { return e.timeout }
 
@@ -644,12 +652,12 @@ func readAll(body io.Reader) ([]byte, error) {
 func decodeBody(contentType string, data []byte, out any) error {
 	if strings.Contains(contentType, "json") {
 		if err := json.Unmarshal(data, out); err != nil {
-			return fmt.Errorf("workflow/vercel: decode backend response: %w", err)
+			return &contractError{err: fmt.Errorf("workflow/vercel: decode backend response: %w", err)}
 		}
 		return nil
 	}
 	if err := cborDecode.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("workflow/vercel: decode backend response: %w", err)
+		return &contractError{err: fmt.Errorf("workflow/vercel: decode backend response: %w", err)}
 	}
 	return nil
 }

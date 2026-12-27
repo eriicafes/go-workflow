@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -29,6 +30,14 @@ func TestMethodsNameEveryFeature(t *testing.T) {
 	}
 	if got := methods(featuresWorld{features: worlds.Features{CreateBatch: true}}); !slices.Equal(got, []string{"events.createBatch"}) {
 		t.Fatalf("methods of a batch World = %v", got)
+	}
+}
+
+// An answer a World's client can't read is one the core fails the run on.
+func TestWorldErrorNamesAnUnreadableAnswer(t *testing.T) {
+	got := worldError(fmt.Errorf("decode answer: %w", worlds.ErrWorldContract))
+	if got.Code != "invalid_argument" || got.Sentinel != "world_contract" || got.Name == nil || *got.Name != "WorkflowWorldError" {
+		t.Fatalf("unreadable answer = %+v", got)
 	}
 }
 
