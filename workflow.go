@@ -89,6 +89,21 @@ func NewHTTPClient(endpoint string, clients ...*http.Client) Client {
 	return rpc.NewClient(endpoint, clients...)
 }
 
+// Struct declares a workflow's output type when embedded in the workflow
+// struct, in place of writing its Workflow(Out) method:
+//
+//	type GenerateReport struct {
+//		workflow.Struct[GenerateReportResult]
+//		Topic string
+//	}
+//
+// It has no fields, so it adds nothing to the workflow's JSON input. The
+// whole struct is the workflow's one argument.
+type Struct[Out any] struct{}
+
+// Workflow declares Out as the output of the workflow that embeds Struct.
+func (Struct[Out]) Workflow(Out) {}
+
 // Status is the state of a run or step.
 type Status = worlds.Status
 
@@ -733,12 +748,12 @@ func workflowFunction[In worlds.Workflow[Out], Out any](fn func(context.Context,
 		if !ok {
 			return nil, ErrNoWorkflow
 		}
-		// The input is the workflow's argument list.
-		input, err := decodeArguments[In](raw, execution.DecodePayload)
-		if err != nil {
+		// The input is the workflow's argument list, of one argument.
+		var arguments [1]In
+		if err := execution.DecodePayload(raw, &arguments); err != nil {
 			return nil, fmt.Errorf("workflow: decode %s input: %w", name, err)
 		}
-		output, err := fn(ctx, input)
+		output, err := fn(ctx, arguments[0])
 		if err != nil {
 			return nil, err
 		}
@@ -1066,7 +1081,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		if settings.HookToken != "" && !execution.World().Capabilities().AtomicStartHook.On() {
 			return nil, errNoStartHooks
 		}
-		text, err := devalue.Marshal(arguments(input))
+		text, err := devalue.Marshal([1]In{input})
 		if err != nil {
 			return nil, &worlds.SerializationError{Message: "Failed to serialize workflow arguments", Cause: err}
 		}
@@ -1102,7 +1117,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 			streams.notPiped()
 		}
 	}()
-	text, err := devalue.MarshalContext(withPayloadStreams(ctx, streams), arguments(input))
+	text, err := devalue.MarshalContext(withPayloadStreams(ctx, streams), [1]In{input})
 	if err != nil {
 		return nil, &worlds.SerializationError{Message: "Failed to serialize workflow arguments", Cause: err}
 	}

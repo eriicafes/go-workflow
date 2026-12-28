@@ -10,20 +10,84 @@
 package sdke2e
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// Registry returns a Registry holding the fixtures and the steps they call.
-func Registry() *workflow.Registry {
-	r := new(workflow.Registry)
+// registry holds the fixtures and the steps they call.
+type registry struct {
+	*workflow.Registry
+	// arguments holds, by workflow name, the input fields the fixtures that
+	// take arguments read them into, in order.
+	arguments map[string][]string
+}
+
+func newRegistry() *registry {
+	r := &registry{Registry: new(workflow.Registry), arguments: map[string][]string{}}
 	registerFixtures(r)
-	registerSteps(r)
+	registerSteps(r.Registry)
 	return r
+}
+
+// registerArguments registers fn as a fixture whose arguments, as the suite
+// passes them, are the exported fields of its input in order. A Go workflow
+// takes one input, so Functions makes it from the arguments.
+func registerArguments[In worlds.Workflow[Out], Out any](r *registry, fn func(context.Context, In) (Out, error)) {
+	workflow.Register(r.Registry, fn)
+	var fields []string
+	for _, field := range reflect.VisibleFields(reflect.TypeFor[In]()) {
+		if field.IsExported() && !field.Anonymous {
+			fields = append(fields, field.Name)
+		}
+	}
+	r.arguments[worlds.WorkflowName[In]()] = fields
+}
+
+// Functions returns the fixtures and the steps they call.
+func Functions() worlds.Functions {
+	r := newRegistry()
+	functions := r.Registry.Functions()
+	for name, fields := range r.arguments {
+		functions.Workflows[name] = withArguments(functions.Workflows[name], fields)
+	}
+	return functions
+}
+
+// withArguments returns fixture called with the input whose fields are the
+// arguments a run was started with. A run another fixture started already has
+// the input as its only argument.
+func withArguments(fixture worlds.WorkflowFunction, fields []string) worlds.WorkflowFunction {
+	return worlds.NewWorkflowFunction(fixture.Name(), func(ctx context.Context, raw []byte) ([]byte, error) {
+		execution, ok := runtime.ExecutionFromContext(ctx)
+		if !ok {
+			return nil, workflow.ErrNoWorkflow
+		}
+		var arguments []any
+		if err := execution.DecodePayload(raw, &arguments); err != nil {
+			return nil, err
+		}
+		if len(arguments) == 1 {
+			if _, ok := arguments[0].(map[string]any); ok {
+				return fixture.Call(ctx, raw)
+			}
+		}
+		input := map[string]any{}
+		for i, argument := range arguments[:min(len(arguments), len(fields))] {
+			input[fields[i]] = argument
+		}
+		raw, err := execution.EncodePayload([]any{input})
+		if err != nil {
+			return nil, err
+		}
+		return fixture.Call(ctx, raw)
+	})
 }
 
 // registerSteps registers the steps the fixtures call, with the retries the SDK's
@@ -89,7 +153,7 @@ const ManifestPath = "/.well-known/workflow/v1/manifest.json"
 // extensions, so the key has none.
 func Manifest() worlds.Manifest {
 	workflows := map[string]worlds.ManifestWorkflow{}
-	for name := range Registry().Functions().Workflows {
+	for name := range Functions().Workflows {
 		workflows[name[strings.LastIndex(name, "//")+2:]] = worlds.ManifestWorkflow{
 			WorkflowID: name,
 			Graph:      worlds.ManifestGraph{Nodes: []map[string]any{}, Edges: []map[string]any{}},

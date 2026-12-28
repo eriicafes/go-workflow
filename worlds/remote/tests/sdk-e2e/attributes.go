@@ -12,7 +12,7 @@ import (
 )
 
 type setAttributesWorkflow struct {
-	workflow.StructArgs[int]
+	workflow.Struct[int]
 	Input int
 }
 
@@ -32,7 +32,7 @@ func setAttributesRun(ctx context.Context, input setAttributesWorkflow) (int, er
 }
 
 type setAttributesInsideStepWorkflow struct {
-	workflow.StructArgs[int]
+	workflow.Struct[int]
 	Input int
 }
 

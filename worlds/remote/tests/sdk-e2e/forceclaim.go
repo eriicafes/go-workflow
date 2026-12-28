@@ -16,7 +16,7 @@ type supersedeResult struct {
 }
 
 type hookSupersedeOwnerWorkflow struct {
-	workflow.StructArgs[supersedeResult]
+	workflow.Struct[supersedeResult]
 	Token string
 }
 
@@ -55,7 +55,7 @@ type forceClaimed struct {
 }
 
 type hookForceClaimVictimWorkflow struct {
-	workflow.StructArgs[forceClaimed]
+	workflow.Struct[forceClaimed]
 	Token string
 }
 
@@ -64,7 +64,7 @@ func hookForceClaimVictimRun(ctx context.Context, input hookForceClaimVictimWork
 }
 
 type hookForceClaimVictimWorkflowForced struct {
-	workflow.StructArgs[forceClaimed]
+	workflow.Struct[forceClaimed]
 	Token string
 }
 
@@ -79,7 +79,7 @@ type claimerResult struct {
 }
 
 type hookForceClaimClaimerWorkflow struct {
-	workflow.StructArgs[claimerResult]
+	workflow.Struct[claimerResult]
 	Token string
 }
 
@@ -108,7 +108,7 @@ type iteratingResult struct {
 }
 
 type hookForceClaimIteratingVictimWorkflow struct {
-	workflow.StructArgs[iteratingResult]
+	workflow.Struct[iteratingResult]
 	Token string
 }
 
@@ -135,7 +135,7 @@ type collected struct {
 }
 
 type hookForceClaimCollectorWorkflow struct {
-	workflow.StructArgs[collected]
+	workflow.Struct[collected]
 	Token string
 	Count int
 }
@@ -161,7 +161,7 @@ type receivedMessage struct {
 }
 
 type hookForceClaimRetainedVictimWorkflow struct {
-	workflow.StructArgs[receivedMessage]
+	workflow.Struct[receivedMessage]
 	Token string
 }
 
@@ -184,7 +184,7 @@ type ownHookResult struct {
 }
 
 type hookForceClaimOwnHookWorkflow struct {
-	workflow.StructArgs[ownHookResult]
+	workflow.Struct[ownHookResult]
 	Token string
 }
 
@@ -221,7 +221,7 @@ type tolerantResult struct {
 }
 
 type hookForceClaimTolerantClaimerWorkflow struct {
-	workflow.StructArgs[tolerantResult]
+	workflow.Struct[tolerantResult]
 	Token string
 }
 

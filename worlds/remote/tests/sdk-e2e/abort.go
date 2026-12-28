@@ -179,7 +179,7 @@ type viaHookResult struct {
 }
 
 type abortViaHookWorkflow struct {
-	workflow.StructArgs[viaHookResult]
+	workflow.Struct[viaHookResult]
 	HookToken string
 }
 

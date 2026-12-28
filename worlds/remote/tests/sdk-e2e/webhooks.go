@@ -61,7 +61,7 @@ func webhookRun(ctx context.Context, _ webhookWorkflow) ([]webhookPayload, error
 }
 
 type parallelStepsThenWebhookWorkflow struct {
-	workflow.StructArgs[[]string]
+	workflow.Struct[[]string]
 	Iterations int
 }
 

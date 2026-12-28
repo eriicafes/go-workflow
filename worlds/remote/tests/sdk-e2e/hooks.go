@@ -19,7 +19,7 @@ type customData struct {
 }
 
 type hookWorkflow struct {
-	workflow.StructArgs[[]hookPayload]
+	workflow.Struct[[]hookPayload]
 	Token      string
 	CustomData string
 }
@@ -52,7 +52,7 @@ type cleanupResult struct {
 }
 
 type hookCleanupTestWorkflow struct {
-	workflow.StructArgs[cleanupResult]
+	workflow.Struct[cleanupResult]
 	Token      string
 	CustomData string
 }
@@ -75,7 +75,7 @@ type disposeResult struct {
 }
 
 type hookDisposeTestWorkflow struct {
-	workflow.StructArgs[disposeResult]
+	workflow.Struct[disposeResult]
 	Token      string
 	CustomData string
 }
@@ -104,7 +104,7 @@ type conflictResult struct {
 }
 
 type hookGetConflictWorkflow struct {
-	workflow.StructArgs[conflictResult]
+	workflow.Struct[conflictResult]
 	Token      string
 	CustomData string
 }
@@ -132,7 +132,7 @@ func hookGetConflictRun(ctx context.Context, input hookGetConflictWorkflow) (con
 }
 
 type hookGetConflictWithPriorStepWorkflow struct {
-	workflow.StructArgs[conflictResult]
+	workflow.Struct[conflictResult]
 	Token      string
 	CustomData string
 }
@@ -159,7 +159,7 @@ func hookGetConflictWithPriorStepRun(ctx context.Context, input hookGetConflictW
 }
 
 type hookGetConflictWithParallelStepWorkflow struct {
-	workflow.StructArgs[conflictResult]
+	workflow.Struct[conflictResult]
 	Token      string
 	CustomData string
 }
@@ -196,7 +196,7 @@ type parallelConflictResult struct {
 }
 
 type hookGetConflictThenStepParallelWorkflow struct {
-	workflow.StructArgs[parallelConflictResult]
+	workflow.Struct[parallelConflictResult]
 	Token      string
 	CustomData string
 }
@@ -233,7 +233,7 @@ type retentionResult struct {
 }
 
 type hookMinRetentionWorkflow struct {
-	workflow.StructArgs[retentionResult]
+	workflow.Struct[retentionResult]
 	Token          string
 	MinRetentionMs int
 }
@@ -262,7 +262,7 @@ type mutexResult struct {
 }
 
 type hookClaimOnlyMutexWorkflow struct {
-	workflow.StructArgs[mutexResult]
+	workflow.Struct[mutexResult]
 	Token  string
 	HoldMs int
 }
@@ -297,7 +297,7 @@ type adoptResult struct {
 }
 
 type hookAdoptOwnerResultWorkflow struct {
-	workflow.StructArgs[adoptResult]
+	workflow.Struct[adoptResult]
 	Token  string
 	Marker string
 }
@@ -334,7 +334,7 @@ type signalResult struct {
 }
 
 type hookSignalOwnerWorkflow struct {
-	workflow.StructArgs[signalResult]
+	workflow.Struct[signalResult]
 	Token   string
 	Message string
 }
@@ -365,7 +365,7 @@ type reuseResult struct {
 }
 
 type hookTokenReuseLoopWorkflow struct {
-	workflow.StructArgs[reuseResult]
+	workflow.Struct[reuseResult]
 	Token  string
 	Rounds int
 }
@@ -398,7 +398,7 @@ type sleepHookPayload struct {
 }
 
 type hookWithSleepWorkflow struct {
-	workflow.StructArgs[[]processed]
+	workflow.Struct[[]processed]
 	Token string
 }
 
@@ -430,7 +430,7 @@ type finalStepResult struct {
 }
 
 type hookWithSleepFinalStepWorkflow struct {
-	workflow.StructArgs[finalStepResult]
+	workflow.Struct[finalStepResult]
 	Token string
 }
 
@@ -475,7 +475,7 @@ type deltaPayload struct {
 }
 
 type retainedInterleavingWorkflow struct {
-	workflow.StructArgs[interleaved]
+	workflow.Struct[interleaved]
 	Token string
 }
 
@@ -535,7 +535,7 @@ type raceOutcome struct {
 }
 
 type hookRaceAfterLostRaceWorkflow struct {
-	workflow.StructArgs[raceOutcome]
+	workflow.Struct[raceOutcome]
 	Token string
 }
 
@@ -560,7 +560,7 @@ type lostRaces struct {
 }
 
 type hookRaceLoopAfterLostRacesWorkflow struct {
-	workflow.StructArgs[lostRaces]
+	workflow.Struct[lostRaces]
 	Token string
 }
 
@@ -584,7 +584,7 @@ func hookRaceLoopAfterLostRacesRun(ctx context.Context, input hookRaceLoopAfterL
 }
 
 type hookRaceOncePromiseWorkflow struct {
-	workflow.StructArgs[raceOutcome]
+	workflow.Struct[raceOutcome]
 	Token string
 }
 

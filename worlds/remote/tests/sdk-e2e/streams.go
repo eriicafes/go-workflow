@@ -97,7 +97,7 @@ type childRunID struct {
 // writableForwardedChildWorkflow writes to its parent's stream, which it
 // names by the parent's run ID, as a Go workflow cannot pass a writable.
 type writableForwardedChildWorkflow struct {
-	workflow.StructArgs[string]
+	workflow.Struct[string]
 	ParentRunID string
 	Payload     string
 }
@@ -110,7 +110,7 @@ func writableForwardedChildRun(ctx context.Context, input writableForwardedChild
 }
 
 type writableForwardedFromWorkflowWorkflow struct {
-	workflow.StructArgs[childRunID]
+	workflow.Struct[childRunID]
 	Payload string
 }
 
@@ -126,7 +126,7 @@ func writableForwardedFromWorkflowRun(ctx context.Context, input writableForward
 }
 
 type writableForwardedFromStepWorkflow struct {
-	workflow.StructArgs[childRunID]
+	workflow.Struct[childRunID]
 	Payload string
 }
 
@@ -154,7 +154,7 @@ type abortReason struct {
 }
 
 type distributedAbortControllerWorkflow struct {
-	workflow.StructArgs[abortOutcome]
+	workflow.Struct[abortOutcome]
 	ID      string
 	TTLMs   int
 	GraceMs int
