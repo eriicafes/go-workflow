@@ -41,7 +41,7 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 		nilErr := workflow.SetAttributes(ctx, nil)
 		return attributesOutput{
 			Reserved: errors.Is(err, worlds.ErrAttributeInvalid) && strings.Contains(err.Error(), "allowReservedAttributes"),
-			Nil:      errors.As(nilErr, new(worlds.FatalError)) && nilErr.Error() == "workflow: SetAttributes needs a non-nil map",
+			Nil:      errors.As(nilErr, new(worlds.FatalError)) && nilErr.Error() == "workflow: SetAttributes requires a mapping, got nil",
 		}, nil
 	})
 	workflow.RegisterStep(registry, tagFromStep)

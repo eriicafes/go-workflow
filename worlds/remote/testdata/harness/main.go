@@ -145,6 +145,7 @@ func main() {
 	if goApp {
 		mux.Handle("GET "+sdke2e.ManifestPath, sdke2e.ManifestHandler())
 		mux.Handle("/.well-known/workflow/v1/flow", worldkit.WithHealthCheck(world, nil))
+		mux.Handle(worldkit.WebhookPath, worldkit.Webhook(world))
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"url": baseURL}); err != nil {
 		log.Fatal(err)
