@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -111,8 +112,10 @@ func AwaitChildRun(execution *Execution, runID worlds.RunID, child bool) (string
 }
 
 // ChildRunOutcome returns the outcome of a settled await of AwaitChildRun:
-// the run's value as devalue text, or the error reading it failed with,
-// such as the run's *worlds.RunFailedError.
+// the run's value as devalue text, or the error reading it failed with. The
+// log records a run's *worlds.RunFailedError, *worlds.RunCancelledError or
+// *worlds.RunExpiredError as a plain Error, which isn't fatal, so it is
+// returned as its own type again.
 func ChildRunOutcome(execution *Execution, awaitID string) ([]byte, error) {
 	result, ok := execution.results[awaitID]
 	if !ok {
@@ -122,6 +125,15 @@ func ChildRunOutcome(execution *Execution, awaitID string) ([]byte, error) {
 		var err error
 		if decodeErr := execution.DecodePayload(result.err, &err); decodeErr != nil {
 			return nil, &worlds.Error{Message: decodeErr.Error()}
+		}
+		if failed, ok := errors.AsType[*worlds.RunFailedError](err); ok {
+			return nil, failed
+		}
+		if cancelled, ok := errors.AsType[*worlds.RunCancelledError](err); ok {
+			return nil, cancelled
+		}
+		if expired, ok := errors.AsType[*worlds.RunExpiredError](err); ok {
+			return nil, expired
 		}
 		return nil, err
 	}

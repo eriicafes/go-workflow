@@ -391,7 +391,7 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 		}
 		text, err := runtime.ChildRunOutcome(execution, awaitID)
 		if err != nil {
-			return value, runError(err)
+			return value, err
 		}
 		// Readers and writers in the output read and write the run's
 		// streams.
@@ -404,25 +404,6 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 		r.returned, r.returnedIn = result, execution
 	}
 	return result
-}
-
-// runError returns the error a read of a run's value recorded, an *Error,
-// as the error Value documents: the run's *RunFailedError,
-// *RunCancelledError or *RunExpiredError, which the log records as plain
-// Errors named after the Workflow SDK's classes.
-func runError(err error) error {
-	var failed *RunFailedError
-	var cancelled *RunCancelledError
-	var expired *RunExpiredError
-	switch {
-	case errors.As(err, &failed):
-		return failed
-	case errors.As(err, &cancelled):
-		return cancelled
-	case errors.As(err, &expired):
-		return expired
-	}
-	return err
 }
 
 // output returns the output of run, as waitForRun returned it with err.
