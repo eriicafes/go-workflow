@@ -412,7 +412,7 @@ func (r *Run[Out]) output(ctx context.Context, run worlds.Run, err error) (Out, 
 	if err != nil {
 		return zero, err
 	}
-	text, err := runText(ctx, r.client, run)
+	text, err := finishedRunOutput(ctx, r.client, run)
 	if err != nil {
 		return zero, err
 	}
@@ -423,10 +423,10 @@ func (r *Run[Out]) output(ctx context.Context, run worlds.Run, err error) (Out, 
 	return zero, nil
 }
 
-// runText returns the output of run, a run waitForRun returned, as devalue
-// text, or its *RunFailedError, *RunCancelledError or *RunExpiredError, or
-// worlds.ErrRunNotFound for the zero Run.
-func runText(ctx context.Context, client Client, run worlds.Run) ([]byte, error) {
+// finishedRunOutput returns the output of run, a run waitForRun returned, as
+// devalue text, or its *RunFailedError, *RunCancelledError or
+// *RunExpiredError, or worlds.ErrRunNotFound for the zero Run.
+func finishedRunOutput(ctx context.Context, client Client, run worlds.Run) ([]byte, error) {
 	switch {
 	case run.RunID == "":
 		return nil, worlds.ErrRunNotFound
@@ -502,7 +502,7 @@ func readReturnValue(ctx context.Context, input []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	text, err := runText(ctx, client, run)
+	text, err := finishedRunOutput(ctx, client, run)
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return nil, worlds.FatalError{Cause: err}
 	}
