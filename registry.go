@@ -54,7 +54,7 @@ func RegisterStep[In, Out any](r *Registry, fn func(context.Context, In) (Out, e
 	if r == nil {
 		r = defaultRegistry
 	}
-	r.addStep(stepFunction(fn, options...))
+	r.addStep(worlds.NewStepFunction(worlds.StepName(fn), stepOptions(options).MaxRetries, stepFunction(fn)))
 }
 
 // Functions returns the workflow and step functions r holds.

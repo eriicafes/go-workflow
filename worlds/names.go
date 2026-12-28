@@ -31,12 +31,7 @@ func WorkflowName[In Workflow[Out], Out any]() string {
 // example.com/app/flows.(*Report).publish-fm is
 // "step//example.com/app/flows//(*Report).publish".
 func StepName(fn any) string {
-	return stepName(runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name())
-}
-
-// stepName returns StepName of the function with the Go name function.
-func stepName(function string) string {
-	function = strings.TrimSuffix(function, "-fm")
+	function := strings.TrimSuffix(runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name(), "-fm")
 	// Type arguments, in brackets, may hold slashes and dots of their own.
 	head := function
 	if bracket := strings.IndexByte(head, '['); bracket >= 0 {

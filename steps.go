@@ -14,42 +14,32 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// builtinStep is a step go-workflow's own API calls, which every Runtime runs.
-type builtinStep[In, Out any] struct {
-	name string
-	run  func(context.Context, In) (Out, error)
-}
-
-// builtinStepName prefixes the names of the built-in steps go-workflow names.
-const builtinStepName = "step//github.com/eriicafes/go-workflow//"
-
-// newBuiltinStep declares the built-in step recorded as name and registers it
-// with the runtime. Built-in steps are declared as package variables, so they
-// are registered before any Runtime executes.
-func newBuiltinStep[In, Out any](name string, run func(context.Context, In) (Out, error)) builtinStep[In, Out] {
-	runtime.RegisterStep(namedStepFunction(name, run))
-	return builtinStep[In, Out]{name: name, run: run}
-}
-
-// call runs s with input: as an inline step in workflow context, so a replay
-// returns its recorded output, and directly with ctx elsewhere. The flow runs
-// an inline step's first attempt itself, whatever its inline limit.
-func (s builtinStep[In, Out]) call(ctx context.Context, input In) (Out, error) {
-	execution, ok := workflowExecutionFromContext(ctx)
-	if !ok {
-		return s.run(ctx, input)
+// newBuiltinStep registers run with the runtime as go-workflow's own step
+// name, and returns the function that calls it: as an inline step in workflow
+// context, so a replay returns its recorded output, and directly elsewhere.
+// The flow runs an inline step's first attempt itself, whatever its inline
+// limit. Built-in steps are declared as package variables, so they are
+// registered before any Runtime executes.
+func newBuiltinStep[In, Out any](name string, run func(context.Context, In) (Out, error)) func(context.Context, In) (Out, error) {
+	name = "step//github.com/eriicafes/go-workflow//" + name
+	runtime.RegisterStep(worlds.NewStepFunction(name, 3, stepFunction(run)))
+	return func(ctx context.Context, input In) (Out, error) {
+		execution, ok := workflowExecutionFromContext(ctx)
+		if !ok {
+			return run(ctx, input)
+		}
+		ctx = execution.Context()
+		durable := runtime.DurableInlineStep[In, Out](ctx, runtime.DurableInlineStepOptions{
+			Execution: execution,
+			Name:      name,
+		}, input)
+		return stepResult(execution, durable).Value(ctx)
 	}
-	ctx = execution.Context()
-	durable := runtime.DurableInlineStep[In, Out](ctx, runtime.DurableInlineStepOptions{
-		Execution: execution,
-		Name:      s.name,
-	}, input)
-	return stepResult(execution, durable).Value(ctx)
 }
 
 // The steps the native core schedules itself, which no call here makes.
 func init() {
-	runtime.RegisterStep(namedStepFunction(protocol.ReadFinishedRunsStep, readFinishedRuns))
+	runtime.RegisterStep(worlds.NewStepFunction(protocol.ReadFinishedRunsStep, 3, stepFunction(readFinishedRuns)))
 	runtime.RegisterStep(worlds.NewStepFunction(protocol.ReadReturnValueStep, 3, readReturnValue))
 }
 
@@ -61,17 +51,17 @@ type StepOptions struct {
 	MaxRetries int
 }
 
-// stepFunction returns the StepFunction that executes the step fn, named by
-// fn's function name, with the retries the last of options sets.
-func stepFunction[In, Out any](fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.StepFunction {
-	return namedStepFunction(worlds.StepName(fn), fn, options...)
+func stepOptions(values []StepOptions) StepOptions {
+	if len(values) == 0 {
+		return StepOptions{MaxRetries: 3}
+	}
+	return values[len(values)-1]
 }
 
-// namedStepFunction is stepFunction with the step's name, for a built-in
-// step.
-func namedStepFunction[In, Out any](name string, fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.StepFunction {
-	option := stepOptions(options)
-	return worlds.NewStepFunction(name, option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
+// stepFunction returns fn as a function of a step's recorded input that
+// returns its encoded output, as worlds.NewStepFunction takes it.
+func stepFunction[In, Out any](fn func(context.Context, In) (Out, error)) func(context.Context, []byte) ([]byte, error) {
+	return func(ctx context.Context, input []byte) ([]byte, error) {
 		var args runtime.StepArgs[In]
 		// The values the core hands over from the run's state keep their
 		// identities in the step's output.
@@ -102,7 +92,7 @@ func namedStepFunction[In, Out any](name string, fn func(context.Context, In) (O
 			return nil, err
 		}
 		return encoded, nil
-	})
+	}
 }
 
 // spawnStepStreams pipes the streams a step's return value claimed into the
@@ -125,13 +115,6 @@ func spawnStepStreams(ctx context.Context, execution *runtime.Execution, streams
 	}
 	streams.spawn(ctx, NewClient(execution.World()), execution.Run().RunID, publicKey)
 	return nil
-}
-
-func stepOptions(values []StepOptions) StepOptions {
-	if len(values) == 0 {
-		return StepOptions{MaxRetries: 3}
-	}
-	return values[len(values)-1]
 }
 
 // Step calls the step fn with input from a workflow and returns its result,

@@ -150,14 +150,14 @@ func (r *Run[Out]) ID() string { return string(r.id) }
 // Status returns the current status of the run. It returns
 // worlds.ErrRunNotFound when the run does not exist.
 func (r *Run[Out]) Status(ctx context.Context) (Status, error) {
-	status, err := runStatus.call(NewContext(ctx, r.client), r.id)
+	status, err := runStatus(NewContext(ctx, r.client), r.id)
 	if err == nil && status == "" {
 		return "", &worlds.RunNotFoundError{RunID: r.id}
 	}
 	return status, err
 }
 
-var runStatus = newBuiltinStep(builtinStepName+"runStatus", func(ctx context.Context, runID worlds.RunID) (Status, error) {
+var runStatus = newBuiltinStep("runStatus", func(ctx context.Context, runID worlds.RunID) (Status, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
 		return "", err
@@ -171,10 +171,10 @@ var runStatus = newBuiltinStep(builtinStepName+"runStatus", func(ctx context.Con
 
 // Exists reports whether the run is recorded in its World.
 func (r *Run[Out]) Exists(ctx context.Context) (bool, error) {
-	return runExists.call(NewContext(ctx, r.client), r.id)
+	return runExists(NewContext(ctx, r.client), r.id)
 }
 
-var runExists = newBuiltinStep(builtinStepName+"runExists", func(ctx context.Context, runID worlds.RunID) (bool, error) {
+var runExists = newBuiltinStep("runExists", func(ctx context.Context, runID worlds.RunID) (bool, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
 		return false, err
@@ -189,7 +189,7 @@ var runExists = newBuiltinStep(builtinStepName+"runExists", func(ctx context.Con
 // WorkflowName returns the name of the workflow the run executes. It returns
 // worlds.ErrRunNotFound when the run does not exist.
 func (r *Run[Out]) WorkflowName(ctx context.Context) (string, error) {
-	name, err := runWorkflowName.call(NewContext(ctx, r.client), r.id)
+	name, err := runWorkflowName(NewContext(ctx, r.client), r.id)
 	if err == nil && name == "" {
 		return "", &worlds.RunNotFoundError{RunID: r.id}
 	}
@@ -229,7 +229,7 @@ func (r *Run[Out]) Delete(ctx context.Context) (DeleteRunDataResult, error) {
 
 // times reads the run's timestamps, in an inline step in workflow context.
 func (r *Run[Out]) times(ctx context.Context) (runTimesOutput, error) {
-	times, err := runTimes.call(NewContext(ctx, r.client), r.id)
+	times, err := runTimes(NewContext(ctx, r.client), r.id)
 	if err == nil && times.CreatedAt.IsZero() {
 		return runTimesOutput{}, &worlds.RunNotFoundError{RunID: r.id}
 	}
@@ -244,7 +244,7 @@ type runTimesOutput struct {
 	CompletedAt *time.Time `json:"completedAt,omitempty"`
 }
 
-var runTimes = newBuiltinStep(builtinStepName+"runTimes", func(ctx context.Context, runID worlds.RunID) (runTimesOutput, error) {
+var runTimes = newBuiltinStep("runTimes", func(ctx context.Context, runID worlds.RunID) (runTimesOutput, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
 		return runTimesOutput{}, err
@@ -256,7 +256,7 @@ var runTimes = newBuiltinStep(builtinStepName+"runTimes", func(ctx context.Conte
 	return runTimesOutput{CreatedAt: run.CreatedAt, StartedAt: run.StartedAt, CompletedAt: run.CompletedAt}, err
 })
 
-var runWorkflowName = newBuiltinStep(builtinStepName+"runWorkflowName", func(ctx context.Context, runID worlds.RunID) (string, error) {
+var runWorkflowName = newBuiltinStep("runWorkflowName", func(ctx context.Context, runID worlds.RunID) (string, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
 		return "", err
@@ -295,19 +295,19 @@ func (r *Run[Out]) WakeUp(ctx context.Context, options ...StopSleepOptions) (Sto
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		// Record which waits to wake before waking them, so a retried wake
 		// does not reach waits the run created since.
-		waitIDs, err := runPendingWaits.call(ctx, input)
+		waitIDs, err := runPendingWaits(ctx, input)
 		if err != nil || len(waitIDs) == 0 {
 			return StopSleepResult{}, err
 		}
 		input.CorrelationIDs = waitIDs
 	}
-	stopped, err := runWakeUp.call(ctx, input)
+	stopped, err := runWakeUp(ctx, input)
 	return StopSleepResult{StoppedCount: stopped}, err
 }
 
 // runPendingWaits returns the pending waits of input.RunID that WakeUp would
 // wake, in workflow context, where the run is in the execution's World.
-var runPendingWaits = newBuiltinStep(builtinStepName+"runPendingWaits", func(ctx context.Context, input worlds.ClientRunsWakeParams) ([]string, error) {
+var runPendingWaits = newBuiltinStep("runPendingWaits", func(ctx context.Context, input worlds.ClientRunsWakeParams) ([]string, error) {
 	execution, ok := runtime.ExecutionFromContext(ctx)
 	if !ok {
 		return nil, ErrNoWorkflow
@@ -325,7 +325,7 @@ var runPendingWaits = newBuiltinStep(builtinStepName+"runPendingWaits", func(ctx
 	return selected, nil
 })
 
-var runWakeUp = newBuiltinStep(builtinStepName+"runWakeUp", func(ctx context.Context, input worlds.ClientRunsWakeParams) (int, error) {
+var runWakeUp = newBuiltinStep("runWakeUp", func(ctx context.Context, input worlds.ClientRunsWakeParams) (int, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
 		return 0, err
@@ -602,7 +602,7 @@ func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelRunOptions) erro
 		reason = options[len(options)-1].CancelReason
 	}
 	input := runCancelInput{RunID: r.id, Reason: reason}
-	_, err := runCancel.call(NewContext(ctx, r.client), input)
+	_, err := runCancel(NewContext(ctx, r.client), input)
 	return err
 }
 
@@ -615,7 +615,7 @@ type runCancelInput struct {
 
 // runCancel cancels the run input names. A run that has already finished is
 // left as it is.
-var runCancel = newBuiltinStep(builtinStepName+"runCancel", func(ctx context.Context, input runCancelInput) (struct{}, error) {
+var runCancel = newBuiltinStep("runCancel", func(ctx context.Context, input runCancelInput) (struct{}, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
 		return struct{}{}, err
@@ -647,11 +647,11 @@ func CancelRuns(ctx context.Context, runIDs []string, options ...CancelRunOption
 	if err := worlds.CheckCancelInput(input); err != nil {
 		return CancelRunsResult{}, err
 	}
-	return runsCancel.call(ctx, input)
+	return runsCancel(ctx, input)
 }
 
 // runsCancel cancels the runs input names.
-var runsCancel = newBuiltinStep(builtinStepName+"runsCancel", func(ctx context.Context, input worlds.RunsCancelManyRequest) (CancelRunsResult, error) {
+var runsCancel = newBuiltinStep("runsCancel", func(ctx context.Context, input worlds.RunsCancelManyRequest) (CancelRunsResult, error) {
 	client, err := clientFromContext(ctx)
 	if err != nil {
 		return CancelRunsResult{}, err
@@ -1054,7 +1054,7 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		if err != nil {
 			return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
 		}
-		id, err := startChild.call(ctx, childStartInput{WorkflowName: name, Input: text, Streams: streams, Settings: settings})
+		id, err := startChild(ctx, childStartInput{WorkflowName: name, Input: text, Streams: streams, Settings: settings})
 		if err != nil {
 			return nil, err
 		}
@@ -1174,7 +1174,7 @@ type childStream struct {
 // started. Once the run is created, it copies the parent's streams the input
 // names into the child in the background, as Start copies a reader's stream;
 // a retried attempt continues the copies.
-var startChild = newBuiltinStep(builtinStepName+"startChild", func(ctx context.Context, input childStartInput) (_ worlds.RunID, err error) {
+var startChild = newBuiltinStep("startChild", func(ctx context.Context, input childStartInput) (_ worlds.RunID, err error) {
 	execution, ok := runtime.ExecutionFromContext(ctx)
 	if !ok {
 		return "", ErrNoWorkflow
