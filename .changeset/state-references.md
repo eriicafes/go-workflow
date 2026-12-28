@@ -1,5 +1,5 @@
 ---
-"go-workflow": patch
+"go-workflow": minor
 ---
 
 Add `workflow.Frozen[T]` and `workflow.Freeze`, which mark a value frozen: a frozen step argument or step result is stored as a state reference, as the Workflow SDK stores frozen values, so a state object passed from step to step is stored as each step's change.

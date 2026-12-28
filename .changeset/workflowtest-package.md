@@ -1,5 +1,5 @@
 ---
-"go-workflow": patch
+"go-workflow": minor
 ---
 
-Move the workflow test kit from `testingworld` to the new `workflowtest` package, without `WithConfig` and `WithClock`.
+`workflowtest` now tests workflows on a Local World, with `WaitForSleep`, `WaitForHook`, `ResumeWebhook` and `Events`, and add `worlds.PendingWakeUpWaits`.

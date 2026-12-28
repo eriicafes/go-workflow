@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Add the `client.manifest` RPC method, `worlds.WithManifest` and `worlds.RunnerManifest`.
+Add the `client.manifest` RPC method, `rpc.WithManifest` and `Functions.Manifest`.

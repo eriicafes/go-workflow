@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Add `testworld.WithClock` and `Config.Now` to the local, Postgres and AWS Worlds.
+Add `Config.Now` to the local, Postgres and AWS Worlds.

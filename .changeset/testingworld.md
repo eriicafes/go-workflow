@@ -1,5 +1,5 @@
 ---
-"go-workflow": patch
+"go-workflow": minor
 ---
 
-Replace `workflowtest` with `worlds/testing` (`testingworld`), which adds a test Local World with `WaitForSleep`, `WaitForHook`, `ResumeWebhook` and `Events`, and add `worlds.PendingWakeUpWaits`.
+Move the World conformance suites from `workflowtest` to `worlds/testing` (`testingworld`).

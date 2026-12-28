@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-`postgresworld.Open` and `New` take the executor, and `World.Start` recovers active runs and executes deliveries in the background, replacing `Worker` and `WorkerOptions`. Add `postgresworld.Flow` and `Config.FlowURL`: with a nil executor, deliveries go to the app's flow route with a queue key kept in the database.
+`postgresworld.Open` and `New` take the executor, `World.Start` replaces `Worker` and `WorkerOptions`, and `postgresworld.Flow` with `Config.FlowURL` delivers to the app's flow route.
