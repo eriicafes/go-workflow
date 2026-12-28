@@ -408,7 +408,7 @@ func errorStepThrowFatalRoundTripRun(ctx context.Context, _ errorStepThrowFatalR
 		result.Name = recorded.Type
 		result.IsInstanceOf = recorded.Type == "FatalError"
 		result.HasFatalProp = recorded.Type == "FatalError"
-		// The JavaScript cause is the first error of the chain that is not a
+		// The cause the suite reads is the first error of the chain that is not a
 		// recorded Go error, past the wrapper that carries the message.
 		for cause := recorded.Cause; cause != nil; cause = cause.Cause {
 			if cause.Name == "" {
@@ -427,8 +427,7 @@ func errorWorkflowThrowFatalRoundTripRun(context.Context, errorWorkflowThrowFata
 	return struct{}{}, workflow.FatalError(causedError{message: "workflow exploded", cause: &workflow.Error{Type: "RangeError", Message: "out of bounds"}})
 }
 
-// causedError is an error with its own message and a cause, as a
-// JavaScript error with a cause property.
+// causedError is an error with its own message and a cause.
 type causedError struct {
 	message string
 	cause   error

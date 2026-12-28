@@ -22,7 +22,7 @@ var ErrUnauthorized = flowroute.ErrUnauthorized
 
 // Executor executes each delivery by sending it to a Workflow SDK app
 // whose World is world-remote, at the app's flow route, which serves both flow
-// and step deliveries. It lets a Go World back a JavaScript app.
+// and step deliveries. It lets a Go World back that app.
 //
 // A delivery is sent as the Workflow SDK's local queue sends one: a POST of
 // the message as JSON, with its meta in x-vqs-* headers, which the app

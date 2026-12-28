@@ -1,5 +1,5 @@
 // Package sdkerror records errors as the Workflow SDK records them: a chain
-// of JavaScript errors, each with a type such as Error, TypeError or
+// of errors, each with a type such as Error, TypeError or
 // FatalError, a name, a message, other properties, and a cause.
 //
 // A Go error is recorded as an Error named after its Go type, with its JSON
@@ -27,7 +27,7 @@ import (
 // Error is one error of a recorded chain, and through Cause the errors it
 // wraps.
 type Error struct {
-	// Type is the error's JavaScript type, such as TypeError or FatalError.
+	// Type is the error's type, such as TypeError or FatalError.
 	// Empty is Error.
 	Type string `json:"type,omitempty"`
 	// Name is the name property: a recorded Go error's Go type.
@@ -272,7 +272,7 @@ func (e *Error) As(target any) bool {
 	return true
 }
 
-// IsType reports whether typ names a JavaScript error type: Error, a type
+// IsType reports whether typ names an error type: Error, a type
 // ending in Error, or DOMException.
 func IsType(typ string) bool {
 	return typ == "Error" || strings.HasSuffix(typ, "Error") || typ == "DOMException"

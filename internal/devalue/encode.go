@@ -17,13 +17,13 @@ import (
 	"time"
 )
 
-// maxSafeInteger is the largest integer a JavaScript number holds exactly.
+// maxSafeInteger is 2^53 - 1: a float64 holds every integer up to it exactly.
 const maxSafeInteger = 1<<53 - 1
 
 // encoder encodes Go values as nodes. ctx is given to the values that
 // implement ContextMarshaler. A pointer, map or slice, and a frozen value,
 // is encoded as one shared node wherever it recurs in the value, as devalue
-// gives a JavaScript object one index: separate values are separate nodes,
+// gives an object one index: separate values are separate nodes,
 // however equal.
 type encoder struct {
 	ctx        context.Context
@@ -149,7 +149,7 @@ func (e *encoder) encodeNode(v reflect.Value) (any, error) {
 	case reflect.Bool:
 		return v.Bool(), nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		// An integer a JavaScript number cannot hold exactly is a BigInt.
+		// An integer past maxSafeInteger is a BigInt.
 		if n := v.Int(); n > maxSafeInteger || n < -maxSafeInteger {
 			return Typed{"BigInt", strconv.FormatInt(n, 10)}, nil
 		}
@@ -388,7 +388,7 @@ func (e *encoder) encodeStruct(v reflect.Value) (any, error) {
 	return object, nil
 }
 
-// dateText returns t as JavaScript's toISOString writes it: a year outside
+// dateText returns t as the SDK writes a Date: a year outside
 // 0 to 9999 is written with its sign and six digits.
 func dateText(t time.Time) string {
 	t = t.UTC()

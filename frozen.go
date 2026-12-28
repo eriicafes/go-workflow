@@ -6,8 +6,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/devalue"
 )
 
-// Frozen is a value the workflow freezes, as a JavaScript workflow freezes
-// one with Object.freeze or immer: the state it passes from step to step.
+// Frozen is a value the workflow freezes: the state it passes from step to step.
 //
 // A frozen step argument or step result is stored as the Workflow SDK
 // stores frozen values: as a reference to a version the run's log already
@@ -26,7 +25,7 @@ import (
 // change a little; leave small or one-off values as they are, since each
 // frozen value is stored with the ids of its version.
 //
-// A frozen value has an identity, as a JavaScript object has: copies of a
+// A frozen value has an identity: copies of a
 // Frozen are the same frozen value, and Freeze makes a new one, however
 // equal. The frozen value a step returned, passed on to the next step, is
 // stored as a reference to the version it was read as, as the Workflow SDK
@@ -34,7 +33,7 @@ import (
 // a new value, compared with the versions it may be made from by value.
 // The pointers, maps and slices a frozen value holds have identities too:
 // those of a value read from a step keep theirs when a new version holds
-// them, as immer's versions share the parts they didn't change, so keep the
+// them, so keep the
 // parts state carries from version to version as pointers, maps or slices,
 // changing a copy of what changes. Value structs, arrays and strings have
 // no identity of their own and are compared by value.

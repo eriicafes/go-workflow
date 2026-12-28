@@ -1,13 +1,13 @@
 // Package devalue encodes Go values as devalue text, the format the Workflow
 // SDK stores payloads in, and decodes them back. devalue is a flat array of
 // values that refer to each other by index, so it holds shared references,
-// undefined, NaN, -0, sparse arrays and reduced JavaScript types such as
+// undefined, NaN, -0, sparse arrays and reduced types such as
 // Date, Uint8Array, BigInt, Map and Error, which JSON cannot. Values map onto
-// devalue's JavaScript types: []byte is a Uint8Array, time.Time a Date,
+// devalue's types: []byte is a Uint8Array, time.Time a Date,
 // *big.Int a BigInt, *url.URL a URL, http.Header Headers, a map with keys
 // other than strings a Map, and an error an Error.
 //
-// Go pointers, maps and slices have identity, as JavaScript objects have:
+// Go pointers, maps and slices have identity:
 // within one value, one is encoded once wherever it recurs, and separate
 // equal ones apart, as devalue writes objects. A slice's identity is its
 // first item's address and its length; an empty slice has none. Decoding
@@ -80,7 +80,7 @@ type Reduced struct {
 }
 
 // Marshal returns value as devalue text, with reducers for the
-// JavaScript types Go values map onto. An error is recorded with sdkerror.
+// devalue types Go values map onto. An error is recorded with sdkerror.
 func Marshal(value any) ([]byte, error) {
 	return MarshalContext(context.Background(), value)
 }

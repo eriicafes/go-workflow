@@ -128,8 +128,8 @@ func read[T any](t *testing.T, values map[string]string, name string, want T) {
 	}
 }
 
-// The Go types devalue maps JavaScript types onto are written as the SDK
-// writes those types, and read from them.
+// The Go types devalue's types map onto are written as the SDK writes those
+// types, and read from them.
 func TestGoTypesAreWrittenAsTheSDKWritesTheirJavaScriptTypes(t *testing.T) {
 	values := sdkValues(t)
 	for _, name := range []string{"date", "dateEpoch", "dateBeforeEpoch", "dateFarFuture", "dateNegativeYear"} {

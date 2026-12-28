@@ -81,7 +81,7 @@ const (
 	// maxLockTickIDLength is the longest tick ID.
 	maxLockTickIDLength = 256
 	// maxLockTickAtMs is the latest tick time a World may name, in
-	// milliseconds since the Unix epoch: the latest a JavaScript Date holds.
+	// milliseconds since the Unix epoch: the latest a Date holds.
 	maxLockTickAtMs = 8.64e15
 )
 

@@ -18,7 +18,7 @@ import (
 )
 
 // decoder decodes nodes into Go values. A node that stands for one
-// JavaScript object (an object or array of the payload, or a value the
+// object (an object or array of the payload, or a value the
 // native core handed over with a token) decodes into one Go value wherever
 // it recurs where the Go type is a pointer, map or slice, so values the
 // payload shares are shared.
@@ -136,7 +136,7 @@ func (d *decoder) decodeNode(node any, v reflect.Value) error {
 	return d.decodeValue(unwrap(node), v)
 }
 
-// nodeIdentity returns what makes node one JavaScript object: a frozen
+// nodeIdentity returns what makes node one object: a frozen
 // node or an object by its address, and a non-empty array by its items'.
 func nodeIdentity(node any) (any, bool) {
 	switch node := node.(type) {
@@ -439,7 +439,7 @@ func decodeTime(node any, v reflect.Value) error {
 }
 
 // parseDate reads a Date's text, including the signed six-digit years
-// JavaScript writes for years outside 0 to 9999.
+// used for years outside 0 to 9999.
 func parseDate(text string) (time.Time, error) {
 	if text == "" || (text[0] != '+' && text[0] != '-') {
 		return time.Parse(time.RFC3339Nano, text)
@@ -566,7 +566,7 @@ func (d *decoder) decodeMapKey(key string, v reflect.Value) error {
 
 // nodeAny returns node as the Go value an any holds: objects as
 // map[string]any, arrays as []any, numbers as float64, and the mapped
-// JavaScript types as their Go types.
+// devalue types as their Go types.
 func (d *decoder) nodeAny(node any) (any, error) {
 	switch value := unwrap(node).(type) {
 	case nil, Undefined:

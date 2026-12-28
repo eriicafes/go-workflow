@@ -21,7 +21,7 @@ import (
 // Streams are values too, as the Workflow SDK's ReadableStream and
 // WritableStream are: a StreamReader is encoded as the SDK's ReadableStream
 // value and a StreamWriter as its WritableStream value, so they pass between
-// workflow code, steps, clients and runs, JavaScript ones included. A
+// workflow code, steps, clients and runs, the SDK's included. A
 // decoded reader or writer opens its stream on its first read or write, in
 // the step or client it was decoded in, and refuses to in workflow code,
 // which replays.

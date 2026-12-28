@@ -177,7 +177,7 @@ func TestRPCEncodesTimesAsTaggedRFC3339(t *testing.T) {
 		t.Fatal(envelope.Error)
 	}
 
-	// JavaScript clients decode tag 0 as a Date, unlike untagged unix seconds.
+	// The SDK's clients decode tag 0 as a Date, unlike untagged unix seconds.
 	var fields map[string]cbor.RawMessage
 	if err := cbor.Unmarshal(envelope.Output, &fields); err != nil {
 		t.Fatal(err)

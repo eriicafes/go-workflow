@@ -20,7 +20,7 @@ import (
 // Payloads are encoded as the Workflow SDK encodes them, so SDK tooling reads
 // a Go run's data as its own: devalue text in the payload envelope, which the
 // native core writes and opens, optionally compressed and encrypted with the
-// run's keys. Values map onto devalue's JavaScript types, and errors are
+// run's keys. Values map onto devalue's types, and errors are
 // recorded with sdkerror.
 
 // ErrPayloadInvalid reports a payload that cannot be decoded.

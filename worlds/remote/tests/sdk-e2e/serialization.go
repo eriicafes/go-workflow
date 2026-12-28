@@ -99,7 +99,7 @@ func fetchJSON(ctx context.Context, url string) (map[string]any, error) {
 	return data, json.NewDecoder(response.Body).Decode(&data)
 }
 
-// errorName returns the name a JavaScript reader gives a recorded error.
+// errorName returns the name the SDK gives a recorded error.
 func errorName(err error) string {
 	var recorded *workflow.Error
 	switch {

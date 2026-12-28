@@ -126,7 +126,7 @@ func decodeLockTick(value any) *worlds.LockTickRef {
 	return worlds.DecodeLockTickRef(encoded)
 }
 
-// maxSafeInteger is the largest integer a JavaScript number holds exactly.
+// maxSafeInteger is 2^53 - 1: a float64 holds every integer up to it exactly.
 const maxSafeInteger = 1<<53 - 1
 
 // fencingToken reads a handoff's fencing token: a positive safe integer.

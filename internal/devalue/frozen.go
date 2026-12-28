@@ -52,7 +52,7 @@ func MarksFrozen(ctx context.Context) bool {
 
 // Identities holds the tokens the native core handed over with the
 // pointers, maps and slices decoded with it, the identity they stand for
-// in the core's state, as a JavaScript object's identity names it. Values
+// in the core's state. Values
 // encoded with it, with WithFrozenMarks, are wrapped in FrozenTag with
 // their token, so the core knows them for the objects they were read as.
 // It keeps the values it holds tokens of, so their addresses are not

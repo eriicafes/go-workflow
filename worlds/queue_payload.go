@@ -558,7 +558,7 @@ func (d *wireDate) UnmarshalCBOR(data []byte) error {
 }
 
 // readRPCTime reads a time of the RPC: RFC 3339 text, tagged or not, epoch
-// seconds under tag 1, or Unix milliseconds, as a JavaScript client writes
+// seconds under tag 1, or Unix milliseconds, as the SDK's client writes
 // a number.
 func readRPCTime(data []byte) (time.Time, error) {
 	var value any
@@ -659,7 +659,7 @@ func seconds(s float64) time.Duration {
 }
 
 // cborEncoding writes times as tagged RFC 3339 strings with nanoseconds, so
-// JavaScript readers decode them as Dates and Go readers keep full precision.
+// the SDK's readers decode them as Dates and Go readers keep full precision.
 var cborEncoding = func() cbor.EncMode {
 	mode, err := cbor.EncOptions{Time: cbor.TimeRFC3339Nano, TimeTag: cbor.EncTagRequired}.EncMode()
 	if err != nil {

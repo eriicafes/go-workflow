@@ -8,7 +8,7 @@ import (
 )
 
 // Snapshots is an optional, experimental World interface that stores the
-// Workflow SDK's QuickJS virtual machine snapshots, so a JavaScript runtime
+// Workflow SDK's QuickJS virtual machine snapshots, so an SDK runtime
 // using the World resumes a run from its last suspension instead of
 // replaying its log. Go never takes snapshots. A World without it runs every
 // delivery with a full replay, which is always correct.

@@ -1081,7 +1081,7 @@ func decodeRPC[T any](raw cbor.RawMessage) (T, error) {
 }
 
 // rpcEncoding writes times as tagged RFC 3339 strings with nanoseconds, so
-// JavaScript clients decode them as Dates and Go clients keep full precision.
+// the SDK's clients decode them as Dates and Go clients keep full precision.
 var rpcEncoding = func() cbor.EncMode {
 	mode, err := cbor.EncOptions{Time: cbor.TimeRFC3339Nano, TimeTag: cbor.EncTagRequired}.EncMode()
 	if err != nil {

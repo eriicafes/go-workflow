@@ -16,7 +16,7 @@ import (
 // Run attribute limits.
 const (
 	// MaxAttributeKeyLength is the longest attribute key, in UTF-16 code
-	// units as JavaScript counts a string's length.
+	// units.
 	MaxAttributeKeyLength = 256
 	// MaxAttributeValueBytes is the longest attribute value in UTF-8 bytes.
 	MaxAttributeValueBytes = 256
@@ -140,7 +140,7 @@ func checkAttributeKey(key string, allowReserved bool) error {
 }
 
 // jsonString returns s as a JSON string that writes <, > and & as
-// themselves, as JavaScript's JSON.stringify does.
+// themselves.
 func jsonString(s string) string {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)

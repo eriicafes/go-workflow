@@ -522,7 +522,7 @@ func worldError(err error) *protocol.WorldError {
 }
 
 // codeOfStatus returns the class of an error the World answered with an HTTP
-// status, as the JS host classifies it.
+// status, as the SDK classifies it.
 func codeOfStatus(status uint32) protocol.WorldErrorCode {
 	switch status {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:

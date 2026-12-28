@@ -66,7 +66,7 @@ type setAttributesValidationWorkflow struct {
 }
 
 // A Go attribute map cannot be a non-object, so the nonObject case passes a
-// nil map, which SetAttributes rejects as JavaScript's rejects null.
+// nil map, which SetAttributes rejects as the SDK's rejects null.
 func setAttributesValidationRun(ctx context.Context, _ setAttributesValidationWorkflow) (map[string]string, error) {
 	outcomes := map[string]string{}
 	overCap := map[string]*string{}

@@ -18,7 +18,7 @@ import (
 // An event's Data is CBOR as the native core writes it: a map of the event
 // type's data, its payloads byte strings and its times Unix milliseconds,
 // which a World stores as it is and returns as it stored it. The Data* types
-// are its JSON view, the form the Workflow SDK's JavaScript Worlds store,
+// are its JSON view, the form the Workflow SDK's Worlds store,
 // with payloads in base64 and times in RFC 3339; EventDataJSON and
 // EventDataFromJSON convert between the two, and MarshalEventData and
 // UnmarshalEventData read and write the view.
@@ -535,7 +535,7 @@ const (
 )
 
 // EventDataJSON returns an event's Data in JSON, as the Workflow SDK's
-// JavaScript Worlds store it: payloads in base64, times in RFC 3339 with
+// Worlds store it: payloads in base64, times in RFC 3339 with
 // milliseconds, and the empty input a run_created or step_created keeps
 // when its data is removed left out. Empty Data returns nil.
 func EventDataJSON(eventType EventType, data []byte) ([]byte, error) {
@@ -724,7 +724,7 @@ func toJSON(value any, kind string) any {
 	return value
 }
 
-// isoTime formats Unix milliseconds as JavaScript's Date.toISOString does:
+// isoTime formats Unix milliseconds as the SDK writes a time:
 // UTC, always with milliseconds. A time past the year 9999 is held at its
 // end, the latest time RFC 3339 writes.
 func isoTime(ms int64) string {

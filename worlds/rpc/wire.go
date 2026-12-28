@@ -14,7 +14,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 )
 
-// The RPC names struct fields in lower camel case, as JavaScript does, so a
+// The RPC names struct fields in lower camel case, as the SDK does, so a
 // struct's Go field names do not reach the wire: RunID travels as runId and
 // CreatedAt as createdAt. A field with a cbor or json tag name keeps it. Map
 // keys are data and travel unchanged. Decoding needs no change, since fields
@@ -152,7 +152,7 @@ func needsWire(t reflect.Type) bool {
 }
 
 // lowerCamel returns a Go field name in lower camel case, splitting it into
-// words as JavaScript names split: RunID is runId, SDKMessage sdkMessage.
+// words as the SDK's names split: RunID is runId, SDKMessage sdkMessage.
 func lowerCamel(name string) string {
 	runes := []rune(name)
 	var words []string

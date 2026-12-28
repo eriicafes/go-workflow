@@ -365,7 +365,7 @@ func traceStepOutcome(span trace.Span, invocation protocol.StepInvocation, cause
 }
 
 // errorName returns the name err is recorded with: its name property, or its
-// JavaScript type, or Error.
+// type, or Error.
 func errorName(err error) string {
 	recorded := worlds.NewError(err)
 	switch {

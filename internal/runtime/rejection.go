@@ -11,7 +11,7 @@ import (
 
 // rejectionError returns the error of a command the native core rejected,
 // worded with go-workflow's API names for the check its code names. The
-// core words its message as the Workflow SDK does, with its JavaScript API
+// core words its message as the Workflow SDK does, with its own API
 // names; a code this does not word, or one missing the fields it needs,
 // keeps that message.
 func rejectionError(rejected *protocol.CommandReplyRejected) error {
