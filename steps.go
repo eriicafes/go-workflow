@@ -14,19 +14,43 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// The steps go-workflow's own APIs call, which every Runtime runs.
+// builtinStep is a step go-workflow's own API calls, which every Runtime runs.
+type builtinStep[In, Out any] struct {
+	name string
+	run  func(context.Context, In) (Out, error)
+}
+
+// builtinStepName prefixes the names of the built-in steps go-workflow names.
+const builtinStepName = "step//github.com/eriicafes/go-workflow//"
+
+// newBuiltinStep declares the built-in step recorded as name and registers it
+// with the runtime. Built-in steps are declared as package variables, so they
+// are registered before any Runtime executes.
+func newBuiltinStep[In, Out any](name string, run func(context.Context, In) (Out, error)) builtinStep[In, Out] {
+	runtime.RegisterStep(namedStepFunction(name, run))
+	return builtinStep[In, Out]{name: name, run: run}
+}
+
+// call runs s with input: as an inline step in workflow context, so a replay
+// returns its recorded output, and directly with ctx elsewhere. The flow runs
+// an inline step's first attempt itself, whatever its inline limit.
+func (s builtinStep[In, Out]) call(ctx context.Context, input In) (Out, error) {
+	execution, ok := workflowExecutionFromContext(ctx)
+	if !ok {
+		return s.run(ctx, input)
+	}
+	ctx = execution.Context()
+	durable := runtime.DurableInlineStep[In, Out](ctx, runtime.DurableInlineStepOptions{
+		Execution: execution,
+		Name:      s.name,
+	}, input)
+	return stepResult(execution, durable).Value(ctx)
+}
+
+// The steps the native core schedules itself, which no call here makes.
 func init() {
-	runtime.RegisterStep(stepFunction(runStatus))
-	runtime.RegisterStep(stepFunction(runExists))
-	runtime.RegisterStep(stepFunction(runWorkflowName))
-	runtime.RegisterStep(stepFunction(runTimes))
-	runtime.RegisterStep(stepFunction(runPendingWaits))
-	runtime.RegisterStep(stepFunction(runWakeUp))
-	runtime.RegisterStep(readReturnValue)
 	runtime.RegisterStep(namedStepFunction(protocol.ReadFinishedRunsStep, readFinishedRuns))
-	runtime.RegisterStep(stepFunction(runCancel))
-	runtime.RegisterStep(stepFunction(runsCancel))
-	runtime.RegisterStep(stepFunction(startChild))
+	runtime.RegisterStep(worlds.NewStepFunction(protocol.ReadReturnValueStep, 3, readReturnValue))
 }
 
 // StepOptions holds the options a step is registered with.
@@ -44,7 +68,7 @@ func stepFunction[In, Out any](fn func(context.Context, In) (Out, error), option
 }
 
 // namedStepFunction is stepFunction with the step's name, for a built-in
-// step the native core schedules by name.
+// step.
 func namedStepFunction[In, Out any](name string, fn func(context.Context, In) (Out, error), options ...StepOptions) worlds.StepFunction {
 	option := stepOptions(options)
 	return worlds.NewStepFunction(name, option.MaxRetries, func(ctx context.Context, input []byte) ([]byte, error) {
@@ -151,25 +175,6 @@ func stepResult[Out any](execution *runtime.Execution, durable runtime.DurableSt
 			return runtime.StepOutcome[Out](execution, durable.StepID)
 		},
 	}
-}
-
-// inlineStep calls the step fn with input as an inline step and waits for
-// it. The flow runs its first attempt itself, whatever its inline limit.
-func inlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error) {
-	return inlineBackground(ctx, fn, input).Value(ctx)
-}
-
-// inlineBackground is inlineStep without waiting for the step.
-func inlineBackground[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out] {
-	execution, ok := workflowExecutionFromContext(ctx)
-	if !ok {
-		return &Result[Out]{err: ErrNoWorkflow}
-	}
-	durable := runtime.DurableInlineStep[In, Out](ctx, runtime.DurableInlineStepOptions{
-		Execution: execution,
-		Name:      worlds.StepName(fn),
-	}, input)
-	return stepResult(execution, durable)
 }
 
 // Sleep suspends the run for duration. Use it instead of time.Sleep in a
