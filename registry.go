@@ -39,7 +39,10 @@ func Registered() *Registry {
 // deterministic: it does side effects only through steps and reads time only
 // through Now. Register panics when r already holds workflow In.
 func Register[In worlds.Workflow[Out], Out any](r *Registry, fn func(context.Context, In) (Out, error)) {
-	registryOf(r).addWorkflow(workflowFunction(fn))
+	if r == nil {
+		r = defaultRegistry
+	}
+	r.addWorkflow(workflowFunction(fn))
 }
 
 // RegisterStep registers fn as a step in r, or in the default Registry when r
@@ -48,7 +51,10 @@ func Register[In worlds.Workflow[Out], Out any](r *Registry, fn func(context.Con
 // function name, and the last of options sets its retries. RegisterStep
 // panics when r already holds a step with fn's name.
 func RegisterStep[In, Out any](r *Registry, fn func(context.Context, In) (Out, error), options ...StepOptions) {
-	registryOf(r).addStep(stepFunction(fn, options...))
+	if r == nil {
+		r = defaultRegistry
+	}
+	r.addStep(stepFunction(fn, options...))
 }
 
 // Functions returns the workflow and step functions r holds.
@@ -104,11 +110,4 @@ func (r *Registry) update(name string, add func(*worlds.Functions)) {
 	}
 	add(&functions)
 	r.functions.Store(&functions)
-}
-
-func registryOf(r *Registry) *Registry {
-	if r == nil {
-		return defaultRegistry
-	}
-	return r
 }
