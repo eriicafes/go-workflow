@@ -16,11 +16,21 @@ func NewContext(ctx context.Context, client Client) context.Context {
 	return worlds.NewClientContext(ctx, client)
 }
 
+// NewRequestContext returns a copy of r's context that carries client, as
+// NewContext does, and gives r to the client's World. Middleware calls it for
+// each request.
+func NewRequestContext(r *http.Request, client Client) context.Context {
+	if c, ok := client.(interface{ UseRequest(*http.Request) }); ok {
+		c.UseRequest(r)
+	}
+	return NewContext(r.Context(), client)
+}
+
 // Middleware returns an http.Handler that serves each request with handler,
-// adding client to the request context as NewContext does.
+// adding client to the request context as NewRequestContext does.
 func Middleware(handler http.Handler, client Client) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handler.ServeHTTP(w, r.WithContext(NewContext(r.Context(), client)))
+		handler.ServeHTTP(w, r.WithContext(NewRequestContext(r, client)))
 	})
 }
 

@@ -28,7 +28,7 @@ func (w *World) ResolveLatestDeploymentID(ctx context.Context) (string, error) {
 	if current == "" && w.config.ProjectID == "" {
 		return "", errors.New("workflow/vercel: resolving the latest deployment needs the current deployment, VERCEL_DEPLOYMENT_ID, or Config.ProjectID")
 	}
-	token, err := w.deploymentIdentityToken(ctx)
+	token, err := w.deploymentIdentityToken()
 	if err != nil {
 		return "", err
 	}
@@ -112,19 +112,19 @@ func (w *World) sourceDeployment(ctx context.Context, token string) (string, err
 // in a deployment the OIDC token, which names the deployment's own team, is
 // preferred to VERCEL_TOKEN, a user's token of their default team. Outside a
 // deployment the order is Config.Token, VERCEL_TOKEN, then the OIDC token.
-func (w *World) deploymentIdentityToken(ctx context.Context) (string, error) {
+func (w *World) deploymentIdentityToken() (string, error) {
 	if w.config.Token != "" {
 		return w.config.Token, nil
 	}
 	if os.Getenv("VERCEL") == "1" {
-		if token, err := w.config.OIDCToken(ctx); err == nil && token != "" {
+		if token, err := w.oidcToken(); err == nil && token != "" {
 			return token, nil
 		}
 	}
 	if token := os.Getenv("VERCEL_TOKEN"); token != "" {
 		return token, nil
 	}
-	token, err := w.config.OIDCToken(ctx)
+	token, err := w.oidcToken()
 	if err != nil || token == "" {
 		return "", fmt.Errorf("workflow/vercel: resolving the latest deployment needs an OIDC token or VERCEL_TOKEN: %w", err)
 	}

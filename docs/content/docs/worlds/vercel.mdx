@@ -126,7 +126,6 @@ in other processes.
 | `HTTPPrefix` | Path `RPC(world)` serves the client endpoints under. Default `/v1/workflow`; `/` is the root. |
 | `Topic` | Topic deliveries are published to. Empty publishes each to its queue's topic, as the Workflow SDK does, such as `__wkf_workflow_<workflow>`, which a trigger on `TriggerTopic` (`__wkf_workflow_*`) consumes. |
 | `QueueURL` | A Vercel Queues API root including `/api/v3` that every queue request goes to. Empty routes each message to its region's `https://<region>.vercel-queue.com/api/v3`, or with `Token` to the API proxy at `<BackendURL>/queues-proxy/api/v3`, naming the region in `x-vercel-queue-region`. See [regions](#regions). |
-| `OIDCToken` | Returns the deployment's OIDC token for each request. Default `OIDCTokenFromEnv(DefaultOIDCTokenEnv)`. |
 | `Token`, `ProjectID`, `TeamID`, `Environment` | A Vercel access token and the project it acts in, for using the storage from outside a deployment. See [outside a deployment](#outside-a-deployment). |
 | `GitBranch` | The git branch whose newest preview deployment the [latest deployment](#latest-deployment) is resolved from outside a deployment, when `Environment` is `preview`. |
 | `BackendURL` | Root of the workflow API. Default `https://vercel-workflow.com/api`, or `https://api.vercel.com/v1/workflow` with `Token`. When it is empty, `VERCEL_WORKFLOW_SERVER_URL` names another backend host, used directly with `/api` appended or passed to the proxy in `x-vercel-workflow-api-url`, and `WORKFLOW_VERCEL_BACKEND_URL` another proxy root. |
@@ -135,9 +134,21 @@ in other processes.
 
 `New` does not contact Vercel.
 
-Vercel rotates OIDC tokens, so `OIDCToken` is called for every request.
-`vercelworld.OIDCTokenFromEnv(name)` reads the environment variable `name` on
-each call. The default reads `VERCEL_OIDC_TOKEN`.
+Vercel sends a function its OIDC token in each request's
+`x-vercel-oidc-token` header, and rotates it. The World's handlers take it
+from there, and so does `workflow.Middleware`. A route outside the middleware,
+such as a Next.js `route.go`, makes its context with
+`workflow.NewRequestContext`:
+
+```go
+run, err := workflow.Start(workflow.NewRequestContext(r, client), input)
+```
+
+Without a request that brought a token, the World reads the file
+`VERCEL_OIDC_TOKEN_FILE` names, or else the `VERCEL_OIDC_TOKEN` variable, as
+the Workflow SDK does. It does not refresh an expired token with the Vercel
+CLI's login, as the SDK does in development; `vercel env pull` writes a new
+one.
 
 When a deployment ID is set, Queues requests send `Vqs-Deployment-Id`. A
 delivery is published to its run's deployment, or to this World's when the run

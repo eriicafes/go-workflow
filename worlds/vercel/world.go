@@ -7,7 +7,6 @@ package vercelworld
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,9 +24,18 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
-// vercelAPIURL is the root of Vercel's API, which run keys and the latest
-// deployment are read from.
-const vercelAPIURL = "https://api.vercel.com"
+const (
+	// vercelAPIURL is the root of Vercel's API, which run keys and the latest
+	// deployment are read from.
+	vercelAPIURL = "https://api.vercel.com"
+	// oidcTokenHeader is the header Vercel sends a function its OIDC token in.
+	oidcTokenHeader = "X-Vercel-Oidc-Token"
+	// oidcTokenEnv is the environment variable that holds the OIDC token.
+	oidcTokenEnv = "VERCEL_OIDC_TOKEN"
+	// oidcTokenFileEnv is the environment variable that names a file holding
+	// the OIDC token.
+	oidcTokenFileEnv = "VERCEL_OIDC_TOKEN_FILE"
+)
 
 // Config configures the Vercel World.
 type Config struct {
@@ -54,10 +62,6 @@ type Config struct {
 	// letter, digit, - or _ replaced by -, such as __wkf_workflow_<name>,
 	// which a trigger on TriggerTopic consumes.
 	Topic string
-	// OIDCToken returns the deployment's Vercel OIDC token. It is called for
-	// every Vercel Queues and workflow backend request without Token, because
-	// Vercel rotates the token. Nil uses OIDCTokenFromEnv(DefaultOIDCTokenEnv).
-	OIDCToken func(context.Context) (string, error)
 	// Token is a Vercel access token for reaching the workflow backend and
 	// Vercel Queues from outside a deployment, such as a script or a CLI. With
 	// it, requests go through Vercel's API proxy for ProjectID, TeamID, and
@@ -113,6 +117,8 @@ type World struct {
 	// inputs after the backend refused to leave them out, in Unix
 	// milliseconds.
 	stepInputsUntil atomic.Int64
+	// requestToken is the OIDC token of the latest request that brought one.
+	requestToken atomic.Pointer[string]
 	// streamsOverHTTP keeps stream writes on HTTP, set by
 	// WORKFLOW_STREAMS_TRANSPORT=http.
 	streamsOverHTTP bool
@@ -141,9 +147,6 @@ func New(config Config) (*World, error) {
 	config.QueueURL = strings.TrimRight(config.QueueURL, "/")
 	if config.HTTPClient == nil {
 		config.HTTPClient = http.DefaultClient
-	}
-	if config.OIDCToken == nil {
-		config.OIDCToken = OIDCTokenFromEnv(DefaultOIDCTokenEnv)
 	}
 	if config.DeploymentID == "" {
 		config.DeploymentID = os.Getenv("VERCEL_DEPLOYMENT_ID")
@@ -182,7 +185,6 @@ func New(config Config) (*World, error) {
 			baseURL:   strings.TrimRight(config.BackendURL, "/"),
 			proxy:     config.Token != "",
 			token:     config.Token,
-			oidc:      config.OIDCToken,
 			http:      withoutRedirects(config.HTTPClient),
 			project:   config.ProjectID,
 			team:      config.TeamID,
@@ -191,6 +193,7 @@ func New(config Config) (*World, error) {
 		},
 		streamsOverHTTP: strings.EqualFold(strings.TrimSpace(os.Getenv("WORKFLOW_STREAMS_TRANSPORT")), "http"),
 	}
+	world.api.oidc = world.oidcToken
 	if world.api.proxy {
 		world.api.forwardTo = os.Getenv("VERCEL_WORKFLOW_SERVER_URL")
 		world.environment = config.Environment
@@ -243,20 +246,48 @@ func (w *World) Features() worlds.Features {
 	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, RegionalRunIDs: true, CreateBatch: true, MaxQueueDelay: maxQueueDelay(), CancelMany: true, EventsFeed: true}
 }
 
-// DefaultOIDCTokenEnv is the environment variable Vercel sets to the
-// deployment's OIDC token.
-const DefaultOIDCTokenEnv = "VERCEL_OIDC_TOKEN"
-
-// OIDCTokenFromEnv returns a Config.OIDCToken that reads the environment
-// variable name on every call, so it picks up a rotated token. The returned
-// function fails when the variable is unset or empty.
-func OIDCTokenFromEnv(name string) func(context.Context) (string, error) {
-	return func(context.Context) (string, error) {
-		if token := os.Getenv(name); token != "" {
-			return token, nil
-		}
-		return "", fmt.Errorf("workflow/vercel: %s is not set", name)
+// UseRequest takes the deployment's OIDC token from a request to the app, for
+// the World's requests from then on. Vercel sends a function its token with
+// each request. The World's own handlers call it, and so do
+// workflow.Middleware and workflow.NewRequestContext with a Client of the
+// World. Outside a deployment, where any client could send the header, it does
+// nothing.
+func (w *World) UseRequest(r *http.Request) {
+	if os.Getenv("VERCEL") == "1" {
+		w.setRequestToken(r)
 	}
+}
+
+func (w *World) setRequestToken(r *http.Request) {
+	if token := r.Header.Get(oidcTokenHeader); token != "" {
+		w.requestToken.Store(&token)
+	}
+}
+
+// oidcToken returns the deployment's OIDC token, found where the Workflow SDK
+// finds it: in the latest request to the app, else in the file
+// oidcTokenFileEnv names, else in oidcTokenEnv. It is called for each request
+// to Vercel, because Vercel rotates the token. A token file that is empty or
+// cannot be read is an error, and oidcTokenEnv is not used in its place.
+func (w *World) oidcToken() (string, error) {
+	if token := w.requestToken.Load(); token != nil {
+		return *token, nil
+	}
+	if file := os.Getenv(oidcTokenFileEnv); file != "" {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			return "", fmt.Errorf("workflow/vercel: read the OIDC token file: %w", err)
+		}
+		token := strings.TrimSpace(string(content))
+		if token == "" {
+			return "", fmt.Errorf("workflow/vercel: the OIDC token file %s is empty", file)
+		}
+		return token, nil
+	}
+	if token := os.Getenv(oidcTokenEnv); token != "" {
+		return token, nil
+	}
+	return "", fmt.Errorf("workflow/vercel: %s is not set", oidcTokenEnv)
 }
 
 // RPC returns a handler serving the World's RPC and stream endpoints under
@@ -264,13 +295,23 @@ func OIDCTokenFromEnv(name string) func(context.Context) (string, error) {
 // They are unauthenticated unless options protect them, such as
 // rpc.WithClientToken.
 func RPC(world *World, options ...rpc.Option) http.Handler {
-	return rpc.Handler(world, world.config.HTTPPrefix, options...)
+	handler := rpc.Handler(world, world.config.HTTPPrefix, options...)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		world.UseRequest(r)
+		handler.ServeHTTP(w, r)
+	})
 }
 
 // Webhook returns the handler of the app's webhook route, worldkit.Webhook,
 // authorized by the hook token in its URL. Mount it at
 // worldkit.WebhookPath+"{token}".
-func Webhook(world *World) http.Handler { return worldkit.Webhook(world) }
+func Webhook(world *World) http.Handler {
+	handler := worldkit.Webhook(world)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		world.UseRequest(r)
+		handler.ServeHTTP(w, r)
+	})
+}
 
 // Flow returns the app's flow route, the Vercel Queues push consumer, which
 // executes deliveries with executor. It acknowledges a delivery that succeeds, leaves the message
@@ -288,5 +329,10 @@ func Flow(world *World, executor worlds.Executor) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	return worldkit.WithHealthCheck(world, &consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.config.BaseURL))}.Execute})
+	flow := &consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.config.BaseURL))}.Execute}
+	handler := worldkit.WithHealthCheck(world, flow)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		world.setRequestToken(r)
+		handler.ServeHTTP(w, r)
+	})
 }

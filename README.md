@@ -194,9 +194,8 @@ log.Fatal(http.ListenAndServe(":8081", mux))
 ### Vercel
 
 Runs are stored in Vercel's managed workflow storage and delivered through
-Vercel Queues, to the Workflow SDK's topics. `OIDCToken` defaults to reading
-`VERCEL_OIDC_TOKEN` on every request. Code that starts workflows passes the
-World to `workflow.NewClient`:
+Vercel Queues, to the Workflow SDK's topics. Code that starts workflows passes
+the World to `workflow.NewClient`:
 
 ```go
 world, err := vercelworld.New(vercelworld.Config{})

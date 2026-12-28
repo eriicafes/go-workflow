@@ -76,7 +76,7 @@ func (w *World) fetchRunKey(ctx context.Context, deploymentID, projectID string,
 	}
 	if token == "" {
 		var err error
-		if token, err = w.config.OIDCToken(ctx); err != nil {
+		if token, err = w.oidcToken(); err != nil {
 			return nil, fmt.Errorf("workflow/vercel: run key needs an OIDC token or VERCEL_TOKEN: %w", err)
 		}
 	}

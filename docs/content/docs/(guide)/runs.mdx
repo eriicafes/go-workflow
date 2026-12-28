@@ -26,6 +26,10 @@ client := workflow.NewHTTPClient("http://workflow-worker:8081/v1/workflow")
 log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, client)))
 ```
 
+A route handler outside the middleware, such as a Next.js `route.go`, makes its
+context with `workflow.NewRequestContext(r, client)`. Both also give the request
+to the World, which on Vercel takes its OIDC token from it.
+
 `NewHTTPClient` takes an absolute URL and panics on anything else. It uses
 `http.DefaultClient` unless you pass your own `*http.Client`, for example one
 that adds authentication:

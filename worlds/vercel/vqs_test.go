@@ -70,7 +70,7 @@ func (r *recorder) all() []recorded {
 func TestPublishVQS(t *testing.T) {
 	server := newRecorder(t, nil)
 	world := newQueueWorld(t, server)
-	world.config.OIDCToken = func(context.Context) (string, error) { return "rotated-token", nil }
+	useOIDCToken(world, "rotated-token")
 	world.config.DeploymentID = "dpl_1"
 	if id, err := world.publishVQS(context.Background(), vqsSend{Body: []byte("01ID"), RunID: "wrun_1", IdempotencyKey: "key", ConcurrencyKey: "wrun_1", Delay: 90*time.Second + time.Millisecond}); err != nil || id != "msg_1" {
 		t.Fatalf("publish = %q, %v, want Vercel Queues' message ID msg_1", id, err)
@@ -279,10 +279,11 @@ func TestQueueBatchSendsOneRequestPerDestination(t *testing.T) {
 		_ = json.NewEncoder(writer).Encode(map[string]any{"results": results})
 	}))
 	t.Cleanup(server.Close)
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", QueueURL: server.URL + "/api/v3", Topic: "workflow", OIDCToken: staticOIDCToken("static-token"), DeploymentID: "dpl_1"})
+	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", QueueURL: server.URL + "/api/v3", Topic: "workflow", DeploymentID: "dpl_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	useOIDCToken(world, "static-token")
 	ctx := context.Background()
 	spec := worlds.SpecVersion
 	results, err := world.QueueBatch(ctx, batchInput("w",
@@ -498,28 +499,20 @@ func TestSendRetryDelay(t *testing.T) {
 	}
 }
 
-func TestOIDCTokenFromEnv(t *testing.T) {
-	ctx := context.Background()
-	token := OIDCTokenFromEnv("WORKFLOW_TEST_OIDC_TOKEN")
-	t.Setenv("WORKFLOW_TEST_OIDC_TOKEN", "")
-	if _, err := token(ctx); err == nil {
-		t.Fatal("empty variable accepted")
-	}
-	t.Setenv("WORKFLOW_TEST_OIDC_TOKEN", "first")
-	if value, err := token(ctx); err != nil || value != "first" {
-		t.Fatalf("token = %q %v", value, err)
-	}
-	t.Setenv("WORKFLOW_TEST_OIDC_TOKEN", "rotated")
-	if value, _ := token(ctx); value != "rotated" {
-		t.Fatalf("rotated token = %q", value)
-	}
+func TestOIDCTokenEnv(t *testing.T) {
 	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", Topic: "workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(DefaultOIDCTokenEnv, "default")
-	if value, _ := world.config.OIDCToken(ctx); value != "default" {
-		t.Fatalf("default token = %q", value)
+	t.Setenv(oidcTokenEnv, "")
+	if _, err := world.oidcToken(); err == nil {
+		t.Fatal("empty variable accepted")
+	}
+	for _, want := range []string{"first", "rotated"} {
+		t.Setenv(oidcTokenEnv, want)
+		if value, err := world.oidcToken(); err != nil || value != want {
+			t.Fatalf("token = %q %v, want %q", value, err, want)
+		}
 	}
 }
 
@@ -680,10 +673,11 @@ func readRequestBody(request *http.Request) string {
 // newQueueWorld returns a World whose Vercel Queues requests go to server.
 func newQueueWorld(t *testing.T, server *recorder) *World {
 	t.Helper()
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", QueueURL: server.server.URL + "/api/v3", Topic: "workflow", OIDCToken: staticOIDCToken("static-token")})
+	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", QueueURL: server.server.URL + "/api/v3", Topic: "workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	useOIDCToken(world, "static-token")
 	return world
 }
 

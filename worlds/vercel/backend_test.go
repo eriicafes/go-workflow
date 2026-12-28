@@ -161,7 +161,7 @@ func TestBackendRateLimitIsAThrottleError(t *testing.T) {
 			maps.Copy(writer.Header(), test.header)
 			writer.WriteHeader(http.StatusTooManyRequests)
 		}))
-		api := &backend{baseURL: server.URL, http: server.Client(), oidc: func(context.Context) (string, error) { return "token", nil }}
+		api := &backend{baseURL: server.URL, http: server.Client(), oidc: func() (string, error) { return "token", nil }}
 		_, err := api.request(context.Background(), entityRequest, http.MethodGet, "/v2/runs/wrun_1", nil, nil, nil)
 		server.Close()
 		var throttle *worlds.ThrottleError
@@ -591,7 +591,7 @@ func TestBackendRetriesATransientRead(t *testing.T) {
 			requests.Add(1)
 			writer.WriteHeader(test.status)
 		}))
-		api := &backend{baseURL: server.URL, http: server.Client(), oidc: func(context.Context) (string, error) { return "token", nil }}
+		api := &backend{baseURL: server.URL, http: server.Client(), oidc: func() (string, error) { return "token", nil }}
 		_, err := api.request(context.Background(), test.kind, test.method, "/v2/runs/wrun_1", nil, nil, nil)
 		server.Close()
 		if statusOf(err) != test.status || requests.Load() != test.requests {
@@ -611,7 +611,7 @@ func TestBackendRetriesAFailedConnection(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}}}
-	api := &backend{baseURL: server.URL, http: client, oidc: func(context.Context) (string, error) { return "token", nil }}
+	api := &backend{baseURL: server.URL, http: client, oidc: func() (string, error) { return "token", nil }}
 	if err := api.do(context.Background(), http.MethodGet, "/v2/runs/wrun_1", nil, nil, nil); err != nil || dials.Load() != 3 {
 		t.Fatalf("read over a connection refused twice = %v after %d dials, want success on the third", err, dials.Load())
 	}

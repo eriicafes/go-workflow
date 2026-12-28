@@ -69,7 +69,7 @@ type backend struct {
 	baseURL   string
 	proxy     bool
 	token     string
-	oidc      func(context.Context) (string, error)
+	oidc      func() (string, error)
 	http      *http.Client
 	project   string
 	team      string
@@ -571,7 +571,7 @@ func (b *backend) authorize(ctx context.Context, header http.Header) error {
 		b.setProject(header)
 		return nil
 	}
-	token, err := b.oidc(ctx)
+	token, err := b.oidc()
 	if err != nil {
 		return err
 	}

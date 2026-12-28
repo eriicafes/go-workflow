@@ -2,6 +2,7 @@ package worlds
 
 import (
 	"context"
+	"net/http"
 )
 
 type clientContextKey struct{}
@@ -134,6 +135,13 @@ func CreateRun(ctx context.Context, world World, input ClientRunsCreateParams) (
 func NewClient(world World) Client { return worldClient{world: world} }
 
 type worldClient struct{ world World }
+
+// UseRequest gives a request to the app to the World, when it takes them.
+func (c worldClient) UseRequest(r *http.Request) {
+	if world, ok := c.world.(interface{ UseRequest(*http.Request) }); ok {
+		world.UseRequest(r)
+	}
+}
 
 func (c worldClient) RunsGet(ctx context.Context, input RunsGetParams) (Run, error) {
 	return c.world.RunsGet(ctx, input)

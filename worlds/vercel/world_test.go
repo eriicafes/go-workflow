@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -237,12 +238,12 @@ func newWorlds(t *testing.T, count int, options ...testsupport.Option) ([]*World
 			BaseURL:    "http://localhost/v1/workflow",
 			QueueURL:   server.URL + "/api/v3",
 			Topic:      "workflow",
-			OIDCToken:  staticOIDCToken("test-oidc"),
 			BackendURL: backend.server.URL,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+		useOIDCToken(world, "test-oidc")
 		result[index] = world
 	}
 	return result, queue, backend
@@ -401,13 +402,11 @@ func TestProxyCredentials(t *testing.T) {
 		writer.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(server.Close)
-	world, err := New(Config{BaseURL: "https://example.com/v1/workflow", Topic: "workflow", Token: "vercel-token", ProjectID: "prj_1", TeamID: "team_1", Environment: "preview", BackendURL: server.URL + "/v1/workflow", OIDCToken: func(context.Context) (string, error) {
-		t.Fatal("OIDC token requested through the proxy")
-		return "", nil
-	}})
+	world, err := New(Config{BaseURL: "https://example.com/v1/workflow", Topic: "workflow", Token: "vercel-token", ProjectID: "prj_1", TeamID: "team_1", Environment: "preview", BackendURL: server.URL + "/v1/workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	useOIDCToken(world, "test-oidc")
 	_, _ = world.StepsGet(context.Background(), worlds.StepsGetParams{RunID: "wrun_1", StepID: "step_1"})
 	if header.Get("Authorization") != "Bearer vercel-token" || header.Get("X-Vercel-Project-Id") != "prj_1" || header.Get("X-Vercel-Team-Id") != "team_1" || header.Get("X-Vercel-Environment") != "preview" || header.Get("X-Vercel-Trusted-Oidc-Idp-Token") != "" {
 		t.Fatalf("proxy headers = %v", header)
@@ -420,8 +419,9 @@ func TestProxyCredentials(t *testing.T) {
 	}
 }
 
-func staticOIDCToken(token string) func(context.Context) (string, error) {
-	return func(context.Context) (string, error) { return token, nil }
+// useOIDCToken gives world a token as a request to the app does.
+func useOIDCToken(world *World, token string) {
+	world.requestToken.Store(&token)
 }
 
 // runInput returns the argument list of a run without arguments, as a
@@ -1052,4 +1052,92 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 	if backend.count("POST v5/runs/:id/events/lock_created") == 0 || backend.count("POST v5/runs/:id/events/rate_created") == 0 {
 		t.Fatal("no lock or rate limit call was written")
 	}
+}
+
+func TestHandlersTakeTheRequestToken(t *testing.T) {
+	newWorld := func(t *testing.T) *World {
+		world, err := New(Config{BaseURL: "https://app.example.com", BackendURL: "http://127.0.0.1:1", QueueURL: "http://127.0.0.1:1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world
+	}
+	request := func(token string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("x-vercel-oidc-token", token)
+		return r
+	}
+	token := func(t *testing.T, world *World) string {
+		value, err := world.oidcToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	handlers := map[string]func(*World) http.Handler{
+		"flow":    func(world *World) http.Handler { return Flow(world, nil) },
+		"webhook": Webhook,
+		"rpc":     func(world *World) http.Handler { return RPC(world) },
+		"middleware": func(world *World) http.Handler {
+			return workflow.Middleware(http.NotFoundHandler(), workflow.NewClient(world))
+		},
+	}
+	for name, handler := range handlers {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(oidcTokenEnv, "environment")
+			t.Setenv("VERCEL", "1")
+			world := newWorld(t)
+			if got := token(t, world); got != "environment" {
+				t.Fatalf("token before a request = %q", got)
+			}
+			serve := handler(world)
+			for _, sent := range []string{"first", "rotated"} {
+				serve.ServeHTTP(httptest.NewRecorder(), request(sent))
+				if got := token(t, world); got != sent {
+					t.Fatalf("token = %q, want %q", got, sent)
+				}
+			}
+			serve.ServeHTTP(httptest.NewRecorder(), request(""))
+			if got := token(t, world); got != "rotated" {
+				t.Fatalf("token after a request without one = %q", got)
+			}
+		})
+	}
+	t.Run("outside a deployment", func(t *testing.T) {
+		t.Setenv(oidcTokenEnv, "environment")
+		t.Setenv("VERCEL", "")
+		world := newWorld(t)
+		world.UseRequest(request("forged"))
+		if got := token(t, world); got != "environment" {
+			t.Fatalf("token = %q", got)
+		}
+	})
+	t.Run("a token file", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "token")
+		t.Setenv("VERCEL", "1")
+		t.Setenv(oidcTokenEnv, "environment")
+		t.Setenv(oidcTokenFileEnv, file)
+		world := newWorld(t)
+		if got, err := world.oidcToken(); err == nil {
+			t.Fatalf("a missing token file gave %q", got)
+		}
+		for _, content := range []string{"first\n", "rotated"} {
+			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := token(t, world); got != strings.TrimSpace(content) {
+				t.Fatalf("token = %q", got)
+			}
+		}
+		if err := os.WriteFile(file, []byte(" \n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := world.oidcToken(); err == nil {
+			t.Fatalf("an empty token file gave %q", got)
+		}
+		world.UseRequest(request("request"))
+		if got := token(t, world); got != "request" {
+			t.Fatalf("token = %q, want the request's", got)
+		}
+	})
 }

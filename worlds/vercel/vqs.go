@@ -134,7 +134,7 @@ func (w *World) vqsRequest(ctx context.Context, region worlds.Region, method, pa
 	token := w.config.Token
 	if !w.api.proxy {
 		var err error
-		if token, err = w.config.OIDCToken(ctx); err != nil {
+		if token, err = w.oidcToken(); err != nil {
 			return nil, err
 		}
 	}

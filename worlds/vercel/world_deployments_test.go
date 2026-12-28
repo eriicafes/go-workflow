@@ -16,7 +16,7 @@ func TestResolveLatestDeploymentID(t *testing.T) {
 	world := all[0]
 	t.Setenv("VERCEL", "1")
 	t.Setenv("VERCEL_TOKEN", "user-token")
-	world.config.OIDCToken = func(context.Context) (string, error) { return "test-oidc", nil }
+	useOIDCToken(world, "test-oidc")
 	world.config.DeploymentID, world.config.TeamID = "dpl_current", "team_1"
 	var requests []string
 	api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
