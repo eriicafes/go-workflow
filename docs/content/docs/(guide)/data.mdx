@@ -48,8 +48,7 @@ compression off.
 
 A run whose steps pass a state object from one to the next, each returning
 it a little changed, would store the whole object again with every step.
-`workflow.Frozen[T]` marks a value frozen, as a JavaScript workflow freezes
-one with `Object.freeze` or immer: a frozen step argument or result is
+`workflow.Frozen[T]` marks a value frozen: a frozen step argument or result is
 stored as the SDK stores frozen values, as a reference to a version the run
 already holds, or as its changes from the version it was made from
 (`StateRefV1` records). Values that aren't frozen are stored whole.

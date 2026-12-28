@@ -108,11 +108,11 @@ functions should be idempotent, and `workflow.StepID(ctx)` is a stable
 idempotency key.
 
 Wrap the state a workflow passes from step to step in `workflow.Frozen[T]`
-(`workflow.Freeze(v)`, `.Value()`), as a JavaScript workflow freezes it:
+(`workflow.Freeze(v)`, `.Value()`):
 a frozen step argument or result is stored as its changes from the version
 it was made from, as the Workflow SDK stores frozen values, rather than
-whole each time. A frozen value has an identity, as a JavaScript object
-has: the value a step returned, passed on, is known for the version it was
+whole each time. A frozen value has an identity:
+the value a step returned, passed on, is known for the version it was
 read as, while `Freeze` makes a new value, however equal. Its pointers, maps
 and slices keep their identities too, so keep the parts state carries from
 version to version as pointers, maps or slices. Within one payload, a
