@@ -2,6 +2,7 @@ node_modules/
 npm-debug.log*
 .DS_Store
 dist
+/workflow
 .workflows/
 worlds/testdata/payload/go-vectors.json
 worlds/remote/tests/world-testing/.bin
