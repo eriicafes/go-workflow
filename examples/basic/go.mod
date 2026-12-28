@@ -66,4 +66,3 @@ tool (
 	github.com/eriicafes/go-workflow/cmd/workflow
 	github.com/eriicafes/go-workflow/cmd/workflowcheck
 )
-
