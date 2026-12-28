@@ -110,15 +110,16 @@ func (l *liveWorkflow) discard() {
 // suspended on jobs it has not received, stopped by a divergence, completed
 // or failed, or ended by the delivery's own error.
 func returned(output []byte, err error) liveResult {
-	var delivery deliveryError
-	switch {
-	case errors.Is(err, errReplaySuspended):
+	if errors.Is(err, errReplaySuspended) {
 		return liveResult{result: protocol.ReplayResult{Suspended: &protocol.ReplayResultSuspended{}}}
-	case errors.Is(err, errReplayStopped):
+	}
+	if errors.Is(err, errReplayStopped) {
 		return liveResult{result: protocol.ReplayResult{Stopped: &protocol.ReplayResultStopped{}}}
-	case errors.As(err, &delivery):
+	}
+	if delivery, ok := errors.AsType[deliveryError](err); ok {
 		return liveResult{err: delivery.cause}
-	case err != nil:
+	}
+	if err != nil {
 		return liveResult{result: protocol.ReplayResult{Failed: &protocol.ReplayResultFailed{Error: protocol.DevalueValue(EncodeError(err))}}}
 	}
 	return liveResult{result: protocol.ReplayResult{Completed: &protocol.ReplayResultCompleted{Output: output}}}

@@ -427,16 +427,14 @@ func StartRun(ctx context.Context, world World, input EventRunCreatedRequest) er
 // throttle, a deadline, a network failure, or a server error, that the same
 // write could succeed after.
 func IsRetryableWorldError(err error) bool {
-	var throttle *ThrottleError
-	var network net.Error
-	var status interface{ HTTPStatus() int }
-	switch {
-	case errors.As(err, &throttle), errors.Is(err, context.DeadlineExceeded), errors.As(err, &network):
+	if is[*ThrottleError](err) || is[net.Error](err) || errors.Is(err, context.DeadlineExceeded) {
 		return true
-	case errors.As(err, &status):
-		return status.HTTPStatus() >= 500
 	}
-	return false
+	status, ok := errors.AsType[interface {
+		error
+		HTTPStatus() int
+	}](err)
+	return ok && status.HTTPStatus() >= 500
 }
 
 // PendingWaits returns the IDs of run runID's waits that have not completed,
