@@ -445,16 +445,6 @@ func (s *store) correlationAfter(runID worlds.RunID, correlationID string, after
 	return slot, err
 }
 
-// scrubEvent deletes the payload of the run's event in slot.
-func (s *store) scrubEvent(runID worlds.RunID, slot int) error {
-	event, ok, err := s.readEvent(runID, slot)
-	if err != nil || !ok {
-		return err
-	}
-	event.Data = worlds.ScrubEventData(event.EventType, event.Data)
-	return s.updateEventData(event)
-}
-
 // getRateKey returns a rate limit key's next free slot in microseconds, and
 // whether the key has one.
 func (s *store) getRateKey(key string) (int64, bool, error) {
