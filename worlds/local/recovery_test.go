@@ -132,7 +132,7 @@ func TestRecoveryReleasesWhatAnEndedRunHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := &stopsAfterCommit{World: world}
-	if _, err := runtime.CreateEvent(ctx, stopped, worlds.EventsCreateParams{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: page.Snapshot.SeqInBand}); err != nil {
+	if _, err := runtime.CreateEvent(ctx, stopped, worlds.EventsCreateParams{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: new(page.Snapshot.SeqInBand)}); err != nil {
 		t.Fatal(err)
 	}
 	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open == 0 {

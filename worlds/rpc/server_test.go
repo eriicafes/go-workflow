@@ -175,6 +175,7 @@ func TestMethodsTheWorldLacksAreUnsupported(t *testing.T) {
 	for method, input := range map[string]any{
 		"runs.getMany":        map[string]any{"runIds": []string{"wrun_1"}},
 		"runs.cancelMany":     map[string]any{"runIds": []string{"wrun_1"}},
+		"events.createBatch":  map[string]any{"runId": "wrun_1", "events": []any{}},
 		"analytics.runs.list": map[string]any{},
 		"locks.tick":          map[string]any{},
 	} {
@@ -499,7 +500,7 @@ func remoteVectors(t *testing.T, kind string) map[string]map[string]any {
 	t.Helper()
 	directory := os.Getenv("WORLD_REMOTE_VECTORS")
 	if directory == "" {
-		directory = filepath.Join("..", "..", "workflow-sdk-native", "spec", "vectors", "world-remote")
+		directory = filepath.Join("..", "..", "..", "workflow-sdk-native", "spec", "vectors", "world-remote")
 	}
 	files, err := filepath.Glob(filepath.Join(directory, "*.json"))
 	if err != nil || len(files) == 0 {

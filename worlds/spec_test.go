@@ -26,17 +26,27 @@ func TestSpecListsAnOptionalMemberOnlyWithItsMethodAndFlag(t *testing.T) {
 	}
 }
 
-// flagsOnly is a World whose features are features. It has no other
+func TestSpecLeavesOutCapabilitiesTheRPCCannotCarry(t *testing.T) {
+	capabilities := worlds.Capabilities{InBandFence: true, HookResumeDedup: true}
+	declared := capabilities
+	declared.Invoke, declared.ExperimentalQueueHold, declared.DynamicWorkflowCode, declared.ResolvedHookResume = true, true, true, true
+	if got := worlds.SpecOf(flagsOnly{capabilities: declared}).Capabilities; got != capabilities {
+		t.Fatalf("capabilities = %#v, want %#v", got, capabilities)
+	}
+}
+
+// flagsOnly is a World with these features and capabilities. It has no other
 // method of the optional members.
 type flagsOnly struct {
 	worlds.World
-	features worlds.Features
+	features     worlds.Features
+	capabilities worlds.Capabilities
 }
 
-func (w flagsOnly) Features() worlds.Features       { return w.features }
-func (flagsOnly) Capabilities() worlds.Capabilities { return worlds.Capabilities{} }
-func (flagsOnly) DeploymentID() string              { return "dpl_test" }
-func (flagsOnly) Analytics() worlds.Analytics       { return nil }
+func (w flagsOnly) Features() worlds.Features         { return w.features }
+func (w flagsOnly) Capabilities() worlds.Capabilities { return w.capabilities }
+func (flagsOnly) DeploymentID() string                { return "dpl_test" }
+func (flagsOnly) Analytics() worlds.Analytics         { return nil }
 
 // batches is a flagsOnly with the optional members' methods.
 type batches struct{ flagsOnly }

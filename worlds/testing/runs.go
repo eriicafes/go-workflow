@@ -218,10 +218,11 @@ func conformAttributes(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "attrs")
 	zone, tier := "eu", "gold"
-	if err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: []worlds.AttributeChange{{Key: "zone", Value: &zone}, {Key: "tier", Value: &tier}}}); err != nil {
+	if _, err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: []worlds.AttributeChange{{Key: "zone", Value: &zone}, {Key: "tier", Value: &tier}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: []worlds.AttributeChange{{Key: "tier"}}}); err != nil {
+	set, err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: []worlds.AttributeChange{{Key: "tier"}}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
@@ -232,10 +233,13 @@ func conformAttributes(t *testing.T, world worlds.World) {
 		if run.Attributes["zone"] != "eu" || len(run.Attributes) != 1 {
 			t.Fatalf("attributes = %#v", run.Attributes)
 		}
+		if !maps.Equal(set.Attributes, run.Attributes) {
+			t.Fatalf("RunsSetAttributes = %#v, want %#v", set.Attributes, run.Attributes)
+		}
 	}
 	conformAppend(t, world, runID, worlds.EventTypeRunCancelled, "", nil)
 	if world.Features().SetAttributes {
-		err = world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: []worlds.AttributeChange{{Key: "zone", Value: &tier}}})
+		_, err = world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: []worlds.AttributeChange{{Key: "zone", Value: &tier}}})
 		conformExpectType[*worlds.RunExpiredError](t, err, "attributes on terminal run")
 	}
 }
@@ -518,7 +522,7 @@ func conformResilientStart(t *testing.T, world worlds.World) {
 	}
 	one := 1
 	decided := time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond)
-	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data, OccurredAt: decided}, InBand: true, ExpectedSeqInBand: one})
+	started, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data, OccurredAt: decided}, InBand: true, ExpectedSeqInBand: new(one)})
 	if err != nil || started.EventID != worlds.EventIDForSlot(2) || started.Allocated != 1 || conformSnapshot(t, world, runID).SeqInBand != 2 {
 		t.Fatalf("run_started = %+v err = %v, want the second event of a created run", started, err)
 	}
@@ -559,7 +563,7 @@ func conformRunInputInLog(t *testing.T, world worlds.World) {
 		t.Fatal(err)
 	}
 	one := 1
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: started, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBand: true, ExpectedSeqInBand: one}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: started, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBand: true, ExpectedSeqInBand: new(one)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, runID := range []worlds.RunID{created, started} {
@@ -1146,7 +1150,8 @@ func conformSDKSetAttributes(t *testing.T, world worlds.World) {
 	}
 	ctx := context.Background()
 	set := func(runID worlds.RunID, reserved bool, changes ...worlds.AttributeChange) error {
-		return world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: changes, AllowReservedAttributes: reserved})
+		_, err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: changes, AllowReservedAttributes: reserved})
+		return err
 	}
 	change := func(key string, value ...string) worlds.AttributeChange {
 		if len(value) == 0 {
@@ -1549,7 +1554,7 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 		}
 		runID := sdkRetentionRun(t, world, nil, nil)
 		retainNone := worlds.RetainNone.String()
-		if err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: []worlds.AttributeChange{{Key: worlds.RetentionAttribute, Value: &retainNone}}, AllowReservedAttributes: true}); err != nil {
+		if _, err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: []worlds.AttributeChange{{Key: worlds.RetentionAttribute, Value: &retainNone}}, AllowReservedAttributes: true}); err != nil {
 			t.Fatal(err)
 		}
 		sdkComplete(t, world, runID)
@@ -1965,7 +1970,8 @@ func setSDKAttributes(t *testing.T, world worlds.World, attributes map[string]st
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "conformance", Input: []byte(`"input"`), Attributes: attributes}); err != nil {
 		t.Fatalf("EventsCreateRun: %v", err)
 	}
-	return runID, world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: changes, AllowReservedAttributes: allowReserved})
+	_, err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: changes, AllowReservedAttributes: allowReserved})
+	return runID, err
 }
 
 // conformSDKChange returns the change that sets key to value.

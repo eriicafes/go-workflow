@@ -275,6 +275,24 @@ func ExpireRun(ctx context.Context, store worlds.Store, runID worlds.RunID) (Run
 	return expired, nil
 }
 
+// SetRunAttributes appends input's changes to the run as one attr_set event
+// of world, as RunsSetAttributes does.
+func SetRunAttributes(ctx context.Context, world worlds.World, input worlds.RunsSetAttributesParams) (worlds.RunsSetAttributesResult, error) {
+	data, err := worlds.EncodeAttrSet(input)
+	if err != nil {
+		return worlds.RunsSetAttributesResult{}, err
+	}
+	created, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
+	if err != nil {
+		return worlds.RunsSetAttributesResult{}, err
+	}
+	if created.Run != nil {
+		return worlds.RunsSetAttributesResult{Attributes: created.Run.Attributes}, nil
+	}
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: worlds.ResolveDataNone})
+	return worlds.RunsSetAttributesResult{Attributes: run.Attributes}, err
+}
+
 // DeleteRunsData deletes the data of the runs input names on store, as
 // RunsDeleteDataMany does: it checks input, then decides runs.deleteData
 // for each run in order, each in its own transaction, and counts the

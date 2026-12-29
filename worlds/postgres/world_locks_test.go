@@ -257,7 +257,7 @@ func writeInBand(t *testing.T, world *World, runID worlds.RunID, eventType world
 		t.Fatal(err)
 	}
 	count := seqInBand(t, world, runID)
-	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}, InBand: true, ExpectedSeqInBand: count})
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}, InBand: true, ExpectedSeqInBand: new(count)})
 }
 
 // seqInBand returns the run's in-band position.

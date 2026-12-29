@@ -75,15 +75,16 @@ type StreamWriteSessionCreator interface {
 }
 
 // StreamWriteSession appends to one stream on behalf of one writer, which other
-// writers of the stream do not wait for. After Release or Close it
+// writers of the stream do not wait for. After Dispose or Close it
 // accepts no more writes.
 type StreamWriteSession interface {
 	// Write appends chunks in order. chunkSeq is the writer's position of
 	// the first of them: how many chunks it wrote before. A closed stream
 	// drops them, or refuses them with ErrStreamClosed, as StreamsWrite does.
 	Write(ctx context.Context, chunkSeq int, chunks [][]byte) error
-	// Release gives up the writer and its transport once its writes are
-	// stored, leaving the stream open for other writers.
+	// Release gives up the transport of an idle writer, leaving the stream
+	// open. The writer can still write and close, such as over stateless
+	// requests.
 	Release(ctx context.Context) error
 	// Dispose gives up the writer and its transport after a failed write,
 	// without closing the stream.
@@ -146,9 +147,9 @@ func (w *directStreamWriter) Write(ctx context.Context, _ int, chunks [][]byte) 
 	return w.streamer.StreamsWriteMulti(ctx, StreamsWriteMultiParams{RunID: w.runID, Name: w.name, Chunks: chunks})
 }
 
-func (w *directStreamWriter) Dispose(ctx context.Context) error { return w.Release(ctx) }
+func (w *directStreamWriter) Release(context.Context) error { return nil }
 
-func (w *directStreamWriter) Release(context.Context) error {
+func (w *directStreamWriter) Dispose(context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.done = true
@@ -165,9 +166,9 @@ func (w *directStreamWriter) Close(ctx context.Context) error {
 	return nil
 }
 
-// ErrStreamWriterDone is returned by a StreamWriteSession used after Release or
+// ErrStreamWriterDone is returned by a StreamWriteSession used after Dispose or
 // Close.
-var ErrStreamWriterDone = errors.New("workflow: stream writer is released")
+var ErrStreamWriterDone = errors.New("workflow: stream writer is done")
 
 type (
 	// StreamsCreateWriteSessionOptions holds the arguments to StreamsCreateWriteSession.

@@ -165,7 +165,7 @@ func conformHooksForce(t *testing.T, world worlds.World) {
 	// advances the fence by what it allocated: the claim, as the SDK's Local
 	// World counts it, or the disposal too.
 	seen, fence := 2, 1
-	self, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: claimant, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_self", worlds.DataHookCreated{Token: token, Force: true}), EventCount: &seen, InBand: true, ExpectedSeqInBand: fence})
+	self, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: claimant, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_self", worlds.DataHookCreated{Token: token, Force: true}), EventCount: &seen, InBand: true, ExpectedSeqInBand: new(fence)})
 	if err != nil || (self.Allocated != 1 && self.Allocated != 2) || conformSnapshot(t, world, claimant).SeqInBand != fence+self.Allocated || len(self.Events) != 1 || self.Events[0].EventType != worlds.EventTypeHookDisposed || self.Events[0].CorrelationID != "hook_claimant" {
 		t.Fatalf("same-run takeover = %#v err=%v", self, err)
 	}
@@ -1192,7 +1192,7 @@ func conformSDKStartHook(t *testing.T, world worlds.World) {
 			t.Fatal(err)
 		}
 		one := 1
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBand: true, ExpectedSeqInBand: one}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, Data: data}, InBand: true, ExpectedSeqInBand: new(one)}); err != nil {
 			t.Fatal(err)
 		}
 		hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})

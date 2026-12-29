@@ -1,7 +1,10 @@
 package rpc
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -33,6 +36,9 @@ func (s *Server) eventsCreate(ctx context.Context, wire eventsCreateInput) (even
 }
 
 func (s *Server) eventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (eventsCreateBatchOutput, error) {
+	if !s.world.Features().CreateBatch {
+		return eventsCreateBatchOutput{}, fmt.Errorf("%w: the World does not write events in batches", errors.ErrUnsupported)
+	}
 	batch, err := s.world.EventsCreateBatch(ctx, input)
 	if err != nil {
 		return eventsCreateBatchOutput{}, err
@@ -45,7 +51,7 @@ func (s *Server) eventsCreateBatch(ctx context.Context, input worlds.EventsCreat
 	for index, item := range batch.Results {
 		if item.Err != nil {
 			failure := newRPCError(item.Err)
-			value.Results[index] = eventsCreateBatchItem{Status: rpcErrorStatus(failure.Code), Error: failure.Code, Message: failure.Message}
+			value.Results[index] = eventsCreateBatchItem{Status: failure.status(), Error: cmp.Or(failure.SDKCode, failure.Code), Message: failure.Message, Failure: failure}
 			continue
 		}
 		event, err := s.eventResult(ctx, input.RunID, input.Events[index].CorrelationID, item.EventResult)

@@ -1507,7 +1507,7 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 	skip, _ := in.Meta["skipPreload"].(bool)
 	params := worlds.EventsCreateParams{RunID: runID, Event: create, EventCount: report, ResumeID: str(in.Meta, "resumeId"), ResumePayloadDigest: str(in.Meta, "resumePayloadDigest"), SkipPreload: skip}
 	if fence != nil {
-		params.InBand, params.ExpectedSeqInBand = true, *fence
+		params.InBand, params.ExpectedSeqInBand = true, fence
 	}
 	result, err := f.store.EventsCreate(ctx, params)
 	if err != nil {

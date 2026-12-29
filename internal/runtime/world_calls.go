@@ -203,9 +203,7 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 	if given := input.Options; given != nil {
 		params.EventCount = optionalInt(given.EventCount)
 		params.InBand = given.InBand
-		if given.ExpectedSeqInBand != nil {
-			params.ExpectedSeqInBand = int(*given.ExpectedSeqInBand)
-		}
+		params.ExpectedSeqInBand = optionalInt(given.ExpectedSeqInBand)
 		params.AfterStepBody = given.AfterStepBody
 		params.SkipPreload = given.SkipPreload
 		if given.ResumeID != nil {
@@ -308,9 +306,7 @@ func createEventBatch(ctx context.Context, world worlds.World, input protocol.Ev
 	runID := worlds.RunID(input.RunID)
 	batch := worlds.EventsCreateBatchParams{RunID: runID, EventCount: optionalInt(input.EventCount)}
 	batch.InBand = input.InBand
-	if input.ExpectedSeqInBand != nil {
-		batch.ExpectedSeqInBand = int(*input.ExpectedSeqInBand)
-	}
+	batch.ExpectedSeqInBand = optionalInt(input.ExpectedSeqInBand)
 	for _, given := range input.Events {
 		event, err := toNewEvent(given)
 		if err != nil {

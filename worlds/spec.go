@@ -22,24 +22,33 @@ type Spec struct {
 	// Environment is the environment the World's writes are attributed to
 	// (Environments), or "" when it has none.
 	Environment string `cbor:"environment"`
-	// Capabilities are the World's capabilities.
+	// Capabilities are the World's capabilities that the RPC carries.
 	Capabilities Capabilities `cbor:"capabilities"`
 	// Features are the optional members the World and its server serve.
 	Features Features `cbor:"features"`
 }
 
-// SpecOf returns the Spec of world.
+// SpecOf returns the Spec of world, with the capabilities a client can use
+// over the RPC.
 func SpecOf(world World) Spec {
 	features := world.Features()
 	features.Analytics = features.Analytics && world.Analytics() != nil
 	_, features.GetMany = ReadBatches(world)
 	_, features.CancelMany = CancelBatches(world)
 	_, features.EventsFeed = EventsFeed(world)
+	capabilities := world.Capabilities()
+	// The RPC has no form for what these need: an invoke call, a held
+	// message, a run's workflow code, and a hook resume that is refused
+	// unless it is deduplicated.
+	capabilities.Invoke = false
+	capabilities.ExperimentalQueueHold = false
+	capabilities.DynamicWorkflowCode = false
+	capabilities.ResolvedHookResume = false
 	spec := Spec{
 		RPCVersion:   RPCVersion,
 		SpecVersion:  DeclaredSpecVersion(world),
 		DeploymentID: world.DeploymentID(),
-		Capabilities: world.Capabilities(),
+		Capabilities: capabilities,
 		Features:     features,
 	}
 	if environments, ok := world.(Environments); ok {

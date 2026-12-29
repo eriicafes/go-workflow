@@ -346,14 +346,14 @@ func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
 	event := lockEvent(t, worlds.EventTypeWaitCreated, "wait_marked", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
 	event.ConsumedThrough = &through
 	count := seqInBand(t, world, runID)
-	result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event, InBand: true, ExpectedSeqInBand: count})
+	result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event, InBand: true, ExpectedSeqInBand: new(count)})
 	if err != nil || result.Event == nil || result.Event.ConsumedThrough == nil || *result.Event.ConsumedThrough != 1 || result.Wait == nil {
 		t.Fatalf("result = %+v err = %v", result, err)
 	}
 	step := lockEvent(t, worlds.EventTypeStepCreated, "step_marked", worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
 	step.ConsumedThrough = &through
 	count = seqInBand(t, world, runID)
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: []worlds.EventsCreateRequest{step}})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: new(count), Events: []worlds.EventsCreateRequest{step}})
 	if err != nil || batch.Results[0].Err != nil || batch.Results[0].Event == nil || batch.Results[0].Event.ConsumedThrough == nil || batch.Results[0].Step == nil {
 		t.Fatalf("batch = %+v err = %v", batch, err)
 	}
@@ -588,14 +588,14 @@ func lockRun(t *testing.T, world *World, deployment string) worlds.RunID {
 func inBand(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) (worlds.EventResult, error) {
 	t.Helper()
 	count := seqInBand(t, world, runID)
-	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: lockEvent(t, eventType, correlationID, data), InBand: true, ExpectedSeqInBand: count})
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: lockEvent(t, eventType, correlationID, data), InBand: true, ExpectedSeqInBand: new(count)})
 }
 
 // inBandBatch appends events as one in-band batch.
 func inBandBatch(t *testing.T, world *World, runID worlds.RunID, events []worlds.EventsCreateRequest) worlds.EventBatchResult {
 	t.Helper()
 	count := seqInBand(t, world, runID)
-	batch, err := world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: events})
+	batch, err := world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: new(count), Events: events})
 	if err != nil {
 		t.Fatal(err)
 	}

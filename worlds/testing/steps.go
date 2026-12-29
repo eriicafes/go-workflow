@@ -876,7 +876,7 @@ func conformSDKRaces(t *testing.T, world worlds.World) {
 		// between two of its in-band writes: one is fenced out.
 		count := conformSnapshot(t, world, runID).SeqInBand
 		complete := func() error {
-			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_race_1"}, InBand: true, ExpectedSeqInBand: count})
+			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_race_1"}, InBand: true, ExpectedSeqInBand: new(count)})
 			return err
 		}
 		err := loser(t, race(complete, complete))

@@ -211,13 +211,8 @@ func (w *AppendOnlyWorld) RunsDeleteDataMany(ctx context.Context, input worlds.R
 }
 
 // RunsSetAttributes appends the changes as one attr_set event.
-func (w *AppendOnlyWorld) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) error {
-	data, err := worlds.EncodeAttrSet(input)
-	if err != nil {
-		return err
-	}
-	_, err = w.EventsCreate(ctx, worlds.EventsCreateParams{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
-	return err
+func (w *AppendOnlyWorld) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) (worlds.RunsSetAttributesResult, error) {
+	return runtime.SetRunAttributes(ctx, w, input)
 }
 
 func (w *AppendOnlyWorld) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {

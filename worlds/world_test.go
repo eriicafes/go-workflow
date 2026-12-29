@@ -64,7 +64,7 @@ func TestEventAppendMaterializesAndReportsSkippedEvents(t *testing.T) {
 	}
 
 	value := "region"
-	err = world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runTest, Changes: []worlds.AttributeChange{{Key: "zone", Value: &value}}})
+	_, err = world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runTest, Changes: []worlds.AttributeChange{{Key: "zone", Value: &value}}})
 	if err != nil {
 		t.Fatalf("attributes: %v", err)
 	}
@@ -120,11 +120,11 @@ func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
 	if err := second.Write(ctx, 0, [][]byte{[]byte("c")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Release(ctx); err != nil {
+	if err := first.Dispose(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Write(ctx, 2, [][]byte{[]byte("x")}); err == nil {
-		t.Fatal("released writer accepted a write")
+		t.Fatal("disposed writer accepted a write")
 	}
 	if err := second.Close(ctx); err != nil {
 		t.Fatal(err)

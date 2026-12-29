@@ -30,10 +30,10 @@ type StorageRuns interface {
 	// Timeout elapses, or ctx is done. It returns the current run when Timeout
 	// elapses first, and ctx.Err() when ctx is done first.
 	RunsWaitForTerminalStatus(context.Context, RunsWaitForTerminalStatusParams) (Run, error)
-	// RunsSetAttributes applies Changes to the run as one attr_set event. A World
-	// whose Features don't report SetAttributes ignores the call and
-	// returns nil.
-	RunsSetAttributes(context.Context, RunsSetAttributesParams) error
+	// RunsSetAttributes applies Changes to the run as one attr_set event, and
+	// returns the run's attributes after them. A World whose Features don't
+	// report SetAttributes ignores the changes.
+	RunsSetAttributes(context.Context, RunsSetAttributesParams) (RunsSetAttributesResult, error)
 	// RunsDeleteDataMany deletes the data of finished runs: their payloads,
 	// the payloads in their events, their hooks' metadata, and their streams'
 	// chunks, leaving each stream empty and closed. The run, step, event, and
@@ -212,6 +212,11 @@ type (
 		// AllowReservedAttributes records that the writer permitted keys
 		// with the reserved prefix.
 		AllowReservedAttributes bool
+	}
+	// RunsSetAttributesResult is the result of RunsSetAttributes.
+	RunsSetAttributesResult struct {
+		// Attributes holds the run's attributes after the changes.
+		Attributes map[string]string
 	}
 )
 
@@ -656,7 +661,7 @@ type (
 		InBand bool
 		// ExpectedSeqInBand is the run's in-band position as the orchestrator
 		// last saw it. It is set with InBand.
-		ExpectedSeqInBand int
+		ExpectedSeqInBand *int
 		// ResumeID names one logical resume, which deduplicates a
 		// hook_received on a World whose Capabilities report HookResumeDedup.
 		// A repeat with the same ResumePayloadDigest returns the event it
@@ -693,8 +698,9 @@ type (
 		// InBand fences the whole batch as one in-band write, as in
 		// EventsCreateParams.
 		InBand bool `cbor:",omitempty"`
-		// ExpectedSeqInBand is the in-band position InBand fences with.
-		ExpectedSeqInBand int `cbor:",omitempty"`
+		// ExpectedSeqInBand is the in-band position InBand fences with, as in
+		// EventsCreateParams.
+		ExpectedSeqInBand *int `cbor:",omitempty"`
 		// EventCount is the position the batch was decided from. For an
 		// in-band batch, EventBatchResult.Events is the skipped-slot report
 		// of the block, as for EventsCreateParams.EventCount.

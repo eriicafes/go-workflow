@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/fxamacker/cbor/v2"
 	"github.com/klauspost/compress/zstd"
@@ -114,18 +115,16 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
-func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) error {
+func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) (worlds.RunsSetAttributesResult, error) {
 	if len(input.Changes) == 0 {
-		_, err := w.getRun(ctx, input.RunID, worlds.ResolveDataNone, "", 0)
-		return err
+		run, err := w.getRun(ctx, input.RunID, worlds.ResolveDataNone, "", 0)
+		return worlds.RunsSetAttributesResult{Attributes: run.Attributes}, err
 	}
-	data, err := worlds.EncodeAttrSet(input)
-	if err != nil {
-		return err
-	}
-	_, err = w.EventsCreate(ctx, worlds.EventsCreateParams{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
-	return err
+	return runtime.SetRunAttributes(ctx, w, input)
 }
+
+// errNoInBandPosition refuses an in-band write that no position fences.
+var errNoInBandPosition = fmt.Errorf("%w: an in-band write must carry ExpectedSeqInBand", worlds.ErrEventInvalid)
 
 // RunsDeleteDataMany deletes the data of finished runs through the backend,
 // which keeps their metadata.
@@ -296,13 +295,16 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 	// inBand is required on every write, false included.
 	meta["inBand"] = input.InBand
 	if input.InBand {
-		meta["expectedSeqInBand"] = input.ExpectedSeqInBand
+		if input.ExpectedSeqInBand == nil {
+			return worlds.EventResult{}, errNoInBandPosition
+		}
+		meta["expectedSeqInBand"] = *input.ExpectedSeqInBand
 		if !hasHeld {
 			// The backend refuses an in-band write without maxSlot. A writer
 			// that holds no count of the log is given its in-band position,
 			// which no current log is shorter than, and is not told what
 			// the backend reports.
-			meta["maxSlot"] = input.ExpectedSeqInBand
+			meta["maxSlot"] = *input.ExpectedSeqInBand
 		}
 	}
 	if created := input.StepCreatedAt; !created.IsZero() && input.Event.EventType == worlds.EventTypeStepStarted && meta["attempt"] == 1 && payload == nil {
@@ -399,6 +401,9 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	if len(input.Events) == 0 {
 		return worlds.EventBatchResult{Results: []worlds.EventBatchItemResult{}}, nil
 	}
+	if input.InBand && input.ExpectedSeqInBand == nil {
+		return worlds.EventBatchResult{}, errNoInBandPosition
+	}
 	var body []byte
 	// A batch is sent again after a transient failure only when every event
 	// in it may be.
@@ -419,10 +424,10 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 		meta["remoteRefBehavior"] = "resolve"
 		meta["inBand"] = input.InBand
 		if input.InBand {
-			meta["expectedSeqInBand"] = input.ExpectedSeqInBand
+			meta["expectedSeqInBand"] = *input.ExpectedSeqInBand
 			// The backend refuses an in-band write without maxSlot, which is
 			// the writer's in-band position when it holds no count of the log.
-			meta["maxSlot"] = input.ExpectedSeqInBand
+			meta["maxSlot"] = *input.ExpectedSeqInBand
 			if input.EventCount != nil {
 				meta["maxSlot"] = *input.EventCount
 			}

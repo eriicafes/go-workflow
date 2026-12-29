@@ -36,7 +36,7 @@ func RulesCreate(input worlds.EventsCreateParams) (protocol.RulesCall, error) {
 	}
 	options := &protocol.EventsCreateOptions{InBand: input.InBand, AfterStepBody: input.AfterStepBody, EventCount: optionalCount(input.EventCount), SkipPreload: input.SkipPreload}
 	if input.InBand {
-		options.ExpectedSeqInBand = new(uint64(max(input.ExpectedSeqInBand, 0)))
+		options.ExpectedSeqInBand = optionalCount(input.ExpectedSeqInBand)
 	}
 	if input.ResumeID != "" {
 		options.ResumeID = &input.ResumeID
@@ -55,7 +55,7 @@ func RulesCreate(input worlds.EventsCreateParams) (protocol.RulesCall, error) {
 func RulesCreateBatch(input worlds.EventsCreateBatchParams) (protocol.RulesCall, error) {
 	batch := protocol.EventsCreateBatchInput{RunID: protocol.RunID(input.RunID), InBand: input.InBand, EventCount: optionalCount(input.EventCount), Events: make([]protocol.NewEvent, len(input.Events))}
 	if input.InBand {
-		batch.ExpectedSeqInBand = new(uint64(max(input.ExpectedSeqInBand, 0)))
+		batch.ExpectedSeqInBand = optionalCount(input.ExpectedSeqInBand)
 	}
 	for i, value := range input.Events {
 		event, err := fromNewEvent(value)
@@ -430,6 +430,16 @@ type rulesError struct {
 func (e *rulesError) Error() string { return "workflow: " + e.failure.Message }
 
 func (e *rulesError) Unwrap() []error { return e.matches }
+
+// ErrorCode returns the Workflow SDK's code of a refusal that no error of the
+// worlds package stands for alone, and an empty string for any other.
+func (e *rulesError) ErrorCode() string {
+	switch e.failure.Sentinel {
+	case "batch-earlier-item-failed", "batch-earlier-position-failed":
+		return e.failure.Sentinel
+	}
+	return ""
+}
 
 // rulesMatches returns the errors of the worlds package that failure
 // matches.

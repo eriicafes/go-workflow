@@ -247,7 +247,7 @@ func conformCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, c
 func conformTryCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, correlationID string, data any) (worlds.EventResult, error) {
 	t.Helper()
 	seqInBand := conformSnapshot(t, world, runID).SeqInBand
-	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCompleted, correlationID, data), InBand: true, ExpectedSeqInBand: seqInBand})
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCompleted, correlationID, data), InBand: true, ExpectedSeqInBand: new(seqInBand)})
 }
 
 // conformReceived returns hook_received Data carrying value as its payload.

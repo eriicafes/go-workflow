@@ -73,7 +73,7 @@ func createLocksAndHooks(t *testing.T, world *World, runID worlds.RunID, n int) 
 func endAlone(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
 	stopped := &stopsAfterCommit{World: world}
-	if _, err := runtime.CreateEvent(context.Background(), stopped, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)}); err != nil || stopped.reclaim == nil {
+	if _, err := runtime.CreateEvent(context.Background(), stopped, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID))}); err != nil || stopped.reclaim == nil {
 		t.Fatalf("end err = %v reclaim = %v, want a reclaim left", err, stopped.reclaim)
 	}
 }

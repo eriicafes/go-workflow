@@ -207,14 +207,14 @@ func TestInBandWriteReadsAnIncompleteReportAsMore(t *testing.T) {
 	held, inBand := 2, 2
 	data, _ := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
 	create := worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: data}
-	result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: "wrun_1", Event: create, EventCount: &held, InBand: true, ExpectedSeqInBand: inBand})
+	result, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: "wrun_1", Event: create, EventCount: &held, InBand: true, ExpectedSeqInBand: new(inBand)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !result.HasMore || result.Events == nil {
 		t.Fatalf("write with an incomplete report = %+v, want HasMore", result)
 	}
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: "wrun_1", Events: []worlds.EventsCreateRequest{create}, EventCount: &held, InBand: true, ExpectedSeqInBand: inBand})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: "wrun_1", Events: []worlds.EventsCreateRequest{create}, EventCount: &held, InBand: true, ExpectedSeqInBand: new(inBand)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +553,7 @@ func TestBatchDecidesRateEventsAndRefusesLockEvents(t *testing.T) {
 	ctx := context.Background()
 	first, second := rateCreated(), rateCreated()
 	count := run.count
-	batch, err := run.world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: run.id, Events: []worlds.EventsCreateRequest{first, second}, InBand: true, ExpectedSeqInBand: count})
+	batch, err := run.world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: run.id, Events: []worlds.EventsCreateRequest{first, second}, InBand: true, ExpectedSeqInBand: new(count)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -565,7 +565,7 @@ func TestBatchDecidesRateEventsAndRefusesLockEvents(t *testing.T) {
 		t.Fatalf("second = %+v, %v, want rate_created with a later acquireAt", batch.Results[1], err)
 	}
 	count += batch.Allocated
-	_, err = run.world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: run.id, Events: []worlds.EventsCreateRequest{lockCreated("db", time.Minute)}, InBand: true, ExpectedSeqInBand: count})
+	_, err = run.world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: run.id, Events: []worlds.EventsCreateRequest{lockCreated("db", time.Minute)}, InBand: true, ExpectedSeqInBand: new(count)})
 	if !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("batched lock_created = %v, want ErrEventInvalid", err)
 	}
@@ -594,7 +594,7 @@ func newCallRun(t *testing.T, world *World) *callRun {
 // write appends event to the run in band, at the run's current count.
 func (r *callRun) write(event worlds.EventsCreateRequest) (worlds.EventResult, error) {
 	count := r.count
-	result, err := r.world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: r.id, Event: event, InBand: true, ExpectedSeqInBand: count})
+	result, err := r.world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: r.id, Event: event, InBand: true, ExpectedSeqInBand: new(count)})
 	if err == nil {
 		r.count += result.Allocated
 	}

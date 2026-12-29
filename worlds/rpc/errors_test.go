@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+	"github.com/fxamacker/cbor/v2"
 )
 
 func TestRPCClassifiesMissingWorldRecordsAsNotFound(t *testing.T) {
@@ -44,6 +47,68 @@ func TestRPCFailuresCarryEveryErrorOfTheirChain(t *testing.T) {
 	if !ok || start.Stage != worlds.StartStageAdmission || !errors.Is(start.Cause, worlds.ErrStartHookDisabled) {
 		t.Fatalf("start refusal = %v, want a *StartError wrapping ErrStartHookDisabled", err)
 	}
+}
+
+func TestRPCFailuresCarryTheSDKsCodeAndStatus(t *testing.T) {
+	for _, test := range []struct {
+		err    error
+		code   string
+		status int
+	}{
+		{worlds.ErrWaitCompletionOutOfBand, "wait-completion-in-band-only", 409},
+		{&worlds.RunExpiredError{}, "run-expired", 410},
+		{&worlds.StreamExpiredError{}, "stream-expired", 410},
+		{&worlds.InBandSupersededError{}, "in-band-superseded", 412},
+		{&worlds.LockRefusedError{Code: worlds.LockNotHeld}, "lock-not-held", 422},
+		{worlds.ErrStartHookRejected, "START_HOOK_ADMISSION_REJECTED", 400},
+		{worlds.ErrEntityConflict, "", 409},
+		{runtime.RulesError(protocol.WorldError{Code: "conflict", Sentinel: "batch-earlier-position-failed"}), "batch-earlier-position-failed", 409},
+	} {
+		data, err := marshalRPC(newRPCError(test.err))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var failure wireError
+		if err := cbor.Unmarshal(data, &failure); err != nil {
+			t.Fatal(err)
+		}
+		client := newRPCClientError(failure).(rpcClientError)
+		if client.ErrorCode() != test.code || client.HTTPStatus() != test.status {
+			t.Errorf("%v = code %q, status %d, want %q, %d", test.err, client.ErrorCode(), client.HTTPStatus(), test.code, test.status)
+		}
+	}
+}
+
+func TestRPCBatchItemsCarryTheirFailure(t *testing.T) {
+	world := testsupport.New(t, nil)
+	defer world.Close()
+	refused := refusingBatchWorld{world, &worlds.RunExpiredError{RunStatus: worlds.StatusCompleted}}
+	input := worlds.EventsCreateBatchParams{RunID: "wrun_1", Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeRunCancelled}}}
+	var output eventsCreateBatchOutput
+	if err := cbor.Unmarshal(rpcOutput(t, NewServer(refused), "events.createBatch", input), &output); err != nil {
+		t.Fatal(err)
+	}
+	if item := output.Results[0]; item.Status != 410 || item.Error != "run-expired" {
+		t.Fatalf("item = %#v", item)
+	}
+	result, err := newInMemoryClient(refused).EventsCreateBatch(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expired, ok := errors.AsType[*worlds.RunExpiredError](result.Results[0].Err); !ok || expired.RunStatus != worlds.StatusCompleted {
+		t.Fatalf("item error = %v, want a *RunExpiredError", result.Results[0].Err)
+	}
+}
+
+// refusingBatchWorld refuses the first event of every batch with err.
+
+type refusingBatchWorld struct {
+	*testsupport.AppendOnlyWorld
+	err error
+}
+
+func (w refusingBatchWorld) EventsCreateBatch(context.Context, worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+	return worlds.EventBatchResult{Results: []worlds.EventBatchItemResult{{Err: w.err}}}, nil
 }
 
 // throttledWorld is a World that refuses deletions for its rate limit.

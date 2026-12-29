@@ -14,16 +14,18 @@ type eventsCreateInput struct {
 }
 
 type eventsCreateOptions struct {
-	EventCount          *int
-	SinceCursor         string
-	ResolveData         worlds.EventsResolveData
-	InBand              bool `cbor:",omitempty"`
-	ExpectedSeqInBand   int  `cbor:",omitempty"`
-	ResumeID            string
-	ResumePayloadDigest string
-	AfterStepBody       bool
-	StepCreatedAt       time.Time
-	SkipPreload         bool `cbor:",omitempty"`
+	EventCount               *int
+	SinceCursor              string
+	ResolveData              worlds.EventsResolveData
+	InBand                   bool `cbor:",omitempty"`
+	ExpectedSeqInBand        *int `cbor:",omitempty"`
+	ResumeID                 string
+	ResumePayloadDigest      string
+	AfterStepBody            bool
+	StepCreatedAt            time.Time
+	SkipPreload              bool             `cbor:",omitempty"`
+	ReplayDivergenceCount    int              `cbor:",omitempty"`
+	ReplayDivergenceEventIDs []worlds.EventID `cbor:",omitempty"`
 }
 
 func newEventsCreateInput(params worlds.EventsCreateParams) eventsCreateInput {
@@ -31,6 +33,7 @@ func newEventsCreateInput(params worlds.EventsCreateParams) eventsCreateInput {
 		EventCount: params.EventCount, SinceCursor: params.SinceCursor, ResolveData: params.ResolveData,
 		InBand: params.InBand, ExpectedSeqInBand: params.ExpectedSeqInBand, ResumeID: params.ResumeID, ResumePayloadDigest: params.ResumePayloadDigest,
 		AfterStepBody: params.AfterStepBody, StepCreatedAt: params.StepCreatedAt, SkipPreload: params.SkipPreload,
+		ReplayDivergenceCount: params.ReplayDivergenceCount, ReplayDivergenceEventIDs: params.ReplayDivergenceEventIDs,
 	}}
 }
 
@@ -40,6 +43,7 @@ func (w eventsCreateInput) params() worlds.EventsCreateParams {
 		EventCount: w.Options.EventCount, SinceCursor: w.Options.SinceCursor, ResolveData: w.Options.ResolveData,
 		InBand: w.Options.InBand, ExpectedSeqInBand: w.Options.ExpectedSeqInBand, ResumeID: w.Options.ResumeID, ResumePayloadDigest: w.Options.ResumePayloadDigest,
 		AfterStepBody: w.Options.AfterStepBody, StepCreatedAt: w.Options.StepCreatedAt, SkipPreload: w.Options.SkipPreload,
+		ReplayDivergenceCount: w.Options.ReplayDivergenceCount, ReplayDivergenceEventIDs: w.Options.ReplayDivergenceEventIDs,
 	}
 }
 
@@ -89,12 +93,15 @@ type eventsCreateBatchOutput struct {
 	HasMore *bool `cbor:",omitempty"`
 }
 
-// eventsCreateBatchItem has the status and error code a single events.create would
-// have failed with, or 200.
 type eventsCreateBatchItem struct {
-	Status  int
-	Error   string        `cbor:",omitempty"`
-	Message string        `cbor:",omitempty"`
+	// Status is 200, or the status a single events.create would have failed
+	// with.
+	Status int
+	// Error is the SDKCode of Failure, or its Code when it has none.
+	Error   string `cbor:",omitempty"`
+	Message string `cbor:",omitempty"`
+	// Failure is the error a single events.create would have failed with.
+	Failure *wireError    `cbor:",omitempty"`
 	Event   *worlds.Event `cbor:",omitempty"`
 	Run     *worlds.Run   `cbor:",omitempty"`
 	Step    *worlds.Step  `cbor:",omitempty"`
@@ -107,8 +114,8 @@ func (r eventsCreateBatchOutput) EventBatchResult() worlds.EventBatchResult {
 		result.HasMore = *r.HasMore
 	}
 	for index, item := range r.Results {
-		if item.Error != "" {
-			result.Results[index].Err = newRPCClientError(wireError{Code: item.Error, Message: item.Message})
+		if item.Failure != nil {
+			result.Results[index].Err = newRPCClientError(*item.Failure)
 			continue
 		}
 		result.Results[index].EventResult = eventsCreateOutput{Event: item.Event, Run: item.Run, Step: item.Step, Wait: item.Wait}.EventResult()

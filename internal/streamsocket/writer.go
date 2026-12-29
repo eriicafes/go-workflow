@@ -525,7 +525,6 @@ func (w *writer) Release(ctx context.Context) error {
 	if w.done {
 		return nil
 	}
-	w.done = true
 	w.giveUp(websocket.StatusNormalClosure, "released")
 	return w.fallback.Release(ctx)
 }

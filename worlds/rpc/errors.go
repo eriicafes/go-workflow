@@ -20,6 +20,11 @@ type wireError struct {
 	// Sentinel names the error the failure matches, such as run_not_found,
 	// so a client can return that error.
 	Sentinel string `cbor:"sentinel,omitempty"`
+	// SDKCode is the code the Workflow SDK gives the error, such as
+	// run-expired, or empty when it gives none.
+	SDKCode string `cbor:"sdkCode,omitempty"`
+	// Status is the failure's HTTP status, or zero for the status of Code.
+	Status int `cbor:"status,omitempty"`
 	// Details is the CBOR encoding of the error Sentinel names when it is an
 	// error type, such as a *HookNotFoundError, so a Go client returns one
 	// with the same fields.
@@ -63,22 +68,22 @@ var rpcErrors = []rpcErrorKind{
 	rpcLockRefusal(worlds.LockCallUnknown),
 	rpcSentinel("event_invalid", "invalid_argument", worlds.ErrEventInvalid),
 	rpcSentinel("invalid_argument", "invalid_argument", worlds.ErrInvalidArgument),
+	rpcSentinel("wait_completion_out_of_band", "conflict", worlds.ErrWaitCompletionOutOfBand).sdk("wait-completion-in-band-only", 0),
 	rpcSentinel("entity_conflict", "conflict", worlds.ErrEntityConflict),
-	rpcSentinel("wait_completion_out_of_band", "conflict", worlds.ErrWaitCompletionOutOfBand),
 	rpcType[*worlds.RunNotSupportedError]("run_not_supported", "invalid_argument"),
 	rpcSentinel("attribute_invalid", "invalid_argument", worlds.ErrAttributeInvalid),
 	rpcType[*worlds.TooEarlyError]("too_early", "too_early"),
 	rpcSentinel("run_already_exists", "conflict", worlds.ErrRunAlreadyExists),
-	rpcType[*worlds.RunExpiredError]("run_expired", "conflict"),
+	rpcType[*worlds.RunExpiredError]("run_expired", "conflict").sdk("run-expired", http.StatusGone),
 	rpcSentinel("step_not_startable", "conflict", worlds.ErrStepNotStartable),
 	rpcSentinel("stream_closed", "conflict", worlds.ErrStreamClosed),
-	rpcType[*worlds.StreamExpiredError]("stream_expired", "not_found"),
+	rpcType[*worlds.StreamExpiredError]("stream_expired", "not_found").sdk("stream-expired", http.StatusGone),
 	rpcType[*worlds.HookConflictError]("hook_conflict", "conflict"),
-	rpcSentinel("start_hook_rejected", "invalid_argument", worlds.ErrStartHookRejected),
-	rpcSentinel("start_hook_disabled", "invalid_argument", worlds.ErrStartHookDisabled),
+	rpcSentinel("start_hook_rejected", "invalid_argument", worlds.ErrStartHookRejected).sdk("START_HOOK_ADMISSION_REJECTED", 0),
+	rpcSentinel("start_hook_disabled", "invalid_argument", worlds.ErrStartHookDisabled).sdk("START_HOOK_ADMISSION_DISABLED", 0),
 	rpcSentinel("hook_not_active", "conflict", worlds.ErrHookNotActive),
 	rpcType[*worlds.HookForceClaimedError]("hook_force_claimed", "conflict"),
-	rpcType[*worlds.InBandSupersededError]("in_band_superseded", "conflict"),
+	rpcType[*worlds.InBandSupersededError]("in_band_superseded", "conflict").sdk("in-band-superseded", http.StatusPreconditionFailed),
 	rpcSentinel("run_cancelled", "conflict", worlds.ErrRunCancelled),
 	rpcSentinel("resume_not_queued", "internal", worlds.ErrResumeNotQueued),
 	rpcSentinel("webhook_request_too_large", "invalid_argument", worlds.ErrWebhookRequestTooLarge),
@@ -86,8 +91,8 @@ var rpcErrors = []rpcErrorKind{
 	rpcSentinel("deployment_mismatch", "internal", worlds.ErrDeploymentMismatch),
 	rpcSentinel("corrupted_event_log", "internal", worlds.ErrCorruptedEventLog),
 	rpcSentinel("delete_data_invalid", "invalid_argument", worlds.ErrDeleteDataInvalid),
-	rpcSentinel("usage_unavailable", "unimplemented", worlds.ErrUsageUnavailable),
-	rpcSentinel("usage_read_failed", "internal", worlds.ErrUsageReadFailed),
+	rpcSentinel("usage_unavailable", "unimplemented", worlds.ErrUsageUnavailable).sdk("USAGE_UNAVAILABLE", 0),
+	rpcSentinel("usage_read_failed", "internal", worlds.ErrUsageReadFailed).sdk("USAGE_READ_FAILED", 0),
 	rpcSentinel("unsupported", "unimplemented", errors.ErrUnsupported),
 	rpcType[*worlds.ThrottleError]("throttled", "resource_exhausted"),
 	rpcSentinel("cancelled", "cancelled", context.Canceled),
@@ -98,10 +103,20 @@ var rpcErrors = []rpcErrorKind{
 // error type whose fields travel as the failure's Details.
 type rpcErrorKind struct {
 	name, code string
+	// sdkCode and status are the failure's SDKCode and Status.
+	sdkCode string
+	status  int
 	// find returns the error of the kind in err's chain, and its Details.
 	find func(err error) (cbor.RawMessage, bool)
 	// rebuild returns the error of the kind a failure carries.
 	rebuild func(details cbor.RawMessage) error
+}
+
+// sdk returns the kind with the Workflow SDK's code of its error, and its
+// HTTP status when that isn't the code's.
+func (k rpcErrorKind) sdk(code string, status int) rpcErrorKind {
+	k.sdkCode, k.status = code, status
+	return k
 }
 
 func rpcSentinel(name, code string, sentinel error) rpcErrorKind {
@@ -138,7 +153,7 @@ func rpcType[E error](name, code string) rpcErrorKind {
 // the failure names by that code, as the Workflow SDK does.
 func rpcLockRefusal(code string) rpcErrorKind {
 	return rpcErrorKind{
-		name: code, code: "invalid_argument",
+		name: code, code: "invalid_argument", sdkCode: code, status: http.StatusUnprocessableEntity,
 		find: func(err error) (cbor.RawMessage, bool) {
 			refused, ok := errors.AsType[*worlds.LockRefusedError](err)
 			if !ok || refused.Code != code {
@@ -158,8 +173,12 @@ func rpcLockRefusal(code string) rpcErrorKind {
 	}
 }
 
-func rpcErrorStatus(code string) int {
-	switch code {
+// status returns the HTTP status of the failure.
+func (e wireError) status() int {
+	if e.Status != 0 {
+		return e.Status
+	}
+	switch e.Code {
 	case "not_found":
 		return http.StatusNotFound
 	case "invalid_argument":
@@ -188,7 +207,10 @@ func newRPCError(err error) *wireError {
 		if !ok {
 			continue
 		}
-		failure := &wireError{Code: kind.code, Message: err.Error(), Sentinel: kind.name, Details: details}
+		failure := &wireError{Code: kind.code, Message: err.Error(), Sentinel: kind.name, SDKCode: kind.sdkCode, Status: kind.status, Details: details}
+		if failure.SDKCode == "" {
+			failure.SDKCode = sdkCode(err)
+		}
 		for _, other := range rpcErrors[index+1:] {
 			if details, ok := other.find(err); ok {
 				failure.Also = append(failure.Also, rpcFailureKind{Sentinel: other.name, Details: details})
@@ -208,7 +230,20 @@ func newRPCError(err error) *wireError {
 	if errors.Is(err, errRPCInvalidInput) {
 		return &wireError{Code: "invalid_argument", Message: err.Error()}
 	}
-	return &wireError{Code: "internal", Message: err.Error()}
+	return &wireError{Code: "internal", Message: err.Error(), SDKCode: sdkCode(err)}
+}
+
+// sdkCode returns the Workflow SDK's code an error of the World carries, or
+// an empty string.
+func sdkCode(err error) string {
+	coded, ok := errors.AsType[interface {
+		error
+		ErrorCode() string
+	}](err)
+	if !ok {
+		return ""
+	}
+	return coded.ErrorCode()
 }
 
 // rpcClientError is a server's RPC failure. It wraps the errors the server
@@ -245,11 +280,11 @@ func (e rpcClientError) Error() string {
 }
 
 func (e rpcClientError) HTTPStatus() int {
-	if e.Sentinel == "in_band_superseded" {
-		return http.StatusPreconditionFailed
-	}
-	return rpcErrorStatus(e.Code)
+	return e.status()
 }
+
+// ErrorCode returns the Workflow SDK's code of the error, or an empty string.
+func (e rpcClientError) ErrorCode() string { return e.SDKCode }
 
 func (e rpcClientError) Unwrap() []error { return e.named }
 

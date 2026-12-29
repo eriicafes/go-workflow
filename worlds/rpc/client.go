@@ -163,8 +163,10 @@ func (c *Client) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Run
 	return output, err
 }
 
-func (c *Client) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) error {
-	return c.call(ctx, "runs.setAttributes", input, nil)
+func (c *Client) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) (worlds.RunsSetAttributesResult, error) {
+	var output worlds.RunsSetAttributesResult
+	err := c.call(ctx, "runs.setAttributes", input, &output)
+	return output, err
 }
 
 func (c *Client) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {

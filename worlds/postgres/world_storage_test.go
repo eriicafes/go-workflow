@@ -373,7 +373,7 @@ func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
 	through := uint64(1)
 	count := seqInBand(t, world, runID)
 	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID,
-		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, ConsumedThrough: &through}, InBand: true, ExpectedSeqInBand: count})
+		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, ConsumedThrough: &through}, InBand: true, ExpectedSeqInBand: new(count)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,7 +666,7 @@ func rateTat(t *testing.T, world *World, key string) int64 {
 func batchInBand(t *testing.T, world *World, runID worlds.RunID, events ...worlds.EventsCreateRequest) (worlds.EventBatchResult, error) {
 	t.Helper()
 	count := seqInBand(t, world, runID)
-	return world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: events})
+	return world.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: new(count), Events: events})
 }
 
 // batchEvent returns an event of data to append in a batch.

@@ -108,8 +108,14 @@ func conformStreams(t *testing.T, world worlds.World) {
 	if err := first.Release(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Write(ctx, 2, [][]byte{[]byte("released")}); err == nil {
-		t.Fatal("released writer accepted a write")
+	if err := first.Write(ctx, 2, [][]byte{[]byte("released")}); err != nil {
+		t.Fatalf("write of a released writer: %v", err)
+	}
+	if err := first.Dispose(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Write(ctx, 3, [][]byte{[]byte("disposed")}); err == nil {
+		t.Fatal("disposed writer accepted a write")
 	}
 	if err := second.Write(ctx, 1, [][]byte{[]byte("d")}); err != nil {
 		t.Fatal(err)
@@ -134,7 +140,7 @@ func conformStreams(t *testing.T, world worlds.World) {
 		}
 	}
 	rest, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "output", Cursor: chunks.Cursor})
-	if err != nil || len(rest.Data) != 1 || rest.Data[0].Index != 3 || string(rest.Data[0].Data) != "d" || rest.HasMore || !rest.Done {
+	if err != nil || len(rest.Data) != 2 || rest.Data[0].Index != 3 || string(rest.Data[0].Data) != "released" || string(rest.Data[1].Data) != "d" || rest.HasMore || !rest.Done {
 		t.Fatalf("second chunk page = %#v err=%v", rest, err)
 	}
 	tail, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "output", Cursor: rest.Cursor, Wait: time.Second})
@@ -142,7 +148,7 @@ func conformStreams(t *testing.T, world worlds.World) {
 		t.Fatalf("tail of closed stream = %#v err=%v", tail, err)
 	}
 	info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "output"})
-	if err != nil || info.TailIndex != 3 || !info.Done {
+	if err != nil || info.TailIndex != 4 || !info.Done {
 		t.Fatalf("stream info = %#v err=%v", info, err)
 	}
 	missing, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "missing"})

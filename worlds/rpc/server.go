@@ -95,7 +95,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 			return s.world.RunsWaitForTerminalStatus(ctx, input)
 		})
 	case "POST runs.setAttributes":
-		serve(w, r, noOutput(s.world.RunsSetAttributes))
+		serve(w, r, s.world.RunsSetAttributes)
 	case "POST runs.deleteDataMany":
 		serve(w, r, s.world.RunsDeleteDataMany)
 	case "POST runs.getEncryptionKey":

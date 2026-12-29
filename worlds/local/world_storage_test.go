@@ -548,7 +548,7 @@ func TestTimesAreMilliseconds(t *testing.T) {
 	whole("run StartedAt", *run.StartedAt)
 	occurred := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
 	one := 1
-	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"a"}`), OccurredAt: occurred.Add(400 * time.Microsecond)}, InBand: true, ExpectedSeqInBand: one})
+	written, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"a"}`), OccurredAt: occurred.Add(400 * time.Microsecond)}, InBand: true, ExpectedSeqInBand: new(one)})
 	if err != nil || !written.CreatedAt.Equal(occurred) {
 		t.Fatalf("in-band CreatedAt = %v err=%v, want %v", written.CreatedAt, err, occurred)
 	}
@@ -697,7 +697,7 @@ func TestConsumedThroughIsKeptInBand(t *testing.T) {
 	outOfBand := single
 	outOfBand.CorrelationID = "wait_b"
 	unfenced := appendWith(t, world, runID, outOfBand)
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: waitData, ConsumedThrough: &through}}})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID)), Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_c", Data: waitData, ConsumedThrough: &through}}})
 	if err != nil || batch.Results[0].Err != nil {
 		t.Fatalf("batch = %+v err=%v", batch, err)
 	}
@@ -726,7 +726,7 @@ func TestInBandBatchStopsAtARefusedOutcome(t *testing.T) {
 		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_missing", Data: jsonData(worlds.EventTypeStepCompleted, `{}`)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_after", Data: waitData},
 	}
-	fenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: events})
+	fenced, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID)), Events: events})
 	if err != nil || fenced.Results[0].Err != nil || fenced.Results[1].Err == nil || !errors.Is(fenced.Results[2].Err, worlds.ErrStepNotStartable) || fenced.Allocated != 1 {
 		t.Fatalf("in-band batch = %+v err=%v", fenced, err)
 	}
@@ -743,7 +743,7 @@ func TestInBandBatchStopsAtARefusedOutcome(t *testing.T) {
 // in-band position.
 func writeInBand(t *testing.T, world *World, runID worlds.RunID, event worlds.EventsCreateRequest) (worlds.EventResult, error) {
 	t.Helper()
-	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID)})
+	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: event, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID))})
 }
 
 // appendWith writes event to the run out of band.
@@ -869,11 +869,11 @@ func TestInBandWritesKeepConsumedThrough(t *testing.T) {
 	}
 	through := func(slot uint64) *uint64 { return &slot }
 	count := 1
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, ConsumedThrough: through(1)}, InBand: true, ExpectedSeqInBand: count}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted, ConsumedThrough: through(1)}, InBand: true, ExpectedSeqInBand: new(count)}); err != nil {
 		t.Fatal(err)
 	}
 	count = 2
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: []worlds.EventsCreateRequest{
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: new(count), Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: through(2)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	}})
@@ -904,7 +904,7 @@ func TestInBandBatchRefusesEverythingBehindARefusedOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := 1
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, InBand: true, ExpectedSeqInBand: count}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}, InBand: true, ExpectedSeqInBand: new(count)}); err != nil {
 		t.Fatal(err)
 	}
 	events := []worlds.EventsCreateRequest{
@@ -916,7 +916,7 @@ func TestInBandBatchRefusesEverythingBehindARefusedOutcome(t *testing.T) {
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_b", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	}
 	count = 2
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: events})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: new(count), Events: events})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1297,7 +1297,7 @@ func TestRateEventsInBatch(t *testing.T) {
 	world := storageWorld(t, Config{})
 	runID := startedRun(t, world)
 	events := []worlds.EventsCreateRequest{rateCreated(t, "rate_a", "key", time.Hour), rateCreated(t, "rate_b", "key", time.Hour)}
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: seqInBand(t, world, runID), Events: events})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID)), Events: events})
 	if err != nil || batch.Allocated != 2 || batch.Results[0].EventType != worlds.EventTypeRateAcquired || batch.Results[1].EventType != worlds.EventTypeRateCreated {
 		t.Fatalf("in-band batch = %+v err=%v", batch, err)
 	}
@@ -1415,7 +1415,7 @@ func writeBatch(t *testing.T, w *World, runID worlds.RunID, events ...worlds.Eve
 		t.Fatal(err)
 	}
 	count := page.Snapshot.SeqInBand
-	result, err := w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: count, Events: events})
+	result, err := w.EventsCreateBatch(context.Background(), worlds.EventsCreateBatchParams{RunID: runID, InBand: true, ExpectedSeqInBand: new(count), Events: events})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1932,12 +1932,12 @@ func TestHookCreatedIsFencedFirst(t *testing.T) {
 	runID := startedRun(t, world)
 	appendEvent(t, world, runID, worlds.EventTypeRunCancelled, "", nil)
 	stale, current := 7, 1
-	_, err := claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateParams{InBand: true, ExpectedSeqInBand: stale})
+	_, err := claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateParams{InBand: true, ExpectedSeqInBand: new(stale)})
 	superseded, ok := errors.AsType[*worlds.InBandSupersededError](err)
 	if !ok || superseded.SeqInBand != 1 || superseded.Seq != 3 {
 		t.Fatalf("stale hook_created on a finished run = %v", err)
 	}
-	_, err = claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateParams{InBand: true, ExpectedSeqInBand: current})
+	_, err = claimToken(world, runID, "hook_a", "token", worlds.DataHookCreated{}, worlds.EventsCreateParams{InBand: true, ExpectedSeqInBand: new(current)})
 	if !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("current hook_created on a finished run = %v, want ErrEntityConflict", err)
 	}
