@@ -355,11 +355,25 @@ jobs:
 
   # Every test of the Workflow SDK packages and @ai-sdk/workflow that
   # go-workflow mirrors is ported to a Go test that names it, or skipped with
-  # a reason, in internal/sdkdrift.
+  # a reason, in internal/sdkdrift, and the tables of its Worlds are the SDK's
+  # but for the differences their tests list.
   sdk-drift:
     name: SDK Drift
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.10
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
       SDK_COMMIT: *sdk-commit
       SDK_DIR: ${{ github.workspace }}/sdk
       # The AI SDK commit whose @ai-sdk/workflow tests workflowai accounts for.
@@ -384,6 +398,9 @@ jobs:
       - name: Check every SDK test is ported or skipped
         working-directory: go-workflow
         run: go test ./internal/sdkdrift/ -run TestSDKTestsAreAccountedFor -count=1 -v
+      - name: Check the Local and Postgres Worlds' tables match the SDK's
+        working-directory: go-workflow
+        run: go test ./worlds/local ./worlds/postgres -run TestSchemaMatchesSDK -count=1 -v
 
   release:
     name: Version Releases
