@@ -1298,8 +1298,8 @@ func sdkRetentionRun(t *testing.T, world worlds.World, attributes map[string]str
 		t.Fatal(err)
 	}
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
-	sdkStep(t, world, runID, "step_001", "step//./mod//doWork", sdkStepInput)
-	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_001", protocol.StepResultData{Result: sdkStepOutput})
+	sdkStep(t, world, runID, sdkRunStep("step_001", runID), "step//./mod//doWork", sdkStepInput)
+	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, sdkRunStep("step_001", runID), protocol.StepResultData{Result: sdkStepOutput})
 	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: sdkRunStream("stream-a", runID), Chunk: sdkStreamChunk}); err != nil {
 		t.Fatal(err)
 	}
@@ -1312,6 +1312,12 @@ func sdkRetentionRun(t *testing.T, world worlds.World, attributes map[string]str
 func sdkComplete(t *testing.T, world worlds.World, runID worlds.RunID) {
 	t.Helper()
 	conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: sdkRunOutput})
+}
+
+// sdkRunStep returns a step ID made of name and the end of runID. A World's
+// step IDs are unique across its runs, as the runtime makes them.
+func sdkRunStep(name string, runID worlds.RunID) string {
+	return name + "_" + string(runID[len(runID)-8:])
 }
 
 // sdkRunStream returns a stream name made of name and the end of runID. A
@@ -1343,8 +1349,8 @@ func sdkRetainNone() map[string]string {
 // run ends.
 func sdkLateStep(t *testing.T, world worlds.World, runID worlds.RunID, input []byte) {
 	t.Helper()
-	sdkStep(t, world, runID, "step_late", "step//./mod//slow", input)
-	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_late", nil)
+	sdkStep(t, world, runID, sdkRunStep("step_late", runID), "step//./mod//slow", input)
+	conformAppend(t, world, runID, worlds.EventTypeStepStarted, sdkRunStep("step_late", runID), nil)
 }
 
 // SDK: packages/world-local/src/storage/run-retention.test.ts > run retention (world-local) > $retention: '0' > drops the run payloads and stamps expiredAt
@@ -1440,7 +1446,7 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 		runID := sdkRetentionRun(t, world, sdkRetainNone(), nil)
 		sdkComplete(t, world, runID)
 		steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID})
-		if err != nil || len(steps.Data) != 1 || steps.Data[0].StepID != "step_001" || steps.Data[0].Status != worlds.StatusCompleted || steps.Data[0].Input != nil || steps.Data[0].Output != nil {
+		if err != nil || len(steps.Data) != 1 || steps.Data[0].StepID != worlds.StepID(sdkRunStep("step_001", runID)) || steps.Data[0].Status != worlds.StatusCompleted || steps.Data[0].Input != nil || steps.Data[0].Output != nil {
 			t.Fatalf("steps = %+v err = %v", steps.Data, err)
 		}
 	})
@@ -1501,8 +1507,8 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 			runID := sdkRetentionRun(t, world, sdkRetainNone(), nil)
 			sdkLateStep(t, world, runID, sdkStepInput)
 			sdkComplete(t, world, runID)
-			conformAppend(t, world, runID, late.eventType, "step_late", late.data)
-			step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_late"})
+			conformAppend(t, world, runID, late.eventType, sdkRunStep("step_late", runID), late.data)
+			step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: worlds.StepID(sdkRunStep("step_late", runID))})
 			if err != nil || step.Output != nil || step.Error != nil || step.Input != nil {
 				t.Fatalf("late step = %+v err = %v", step, err)
 			}
@@ -1599,8 +1605,8 @@ func conformSDKRetainNoneLateSteps(t *testing.T, world worlds.World) {
 			t.Fatal(err)
 		}
 		conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
-		sdkStep(t, world, runID, "step_late", "step//./mod//slowWork", sdkLateInput)
-		conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_late", nil)
+		sdkStep(t, world, runID, sdkRunStep("step_late", runID), "step//./mod//slowWork", sdkLateInput)
+		conformAppend(t, world, runID, worlds.EventTypeStepStarted, sdkRunStep("step_late", runID), nil)
 		return runID
 	}
 	cancel := func(runID worlds.RunID) error {
@@ -1608,11 +1614,11 @@ func conformSDKRetainNoneLateSteps(t *testing.T, world worlds.World) {
 		return err
 	}
 	finish := func(runID worlds.RunID) (worlds.EventResult, error) {
-		return sdkTry(world, runID, worlds.EventTypeStepCompleted, "step_late", protocol.StepResultData{Result: sdkLateResult})
+		return sdkTry(world, runID, worlds.EventTypeStepCompleted, sdkRunStep("step_late", runID), protocol.StepResultData{Result: sdkLateResult})
 	}
 	step := func(t *testing.T, runID worlds.RunID) worlds.Step {
 		t.Helper()
-		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_late"})
+		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: worlds.StepID(sdkRunStep("step_late", runID))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1662,7 +1668,7 @@ func conformSDKRetainNoneLateSteps(t *testing.T, world worlds.World) {
 		t.Run(string(late.eventType)+" after a cancel", func(t *testing.T) {
 			runID := running(t, sdkRetainNone())
 			must(t, cancel(runID))
-			conformAppend(t, world, runID, late.eventType, "step_late", protocol.StepResultData{Error: sdkLateError})
+			conformAppend(t, world, runID, late.eventType, sdkRunStep("step_late", runID), protocol.StepResultData{Error: sdkLateError})
 			if got := step(t, runID); got.Status != late.status || got.Error != nil {
 				t.Fatalf("late step = %+v", got)
 			}
@@ -1783,11 +1789,11 @@ func conformSDKRetentionKeeps(t *testing.T, world worlds.World) {
 		runID := sdkRetentionRun(t, world, nil, nil)
 		sdkLateStep(t, world, runID, sdkStepInput)
 		sdkComplete(t, world, runID)
-		conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_late", protocol.StepResultData{Result: sdkStepOutput})
+		conformAppend(t, world, runID, worlds.EventTypeStepCompleted, sdkRunStep("step_late", runID), protocol.StepResultData{Result: sdkStepOutput})
 		if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: sdkRunStream("stream-late", runID), Chunk: []byte("kept")}); err != nil {
 			t.Fatal(err)
 		}
-		if step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_late"}); err != nil || string(step.Output) != string(sdkStepOutput) {
+		if step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: worlds.StepID(sdkRunStep("step_late", runID))}); err != nil || string(step.Output) != string(sdkStepOutput) {
 			t.Fatalf("late step = %+v err = %v", step, err)
 		}
 		if chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: sdkRunStream("stream-late", runID)}); err != nil || len(chunks.Data) != 1 {
@@ -1885,8 +1891,8 @@ func conformSDKDeleteDataMany(t *testing.T, world worlds.World) {
 			sdkLateStep(t, world, runID, sdkStepInput)
 			sdkComplete(t, world, runID)
 			deleteData(t, runID)
-			conformAppend(t, world, runID, late.eventType, "step_late", late.data)
-			step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_late"})
+			conformAppend(t, world, runID, late.eventType, sdkRunStep("step_late", runID), late.data)
+			step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: worlds.StepID(sdkRunStep("step_late", runID))})
 			if err != nil || step.Output != nil || step.Error != nil || step.Input != nil {
 				t.Fatalf("late step = %+v err = %v", step, err)
 			}

@@ -156,7 +156,7 @@ func conformSDKSharedDeleteData(t *testing.T, a, b worlds.World) {
 			runID := sdkRetentionRun(t, a, nil, nil)
 			correlated := func(t *testing.T) []worlds.Event {
 				t.Helper()
-				page, err := a.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "step_001"})
+				page, err := a.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: sdkRunStep("step_001", runID)})
 				if err != nil || len(page.Data) != 2 {
 					t.Fatalf("step events = %+v err = %v", page.Data, err)
 				}

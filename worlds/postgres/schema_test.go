@@ -67,7 +67,7 @@ func TestSchemaQualifiesEveryTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tables int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 17 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 18 {
 		t.Fatalf("tables in %s = %d err=%v", schema, tables, err)
 	}
 }
@@ -92,8 +92,9 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 	}
 	want := []string{
 		"workflow_events_correlation_id_index",
-		"workflow_events_correlation_index",
+		"workflow_events_entity_creation_unique",
 		"workflow_events_hook_resume_unique",
+		"workflow_events_run_correlation_index",
 		"workflow_hooks_run_id_index",
 		"workflow_hooks_token_claim_unique",
 		"workflow_hooks_token_index",
@@ -101,11 +102,12 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 		"workflow_queue_idempotency_key_unique",
 		"workflow_queue_run_id_index",
 		"workflow_queue_running_unique",
-		"workflow_runs_data_expiry_idx",
+		"workflow_runs_data_retention_idx",
 		"workflow_runs_name_index",
 		"workflow_runs_retention_idx",
 		"workflow_runs_status_index",
 		"workflow_start_hook_admissions_created_at_index",
+		"workflow_steps_run_id_index",
 		"workflow_steps_status_index",
 		"workflow_stream_chunks_run_id_index",
 		"workflow_stream_writers_run_id_index",
@@ -131,20 +133,19 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 	if dataType, _, _ := column("workflow_hooks", "claimed_from"); dataType != "bytea" {
 		t.Errorf("workflow_hooks.claimed_from is %s", dataType)
 	}
-	// A lock key's state keeps the order of its entries.
-	if dataType, _, _ := column("workflow_lock_keys", "state"); dataType != "json" {
+	if dataType, _, _ := column("workflow_lock_keys", "state"); dataType != "jsonb" {
 		t.Errorf("workflow_lock_keys.state is %s", dataType)
 	}
 	if dataType, nullable, _ := column("workflow_events", "consumed_through"); dataType != "integer" || !nullable {
 		t.Errorf("workflow_events.consumed_through is %s, nullable %v", dataType, nullable)
 	}
-	if dataType, nullable, _ := column("workflow_runs", "spec_version"); dataType != "integer" || !nullable {
+	if dataType, nullable, _ := column("workflow_runs", "spec_version"); dataType != "character varying" || !nullable {
 		t.Errorf("workflow_runs.spec_version is %s, nullable %v", dataType, nullable)
 	}
 	if dataType, nullable, _ := column("workflow_hooks", "claims_token"); dataType != "boolean" || nullable {
 		t.Errorf("workflow_hooks.claims_token is %s, nullable %v", dataType, nullable)
 	}
-	for _, table := range []string{"workflow_rate_limits", "workflow_lock_keys", "workflow_lock_calls", "workflow_lock_ticks"} {
+	for _, table := range []string{"workflow_rate_limits", "workflow_lock_keys", "workflow_lock_calls"} {
 		if dataType, nullable, _ := column(table, "scope"); dataType != "character varying" || nullable {
 			t.Errorf("%s.scope is %s, nullable %v", table, dataType, nullable)
 		}

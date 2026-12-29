@@ -12,7 +12,6 @@ import (
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
-	"github.com/fxamacker/cbor/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -26,7 +25,7 @@ var _ worlds.RunReadBatches = (*World)(nil)
 const eventColumns = "run_id, id, type, coalesce(correlation_id, ''), payload_cbor, created_at, coalesce(spec_version, 0), coalesce(resume_id, ''), consumed_through"
 
 func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
-	run, err := scanRun(w.pool.QueryRow(ctx, w.q(runSelect(input.ResolveData, "$2")+` WHERE r.id = $1`), input.RunID, w.now()))
+	run, err := scanRun(w.pool.QueryRow(ctx, w.q(runSelect(input.ResolveData)+` WHERE r.id = $1`), input.RunID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Run{}, &worlds.RunNotFoundError{RunID: input.RunID}
 	}
@@ -38,7 +37,7 @@ func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyInput) 
 	for index, id := range input.RunIDs {
 		ids[index] = string(id)
 	}
-	rows, err := w.pool.Query(ctx, w.q(runSelect(input.ResolveData, "$2")+` WHERE r.id = ANY($1)`), ids, w.now())
+	rows, err := w.pool.Query(ctx, w.q(runSelect(input.ResolveData)+` WHERE r.id = ANY($1)`), ids)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +75,7 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (world
 	}
 	descending := input.Pagination.SortOrder == worlds.SortOrderDescending
 	q.keyset(input.Pagination.Cursor, "r.id", descending)
-	sql := runSelect(input.ResolveData, q.arg(w.now())) + q.clause() + order("r.id", descending) + q.limit(input.Pagination.Limit)
+	sql := runSelect(input.ResolveData) + q.clause() + order("r.id", descending) + q.limit(input.Pagination.Limit)
 	rows, err := w.pool.Query(ctx, w.q(sql), q.args...)
 	if err != nil {
 		return worlds.PaginatedResponse[worlds.Run]{}, err
@@ -124,7 +123,7 @@ func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteD
 }
 
 func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
-	step, err := scanStep(w.pool.QueryRow(ctx, w.q(stepSelect(input.ResolveData, "$3")+` WHERE s.run_id = $1 AND s.step_id = $2`), input.RunID, input.StepID, w.now()))
+	step, err := scanStep(w.pool.QueryRow(ctx, w.q(stepSelect(input.ResolveData)+` WHERE s.run_id = $1 AND s.step_id = $2`), input.RunID, input.StepID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Step{}, worlds.ErrStepNotFound
 	}
@@ -134,11 +133,10 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (world
 func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.PaginatedResponse[worlds.Step], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	var q query
-	at := q.arg(w.now())
 	q.where("s.run_id = " + q.arg(input.RunID))
 	descending := input.Pagination.SortOrder == worlds.SortOrderDescending
 	q.keyset(input.Pagination.Cursor, "s.step_id", descending)
-	rows, err := w.pool.Query(ctx, w.q(stepSelect(input.ResolveData, at)+q.clause()+order("s.step_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
+	rows, err := w.pool.Query(ctx, w.q(stepSelect(input.ResolveData)+q.clause()+order("s.step_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
 	if err != nil {
 		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
@@ -193,13 +191,7 @@ func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetInput) (wor
 	if _, err := worlds.EventSlot(input.EventID); err == nil {
 		event, err := scanEvent(w.pool.QueryRow(ctx, w.q(`SELECT `+eventColumns+` FROM workflow.workflow_events WHERE run_id = $1 AND id = $2`), input.RunID, input.EventID))
 		if err == nil {
-			resolve := input.ResolveData
-			if expired, err := w.runDataExpired(ctx, input.RunID); err != nil {
-				return worlds.Event{}, err
-			} else if expired {
-				resolve = worlds.EventsResolveDataNone
-			}
-			event.Data = worlds.ResolveEventData(event.EventType, event.Data, resolve)
+			event.Data = worlds.ResolveEventData(event.EventType, event.Data, input.ResolveData)
 			return event, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -240,7 +232,7 @@ func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.Even
 }
 
 func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
-	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData, "$2")+` WHERE h.hook_id = $1 AND `+hookAvailable("$2")), input.HookID, w.now()))
+	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(hookSelect(input.ResolveData)+` WHERE h.hook_id = $1 AND `+hookAvailable("$2")), input.HookID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: string(input.HookID)}
 	}
@@ -251,7 +243,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 	// The hook that claims the token answers while it is readable. An
 	// expired retention counts as released without writing: the hook's row
 	// goes with the next claim of its token.
-	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData, "$2")+` WHERE h.token = $1 AND h.claims_token AND `+hookAvailable("$2")), input.Token, w.now()))
+	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(hookSelect(input.ResolveData)+` WHERE h.token = $1 AND h.claims_token AND `+hookAvailable("$2")), input.Token, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: input.Token}
 	}
@@ -268,7 +260,7 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 	}
 	descending := input.Pagination.SortOrder == worlds.SortOrderDescending
 	q.keyset(input.Pagination.Cursor, "h.hook_id", descending)
-	rows, err := w.pool.Query(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData, at)+q.clause()+order("h.hook_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
+	rows, err := w.pool.Query(ctx, w.q(hookSelect(input.ResolveData)+q.clause()+order("h.hook_id", descending)+q.limit(input.Pagination.Limit)), q.args...)
 	if err != nil {
 		return worlds.PaginatedResponse[worlds.Hook]{}, err
 	}
@@ -279,8 +271,9 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 	return keysetPage(hooks, input.Pagination.Limit, func(hook worlds.Hook) string { return string(hook.HookID) }), nil
 }
 
-// inTx runs fn in a transaction and retries serialization failures and
-// deadlocks, which Postgres may raise between concurrent row-locking writers.
+// inTx runs fn in a transaction and retries serialization failures,
+// deadlocks and lost races on a unique index, which Postgres may raise
+// between concurrent writers.
 // The notifications fn queues with notify are sent once it commits.
 func (w *World) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	for attempt := 1; ; attempt++ {
@@ -367,11 +360,6 @@ func (w *World) listEvents(ctx context.Context, runID worlds.RunID, correlationI
 	if err != nil {
 		return worlds.PaginatedResponse[worlds.Event]{}, err
 	}
-	if expired, err := w.runDataExpired(ctx, runID); err != nil {
-		return worlds.PaginatedResponse[worlds.Event]{}, err
-	} else if expired {
-		resolve = worlds.EventsResolveDataNone
-	}
 	events = worlds.ResolveEvents(events, resolve)
 	// A missing run has no events. The last page's cursor resumes after its
 	// last event.
@@ -426,21 +414,9 @@ func (q *query) keyset(cursor string, id string, descending bool) {
 	q.where(id + " " + operator + " " + q.arg(cursor))
 }
 
-// resumeContext is a hook's resume_context: the part of its run that
-// addresses the deliveries its payloads queue, as CBOR.
-type resumeContext struct {
-	DeploymentID        string            `cbor:"deploymentId"`
-	WorkflowName        string            `cbor:"workflowName"`
-	EncryptionPublicKey string            `cbor:"encryptionPublicKey,omitempty"`
-	RunSpecVersion      int               `cbor:"runSpecVersion,omitempty"`
-	WorkflowCoreVersion string            `cbor:"workflowCoreVersion,omitempty"`
-	NodeVersion         string            `cbor:"nodeVersion,omitempty"`
-	TraceCarrier        map[string]string `cbor:"traceCarrier,omitempty"`
-}
-
 func retryable(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
+	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01" || pgErr.Code == "23505" && pgErr.ConstraintName != entityCreationUnique)
 }
 
 func utc(value *time.Time) *time.Time {
@@ -513,68 +489,76 @@ func invalidCursor(cursor string) error {
 	return fmt.Errorf("%w: cursor %q", worlds.ErrInvalidArgument, cursor)
 }
 
-// runSelect selects runs as r with their payloads joined from the event log:
-// the input from run_created in slot 1 and the output or error from the
-// result slot. ResolveDataNone joins only a run_failed result, for the error.
-// at is the parameter holding the current time.
-func runSelect(resolve worlds.ResolveData, at string) string {
-	// Payloads read as NULL once the run's expired_at has passed.
-	live := runLive("r.id", at)
-	input, result, join := "ie.payload_cbor", "re.payload_cbor", " LEFT JOIN workflow.workflow_events ie ON ie.run_id = r.id AND ie.id = '"+string(worlds.EventIDForSlot(1))+"'"+live
+// noPayloads takes the place of an entity's payload columns.
+const noPayloads = "NULL::bytea, NULL::bytea, NULL::bytea"
+
+// runColumns are the columns of a run r scanRunRow reads before its input,
+// output and error.
+const runColumns = `r.id, r.name, r.status::text, r.attributes, r.deployment_id, coalesce(r.encryption_public_key, ''), coalesce(r.error_code, ''), coalesce(r.spec_version::int4, 0),
+	r.created_at, r.updated_at, r.started_at, r.completed_at, r.expired_at, r.execution_context_cbor, r.start_hook_cbor`
+
+// runSelect selects runs as r, with only the error of their payloads for
+// ResolveDataNone.
+func runSelect(resolve worlds.ResolveData) string {
+	payloads := "r.input_cbor, r.output_cbor, r.error_cbor"
 	if resolve == worlds.ResolveDataNone {
-		input, result, join = "NULL::bytea", "CASE WHEN re.type = '"+string(worlds.EventTypeRunFailed)+"' THEN re.payload_cbor END", ""
+		payloads = "NULL::bytea, NULL::bytea, r.error_cbor"
 	}
-	return "SELECT r.id, r.name, r.status::text, " + input + ", re.type, " + result + ", r.attributes, r.deployment_id, coalesce(r.encryption_public_key, ''), coalesce(r.error_code, ''), coalesce(r.spec_version, 0), r.created_at, r.updated_at, r.started_at, r.completed_at, r.expired_at, r.execution_context_cbor, r.start_hook_cbor" +
-		" FROM workflow.workflow_runs r" + join + " LEFT JOIN workflow.workflow_events re ON re.run_id = r.id AND re.id = " + slotID("r.result_slot") + live
+	return "SELECT " + runColumns + ", " + payloads + " FROM workflow.workflow_runs r"
 }
 
-// slotID is the SQL of the event ID of the slot in column.
-func slotID(column string) string {
-	return "'evnt_' || lpad(" + column + "::text, 26, '0')"
-}
-
+// scanRun reads a run as the World answers it, without its start hook's
+// metadata.
 func scanRun(row pgx.Row) (worlds.Run, error) {
-	var run worlds.Run
-	var attributes, input, result, executionContext, startHook []byte
-	var resultType *worlds.EventType
-	if err := row.Scan(&run.RunID, &run.WorkflowName, &run.Status, &input, &resultType, &result, &attributes, &run.DeploymentID, &run.EncryptionPublicKey, &run.ErrorCode, &run.SpecVersion, &run.CreatedAt, &run.UpdatedAt, &run.StartedAt, &run.CompletedAt, &run.ExpiredAt, &executionContext, &startHook); err != nil {
-		return worlds.Run{}, err
+	run, err := scanRunRow(row)
+	if run.StartHook != nil {
+		run.StartHook.Metadata = nil
+	}
+	return runtime.ToRun(run), err
+}
+
+// scanRunRow reads a run, and the columns after it into more.
+func scanRunRow(row pgx.Row, more ...any) (protocol.Run, error) {
+	var run protocol.Run
+	var createdAt, updatedAt time.Time
+	var startedAt, completedAt, expiredAt *time.Time
+	var attributes, executionContext, startHook, input, output, failure []byte
+	if err := row.Scan(append([]any{&run.RunID, &run.WorkflowName, &run.Status, &attributes, &run.DeploymentID, &run.EncryptionPublicKey, &run.ErrorCode, &run.SpecVersion,
+		&createdAt, &updatedAt, &startedAt, &completedAt, &expiredAt, &executionContext, &startHook, &input, &output, &failure}, more...)...); err != nil {
+		return protocol.Run{}, err
+	}
+	run.CreatedAt, run.UpdatedAt = timestamp(createdAt), timestamp(updatedAt)
+	run.StartedAt, run.CompletedAt, run.ExpiredAt = optionalTimestamp(startedAt), optionalTimestamp(completedAt), optionalTimestamp(expiredAt)
+	if err := json.Unmarshal(attributes, &run.Attributes); err != nil {
+		return protocol.Run{}, err
+	}
+	if err := decodeColumn(executionContext, &run.ExecutionContext); err != nil {
+		return protocol.Run{}, err
 	}
 	if len(startHook) > 0 {
-		if err := cborDecoding.Unmarshal(startHook, &run.StartHook); err != nil {
-			return worlds.Run{}, err
-		}
-		// A fractional epoch time reads back to the millisecond it was.
-		if until := run.StartHook.TokenRetentionUntil; until != nil {
-			rounded := until.Round(time.Millisecond).UTC()
-			run.StartHook.TokenRetentionUntil = &rounded
+		run.StartHook = &protocol.StartHook{}
+		if err := decodeColumn(startHook, run.StartHook); err != nil {
+			return protocol.Run{}, err
 		}
 	}
-	if input != nil {
-		data := input
-		run.Input = worlds.EventPayload(worlds.Event{EventType: worlds.EventTypeRunCreated, Data: data})
-	}
-	if resultType != nil && result != nil {
-		data := result
-		payload := worlds.EventPayload(worlds.Event{EventType: *resultType, Data: data})
-		if *resultType == worlds.EventTypeRunCompleted {
-			run.Output = payload
-		} else {
-			run.Error = payload
+	return run, decodePayloads([]payloadColumn{{input, &run.Input}, {output, &run.Output}, {failure, &run.Error}})
+}
+
+// payloadColumn is a payload's column and the field it is read into.
+type payloadColumn struct {
+	column  []byte
+	payload *protocol.Payload
+}
+
+func decodePayloads(columns []payloadColumn) error {
+	for _, value := range columns {
+		payload, err := decodePayload(value.column)
+		if err != nil {
+			return err
 		}
+		*value.payload = payload
 	}
-	run.Attributes = map[string]string{}
-	if err := json.Unmarshal(attributes, &run.Attributes); err != nil {
-		return worlds.Run{}, err
-	}
-	if len(executionContext) > 0 {
-		if err := cborDecoding.Unmarshal(executionContext, &run.ExecutionContext); err != nil {
-			return worlds.Run{}, err
-		}
-	}
-	run.CreatedAt, run.UpdatedAt = run.CreatedAt.UTC(), run.UpdatedAt.UTC()
-	run.StartedAt, run.CompletedAt, run.ExpiredAt = utc(run.StartedAt), utc(run.CompletedAt), utc(run.ExpiredAt)
-	return run, nil
+	return nil
 }
 
 func statusStrings(values []worlds.Status) []string {
@@ -585,46 +569,36 @@ func statusStrings(values []worlds.Status) []string {
 	return result
 }
 
-// stepSelect selects steps as s with their payloads joined from the event
-// log: the input from the event that created the step, the output from its
-// step_completed, and the error from its latest step_failed or
-// step_retrying. ResolveDataNone joins only the error. at is the parameter
-// holding the current time.
-func stepSelect(resolve worlds.ResolveData, at string) string {
-	input, output := "ie.type, ie.payload_cbor", "oe.payload_cbor"
-	join := " LEFT JOIN workflow.workflow_events ie ON ie.run_id = s.run_id AND ie.id = " + slotID("s.input_slot") + runLive("s.run_id", at) +
-		" LEFT JOIN workflow.workflow_events oe ON oe.run_id = s.run_id AND oe.id = " + slotID("s.output_slot") + runLive("s.run_id", at)
+// stepColumns are the columns of a step s scanStepRow reads before its
+// input, output and error.
+const stepColumns = `s.run_id, s.step_id, s.step_name, s.status::text, s.attempt, coalesce(s.spec_version, 0), s.created_at, s.updated_at, s.started_at, s.completed_at, s.retry_after`
+
+// stepSelect selects steps as s, with only the error of their payloads for
+// ResolveDataNone.
+func stepSelect(resolve worlds.ResolveData) string {
+	payloads := "s.input_cbor, s.output_cbor, s.error_cbor"
 	if resolve == worlds.ResolveDataNone {
-		input, output, join = "NULL::varchar, NULL::bytea", "NULL::bytea", ""
+		payloads = "NULL::bytea, NULL::bytea, s.error_cbor"
 	}
-	return "SELECT s.run_id, s.step_id, s.step_name, s.status::text, " + input + ", " + output + ", ee.type, ee.payload_cbor, s.attempt, s.created_at, s.updated_at, s.started_at, s.completed_at, s.retry_after, coalesce(s.spec_version, 0)" +
-		" FROM workflow.workflow_steps s" + join + " LEFT JOIN workflow.workflow_events ee ON ee.run_id = s.run_id AND ee.id = " + slotID("s.error_slot") + runLive("s.run_id", at)
+	return "SELECT " + stepColumns + ", " + payloads + " FROM workflow.workflow_steps s"
 }
 
 func scanStep(row pgx.Row) (worlds.Step, error) {
-	var step worlds.Step
+	step, err := scanStepRow(row)
+	return runtime.ToStep(step), err
+}
+
+func scanStepRow(row pgx.Row) (protocol.Step, error) {
+	var step protocol.Step
+	var createdAt, updatedAt time.Time
+	var startedAt, completedAt, retryAfter *time.Time
 	var input, output, failure []byte
-	var inputType, errorType *worlds.EventType
-	if err := row.Scan(&step.RunID, &step.StepID, &step.StepName, &step.Status, &inputType, &input, &output, &errorType, &failure, &step.Attempt, &step.CreatedAt, &step.UpdatedAt, &step.StartedAt, &step.CompletedAt, &step.RetryAfter, &step.SpecVersion); err != nil {
-		return worlds.Step{}, err
+	if err := row.Scan(&step.RunID, &step.StepID, &step.StepName, &step.Status, &step.Attempt, &step.SpecVersion, &createdAt, &updatedAt, &startedAt, &completedAt, &retryAfter, &input, &output, &failure); err != nil {
+		return protocol.Step{}, err
 	}
-	if inputType != nil && input != nil {
-		// The input slot holds a step_created, or the step_started that
-		// created an inline step.
-		data := input
-		step.Input = worlds.EventPayload(worlds.Event{EventType: *inputType, Data: data})
-	}
-	if output != nil {
-		data := output
-		step.Output = worlds.EventPayload(worlds.Event{EventType: worlds.EventTypeStepCompleted, Data: data})
-	}
-	if errorType != nil && failure != nil {
-		data := failure
-		step.Error = worlds.EventPayload(worlds.Event{EventType: *errorType, Data: data})
-	}
-	step.CreatedAt, step.UpdatedAt = step.CreatedAt.UTC(), step.UpdatedAt.UTC()
-	step.StartedAt, step.CompletedAt, step.RetryAfter = utc(step.StartedAt), utc(step.CompletedAt), utc(step.RetryAfter)
-	return step, nil
+	step.CreatedAt, step.UpdatedAt = timestamp(createdAt), timestamp(updatedAt)
+	step.StartedAt, step.CompletedAt, step.RetryAfter = optionalTimestamp(startedAt), optionalTimestamp(completedAt), optionalTimestamp(retryAfter)
+	return step, decodePayloads([]payloadColumn{{input, &step.Input}, {output, &step.Output}, {failure, &step.Error}})
 }
 
 // checkRequest refuses, before the native core decides it, an event the
@@ -681,9 +655,10 @@ func scanEvent(row pgx.Row) (worlds.Event, error) {
 	if consumedThrough != nil {
 		event.ConsumedThrough = new(uint64(*consumedThrough))
 	}
-	event.Data = data
 	event.CreatedAt = event.CreatedAt.UTC()
-	return event, nil
+	var err error
+	event.Data, err = decodeCBOR(data)
+	return event, err
 }
 
 // slotOf returns the slot of an event ID, or 0 for none.
@@ -702,14 +677,6 @@ func nullable(value string) *string {
 	return &value
 }
 
-// nullableBytes returns value, or NULL for empty bytes.
-func nullableBytes(value []byte) any {
-	if len(value) == 0 {
-		return nil
-	}
-	return value
-}
-
 // hookAvailable is the condition on hooks h under which a hook is readable
 // at the time the argument at names: while its token retention lasts or its
 // run is unfinished.
@@ -717,65 +684,41 @@ func hookAvailable(at string) string {
 	return "(h.token_retention_until > " + at + " OR EXISTS (SELECT 1 FROM workflow.workflow_runs ar WHERE ar.id = h.run_id AND ar.status IN ('pending', 'running')))"
 }
 
-// hookColumns are the columns scanHook reads from hooks as h, with the
-// metadata from the event hookJoin joins, unless resolve is ResolveDataNone.
-func hookColumns(resolve worlds.ResolveData) string {
-	metadata := "me.type, me.payload_cbor"
+// hookSelect selects hooks as h, without their metadata for
+// ResolveDataNone.
+func hookSelect(resolve worlds.ResolveData) string {
+	metadata := "h.metadata_cbor"
 	if resolve == worlds.ResolveDataNone {
-		metadata = "NULL::varchar, NULL::bytea"
+		metadata = "NULL::bytea"
 	}
-	return "h.hook_id, h.run_id, h.resume_context, h.token, " + metadata + ", coalesce(h.is_webhook, false), coalesce(h.is_system, false), h.created_at, h.token_retention_until, h.claimed_from, coalesce(h.spec_version, 0)"
-}
-
-// hookJoin joins the event holding the hook's metadata, its hook_created or
-// its run's run_created for a start hook, unless resolve is
-// ResolveDataNone. at is the parameter holding the current time.
-func hookJoin(resolve worlds.ResolveData, at string) string {
-	if resolve == worlds.ResolveDataNone {
-		return ""
-	}
-	return " LEFT JOIN workflow.workflow_events me ON me.run_id = h.run_id AND me.id = 'evnt_' || lpad(h.metadata_slot::text, 26, '0')" + runLive("h.run_id", at)
+	return "SELECT h.hook_id, h.run_id, h.token, h.resume_context, " + metadata + ", coalesce(h.is_webhook, true), coalesce(h.is_system, false), h.created_at, h.token_retention_until, h.claimed_from, coalesce(h.spec_version, 0) FROM workflow.workflow_hooks h"
 }
 
 func scanHook(row pgx.Row) (worlds.Hook, error) {
-	var hook worlds.Hook
-	var metadataType *worlds.EventType
-	var resume, metadata, claimed []byte
-	if err := row.Scan(&hook.HookID, &hook.RunID, &resume, &hook.Token, &metadataType, &metadata, &hook.IsWebhook, &hook.IsSystem, &hook.CreatedAt, &hook.TokenRetentionUntil, &claimed, &hook.SpecVersion); err != nil {
+	hook, err := scanHookRow(row)
+	if err != nil {
 		return worlds.Hook{}, err
 	}
-	if len(resume) > 0 {
-		var decoded resumeContext
-		if err := cbor.Unmarshal(resume, &decoded); err != nil {
-			return worlds.Hook{}, fmt.Errorf("workflow/postgres: hook %s resume_context: %w", hook.HookID, err)
-		}
-		hook.ResumeContext = worlds.HookResumeContext(decoded)
-	}
-	if metadataType != nil && metadata != nil {
-		data := metadata
-		if *metadataType == worlds.EventTypeRunCreated {
-			// A start hook's metadata is in its run's run_created.
-			if start := worlds.RunStartHook(data); start != nil {
-				hook.Metadata = start.Metadata
-			}
-		} else {
-			hook.Metadata = worlds.EventPayload(worlds.Event{EventType: *metadataType, Data: data})
-		}
-	}
-	if len(claimed) > 0 {
-		if err := cborDecoding.Unmarshal(claimed, &hook.ClaimedFrom); err != nil {
-			return worlds.Hook{}, err
-		}
-	}
-	hook.CreatedAt, hook.TokenRetentionUntil = hook.CreatedAt.UTC(), utc(hook.TokenRetentionUntil)
-	return hook, nil
+	return runtime.ToHook(hook), nil
 }
 
-// encodeResumeContext returns a hook's resume_context.
-func encodeResumeContext(resume worlds.HookResumeContext) []byte {
-	encoded, err := cbor.Marshal(resumeContext(resume))
-	if err != nil {
-		panic(err) // A struct of strings, an int and a string map always encodes.
+func scanHookRow(row pgx.Row) (protocol.Hook, error) {
+	hook := protocol.Hook{ResumeContext: &protocol.HookResumeContext{}}
+	var createdAt time.Time
+	var retentionUntil *time.Time
+	var resume, metadata, claimed []byte
+	if err := row.Scan(&hook.HookID, &hook.RunID, &hook.Token, &resume, &metadata, &hook.IsWebhook, &hook.IsSystem, &createdAt, &retentionUntil, &claimed, &hook.SpecVersion); err != nil {
+		return protocol.Hook{}, err
 	}
-	return encoded
+	hook.CreatedAt, hook.TokenRetentionUntil = timestamp(createdAt), optionalTimestamp(retentionUntil)
+	if err := decodeColumn(resume, hook.ResumeContext); err != nil {
+		return protocol.Hook{}, fmt.Errorf("workflow/postgres: hook %s resume_context: %w", hook.HookID, err)
+	}
+	if len(claimed) > 0 {
+		hook.ClaimedFrom = &protocol.HookForceClaim{}
+		if err := decodeColumn(claimed, hook.ClaimedFrom); err != nil {
+			return protocol.Hook{}, err
+		}
+	}
+	return hook, decodePayloads([]payloadColumn{{metadata, &hook.Metadata}})
 }

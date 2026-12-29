@@ -1,61 +1,24 @@
--- The tables are the Workflow SDK's Postgres World tables, in the World's
--- schema, which every statement names as workflow and qualifier rewrites.
--- They differ where Go needs it:
---   - Payloads are stored once, in the events. The run, step, and hook views
---     name the slots of the events carrying them, and reads join
---     workflow_events. A run's input is always slot 1, its run_created.
---   - An event's data is payload_cbor, as the SDK keeps it, holding the
---     event data CBOR the native core writes: payloads are byte strings and
---     times Unix milliseconds. There is no jsonb payload twin.
---   - Steps are keyed by run and step: the World rules read a step by its
---     run and step ID, and a step ID is unique only within its run. That key
---     leads with the run, so there is no separate index on a step's run.
---   - Hooks fill in resume_context, the run's workflow, deployment, public
---     key, and spec version, which wake the run, where the SDK leaves it
---     empty, and have no owner_id, project_id, or environment.
---   - workflow_runs.data_purged records that a run's rows no longer hold its
---     data, so the World rules do not purge it again, and
---     workflow_runs_data_expiry_idx finds the runs whose expired_at deadline
---     has passed with their data still there.
---   - There are no snapshot, invocation, dynamic workflow code, job lock
---     holder, delivery lease, or graphile-worker tables, and runs carry no
---     job or app prefix and no wake_pending. workflow_queue is Go's own
---     queue, workflow_settings holds its key, and workflow_lock_ticks names
---     the scope, key, and deployment of each lock tick.
---   - A rate limit key, lock key, lock call, and lock tick's scope is the
---     World's schema name, the World rules' tag.
---   - A lock key's state is json rather than jsonb, which keeps the order
---     of its entries, a JSON object's keys.
---   - workflow_events has no workflow_events_entity_creation_unique: the
---     World rules append an attr_set from a step or another non-workflow
---     writer whatever its correlation ID, so that index would refuse what
---     they accept. Beside the SDK's correlation_id index, workflow_events
---     has one on (run_id, correlation_id, id) for the reads of a run's
---     events by correlation ID.
---
--- The World rules' records live in these tables: a token's owner is the
--- hook row that claims it (claims_token), a committed hook resume is its
--- hook_received event, with its digest, a disposal is the hook's
--- hook_disposed event, and a refused start hook admission is a rejected
--- workflow_start_hook_admissions row.
-
 CREATE TYPE workflow.status AS ENUM ('pending', 'running', 'completed', 'failed', 'cancelled');
 CREATE TYPE workflow.step_status AS ENUM ('pending', 'running', 'completed', 'failed', 'cancelled');
 CREATE TYPE workflow.wait_status AS ENUM ('waiting', 'completed');
 
 CREATE TABLE workflow.workflow_runs (
 	id varchar PRIMARY KEY,
-	deployment_id varchar NOT NULL DEFAULT '',
+	output_cbor bytea,
+	deployment_id varchar NOT NULL,
 	status workflow.status NOT NULL,
 	name varchar NOT NULL,
-	spec_version integer,
+	spec_version varchar,
 	execution_context_cbor bytea,
+	input_cbor bytea,
+	error_cbor bytea,
 	error_code varchar,
 	attributes jsonb NOT NULL DEFAULT '{}'::jsonb,
 	encryption_public_key varchar,
+	job_prefix varchar,
+	app_prefix varchar,
+	wake_pending boolean NOT NULL DEFAULT false,
 	start_hook_cbor bytea,
-	result_slot bigint,
-	data_purged boolean NOT NULL DEFAULT false,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	updated_at timestamptz NOT NULL DEFAULT now(),
 	completed_at timestamptz,
@@ -64,12 +27,11 @@ CREATE TABLE workflow.workflow_runs (
 );
 CREATE INDEX workflow_runs_name_index ON workflow.workflow_runs (name);
 CREATE INDEX workflow_runs_status_index ON workflow.workflow_runs (status);
-CREATE INDEX workflow_runs_retention_idx ON workflow.workflow_runs (completed_at) WHERE completed_at IS NOT NULL;
-CREATE INDEX workflow_runs_data_expiry_idx ON workflow.workflow_runs (expired_at) WHERE expired_at IS NOT NULL AND NOT data_purged;
+CREATE INDEX workflow_runs_retention_idx ON workflow.workflow_runs (completed_at)
+	WHERE completed_at IS NOT NULL;
+CREATE INDEX workflow_runs_data_retention_idx ON workflow.workflow_runs (completed_at)
+	WHERE completed_at IS NOT NULL AND expired_at IS NULL;
 
--- A committed hook resume is its hook_received, which records the
--- payload's digest, and a hook's disposal is its hook_disposed, found by its
--- correlation ID.
 CREATE TABLE workflow.workflow_events (
 	id varchar NOT NULL,
 	type varchar NOT NULL,
@@ -84,102 +46,17 @@ CREATE TABLE workflow.workflow_events (
 	PRIMARY KEY (run_id, id)
 );
 CREATE INDEX workflow_events_correlation_id_index ON workflow.workflow_events (correlation_id);
-CREATE INDEX workflow_events_correlation_index ON workflow.workflow_events (run_id, correlation_id, id);
+CREATE INDEX workflow_events_run_correlation_index ON workflow.workflow_events (run_id, correlation_id, id);
+CREATE UNIQUE INDEX workflow_events_entity_creation_unique ON workflow.workflow_events (run_id, correlation_id, type)
+	WHERE type IN ('step_created', 'hook_created', 'wait_created', 'attr_set');
 CREATE UNIQUE INDEX workflow_events_hook_resume_unique ON workflow.workflow_events (run_id, resume_id)
 	WHERE type = 'hook_received' AND resume_id IS NOT NULL;
 
--- The in-band writer fence of a run: positions accepted from in-band
--- writes, run_created included. A run's next position is its highest event
--- id plus one, read under this row's lock.
 CREATE TABLE workflow.workflow_event_slots (
 	run_id varchar PRIMARY KEY,
 	seq_in_band integer NOT NULL DEFAULT 1
 );
 
--- A start hook candidate's decision: accepted, written with the run it
--- admits, or rejected because conflicting_run_id held its token.
-CREATE TABLE workflow.workflow_start_hook_admissions (
-	run_id varchar PRIMARY KEY,
-	token varchar NOT NULL,
-	decision varchar NOT NULL,
-	conflicting_run_id varchar,
-	created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX workflow_start_hook_admissions_created_at_index ON workflow.workflow_start_hook_admissions (created_at);
-
-CREATE TABLE workflow.workflow_steps (
-	run_id varchar NOT NULL,
-	step_id varchar NOT NULL,
-	step_name varchar NOT NULL,
-	status workflow.step_status NOT NULL,
-	input_slot bigint NOT NULL,
-	output_slot bigint,
-	error_slot bigint,
-	attempt integer NOT NULL DEFAULT 0,
-	started_at timestamptz,
-	completed_at timestamptz,
-	created_at timestamptz NOT NULL DEFAULT now(),
-	updated_at timestamptz NOT NULL DEFAULT now(),
-	retry_after timestamptz,
-	spec_version integer,
-	PRIMARY KEY (run_id, step_id)
-);
-CREATE INDEX workflow_steps_status_index ON workflow.workflow_steps (status);
-
--- A token's owner is the hook row that claims it, with its retention.
-CREATE TABLE workflow.workflow_hooks (
-	run_id varchar NOT NULL,
-	hook_id varchar PRIMARY KEY,
-	token varchar NOT NULL,
-	created_at timestamptz NOT NULL DEFAULT now(),
-	token_retention_until timestamptz,
-	metadata_slot bigint NOT NULL,
-	spec_version integer,
-	is_webhook boolean DEFAULT true,
-	is_system boolean DEFAULT false,
-	claimed_from bytea,
-	claims_token boolean NOT NULL DEFAULT false,
-	resume_context bytea
-);
-CREATE INDEX workflow_hooks_run_id_index ON workflow.workflow_hooks (run_id);
-CREATE INDEX workflow_hooks_token_index ON workflow.workflow_hooks (token);
-CREATE UNIQUE INDEX workflow_hooks_token_claim_unique ON workflow.workflow_hooks (token) WHERE claims_token;
-
-CREATE TABLE workflow.workflow_waits (
-	wait_id varchar PRIMARY KEY,
-	run_id varchar NOT NULL,
-	status workflow.wait_status NOT NULL,
-	resume_at timestamptz,
-	completed_at timestamptz,
-	created_at timestamptz NOT NULL DEFAULT now(),
-	updated_at timestamptz NOT NULL DEFAULT now(),
-	spec_version integer
-);
-CREATE INDEX workflow_waits_run_id_index ON workflow.workflow_waits (run_id);
-
--- A stream's chunks are ordered by their chnk_<ULID> id. An eof chunk, with
--- empty data, closes the stream. Every chunk is written with its run.
-CREATE TABLE workflow.workflow_stream_chunks (
-	id varchar NOT NULL,
-	stream_id varchar NOT NULL,
-	run_id varchar,
-	data bytea NOT NULL,
-	created_at timestamptz NOT NULL DEFAULT now(),
-	eof boolean NOT NULL,
-	PRIMARY KEY (stream_id, id)
-);
-CREATE INDEX workflow_stream_chunks_run_id_index ON workflow.workflow_stream_chunks (run_id);
-
--- The runs Config.MetadataRetention deleted, so a late message for one is
--- refused instead of creating it again.
-CREATE TABLE workflow.workflow_swept_runs (
-	run_id varchar PRIMARY KEY,
-	swept_at timestamptz NOT NULL DEFAULT now()
-);
-
--- A rate limit key's next free slot, GCRA's tat, in microseconds since the
--- Unix epoch. NULL is an idle key, the same as no row: a reservation inserts
--- the row before it locks it.
 CREATE TABLE workflow.workflow_rate_limits (
 	scope varchar NOT NULL,
 	key varchar NOT NULL,
@@ -187,19 +64,13 @@ CREATE TABLE workflow.workflow_rate_limits (
 	PRIMARY KEY (scope, key)
 );
 
--- A lock key's worlds.LockKeyState: its open calls and counters, as JSON
--- that keeps the order of its entries. A write on a key inserts the row if
--- missing, then locks it before it reads the state. Never deleted, so a
--- key's fencing tokens only go up.
 CREATE TABLE workflow.workflow_lock_keys (
 	scope varchar NOT NULL,
 	key varchar NOT NULL,
-	state json NOT NULL,
+	state jsonb NOT NULL,
 	PRIMARY KEY (scope, key)
 );
 
--- Each lock call of a run: its key, so the run's end closes them all, what
--- it asked for, and, once it ended, how, for as long as its run lives.
 CREATE TABLE workflow.workflow_lock_calls (
 	run_id varchar NOT NULL,
 	correlation_id varchar NOT NULL,
@@ -213,14 +84,107 @@ CREATE TABLE workflow.workflow_lock_calls (
 	PRIMARY KEY (run_id, correlation_id)
 );
 
--- The lock ticks the World named: the scope, key and deployment whose queue
--- each serves.
-CREATE TABLE workflow.workflow_lock_ticks (
-	id varchar PRIMARY KEY,
-	scope varchar NOT NULL,
-	key varchar NOT NULL,
-	deployment_id varchar NOT NULL
+CREATE TABLE workflow.workflow_start_hook_admissions (
+	run_id varchar PRIMARY KEY,
+	token varchar NOT NULL,
+	decision varchar NOT NULL,
+	conflicting_run_id varchar,
+	created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX workflow_start_hook_admissions_created_at_index
+	ON workflow.workflow_start_hook_admissions (created_at);
+
+CREATE TABLE workflow.workflow_steps (
+	run_id varchar NOT NULL,
+	step_id varchar PRIMARY KEY,
+	step_name varchar NOT NULL,
+	status workflow.step_status NOT NULL,
+	input_cbor bytea,
+	output_cbor bytea,
+	error_cbor bytea,
+	attempt integer NOT NULL,
+	started_at timestamptz,
+	completed_at timestamptz,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	retry_after timestamptz,
+	spec_version integer
+);
+CREATE INDEX workflow_steps_run_id_index ON workflow.workflow_steps (run_id);
+CREATE INDEX workflow_steps_status_index ON workflow.workflow_steps (status);
+
+CREATE TABLE workflow.workflow_hooks (
+	run_id varchar NOT NULL,
+	hook_id varchar PRIMARY KEY,
+	token varchar NOT NULL,
+	owner_id varchar NOT NULL,
+	project_id varchar NOT NULL,
+	environment varchar NOT NULL,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	token_retention_until timestamptz,
+	metadata_cbor bytea,
+	spec_version integer,
+	is_webhook boolean DEFAULT true,
+	is_system boolean DEFAULT false,
+	resume_context bytea,
+	claimed_from bytea,
+	claims_token boolean NOT NULL DEFAULT false
+);
+CREATE INDEX workflow_hooks_run_id_index ON workflow.workflow_hooks (run_id);
+CREATE INDEX workflow_hooks_token_index ON workflow.workflow_hooks (token);
+CREATE UNIQUE INDEX workflow_hooks_token_claim_unique ON workflow.workflow_hooks (token)
+	WHERE claims_token;
+
+CREATE TABLE workflow.workflow_waits (
+	wait_id varchar PRIMARY KEY,
+	run_id varchar NOT NULL,
+	status workflow.wait_status NOT NULL,
+	resume_at timestamptz,
+	completed_at timestamptz,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	updated_at timestamptz NOT NULL DEFAULT now(),
+	spec_version integer
+);
+CREATE INDEX workflow_waits_run_id_index ON workflow.workflow_waits (run_id);
+
+CREATE TABLE workflow.workflow_stream_chunks (
+	id varchar NOT NULL,
+	stream_id varchar NOT NULL,
+	run_id varchar,
+	data bytea NOT NULL,
+	created_at timestamptz NOT NULL DEFAULT now(),
+	eof boolean NOT NULL,
+	PRIMARY KEY (stream_id, id)
+);
+CREATE INDEX workflow_stream_chunks_run_id_index ON workflow.workflow_stream_chunks (run_id);
+
+CREATE TABLE workflow.workflow_swept_runs (
+	run_id varchar PRIMARY KEY,
+	swept_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE workflow.workflow_run_delivery_leases (
+	run_id varchar PRIMARY KEY,
+	owner_job_id bigint NOT NULL,
+	wake jsonb,
+	wake_resume boolean NOT NULL DEFAULT false,
+	deferred jsonb NOT NULL DEFAULT '[]'::jsonb,
+	claimed_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE workflow.workflow_job_lock_holders (
+	worker_id text PRIMARY KEY,
+	renewed_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE workflow.workflow_stream_writers (
+	stream_id varchar NOT NULL,
+	writer_id varchar NOT NULL,
+	run_id varchar NOT NULL,
+	stored bigint NOT NULL,
+	PRIMARY KEY (stream_id, writer_id)
+);
+CREATE INDEX workflow_stream_writers_run_id_index ON workflow.workflow_stream_writers (run_id);
 
 -- A queue row keeps its message across redeliveries: payload holds the SDK
 -- queue name, message and options, with the message's creation time and the

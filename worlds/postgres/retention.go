@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"math"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,11 +49,12 @@ func (w *World) retentionLoop(ctx context.Context) {
 	}
 }
 
-// expireDue calls runs.expire, through ExpireRun, for each run the World's
-// indexes find due, a batch at a time, until a batch is short or changes
+// expireDue deletes the data that is due, then calls runs.expire, through
+// ExpireRun, for each run the World's indexes find due, a batch at a time, until a batch is short or changes
 // nothing, and wakes the runs of the waiting calls the expiries handed
 // slots to.
 func (w *World) expireDue(ctx context.Context) {
+	w.deleteDueData(ctx)
 	for ctx.Err() == nil {
 		ids, err := w.dueRuns(ctx)
 		if err != nil {
@@ -72,7 +72,7 @@ func (w *World) expireDue(ctx context.Context) {
 				}
 				continue
 			}
-			changed = changed || expired.Purged || expired.Deleted || expired.HooksDeleted > 0
+			changed = changed || expired.Deleted || expired.HooksDeleted > 0
 		}
 		if len(ids) < expireBatch || !changed {
 			return
@@ -80,20 +80,47 @@ func (w *World) expireDue(ctx context.Context) {
 	}
 }
 
-// dueRuns returns up to expireBatch runs that may have something due, by
-// ID: runs whose expired_at has passed and whose rows still hold their data,
-// with Config.MetadataRetention runs that ended that long ago and hold no
-// hook whose token is still retained, and ended runs with a hook whose token
-// retention has ended.
+// deleteDueData deletes the data of the runs that ended Config.DataRetention
+// ago, a batch at a time, until a batch is short or deletes nothing.
+func (w *World) deleteDueData(ctx context.Context) {
+	for w.dataRetention > 0 && ctx.Err() == nil {
+		var result worlds.RunsDeleteDataManyResult
+		ids, err := w.runsWithDueData(ctx)
+		if err == nil && len(ids) > 0 {
+			result, err = runtime.DeleteRunsData(ctx, w, worlds.RunsDeleteDataManyInput{RunIDs: ids})
+		}
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("workflow/postgres: delete the data of ended runs failed", "error", err)
+		}
+		if err != nil || len(ids) < expireBatch || result.Summary.Deleted == 0 {
+			return
+		}
+	}
+}
+
+// runsWithDueData returns up to expireBatch runs that ended
+// Config.DataRetention ago and still have their data, by when they ended.
+func (w *World) runsWithDueData(ctx context.Context) ([]worlds.RunID, error) {
+	rows, err := w.pool.Query(ctx, w.q(`SELECT id FROM workflow.workflow_runs
+		WHERE completed_at IS NOT NULL AND expired_at IS NULL AND completed_at <= $1 ORDER BY completed_at LIMIT $2`), w.now().Add(-w.dataRetention), expireBatch)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[worlds.RunID])
+}
+
+// dueRuns returns up to expireBatch runs runs.expire may have something due
+// for, by ID: with Config.MetadataRetention runs that ended that long ago
+// and hold no hook whose token is still retained, and ended runs with a hook
+// whose token retention has ended.
 func (w *World) dueRuns(ctx context.Context) ([]worlds.RunID, error) {
 	now := w.now()
-	query := `(SELECT id FROM workflow.workflow_runs WHERE expired_at <= $1 AND NOT data_purged ORDER BY id LIMIT $2)
-		UNION (SELECT h.run_id FROM workflow.workflow_hooks h JOIN workflow.workflow_runs r ON r.id = h.run_id
-			WHERE h.token_retention_until <= $1 AND r.status IN ('completed', 'failed', 'cancelled') ORDER BY h.run_id LIMIT $2)`
+	query := `SELECT h.run_id FROM workflow.workflow_hooks h JOIN workflow.workflow_runs r ON r.id = h.run_id
+		WHERE h.token_retention_until <= $1 AND r.status IN ('completed', 'failed', 'cancelled')`
 	args := []any{now, expireBatch}
 	if retention := w.limits.MetadataRetention; retention > 0 {
-		query += ` UNION (SELECT r.id FROM workflow.workflow_runs r WHERE r.completed_at < $3 AND r.status IN ('completed', 'failed', 'cancelled')
-			AND NOT EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id AND h.token_retention_until > $1) ORDER BY r.id LIMIT $2)`
+		query += ` UNION SELECT r.id FROM workflow.workflow_runs r WHERE r.completed_at < $3 AND r.status IN ('completed', 'failed', 'cancelled')
+			AND NOT EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id AND h.token_retention_until > $1)`
 		args = append(args, now.Add(-retention))
 	}
 	rows, err := w.pool.Query(ctx, w.q(query+` ORDER BY 1 LIMIT $2`), args...)
@@ -158,21 +185,21 @@ func (w *World) runSwept(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (bo
 	return swept, err
 }
 
-// purgeRunData deletes a run's data in tx, which holds the run's lock,
-// after the write that marked the run's data purged: the payloads in its
-// events, which are also its run, step, and hook payloads, and its streams'
+// purgeRunData deletes a run's data in tx, which holds the run's lock: its
+// payloads, its steps' and hooks', those in its events, and its streams'
 // chunks, leaving each stream empty and closed. A stream write takes the
 // run's row lock to read expired_at, so it waits for the purge.
 func (w *World) purgeRunData(ctx context.Context, tx pgx.Tx, runID worlds.RunID) error {
-	// Event data is CBOR, so its payloads are scrubbed here rather than in
-	// SQL, keeping the metadata worlds.ScrubEventData keeps.
-	fields := worlds.EventPayloadFields()
-	types := make([]string, 0, len(fields))
-	for eventType := range fields {
-		types = append(types, string(eventType))
+	for _, statement := range []string{
+		`UPDATE workflow.workflow_runs SET input_cbor = NULL, output_cbor = NULL, error_cbor = NULL WHERE id = $1`,
+		`UPDATE workflow.workflow_steps SET input_cbor = NULL, output_cbor = NULL, error_cbor = NULL WHERE run_id = $1`,
+		`UPDATE workflow.workflow_hooks SET metadata_cbor = NULL WHERE run_id = $1`,
+	} {
+		if _, err := tx.Exec(ctx, w.q(statement), runID); err != nil {
+			return err
+		}
 	}
-	slices.Sort(types)
-	rows, err := tx.Query(ctx, w.q(`SELECT `+eventColumns+` FROM workflow.workflow_events WHERE run_id = $1 AND payload_cbor IS NOT NULL AND type = ANY($2) FOR UPDATE`), runID, types)
+	rows, err := tx.Query(ctx, w.q(`SELECT `+eventColumns+` FROM workflow.workflow_events WHERE run_id = $1 AND payload_cbor IS NOT NULL`), runID)
 	if err != nil {
 		return err
 	}
@@ -180,39 +207,36 @@ func (w *World) purgeRunData(ctx context.Context, tx pgx.Tx, runID worlds.RunID)
 	if err != nil {
 		return err
 	}
+	if err := w.scrubEvents(ctx, tx, events); err != nil {
+		return err
+	}
+	return w.purgeStreams(ctx, tx, runID)
+}
+
+// scrubEvents deletes the payloads of events in tx, keeping the metadata
+// worlds.ScrubEventData keeps.
+func (w *World) scrubEvents(ctx context.Context, tx pgx.Tx, events []worlds.Event) error {
+	batch := &pgx.Batch{}
 	for _, event := range events {
 		scrubbed := worlds.ScrubEventData(event.EventType, event.Data)
 		if bytes.Equal(scrubbed, event.Data) {
 			continue
 		}
-		if _, err := tx.Exec(ctx, w.q(`UPDATE workflow.workflow_events SET payload_cbor = $3 WHERE run_id = $1 AND id = $2`), runID, event.EventID, nullableBytes(scrubbed)); err != nil {
+		data, err := encodeCBOR(scrubbed)
+		if err != nil {
 			return err
 		}
+		batch.Queue(w.q(`UPDATE workflow.workflow_events SET payload_cbor = $3 WHERE run_id = $1 AND id = $2`), event.RunID, event.EventID, data)
 	}
-	return w.purgeStreams(ctx, tx, runID)
+	return tx.SendBatch(ctx, batch).Close()
 }
 
-// runDataExpired reports whether a run's data is gone: its expired_at has
-// passed. A run that does not exist has no data to hide.
-func (w *World) runDataExpired(ctx context.Context, runID worlds.RunID) (bool, error) {
-	var expired bool
-	err := w.pool.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= $2, false) FROM workflow.workflow_runs WHERE id = $1`), runID, w.now()).Scan(&expired)
-	if err == pgx.ErrNoRows {
-		return false, nil
-	}
-	return expired, err
-}
-
-// The World rules decide retention. The write that ends a run sets its
-// expired_at Config.DataRetention after its end, and runs.expire, which
-// Worker calls for each run its indexes find due, deletes the run's data
-// once that has passed: the run, step, event, and hook rows stay, the
-// payloads in its events go, its streams are left empty and closed, and
-// data_purged records that its rows no longer hold its data. Reads hide a
-// run's payloads once expired_at has passed, so the deadline takes effect
-// before Worker gets to it.
+// Worker deletes the data of each run that ended Config.DataRetention ago,
+// as runs.deleteData decides it: the run, step, event and hook rows stay,
+// their payloads go, its streams are left empty and closed, and expired_at
+// records when.
 //
-// runs.expire also deletes a run's hooks whose token retention has ended,
+// runs.expire deletes a run's hooks whose token retention has ended,
 // and, Config.MetadataRetention after the run ended, or once its last
 // retained token's retention ends, the run with every row of it. Its ID is
 // then recorded in workflow_swept_runs, as the Workflow SDK's world-postgres
@@ -242,15 +266,4 @@ func retentionSetting(option, env string, configured time.Duration) (time.Durati
 		return 0, fmt.Errorf("workflow/postgres: %s must be a positive number of days, got %q", env, raw)
 	}
 	return time.Duration(days * float64(24*time.Hour)), nil
-}
-
-// runLive is a join condition that holds while the run named by column has
-// its data at the time the parameter at holds, so payloads joined under it
-// read as NULL once the run's expired_at has passed. With no at it is
-// empty: the reader knows the run's data is there.
-func runLive(column, at string) string {
-	if at == "" {
-		return ""
-	}
-	return " AND NOT EXISTS (SELECT 1 FROM workflow.workflow_runs xr WHERE xr.id = " + column + " AND xr.expired_at <= " + at + ")"
 }

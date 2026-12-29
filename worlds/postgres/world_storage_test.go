@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -603,7 +604,7 @@ func TestRateWritesAreRefused(t *testing.T) {
 		t.Fatalf("rate_failed = %v", err)
 	}
 	older := startRun(t, world, "")
-	if _, err := world.pool.Exec(ctx, `UPDATE workflow_runs SET spec_version = $2 WHERE id = $1`, older, worlds.SpecVersion); err != nil {
+	if _, err := world.pool.Exec(ctx, `UPDATE workflow_runs SET spec_version = $2 WHERE id = $1`, older, strconv.Itoa(worlds.SpecVersion)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := writeInBand(t, world, older, worlds.EventTypeRateCreated, "rate", rateCreated("key", time.Second, deadline)); !errors.Is(err, worlds.ErrEventInvalid) {

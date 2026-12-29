@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -49,9 +50,9 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 	var recovered []worlds.RunID
 	for name, value := range runs {
 		id := worlds.NewRunID()
-		exec(`INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, $2, $3, $4, 'dpl_1')`, id, value.status, name, value.spec)
+		exec(`INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, $2, $3, $4, 'dpl_1')`, id, value.status, name, strconv.Itoa(value.spec))
 		if value.hook {
-			exec(`INSERT INTO workflow_hooks (run_id, hook_id, token, metadata_slot, resume_context) VALUES ($1, $2, $2, 1, '')`, id, "hook_"+string(id))
+			exec(`INSERT INTO workflow_hooks (run_id, hook_id, token, owner_id, project_id, environment) VALUES ($1, $2, $2, '', '', '')`, id, "hook_"+string(id))
 		}
 		switch value.wait {
 		case "future":
@@ -60,7 +61,7 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 			exec(`INSERT INTO workflow_waits (wait_id, run_id, status, resume_at) VALUES ($1, $2, 'waiting', now() - interval '1 second')`, "wait_"+string(id), id)
 		}
 		if value.step != "" {
-			exec(`INSERT INTO workflow_steps (run_id, step_id, step_name, status, input_slot) VALUES ($1, 'step_a', 'step', $2, 1)`, id, value.step)
+			exec(`INSERT INTO workflow_steps (run_id, step_id, step_name, status, attempt) VALUES ($1, $2, 'step', $3, 1)`, id, "step_"+string(id), value.step)
 		}
 		switch value.flow {
 		case "due":
@@ -149,7 +150,7 @@ func TestWorkerRecoversActiveRuns(t *testing.T) {
 		world := testWorld(t, testPool(t, url, schema), Config{DisableRecoverActiveRuns: skip})
 		ctx := context.Background()
 		id := worlds.NewRunID()
-		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version) VALUES ($1, 'running', 'wf', 9)`, id); err != nil {
+		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, 'running', 'wf', '9', '')`, id); err != nil {
 			t.Fatal(err)
 		}
 		if err := world.recoverOnce(ctx); err != nil {
@@ -166,7 +167,7 @@ func TestSDKRecoveryQueuesNothingWithoutActiveRuns(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
 	ctx := context.Background()
-	if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version) VALUES ($1, 'completed', 'wf', 9)`, worlds.NewRunID()); err != nil {
+	if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, 'completed', 'wf', '9', '')`, worlds.NewRunID()); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.recoverActiveRuns(ctx); err != nil {
@@ -186,7 +187,7 @@ func TestSDKRecoveryQueuesEveryActiveRun(t *testing.T) {
 	for i := range 250 {
 		id := worlds.NewRunID()
 		status := []string{"pending", "running"}[i%2]
-		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version) VALUES ($1, $2, 'wf', 9)`, id, status); err != nil {
+		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, $2, 'wf', '9', '')`, id, status); err != nil {
 			t.Fatal(err)
 		}
 		want[id] = true
@@ -213,7 +214,7 @@ func TestSDKRecoveryStampsEachFlowWithItsRunsSpecVersion(t *testing.T) {
 	// 9 is the single-orchestrator spec version, and 8 the one before it.
 	versions := map[worlds.RunID]int{worlds.NewRunID(): 9, worlds.NewRunID(): 8}
 	for id, version := range versions {
-		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, 'running', 'myWorkflow', $2, 'dpl_1')`, id, version); err != nil {
+		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, 'running', 'myWorkflow', $2, 'dpl_1')`, id, strconv.Itoa(version)); err != nil {
 			t.Fatal(err)
 		}
 	}

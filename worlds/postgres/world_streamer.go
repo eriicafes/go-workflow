@@ -215,14 +215,14 @@ func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) 
 }
 
 // streamRun takes the share lock of the row of the run runID, a stream
-// write's, and reports whether the run's data has expired, and whether
+// write's, and reports whether the run's data was deleted, and whether
 // Config.MetadataRetention deleted the run. A deleted run's streams take
 // nothing, not even a close, and the write is dropped, as the Workflow
 // SDK's world-postgres drops it. A write that waited for the run's
 // deletion finds no row, and the deletion's tombstone, read by a statement
 // of its own, which sees the deletion's commit.
 func (w *World) streamRun(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (expired, swept bool, err error) {
-	err = tx.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= $2, false) FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), runID, w.now()).Scan(&expired)
+	err = tx.QueryRow(ctx, w.q(`SELECT expired_at IS NOT NULL FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), runID).Scan(&expired)
 	if errors.Is(err, pgx.ErrNoRows) {
 		swept, err = w.runSwept(ctx, tx, runID)
 	}
@@ -252,12 +252,7 @@ func (w *World) readChunks(ctx context.Context, name string, start, limit int) (
 	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var closed bool
 		var count int64
-		// A run whose expired_at has passed reads as empty and closed, before
-		// Worker deletes its chunks.
-		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(bool_or(c.eof), false) OR coalesce(bool_or(r.expired_at <= $2), false),
-				CASE WHEN coalesce(bool_or(r.expired_at <= $2), false) THEN 0 ELSE count(*) FILTER (WHERE NOT c.eof) END
-			FROM workflow.workflow_stream_chunks c LEFT JOIN workflow.workflow_runs r ON r.id = c.run_id
-			WHERE c.stream_id = $1`), name, w.now()).Scan(&closed, &count)
+		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(bool_or(eof), false), count(*) FILTER (WHERE NOT eof) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), name).Scan(&closed, &count)
 		if err != nil {
 			return err
 		}

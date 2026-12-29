@@ -160,6 +160,8 @@ type World struct {
 	// limits are the World rules' limits: Config.HookRetentionLimit, and
 	// Config's lock and run end limits.
 	limits worlds.StoreLimits
+	// dataRetention is Config.DataRetention.
+	dataRetention time.Duration
 	// disableRecoverActiveRuns is Config.DisableRecoverActiveRuns.
 	disableRecoverActiveRuns bool
 	// deploymentID is Config.DeploymentID, or its default.
@@ -266,7 +268,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	}
 	world := &World{
 		qualifier:                schema,
-		limits:                   worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: dataRetention, MetadataRetention: metadataRetention},
+		limits:                   worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, MetadataRetention: metadataRetention},
+		dataRetention:            dataRetention,
 		pool:                     pool,
 		baseURL:                  baseURL,
 		flowURL:                  flowURL,
@@ -311,7 +314,7 @@ func (w *World) Start(ctx context.Context) error {
 	ctx, w.stop = context.WithCancel(ctx)
 	w.started = true
 	w.workers.Go(func() { w.work(ctx) })
-	if w.limits.DataRetention > 0 || w.limits.MetadataRetention > 0 {
+	if w.dataRetention > 0 || w.limits.MetadataRetention > 0 {
 		w.workers.Go(func() { w.retentionLoop(ctx) })
 	}
 	return nil
@@ -358,10 +361,7 @@ func (w *World) Capabilities() worlds.Capabilities {
 		// its lock in the transaction of the lock write, and a run's lock
 		// calls are reclaimed in the transaction that ends it. Lock writes
 		// are not batched.
-		Locks: true,
-		// The World names a tick per lock key and deployment, and runs it
-		// with LocksTick.
-		LockTicks:          true,
+		Locks:              true,
 		HookResumeDedup:    true,
 		HookForceClaim:     true,
 		DeploymentAffinity: w.deploymentAffinity,

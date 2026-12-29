@@ -53,11 +53,11 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 // delivery in flight, and lists the run. A wait timer that is not due yet is
 // neither.
 func (w *World) recoverableRuns(ctx context.Context) ([]recoveryRun, error) {
-	rows, err := w.pool.Query(ctx, w.q(`SELECT r.id, r.name, r.deployment_id, coalesce(r.spec_version, 0) FROM workflow.workflow_runs r
+	rows, err := w.pool.Query(ctx, w.q(`SELECT r.id, r.name, r.deployment_id, coalesce(r.spec_version::int4, 0) FROM workflow.workflow_runs r
 		WHERE r.status IN ('pending', 'running')
 			AND NOT (
 				r.status = 'running'
-				AND r.spec_version > $1
+				AND r.spec_version::int4 > $1
 				AND (EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id)
 					OR EXISTS (SELECT 1 FROM workflow.workflow_waits wt WHERE wt.run_id = r.id AND wt.status = 'waiting'))
 				AND NOT EXISTS (SELECT 1 FROM workflow.workflow_steps s WHERE s.run_id = r.id AND s.status IN ('pending', 'running'))

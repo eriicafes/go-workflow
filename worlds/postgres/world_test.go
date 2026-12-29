@@ -814,4 +814,3 @@ func jsonNumber(value int64) string {
 }
 
 // timeOf returns the time at names.
-func timeOf(at protocol.Timestamp) time.Time { return time.UnixMilli(int64(at)).UTC() }

@@ -36,32 +36,21 @@ func TestExpireRuns(t *testing.T) {
 
 	// A finished run's data is kept for the hour.
 	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: done})
-	if err != nil || run.ExpiredAt == nil || run.ExpiredAt.Sub(*run.CompletedAt) != time.Hour || string(run.Output) != `"ok"` {
+	if err != nil || run.ExpiredAt != nil || string(run.Output) != `"ok"` {
 		t.Fatalf("finished run = %+v, %v", run, err)
 	}
 	clock.add(time.Hour - time.Millisecond)
-	if due := dueRuns(t, world); len(due) != 0 {
-		t.Fatalf("runs due before the retention passed = %v", due)
-	}
-	expired, err := world.expire(ctx, done)
-	if err != nil || expired.Purged || expired.Deleted || expired.NextAt == nil || !expired.NextAt.Equal(*run.ExpiredAt) {
-		t.Fatalf("expiry before the retention passed = %+v, %v", expired, err)
-	}
+	world.expireDue(ctx)
 	if purgedData(t, world, done) {
 		t.Fatal("the run was purged before its retention passed")
 	}
 
-	// Once the hour has passed, reads hide the run's data before Worker
-	// deletes it.
 	clock.add(time.Millisecond)
-	run, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: done})
-	if err != nil || run.Input != nil || run.Output != nil {
-		t.Fatalf("expired run before purge = %+v, %v", run, err)
-	}
-	if due := dueRuns(t, world); !slices.Equal(due, []worlds.RunID{done}) {
-		t.Fatalf("runs due = %v, want the expired run only", due)
-	}
 	world.expireDue(ctx)
+	run, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: done})
+	if err != nil || run.Input != nil || run.Output != nil || run.ExpiredAt == nil || !run.ExpiredAt.Equal(clock.Now()) {
+		t.Fatalf("expired run = %+v, %v", run, err)
+	}
 	if !purgedData(t, world, done) {
 		t.Fatal("expireDue left the run's data")
 	}
@@ -373,7 +362,7 @@ func TestDeleteDataOutcomes(t *testing.T) {
 		t.Fatalf("deletion = %+v, %v", result, err)
 	}
 	if !purgedData(t, world, done) || purgedData(t, world, alive) {
-		t.Fatal("data_purged does not follow the deletion")
+		t.Fatal("expired_at does not follow the deletion")
 	}
 	again, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{done}})
 	if err != nil || again.Results[0].Outcome != worlds.DeleteDataAlreadyDeleted {
@@ -500,7 +489,7 @@ func dueRuns(t *testing.T, world *World) []worlds.RunID {
 func purgedData(t *testing.T, world *World, runID worlds.RunID) bool {
 	t.Helper()
 	var purged bool
-	if err := world.pool.QueryRow(context.Background(), `SELECT data_purged FROM workflow_runs WHERE id = $1`, runID).Scan(&purged); err != nil {
+	if err := world.pool.QueryRow(context.Background(), `SELECT expired_at IS NOT NULL FROM workflow_runs WHERE id = $1`, runID).Scan(&purged); err != nil {
 		t.Fatal(err)
 	}
 	return purged

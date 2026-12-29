@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const analyticsRunColumns = "id, name, status::text, deployment_id, coalesce(spec_version, 0), coalesce(error_code, ''), attributes, created_at, updated_at, started_at, completed_at"
+const analyticsRunColumns = "id, name, status::text, deployment_id, coalesce(spec_version::int4, 0), coalesce(error_code, ''), attributes, created_at, updated_at, started_at, completed_at"
 
 // analytics adapts World to worlds.Analytics, whose RunsGet and RunsList
 // collide with the storage methods of the same names.

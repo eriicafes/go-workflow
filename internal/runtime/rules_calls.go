@@ -262,7 +262,8 @@ func ToHook(hook protocol.Hook) worlds.Hook {
 		ResumeContext: worlds.HookResumeContext{
 			WorkflowName: hook.ResumeContext.WorkflowName, RunSpecVersion: int(hook.ResumeContext.RunSpecVersion),
 			DeploymentID: hook.ResumeContext.DeploymentID, EncryptionPublicKey: hook.ResumeContext.EncryptionPublicKey,
-			WorkflowCoreVersion: hook.ResumeContext.WorkflowCoreVersion,
+			WorkflowCoreVersion: hook.ResumeContext.WorkflowCoreVersion, NodeVersion: hook.ResumeContext.NodeVersion,
+			TraceCarrier: hook.ResumeContext.TraceCarrier,
 		},
 	}
 	if claim := hook.ClaimedFrom; claim != nil {
