@@ -298,6 +298,10 @@ Listings read an index and then fetch the matching items with consistent
 hook created a moment ago may be missing from a listing. All other reads are
 consistent reads of the base table.
 
+While a flow runs a step inline, the World watches the run for new events by
+reading its `META` item every 100 milliseconds, backing off to once a second,
+and reads the run's events when their count changed.
+
 Every item the World rules read carries a `version` attribute, which each
 write of the item replaces. A run's `META` item covers its events, hooks and
 lock calls: every append changes it, and it lists the run's hook IDs, so the

@@ -378,7 +378,8 @@ func (f *fakeDynamo) UpdateItem(_ context.Context, input *dynamodb.UpdateItemInp
 }
 
 // Query returns the items whose partition key, or list_group_pk on the
-// list_group index, equals :pk, in no particular order.
+// list_group index, equals :pk, and whose sort key is from :from to :to when
+// the query has them, in no particular order.
 func (f *fakeDynamo) Query(_ context.Context, input *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -389,6 +390,9 @@ func (f *fakeDynamo) Query(_ context.Context, input *dynamodb.QueryInput, _ ...f
 	want := read(input.ExpressionAttributeValues, ":pk")
 	output := &dynamodb.QueryOutput{}
 	for _, item := range f.items {
+		if to := read(input.ExpressionAttributeValues, ":to"); to != "" && (read(item, "sk") < read(input.ExpressionAttributeValues, ":from") || read(item, "sk") > to) {
+			continue
+		}
 		if read(item, attribute) == want {
 			output.Items = append(output.Items, item)
 		}
