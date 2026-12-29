@@ -65,7 +65,7 @@ func TestWaitGroupTracksMixedResultsHooksAndGroups(t *testing.T) {
 		workflow.RegisterStep(registry, resumeWithFive)
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -110,7 +110,7 @@ func TestErrGroupWaitsForAllAndReturnsFirstRecordedFailure(t *testing.T) {
 		workflow.RegisterStep(registry, failsFirst)
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -182,7 +182,7 @@ func TestErrGroupCancelsAfterObservationAndStillWaitsForAll(t *testing.T) {
 		workflow.RegisterStep(registry, fail)
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -217,7 +217,7 @@ func TestGroupsSelectByFinalMemberSettlement(t *testing.T) {
 		})
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -249,7 +249,7 @@ func TestErrGroupWaitCancelsOnSuccess(t *testing.T) {
 		workflow.RegisterStep(registry, increment)
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -285,7 +285,7 @@ func TestErrGroupSelectionWaitsForEveryMember(t *testing.T) {
 		})
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -319,7 +319,7 @@ func TestGroupIncludesWorkAddedByContinuation(t *testing.T) {
 		})
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -354,7 +354,7 @@ func TestGroupObservesFailuresOnlyAfterFirstWait(t *testing.T) {
 		})
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -403,7 +403,7 @@ func TestSettledGroupsIgnoreNewWorkWithoutCreatingSteps(t *testing.T) {
 		})
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -459,7 +459,7 @@ func TestSettledErrGroupKeepsItsOutcomeAfterHookDisposal(t *testing.T) {
 		workflow.RegisterStep(registry, resumeWithSeven)
 		world := testsupport.New(t, registry)
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, groupInput{})
 		if err != nil {
 			t.Fatal(err)

@@ -19,18 +19,6 @@ import (
 // limits and can never succeed as issued.
 var errWriteTooLarge = errors.New("workflow/aws: write exceeds DynamoDB limits")
 
-// dynamoAPI is the subset of the DynamoDB client used by World.
-type dynamoAPI interface {
-	GetItem(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
-	PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
-	UpdateItem(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
-	DeleteItem(context.Context, *dynamodb.DeleteItemInput, ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error)
-	Query(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
-	BatchGetItem(context.Context, *dynamodb.BatchGetItemInput, ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error)
-	BatchWriteItem(context.Context, *dynamodb.BatchWriteItemInput, ...func(*dynamodb.Options)) (*dynamodb.BatchWriteItemOutput, error)
-	TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
-}
-
 const (
 	// listIndex lists every run under RUNS and every hook under HOOKS by
 	// creation time.
@@ -46,6 +34,8 @@ const (
 	// maxTransactBytes is DynamoDB's TransactWriteItems size limit.
 	maxTransactBytes = 4 << 20
 )
+
+var placeholderPattern = regexp.MustCompile(`[#:][A-Za-z0-9_]+`)
 
 // CreateTable creates the DynamoDB table name in the layout World expects, with
 // on-demand billing, and waits until it is active. The table has string keys pk
@@ -140,8 +130,6 @@ func (w *World) items(ctx context.Context, keys ...map[string]ddb.AttributeValue
 	return items, nil
 }
 
-var placeholderPattern = regexp.MustCompile(`[#:][A-Za-z0-9_]+`)
-
 func (w *World) transact(ctx context.Context, items []ddb.TransactWriteItem) error {
 	if len(items) > maxTransactItems {
 		return fmt.Errorf("%w: %d transaction items, over the limit of %d", errWriteTooLarge, len(items), maxTransactItems)
@@ -186,6 +174,18 @@ func (w *World) query(ctx context.Context, input *dynamodb.QueryInput, visit fun
 	}
 }
 
+// dynamoAPI is the subset of the DynamoDB client used by World.
+type dynamoAPI interface {
+	GetItem(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
+	PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
+	UpdateItem(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
+	DeleteItem(context.Context, *dynamodb.DeleteItemInput, ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error)
+	Query(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
+	BatchGetItem(context.Context, *dynamodb.BatchGetItemInput, ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error)
+	BatchWriteItem(context.Context, *dynamodb.BatchWriteItemInput, ...func(*dynamodb.Options)) (*dynamodb.BatchWriteItemOutput, error)
+	TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
+}
+
 func runPartitionKey(runID string) string { return "RUN#" + runID }
 
 func runKey(runID string) map[string]ddb.AttributeValue {
@@ -223,6 +223,12 @@ func streamName(name string) string { return base64.RawURLEncoding.EncodeToStrin
 
 func streamKey(runID, name string) map[string]ddb.AttributeValue {
 	return key(runPartitionKey(runID), "STREAM#"+streamName(name))
+}
+
+// writerKey is the WRITER# item of a writer of a stream: how many of its
+// chunks the stream has stored.
+func writerKey(runID, name, writerID string) map[string]ddb.AttributeValue {
+	return key(runPartitionKey(runID), "WRITER#"+streamName(name)+"#"+writerID)
 }
 
 func chunkSortKey(name string, index int) string {

@@ -17,9 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oklog/ulid/v2"
-
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/oklog/ulid/v2"
 )
 
 type recorded struct {

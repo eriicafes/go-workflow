@@ -10,15 +10,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const analyticsRunColumns = "id, name, status::text, deployment_id, coalesce(spec_version, 0), coalesce(error_code, ''), attributes, created_at, updated_at, started_at, completed_at"
+
 // analytics adapts World to worlds.Analytics, whose RunsGet and RunsList
-// collide with the storage methods of the same names. Steps, events, and
-// hooks are read from the event log by worlds.LogAnalytics.
+// collide with the storage methods of the same names.
 type analytics struct {
 	worlds.LogAnalytics
 	world *World
 }
-
-const analyticsRunColumns = "id, name, status::text, deployment_id, coalesce(spec_version, 0), coalesce(error_code, ''), attributes, created_at, updated_at, started_at, completed_at"
 
 func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
 	run, err := scanAnalyticsRun(a.world.pool.QueryRow(ctx, a.world.q(`SELECT `+analyticsRunColumns+` FROM workflow.workflow_runs WHERE id = $1`), input.RunID))

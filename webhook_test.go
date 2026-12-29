@@ -58,7 +58,7 @@ func TestCreateWebhookRejectsLargeResponse(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookInput{})
 	if err != nil {
@@ -102,7 +102,7 @@ func TestWebhookTakesEveryRequest(t *testing.T) {
 	workflow.RegisterStep(registry, readJSON)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookInput{})
 	if err != nil {
@@ -140,7 +140,7 @@ func TestStaticWebhookResponseAnswersEveryRequest(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookInput{})
 	if err != nil {
@@ -198,7 +198,7 @@ func testManualWebhook(t *testing.T, encrypted bool) {
 	} else {
 		world = testsupport.New(t, registry)
 	}
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 3*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 3*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookInput{})
 	if err != nil {
@@ -235,7 +235,7 @@ func TestWebhookRequestKeepsMethodURLAndHeaders(t *testing.T) {
 	workflow.RegisterStep(registry, read)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookRequestInput{})
 	if err != nil {
@@ -263,7 +263,7 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 	workflow.Register(registry, fn)
 	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookSerializationInput{})
 	if err != nil {
@@ -292,7 +292,7 @@ func TestCreateWebhookNeedsABaseURL(t *testing.T) {
 	})
 	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookSerializationInput{})
 	if err != nil {
@@ -318,7 +318,7 @@ func TestRespondWithRequiresStepContext(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookResponseInput{})
 	if err != nil {
@@ -341,7 +341,7 @@ func TestRespondWithRejectsAWebhookWithoutManualResponses(t *testing.T) {
 	workflow.RegisterStep(registry, respond)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookResponseInput{})
 	if err != nil {
@@ -369,7 +369,7 @@ func TestWebhookJSONRejectsMalformedPayload(t *testing.T) {
 	workflow.RegisterStep(registry, readJSON, workflow.StepOptions{MaxRetries: 0})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, webhookInput{})
 	if err != nil {

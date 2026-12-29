@@ -10,14 +10,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"net/http"
 	"os"
 	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/rpc"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
@@ -64,10 +62,6 @@ type Config struct {
 	// worldkit.FlowPath under WORKFLOW_LOCAL_BASE_URL, or under
 	// http://localhost:$PORT and BaseURL's path.
 	FlowURL string
-	// HTTPPrefix is the path RPC serves the client endpoints under, such as
-	// /internal/workflow. Empty uses /v1/workflow, and / serves them at the
-	// root.
-	HTTPPrefix string
 	// Concurrency is how many deliveries execute at once. Zero uses
 	// WORKFLOW_LOCAL_QUEUE_CONCURRENCY, or 1000.
 	Concurrency int
@@ -107,8 +101,8 @@ type Config struct {
 	Now func() time.Time
 }
 
-// World is the local World. It stores events, run, step, wait, and hook
-// views, and streams in a SQLite database, and queues deliveries in memory.
+// World is the local World. It stores its data in a SQLite database and
+// queues deliveries in memory.
 type World struct {
 	// mu guards the lifecycle fields.
 	mu           sync.RWMutex
@@ -116,7 +110,6 @@ type World struct {
 	tag          string
 	baseURL      string
 	flowURL      string
-	httpPrefix   string
 	db           *database
 	prepared     bool
 	closed       bool
@@ -130,12 +123,13 @@ type World struct {
 	deploymentAffinity bool
 	// now is Config.Now.
 	now func() time.Time
-	// parent is Prepare's context, which ends delivery. ctx and cancel are
-	// the current deliveries' context, which Clear replaces, and workers
-	// counts them.
-	parent  context.Context
-	ctx     context.Context
-	cancel  context.CancelFunc
+	// parent is Prepare's context, which ends delivery.
+	parent context.Context
+	// ctx is the current deliveries' context, which Clear replaces.
+	ctx context.Context
+	// cancel cancels ctx.
+	cancel context.CancelFunc
+	// workers counts the current deliveries.
 	workers *sync.WaitGroup
 	runtime *worldkit.Runtime
 
@@ -180,7 +174,7 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, httpPrefix: config.HTTPPrefix, limits: worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords}, skipRecovery: config.SkipRecovery, deploymentID: cmp.Or(config.DeploymentID, DefaultDeploymentID), deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, limits: worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords}, skipRecovery: config.SkipRecovery, deploymentID: cmp.Or(config.DeploymentID, DefaultDeploymentID), deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
 	if world.now == nil {
 		world.now = time.Now
 	}
@@ -267,6 +261,43 @@ func (w *World) Clear(ctx context.Context) error {
 	return nil
 }
 
+func (w *World) Analytics() worlds.Analytics {
+	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
+}
+
+func (w *World) Capabilities() worlds.Capabilities {
+	return worlds.Capabilities{
+		HookRetention:   &worlds.Active{Active: true},
+		AtomicStartHook: &worlds.Active{Active: true},
+		MaxConcurrency:  true,
+		InBandFence:     true,
+		// An in-band write's ConsumedThrough is stored on its event.
+		ConsumedThrough: true,
+		// An in-band batch refuses every event after an outcome it refused.
+		BatchOutcomeBarrier: true,
+		// A rate limit key's next free slot is a row, reserved in the
+		// transaction of its rate_created, in a batch too.
+		RateLimits:        true,
+		RateEventsInBatch: true,
+		// A lock key's holders and queue are a row, decided on in the
+		// transaction of the lock write, and a run's calls are reclaimed in
+		// the transaction that ends it. Lock answers name ticks.
+		Locks:              true,
+		LockTicks:          true,
+		HookResumeDedup:    true,
+		HookForceClaim:     true,
+		DeploymentAffinity: w.deploymentAffinity,
+	}
+}
+
+// Features reports the optional members the World implements.
+func (w *World) Features() worlds.Features {
+	// Long waits hop as the Workflow SDK's do on every World.
+	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true}
+}
+
+func (w *World) DeploymentID() string { return w.deploymentID }
+
 // stop rejects new calls, cancels delivery, and waits for workers. It reports
 // false when the World was already closed, or not started when requireStarted.
 func (w *World) stop(requireStarted bool) bool {
@@ -344,14 +375,6 @@ func (w *World) write(ctx context.Context, fn func(*store) error) error {
 	return nil
 }
 
-// mark is what a waiter takes before it reads, so a change made while it
-// reads is never missed: the channel the next change this process commits
-// closes, and the database's data version.
-type mark struct {
-	changed <-chan struct{}
-	version int64
-}
-
 // mark returns the waiter's mark.
 func (w *World) mark(ctx context.Context) (mark, error) {
 	w.changesMu.Lock()
@@ -399,86 +422,10 @@ func (w *World) waitChange(ctx context.Context, m mark, timer <-chan time.Time) 
 	}
 }
 
-func (w *World) DeploymentID() string { return w.deploymentID }
-func (w *World) Analytics() worlds.Analytics {
-	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
-}
-func (w *World) Capabilities() worlds.Capabilities {
-	return worlds.Capabilities{
-		HookRetention:   &worlds.Active{Active: true},
-		AtomicStartHook: &worlds.Active{Active: true},
-		MaxConcurrency:  true,
-		InBandFence:     true,
-		// An in-band write's ConsumedThrough is stored on its event.
-		ConsumedThrough: true,
-		// An in-band batch refuses every event after an outcome it refused.
-		BatchOutcomeBarrier: true,
-		// A rate limit key's next free slot is a row, reserved in the
-		// transaction of its rate_created, in a batch too.
-		RateLimits:        true,
-		RateEventsInBatch: true,
-		// A lock key's holders and queue are a row, decided on in the
-		// transaction of the lock write, and a run's calls are reclaimed in
-		// the transaction that ends it. Lock answers name ticks.
-		Locks:              true,
-		LockTicks:          true,
-		HookResumeDedup:    true,
-		HookForceClaim:     true,
-		DeploymentAffinity: w.deploymentAffinity,
-	}
-}
-
-// Features reports the optional members the World implements.
-func (w *World) Features() worlds.Features {
-	// Long waits hop as the Workflow SDK's do on every World.
-	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true}
-}
-
-// RPC returns a handler serving the World's RPC and stream endpoints under
-// Config.HTTPPrefix, which clients such as world-remote and the web UI call.
-// They are unauthenticated unless options protect them, such as
-// rpc.WithClientToken.
-func RPC(world *World, options ...rpc.Option) http.Handler {
-	return rpc.Handler(world, world.httpPrefix, options...)
-}
-
-// Webhook returns the handler of the app's webhook route, worldkit.Webhook,
-// authorized by the hook token in its URL. Mount it at
-// worldkit.WebhookPath+"{token}".
-func Webhook(world *World) http.Handler { return worldkit.Webhook(world) }
-
-// Flow returns the app's flow route, which executes deliveries with
-// executor. Mount it at worldkit.FlowPath, where a World opened without an
-// executor posts them. It serves only deliveries that carry the app's queue
-// key, which it writes to the file queue-auth-key in the data directory for
-// the app's other processes to send, as the Workflow SDK's Local World does;
-// WORKFLOW_QUEUE_AUTH=off serves every delivery. It answers a request with a
-// __health query parameter as worldkit.WithHealthCheck does.
-//
-// It panics with worlds.ErrNoFunctions when executor holds no functions (see
-// worlds.CheckExecutor).
-func Flow(world *World, executor worlds.Executor) http.Handler {
-	if err := worlds.CheckExecutor(executor); err != nil {
-		panic(err)
-	}
-	key := queueKeyOf(world.dir)
-	key.regenerate()
-	bound := worlds.BoundExecutor{Executor: executor, Runtime: world.runtime}
-	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
-	return worldkit.WithHealthCheck(world, flowroute.RequireKey(route, key.verify))
-}
-
-// post delivers message to the flow route with the app's queue key, reading
-// the key again when the route refuses it.
-func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-	key := queueKeyOf(w.dir)
-	header := http.Header{}
-	if current := key.current(); current != "" {
-		header.Set(flowroute.AuthHeader, current)
-	}
-	result, err := flowroute.Send(ctx, nil, w.flowURL, header, message, meta)
-	if errors.Is(err, flowroute.ErrUnauthorized) {
-		key.refresh()
-	}
-	return result, err
+// mark is what a waiter takes before it reads, so a change made while it
+// reads is never missed: the channel the next change this process commits
+// closes, and the database's data version.
+type mark struct {
+	changed <-chan struct{}
+	version int64
 }

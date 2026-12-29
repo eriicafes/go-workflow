@@ -38,6 +38,10 @@ var migrations = migration.MustLoad(migrationFiles)
 // refused.
 var schemaVersion = len(migrations)
 
+// maxStatements is the most statements a pool keeps prepared. A query
+// beyond it is prepared each time it runs.
+const maxStatements = 512
+
 // database is the World's SQLite database: one connection for writes, which
 // serializes this process's writers and holds BEGIN IMMEDIATE transactions,
 // and a pool for reads, each a snapshot of the WAL.
@@ -46,44 +50,11 @@ type database struct {
 	read  *sql.DB
 	// writes and reads are the statements prepared on write and read.
 	writes, reads *statements
-	// watch is the connection waiters read the data version on, which
-	// moves when another connection commits.
-	watch   *sql.DB
+	// watch is the connection waiters read version on.
+	watch *sql.DB
+	// version reads the data version, which moves when another connection
+	// commits.
 	version *sql.Stmt
-}
-
-// openDatabase opens dir's database, configures it, and
-// creates its schema when it has none.
-func openDatabase(ctx context.Context, dir string) (*database, error) {
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, fmt.Errorf("workflow/local: create data directory: %w", err)
-	}
-	file := filepath.Join(dir, databaseFile)
-	write, err := sql.Open("sqlite", dsn(file, "immediate"))
-	if err != nil {
-		return nil, err
-	}
-	write.SetMaxOpenConns(1)
-	db := &database{write: write}
-	if err := db.configure(ctx); err != nil {
-		_ = write.Close()
-		return nil, err
-	}
-	if db.read, err = sql.Open("sqlite", dsn(file, "deferred")); err != nil {
-		_ = write.Close()
-		return nil, err
-	}
-	db.read.SetMaxOpenConns(8)
-	db.writes, db.reads = &statements{db: write}, &statements{db: db.read}
-	if db.watch, err = sql.Open("sqlite", dsn(file, "deferred")); err != nil {
-		return nil, errors.Join(err, db.close())
-	}
-	db.watch.SetMaxOpenConns(1)
-	db.watch.SetConnMaxIdleTime(0)
-	if db.version, err = db.watch.PrepareContext(ctx, "PRAGMA data_version"); err != nil {
-		return nil, errors.Join(err, db.close())
-	}
-	return db, nil
 }
 
 // dataVersion returns the database's data version as the watching
@@ -93,23 +64,6 @@ func (db *database) dataVersion(ctx context.Context) (int64, error) {
 	var version int64
 	err := db.version.QueryRowContext(ctx).Scan(&version)
 	return version, err
-}
-
-// dsn returns the connection string of file, with the pragmas every
-// connection sets and the given transaction locking.
-func dsn(file, lock string) string {
-	query := url.Values{}
-	for _, pragma := range []string{
-		fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()),
-		"journal_size_limit(67108864)",
-		"synchronous(NORMAL)",
-		"secure_delete(ON)",
-		"foreign_keys(ON)",
-	} {
-		query.Add("_pragma", pragma)
-	}
-	query.Set("_txlock", lock)
-	return "file:" + file + "?" + query.Encode()
 }
 
 // configure sets the database's persistent modes and creates its schema.
@@ -143,38 +97,6 @@ func (db *database) configure(ctx context.Context) error {
 		}
 	}
 	return migrate(ctx, conn)
-}
-
-// migrate runs the migrations a database has not run under the write lock,
-// re-reading the version there: another process may have run them.
-func migrate(ctx context.Context, conn *sql.Conn) error {
-	version := func() (int, error) {
-		var value int
-		err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&value)
-		if err == nil && value > schemaVersion {
-			err = fmt.Errorf("workflow/local: database schema version %d is newer than supported version %d", value, schemaVersion)
-		}
-		return value, err
-	}
-	if current, err := version(); err != nil || current == schemaVersion {
-		return err
-	}
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return err
-	}
-	current, err := version()
-	for index := current; err == nil && index < schemaVersion; index++ {
-		_, err = conn.ExecContext(ctx, migrations[index])
-	}
-	if err == nil && current < schemaVersion {
-		_, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
-	}
-	if err != nil {
-		_, _ = conn.ExecContext(ctx, "ROLLBACK")
-		return err
-	}
-	_, err = conn.ExecContext(ctx, "COMMIT")
-	return err
 }
 
 func (db *database) close() error {
@@ -221,32 +143,6 @@ func (db *database) view(ctx context.Context, fn func(*sql.Tx) error) error {
 	return fn(tx)
 }
 
-// whileBusy retries fn while the database is busy past its busy timeout's
-// handler, such as a lock SQLite does not wait for, for up to busyTimeout.
-func whileBusy(ctx context.Context, fn func() error) error {
-	deadline := time.Now().Add(busyTimeout)
-	for attempt := 0; ; attempt++ {
-		err := fn()
-		if !isBusy(err) || time.Now().After(deadline) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(min(50*time.Millisecond, time.Millisecond<<min(attempt, 6))):
-		}
-	}
-}
-
-func isBusy(err error) bool {
-	var sqliteErr *sqlite.Error
-	if errors.As(err, &sqliteErr) {
-		code := sqliteErr.Code() & 0xff
-		return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
-	}
-	return false
-}
-
 // maintain checkpoints the WAL into the database and returns freed pages to
 // the file system, after a purge deleted data.
 func (db *database) maintain(ctx context.Context) {
@@ -256,68 +152,6 @@ func (db *database) maintain(ctx context.Context) {
 
 // sqlTx is a transaction of the database.
 type sqlTx = sql.Tx
-
-// clearTag deletes a tag's runs, everything they own, and its hooks and
-// streams, or every row when tag is empty.
-func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
-	exec := func(query string, args ...any) error {
-		_, err := tx.ExecContext(ctx, query, args...)
-		return err
-	}
-	if tag == "" {
-		for _, table := range []string{"events", "steps", "waits", "hooks", "hook_disposals", "hook_tokens", "hook_resumes", "start_hook_rejections", "stream_chunks", "snapshots", "lock_calls", "rate_limits", "locks", "lock_ticks", "runs"} {
-			if err := exec("DELETE FROM " + table); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	const runs = "SELECT run_id FROM runs WHERE tag = ?"
-	for _, table := range []string{"events", "steps", "waits", "hook_disposals", "hook_resumes", "snapshots", "lock_calls"} {
-		if err := exec("DELETE FROM "+table+" WHERE run_id IN ("+runs+")", tag); err != nil {
-			return err
-		}
-	}
-	for _, statement := range []string{
-		"DELETE FROM hook_tokens WHERE run_id IN (" + runs + ") OR hook_id IN (SELECT hook_id FROM hooks WHERE tag = ?)",
-		"DELETE FROM hooks WHERE tag = ?",
-		"DELETE FROM start_hook_rejections WHERE tag = ?",
-		"DELETE FROM stream_chunks WHERE tag = ?",
-		"DELETE FROM rate_limits WHERE tag = ?",
-		"DELETE FROM locks WHERE tag = ?",
-		"DELETE FROM lock_ticks WHERE tag = ?",
-		"DELETE FROM runs WHERE tag = ?",
-	} {
-		args := []any{tag}
-		if strings.Count(statement, "?") == 2 {
-			args = append(args, tag)
-		}
-		if err := exec(statement, args...); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// hookRetentionLimit returns the cap on a hook's token retention:
-// configured, WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS, or 30 days.
-func hookRetentionLimit(configured time.Duration) (time.Duration, error) {
-	if configured > 0 {
-		return configured, nil
-	}
-	if raw := os.Getenv("WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS"); raw != "" {
-		days, err := strconv.ParseFloat(raw, 64)
-		if err != nil || days <= 0 {
-			return 0, fmt.Errorf("workflow/local: WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS must be a positive number of days, got %q", raw)
-		}
-		return time.Duration(days * float64(24*time.Hour)), nil
-	}
-	return 30 * 24 * time.Hour, nil
-}
-
-// maxStatements is the most statements a pool keeps prepared. A query
-// beyond it is prepared each time it runs.
-const maxStatements = 512
 
 // statements keeps a pool's statements prepared, by their SQL, so a query
 // is parsed once rather than each time it runs. A query a transaction runs
@@ -411,4 +245,171 @@ func (q preparedTx) QueryRowContext(ctx context.Context, query string, args ...a
 		return q.tx.StmtContext(ctx, stmt).QueryRowContext(ctx, args...)
 	}
 	return q.tx.QueryRowContext(ctx, query, args...)
+}
+
+// openDatabase opens dir's database, configures it, and
+// creates its schema when it has none.
+func openDatabase(ctx context.Context, dir string) (*database, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, fmt.Errorf("workflow/local: create data directory: %w", err)
+	}
+	file := filepath.Join(dir, databaseFile)
+	write, err := sql.Open("sqlite", dsn(file, "immediate"))
+	if err != nil {
+		return nil, err
+	}
+	write.SetMaxOpenConns(1)
+	db := &database{write: write}
+	if err := db.configure(ctx); err != nil {
+		_ = write.Close()
+		return nil, err
+	}
+	if db.read, err = sql.Open("sqlite", dsn(file, "deferred")); err != nil {
+		_ = write.Close()
+		return nil, err
+	}
+	db.read.SetMaxOpenConns(8)
+	db.writes, db.reads = &statements{db: write}, &statements{db: db.read}
+	if db.watch, err = sql.Open("sqlite", dsn(file, "deferred")); err != nil {
+		return nil, errors.Join(err, db.close())
+	}
+	db.watch.SetMaxOpenConns(1)
+	db.watch.SetConnMaxIdleTime(0)
+	if db.version, err = db.watch.PrepareContext(ctx, "PRAGMA data_version"); err != nil {
+		return nil, errors.Join(err, db.close())
+	}
+	return db, nil
+}
+
+// dsn returns the connection string of file, with the pragmas every
+// connection sets and the given transaction locking.
+func dsn(file, lock string) string {
+	query := url.Values{}
+	for _, pragma := range []string{
+		fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()),
+		"journal_size_limit(67108864)",
+		"synchronous(NORMAL)",
+		"secure_delete(ON)",
+		"foreign_keys(ON)",
+	} {
+		query.Add("_pragma", pragma)
+	}
+	query.Set("_txlock", lock)
+	return "file:" + file + "?" + query.Encode()
+}
+
+// migrate runs the migrations a database has not run under the write lock,
+// re-reading the version there: another process may have run them.
+func migrate(ctx context.Context, conn *sql.Conn) error {
+	version := func() (int, error) {
+		var value int
+		err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&value)
+		if err == nil && value > schemaVersion {
+			err = fmt.Errorf("workflow/local: database schema version %d is newer than supported version %d", value, schemaVersion)
+		}
+		return value, err
+	}
+	if current, err := version(); err != nil || current == schemaVersion {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	current, err := version()
+	for index := current; err == nil && index < schemaVersion; index++ {
+		_, err = conn.ExecContext(ctx, migrations[index])
+	}
+	if err == nil && current < schemaVersion {
+		_, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
+	}
+	if err != nil {
+		_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		return err
+	}
+	_, err = conn.ExecContext(ctx, "COMMIT")
+	return err
+}
+
+// whileBusy retries fn while the database is busy past its busy timeout's
+// handler, such as a lock SQLite does not wait for, for up to busyTimeout.
+func whileBusy(ctx context.Context, fn func() error) error {
+	deadline := time.Now().Add(busyTimeout)
+	for attempt := 0; ; attempt++ {
+		err := fn()
+		if !isBusy(err) || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(min(50*time.Millisecond, time.Millisecond<<min(attempt, 6))):
+		}
+	}
+}
+
+func isBusy(err error) bool {
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) {
+		code := sqliteErr.Code() & 0xff
+		return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
+	}
+	return false
+}
+
+// clearTag deletes a tag's runs, everything they own, and its hooks and
+// streams, or every row when tag is empty.
+func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
+	exec := func(query string, args ...any) error {
+		_, err := tx.ExecContext(ctx, query, args...)
+		return err
+	}
+	if tag == "" {
+		for _, table := range []string{"events", "steps", "waits", "hooks", "hook_disposals", "hook_tokens", "hook_resumes", "start_hook_rejections", "stream_chunks", "snapshots", "lock_calls", "rate_limits", "locks", "lock_ticks", "runs"} {
+			if err := exec("DELETE FROM " + table); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	const runs = "SELECT run_id FROM runs WHERE tag = ?"
+	for _, table := range []string{"events", "steps", "waits", "hook_disposals", "hook_resumes", "snapshots", "lock_calls"} {
+		if err := exec("DELETE FROM "+table+" WHERE run_id IN ("+runs+")", tag); err != nil {
+			return err
+		}
+	}
+	for _, statement := range []string{
+		"DELETE FROM hook_tokens WHERE run_id IN (" + runs + ") OR hook_id IN (SELECT hook_id FROM hooks WHERE tag = ?)",
+		"DELETE FROM hooks WHERE tag = ?",
+		"DELETE FROM start_hook_rejections WHERE tag = ?",
+		"DELETE FROM stream_chunks WHERE tag = ?",
+		"DELETE FROM rate_limits WHERE tag = ?",
+		"DELETE FROM locks WHERE tag = ?",
+		"DELETE FROM lock_ticks WHERE tag = ?",
+		"DELETE FROM runs WHERE tag = ?",
+	} {
+		args := []any{tag}
+		if strings.Count(statement, "?") == 2 {
+			args = append(args, tag)
+		}
+		if err := exec(statement, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// hookRetentionLimit returns the cap on a hook's token retention:
+// configured, WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS, or 30 days.
+func hookRetentionLimit(configured time.Duration) (time.Duration, error) {
+	if configured > 0 {
+		return configured, nil
+	}
+	if raw := os.Getenv("WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS"); raw != "" {
+		days, err := strconv.ParseFloat(raw, 64)
+		if err != nil || days <= 0 {
+			return 0, fmt.Errorf("workflow/local: WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS must be a positive number of days, got %q", raw)
+		}
+		return time.Duration(days * float64(24*time.Hour)), nil
+	}
+	return 30 * 24 * time.Hour, nil
 }

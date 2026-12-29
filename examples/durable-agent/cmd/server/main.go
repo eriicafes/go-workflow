@@ -21,6 +21,7 @@ import (
 	"github.com/eriicafes/go-workflow/examples/durable-agent/workflows"
 	"github.com/eriicafes/go-workflow/workflowai"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
@@ -50,14 +51,13 @@ func main() {
 	}
 
 	mux := routes()
-	// The web UI inspects runs through the world's RPC endpoint, and webhooks
-	// reach their runs through the World.
-	worldHandler := localworld.RPC(world)
-	mux.Handle("/v1/workflow/", worldHandler)
-	mux.Handle(worldkit.WebhookPath+"{token}", localworld.Webhook(world))
+	// The web UI inspects runs through the served World, and webhooks reach
+	// their runs through it.
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world, remoteworld.WithoutToken()))
+	mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 	// Serve the client when it is built, so it needs no dev server.
 	mux.Handle("/", http.FileServer(http.Dir("web/dist")))
-	server := &http.Server{Addr: ":" + port, Handler: workflow.Middleware(mux, workflow.NewClient(world))}
+	server := &http.Server{Addr: ":" + port, Handler: workflow.Middleware(mux, world)}
 
 	// On a signal, stop serving and let in-flight deliveries finish before
 	// the world closes. A delivery that is cut short runs again on the next

@@ -96,7 +96,7 @@ func TestStepRetriesThroughEngine(t *testing.T) {
 	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 1})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 41})
 	if err != nil {
@@ -137,7 +137,7 @@ func TestJoinWaitsForEveryDurableResult(t *testing.T) {
 	workflow.RegisterStep(registry, increment)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, joinedInput{})
 	if err != nil {
@@ -162,7 +162,7 @@ func TestTimerUsesDurableWaits(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, timerInput{})
 	if err != nil {
@@ -235,7 +235,7 @@ func TestDeferredCompensationsRunInReverseOnFailure(t *testing.T) {
 	workflow.RegisterStep(registry, fail, workflow.StepOptions{MaxRetries: 0})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, rollbackInput{})
 	if err != nil {
@@ -265,7 +265,7 @@ func TestNowReadsTheReplayClock(t *testing.T) {
 	workflow.RegisterStep(registry, echoBytes)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, nowInput{})
 	if err != nil {
@@ -319,7 +319,7 @@ func TestCancelledTimerSettlesThroughItsContext(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, timerInput{})
 	if err != nil {
@@ -357,7 +357,7 @@ func TestFatalAndRetryableStepErrorsControlRetries(t *testing.T) {
 	workflow.RegisterStep(registry, retryable, workflow.StepOptions{MaxRetries: 1})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	fatalRun, err := workflow.Start(ctx, retryInput{})
 	if err != nil {
@@ -403,7 +403,7 @@ func TestStepErrorKeepsIdentityAcrossReplayAndRuns(t *testing.T) {
 	workflow.RegisterStep(registry, charge)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, stepErrorInput{})
 	if err != nil {
@@ -465,7 +465,7 @@ func TestWorkflowCollectionHelpers(t *testing.T) {
 		world := testsupport.New(t, registry)
 		defer world.Close()
 		// A step's retry is delivered whole seconds after its attempt.
-		ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Minute)
+		ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Minute)
 		defer cancel()
 		run, err := workflow.Start(ctx, collectionInput{})
 		if err != nil {
@@ -560,7 +560,7 @@ func inlineStepRegistry() *workflow.Registry {
 func TestInlineStepRecordsItsResultOnce(t *testing.T) {
 	world := testsupport.New(t, inlineStepRegistry())
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	before := inlineCounter.Load()
 	run, err := workflow.Start(ctx, inlineStepInput{})
@@ -609,7 +609,7 @@ func TestInlineStepStorageErrorRetriesDeliveryAndCompletesStep(t *testing.T) {
 	world := &flakyEventWorld{AppendOnlyWorld: testsupport.New(t, nil, testsupport.HoldQueue()), eventType: worlds.EventTypeStepCompleted, err: storageErr}
 	world.failures.Store(1)
 	defer world.Close()
-	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
+	ctx := workflow.NewContext(context.Background(), world)
 	run, err := workflow.Start(ctx, inlineStepInput{})
 	if err != nil {
 		t.Fatal(err)
@@ -670,7 +670,7 @@ func TestInlineStepRetriesAFailedAttemptAndThenFails(t *testing.T) {
 	world := testsupport.New(t, registry)
 	defer world.Close()
 	// A step's retry is delivered whole seconds after its attempt.
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 20*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 20*time.Second)
 	defer cancel()
 
 	run, err := workflow.Start(ctx, flakyInlineInput{Failures: 2})
@@ -709,7 +709,7 @@ func TestInlineStepStorageErrorBeforeItIsCreatedRecordsNothing(t *testing.T) {
 	world := &flakyEventWorld{AppendOnlyWorld: testsupport.New(t, nil, testsupport.HoldQueue()), eventType: worlds.EventTypeStepStarted, err: storageErr}
 	world.failures.Store(1)
 	defer world.Close()
-	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
+	ctx := workflow.NewContext(context.Background(), world)
 	run, err := workflow.Start(ctx, inlineStepInput{})
 	if err != nil {
 		t.Fatal(err)
@@ -746,7 +746,7 @@ func TestInlineStepHandsItsRetryOverOnceItIsRecorded(t *testing.T) {
 	world := &flakyEventWorld{AppendOnlyWorld: testsupport.New(t, nil, testsupport.HoldQueue()), eventType: worlds.EventTypeStepRetrying, err: storageErr}
 	world.failures.Store(1)
 	defer world.Close()
-	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
+	ctx := workflow.NewContext(context.Background(), world)
 	run, err := workflow.Start(ctx, flakyInlineInput{Failures: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -801,7 +801,7 @@ func TestAllCancelsEarlierRunningInputWhenLaterInputFails(t *testing.T) {
 	workflow.RegisterStep(registry, step)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, joinedInput{})
 	if err != nil {
@@ -842,7 +842,7 @@ func TestSelectReturnsFailedWinnerAndJoinIgnoresOperationFailure(t *testing.T) {
 	workflow.RegisterStep(registry, increment)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, joinedInput{})
 	if err != nil {
@@ -871,7 +871,7 @@ func TestJoinOkReturnsLaterFailureWithoutWaitingForEarlierTimer(t *testing.T) {
 	workflow.RegisterStep(registry, fail)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, joinedInput{})
 	if err != nil {
@@ -939,7 +939,7 @@ func TestInlineBackgroundComposesWithSelectJoinAndGroups(t *testing.T) {
 	var calls atomic.Int32
 	world := testsupport.New(t, inlineBackgroundRegistry(&calls))
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, inlineBackgroundInput{})
 	if err != nil {
@@ -957,7 +957,7 @@ func TestBackgroundRunsInlineAndHandsRetriesToStepDeliveries(t *testing.T) {
 		registry := inlineBackgroundRegistry(&calls)
 		world := testsupport.New(t, nil, testsupport.HoldQueue())
 		defer world.Close()
-		ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
+		ctx := workflow.NewContext(context.Background(), world)
 		run, err := workflow.Start(ctx, inlineBackgroundInput{Fail: fail})
 		if err != nil {
 			t.Fatal(err)
@@ -1026,7 +1026,7 @@ func TestRandReaderReplaysTheSameBytes(t *testing.T) {
 	workflow.RegisterStep(registry, echoBytes)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, randInput{})
 	if err != nil {
@@ -1069,7 +1069,7 @@ func TestStepValuesThatDoNotEncodeFailWithASerializationError(t *testing.T) {
 	workflow.RegisterStep(registry, returnsChannel, workflow.StepOptions{MaxRetries: 3})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, serializationInput{})
 	if err != nil {
@@ -1164,7 +1164,7 @@ func TestStepsHoldingEveryCoreInstanceLetOtherRunsDeliver(t *testing.T) {
 	workflow.RegisterStep(registry, waitAll)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 20*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 20*time.Second)
 	defer cancel()
 	runs := make([]*workflow.Run[heldParentOutput], parents)
 	for i := range runs {

@@ -107,6 +107,7 @@ func TestQueueConsumerDeliversAHealthCheckAndDropsStrayMessages(t *testing.T) {
 }
 
 type namedStepInput struct{}
+
 type namedStepOutput struct{}
 
 func (namedStepInput) Workflow(namedStepOutput) {}
@@ -123,7 +124,7 @@ func TestFlowDeliveryNamesTheInlineStepTheRuntimeRan(t *testing.T) {
 	})
 	workflow.RegisterStep(registry, namedStep)
 	consumer := Flow(world, registry)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, namedStepInput{})
 	if err != nil {

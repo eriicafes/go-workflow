@@ -6,9 +6,9 @@ import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vit
 import { eventually, startServer, ulid } from "./helpers.js";
 
 // These tests drive a Go World that delivers its messages to an app with
-// rpc.RemoteExecutor, and the app's flow route served by the World's queue
+// remoteworld.Executor, and the app's flow route served by the World's queue
 // handler.
-describe("against a Go World that delivers with rpc.RemoteExecutor", () => {
+describe("against a Go World that delivers with remoteworld.Executor", () => {
 	const token = "delivery-token";
 	let stop: (() => void) | undefined;
 	let app: Server | undefined;

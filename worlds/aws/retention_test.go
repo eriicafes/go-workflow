@@ -48,7 +48,7 @@ func TestRetentionDynamo(t *testing.T) {
 	world, schedules := retentionWorld(t, Config{DataRetention: time.Hour, Now: clock.Now})
 	ctx := context.Background()
 	runID := retentionRun(t, world, `{"token":"token"}`)
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("chunk")}); err != nil {
+	if _, err := world.writeStream(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "out", WriterID: "wrtr_1"}, 0, [][]byte{[]byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
 	completeRun(t, world, runID)
@@ -94,6 +94,9 @@ func TestRetentionDynamo(t *testing.T) {
 	}
 	if _, found, err := world.item(ctx, chunkKey(string(runID), "out", 0)); err != nil || found {
 		t.Errorf("expired run's chunk found = %v, %v", found, err)
+	}
+	if _, found, err := world.item(ctx, writerKey(string(runID), "out", "wrtr_1")); err != nil || found {
+		t.Errorf("expired run's stream writer found = %v, %v", found, err)
 	}
 	if _, found, err := world.queueRecord(ctx, expiryMessageID(runID)); err != nil || found {
 		t.Errorf("expiry message found = %v, %v, want it deleted with nothing left to expire", found, err)

@@ -57,7 +57,7 @@ func TestDeliveryWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog(t *
 	t.Setenv("WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS", "3600000")
 
 	world := testsupport.New(t, feedRegistry(), testsupport.WithEventsFeed())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, feedInput{Token: "feed"})
 	if err != nil {
@@ -81,7 +81,7 @@ func TestDeliveryWaitingOnAnInlineStepPollsTheLogWithoutAPush(t *testing.T) {
 	registry := feedRegistry()
 	base := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer base.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), 30*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), base), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, feedInput{Token: "poll"})
 	if err != nil {
@@ -134,7 +134,7 @@ func (w *resumeFirst) resume(ctx context.Context, first worlds.EventType) error 
 	var err error
 	if first == worlds.EventTypeStepStarted {
 		w.once.Do(func() {
-			err = workflow.ResumeHook(workflow.NewContext(ctx, workflow.NewClient(w.World)), w.token, w.payload)
+			err = workflow.ResumeHook(workflow.NewContext(ctx, w.World), w.token, w.payload)
 		})
 	}
 	return err
@@ -147,7 +147,7 @@ func TestDeliveryWaitingOnAnInlineStepReadsAnEventItsStepStartSkipped(t *testing
 	registry := feedRegistry()
 	base := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer base.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), 30*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), base), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, feedInput{Token: "skipped"})
 	if err != nil {
@@ -247,7 +247,7 @@ func TestQueueRefusalOfALongTimerFailsTheRun(t *testing.T) {
 			base := testsupport.New(t, nil, testsupport.HoldQueue())
 			defer base.Close()
 			world := hourQueue{base}
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 			defer cancel()
 			status, value, err := test.start(ctx)
 			if err != nil {
@@ -323,7 +323,7 @@ func TestDeliveryRetriedForAFailedWorldCallReturnsTheWorldsError(t *testing.T) {
 	registry := feedRegistry()
 	base := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer base.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(base)), 30*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), base), 30*time.Second)
 	defer cancel()
 	if _, err := workflow.Start(ctx, feedInput{Token: "down"}); err != nil {
 		t.Fatal(err)

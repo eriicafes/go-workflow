@@ -3,31 +3,16 @@ package vercelworld
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
-
-// requestIDKey holds, in a delivery's context, the Vercel request ID of its
-// invocation from the x-vercel-id header.
-type requestIDKey struct{}
-
-// setRequestID records in an event's frame meta the Vercel request ID of the
-// delivery writing it, so the dashboard links the event to the invocation's
-// logs.
-func setRequestID(ctx context.Context, meta map[string]any) {
-	if id, ok := ctx.Value(requestIDKey{}).(string); ok {
-		meta["vercelId"] = id
-	}
-}
 
 // stepIDsHeader is the response header that names, as a JSON array, the steps
 // a flow's invocation ran inline, by which Vercel links the invocation's logs
@@ -36,44 +21,6 @@ const (
 	stepIDsHeader = "X-Vercel-Internal-Workflow-Step-Ids"
 	maxStepIDs    = 10
 )
-
-// stepRecorderKey holds, in a flow delivery's context, its *stepRecorder.
-type stepRecorderKey struct{}
-
-// stepRecorder collects the IDs of the steps whose functions a flow delivery
-// runs.
-type stepRecorder struct {
-	mu  sync.Mutex
-	off bool
-	ids []string
-}
-
-// RecordStepExecution notes that the delivery of ctx is about to run the
-// function of step stepID, when it is a flow's delivery, for the
-// stepIDsHeader of the delivery's response.
-func (w *World) RecordStepExecution(ctx context.Context, stepID worlds.StepID) {
-	recorder, ok := ctx.Value(stepRecorderKey{}).(*stepRecorder)
-	id := string(stepID)
-	if !ok || id == "" {
-		return
-	}
-	recorder.mu.Lock()
-	defer recorder.mu.Unlock()
-	if !recorder.off && len(recorder.ids) < maxStepIDs && !slices.Contains(recorder.ids, id) {
-		recorder.ids = append(recorder.ids, id)
-	}
-}
-
-// header returns the stepIDsHeader value, or "" when no step was recorded.
-func (r *stepRecorder) header() string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.ids) == 0 {
-		return ""
-	}
-	encoded, _ := json.Marshal(r.ids)
-	return string(encoded)
-}
 
 // Queue publishes the message to Vercel Queues in the envelope the Workflow
 // SDK's CBOR transport writes, with input.Opts.IdempotencyKey as its
@@ -102,33 +49,6 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.Que
 		return worlds.QueueResult{}, err
 	}
 	return worlds.QueueResult{MessageID: id}, nil
-}
-
-// prepareSend returns how a message is published.
-func (w *World) prepareSend(queueName string, message worlds.QueuePayload, opts worlds.QueueOptions) (vqsSend, error) {
-	deploymentID := cmp.Or(opts.DeploymentID, w.config.DeploymentID)
-	body, err := queueEnvelope{Payload: message, QueueName: queueName, DeploymentID: deploymentID}.encode()
-	if err != nil {
-		return vqsSend{}, err
-	}
-	route, err := worlds.RouteMessage(message, opts)
-	if err != nil {
-		return vqsSend{}, err
-	}
-	send := vqsSend{
-		Body:           body,
-		QueueName:      queueName,
-		DeploymentID:   deploymentID,
-		RunID:          message.RunID(),
-		IdempotencyKey: opts.IdempotencyKey,
-		ConcurrencyKey: route.ConcurrencyKey,
-		Delay:          opts.Delay,
-		Retention:      opts.Retention,
-	}
-	if invoke := message.WorkflowInvoke; invoke != nil {
-		send.StepID = invoke.StepID
-	}
-	return send, nil
 }
 
 // QueueBatch publishes the messages with Vercel Queues' batch send: one
@@ -194,6 +114,37 @@ func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) (
 	sending.Wait()
 	return results, errors.Join(failures...)
 }
+
+// prepareSend returns how a message is published.
+func (w *World) prepareSend(queueName string, message worlds.QueuePayload, opts worlds.QueueOptions) (vqsSend, error) {
+	deploymentID := cmp.Or(opts.DeploymentID, w.config.DeploymentID)
+	body, err := queueEnvelope{Payload: message, QueueName: queueName, DeploymentID: deploymentID}.encode()
+	if err != nil {
+		return vqsSend{}, err
+	}
+	route, err := worlds.RouteMessage(message, opts)
+	if err != nil {
+		return vqsSend{}, err
+	}
+	send := vqsSend{
+		Body:           body,
+		QueueName:      queueName,
+		DeploymentID:   deploymentID,
+		RunID:          message.RunID(),
+		IdempotencyKey: opts.IdempotencyKey,
+		ConcurrencyKey: route.ConcurrencyKey,
+		Delay:          opts.Delay,
+		Retention:      opts.Retention,
+	}
+	if invoke := message.WorkflowInvoke; invoke != nil {
+		send.StepID = invoke.StepID
+	}
+	return send, nil
+}
+
+// requestIDKey holds, in a delivery's context, the Vercel request ID of its
+// invocation from the x-vercel-id header.
+type requestIDKey struct{}
 
 type consumer struct {
 	world *World
@@ -402,25 +353,6 @@ func (c *consumer) renewLease(ctx context.Context, delivery vqsDelivery) func() 
 	}
 }
 
-// rotation returns why a message asked to hand off continues on a new
-// message instead, or "" to hand it off: it expires within
-// vqsRotationExpiryMargin, by Vercel Queues' expiry or else its first send
-// and the default retention, or it is within vqsRotationHandoffMargin
-// handoffs of vqsMaxHandoffs.
-func rotation(delivery vqsDelivery, now time.Time) string {
-	expiresAt := delivery.ExpiresAt
-	if expiresAt.IsZero() && !delivery.CreatedAt.IsZero() {
-		expiresAt = delivery.CreatedAt.Add(vqsDefaultRetention)
-	}
-	if !expiresAt.IsZero() && !now.Before(expiresAt.Add(-vqsRotationExpiryMargin)) {
-		return "expiry"
-	}
-	if delivery.HandoffCount >= vqsMaxHandoffs-vqsRotationHandoffMargin {
-		return "handoff bound"
-	}
-	return ""
-}
-
 // rotate continues the run of an orchestrator message due for rotation on a
 // new message, due after this one is acknowledged, and reports whether it
 // did. Only the orchestrator messages of a run with one orchestrator at a
@@ -440,6 +372,34 @@ func (c *consumer) rotate(ctx context.Context, delivery vqsDelivery, message que
 	}
 	slog.Info("workflow/vercel: continuing run on a new message instead of a handoff", "runId", next.RunID, "messageId", delivery.MessageID, "reason", why, "handoffs", delivery.HandoffCount)
 	return true, nil
+}
+
+// setRequestID records in an event's frame meta the Vercel request ID of the
+// delivery writing it, so the dashboard links the event to the invocation's
+// logs.
+func setRequestID(ctx context.Context, meta map[string]any) {
+	if id, ok := ctx.Value(requestIDKey{}).(string); ok {
+		meta["vercelId"] = id
+	}
+}
+
+// rotation returns why a message asked to hand off continues on a new
+// message instead, or "" to hand it off: it expires within
+// vqsRotationExpiryMargin, by Vercel Queues' expiry or else its first send
+// and the default retention, or it is within vqsRotationHandoffMargin
+// handoffs of vqsMaxHandoffs.
+func rotation(delivery vqsDelivery, now time.Time) string {
+	expiresAt := delivery.ExpiresAt
+	if expiresAt.IsZero() && !delivery.CreatedAt.IsZero() {
+		expiresAt = delivery.CreatedAt.Add(vqsDefaultRetention)
+	}
+	if !expiresAt.IsZero() && !now.Before(expiresAt.Add(-vqsRotationExpiryMargin)) {
+		return "expiry"
+	}
+	if delivery.HandoffCount >= vqsMaxHandoffs-vqsRotationHandoffMargin {
+		return "handoff bound"
+	}
+	return ""
 }
 
 // continuation returns the message that continues the orchestrator message

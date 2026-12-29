@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net/http"
 	"sync"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -29,18 +32,6 @@ const (
 	// have one orchestrator delivery at a time.
 	specVersionSingleOrchestrator = 9
 )
-
-// storedMessage is a queue row's payload: the queue, message and options
-// Queue stored, when the message was created, and JobStart, the row's
-// deliveries when its current job began. deliveries - JobStart is the job's
-// attempts.
-type storedMessage struct {
-	QueueName string              `json:"queueName"`
-	Message   worlds.QueuePayload `json:"message"`
-	Opts      worlds.QueueOptions `json:"opts"`
-	CreatedAt time.Time           `json:"createdAt"`
-	JobStart  int                 `json:"jobStart,omitempty"`
-}
 
 // Queue stores a row holding the message. A message with an IdempotencyKey is
 // stored once while it lives: a Queue with the key of a run's message that is
@@ -118,22 +109,10 @@ func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) (
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
-type delivery struct {
-	id         string
-	deliveries int
-	// jobStart is the deliveries when the row's current job began.
-	jobStart   int
-	serialized bool
-	stored     storedMessage
-	meta       worlds.QueueMeta
+// post delivers message to the flow route with the app's queue key.
+func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	return flowroute.Send(ctx, nil, w.flowURL, http.Header{flowroute.AuthHeader: {w.queueKey}}, message, meta)
 }
-
-// jobAttempts is how many times the row's current job was delivered, this
-// delivery included.
-func (d delivery) jobAttempts() int { return d.deliveries - d.jobStart }
-
-// newMessageID returns a queue message ID, msg_<ULID>.
-func newMessageID() string { return "msg_" + ulid.Make().String() }
 
 // claim leases up to limit due rows that are not leased by a live worker. A
 // serialized flow is claimed only while no other serialized flow of its run is
@@ -365,6 +344,46 @@ func (w *World) deliver(ctx context.Context, item delivery) {
 		slog.Warn("workflow/postgres: settle message failed", "messageId", item.id, "error", updateErr)
 	}
 }
+
+// storedMessage is a queue row's payload. deliveries - JobStart is the
+// attempts of the row's current job.
+type storedMessage struct {
+	QueueName string              `json:"queueName"`
+	Message   worlds.QueuePayload `json:"message"`
+	Opts      worlds.QueueOptions `json:"opts"`
+	CreatedAt time.Time           `json:"createdAt"`
+	JobStart  int                 `json:"jobStart,omitempty"`
+}
+
+type delivery struct {
+	id         string
+	deliveries int
+	// jobStart is the deliveries when the row's current job began.
+	jobStart   int
+	serialized bool
+	stored     storedMessage
+	meta       worlds.QueueMeta
+}
+
+// jobAttempts is how many times the row's current job was delivered, this
+// delivery included.
+func (d delivery) jobAttempts() int { return d.deliveries - d.jobStart }
+
+// loadQueueKey returns the app's queue key, generating it when the
+// database has none.
+func loadQueueKey(ctx context.Context, pool *pgxpool.Pool, schema qualifier) (string, error) {
+	if _, err := pool.Exec(ctx, schema.q(`INSERT INTO workflow.workflow_settings (name, value) VALUES ('queue_auth_key', $1) ON CONFLICT (name) DO NOTHING`), flowroute.NewKey()); err != nil {
+		return "", fmt.Errorf("workflow/postgres: store the queue key: %w", err)
+	}
+	var key string
+	if err := pool.QueryRow(ctx, schema.q(`SELECT value FROM workflow.workflow_settings WHERE name = 'queue_auth_key'`)).Scan(&key); err != nil {
+		return "", fmt.Errorf("workflow/postgres: read the queue key: %w", err)
+	}
+	return key, nil
+}
+
+// newMessageID returns a queue message ID, msg_<ULID>.
+func newMessageID() string { return "msg_" + ulid.Make().String() }
 
 // redeliveryHandoffs returns how many of a redelivered row's deliveries are
 // added to those not counted in Attempt, which sets its next delivery's

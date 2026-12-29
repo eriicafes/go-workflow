@@ -21,7 +21,7 @@ const MaxRedelivery = flowroute.MaxRedelivery
 var ErrUnauthorized = flowroute.ErrUnauthorized
 
 // Executor executes each delivery by sending it to a Workflow SDK app
-// whose World is world-remote, at the app's flow route, which serves both flow
+// that uses the World remotely, at the app's flow route, which serves both flow
 // and step deliveries. It lets a Go World back that app.
 //
 // A delivery is sent as the Workflow SDK's local queue sends one: a POST of
@@ -32,14 +32,13 @@ var ErrUnauthorized = flowroute.ErrUnauthorized
 //
 // A delivery goes to the flow route FlowURL returns for the deployment its
 // QueueMeta names. A World that sends each deployment's deliveries to that deployment's app
-// declares deployment affinity, which go-workflow's Worlds do with
-// Config.DeploymentAffinity.
+// declares deployment affinity, such as with its Config.DeploymentAffinity.
 type Executor struct {
 	// FlowURL returns the app's flow route, such as
 	// https://app.example.com/.well-known/workflow/v1/flow.
 	FlowURL FlowURL
-	// Token is sent as a bearer token. It is the token world-remote
-	// authenticates RPC requests with, the one passed to rpc.WithClientToken.
+	// Token is sent as a bearer token. It is the token the app
+	// calls the World with, the one Serve requires.
 	// Empty sends no Authorization header.
 	Token string
 	// Header is sent with every request, such as the headers a proxy in
@@ -47,6 +46,27 @@ type Executor struct {
 	Header http.Header
 	// Client sends the requests. Nil uses http.DefaultClient.
 	Client *http.Client
+}
+
+// Execute sends message to the app and returns its answer. It ignores
+// runtime.
+func (e Executor) Execute(ctx context.Context, _ worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	if e.FlowURL == nil {
+		return worlds.QueueHandlerResult{}, errors.New("workflow/remote: the Executor has no FlowURL")
+	}
+	url, err := e.FlowURL.FlowURL(ctx, meta.DeploymentID)
+	if err != nil {
+		return worlds.QueueHandlerResult{}, fmt.Errorf("workflow/remote: resolve the flow route of deployment %q: %w", meta.DeploymentID, err)
+	}
+	header := e.Header
+	if e.Token != "" {
+		header = header.Clone()
+		if header == nil {
+			header = http.Header{}
+		}
+		header.Set("Authorization", "Bearer "+e.Token)
+	}
+	return flowroute.Send(ctx, e.Client, url, header, message, meta)
 }
 
 // FlowURL returns the flow route of the app that runs a deployment.
@@ -70,25 +90,4 @@ type FlowURLFunc func(ctx context.Context, deploymentID string) (string, error)
 // FlowURL returns f(ctx, deploymentID).
 func (f FlowURLFunc) FlowURL(ctx context.Context, deploymentID string) (string, error) {
 	return f(ctx, deploymentID)
-}
-
-// Execute sends message to the app and returns its answer. It ignores
-// runtime.
-func (e Executor) Execute(ctx context.Context, _ worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-	if e.FlowURL == nil {
-		return worlds.QueueHandlerResult{}, errors.New("workflow: the Executor has no FlowURL")
-	}
-	url, err := e.FlowURL.FlowURL(ctx, meta.DeploymentID)
-	if err != nil {
-		return worlds.QueueHandlerResult{}, fmt.Errorf("workflow: resolve the flow route of deployment %q: %w", meta.DeploymentID, err)
-	}
-	header := e.Header
-	if e.Token != "" {
-		header = header.Clone()
-		if header == nil {
-			header = http.Header{}
-		}
-		header.Set("Authorization", "Bearer "+e.Token)
-	}
-	return flowroute.Send(ctx, e.Client, url, header, message, meta)
 }

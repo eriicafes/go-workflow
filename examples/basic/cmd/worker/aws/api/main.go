@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	awsworld "github.com/eriicafes/go-workflow/worlds/aws"
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
@@ -35,9 +36,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// The World's RPC serves the app's client, and webhooks reach their runs.
+	// The app reaches the World with remoteworld.Connect and the same
+	// WORKFLOW_REMOTE_TOKEN, and webhooks reach their runs.
 	mux := http.NewServeMux()
-	mux.Handle("/v1/workflow/", awsworld.RPC(world))
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world))
 	mux.Handle(worldkit.WebhookPath+"{token}", awsworld.Webhook(world))
 	lambdaurl.Start(mux)
 }

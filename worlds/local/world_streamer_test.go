@@ -1,4 +1,4 @@
-package localworld_test
+package localworld
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
-	localworld "github.com/eriicafes/go-workflow/worlds/local"
 )
 
 // TestStreamsAreKeyedByName checks a stream is read, appended to, and
@@ -19,7 +18,7 @@ import (
 func TestStreamsAreKeyedByName(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
+	world := startWorld(t, Config{Dir: t.TempDir()}, nil)
 	other := worlds.NewRunID()
 	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runA, Name: "shared", Chunk: []byte("a")}); err != nil {
 		t.Fatal(err)
@@ -65,7 +64,7 @@ func TestPurgedStreamsEndInRowZero(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	world := startWorld(t, localworld.Config{Dir: dir}, nil)
+	world := startWorld(t, Config{Dir: dir}, nil)
 	runID := worlds.NewRunID()
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "streams"}); err != nil {
 		t.Fatal(err)
@@ -116,7 +115,7 @@ func TestPurgedStreamsEndInRowZero(t *testing.T) {
 func TestChunkCursors(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
+	world := startWorld(t, Config{Dir: t.TempDir()}, nil)
 	runID := worlds.NewRunID()
 	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}); err != nil {
 		t.Fatal(err)
@@ -137,7 +136,7 @@ func TestChunkCursors(t *testing.T) {
 
 func TestStreamCursorsOutOfRangeDoNotPanic(t *testing.T) {
 	ctx := context.Background()
-	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
+	world := startWorld(t, Config{Dir: t.TempDir()}, nil)
 	runID := runCursors
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
@@ -152,13 +151,9 @@ func TestStreamCursorsOutOfRangeDoNotPanic(t *testing.T) {
 	}
 }
 
-// runCursors is a run ID minted when the tests start, as a World requires
-// of a run ID.
-var runCursors = worlds.NewRunID()
-
 // idleReaderCPU returns the CPU time 16 idle readers at the tail of a
 // stream of chunks chunks use in a second.
-func idleReaderCPU(t *testing.T, world *localworld.World, name string, chunks int) time.Duration {
+func idleReaderCPU(t *testing.T, world *World, name string, chunks int) time.Duration {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -209,7 +204,7 @@ func cpuTime(t *testing.T) time.Duration {
 //
 // SDK: packages/world-local/src/stream-idle-readers.test.ts > an idle reader costs the same at the tail of a long stream as of a short one
 func TestSDKIdleStreamReaderCostsTheSameOnALongStream(t *testing.T) {
-	world := startWorld(t, localworld.Config{Dir: t.TempDir(), SkipRecovery: true}, nil)
+	world := startWorld(t, Config{Dir: t.TempDir(), SkipRecovery: true}, nil)
 	short := idleReaderCPU(t, world, "short", 100)
 	long := idleReaderCPU(t, world, "long", 20_000)
 	// Against the same measurement on a short stream, so the bound does not
@@ -227,7 +222,7 @@ func TestSDKTaggedStreamersShareNames(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	config := localworld.Config{Dir: dir, Tag: "vitest-x", SkipRecovery: true}
+	config := Config{Dir: dir, Tag: "vitest-x", SkipRecovery: true}
 	first, second := startWorld(t, config, nil), startWorld(t, config, nil)
 	for i := range 10 {
 		runID := worlds.NewRunID()
@@ -235,7 +230,7 @@ func TestSDKTaggedStreamersShareNames(t *testing.T) {
 		var writers sync.WaitGroup
 		errs := make(chan error, 6)
 		for _, streamer := range []struct {
-			world  *localworld.World
+			world  *World
 			prefix string
 		}{{first, "first"}, {second, "second"}} {
 			for j := range 3 {

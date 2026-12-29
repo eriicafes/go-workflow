@@ -128,8 +128,12 @@ func HealthCheck(ctx context.Context, world worlds.World, options HealthCheckOpt
 	// A World that tags run IDs with a region names the probe with one, so
 	// the reader and the answering deployment reach the same region.
 	correlationID := ulid.Make().String()
-	if _, regional := world.(worlds.RegionalRunIDs); regional {
-		correlationID = string(worlds.CreateRunID(world, worlds.NewRunID(), ""))
+	if world.Features().RegionalRunIDs {
+		id, err := worlds.CreateRunID(ctx, world, worlds.NewRunID(), "")
+		if err != nil {
+			return HealthCheckResult{}, err
+		}
+		correlationID = string(id)
 	}
 	call := &protocol.PureCallHealthCheck{CorrelationID: correlationID, DeploymentID: options.DeploymentID}
 	if options.RunID != "" {

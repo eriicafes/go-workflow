@@ -12,10 +12,26 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fxamacker/cbor/v2"
-
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/fxamacker/cbor/v2"
 )
+
+// timeKeys are the keys of the message's times, and payloadKeys those of its
+// byte values.
+var (
+	timeKeys    = map[string]bool{"stepCreatedAt": true, "startedAt": true, "tokenRetentionUntil": true, "resumeAtMs": true, "hopAtMs": true}
+	payloadKeys = map[string]bool{"input": true, "payload": true, "metadata": true}
+)
+
+// envelopeDecoding reads message bodies with maps as map[string]any and
+// tagged times as time.Time.
+var envelopeDecoding = func() cbor.DecMode {
+	mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any](), TimeTag: cbor.DecTagOptional}.DecMode()
+	if err != nil {
+		panic(err)
+	}
+	return mode
+}()
 
 // queueEnvelope is the body of a Vercel Queues message as the Workflow SDK's CBOR
 // transport writes it: the message, the queue it was sent to, and the
@@ -53,6 +69,17 @@ func (e queueEnvelope) encode() ([]byte, error) {
 	writeCBORX(body, &out)
 	return out, nil
 }
+
+// object is a JSON object with its members in order.
+type object []member
+
+type member struct {
+	key   string
+	value any
+}
+
+// date is a time cbor-x writes as a Date.
+type date time.Time
 
 // decodeQueueEnvelope reads a message body, CBOR or else JSON. It reads times as
 // numbers, dates or ISO text, unwraps tags, drops nulls and byte values that
@@ -106,17 +133,6 @@ func decodeQueueEnvelope(body []byte) (queueEnvelope, error) {
 	}
 	return decoded, nil
 }
-
-// object is a JSON object with its members in order.
-type object []member
-
-type member struct {
-	key   string
-	value any
-}
-
-// date is a time cbor-x writes as a Date.
-type date time.Time
 
 // readOrdered reads one JSON value with objects as objects, numbers as
 // json.Number.
@@ -324,20 +340,3 @@ func normalize(value any, key string) any {
 	}
 	return value
 }
-
-// timeKeys are the keys of the message's times, and payloadKeys those of its
-// byte values.
-var (
-	timeKeys    = map[string]bool{"stepCreatedAt": true, "startedAt": true, "tokenRetentionUntil": true, "resumeAtMs": true, "hopAtMs": true}
-	payloadKeys = map[string]bool{"input": true, "payload": true, "metadata": true}
-)
-
-// envelopeDecoding reads message bodies with maps as map[string]any and
-// tagged times as time.Time.
-var envelopeDecoding = func() cbor.DecMode {
-	mode, err := cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any](), TimeTag: cbor.DecTagOptional}.DecMode()
-	if err != nil {
-		panic(err)
-	}
-	return mode
-}()

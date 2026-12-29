@@ -20,6 +20,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	sch "github.com/aws/aws-sdk-go-v2/service/scheduler/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/worlds"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
 	"github.com/oklog/ulid/v2"
@@ -579,12 +580,26 @@ func testLimits(t *testing.T, world *World) {
 	if events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runLimits}); err != nil || len(events.Data) != 1 {
 		t.Fatalf("events after rejected writes = %#v err=%v", events, err)
 	}
-	chunks := make([][]byte, maxChunksPerWrite+1)
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runLimits, Name: "s", Chunks: chunks}); err == nil {
-		t.Fatal("oversized stream write succeeded")
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runLimits, Name: "s", Chunks: make([][]byte, maxChunksPerWrite+1)}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runLimits, Name: "s"}); err != nil || info.TailIndex != maxChunksPerWrite {
+		t.Fatalf("stream after a large write = %+v err=%v", info, err)
 	}
 }
 
 // runLimits is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runLimits = worlds.NewRunID()
+
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }
+
+// jsonData returns event Data of eventType from its JSON view.
+func jsonData(eventType worlds.EventType, text string) []byte {
+	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+	if err != nil {
+		panic(err)
+	}
+	return data
+}

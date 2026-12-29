@@ -62,7 +62,7 @@ World.getEncryptionKeyForRun = worlds.EncryptionKeys.EncryptionKeyForRun
 World.getEnvironment = worlds.Environments.Environment
 World.getRuntimeDeadline -- the deadline of the serverless invocation running the delivery; a Go delivery's context carries its deadline.
 World.locks = worlds.Locks.LocksTick
-World.regionForRunId = worlds.RegionalRunIDs.RegionForRunID
+World.regionForRunId = worlds.RunRegions.RegionForRunID
 World.resolveLatestDeploymentId = worlds.LatestDeployments.ResolveLatestDeploymentID
 World.specVersion = worlds.SpecVersion
 World.start -- each Go World starts its queue when constructed or when its queue function runs; the interface needs no start.

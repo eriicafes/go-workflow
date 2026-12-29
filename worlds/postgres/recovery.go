@@ -12,14 +12,6 @@ import (
 // were recorded, which recovery never treats as parked.
 const specVersionLegacy = 1
 
-// recoveryRun is an active run startup recovery queues a flow for.
-type recoveryRun struct {
-	runID        worlds.RunID
-	workflowName string
-	deploymentID string
-	specVersion  int
-}
-
 // recoverActiveRuns queues a flow for every active run when the World runs
 // workers, so a run whose delivery was lost, as when its process exited
 // before it queued the run's first delivery, resumes. The queue persists, so
@@ -84,4 +76,30 @@ func (w *World) recoverableRuns(ctx context.Context) ([]recoveryRun, error) {
 		run.runID = worlds.RunID(runID)
 		return run, err
 	})
+}
+
+// recoverOnce recovers the active runs unless Config.SkipRecovery or the
+// World already did.
+func (w *World) recoverOnce(ctx context.Context) error {
+	if w.skipRecovery {
+		return nil
+	}
+	w.recovery.Lock()
+	defer w.recovery.Unlock()
+	if w.recovered {
+		return nil
+	}
+	if err := w.recoverActiveRuns(ctx); err != nil {
+		return err
+	}
+	w.recovered = true
+	return nil
+}
+
+// recoveryRun is an active run startup recovery queues a flow for.
+type recoveryRun struct {
+	runID        worlds.RunID
+	workflowName string
+	deploymentID string
+	specVersion  int
 }

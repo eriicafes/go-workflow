@@ -27,7 +27,7 @@ func TestRegistryExecutesRegisteredWorkflowsAndSteps(t *testing.T) {
 	}
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, registryInput{Name: "ada"})
 	if err != nil {

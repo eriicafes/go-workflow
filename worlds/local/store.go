@@ -1,13 +1,12 @@
 package localworld
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
@@ -15,683 +14,631 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// querier is a transaction of the database.
-type querier interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+// The World is a Store: the native core's sessions decide its writes, each
+// in one SQLite write transaction, whose reads read answers from the
+// World's rows. commit appends the events of the transaction's commit and
+// applies its writes. A run, step, or hook keeps its payloads in the events
+// that hold them, and its row holds their slots: the payload reads load
+// them from those events. Every read of a transaction is in its write
+// transaction, so nothing a commit was decided from changes before it.
+
+var _ worlds.Store = (*World)(nil)
+
+// maxSlot is the highest slot a read or write names.
+const maxSlot = 1<<53 - 1
+
+// StoreConfig returns the World's tag and limits. Its transactions read
+// every record they decide from, so it checks no conditions.
+func (w *World) StoreConfig() worlds.StoreConfig {
+	return worlds.StoreConfig{Tag: w.tag, Limits: w.limits, Now: w.clock}
 }
 
-// store reads and writes the World's rows in one transaction. A read of one
-// run is scoped by tag: a tagged World finds the runs of its tag and the
-// untagged ones, and an untagged World only untagged runs. Lists and the
-// rows a run owns are not scoped.
-type store struct {
-	ctx context.Context
-	q   querier
-	tag string
-	// now is the World's Config.Now.
-	now func() time.Time
-}
-
-// tagged returns the condition on column that limits rows to the store's tag,
-// with its arguments.
-func (s *store) tagged(column string) (string, []any) {
-	if s.tag == "" {
-		return column + " IS NULL", nil
+// Transact runs write in a write transaction and commits what it returns.
+// A commit that deleted a run's data returns the space it freed after it.
+func (w *World) Transact(ctx context.Context, write func(worlds.StoreReader) (protocol.StoreCommit, error)) error {
+	purged := false
+	err := w.write(ctx, func(s *store) error {
+		commit, err := write(func(reads []protocol.RulesRead) ([]protocol.RulesRecord, error) {
+			records := make([]protocol.RulesRecord, len(reads))
+			for i, read := range reads {
+				var err error
+				if records[i], err = s.readRecord(read); err != nil {
+					return nil, err
+				}
+			}
+			return records, nil
+		})
+		if err != nil {
+			return err
+		}
+		purged, err = s.commit(commit)
+		return err
+	})
+	if purged {
+		w.maintain(ctx)
 	}
-	return "(" + column + " IS NULL OR " + column + " = ?)", []any{s.tag}
-}
-
-// tagValue is the tag the store writes on new rows.
-func (s *store) tagValue() any {
-	if s.tag == "" {
-		return nil
-	}
-	return s.tag
-}
-
-func (s *store) exec(query string, args ...any) error {
-	_, err := s.q.ExecContext(s.ctx, query, args...)
 	return err
 }
 
-// millis returns at as epoch milliseconds, as the columns hold times.
-func millis(at time.Time) int64 { return at.UnixMilli() }
-
-// clock returns the current time as the World records it: UTC, to the
-// millisecond.
-func (s *store) clock() time.Time { return recorded(s.now()) }
-
-// clock returns the current time as the World records it.
-func (w *World) clock() time.Time { return recorded(w.now()) }
-
-// recorded returns at as the World records times: UTC, to the millisecond.
-func recorded(at time.Time) time.Time { return at.UTC().Truncate(time.Millisecond) }
-
-func nullable(value string) any {
-	if value == "" {
-		return nil
-	}
-	return value
-}
-
-// nullableBytes returns value, or NULL for empty bytes.
-func nullableBytes(value []byte) any {
-	if len(value) == 0 {
-		return nil
-	}
-	return value
-}
-
-// Runs.
-
-// getRun returns the run, with its counters and slots from their columns,
-// or ErrRunNotFound when the store's tag cannot see it.
-func (s *store) getRun(runID worlds.RunID) (runRecord, error) {
-	condition, args := s.tagged("tag")
-	return s.scanRun(runID, s.q.QueryRowContext(s.ctx, "SELECT "+runColumns+" FROM runs WHERE run_id = ? AND "+condition, append([]any{string(runID)}, args...)...))
-}
-
-// getRunAnyTag returns the run whatever its tag, as a forced claim reads the
-// run whose hook it takes the token from.
-func (s *store) getRunAnyTag(runID worlds.RunID) (runRecord, error) {
-	return s.scanRun(runID, s.q.QueryRowContext(s.ctx, "SELECT "+runColumns+" FROM runs WHERE run_id = ?", string(runID)))
-}
-
-// runColumns are the columns of a run that scanRun reads.
-const runColumns = "seq, seq_in_band, output_slot, error_slot, doc"
-
-// scanRun reads run runID from the runColumns of row: its view from the CBOR
-// of its doc, and its counters and slots from their columns.
-func (s *store) scanRun(runID worlds.RunID, row interface{ Scan(...any) error }) (runRecord, error) {
-	var record runRecord
-	var doc []byte
-	if err := row.Scan(&record.EventCount, &record.SeqInBand, &record.OutputSlot, &record.ErrorSlot, &doc); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return runRecord{}, &worlds.RunNotFoundError{RunID: runID}
+// readRecord answers one read of a Store transaction. Its records hold no
+// payloads, except those of the payload reads.
+func (s *store) readRecord(read protocol.RulesRead) (protocol.RulesRecord, error) {
+	none := protocol.RulesRecord{None: &protocol.RulesRecordNone{}}
+	switch {
+	case read.Run != nil, read.RunAnyTag != nil:
+		var record runRecord
+		var err error
+		if read.Run != nil {
+			record, err = s.getRun(worlds.RunID(read.Run.RunID))
+		} else {
+			record, err = s.getRunAnyTag(worlds.RunID(read.RunAnyTag.RunID))
 		}
-		return runRecord{}, err
+		if errors.Is(err, worlds.ErrRunNotFound) {
+			return none, nil
+		}
+		if err != nil {
+			return none, err
+		}
+		// The World has no time-based retention: a run's ExpiredAt is set
+		// only by the write that purges its data.
+		return protocol.RulesRecord{Run: &protocol.RulesRecordRun{Record: protocol.RunRecord{Run: runtime.FromRun(record.Run), EventCount: uint64(record.EventCount), SeqInBand: uint64(record.SeqInBand), DataPurged: record.ExpiredAt != nil}}}, nil
+	case read.LastSlot != nil:
+		record, err := s.getRunAnyTag(worlds.RunID(read.LastSlot.RunID))
+		if errors.Is(err, worlds.ErrRunNotFound) || err == nil && record.EventCount == 0 {
+			return none, nil
+		}
+		if err != nil {
+			return none, err
+		}
+		return protocol.RulesRecord{Slot: &protocol.RulesRecordSlot{Slot: uint64(record.EventCount)}}, nil
+	case read.Step != nil:
+		record, err := s.getStep(worlds.RunID(read.Step.RunID), worlds.StepID(read.Step.StepID))
+		if err != nil || record == nil {
+			return none, err
+		}
+		return protocol.RulesRecord{Step: &protocol.RulesRecordStep{Step: runtime.FromStep(record.Step)}}, nil
+	case read.Wait != nil:
+		wait, err := s.getWait(worlds.RunID(read.Wait.RunID), read.Wait.CorrelationID)
+		if err != nil || wait == nil {
+			return none, err
+		}
+		return protocol.RulesRecord{Wait: &protocol.RulesRecordWait{Wait: runtime.FromWait(*wait)}}, nil
+	case read.Hook != nil:
+		record, err := s.getHook(worlds.HookID(read.Hook.HookID))
+		if err != nil || record == nil {
+			return none, err
+		}
+		return protocol.RulesRecord{Hook: &protocol.RulesRecordHook{Hook: runtime.FromHook(record.Hook)}}, nil
+	case read.RunHooks != nil:
+		records, err := s.runHooks(worlds.RunID(read.RunHooks.RunID))
+		if err != nil {
+			return none, err
+		}
+		hooks := make([]protocol.Hook, len(records))
+		for i, record := range records {
+			hooks[i] = runtime.FromHook(record.Hook)
+		}
+		return protocol.RulesRecord{Hooks: &protocol.RulesRecordHooks{Hooks: hooks}}, nil
+	case read.Token != nil:
+		owner, err := s.getToken(read.Token.Token)
+		if err != nil || owner == nil {
+			return none, err
+		}
+		converted := protocol.TokenOwner{HookID: protocol.HookID(owner.HookID), RunID: protocol.RunID(owner.RunID)}
+		if owner.TokenRetentionUntil != nil {
+			converted.RetentionUntil = new(protocol.Timestamp(owner.TokenRetentionUntil.UnixMilli()))
+		}
+		return protocol.RulesRecord{Token: &protocol.RulesRecordToken{Owner: converted}}, nil
+	case read.Disposal != nil:
+		disposal, err := s.getDisposal(worlds.HookID(read.Disposal.HookID))
+		if err != nil || disposal == nil {
+			return none, err
+		}
+		converted := protocol.HookDisposal{RunID: protocol.RunID(disposal.RunID)}
+		if disposal.ForceClaimedBy != nil {
+			converted.ForceClaimedBy = runtime.FromHookClaim(*disposal.ForceClaimedBy)
+		}
+		return protocol.RulesRecord{Disposal: &protocol.RulesRecordDisposal{Disposal: converted}}, nil
+	case read.Resume != nil:
+		hookID, digest, slot, ok, err := s.getResume(worlds.RunID(read.Resume.RunID), read.Resume.ResumeID)
+		if err != nil || !ok {
+			return none, err
+		}
+		resume := protocol.HookResume{HookID: protocol.HookID(hookID), Slot: uint64(slot)}
+		if digest != "" {
+			resume.PayloadDigest = &digest
+		}
+		return protocol.RulesRecord{Resume: &protocol.RulesRecordResume{Resume: resume}}, nil
+	case read.StartHookRejection != nil:
+		rejection, err := s.getRejection(worlds.RunID(read.StartHookRejection.RunID))
+		if err != nil || rejection == nil {
+			return none, err
+		}
+		return protocol.RulesRecord{StartHookRejection: &protocol.RulesRecordStartHookRejection{Rejection: protocol.StartHookRejection{Token: rejection.Token, ConflictingRunID: protocol.RunID(rejection.ConflictingRunID)}}}, nil
+	case read.EventAt != nil:
+		event, ok, err := s.readEvent(worlds.RunID(read.EventAt.RunID), int(min(read.EventAt.Slot, maxSlot)))
+		if err != nil || !ok {
+			return none, err
+		}
+		return eventRecord(event)
+	case read.FindEvent != nil:
+		event, ok, err := s.findEvent(worlds.RunID(read.FindEvent.RunID), read.FindEvent.CorrelationID, worlds.EventType(read.FindEvent.EventType))
+		if err != nil || !ok {
+			return none, err
+		}
+		return eventRecord(event)
+	case read.CorrelationAfter != nil:
+		slot, err := s.correlationAfter(worlds.RunID(read.CorrelationAfter.RunID), read.CorrelationAfter.CorrelationID, int(min(read.CorrelationAfter.After, maxSlot)))
+		if err != nil || slot == 0 {
+			return none, err
+		}
+		return protocol.RulesRecord{Slot: &protocol.RulesRecordSlot{Slot: uint64(slot)}}, nil
+	case read.Events != nil:
+		events, err := s.readEvents(worlds.RunID(read.Events.RunID), int(min(read.Events.After, maxSlot))+1, int(min(read.Events.Before, maxSlot))-1)
+		if err != nil {
+			return none, err
+		}
+		converted := make([]protocol.Event, len(events))
+		for i, event := range events {
+			if converted[i], err = runtime.FromEvent(event); err != nil {
+				return none, err
+			}
+		}
+		return protocol.RulesRecord{Events: &protocol.RulesRecordEvents{Events: converted}}, nil
+	case read.LockKey != nil:
+		state, err := s.getLockState(read.LockKey.Key, read.LockKey.Tag)
+		if err != nil {
+			return none, err
+		}
+		return protocol.RulesRecord{LockKey: &protocol.RulesRecordLockKey{State: runtime.FromLockKeyState(state)}}, nil
+	case read.LockCall != nil:
+		call, err := s.getLockCall(worlds.RunID(read.LockCall.RunID), read.LockCall.CorrelationID)
+		if err != nil || call == nil {
+			return none, err
+		}
+		return protocol.RulesRecord{LockCall: &protocol.RulesRecordLockCall{Call: fromLockCall(worlds.RunID(read.LockCall.RunID), *call)}}, nil
+	case read.RunLockCalls != nil:
+		runID := worlds.RunID(read.RunLockCalls.RunID)
+		calls, err := s.listLockCalls(runID)
+		if err != nil {
+			return none, err
+		}
+		converted := make([]protocol.LockCallRecord, len(calls))
+		for i, call := range calls {
+			converted[i] = fromLockCall(runID, call)
+		}
+		return protocol.RulesRecord{LockCalls: &protocol.RulesRecordLockCalls{Calls: converted}}, nil
+	case read.LockTick != nil:
+		tick, err := s.getLockTick(read.LockTick.ID)
+		if err != nil || tick == nil {
+			return none, err
+		}
+		return runtime.LockTickRecord(tick.key, tick.tag), nil
+	case read.RateKey != nil:
+		tatUs, ok, err := s.getRateKey(read.RateKey.Key)
+		if err != nil || !ok {
+			return none, err
+		}
+		return protocol.RulesRecord{RateKey: &protocol.RulesRecordRateKey{State: protocol.RateKeyState{TatUs: tatUs}}}, nil
+	case read.RunPayloads != nil:
+		record, err := s.getRunAnyTag(worlds.RunID(read.RunPayloads.RunID))
+		if errors.Is(err, worlds.ErrRunNotFound) {
+			return none, nil
+		}
+		if err != nil {
+			return none, err
+		}
+		run, err := runView(record, s.committed(record.RunID), worlds.ResolveDataAll)
+		if err != nil {
+			return none, err
+		}
+		return protocol.RulesRecord{Run: &protocol.RulesRecordRun{Record: protocol.RunRecord{Run: runtime.FromRun(run), EventCount: uint64(record.EventCount), SeqInBand: uint64(record.SeqInBand), DataPurged: record.ExpiredAt != nil}}}, nil
+	case read.StepPayloads != nil:
+		record, err := s.getStep(worlds.RunID(read.StepPayloads.RunID), worlds.StepID(read.StepPayloads.StepID))
+		if err != nil || record == nil {
+			return none, err
+		}
+		step, err := stepView(*record, s.committed(record.RunID), worlds.ResolveDataAll)
+		if err != nil {
+			return none, err
+		}
+		return protocol.RulesRecord{Step: &protocol.RulesRecordStep{Step: runtime.FromStep(step)}}, nil
+	case read.HookPayloads != nil:
+		record, err := s.getHook(worlds.HookID(read.HookPayloads.HookID))
+		if err != nil || record == nil {
+			return none, err
+		}
+		hook, err := hookView(*record, s.committed(record.RunID), worlds.ResolveDataAll)
+		if err != nil {
+			return none, err
+		}
+		return protocol.RulesRecord{Hook: &protocol.RulesRecordHook{Hook: runtime.FromHook(hook)}}, nil
 	}
-	var run protocol.Run
-	if err := run.UnmarshalCBOR(doc); err != nil {
-		return runRecord{}, fmt.Errorf("workflow/local: decode run: %w", err)
-	}
-	record.Run = runtime.ToRun(run)
-	return record, nil
+	return none, errors.New("workflow/local: a session read a record the World does not know")
 }
 
-// putRun inserts or updates the run, its view as CBOR in its doc. An update
-// keeps the run's tag.
-func (s *store) putRun(record runRecord) error {
-	doc, err := runtime.FromRun(record.Run).MarshalCBOR()
+// commit appends a commit's events, then applies its writes in order. A
+// run, step, or hook keeps its payloads in the events: its record holds the
+// slot of each event that holds one. It reports whether the writes deleted
+// a run's data.
+func (s *store) commit(commit protocol.StoreCommit) (purged bool, err error) {
+	slots := payloadSlots{}
+	for _, value := range commit.Events {
+		event, err := runtime.ToEvent(value)
+		if err != nil {
+			return false, err
+		}
+		slot := eventSlot(event)
+		slots.record(event, slot)
+		if err := s.insertEvent(event); err != nil {
+			return false, err
+		}
+		if err := s.exec("UPDATE runs SET seq = max(seq, ?) WHERE run_id = ?", slot, string(event.RunID)); err != nil {
+			return false, err
+		}
+	}
+	for _, write := range commit.Writes {
+		switch {
+		case write.PutRun != nil:
+			err = s.applyRun(write.PutRun.Record, slots)
+		case write.PutStep != nil:
+			err = s.applyStep(write.PutStep.Step, slots)
+		case write.PutWait != nil:
+			err = s.putWait(write.PutWait.CorrelationID, runtime.ToWait(write.PutWait.Wait))
+		case write.DeleteRunWaits != nil:
+			err = s.deleteWaits(worlds.RunID(write.DeleteRunWaits.RunID))
+		case write.PutHook != nil:
+			err = s.applyHook(write.PutHook.Hook, slots)
+		case write.DeleteHook != nil:
+			err = s.deleteHook(worlds.HookID(write.DeleteHook.HookID))
+		case write.PutToken != nil:
+			owner := write.PutToken.Owner
+			err = s.putToken(write.PutToken.Token, &tokenRecord{HookID: worlds.HookID(owner.HookID), RunID: worlds.RunID(owner.RunID), TokenRetentionUntil: optionalTime(owner.RetentionUntil)})
+		case write.DeleteToken != nil:
+			err = s.putToken(write.DeleteToken.Token, nil)
+		case write.PutDisposal != nil:
+			disposal := &disposalRecord{RunID: worlds.RunID(write.PutDisposal.Disposal.RunID)}
+			if claim := write.PutDisposal.Disposal.ForceClaimedBy; claim != nil {
+				disposal.ForceClaimedBy = runtime.ToHookClaim(*claim)
+			}
+			err = s.putDisposal(worlds.HookID(write.PutDisposal.HookID), disposal)
+		case write.PutResume != nil:
+			resume := write.PutResume.Resume
+			digest := ""
+			if resume.PayloadDigest != nil {
+				digest = *resume.PayloadDigest
+			}
+			err = s.putResume(worlds.RunID(write.PutResume.RunID), write.PutResume.ResumeID, worlds.HookID(resume.HookID), int(resume.Slot), digest)
+		case write.PutStartHookRejection != nil:
+			rejection := write.PutStartHookRejection.Rejection
+			err = s.putRejection(worlds.RunID(write.PutStartHookRejection.RunID), worlds.StartHookDecision{Token: rejection.Token, ConflictingRunID: worlds.RunID(rejection.ConflictingRunID)})
+		case write.PutLockKey != nil:
+			err = s.setLockState(write.PutLockKey.Key, write.PutLockKey.Tag, runtime.ToLockKeyState(write.PutLockKey.State))
+		case write.PutLockCall != nil:
+			err = s.putLockCall(write.PutLockCall.Call)
+		case write.PutRateKey != nil:
+			err = s.exec("INSERT INTO rate_limits (tag, key, tat_us) VALUES (?, ?, ?) ON CONFLICT (tag, key) DO UPDATE SET tat_us = excluded.tat_us", s.tag, write.PutRateKey.Key, write.PutRateKey.State.TatUs)
+		case write.PurgeRun != nil:
+			var run runRecord
+			if run, err = s.getRunAnyTag(worlds.RunID(write.PurgeRun.RunID)); err == nil {
+				err, purged = s.purgeRun(run), true
+			}
+		case write.PurgeStepWrite != nil:
+			err = s.scrubEvent(worlds.RunID(write.PurgeStepWrite.RunID), int(min(write.PurgeStepWrite.Slot, maxSlot)))
+		case write.PutLockTick != nil:
+			tick := write.PutLockTick
+			err = s.putLockTick(tick.ID, tick.Tag, tick.Key, tick.DeploymentID)
+		default:
+			err = errors.New("workflow/local: a session wrote a record the World does not know")
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return purged, nil
+}
+
+// applyRun stores a run the rules wrote, without its payloads. It keeps the
+// slots of its output and error, and its event count when its log is
+// longer.
+func (s *store) applyRun(record protocol.RunRecord, slots payloadSlots) error {
+	run := runtime.ToRun(record.Run)
+	stored := runRecord{Run: run, EventCount: int(record.EventCount), SeqInBand: int(record.SeqInBand)}
+	if existing, err := s.getRunAnyTag(run.RunID); err == nil {
+		stored.OutputSlot, stored.ErrorSlot = existing.OutputSlot, existing.ErrorSlot
+		stored.EventCount = max(stored.EventCount, existing.EventCount)
+	} else if !errors.Is(err, worlds.ErrRunNotFound) {
+		return err
+	}
+	if decided := slots.runs[run.RunID]; decided != nil {
+		stored.OutputSlot = cmp.Or(decided[0], stored.OutputSlot)
+		stored.ErrorSlot = cmp.Or(decided[1], stored.ErrorSlot)
+	}
+	stored.Input, stored.Output, stored.Error = nil, nil, nil
+	if stored.StartHook != nil {
+		hook := *stored.StartHook
+		hook.Metadata = nil
+		stored.StartHook = &hook
+	}
+	return s.putRun(stored)
+}
+
+// applyStep stores a step the rules wrote, without its payloads. Its input
+// is in its step_created, or else the step_started that created it.
+func (s *store) applyStep(value protocol.Step, slots payloadSlots) error {
+	step := runtime.ToStep(value)
+	stored := stepRecord{Step: step}
+	existing, err := s.getStep(step.RunID, step.StepID)
 	if err != nil {
-		return fmt.Errorf("workflow/local: encode run: %w", err)
+		return err
 	}
-	return s.exec(`INSERT INTO runs (run_id, tag, workflow_name, status, created_at, seq, seq_in_band, output_slot, error_slot, doc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (run_id) DO UPDATE SET status = excluded.status, seq = excluded.seq, seq_in_band = excluded.seq_in_band, output_slot = excluded.output_slot, error_slot = excluded.error_slot, doc = excluded.doc`,
-		string(record.RunID), s.tagValue(), record.WorkflowName, string(record.Status), millis(record.CreatedAt), record.EventCount, record.SeqInBand, record.OutputSlot, record.ErrorSlot, doc)
+	if existing != nil {
+		stored.InputSlot, stored.OutputSlot, stored.ErrorSlot = existing.InputSlot, existing.OutputSlot, existing.ErrorSlot
+	}
+	if decided := slots.steps[stepSlotKey{step.RunID, string(step.StepID)}]; decided != nil {
+		if stored.InputSlot == 0 {
+			stored.InputSlot = cmp.Or(decided.created, decided.started)
+		}
+		stored.OutputSlot = cmp.Or(decided.output, stored.OutputSlot)
+		stored.ErrorSlot = cmp.Or(decided.error, stored.ErrorSlot)
+	}
+	stored.Input, stored.Output, stored.Error = nil, nil, nil
+	return s.putStep(&stored)
 }
 
-// runFilter selects runs.
-type runFilter struct {
-	workflowName string
-	statuses     []worlds.Status
-	// active selects runs that have not finished.
-	active bool
-	// ownTag selects only the runs of the store's tag: the untagged ones for
-	// an untagged store.
-	ownTag bool
+// applyHook stores a hook the rules wrote, without its metadata, with the
+// resume context of its run.
+func (s *store) applyHook(value protocol.Hook, slots payloadSlots) error {
+	hook := runtime.ToHook(value)
+	stored := hookRecord{Hook: hook}
+	existing, err := s.getHook(hook.HookID)
+	if err != nil {
+		return err
+	}
+	if existing != nil && existing.RunID == hook.RunID {
+		stored.MetadataSlot = existing.MetadataSlot
+	}
+	stored.MetadataSlot = cmp.Or(slots.hooks[hook.HookID], stored.MetadataSlot)
+	if run, err := s.getRunAnyTag(hook.RunID); err == nil {
+		stored.ResumeContext = run.HookResumeContext()
+	} else if !errors.Is(err, worlds.ErrRunNotFound) {
+		return err
+	}
+	stored.Metadata = nil
+	return s.putHook(&stored)
 }
 
-// listRuns returns the runs of every tag, oldest first: a list is not scoped
-// by tag unless the filter asks for the store's own.
-func (s *store) listRuns(filter runFilter) ([]runRecord, error) {
-	condition, args := "1 = 1", []any(nil)
-	if filter.ownTag {
-		condition = "tag IS NULL"
-		if s.tag != "" {
-			condition, args = "tag = ?", []any{s.tag}
-		}
+// getWait returns the run's wait of correlationID, or nil.
+func (s *store) getWait(runID worlds.RunID, correlationID string) (*worlds.Wait, error) {
+	var doc string
+	err := s.q.QueryRowContext(s.ctx, "SELECT doc FROM waits WHERE run_id = ? AND wait_id = ?", string(runID), correlationID).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	query := "SELECT " + runColumns + " FROM runs WHERE " + condition
-	if filter.workflowName != "" {
-		query += " AND workflow_name = ?"
-		args = append(args, filter.workflowName)
-	}
-	statuses := filter.statuses
-	if filter.active {
-		statuses = []worlds.Status{worlds.StatusPending, worlds.StatusRunning}
-	}
-	if len(statuses) > 0 {
-		query += " AND status IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(statuses)), ", ") + ")"
-		for _, status := range statuses {
-			args = append(args, string(status))
-		}
-	}
-	rows, err := s.q.QueryContext(s.ctx, query+" ORDER BY created_at, run_id", args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var records []runRecord
-	for rows.Next() {
-		record, err := s.scanRun("", rows)
-		if err != nil {
-			return nil, err
-		}
-		records = append(records, record)
+	var wait worlds.Wait
+	if err := json.Unmarshal([]byte(doc), &wait); err != nil {
+		return nil, fmt.Errorf("workflow/local: decode wait: %w", err)
 	}
-	return records, rows.Err()
+	return &wait, nil
 }
 
-// Events.
-
-// eventColumns are the columns of an event that scanEvent reads.
-const eventColumns = "seq, event_type, coalesce(correlation_id, ''), data, created_at, spec_version, coalesce(resume_id, ''), consumed_through"
-
-// insertEvent stores an event, its Data as the core wrote it and its
-// creation time in Unix nanoseconds.
-func (s *store) insertEvent(event worlds.Event) error {
-	return s.exec("INSERT INTO events (run_id, seq, event_type, correlation_id, data, created_at, spec_version, resume_id, consumed_through) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		string(event.RunID), eventSlot(event), string(event.EventType), nullable(event.CorrelationID), nullableBytes(event.Data), event.CreatedAt.UnixNano(), event.SpecVersion, nullable(event.ResumeID), event.ConsumedThrough)
-}
-
-// scanEvent reads an event of run runID from the eventColumns of row.
-func scanEvent(row interface{ Scan(...any) error }, runID worlds.RunID) (worlds.Event, error) {
-	var slot, createdAt, specVersion int64
-	var eventType, correlationID, resumeID string
-	var consumedThrough sql.NullInt64
-	event := worlds.Event{RunID: runID}
-	if err := row.Scan(&slot, &eventType, &correlationID, &event.Data, &createdAt, &specVersion, &resumeID, &consumedThrough); err != nil {
-		return worlds.Event{}, err
-	}
-	event.EventID = worlds.EventIDForSlot(uint64(slot))
-	event.EventType, event.CorrelationID, event.ResumeID = worlds.EventType(eventType), correlationID, resumeID
-	event.CreatedAt, event.SpecVersion = time.Unix(0, createdAt).UTC(), int(specVersion)
-	if consumedThrough.Valid {
-		event.ConsumedThrough = new(uint64(consumedThrough.Int64))
-	}
-	return event, nil
-}
-
-// updateEventData replaces the Data of the event in slot.
-func (s *store) updateEventData(event worlds.Event) error {
-	return s.exec("UPDATE events SET data = ? WHERE run_id = ? AND seq = ?", nullableBytes(event.Data), string(event.RunID), eventSlot(event))
-}
-
-// eventSlot returns the slot of an event this World allocated.
-func eventSlot(event worlds.Event) int {
-	slot, _ := worlds.EventSlot(event.EventID)
-	return int(slot)
-}
-
-// readEvents returns the run's events in slots from..to inclusive, in order.
-func (s *store) readEvents(runID worlds.RunID, from, to int) ([]worlds.Event, error) {
-	from = max(from, 1)
-	if to < from {
-		return []worlds.Event{}, nil
-	}
-	return s.queryEvents("SELECT "+eventColumns+" FROM events WHERE run_id = ? AND seq BETWEEN ? AND ? ORDER BY seq", runID, string(runID), from, to)
-}
-
-// readEvent returns the event in slot, or false for slot 0 or a missing one.
-func (s *store) readEvent(runID worlds.RunID, slot int) (worlds.Event, bool, error) {
-	if slot < 1 {
-		return worlds.Event{}, false, nil
-	}
-	events, err := s.readEvents(runID, slot, slot)
+// findEvent returns the run's first eventType event of correlationID.
+func (s *store) findEvent(runID worlds.RunID, correlationID string, eventType worlds.EventType) (worlds.Event, bool, error) {
+	events, err := s.queryEvents("SELECT "+eventColumns+" FROM events INDEXED BY events_by_correlation WHERE run_id = ? AND correlation_id = ? AND event_type = ? ORDER BY seq LIMIT 1", runID, string(runID), correlationID, string(eventType))
 	if err != nil || len(events) == 0 {
 		return worlds.Event{}, false, err
 	}
 	return events[0], true, nil
 }
 
-// maxEventPageBytes is the most bytes of Data one page of a run's events
-// holds before it ends early with more to read. A page always holds one
-// event.
-var maxEventPageBytes = 8 << 20
-
-// eventQuery selects events of a run.
-type eventQuery struct {
-	runID worlds.RunID
-	// correlationID selects the events of one correlation ID when set.
-	correlationID string
-	// after is the slot the events follow, or precede when descending. 0 is
-	// no bound.
-	after      int
-	descending bool
-	// limit is the most events returned. 0 is no limit.
-	limit int
-	// capped ends the page at maxEventPageBytes.
-	capped bool
+// correlationAfter returns the slot of the run's first event of
+// correlationID after slot after, or 0.
+func (s *store) correlationAfter(runID worlds.RunID, correlationID string, after int) (int, error) {
+	var slot int
+	err := s.q.QueryRowContext(s.ctx, "SELECT seq FROM events INDEXED BY events_by_correlation WHERE run_id = ? AND correlation_id = ? AND seq > ? ORDER BY seq LIMIT 1", string(runID), correlationID, after).Scan(&slot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return slot, err
 }
 
-// listEvents returns the events query selects, and whether more follow them.
-func (s *store) listEvents(query eventQuery) ([]worlds.Event, bool, error) {
-	source := "events"
-	if query.correlationID != "" {
-		// Without the hint SQLite scans the run by its primary key.
-		source = "events INDEXED BY events_by_correlation"
+// scrubEvent deletes the payload of the run's event in slot.
+func (s *store) scrubEvent(runID worlds.RunID, slot int) error {
+	event, ok, err := s.readEvent(runID, slot)
+	if err != nil || !ok {
+		return err
 	}
-	statement := "SELECT " + eventColumns + " FROM " + source + " WHERE run_id = ?"
-	args := []any{string(query.runID)}
-	if query.correlationID != "" {
-		statement += " AND correlation_id = ?"
-		args = append(args, query.correlationID)
+	event.Data = worlds.ScrubEventData(event.EventType, event.Data)
+	return s.updateEventData(event)
+}
+
+// getRateKey returns a rate limit key's next free slot in microseconds, and
+// whether the key has one.
+func (s *store) getRateKey(key string) (int64, bool, error) {
+	var tatUs int64
+	err := s.q.QueryRowContext(s.ctx, "SELECT tat_us FROM rate_limits WHERE tag = ? AND key = ?", s.tag, key).Scan(&tatUs)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
 	}
-	if query.after > 0 {
-		if query.descending {
-			statement += " AND seq < ?"
-		} else {
-			statement += " AND seq > ?"
+	return tatUs, err == nil, err
+}
+
+// putLockCall records a run's lock call, with how it ended once it did.
+func (s *store) putLockCall(call protocol.LockCallRecord) error {
+	var closed any
+	if ended := call.Closed; ended != nil {
+		value := worlds.LockClosedCall{RunID: worlds.RunID(call.RunID), CorrelationID: call.CorrelationID, Reason: worlds.LockClosedReason(ended.Reason), ClosedAt: time.UnixMilli(ended.ClosedAtMs).UTC()}
+		if ended.FencingToken != nil {
+			value.FencingToken = *ended.FencingToken
 		}
-		args = append(args, query.after)
-	}
-	statement += " ORDER BY seq"
-	if query.descending {
-		statement += " DESC"
-	}
-	if query.limit > 0 {
-		statement += " LIMIT ?"
-		args = append(args, query.limit+1)
-	}
-	rows, err := s.q.QueryContext(s.ctx, statement, args...)
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	events := []worlds.Event{}
-	size := 0
-	for rows.Next() {
-		event, err := scanEvent(rows, query.runID)
+		doc, err := json.Marshal(value)
 		if err != nil {
-			return nil, false, err
+			return err
 		}
-		if query.limit > 0 && len(events) == query.limit || query.capped && len(events) > 0 && size+len(event.Data) > maxEventPageBytes {
-			return events, true, nil
-		}
-		size += len(event.Data)
-		events = append(events, event)
+		closed = string(doc)
 	}
-	return events, false, rows.Err()
+	return s.exec(`INSERT INTO lock_calls (run_id, correlation_id, tag, key, concurrency, lease_ttl_ms, closed) VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (run_id, correlation_id) DO UPDATE SET closed = excluded.closed`,
+		string(call.RunID), call.CorrelationID, call.Tag, call.Key, int64(call.Concurrency), int64(call.LeaseTtlMs), closed)
 }
 
-// correlated returns the run's events of correlationID, in order.
-func (s *store) correlated(runID worlds.RunID, correlationID string) ([]worlds.Event, error) {
-	if correlationID == "" {
-		return []worlds.Event{}, nil
+// getLockState returns a lock key's state, the zero state for a key no call
+// has used.
+func (s *store) getLockState(key, tag string) (worlds.LockKeyState, error) {
+	var doc string
+	err := s.q.QueryRowContext(s.ctx, "SELECT state FROM locks WHERE tag = ? AND key = ?", tag, key).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return worlds.LockKeyState{}, nil
 	}
-	events, _, err := s.listEvents(eventQuery{runID: runID, correlationID: correlationID})
-	return events, err
+	if err != nil {
+		return worlds.LockKeyState{}, err
+	}
+	var state worlds.LockKeyState
+	if err := json.Unmarshal([]byte(doc), &state); err != nil {
+		return worlds.LockKeyState{}, fmt.Errorf("workflow/local: decode lock state: %w", err)
+	}
+	return state, nil
 }
 
-func (s *store) queryEvents(query string, runID worlds.RunID, args ...any) ([]worlds.Event, error) {
+func (s *store) setLockState(key, tag string, state worlds.LockKeyState) error {
+	doc, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return s.exec("INSERT INTO locks (tag, key, state) VALUES (?, ?, ?) ON CONFLICT (tag, key) DO UPDATE SET state = excluded.state", tag, key, string(doc))
+}
+
+// getLockCall returns the run's lock call, or nil when the run never made it.
+func (s *store) getLockCall(runID worlds.RunID, correlationID string) (*lockCall, error) {
+	calls, err := s.queryLockCalls("SELECT correlation_id, tag, key, concurrency, lease_ttl_ms, closed FROM lock_calls WHERE run_id = ? AND correlation_id = ?", string(runID), correlationID)
+	if err != nil || len(calls) == 0 {
+		return nil, err
+	}
+	return &calls[0], nil
+}
+
+// listLockCalls returns every lock call the run made.
+func (s *store) listLockCalls(runID worlds.RunID) ([]lockCall, error) {
+	return s.queryLockCalls("SELECT correlation_id, tag, key, concurrency, lease_ttl_ms, closed FROM lock_calls WHERE run_id = ? ORDER BY correlation_id", string(runID))
+}
+
+func (s *store) queryLockCalls(query string, args ...any) ([]lockCall, error) {
 	rows, err := s.q.QueryContext(s.ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	events := []worlds.Event{}
+	var calls []lockCall
 	for rows.Next() {
-		event, err := scanEvent(rows, runID)
-		if err != nil {
+		var value lockCall
+		var concurrency, leaseTTLMs int64
+		var closed sql.NullString
+		if err := rows.Scan(&value.correlationID, &value.tag, &value.call.Key, &concurrency, &leaseTTLMs, &closed); err != nil {
 			return nil, err
 		}
-		events = append(events, event)
-	}
-	return events, rows.Err()
-}
-
-// Steps.
-
-// getStep returns the step, or nil when the run has none of stepID.
-func (s *store) getStep(runID worlds.RunID, stepID worlds.StepID) (*stepRecord, error) {
-	record, err := scanStep(s.q.QueryRowContext(s.ctx, "SELECT "+stepColumns+" FROM steps WHERE run_id = ? AND step_id = ?", string(runID), string(stepID)))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &record, nil
-}
-
-// putStep inserts or updates the step, its view as CBOR in its doc.
-func (s *store) putStep(record *stepRecord) error {
-	doc, err := runtime.FromStep(record.Step).MarshalCBOR()
-	if err != nil {
-		return fmt.Errorf("workflow/local: encode step: %w", err)
-	}
-	return s.exec(`INSERT INTO steps (run_id, step_id, created_at, input_slot, output_slot, error_slot, doc) VALUES (?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (run_id, step_id) DO UPDATE SET input_slot = excluded.input_slot, output_slot = excluded.output_slot, error_slot = excluded.error_slot, doc = excluded.doc`,
-		string(record.RunID), string(record.StepID), millis(record.CreatedAt), record.InputSlot, record.OutputSlot, record.ErrorSlot, doc)
-}
-
-// listSteps returns the run's steps, oldest first.
-func (s *store) listSteps(runID worlds.RunID) ([]stepRecord, error) {
-	rows, err := s.q.QueryContext(s.ctx, "SELECT "+stepColumns+" FROM steps WHERE run_id = ? ORDER BY created_at, step_id", string(runID))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var records []stepRecord
-	for rows.Next() {
-		record, err := scanStep(rows)
-		if err != nil {
-			return nil, err
+		value.call.Concurrency, value.call.LeaseTTL = uint64(concurrency), time.Duration(leaseTTLMs)*time.Millisecond
+		if closed.Valid {
+			value.closed = &worlds.LockClosedCall{}
+			if err := json.Unmarshal([]byte(closed.String), value.closed); err != nil {
+				return nil, fmt.Errorf("workflow/local: decode lock call: %w", err)
+			}
 		}
-		records = append(records, record)
+		calls = append(calls, value)
 	}
-	return records, rows.Err()
+	return calls, rows.Err()
 }
 
-// stepColumns are the columns of a step that scanStep reads.
-const stepColumns = "input_slot, output_slot, error_slot, doc"
-
-// scanStep reads a step from the stepColumns of row: its view from the CBOR
-// of its doc, and its slots from their columns.
-func scanStep(row interface{ Scan(...any) error }) (stepRecord, error) {
-	var record stepRecord
-	var doc []byte
-	if err := row.Scan(&record.InputSlot, &record.OutputSlot, &record.ErrorSlot, &doc); err != nil {
-		return stepRecord{}, err
-	}
-	var step protocol.Step
-	if err := step.UnmarshalCBOR(doc); err != nil {
-		return stepRecord{}, fmt.Errorf("workflow/local: decode step: %w", err)
-	}
-	record.Step = runtime.ToStep(step)
-	return record, nil
+// payloadSlots holds the slots of the events of a decision that hold a
+// run's, step's, or hook's payloads.
+type payloadSlots struct {
+	runs  map[worlds.RunID]*[2]int
+	steps map[stepSlotKey]*stepSlots
+	hooks map[worlds.HookID]int
 }
 
-// Waits.
-
-// putWait inserts or updates the wait of correlationID, which keys its row:
-// the wait's own WaitID, which also names its run, is in its doc.
-func (s *store) putWait(correlationID string, wait worlds.Wait) error {
-	doc, err := json.Marshal(wait)
-	if err != nil {
-		return err
+// record notes the payload event takes the slot of.
+func (p *payloadSlots) record(event worlds.Event, slot int) {
+	if p.runs == nil {
+		p.runs, p.steps, p.hooks = map[worlds.RunID]*[2]int{}, map[stepSlotKey]*stepSlots{}, map[worlds.HookID]int{}
 	}
-	return s.exec("INSERT INTO waits (run_id, wait_id, doc) VALUES (?, ?, ?) ON CONFLICT (run_id, wait_id) DO UPDATE SET doc = excluded.doc", string(wait.RunID), correlationID, string(doc))
-}
-
-// deleteWaits deletes a run's waits, as it ends.
-func (s *store) deleteWaits(runID worlds.RunID) error {
-	return s.exec("DELETE FROM waits WHERE run_id = ?", string(runID))
-}
-
-// openWaits returns the run's waits that have not completed.
-func (s *store) openWaits(runID worlds.RunID) ([]worlds.Wait, error) {
-	rows, err := s.q.QueryContext(s.ctx, "SELECT doc FROM waits WHERE run_id = ? ORDER BY wait_id", string(runID))
-	if err != nil {
-		return nil, err
+	run := p.runs[event.RunID]
+	if run == nil {
+		run = &[2]int{}
+		p.runs[event.RunID] = run
 	}
-	defer rows.Close()
-	var waits []worlds.Wait
-	for rows.Next() {
-		var doc string
-		if err := rows.Scan(&doc); err != nil {
-			return nil, err
+	key := stepSlotKey{event.RunID, event.CorrelationID}
+	step := p.steps[key]
+	if step == nil {
+		step = &stepSlots{}
+		p.steps[key] = step
+	}
+	switch event.EventType {
+	case worlds.EventTypeRunCompleted:
+		run[0] = slot
+	case worlds.EventTypeRunFailed:
+		run[1] = slot
+	case worlds.EventTypeStepCreated:
+		step.created = slot
+	case worlds.EventTypeStepStarted:
+		if step.started == 0 {
+			step.started = slot
 		}
-		var wait worlds.Wait
-		if err := json.Unmarshal([]byte(doc), &wait); err != nil {
-			return nil, fmt.Errorf("workflow/local: decode wait: %w", err)
-		}
-		if wait.Status != worlds.WaitStatusCompleted {
-			waits = append(waits, wait)
+	case worlds.EventTypeStepCompleted:
+		step.output = slot
+	case worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying:
+		step.error = slot
+	case worlds.EventTypeHookCreated:
+		p.hooks[worlds.HookID(event.CorrelationID)] = slot
+	}
+}
+
+type stepSlotKey struct {
+	runID  worlds.RunID
+	stepID string
+}
+
+// stepSlots are the slots of the events that hold a step's payloads and
+// first start.
+type stepSlots struct{ created, started, output, error int }
+
+// The World rules decide lock calls and lock ticks. A key's state is a row
+// of locks, and every call a run made a row of lock_calls, both written in
+// the transaction of the call or tick that changed them.
+
+// lockCall is a run's lock call as lock_calls keeps it.
+type lockCall struct {
+	correlationID string
+	tag           string
+	call          worlds.LockCall
+	closed        *worlds.LockClosedCall
+}
+
+// fromLockCall returns the rules' form of run runID's lock call.
+func fromLockCall(runID worlds.RunID, call lockCall) protocol.LockCallRecord {
+	converted := protocol.LockCallRecord{RunID: protocol.RunID(runID), CorrelationID: call.correlationID, Key: call.call.Key, Concurrency: call.call.Concurrency, LeaseTtlMs: uint64(call.call.LeaseTTL.Milliseconds()), Tag: call.tag}
+	if ended := call.closed; ended != nil {
+		converted.Closed = &protocol.LockCallClosed{Reason: protocol.LockClosedReason(ended.Reason), ClosedAtMs: ended.ClosedAt.UnixMilli()}
+		if ended.FencingToken != 0 {
+			converted.Closed.FencingToken = new(ended.FencingToken)
 		}
 	}
-	return waits, rows.Err()
+	return converted
 }
 
-// Hooks.
-
-// getHook returns the hook, whatever its tag, or nil: only runs are scoped
-// by tag.
-func (s *store) getHook(hookID worlds.HookID) (*hookRecord, error) {
-	return s.scanHook(s.q.QueryRowContext(s.ctx, "SELECT doc FROM hooks WHERE hook_id = ?", string(hookID)))
-}
-
-func (s *store) scanHook(row interface{ Scan(...any) error }) (*hookRecord, error) {
-	var doc string
-	err := row.Scan(&doc)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+func eventRecord(event worlds.Event) (protocol.RulesRecord, error) {
+	converted, err := runtime.FromEvent(event)
 	if err != nil {
-		return nil, err
+		return protocol.RulesRecord{}, err
 	}
-	var record hookRecord
-	if err := json.Unmarshal([]byte(doc), &record); err != nil {
-		return nil, fmt.Errorf("workflow/local: decode hook: %w", err)
-	}
-	return &record, nil
+	return protocol.RulesRecord{Event: &protocol.RulesRecordEvent{Event: converted}}, nil
 }
 
-// putHook inserts or updates the hook. An update keeps the hook's tag.
-func (s *store) putHook(record *hookRecord) error {
-	doc, err := json.Marshal(record)
-	if err != nil {
-		return err
+func optionalTime(ms *protocol.Timestamp) *time.Time {
+	if ms == nil {
+		return nil
 	}
-	return s.exec("INSERT INTO hooks (hook_id, run_id, token, tag, created_at, doc) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hook_id) DO UPDATE SET token = excluded.token, doc = excluded.doc",
-		string(record.HookID), string(record.RunID), record.Token, s.tagValue(), millis(record.CreatedAt), string(doc))
-}
-
-// listHooks returns the hooks, whatever their tag, of runID when it is set,
-// oldest first.
-func (s *store) listHooks(runID worlds.RunID) ([]hookRecord, error) {
-	query, args := "SELECT doc FROM hooks WHERE 1 = 1", []any{}
-	if runID != "" {
-		query += " AND run_id = ?"
-		args = append(args, string(runID))
-	}
-	rows, err := s.q.QueryContext(s.ctx, query+" ORDER BY created_at, hook_id", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var records []hookRecord
-	for rows.Next() {
-		record, err := s.scanHook(rows)
-		if err != nil {
-			return nil, err
-		}
-		records = append(records, *record)
-	}
-	return records, rows.Err()
-}
-
-// deleteHook deletes the hook.
-func (s *store) deleteHook(hookID worlds.HookID) error {
-	return s.exec("DELETE FROM hooks WHERE hook_id = ?", string(hookID))
-}
-
-// getDisposal returns the hook's disposal, or nil when it was not disposed.
-func (s *store) getDisposal(hookID worlds.HookID) (*disposalRecord, error) {
-	var record disposalRecord
-	var runID string
-	var claimedBy sql.NullString
-	err := s.q.QueryRowContext(s.ctx, "SELECT run_id, force_claimed_by FROM hook_disposals WHERE hook_id = ?", string(hookID)).Scan(&runID, &claimedBy)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	record.RunID = worlds.RunID(runID)
-	if claimedBy.Valid {
-		if err := json.Unmarshal([]byte(claimedBy.String), &record.ForceClaimedBy); err != nil {
-			return nil, fmt.Errorf("workflow/local: decode hook disposal: %w", err)
-		}
-	}
-	return &record, nil
-}
-
-// putDisposal records that the hook's disposal committed, and the hook that
-// took its token when a forced claim disposed it.
-func (s *store) putDisposal(hookID worlds.HookID, record *disposalRecord) error {
-	var claimedBy any
-	if record.ForceClaimedBy != nil {
-		data, err := json.Marshal(record.ForceClaimedBy)
-		if err != nil {
-			return err
-		}
-		claimedBy = string(data)
-	}
-	return s.exec("INSERT INTO hook_disposals (hook_id, run_id, force_claimed_by) VALUES (?, ?, ?) ON CONFLICT (hook_id) DO NOTHING", string(hookID), string(record.RunID), claimedBy)
-}
-
-// Tokens.
-
-func (s *store) getToken(token string) (*tokenRecord, error) {
-	var record tokenRecord
-	var retention sql.NullInt64
-	err := s.q.QueryRowContext(s.ctx, "SELECT hook_id, run_id, retention_until FROM hook_tokens WHERE token = ?", token).Scan(&record.HookID, &record.RunID, &retention)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if retention.Valid {
-		until := time.UnixMilli(retention.Int64).UTC()
-		record.TokenRetentionUntil = &until
-	}
-	return &record, nil
-}
-
-// putToken records token's owner, or frees it for a nil record.
-func (s *store) putToken(token string, record *tokenRecord) error {
-	if record == nil {
-		return s.exec("DELETE FROM hook_tokens WHERE token = ?", token)
-	}
-	var retention any
-	if record.TokenRetentionUntil != nil {
-		retention = millis(*record.TokenRetentionUntil)
-	}
-	return s.exec("INSERT INTO hook_tokens (token, hook_id, run_id, retention_until) VALUES (?, ?, ?, ?) ON CONFLICT (token) DO UPDATE SET hook_id = excluded.hook_id, run_id = excluded.run_id, retention_until = excluded.retention_until",
-		token, string(record.HookID), string(record.RunID), retention)
-}
-
-// Resumes.
-
-// getResume returns the hook, digest, and slot of a deduplicated resume of
-// the run.
-func (s *store) getResume(runID worlds.RunID, resumeID string) (worlds.HookID, string, int, bool, error) {
-	var hookID string
-	var digest sql.NullString
-	var slot int
-	err := s.q.QueryRowContext(s.ctx, "SELECT hook_id, payload_digest, seq FROM hook_resumes WHERE run_id = ? AND resume_id = ?", string(runID), resumeID).Scan(&hookID, &digest, &slot)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", 0, false, nil
-	}
-	return worlds.HookID(hookID), digest.String, slot, err == nil, err
-}
-
-// putResume records a deduplicated resume of the run: the hook it resumed,
-// the slot of its hook_received, and its payload's digest.
-func (s *store) putResume(runID worlds.RunID, resumeID string, hookID worlds.HookID, slot int, digest string) error {
-	return s.exec("INSERT INTO hook_resumes (run_id, resume_id, hook_id, seq, payload_digest) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING", string(runID), resumeID, string(hookID), slot, nullable(digest))
-}
-
-// Start hook rejections.
-
-// getRejection returns the refusal of the run's start hook candidate, or nil.
-func (s *store) getRejection(runID worlds.RunID) (*worlds.StartHookDecision, error) {
-	var decision worlds.StartHookDecision
-	var conflicting string
-	err := s.q.QueryRowContext(s.ctx, "SELECT token, conflicting_run_id FROM start_hook_rejections WHERE run_id = ?", string(runID)).Scan(&decision.Token, &conflicting)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	decision.ConflictingRunID = worlds.RunID(conflicting)
-	return &decision, nil
-}
-
-func (s *store) putRejection(runID worlds.RunID, decision worlds.StartHookDecision) error {
-	return s.exec("INSERT INTO start_hook_rejections (run_id, tag, token, conflicting_run_id) VALUES (?, ?, ?, ?) ON CONFLICT (run_id) DO NOTHING", string(runID), s.tagValue(), decision.Token, string(decision.ConflictingRunID))
-}
-
-// runHooks returns the run's hooks, whatever their tag, by ID.
-func (s *store) runHooks(runID worlds.RunID) ([]hookRecord, error) {
-	rows, err := s.q.QueryContext(s.ctx, "SELECT doc FROM hooks WHERE run_id = ? ORDER BY hook_id", string(runID))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var records []hookRecord
-	for rows.Next() {
-		record, err := s.scanHook(rows)
-		if err != nil {
-			return nil, err
-		}
-		records = append(records, *record)
-	}
-	return records, rows.Err()
-}
-
-// purgeRun deletes the data of a run whose ExpiredAt is set: the payloads in
-// its events, which are also its run, step, and hook payloads, and its
-// streams' chunks, leaving each stream only an end marker in row 0, so it
-// reads as empty and closed.
-func (s *store) purgeRun(run runRecord) error {
-	events, err := s.readEvents(run.RunID, 1, run.EventCount)
-	if err != nil {
-		return err
-	}
-	for _, event := range events {
-		scrubbed := worlds.ScrubEventData(event.EventType, event.Data)
-		if bytes.Equal(scrubbed, event.Data) {
-			continue
-		}
-		event.Data = scrubbed
-		if err := s.updateEventData(event); err != nil {
-			return err
-		}
-	}
-	rows, err := s.q.QueryContext(s.ctx, "SELECT DISTINCT name, tag FROM stream_chunks WHERE run_id = ?", string(run.RunID))
-	if err != nil {
-		return err
-	}
-	type stream struct {
-		name string
-		tag  sql.NullString
-	}
-	var streams []stream
-	for rows.Next() {
-		var value stream
-		if err := rows.Scan(&value.name, &value.tag); err != nil {
-			rows.Close()
-			return err
-		}
-		streams = append(streams, value)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := s.exec("DELETE FROM stream_chunks WHERE run_id = ?", string(run.RunID)); err != nil {
-		return err
-	}
-	// A snapshot holds the run's heap, and a finished run never resumes
-	// from it.
-	if err := s.exec("DELETE FROM snapshots WHERE run_id = ?", string(run.RunID)); err != nil {
-		return err
-	}
-	for _, value := range streams {
-		var tag any
-		if value.tag.Valid {
-			tag = value.tag.String
-		}
-		if err := s.exec("INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof) VALUES (?, 0, ?, ?, NULL, 1)", value.name, string(run.RunID), tag); err != nil {
-			return err
-		}
-	}
-	return nil
+	return new(time.UnixMilli(int64(*ms)).UTC())
 }

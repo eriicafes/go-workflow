@@ -74,8 +74,8 @@ type Features struct {
 	SetAttributes bool
 	// DeleteData reports that the World implements RunsDeleteDataMany.
 	DeleteData bool
-	// RegionalRunIDs reports that the World implements RegionalRunIDs, so
-	// clients ask it for new run IDs.
+	// RegionalRunIDs reports that the World implements RegionalRunIDs, so a
+	// new run's ID is tagged by it.
 	RegionalRunIDs bool
 	// CreateBatch reports that the World implements EventsCreateBatch.
 	// Without it, events are written one at a time with EventsCreate.
@@ -86,13 +86,6 @@ type Features struct {
 	// WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS sets). Zero means no
 	// limit.
 	MaxQueueDelay time.Duration
-	// Manifest reports that the server serves client.manifest.
-	Manifest bool
-	// StreamRead reports that the server serves stream reads at GET
-	// <prefix>/runs/{runId}/streams/{name}.
-	StreamRead bool
-	// Usage reports that the server serves analytics.usage.getRun.
-	Usage bool
 	// GetMany reports that the World implements RunReadBatches: it reads
 	// several runs in one operation. Without it GetRuns reads them one at a
 	// time.
@@ -123,12 +116,18 @@ type LatestDeployments interface {
 type Region string
 
 // RegionalRunIDs is implemented by a World whose run IDs carry the region the
-// run's data lives in.
+// run's data lives in. A World that implements it reports
+// Features.RegionalRunIDs.
 type RegionalRunIDs interface {
 	// CreateRunID returns id tagged with region, or with the World's own
 	// region for the empty Region. It is deterministic, so a child run's ID
 	// derived from its start step stays the same across attempts.
-	CreateRunID(id RunID, region Region) RunID
+	CreateRunID(ctx context.Context, id RunID, region Region) (RunID, error)
+}
+
+// RunRegions is implemented by a World with RegionalRunIDs that reads the
+// region back from a run ID.
+type RunRegions interface {
 	// RegionForRunID returns the region a run's data lives in, from its ID
 	// alone, and false when id is not a run ID.
 	RegionForRunID(id RunID) (Region, bool)
@@ -166,12 +165,12 @@ type StepExecutions interface {
 }
 
 // CreateRunID returns id tagged with region when world implements
-// RegionalRunIDs, and id unchanged otherwise.
-func CreateRunID(world World, id RunID, region Region) RunID {
-	if regional, ok := world.(RegionalRunIDs); ok {
-		return regional.CreateRunID(id, region)
+// RegionalRunIDs and its Features report it, and id unchanged otherwise.
+func CreateRunID(ctx context.Context, world World, id RunID, region Region) (RunID, error) {
+	if regional, ok := world.(RegionalRunIDs); ok && world.Features().RegionalRunIDs {
+		return regional.CreateRunID(ctx, id, region)
 	}
-	return id
+	return id, nil
 }
 
 // NormalizeBaseURL validates an app's base URL and removes its trailing
@@ -423,6 +422,21 @@ func StartRun(ctx context.Context, world World, input EventRunCreatedRequest) er
 	return createErr
 }
 
+// CancelRun cancels a run, recording reason, when set, as its cancelReason,
+// and resumes the completion hook of the run's parent. It returns a
+// *RunExpiredError when the run has already finished.
+func CancelRun(ctx context.Context, world World, runID RunID, reason string) error {
+	data, err := EncodeRunCancelled(reason)
+	if err != nil {
+		return err
+	}
+	if _, err := world.EventsCreate(ctx, EventsCreateParams{RunID: runID, Event: EventsCreateRequest{EventType: EventTypeRunCancelled, Data: data}}); err != nil {
+		return err
+	}
+	NotifyRunEnd(ctx, world, runID, nil, StatusCancelled)
+	return nil
+}
+
 // IsRetryableWorldError reports whether a World's err is a transient one, a
 // throttle, a deadline, a network failure, or a server error, that the same
 // write could succeed after.
@@ -635,36 +649,19 @@ func RunDelivery(ctx context.Context, world World, runID RunID) (QueueParams, er
 
 // HookPayloadOptions returns how a payload sent to hook from outside its run
 // is written: sealed to the run's public key, or, for a run that published
-// none, encrypted with the run's key from client, or unencrypted when the run
+// none, encrypted with the run's key from world, or unencrypted when the run
 // has no key; and in the formats the run's recorded runtime reads, which
 // leaves it unencrypted for a runtime that reads no run-key encryption.
-func HookPayloadOptions(ctx context.Context, client Client, hook Hook) (PayloadOptions, error) {
+func HookPayloadOptions(ctx context.Context, world World, hook Hook) (PayloadOptions, error) {
 	reader := &hook.ResumeContext
 	if publicKey := DecodePublicKey(hook.ResumeContext.EncryptionPublicKey); publicKey != nil {
 		return PayloadOptions{SealTo: publicKey, Reader: reader}, nil
 	}
-	keys, err := client.RunKeys(ctx, RunKeysParams{RunID: hook.RunID, DeploymentID: hook.ResumeContext.DeploymentID})
+	keys, err := RunKeysFor(ctx, world, hook.RunID, hook.ResumeContext.DeploymentID)
 	if err != nil {
 		return PayloadOptions{}, err
 	}
 	return PayloadOptions{Keys: keys, Reader: reader}, nil
-}
-
-// runIDTime returns the time a run ID was minted at: the time of its ULID,
-// with the region tag bit cleared. It reports false for a run ID that is not
-// wrun_ and a ULID, and for one whose ULID is the body of an event slot's ID,
-// which holds no time.
-func runIDTime(id RunID) (time.Time, bool) {
-	rest, ok := strings.CutPrefix(string(id), "wrun_")
-	if !ok || isSlotBody(rest) {
-		return time.Time{}, false
-	}
-	value, err := ulid.ParseStrict(rest)
-	if err != nil {
-		return time.Time{}, false
-	}
-	value[0] &^= 0x80
-	return time.UnixMilli(int64(value.Time())).UTC(), true
 }
 
 // DefaultMaxEventsPerRun is the most events a run may record in a World

@@ -40,7 +40,7 @@ type HookDefinition[T any] struct {
 }
 
 // DefineHook declares a hook that receives a payload of type T. The last of
-// options applies. An empty token is generated when the handle is created.
+// options applies. When its Token is empty, a token is generated at creation.
 func DefineHook[T any](options ...HookOptions) HookDefinition[T] {
 	option := HookOptions{}
 	if len(options) != 0 {
@@ -73,8 +73,7 @@ func (d HookDefinition[T]) Create(ctx context.Context) *Hook[T] {
 	return hook
 }
 
-// CreateHook creates a hook for payloads of type T. It is DefineHook
-// followed by Create.
+// CreateHook creates a hook for payloads of type T.
 func CreateHook[T any](ctx context.Context, options ...HookOptions) *Hook[T] {
 	return DefineHook[T](options...).Create(ctx)
 }
@@ -252,7 +251,7 @@ func (h *Hook[T]) Dispose(ctx context.Context) {
 	h.disposed = true
 }
 
-// GetHook looks up the active hook with token using the Client in ctx. It
+// GetHook looks up the active hook with token using the World in ctx. It
 // returns false when no active hook has the token. The returned Hook only
 // reports identity and claim metadata, and it cannot be awaited. In workflow
 // context it returns ErrNotInStep.
@@ -260,11 +259,11 @@ func GetHook[T any](ctx context.Context, token string) (*Hook[T], bool, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		return nil, false, inWorkflow("GetHook")
 	}
-	client, err := clientFromContext(ctx)
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	hook, err := client.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
+	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
 	if err != nil {
 		if _, ok := errors.AsType[*worlds.HookNotFoundError](err); ok {
 			return nil, false, nil
@@ -277,7 +276,7 @@ func GetHook[T any](ctx context.Context, token string) (*Hook[T], bool, error) {
 // ResumeHook resumes the active hook with token, sending value as its
 // payload, and queues a delivery so its run resumes. The payload is sealed
 // to the run's public key when its payloads are encrypted, so the caller
-// cannot read the run back. It uses the Client in ctx and returns
+// cannot read the run back. It uses the World in ctx and returns
 // a *HookNotFoundError when no active hook has the token.
 // In workflow context it returns ErrNotInStep.
 //
@@ -298,19 +297,19 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		return inWorkflow("ResumeHook")
 	}
-	client, err := clientFromContext(ctx)
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return err
 	}
 	ctx, span := runtime.StartHookResumeSpan(ctx, token)
 	defer func() { runtime.EndHookResumeSpan(span, err) }()
 	span.SetAttributes(attribute.String("workflow.hook.resume_id", resumeID))
-	hook, err := client.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
+	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
 	if err != nil {
 		return err
 	}
 	runtime.TraceHookResume(span, hook)
-	options, err := worlds.HookPayloadOptions(ctx, client, hook)
+	options, err := worlds.HookPayloadOptions(ctx, world, hook)
 	if err != nil {
 		return err
 	}
@@ -333,11 +332,12 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 	if publicKey == nil && options.Keys != nil {
 		publicKey = options.Keys.PublicKey
 	}
-	if err := streams.pipe(ctx, client, hook.RunID, publicKey); err != nil {
+	if err := streams.pipe(ctx, world, hook.RunID, publicKey); err != nil {
 		return fmt.Errorf("workflow: pipe hook payload streams: %w", err)
 	}
 	runtime.ResumesHookOf(ctx, hook.RunID)
-	return client.HooksResume(ctx, worlds.ClientHooksResumeParams{Token: token, Data: payload, ResumeID: resumeID})
+	_, err = worlds.ResumeHook(ctx, world, hook, payload, resumeID)
+	return err
 }
 
 // ResumeHookWithRetries attempts ResumeHook up to attempts times, waiting

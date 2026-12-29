@@ -10,16 +10,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"strconv"
 	"sync"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/nativecore"
-	"github.com/eriicafes/go-workflow/worlds/rpc"
-
 	"github.com/eriicafes/go-workflow/internal/flowroute"
+	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,6 +25,20 @@ import (
 // DefaultDeploymentID is the deployment the World reports when
 // Config.DeploymentID is empty, as the Workflow SDK's Postgres World does.
 const DefaultDeploymentID = "postgres"
+
+const (
+	// defaultPollIntervalMS is Config.PollInterval's default, in
+	// milliseconds.
+	defaultPollIntervalMS = 500
+	// defaultConcurrency is Config.Concurrency's default. A step that waits
+	// for a child run holds its delivery meanwhile, so a low limit starves
+	// workflows that fan out.
+	defaultConcurrency = 50
+)
+
+// keyList is the Postgres World's root key list scheme, as the SDK's
+// Postgres World keys runs.
+var keyList = worlds.EncryptionKeyList{World: "Postgres", Env: "WORKFLOW_POSTGRES_ENCRYPTION_KEYS", Label: "workflow-postgres"}
 
 // Config configures the Postgres World.
 type Config struct {
@@ -40,10 +51,6 @@ type Config struct {
 	// worldkit.FlowPath under WORKFLOW_LOCAL_BASE_URL, or under
 	// http://localhost:$PORT and BaseURL's path.
 	FlowURL string
-	// HTTPPrefix is the path RPC serves the client endpoints under, such as
-	// /internal/workflow. Empty uses /v1/workflow, and / serves them at the
-	// root.
-	HTTPPrefix string
 	// URL is the PostgreSQL connection string, used by Open and ignored by
 	// New. Empty uses WORKFLOW_POSTGRES_URL, or DATABASE_URL.
 	URL string
@@ -126,35 +133,14 @@ type Config struct {
 	Now func() time.Time
 }
 
-const (
-	// defaultPollIntervalMS is Config.PollInterval's default, in
-	// milliseconds.
-	defaultPollIntervalMS = 500
-	// defaultConcurrency is Config.Concurrency's default. A step that waits
-	// for a child run holds its delivery meanwhile, so a low limit starves
-	// workflows that fan out.
-	defaultConcurrency = 50
-)
-
-// positiveIntEnv returns the positive integer the environment variable name
-// holds, or zero.
-func positiveIntEnv(name string) int {
-	value, err := strconv.Atoi(os.Getenv(name))
-	if err != nil || value <= 0 {
-		return 0
-	}
-	return value
-}
-
 // World is the Postgres World. It is safe for concurrent use, and any number
 // of Worlds in any number of processes may share one database.
 type World struct {
 	qualifier
-	pool       *pgxpool.Pool
-	ownsPool   bool
-	baseURL    string
-	flowURL    string
-	httpPrefix string
+	pool     *pgxpool.Pool
+	ownsPool bool
+	baseURL  string
+	flowURL  string
 	// execute executes a delivery with the World's executor, or posts it to
 	// the flow route.
 	execute func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
@@ -285,7 +271,6 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 		baseURL:            baseURL,
 		flowURL:            flowURL,
 		queueKey:           queueKey,
-		httpPrefix:         config.HTTPPrefix,
 		encryptionKey:      encryptionKey,
 		interval:           config.PollInterval,
 		concurrency:        config.Concurrency,
@@ -349,10 +334,10 @@ func (w *World) Close() {
 	}
 }
 
-func (w *World) DeploymentID() string { return w.deploymentID }
 func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }
+
 func (w *World) Capabilities() worlds.Capabilities {
 	return worlds.Capabilities{
 		HookRetention:   &worlds.Active{Active: true},
@@ -389,75 +374,7 @@ func (w *World) Features() worlds.Features {
 	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true, EventsFeed: true}
 }
 
-// RPC returns a handler serving the World's RPC and stream endpoints under
-// Config.HTTPPrefix, which clients such as world-remote and the web UI call.
-// They are unauthenticated unless options protect them, such as
-// rpc.WithClientToken.
-func RPC(world *World, options ...rpc.Option) http.Handler {
-	return rpc.Handler(world, world.httpPrefix, options...)
-}
-
-// Webhook returns the handler of the app's webhook route, worldkit.Webhook,
-// authorized by the hook token in its URL. Mount it at
-// worldkit.WebhookPath+"{token}".
-func Webhook(world *World) http.Handler { return worldkit.Webhook(world) }
-
-// recoverOnce recovers the active runs unless Config.SkipRecovery or the
-// World already did.
-func (w *World) recoverOnce(ctx context.Context) error {
-	if w.skipRecovery {
-		return nil
-	}
-	w.recovery.Lock()
-	defer w.recovery.Unlock()
-	if w.recovered {
-		return nil
-	}
-	if err := w.recoverActiveRuns(ctx); err != nil {
-		return err
-	}
-	w.recovered = true
-	return nil
-}
-
-// Flow returns the app's flow route, which executes deliveries with
-// executor. Mount it at worldkit.FlowPath, where a World opened without an
-// executor posts them. It serves only deliveries that carry the app's queue
-// key, which the World generates once and keeps in the database for every
-// process sharing it; WORKFLOW_QUEUE_AUTH=off serves every delivery. It
-// answers a request with a __health query parameter as worldkit.WithHealthCheck
-// does.
-//
-// It panics with worlds.ErrNoFunctions when executor holds no functions (see
-// worlds.CheckExecutor).
-func Flow(world *World, executor worlds.Executor) http.Handler {
-	if err := worlds.CheckExecutor(executor); err != nil {
-		panic(err)
-	}
-	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.baseURL))}
-	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
-	return worldkit.WithHealthCheck(world, flowroute.RequireKey(route, func(presented string) bool {
-		return flowroute.SameKey(presented, world.queueKey)
-	}))
-}
-
-// post delivers message to the flow route with the app's queue key.
-func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-	return flowroute.Send(ctx, nil, w.flowURL, http.Header{flowroute.AuthHeader: {w.queueKey}}, message, meta)
-}
-
-// loadQueueKey returns the app's queue key, generating it when the
-// database has none.
-func loadQueueKey(ctx context.Context, pool *pgxpool.Pool, schema qualifier) (string, error) {
-	if _, err := pool.Exec(ctx, schema.q(`INSERT INTO workflow.workflow_settings (name, value) VALUES ('queue_auth_key', $1) ON CONFLICT (name) DO NOTHING`), flowroute.NewKey()); err != nil {
-		return "", fmt.Errorf("workflow/postgres: store the queue key: %w", err)
-	}
-	var key string
-	if err := pool.QueryRow(ctx, schema.q(`SELECT value FROM workflow.workflow_settings WHERE name = 'queue_auth_key'`)).Scan(&key); err != nil {
-		return "", fmt.Errorf("workflow/postgres: read the queue key: %w", err)
-	}
-	return key, nil
-}
+func (w *World) DeploymentID() string { return w.deploymentID }
 
 // EncryptionKeyForRun returns the key of a run's payloads, as
 // Config.EncryptionKeys or Config.EncryptionKeyFunc resolve it, or nil when
@@ -467,6 +384,16 @@ func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, dep
 		return nil, nil
 	}
 	return w.encryptionKey(ctx, runID, deploymentID)
+}
+
+// positiveIntEnv returns the positive integer the environment variable name
+// holds, or zero.
+func positiveIntEnv(name string) int {
+	value, err := strconv.Atoi(os.Getenv(name))
+	if err != nil || value <= 0 {
+		return 0
+	}
+	return value
 }
 
 // hookRetentionLimit returns the cap on a hook's token retention:
@@ -483,4 +410,11 @@ func hookRetentionLimit(configured time.Duration) (time.Duration, error) {
 		return time.Duration(days * float64(24*time.Hour)), nil
 	}
 	return 30 * 24 * time.Hour, nil
+}
+
+// encryptionKeyFunc returns the World's key function: config's
+// EncryptionKeyFunc, a resolver of Config.EncryptionKeys, or else of the
+// list in WORKFLOW_POSTGRES_ENCRYPTION_KEYS, or nil when none is set.
+func encryptionKeyFunc(config Config) (worlds.EncryptionKeyFunc, error) {
+	return keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyFunc)
 }

@@ -12,10 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -29,47 +28,6 @@ const (
 	dataRetentionEnv     = "WORKFLOW_POSTGRES_DATA_RETENTION_DAYS"
 	metadataRetentionEnv = "WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS"
 )
-
-// The World rules decide retention. The write that ends a run sets its
-// expired_at Config.DataRetention after its end, and runs.expire, which
-// Worker calls for each run its indexes find due, deletes the run's data
-// once that has passed: the run, step, event, and hook rows stay, the
-// payloads in its events go, its streams are left empty and closed, and
-// data_purged records that its rows no longer hold its data. Reads hide a
-// run's payloads once expired_at has passed, so the deadline takes effect
-// before Worker gets to it.
-//
-// runs.expire also deletes a run's hooks whose token retention has ended,
-// and, Config.MetadataRetention after the run ended, or once its last
-// retained token's retention ends, the run with every row of it. Its ID is
-// then recorded in workflow_swept_runs, as the Workflow SDK's world-postgres
-// records it, and read as swept: a late message for the run, such as a step
-// settling after the run ended, is refused as on a finished run instead of
-// creating the run again, and a write to one of its streams is dropped.
-// Reads find the run missing, as any other. The records are never deleted:
-// what they refuse can arrive at any time, such as a message whose
-// deployment's workers are down.
-
-// retentionSetting returns a retention: configured, or the days the
-// environment variable env holds, or zero to keep. A value that is set but
-// not positive is an error rather than read as keeping.
-func retentionSetting(option, env string, configured time.Duration) (time.Duration, error) {
-	if configured < 0 {
-		return 0, fmt.Errorf("workflow/postgres: %s cannot be negative", option)
-	}
-	if configured > 0 {
-		return configured, nil
-	}
-	raw := strings.TrimSpace(os.Getenv(env))
-	if raw == "" {
-		return 0, nil
-	}
-	days, err := strconv.ParseFloat(raw, 64)
-	if err != nil || days <= 0 || math.IsInf(days, 0) {
-		return 0, fmt.Errorf("workflow/postgres: %s must be a positive number of days, got %q", env, raw)
-	}
-	return time.Duration(days * float64(24*time.Hour)), nil
-}
 
 // retentionLoop enforces the retentions every retentionInterval until ctx
 // is done.
@@ -243,6 +201,47 @@ func (w *World) runDataExpired(ctx context.Context, runID worlds.RunID) (bool, e
 		return false, nil
 	}
 	return expired, err
+}
+
+// The World rules decide retention. The write that ends a run sets its
+// expired_at Config.DataRetention after its end, and runs.expire, which
+// Worker calls for each run its indexes find due, deletes the run's data
+// once that has passed: the run, step, event, and hook rows stay, the
+// payloads in its events go, its streams are left empty and closed, and
+// data_purged records that its rows no longer hold its data. Reads hide a
+// run's payloads once expired_at has passed, so the deadline takes effect
+// before Worker gets to it.
+//
+// runs.expire also deletes a run's hooks whose token retention has ended,
+// and, Config.MetadataRetention after the run ended, or once its last
+// retained token's retention ends, the run with every row of it. Its ID is
+// then recorded in workflow_swept_runs, as the Workflow SDK's world-postgres
+// records it, and read as swept: a late message for the run, such as a step
+// settling after the run ended, is refused as on a finished run instead of
+// creating the run again, and a write to one of its streams is dropped.
+// Reads find the run missing, as any other. The records are never deleted:
+// what they refuse can arrive at any time, such as a message whose
+// deployment's workers are down.
+
+// retentionSetting returns a retention: configured, or the days the
+// environment variable env holds, or zero to keep. A value that is set but
+// not positive is an error rather than read as keeping.
+func retentionSetting(option, env string, configured time.Duration) (time.Duration, error) {
+	if configured < 0 {
+		return 0, fmt.Errorf("workflow/postgres: %s cannot be negative", option)
+	}
+	if configured > 0 {
+		return configured, nil
+	}
+	raw := strings.TrimSpace(os.Getenv(env))
+	if raw == "" {
+		return 0, nil
+	}
+	days, err := strconv.ParseFloat(raw, 64)
+	if err != nil || days <= 0 || math.IsInf(days, 0) {
+		return 0, fmt.Errorf("workflow/postgres: %s must be a positive number of days, got %q", env, raw)
+	}
+	return time.Duration(days * float64(24*time.Hour)), nil
 }
 
 // runLive is a join condition that holds while the run named by column has

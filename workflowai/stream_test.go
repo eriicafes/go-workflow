@@ -31,7 +31,7 @@ func TestUIMessageChunksResume(t *testing.T) {
 		testModel = &fakeModel{responses: []func() ([]provider.StreamChunk, error){text("Hello!")}}
 		world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(ChatWorkflow)))
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, Chat{Messages: []workflowai.ModelMessage{user("hi")}})
 		if err != nil {
 			t.Fatal(err)

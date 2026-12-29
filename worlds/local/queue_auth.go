@@ -44,15 +44,6 @@ type queueKey struct {
 	loggedFail bool
 }
 
-// queueKeyOf returns the queue key of the data directory dir.
-func queueKeyOf(dir string) *queueKey {
-	if abs, err := filepath.Abs(dir); err == nil {
-		dir = abs
-	}
-	key, _ := queueKeys.LoadOrStore(dir, &queueKey{dir: dir})
-	return key.(*queueKey)
-}
-
 // regenerate writes a new key to the file, once per process.
 func (k *queueKey) regenerate() {
 	k.mu.Lock()
@@ -120,6 +111,15 @@ func (k *queueKey) write() {
 		k.loggedFail = true
 		slog.Warn("workflow/local: write queue key failed", "path", filepath.Join(k.dir, queueKeyFile), "error", err)
 	}
+}
+
+// queueKeyOf returns the queue key of the data directory dir.
+func queueKeyOf(dir string) *queueKey {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	key, _ := queueKeys.LoadOrStore(dir, &queueKey{dir: dir})
+	return key.(*queueKey)
 }
 
 func writeQueueKey(dir, key string) error {

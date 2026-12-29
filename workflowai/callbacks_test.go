@@ -1087,7 +1087,7 @@ func sdkCallbacksRun(t *testing.T, messages ...workflowai.ModelMessage) (workflo
 	t.Helper()
 	world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(SDKCallbacksChatWorkflow)))
 	defer world.Close()
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+	ctx := workflow.NewContext(t.Context(), world)
 	run, err := workflow.Start(ctx, SDKCallbacksChat{Messages: messages})
 	if err != nil {
 		t.Fatal(err)

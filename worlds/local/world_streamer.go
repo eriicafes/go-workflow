@@ -11,48 +11,6 @@ import (
 
 const streamRetryAfter = 50 * time.Millisecond
 
-// A stream's chunks are rows numbered from 1, chunk index 0 being row 1. An
-// end marker row follows the last chunk once the stream is closed, and
-// nothing is appended after it. A run whose data was deleted keeps only its
-// streams' end markers.
-
-// streamState returns how many chunks a stream has and whether it is closed.
-// A stream is keyed by its name alone: the run ID is stored with each chunk,
-// for StreamsList and purges, but a read, an append, or an info of a stream
-// names it only.
-//
-// It reads the stream's last row alone, so it costs the same however long
-// the stream is: chunks fill rows 1 to count, and an end marker is the row
-// after them, or row 0 when a purge left only the marker.
-func (s *store) streamState(name string) (int, bool, error) {
-	var last, eof int
-	err := s.q.QueryRowContext(s.ctx, "SELECT idx, eof FROM stream_chunks WHERE name = ? ORDER BY idx DESC LIMIT 1", name).Scan(&last, &eof)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	if eof == 1 {
-		return max(last-1, 0), true, nil
-	}
-	return last, false, nil
-}
-
-// endPurgedStream writes the end marker of a new stream of a run whose data
-// was deleted, in row 0 as the run's purge leaves its other streams, and
-// reports whether it did.
-func (s *store) endPurgedStream(runID worlds.RunID, name string) (bool, error) {
-	run, err := s.getRunAnyTag(runID)
-	if errors.Is(err, worlds.ErrRunNotFound) {
-		return false, nil
-	}
-	if err != nil || !worlds.RunDataExpired(run.Run, s.now()) {
-		return false, err
-	}
-	return true, s.exec("INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof) VALUES (?, 0, ?, ?, NULL, 1)", name, string(runID), s.tagValue())
-}
-
 func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
 	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
@@ -141,37 +99,6 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 	}
 }
 
-func (s *store) readChunks(name string, start, limit int) (worlds.StreamChunksResponse, bool, error) {
-	count, closed, err := s.streamState(name)
-	if err != nil {
-		return worlds.StreamChunksResponse{}, false, err
-	}
-	end := max(start, min(start+limit, count))
-	result := worlds.StreamChunksResponse{Data: []worlds.StreamChunk{}, Cursor: chunkCursor(end), HasMore: end < count, Done: closed, RetryAfter: streamRetryAfter}
-	if end > start {
-		rows, err := s.q.QueryContext(s.ctx, "SELECT idx, data FROM stream_chunks WHERE name = ? AND eof = 0 AND idx > ? AND idx <= ? ORDER BY idx", name, start, end)
-		if err != nil {
-			return worlds.StreamChunksResponse{}, false, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var idx int
-			var data []byte
-			if err := rows.Scan(&idx, &data); err != nil {
-				return worlds.StreamChunksResponse{}, false, err
-			}
-			if data == nil {
-				data = []byte{}
-			}
-			result.Data = append(result.Data, worlds.StreamChunk{Index: idx - 1, Data: data})
-		}
-		if err := rows.Err(); err != nil {
-			return worlds.StreamChunksResponse{}, false, err
-		}
-	}
-	return result, len(result.Data) > 0 || closed, nil
-}
-
 func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
 	var info worlds.StreamInfoResponse
 	err := w.read(ctx, func(s *store) error {
@@ -201,4 +128,77 @@ func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams)
 		return rows.Err()
 	})
 	return names, err
+}
+
+// A stream's chunks are rows numbered from 1, chunk index 0 being row 1. An
+// end marker row follows the last chunk once the stream is closed, and
+// nothing is appended after it. A run whose data was deleted keeps only its
+// streams' end markers.
+
+// streamState returns how many chunks a stream has and whether it is closed.
+// A stream is keyed by its name alone: the run ID is stored with each chunk,
+// for StreamsList and purges, but a read, an append, or an info of a stream
+// names it only.
+//
+// It reads the stream's last row alone, so it costs the same however long
+// the stream is: chunks fill rows 1 to count, and an end marker is the row
+// after them, or row 0 when a purge left only the marker.
+func (s *store) streamState(name string) (int, bool, error) {
+	var last, eof int
+	err := s.q.QueryRowContext(s.ctx, "SELECT idx, eof FROM stream_chunks WHERE name = ? ORDER BY idx DESC LIMIT 1", name).Scan(&last, &eof)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if eof == 1 {
+		return max(last-1, 0), true, nil
+	}
+	return last, false, nil
+}
+
+// endPurgedStream writes the end marker of a new stream of a run whose data
+// was deleted, in row 0 as the run's purge leaves its other streams, and
+// reports whether it did.
+func (s *store) endPurgedStream(runID worlds.RunID, name string) (bool, error) {
+	run, err := s.getRunAnyTag(runID)
+	if errors.Is(err, worlds.ErrRunNotFound) {
+		return false, nil
+	}
+	if err != nil || !worlds.RunDataExpired(run.Run, s.now()) {
+		return false, err
+	}
+	return true, s.exec("INSERT INTO stream_chunks (name, idx, run_id, tag, data, eof) VALUES (?, 0, ?, ?, NULL, 1)", name, string(runID), s.tagValue())
+}
+
+func (s *store) readChunks(name string, start, limit int) (worlds.StreamChunksResponse, bool, error) {
+	count, closed, err := s.streamState(name)
+	if err != nil {
+		return worlds.StreamChunksResponse{}, false, err
+	}
+	end := max(start, min(start+limit, count))
+	result := worlds.StreamChunksResponse{Data: []worlds.StreamChunk{}, Cursor: chunkCursor(end), HasMore: end < count, Done: closed, RetryAfter: streamRetryAfter}
+	if end > start {
+		rows, err := s.q.QueryContext(s.ctx, "SELECT idx, data FROM stream_chunks WHERE name = ? AND eof = 0 AND idx > ? AND idx <= ? ORDER BY idx", name, start, end)
+		if err != nil {
+			return worlds.StreamChunksResponse{}, false, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var idx int
+			var data []byte
+			if err := rows.Scan(&idx, &data); err != nil {
+				return worlds.StreamChunksResponse{}, false, err
+			}
+			if data == nil {
+				data = []byte{}
+			}
+			result.Data = append(result.Data, worlds.StreamChunk{Index: idx - 1, Data: data})
+		}
+		if err := rows.Err(); err != nil {
+			return worlds.StreamChunksResponse{}, false, err
+		}
+	}
+	return result, len(result.Data) > 0 || closed, nil
 }

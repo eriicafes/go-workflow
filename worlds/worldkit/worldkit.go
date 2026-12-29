@@ -47,6 +47,10 @@ func WithBaseURL(baseURL string) RuntimeOption { return runtime.WithBaseURL(base
 // for another run.
 func WithConcurrency(n int) RuntimeOption { return runtime.WithConcurrency(n) }
 
+// BasePath is the path, under an app's base URL, that the Workflow SDK's
+// routes are under. Mount a World's Handler there.
+const BasePath = flowroute.BasePath
+
 // FlowPath is the path, under an app's base URL, of the Workflow SDK's flow
 // route, where World packages that deliver over HTTP post deliveries by
 // default. Mount a World's Flow there.
@@ -132,7 +136,7 @@ func webhookHandler(world worlds.World) http.Handler {
 		if metadata.Manual {
 			request.ResponseWritable = &stream.Ref{Name: worlds.NewStreamName()}
 		}
-		options, err := worlds.HookPayloadOptions(ctx, worlds.NewClient(world), hook)
+		options, err := worlds.HookPayloadOptions(ctx, world, hook)
 		if err != nil {
 			webhookError(ctx, w, token, hook.RunID, err, http.StatusInternalServerError)
 			return

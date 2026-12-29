@@ -578,7 +578,7 @@ func TestSDKApprovalDurableHookTool(t *testing.T) {
 		}
 		world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(sdkApprovalWorkflow)))
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, sdkApprovalChat{Messages: []workflowai.ModelMessage{user("Do work, then wait.")}, Generate: true})
 		if err != nil {
 			t.Fatal(err)
@@ -1359,7 +1359,7 @@ func sdkApprovalRun(t *testing.T, mode string, messages []workflowai.ModelMessag
 	t.Helper()
 	world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(sdkApprovalWorkflow)))
 	defer world.Close()
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+	ctx := workflow.NewContext(t.Context(), world)
 	run, err := workflow.Start(ctx, sdkApprovalChat{Messages: messages, Generate: mode == "generate"})
 	if err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/internal/stream"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/internal/webhook"
@@ -116,3 +117,6 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 // runWebhook is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runWebhook = worlds.NewRunID()
+
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }

@@ -1,13 +1,12 @@
 // Command server serves a Local World in a temporary directory over HTTP for the tests in
 // worlds/remote/tests, which drive it through world-remote as the Workflow SDK
 // would. It prints one line of JSON with its URL and the names of its
-// workflows, then serves until it is killed. Its World serves the manifest of
-// its workflows.
+// workflows, then serves until it is killed.
 //
 // With SERVER_REMOTE_URL set, the World sends its deliveries to that URL with
 // a remoteworld.Executor instead of running Go workflows, and with
-// WORKFLOW_REMOTE_TOKEN set, both the deliveries and the client endpoints use
-// that token.
+// WORKFLOW_REMOTE_TOKEN set, both the deliveries and the World's routes use that
+// token.
 package main
 
 import (
@@ -22,8 +21,6 @@ import (
 	"time"
 
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
-
-	"github.com/eriicafes/go-workflow/worlds/rpc"
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -81,10 +78,6 @@ func main() {
 	if err := world.Prepare(ctx); err != nil {
 		log.Fatal(err)
 	}
-	options := []rpc.Option{rpc.WithManifest(registry.Functions().Manifest())}
-	if token != "" {
-		options = append(options, rpc.WithClientToken(token))
-	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		log.Fatal(err)
@@ -96,5 +89,11 @@ func main() {
 	}); err != nil {
 		log.Fatal(err)
 	}
-	log.Fatal(http.Serve(listener, rpc.Handler(world, "", options...)))
+	mux := http.NewServeMux()
+	var options []remoteworld.ServeOption
+	if token == "" {
+		options = append(options, remoteworld.WithoutToken())
+	}
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world, options...))
+	log.Fatal(http.Serve(listener, mux))
 }

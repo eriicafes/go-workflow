@@ -16,22 +16,9 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
-type queueRecord struct {
-	// queueName is the queue the message was sent to.
-	queueName string
-	message   worlds.QueuePayload
-	opts      worlds.QueueOptions
-	createdAt time.Time
-	notBefore *time.Time
-	schedule  string
-	// expire marks the message that deletes a finished run's data, and
-	// reclaim the one that releases what an ended run still holds.
-	expire  bool
-	reclaim bool
-	// expiresAt is when the message stops living, from its Retention. Nil
-	// keeps it until it is acknowledged.
-	expiresAt *time.Time
-}
+// maxKeyAttempts bounds how often claimKey retries a claim that races with
+// another Queue of the same key.
+const maxKeyAttempts = 5
 
 // Queue sends a message to the World's SQS queue. A
 // message with an IdempotencyKey is stored once while it lives, for
@@ -118,29 +105,6 @@ func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) (
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
-// queueItem returns the QUEUE# record of message id, created at now, holding
-// the queue it was sent to, the message as its JSON and its options.
-func queueItem(id string, input worlds.QueueParams, now time.Time) (map[string]ddb.AttributeValue, error) {
-	message, err := json.Marshal(input.Message)
-	if err != nil {
-		return nil, err
-	}
-	opts, err := json.Marshal(input.Opts)
-	if err != nil {
-		return nil, err
-	}
-	return merge(queueKey(id), map[string]ddb.AttributeValue{
-		"queueName": avs(input.QueueName),
-		"message":   avs(string(message)),
-		"opts":      avs(string(opts)),
-		"createdAt": avs(stamp(now.Truncate(time.Millisecond))),
-	}), nil
-}
-
-// maxKeyAttempts bounds how often claimKey retries a claim that races with
-// another Queue of the same key.
-const maxKeyAttempts = 5
-
 // claimKey claims an idempotency key of runID for message id with a DEDUPE#
 // item that lasts worlds.MinDeduplicationWindow. It returns the ID of the
 // message that holds the key instead, when that message still lives. A claim
@@ -206,13 +170,6 @@ func (w *World) releaseKey(ctx context.Context, runID worlds.RunID, key, id stri
 		return nil
 	}
 	return err
-}
-
-// dedupeKey is the key of the claim on an idempotency key of runID. The key
-// is hashed, so any key fits DynamoDB's key size.
-func dedupeKey(runID worlds.RunID, idempotencyKey string) map[string]ddb.AttributeValue {
-	sum := sha256.Sum256([]byte(idempotencyKey))
-	return key("DEDUPE#"+string(runID)+"#"+base64.RawURLEncoding.EncodeToString(sum[:]), "META")
 }
 
 func (w *World) queueRecord(ctx context.Context, id string) (queueRecord, bool, error) {
@@ -283,4 +240,47 @@ func (w *World) deleteQueueRecord(ctx context.Context, id string) error {
 		Key:       queueKey(id),
 	})
 	return err
+}
+
+type queueRecord struct {
+	// queueName is the queue the message was sent to.
+	queueName string
+	message   worlds.QueuePayload
+	opts      worlds.QueueOptions
+	createdAt time.Time
+	notBefore *time.Time
+	schedule  string
+	// expire marks the message that deletes a finished run's data.
+	expire bool
+	// reclaim marks the message that releases what an ended run still holds.
+	reclaim bool
+	// expiresAt is when the message stops living, from its Retention. Nil
+	// keeps it until it is acknowledged.
+	expiresAt *time.Time
+}
+
+// queueItem returns the QUEUE# record of message id, created at now, holding
+// the queue it was sent to, the message as its JSON and its options.
+func queueItem(id string, input worlds.QueueParams, now time.Time) (map[string]ddb.AttributeValue, error) {
+	message, err := json.Marshal(input.Message)
+	if err != nil {
+		return nil, err
+	}
+	opts, err := json.Marshal(input.Opts)
+	if err != nil {
+		return nil, err
+	}
+	return merge(queueKey(id), map[string]ddb.AttributeValue{
+		"queueName": avs(input.QueueName),
+		"message":   avs(string(message)),
+		"opts":      avs(string(opts)),
+		"createdAt": avs(stamp(now.Truncate(time.Millisecond))),
+	}), nil
+}
+
+// dedupeKey is the key of the claim on an idempotency key of runID. The key
+// is hashed, so any key fits DynamoDB's key size.
+func dedupeKey(runID worlds.RunID, idempotencyKey string) map[string]ddb.AttributeValue {
+	sum := sha256.Sum256([]byte(idempotencyKey))
+	return key("DEDUPE#"+string(runID)+"#"+base64.RawURLEncoding.EncodeToString(sum[:]), "META")
 }

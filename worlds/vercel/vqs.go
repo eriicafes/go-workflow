@@ -23,9 +23,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/oklog/ulid/v2"
-
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/oklog/ulid/v2"
 )
 
 var errDeliveryGone = errors.New("workflow/vercel: queue message is no longer available")
@@ -56,13 +55,14 @@ const (
 	// vqsMaxCoalescedReruns is how often a delivery runs again because
 	// messages were coalesced into it before it hands its message off.
 	vqsMaxCoalescedReruns = 32
-	// vqsRotationExpiryMargin is how long before its message expires a
-	// flow continues on a new message instead of handing it off, and
-	// vqsRotationHandoffMargin how many handoffs short of
-	// vqsMaxHandoffs, the most Vercel Queues makes of one message, past
-	// which a handoff counts as an attempt.
-	vqsRotationExpiryMargin  = 4 * time.Hour
-	vqsMaxHandoffs           = 10_000
+	// vqsRotationExpiryMargin is how long before its message expires a flow
+	// continues on a new message instead of handing it off.
+	vqsRotationExpiryMargin = 4 * time.Hour
+	// vqsMaxHandoffs is the most handoffs Vercel Queues makes of one message,
+	// past which a handoff counts as an attempt.
+	vqsMaxHandoffs = 10_000
+	// vqsRotationHandoffMargin is how many handoffs short of vqsMaxHandoffs a
+	// flow continues on a new message.
 	vqsRotationHandoffMargin = 100
 	// vqsRotationDelay delays the new message past the acknowledgment of
 	// the one it replaces, so it is not coalesced into it.
@@ -78,19 +78,33 @@ const (
 	// request.
 	vqsRequestTimeout = 30 * time.Second
 	// vqsSendMaxAttempts is how many times a send is made, the first
-	// included, vqsSendRetryJitter the most random spread added to each
-	// backoff, vqsSendRetryBudget how long after the first attempt a retry
-	// may still start, and vqsSendMaxRetryAfter the longest Retry-After of a
-	// 429 waited out in-process.
-	vqsSendMaxAttempts   = 3
-	vqsSendRetryJitter   = 100 * time.Millisecond
-	vqsSendRetryBudget   = 35 * time.Second
+	// included.
+	vqsSendMaxAttempts = 3
+	// vqsSendRetryJitter is the most random spread added to each backoff.
+	vqsSendRetryJitter = 100 * time.Millisecond
+	// vqsSendRetryBudget is how long after the first attempt a retry may
+	// still start.
+	vqsSendRetryBudget = 35 * time.Second
+	// vqsSendMaxRetryAfter is the longest Retry-After of a 429 waited out
+	// in-process.
 	vqsSendMaxRetryAfter = 5 * time.Second
 )
 
 // vqsSendRetryDelays is the backoff before each retry of a send, the last
 // repeated.
 var vqsSendRetryDelays = []time.Duration{100 * time.Millisecond, 500 * time.Millisecond}
+
+// TriggerTopic is the topic pattern of the queue/v2beta trigger that
+// consumes the deliveries of a World without Config.Topic, the Workflow SDK's
+// flow trigger.
+const TriggerTopic = worlds.WorkflowQueuePrefix + "*"
+
+// vqsBatchMax is the most messages Vercel Queues takes in one batch send.
+const vqsBatchMax = 100
+
+// errQueueRequestDeadline is the failure of a Vercel Queues request that ran
+// past its deadline, vqsRequestTimeout.
+var errQueueRequestDeadline = errors.New("workflow/vercel: queue request deadline exceeded")
 
 // queueURL returns the Vercel Queues API root of region, and the headers
 // that route a request there: Config.QueueURL when it was set, and region's
@@ -110,22 +124,6 @@ func (w *World) queueURL(region worlds.Region) (string, http.Header) {
 		return w.config.QueueURL, nil
 	}
 	return "https://" + string(region) + ".vercel-queue.com/api/v3", nil
-}
-
-// messageRegion returns the region a message of runID is sent to: the region
-// its run ID carries, else that of VERCEL_REGION, else iad1. An ID tagged
-// with a region this package does not know carries none.
-func messageRegion(runID worlds.RunID) worlds.Region {
-	rest, _ := strings.CutPrefix(string(runID), runIDPrefix)
-	if value, err := ulid.ParseStrict(rest); err == nil && value[0]&runIDTagBit != 0 {
-		regionID := (value[runIDRegionByte] & runIDRegionMask) >> 2
-		for region, known := range regionIDs {
-			if known == regionID && regionID != runIDRegionUnknown {
-				return region
-			}
-		}
-	}
-	return envRegion()
 }
 
 func (w *World) vqsRequest(ctx context.Context, region worlds.Region, method, path string, body []byte, header http.Header) (*http.Response, error) {
@@ -177,99 +175,9 @@ func (w *World) vqsRequest(ctx context.Context, region worlds.Region, method, pa
 	return response, nil
 }
 
-// cancelOnClose is a response body that releases its request's deadline when
-// it is closed.
-type cancelOnClose struct {
-	io.ReadCloser
-	cancel context.CancelFunc
-}
-
-func (body cancelOnClose) Close() error {
-	defer body.cancel()
-	return body.ReadCloser.Close()
-}
-
-// vqsSend is one message ready to publish: its envelope, topic, deployment,
-// and the Vercel Queues options of its delivery.
-type vqsSend struct {
-	Body []byte
-	// QueueName is the queue the message is sent to.
-	QueueName    string
-	DeploymentID string
-	// RunID and StepID name the run and step the message belongs to, by
-	// which Vercel links its invocation to them. RunID also picks the
-	// region the message is sent to.
-	RunID  worlds.RunID
-	StepID worlds.StepID
-	// IdempotencyKey is sent as Vqs-Idempotency-Key when it is set: Vercel
-	// Queues stores one message per key while it lives.
-	IdempotencyKey string
-	// ConcurrencyKey is sent as Vqs-Experimental-Concurrency-Key when it is
-	// set: Vercel Queues keeps one delivery per key active and coalesces the
-	// key's other messages into it.
-	ConcurrencyKey string
-	Delay          time.Duration
-	Retention      time.Duration
-}
-
-// messageLifetime returns the Vqs-Delay-Seconds and Vqs-Retention-Seconds of a
-// message, zero for a header not sent. A retention is clamped to what Vercel
-// Queues accepts, and a delay to the message's retention less an hour: 23
-// hours with the default retention.
-func messageLifetime(delay, retention time.Duration) (delaySecs, retentionSecs int64) {
-	maxDelay := maxQueueDelay()
-	if retention > 0 {
-		retentionSecs = delaySeconds(min(max(retention, vqsMinRetention), vqsMaxRetention))
-		maxDelay = max(time.Duration(retentionSecs)*time.Second-vqsRetentionBuffer, 0)
-	}
-	return min(delaySeconds(delay), int64(maxDelay/time.Second)), retentionSecs
-}
-
-// messageHeaders returns the headers that describe one message: its content
-// type, keys, lifetime, and the run and step it belongs to.
-func messageHeaders(send vqsSend) http.Header {
-	header := http.Header{}
-	header.Set("Content-Type", vqsContentType)
-	if send.IdempotencyKey != "" {
-		header.Set("Vqs-Idempotency-Key", send.IdempotencyKey)
-	}
-	if send.ConcurrencyKey != "" {
-		header.Set("Vqs-Experimental-Concurrency-Key", send.ConcurrencyKey)
-	}
-	delay, retention := messageLifetime(send.Delay, send.Retention)
-	if delay > 0 {
-		header.Set("Vqs-Delay-Seconds", strconv.FormatInt(delay, 10))
-	}
-	if retention > 0 {
-		header.Set("Vqs-Retention-Seconds", strconv.FormatInt(retention, 10))
-	}
-	if send.RunID != "" {
-		header.Set("X-Vercel-Workflow-Run-Id", string(send.RunID))
-	}
-	if send.StepID != "" {
-		header.Set("X-Vercel-Workflow-Step-Id", string(send.StepID))
-	}
-	return header
-}
-
-// TriggerTopic is the topic pattern of the queue/v2beta trigger that
-// consumes the deliveries of a World without Config.Topic, the Workflow SDK's
-// flow trigger.
-const TriggerTopic = worlds.WorkflowQueuePrefix + "*"
-
 // topicOf returns the topic send publishes to: Config.Topic, or its queue's.
 func (w *World) topicOf(send vqsSend) string {
 	return cmp.Or(w.config.Topic, queueTopic(send.QueueName))
-}
-
-// queueTopic returns the topic of queueName as the Workflow SDK names it.
-func queueTopic(queueName string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return '-'
-	}, queueName)
 }
 
 // publishVQS sends a message to the topic topicOf returns, addressed to
@@ -293,58 +201,6 @@ func (w *World) publishVQS(ctx context.Context, send vqsSend) (string, error) {
 		return err
 	})
 	return id, err
-}
-
-// retrySend runs one send to topic, and runs it again after a transient
-// failure, up to vqsSendMaxAttempts attempts and while a retry can still
-// start within vqsSendRetryBudget of the first.
-func retrySend(ctx context.Context, topic string, send func() error) error {
-	started := time.Now()
-	for attempt := 1; ; attempt++ {
-		err := send()
-		if err == nil {
-			return nil
-		}
-		wait, retry := time.Duration(0), false
-		if attempt < vqsSendMaxAttempts {
-			wait, retry = sendRetryDelay(ctx, err, attempt-1)
-		}
-		if !retry || time.Since(started)+wait > vqsSendRetryBudget {
-			if attempt > 1 {
-				slog.Warn("workflow/vercel: queue send failed", "topic", topic, "attempts", attempt, "error", err)
-			}
-			return err
-		}
-		slog.Warn("workflow/vercel: queue send failed, retrying", "topic", topic, "attempt", attempt, "retryIn", wait, "error", err)
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return errors.Join(err, ctx.Err())
-		case <-timer.C:
-		}
-	}
-}
-
-// vqsBatchMax is the most messages Vercel Queues takes in one batch send.
-const vqsBatchMax = 100
-
-// vqsBatchItem is one message of a batch send: its place in the batch, its
-// payload, and the headers that describe it.
-type vqsBatchItem struct {
-	index  int
-	body   []byte
-	header http.Header
-}
-
-// vqsBatchOutcome is Vercel Queues' answer for one message of a batch send:
-// sent with its message ID, deferred when accepted without one, or failed.
-type vqsBatchOutcome struct {
-	Status     string  `json:"status"`
-	MessageID  *string `json:"messageId"`
-	StatusCode int     `json:"statusCode"`
-	Error      string  `json:"error"`
-	Retryable  bool    `json:"retryable"`
 }
 
 // sendBatchVQS makes one attempt at publishing items, at most vqsBatchMax of
@@ -429,141 +285,6 @@ func (w *World) sendVQS(ctx context.Context, region worlds.Region, path string, 
 		return "", fmt.Errorf("workflow/vercel: publish queue message: invalid answer: %v", err)
 	}
 	return answer.MessageID, nil
-}
-
-// vqsSendError is a send Vercel Queues answered with a non-2xx status.
-type vqsSendError struct {
-	Status int
-	// Code is the Vqs-Error-Code header.
-	Code string
-	// RetryAfter is the wait the Retry-After header asks for, zero for none.
-	RetryAfter   time.Duration
-	DeploymentID string
-	Message      string
-}
-
-// consumerDiscovery reports whether Vercel Queues could not find the consumer
-// of the deployment the message is addressed to.
-func (e *vqsSendError) consumerDiscovery() bool {
-	return e.Status == http.StatusBadGateway && e.Code == "consumer_discovery_failed"
-}
-
-func (e *vqsSendError) Error() string {
-	if e.consumerDiscovery() {
-		return fmt.Sprintf("workflow/vercel: publish queue message to deployment %q: %v", e.DeploymentID, worlds.ErrDeploymentUnavailable)
-	}
-	return fmt.Sprintf("workflow/vercel: publish queue message: %d %s: %s", e.Status, http.StatusText(e.Status), e.Message)
-}
-
-func (e *vqsSendError) Unwrap() error {
-	if e.consumerDiscovery() {
-		return worlds.ErrDeploymentUnavailable
-	}
-	return nil
-}
-
-// sendRetryDelay returns how long to wait before sending again after err, the
-// retry-th retry's backoff of vqsSendRetryDelays plus up to vqsSendRetryJitter,
-// and false when err is not worth a re-send. A transport failure, the queue
-// request deadline, a 5xx, and the 502 of a failed consumer discovery are
-// sent again after the backoff. A 429 is sent again after the backoff or its
-// Retry-After, whichever is longer, unless it asks for more than
-// vqsSendMaxRetryAfter, which is left to the caller. Any other 4xx means
-// Vercel Queues decided, as does the 503 of a consumer registry that is not
-// configured.
-func sendRetryDelay(ctx context.Context, err error, retry int) (time.Duration, bool) {
-	backoff := vqsSendRetryDelays[min(retry, len(vqsSendRetryDelays)-1)] + rand.N(vqsSendRetryJitter)
-	var sendErr *vqsSendError
-	if errors.As(err, &sendErr) {
-		switch {
-		case sendErr.Status == http.StatusTooManyRequests:
-			if sendErr.RetryAfter > vqsSendMaxRetryAfter {
-				return 0, false
-			}
-			return max(backoff, sendErr.RetryAfter), true
-		case sendErr.Status == http.StatusServiceUnavailable && sendErr.Code == "consumer_registry_not_configured":
-			return 0, false
-		case sendErr.Status >= 500:
-			return backoff, true
-		}
-		return 0, false
-	}
-	if transientTransport(ctx, err) {
-		return backoff, true
-	}
-	return 0, false
-}
-
-// vqsRetryAfter returns the wait a Retry-After header asks for, in seconds or
-// as an HTTP date, as @vercel/queue reads it, or zero when it has none.
-func vqsRetryAfter(value string) time.Duration {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return 0
-	}
-	if seconds, err := strconv.ParseFloat(value, 64); err == nil {
-		return time.Duration(max(seconds, 0) * float64(time.Second))
-	}
-	if at, err := http.ParseTime(value); err == nil {
-		return max(time.Until(at), 0)
-	}
-	return 0
-}
-
-// errQueueRequestDeadline is the failure of a Vercel Queues request that ran
-// past its deadline, vqsRequestTimeout.
-var errQueueRequestDeadline = errors.New("workflow/vercel: queue request deadline exceeded")
-
-// queueRequestTimeout is the deadline of one Vercel Queues request:
-// WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS when it is set, within 5 seconds to 2
-// minutes, and vqsRequestTimeout otherwise.
-func queueRequestTimeout() time.Duration {
-	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv("WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS")))
-	if err != nil {
-		return vqsRequestTimeout
-	}
-	return min(max(time.Duration(value)*time.Millisecond, 5*time.Second), 2*time.Minute)
-}
-
-// transientTransport reports whether err is a transport failure worth
-// another attempt: a connection refused, reset or closed, a failed lookup,
-// a timeout, or the queue request deadline, but not the end of ctx.
-func transientTransport(ctx context.Context, err error) bool {
-	if err == nil || ctx.Err() != nil {
-		return false
-	}
-	if errors.Is(err, errQueueRequestDeadline) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ETIMEDOUT) {
-		return true
-	}
-	var opErr *net.OpError
-	var dnsErr *net.DNSError
-	if errors.As(err, &opErr) || errors.As(err, &dnsErr) {
-		return true
-	}
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
-}
-
-// vqsDelivery is one push delivery resolved to its payload and lease.
-type vqsDelivery struct {
-	Topic         string
-	ConsumerGroup string
-	MessageID     string
-	ReceiptHandle string
-	// DeliveryCount counts the message's deliveries, handoffs included, and
-	// HandoffCount its handoffs. Zero DeliveryCount is unknown.
-	DeliveryCount int
-	HandoffCount  int
-	// VisibilityDeadline is when the current lease expires, when known.
-	VisibilityDeadline time.Time
-	// CreatedAt is when the message was first sent, and ExpiresAt when
-	// Vercel Queues drops it, when known.
-	CreatedAt, ExpiresAt time.Time
-	Body                 []byte
-	// Region is the region of the queue that delivered the message, which
-	// its lease is renewed and released in.
-	Region worlds.Region
 }
 
 // parseDelivery reads a push delivery. Binary-mode deliveries, whose ce-type
@@ -675,17 +396,6 @@ func (w *World) receiveByID(ctx context.Context, delivery vqsDelivery) (vqsDeliv
 	return delivery, nil
 }
 
-// errCoalescedPending is the refusal of an acknowledgment that does not cover
-// every message Vercel Queues coalesced into the delivery.
-type errCoalescedPending struct {
-	// Count is how many messages were coalesced into the delivery.
-	Count int
-}
-
-func (e *errCoalescedPending) Error() string {
-	return fmt.Sprintf("workflow/vercel: %d queue messages were coalesced into the delivery", e.Count)
-}
-
 // acknowledge removes the delivery from its consumer group. coalesced is how
 // many coalesced messages the delivery's last execution covers, sent as
 // Vqs-Experimental-If-Coalesced when it is above zero. When more were
@@ -756,6 +466,296 @@ func (w *World) changeVisibility(ctx context.Context, delivery vqsDelivery, seco
 		slog.Info("workflow/vercel: queue message handoff", "messageId", delivery.MessageID, "outcome", outcome)
 	}
 	return nil
+}
+
+// cancelOnClose is a response body that releases its request's deadline when
+// it is closed.
+type cancelOnClose struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (body cancelOnClose) Close() error {
+	defer body.cancel()
+	return body.ReadCloser.Close()
+}
+
+// vqsSend is one message ready to publish.
+type vqsSend struct {
+	Body []byte
+	// QueueName is the queue the message is sent to.
+	QueueName    string
+	DeploymentID string
+	// RunID names the run the message belongs to, by which Vercel links its
+	// invocation to it. It also picks the region the message is sent to.
+	RunID worlds.RunID
+	// StepID names the step the message belongs to, by which Vercel links its
+	// invocation to it.
+	StepID worlds.StepID
+	// IdempotencyKey is sent as Vqs-Idempotency-Key when it is set: Vercel
+	// Queues stores one message per key while it lives.
+	IdempotencyKey string
+	// ConcurrencyKey is sent as Vqs-Experimental-Concurrency-Key when it is
+	// set: Vercel Queues keeps one delivery per key active and coalesces the
+	// key's other messages into it.
+	ConcurrencyKey string
+	Delay          time.Duration
+	Retention      time.Duration
+}
+
+// vqsBatchItem is one message of a batch send.
+type vqsBatchItem struct {
+	index  int
+	body   []byte
+	header http.Header
+}
+
+// vqsBatchOutcome is Vercel Queues' answer for one message of a batch send:
+// sent with its message ID, deferred when accepted without one, or failed.
+type vqsBatchOutcome struct {
+	Status     string  `json:"status"`
+	MessageID  *string `json:"messageId"`
+	StatusCode int     `json:"statusCode"`
+	Error      string  `json:"error"`
+	Retryable  bool    `json:"retryable"`
+}
+
+// vqsSendError is a send Vercel Queues answered with a non-2xx status.
+type vqsSendError struct {
+	Status int
+	// Code is the Vqs-Error-Code header.
+	Code string
+	// RetryAfter is the wait the Retry-After header asks for, zero for none.
+	RetryAfter   time.Duration
+	DeploymentID string
+	Message      string
+}
+
+func (e *vqsSendError) Error() string {
+	if e.consumerDiscovery() {
+		return fmt.Sprintf("workflow/vercel: publish queue message to deployment %q: %v", e.DeploymentID, worlds.ErrDeploymentUnavailable)
+	}
+	return fmt.Sprintf("workflow/vercel: publish queue message: %d %s: %s", e.Status, http.StatusText(e.Status), e.Message)
+}
+
+func (e *vqsSendError) Unwrap() error {
+	if e.consumerDiscovery() {
+		return worlds.ErrDeploymentUnavailable
+	}
+	return nil
+}
+
+// consumerDiscovery reports whether Vercel Queues could not find the consumer
+// of the deployment the message is addressed to.
+func (e *vqsSendError) consumerDiscovery() bool {
+	return e.Status == http.StatusBadGateway && e.Code == "consumer_discovery_failed"
+}
+
+// vqsDelivery is one push delivery resolved to its payload and lease.
+type vqsDelivery struct {
+	Topic         string
+	ConsumerGroup string
+	MessageID     string
+	ReceiptHandle string
+	// DeliveryCount counts the message's deliveries, handoffs included. Zero
+	// is unknown.
+	DeliveryCount int
+	// HandoffCount counts the message's handoffs.
+	HandoffCount int
+	// VisibilityDeadline is when the current lease expires, when known.
+	VisibilityDeadline time.Time
+	// CreatedAt is when the message was first sent, and ExpiresAt when
+	// Vercel Queues drops it, when known.
+	CreatedAt, ExpiresAt time.Time
+	Body                 []byte
+	// Region is the region of the queue that delivered the message, which
+	// its lease is renewed and released in.
+	Region worlds.Region
+}
+
+// errCoalescedPending is the refusal of an acknowledgment that does not cover
+// every message Vercel Queues coalesced into the delivery.
+type errCoalescedPending struct {
+	// Count is how many messages were coalesced into the delivery.
+	Count int
+}
+
+func (e *errCoalescedPending) Error() string {
+	return fmt.Sprintf("workflow/vercel: %d queue messages were coalesced into the delivery", e.Count)
+}
+
+// messageRegion returns the region a message of runID is sent to: the region
+// its run ID carries, else that of VERCEL_REGION, else iad1. An ID tagged
+// with a region this package does not know carries none.
+func messageRegion(runID worlds.RunID) worlds.Region {
+	rest, _ := strings.CutPrefix(string(runID), runIDPrefix)
+	if value, err := ulid.ParseStrict(rest); err == nil && value[0]&runIDTagBit != 0 {
+		regionID := (value[runIDRegionByte] & runIDRegionMask) >> 2
+		for region, known := range regionIDs {
+			if known == regionID && regionID != runIDRegionUnknown {
+				return region
+			}
+		}
+	}
+	return envRegion()
+}
+
+// messageLifetime returns the Vqs-Delay-Seconds and Vqs-Retention-Seconds of a
+// message, zero for a header not sent. A retention is clamped to what Vercel
+// Queues accepts, and a delay to the message's retention less an hour: 23
+// hours with the default retention.
+func messageLifetime(delay, retention time.Duration) (delaySecs, retentionSecs int64) {
+	maxDelay := maxQueueDelay()
+	if retention > 0 {
+		retentionSecs = delaySeconds(min(max(retention, vqsMinRetention), vqsMaxRetention))
+		maxDelay = max(time.Duration(retentionSecs)*time.Second-vqsRetentionBuffer, 0)
+	}
+	return min(delaySeconds(delay), int64(maxDelay/time.Second)), retentionSecs
+}
+
+// messageHeaders returns the headers that describe one message.
+func messageHeaders(send vqsSend) http.Header {
+	header := http.Header{}
+	header.Set("Content-Type", vqsContentType)
+	if send.IdempotencyKey != "" {
+		header.Set("Vqs-Idempotency-Key", send.IdempotencyKey)
+	}
+	if send.ConcurrencyKey != "" {
+		header.Set("Vqs-Experimental-Concurrency-Key", send.ConcurrencyKey)
+	}
+	delay, retention := messageLifetime(send.Delay, send.Retention)
+	if delay > 0 {
+		header.Set("Vqs-Delay-Seconds", strconv.FormatInt(delay, 10))
+	}
+	if retention > 0 {
+		header.Set("Vqs-Retention-Seconds", strconv.FormatInt(retention, 10))
+	}
+	if send.RunID != "" {
+		header.Set("X-Vercel-Workflow-Run-Id", string(send.RunID))
+	}
+	if send.StepID != "" {
+		header.Set("X-Vercel-Workflow-Step-Id", string(send.StepID))
+	}
+	return header
+}
+
+// queueTopic returns the topic of queueName as the Workflow SDK names it.
+func queueTopic(queueName string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '-'
+	}, queueName)
+}
+
+// retrySend runs one send to topic, and runs it again after a transient
+// failure, up to vqsSendMaxAttempts attempts and while a retry can still
+// start within vqsSendRetryBudget of the first.
+func retrySend(ctx context.Context, topic string, send func() error) error {
+	started := time.Now()
+	for attempt := 1; ; attempt++ {
+		err := send()
+		if err == nil {
+			return nil
+		}
+		wait, retry := time.Duration(0), false
+		if attempt < vqsSendMaxAttempts {
+			wait, retry = sendRetryDelay(ctx, err, attempt-1)
+		}
+		if !retry || time.Since(started)+wait > vqsSendRetryBudget {
+			if attempt > 1 {
+				slog.Warn("workflow/vercel: queue send failed", "topic", topic, "attempts", attempt, "error", err)
+			}
+			return err
+		}
+		slog.Warn("workflow/vercel: queue send failed, retrying", "topic", topic, "attempt", attempt, "retryIn", wait, "error", err)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(err, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+// sendRetryDelay returns how long to wait before sending again after err, the
+// retry-th retry's backoff of vqsSendRetryDelays plus up to vqsSendRetryJitter,
+// and false when err is not worth a re-send. A transport failure, the queue
+// request deadline, a 5xx, and the 502 of a failed consumer discovery are
+// sent again after the backoff. A 429 is sent again after the backoff or its
+// Retry-After, whichever is longer, unless it asks for more than
+// vqsSendMaxRetryAfter, which is left to the caller. Any other 4xx means
+// Vercel Queues decided, as does the 503 of a consumer registry that is not
+// configured.
+func sendRetryDelay(ctx context.Context, err error, retry int) (time.Duration, bool) {
+	backoff := vqsSendRetryDelays[min(retry, len(vqsSendRetryDelays)-1)] + rand.N(vqsSendRetryJitter)
+	var sendErr *vqsSendError
+	if errors.As(err, &sendErr) {
+		switch {
+		case sendErr.Status == http.StatusTooManyRequests:
+			if sendErr.RetryAfter > vqsSendMaxRetryAfter {
+				return 0, false
+			}
+			return max(backoff, sendErr.RetryAfter), true
+		case sendErr.Status == http.StatusServiceUnavailable && sendErr.Code == "consumer_registry_not_configured":
+			return 0, false
+		case sendErr.Status >= 500:
+			return backoff, true
+		}
+		return 0, false
+	}
+	if transientTransport(ctx, err) {
+		return backoff, true
+	}
+	return 0, false
+}
+
+// vqsRetryAfter returns the wait a Retry-After header asks for, in seconds or
+// as an HTTP date, as @vercel/queue reads it, or zero when it has none.
+func vqsRetryAfter(value string) time.Duration {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseFloat(value, 64); err == nil {
+		return time.Duration(max(seconds, 0) * float64(time.Second))
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(time.Until(at), 0)
+	}
+	return 0
+}
+
+// queueRequestTimeout is the deadline of one Vercel Queues request:
+// WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS when it is set, within 5 seconds to 2
+// minutes, and vqsRequestTimeout otherwise.
+func queueRequestTimeout() time.Duration {
+	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv("WORKFLOW_VERCEL_QUEUE_TIMEOUT_MS")))
+	if err != nil {
+		return vqsRequestTimeout
+	}
+	return min(max(time.Duration(value)*time.Millisecond, 5*time.Second), 2*time.Minute)
+}
+
+// transientTransport reports whether err is a transport failure worth
+// another attempt. The end of ctx is not.
+func transientTransport(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, errQueueRequestDeadline) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ETIMEDOUT) {
+		return true
+	}
+	var opErr *net.OpError
+	var dnsErr *net.DNSError
+	if errors.As(err, &opErr) || errors.As(err, &dnsErr) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }
 
 func responseError(action string, response *http.Response) error {

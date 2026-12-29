@@ -45,9 +45,9 @@ func (w *streamWriter) Acknowledged(dedupe string) {
 	}
 }
 
-// WriteAt sends chunks in requests of at most streamChunksPerWrite, so a
+// Write sends chunks in requests of at most streamChunksPerWrite, so a
 // failed request is sent again alone.
-func (w *streamWriter) WriteAt(ctx context.Context, chunkSeq int, chunks [][]byte) error {
+func (w *streamWriter) Write(ctx context.Context, chunkSeq int, chunks [][]byte) error {
 	for start := 0; start < len(chunks); start += streamChunksPerWrite {
 		page := chunks[start:min(start+streamChunksPerWrite, len(chunks))]
 		_, err := w.put(ctx, chunkSeq+start, page, false)
@@ -59,37 +59,6 @@ func (w *streamWriter) WriteAt(ctx context.Context, chunkSeq int, chunks [][]byt
 		}
 	}
 	return nil
-}
-
-// put sends one write and returns how the backend deduplicated it.
-func (w *streamWriter) put(ctx context.Context, chunkSeq int, chunks [][]byte, resend bool) (string, error) {
-	header := http.Header{}
-	header.Set("X-Stream-Writer-Id", w.input.WriterID)
-	header.Set("X-Stream-Chunk-Seq", strconv.Itoa(chunkSeq))
-	if resend {
-		header.Set("X-Stream-Write-Resend", "true")
-	}
-	answer, err := w.world.putChunks(ctx, w.input.RunID, w.input.Name, chunks, header)
-	if statusOf(err) == http.StatusConflict {
-		// The stream takes no more chunks, so retrying the step can't help.
-		err = worlds.FatalError{Cause: err}
-	}
-	dedupe := answer.Get("X-Stream-Write-Dedupe")
-	w.Acknowledged(dedupe)
-	return dedupe, err
-}
-
-// unknownWriteOutcome reports whether a write that failed with err may be
-// stored: it was sent, and the backend did not answer or answered a 5xx.
-func unknownWriteOutcome(ctx context.Context, err error) bool {
-	if err == nil {
-		return false
-	}
-	if status := statusOf(err); status != 0 {
-		return status >= http.StatusInternalServerError
-	}
-	_, sent := errors.AsType[*transientError](err)
-	return sent && !connectFailure(ctx, err)
 }
 
 // Resend sends a write whose outcome is unknown again until the backend
@@ -132,4 +101,35 @@ func (w *streamWriter) Resend(ctx context.Context, reason error, chunkSeq int, c
 	}
 	log.Warn("workflow/vercel: stream write outcome unknown", "outcome", "failed", "resends", resends, "error", failure)
 	return &worlds.StreamWriteOutcomeUnknownError{Reason: reason, Resends: resends, Cause: failure}
+}
+
+// put sends one write and returns how the backend deduplicated it.
+func (w *streamWriter) put(ctx context.Context, chunkSeq int, chunks [][]byte, resend bool) (string, error) {
+	header := http.Header{}
+	header.Set("X-Stream-Writer-Id", w.input.WriterID)
+	header.Set("X-Stream-Chunk-Seq", strconv.Itoa(chunkSeq))
+	if resend {
+		header.Set("X-Stream-Write-Resend", "true")
+	}
+	answer, err := w.world.putChunks(ctx, w.input.RunID, w.input.Name, chunks, header)
+	if statusOf(err) == http.StatusConflict {
+		// The stream takes no more chunks, so retrying the step can't help.
+		err = worlds.FatalError{Cause: err}
+	}
+	dedupe := answer.Get("X-Stream-Write-Dedupe")
+	w.Acknowledged(dedupe)
+	return dedupe, err
+}
+
+// unknownWriteOutcome reports whether a write that failed with err may be
+// stored: it was sent, and the backend did not answer or answered a 5xx.
+func unknownWriteOutcome(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if status := statusOf(err); status != 0 {
+		return status >= http.StatusInternalServerError
+	}
+	_, sent := errors.AsType[*transientError](err)
+	return sent && !connectFailure(ctx, err)
 }

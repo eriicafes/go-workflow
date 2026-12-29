@@ -22,14 +22,6 @@ const (
 	leaseRetryDelay = 2 * time.Second
 )
 
-// flowLease is a run's flow lease held by one delivery.
-type flowLease struct {
-	world  *World
-	runID  worlds.RunID
-	holder string
-	stop   func()
-}
-
 // acquireLease takes runID's flow lease, so one serialized flow of the run
 // executes at a time, and keeps renewing it until release. It returns nil
 // when another delivery holds a lease that has not expired.
@@ -71,18 +63,12 @@ func (w *World) acquireLease(ctx context.Context, runID worlds.RunID) (*flowLeas
 	return lease, nil
 }
 
-func leaseItem(runID worlds.RunID, holder string, now time.Time) map[string]ddb.AttributeValue {
-	until := now.Add(leaseDuration)
-	return merge(leaseKey(runID), map[string]ddb.AttributeValue{
-		"holder":     avs(holder),
-		"leaseUntil": avn(until.UnixMilli()),
-		// The table's TTL removes a lease whose holder died.
-		"ttl": avn(until.Add(time.Hour).Unix()),
-	})
-}
-
-func leaseKey(runID worlds.RunID) map[string]ddb.AttributeValue {
-	return key("LEASE#"+string(runID), "META")
+// flowLease is a run's flow lease held by one delivery.
+type flowLease struct {
+	world  *World
+	runID  worlds.RunID
+	holder string
+	stop   func()
 }
 
 // renew extends the lease while this delivery holds it. A lease lost to
@@ -121,4 +107,18 @@ func (l *flowLease) release(ctx context.Context) {
 		// The lease expires on its own.
 		slog.Warn("workflow/aws: release flow lease failed", "runId", l.runID, "error", err)
 	}
+}
+
+func leaseItem(runID worlds.RunID, holder string, now time.Time) map[string]ddb.AttributeValue {
+	until := now.Add(leaseDuration)
+	return merge(leaseKey(runID), map[string]ddb.AttributeValue{
+		"holder":     avs(holder),
+		"leaseUntil": avn(until.UnixMilli()),
+		// The table's TTL removes a lease whose holder died.
+		"ttl": avn(until.Add(time.Hour).Unix()),
+	})
+}
+
+func leaseKey(runID worlds.RunID) map[string]ddb.AttributeValue {
+	return key("LEASE#"+string(runID), "META")
 }

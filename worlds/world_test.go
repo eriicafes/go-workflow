@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/oklog/ulid/v2"
 )
 
 func TestNormalizeBaseURL(t *testing.T) {
@@ -113,16 +114,16 @@ func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Write(ctx, [][]byte{[]byte("a"), []byte("b")}); err != nil {
+	if err := first.Write(ctx, 0, [][]byte{[]byte("a"), []byte("b")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.Write(ctx, [][]byte{[]byte("c")}); err != nil {
+	if err := second.Write(ctx, 0, [][]byte{[]byte("c")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Release(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Write(ctx, [][]byte{[]byte("x")}); err == nil {
+	if err := first.Write(ctx, 2, [][]byte{[]byte("x")}); err == nil {
 		t.Fatal("released writer accepted a write")
 	}
 	if err := second.Close(ctx); err != nil {
@@ -133,7 +134,7 @@ func TestOpenStreamWriterWritesThroughTheStreamer(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A closed stream drops the write.
-	if err := third.Write(ctx, [][]byte{[]byte("late")}); err != nil {
+	if err := third.Write(ctx, 0, [][]byte{[]byte("late")}); err != nil {
 		t.Fatalf("write to a closed stream = %v", err)
 	}
 	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: input.RunID, Name: input.Name})
@@ -315,19 +316,125 @@ func TestStartQueueParamsCarriesTheRunsSpecVersion(t *testing.T) {
 	}
 }
 
-// SDK: packages/world/src/slot-identity.test.ts > time is never derived from a slot id > returns null rather than the epoch
-func TestSDKRunIDTimeIsNeverReadFromASlot(t *testing.T) {
-	for _, slot := range []uint64{1, 999_999} {
-		body := strings.TrimPrefix(string(worlds.EventIDForSlot(slot)), "evnt_")
-		if at, ok := worlds.RunIDTime(worlds.RunID("wrun_" + body)); ok {
-			t.Errorf("RunIDTime of slot %d's body = %v, want no time", slot, at)
-		}
+func TestWorldExecutesWorkflowAndDurableStep(t *testing.T) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input incrementInput) (incrementOutput, error) {
+		value, err := workflow.Step(ctx, increment, input.Value)
+		return incrementOutput{Value: value}, err
+	})
+	workflow.RegisterStep(registry, increment)
+	world := testsupport.New(t, registry)
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, incrementInput{Value: 41})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := run.Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.Value != 42 {
+		t.Fatalf("output = %#v", output)
 	}
 }
 
-// SDK: packages/world/src/slot-identity.test.ts > time is never derived from a slot id > still decodes a real ULID
-func TestSDKRunIDTimeDecodesARealULID(t *testing.T) {
-	if at, ok := worlds.RunIDTime(worlds.RunID("wrun_" + ulid.Make().String())); !ok || at.UnixMilli() <= 0 {
-		t.Fatalf("RunIDTime = %v, %v", at, ok)
+func TestResumeHookQueuesNothingWhenTheHookIsGone(t *testing.T) {
+	ctx := context.Background()
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
+	defer world.Close()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runResume, WorkflowName: "test"}); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runResume, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_resumed", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"resume-token"}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "resume-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte(`{"request":{"method":"POST","url":"/"}}`)
+	if _, err := worlds.ResumeHook(ctx, world, hook, payload, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	// A resume of a disposed hook is refused as not found and queues
+	// nothing.
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runResume, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookDisposed, CorrelationID: "hook_resumed"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = worlds.ResumeHook(ctx, world, hook, payload, "")
+	if _, ok := errors.AsType[*worlds.HookNotFoundError](err); !ok {
+		t.Fatalf("error = %v, want &HookNotFoundError{}", err)
+	}
+	if err.(*worlds.HookNotFoundError).Token != "resume-token" {
+		t.Fatalf("error = %#v, want the hook's token", err)
+	}
+	if queued := world.Held(); len(queued) != 1 || queued[0].Message.RunID() != runResume || !queued[0].Message.SerializedFlow() {
+		t.Fatalf("queued = %#v, want a flow of the run for the first resume only", queued)
+	}
+}
+
+func TestStartRunQueuesAPendingRunAgain(t *testing.T) {
+	ctx := context.Background()
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
+	defer world.Close()
+	input := worlds.EventRunCreatedRequest{RunID: runRetried, WorkflowName: "flow"}
+	if err := worlds.StartRun(ctx, queueOutage{world}, input); !errors.Is(err, errQueueUnavailable) {
+		t.Fatalf("first create error = %v, want the queue error", err)
+	}
+	// The run exists already, which a start takes as its own.
+	if err := worlds.StartRun(ctx, world, input); err != nil {
+		t.Fatalf("retried create = %v", err)
+	}
+	if queued := world.Queued(); len(queued) != 1 || queued[0].Message.RunID() != input.RunID {
+		t.Fatalf("queued = %#v, want the run's delivery", queued)
+	}
+}
+
+// Run IDs minted when the tests start, as a World requires of new runs.
+var (
+	runResume  = worlds.NewRunID()
+	runRetried = worlds.NewRunID()
+	runStream  = worlds.NewRunID()
+)
+
+type incrementInput struct{ Value int }
+
+type incrementOutput struct{ Value int }
+
+func (incrementInput) Workflow(incrementOutput) {}
+
+func increment(_ context.Context, value int) (int, error) { return value + 1, nil }
+
+var errQueueUnavailable = errors.New("queue unavailable")
+
+// queueOutage fails every Queue call.
+type queueOutage struct{ *testsupport.AppendOnlyWorld }
+
+func (queueOutage) Queue(context.Context, worlds.QueueParams) (worlds.QueueResult, error) {
+	return worlds.QueueResult{}, errQueueUnavailable
+}
+
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }
+
+// jsonData returns event Data of eventType from its JSON view.
+func jsonData(eventType worlds.EventType, text string) []byte {
+	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
+// eventJSON returns event Data in its JSON view.
+func eventJSON(t *testing.T, eventType worlds.EventType, data []byte) []byte {
+	t.Helper()
+	text, err := worlds.EventDataJSON(eventType, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
 }

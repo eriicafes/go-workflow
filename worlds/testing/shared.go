@@ -118,16 +118,17 @@ func conformSharedStreams(t *testing.T, a, b worlds.World) {
 		t.Fatal(err)
 	}
 	// Writers on different instances do not wait for each other.
+	input.WriterID = worlds.NewWriterID()
 	second, err := worlds.CreateStreamWriteSession(ctx, b, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Write(ctx, [][]byte{[]byte("x")}); err != nil {
+	if err := first.Write(ctx, 0, [][]byte{[]byte("x")}); err != nil {
 		t.Fatal(err)
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		_ = second.Write(context.Background(), [][]byte{[]byte("y")})
+		_ = second.Write(context.Background(), 0, [][]byte{[]byte("y")})
 	}()
 	chunks, err := a.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out", Cursor: "1", Wait: 10 * time.Second})
 	if err != nil || len(chunks.Data) != 1 || string(chunks.Data[0].Data) != "y" {
@@ -136,7 +137,7 @@ func conformSharedStreams(t *testing.T, a, b worlds.World) {
 	if err := first.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	conformExpectDropped(t, second.Write(ctx, [][]byte{[]byte("z")}), "write after another instance closed the stream")
+	conformExpectDropped(t, second.Write(ctx, 1, [][]byte{[]byte("z")}), "write after another instance closed the stream")
 	info, err := b.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "out"})
 	if err != nil || !info.Done || info.TailIndex != 1 {
 		t.Fatalf("stream info from second instance = %#v err=%v", info, err)

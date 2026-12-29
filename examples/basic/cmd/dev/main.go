@@ -31,6 +31,10 @@ func main() {
 			workflowdev.Web("http://localhost:8080/v1/workflow"),
 		)
 	} else {
+		// The worker serves its World to the app and the web UI behind this token.
+		if os.Getenv("WORKFLOW_REMOTE_TOKEN") == "" {
+			os.Setenv("WORKFLOW_REMOTE_TOKEN", "dev-secret")
+		}
 		dbURL := cmp.Or(os.Getenv("DATABASE_URL"), "postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable")
 		app.Commands = dev.Commands(
 			dev.Cmd{

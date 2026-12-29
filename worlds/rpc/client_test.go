@@ -1,4 +1,4 @@
-package rpc_test
+package rpc
 
 import (
 	"bytes"
@@ -8,148 +8,26 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/rpc"
-	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
-
-func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing.T) {
-	for _, mode := range []string{"direct resume", "HTTP resume", "webhook"} {
-		t.Run(mode, func(t *testing.T) {
-			ctx := context.Background()
-			base := testsupport.New(t, nil, testsupport.HoldQueue())
-			defer base.Close()
-			world := &hookTakeoverWorld{World: base}
-			for _, id := range []worlds.RunID{runOld, runNew} {
-				if _, err := base.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: id, WorkflowName: "takeover"}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			data := jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token"}`)
-			if mode == "webhook" {
-				data = jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","isWebhook":true}`)
-			}
-			if _, err := base.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_oldrun", Data: data}}); err != nil {
-				t.Fatal(err)
-			}
-			world.takeover.Store(true)
-			if mode == "webhook" {
-				response := httptest.NewRecorder()
-				worldkit.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, worldkit.WebhookPath+"racing-token", bytes.NewBufferString(`{"value":42}`)))
-				if response.Code != http.StatusServiceUnavailable {
-					t.Fatalf("takeover response=%d body=%s", response.Code, response.Body.String())
-				}
-			} else {
-				client := worlds.NewClient(world)
-				if mode == "HTTP resume" {
-					client = rpc.NewClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
-				}
-				if err := client.HooksResume(ctx, worlds.ClientHooksResumeParams{Token: "racing-token", Data: []byte(`42`)}); err == nil || !strings.Contains(err.Error(), "was force-claimed by another workflow") {
-					t.Fatalf("resume race error=%v", err)
-				}
-			}
-			for _, id := range []worlds.RunID{runOld, runNew} {
-				page, err := base.EventsList(ctx, worlds.EventsListParams{RunID: id})
-				if err != nil {
-					t.Fatal(err)
-				}
-				receives := 0
-				for _, event := range page.Data {
-					if event.EventType == worlds.EventTypeHookReceived {
-						receives++
-					}
-				}
-				want := 0
-				if receives != want {
-					t.Fatalf("run=%s receives=%d want=%d", id, receives, want)
-				}
-			}
-		})
-	}
-}
-
-func TestNewHTTPClientExecutesWorkflow(t *testing.T) {
-	registry := new(workflow.Registry)
-	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
-		return clientOutput{Value: input.Value}, nil
-	})
-	world := testsupport.New(t, registry)
-	defer world.Close()
-	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
-	defer cancel()
-	run, err := workflow.Start(ctx, clientInput{Value: 7})
-	if err != nil {
-		t.Fatal(err)
-	}
-	output, err := run.Value(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if output.Value != 7 {
-		t.Fatalf("output = %#v", output)
-	}
-}
-
-func TestHTTPClientWritesAndReadsRunStreams(t *testing.T) {
-	registry := new(workflow.Registry)
-	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
-		return clientOutput{Value: input.Value}, nil
-	})
-	world := testsupport.New(t, registry)
-	defer world.Close()
-	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
-	defer cancel()
-	run, err := workflow.Start(ctx, clientInput{Value: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := run.Value(ctx); err != nil {
-		t.Fatal(err)
-	}
-	writer, err := run.Writer(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writer.Write([]byte("remote")); err != nil {
-		t.Fatal(err)
-	}
-	if err := writer.CloseStream(); err != nil {
-		t.Fatal(err)
-	}
-	reader, err := run.Reader(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "remote" {
-		t.Fatalf("stream = %q", data)
-	}
-}
 
 func TestHTTPClientCachesItsSpec(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
 	var requests atomic.Int32
-	handler := rpc.Handler(world, "")
+	handler := NewServer(world)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests.Add(1)
 		handler.ServeHTTP(writer, request)
 	}))
 	defer server.Close()
 
-	client := rpc.NewClient(server.URL + "/v1/workflow")
+	client := NewClient(server.URL + httpPrefix)
 	for range 3 {
 		spec, err := client.Spec(context.Background())
 		if err != nil {
@@ -173,37 +51,10 @@ func TestHTTPClientReadsStreamsFromAChunkIndex(t *testing.T) {
 	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runStream, Name: "s", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}); err != nil {
 		t.Fatal(err)
 	}
-	client := rpc.NewClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
+	client := newInMemoryClient(world)
 	chunks, err := client.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runStream, Name: "s", StartIndex: -2})
 	if err != nil || len(chunks.Data) != 2 || chunks.Data[0].Index != 1 || string(chunks.Data[1].Data) != "c" {
 		t.Fatalf("last two chunks over HTTP = %#v err=%v", chunks, err)
-	}
-}
-
-func TestHTTPClientReturnsWorldErrors(t *testing.T) {
-	world := testsupport.New(t, nil)
-	defer world.Close()
-	client := workflow.NewHTTPClient("http://world/v1/workflow", newInMemoryHTTPClient(rpc.Handler(world, "")))
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
-	defer cancel()
-
-	if _, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_missing"}); !errors.Is(err, worlds.ErrRunNotFound) {
-		t.Fatalf("RunsGet error = %v, want ErrRunNotFound", err)
-	}
-	// An error type crosses with its fields.
-	err := workflow.ResumeHook(ctx, "token-missing", "value")
-	if notFound, ok := errors.AsType[*workflow.HookNotFoundError](err); !ok || notFound.Token != "token-missing" {
-		t.Fatalf("ResumeHook error = %v, want a *HookNotFoundError for token-missing", err)
-	}
-	if hook, ok, err := workflow.GetHook[string](ctx, "token-missing"); hook != nil || ok || err != nil {
-		t.Fatalf("GetHook = %v, %v, %v, want not found", hook, ok, err)
-	}
-	run, err := workflow.GetRun[clientOutput](ctx, "wrun_missing")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if exists, err := run.Exists(ctx); exists || err != nil {
-		t.Fatalf("Exists = %v, %v, want false", exists, err)
 	}
 }
 
@@ -212,9 +63,9 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 	next := time.UnixMilli(1_700_000_005_000).UTC()
 	world := tickingWorld{AppendOnlyWorld: testsupport.New(t, nil), next: next}
 	defer world.Close()
-	server := httptest.NewServer(rpc.Handler(world, httpPrefix))
+	server := httptest.NewServer(NewServer(world))
 	defer server.Close()
-	client := rpc.NewClient(server.URL + httpPrefix)
+	client := NewClient(server.URL + httpPrefix)
 
 	result, err := client.LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a", DeploymentID: "dpl_a"})
 	want := worlds.LocksTickResult{
@@ -227,9 +78,9 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 
 	plain := testsupport.New(t, nil)
 	defer plain.Close()
-	unsupported := httptest.NewServer(rpc.Handler(untickedWorld{plain}, httpPrefix))
+	unsupported := httptest.NewServer(NewServer(untickedWorld{plain}))
 	defer unsupported.Close()
-	if _, err := rpc.NewClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
+	if _, err := NewClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("LocksTick of a World without ticks = %v, want errors.ErrUnsupported", err)
 	}
 }
@@ -244,10 +95,10 @@ func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
 	}
 	world := earlyWorld{AppendOnlyWorld: testsupport.New(t, nil), err: early}
 	defer world.Close()
-	server := httptest.NewServer(rpc.Handler(world, httpPrefix))
+	server := httptest.NewServer(NewServer(world))
 	defer server.Close()
 
-	_, err := rpc.NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
+	_, err := NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 	got, ok := errors.AsType[*worlds.TooEarlyError](err)
 	if !ok || !reflect.DeepEqual(got, early) {
 		t.Fatalf("EventsCreate = %#v, want %#v", err, early)
@@ -258,10 +109,10 @@ func TestHTTPClientReturnsALockRefusalByItsCode(t *testing.T) {
 	refused := &worlds.LockRefusedError{Code: worlds.LockNotHeld, Message: "lock call lock_1 does not hold fencing token 7"}
 	world := earlyWorld{AppendOnlyWorld: testsupport.New(t, nil), err: refused}
 	defer world.Close()
-	server := httptest.NewServer(rpc.Handler(world, httpPrefix))
+	server := httptest.NewServer(NewServer(world))
 	defer server.Close()
 
-	_, err := rpc.NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
+	_, err := NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 	got, ok := errors.AsType[*worlds.LockRefusedError](err)
 	if !ok || *got != *refused || !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("EventsCreate = %#v, want %#v matching ErrEventInvalid", err, refused)
@@ -275,8 +126,8 @@ func TestSDKTooEarlyCarriesTheLockTickOfAWaitingCall(t *testing.T) {
 		{RetryAfter: time.Second},
 	} {
 		world := earlyWorld{AppendOnlyWorld: testsupport.New(t, nil), err: early}
-		server := httptest.NewServer(rpc.Handler(world, httpPrefix))
-		_, err := rpc.NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
+		server := httptest.NewServer(NewServer(world))
+		_, err := NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
 		server.Close()
 		world.Close()
 		got, ok := errors.AsType[*worlds.TooEarlyError](err)
@@ -284,6 +135,57 @@ func TestSDKTooEarlyCarriesTheLockTickOfAWaitingCall(t *testing.T) {
 			t.Errorf("EventsCreate = %#v, want the lock tick %+v", err, early.LockTick)
 		}
 	}
+}
+
+func TestTheClientReportsHTTPFailures(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	client := NewClient(server.URL)
+	// A failed handshake is returned as an error and not cached.
+	for range 2 {
+		spec, err := client.Spec(context.Background())
+		status, ok := err.(interface{ HTTPStatus() int })
+		if !ok || status.HTTPStatus() != http.StatusServiceUnavailable || !reflect.DeepEqual(spec, worlds.Spec{}) {
+			t.Fatalf("spec = %#v, %v, want the server's 503", spec, err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("spec calls = %d, want 2", calls.Load())
+	}
+}
+
+func TestTheClientRejectsMalformedResponses(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("not cbor")) }))
+	defer server.Close()
+	if _, err := NewClient(server.URL).Spec(context.Background()); err == nil {
+		t.Fatal("Spec accepted a malformed response")
+	}
+}
+
+func TestTheClientsURLAndToken(t *testing.T) {
+	t.Setenv("WORKFLOW_REMOTE_URL", "https://env.example.com/v1/workflow/")
+	t.Setenv("WORKFLOW_REMOTE_TOKEN", "env")
+	if client := NewClient(""); client.BaseURL() != "https://env.example.com/v1/workflow" || client.Token() != "env" {
+		t.Fatalf("client = %q, %q, want the environment's", client.BaseURL(), client.Token())
+	}
+	if client := NewClient("https://example.com", WithToken("own")); client.BaseURL() != "https://example.com" || client.Token() != "own" {
+		t.Fatalf("client = %q, %q, want its own", client.BaseURL(), client.Token())
+	}
+	t.Setenv("WORKFLOW_REMOTE_URL", "")
+	for _, url := range []string{"", "/v1/workflow", "localhost:8080"} {
+		if _, err := NewClient(url).Spec(context.Background()); err == nil {
+			t.Errorf("a client of %q made a call", url)
+		}
+	}
+}
+
+// newInMemoryClient returns a Client of world that opens no connection.
+func newInMemoryClient(world worlds.World) *Client {
+	return NewClient("http://world"+httpPrefix, WithHTTPClient(newInMemoryHTTPClient(NewServer(world))))
 }
 
 func newInMemoryHTTPClient(handler http.Handler) *http.Client {
@@ -299,46 +201,7 @@ func newInMemoryHTTPClient(handler http.Handler) *http.Client {
 	})}
 }
 
-type hookTakeoverWorld struct {
-	worlds.World
-	takeover atomic.Bool
-}
-
-func (w *hookTakeoverWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
-	if input.Event.EventType == worlds.EventTypeHookReceived && input.RunID == runOld && w.takeover.CompareAndSwap(true, false) {
-		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runNew, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","force":true}`)}}); err != nil {
-			return worlds.EventResult{}, err
-		}
-		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted}}); err != nil {
-			return worlds.EventResult{}, err
-		}
-	}
-	return w.World.EventsCreate(ctx, input)
-}
-
-var runOld = worlds.NewRunID()
-
-// runResume is a run ID minted when the tests start, as a World requires
-
-// of a new run.
-
-var runNew = worlds.NewRunID()
-
-// tickingWorld runs one lock tick, which hands a slot to wrun_a and names
-
-// the next tick at next.
-
-type clientInput struct{ Value int }
-
-func (clientInput) Workflow(clientOutput) {}
-
-type clientOutput struct{ Value int }
-
 var runStream = worlds.NewRunID()
-
-// runNew is a run ID minted when the tests start, as a World requires
-
-// of a new run.
 
 type tickingWorld struct {
 	*testsupport.AppendOnlyWorld

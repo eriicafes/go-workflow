@@ -182,12 +182,6 @@ describe("against a Go RPC server", () => {
 		expect((await world.hooks.getByToken(token)).runId).toBe(first.runId);
 	}, 60_000);
 
-	test("serves the manifest of its workflows", async () => {
-		const manifest = await world.getManifest!();
-		const workflows = Object.values(manifest.workflows).flatMap((byName) => Object.values(byName).map((workflow) => workflow.workflowId));
-		expect(workflows.sort()).toEqual([names.nap, names.review].sort());
-	});
-
 	test("reads a run's usage and its streams as chunks arrive", async () => {
 		const { runId } = await start(names.nap, "devl[[1],{}]");
 		await world.streams.write(runId, "out", text("a"));

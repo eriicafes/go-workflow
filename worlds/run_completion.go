@@ -96,7 +96,7 @@ func resumeRunCompletion(ctx context.Context, world World, parent RunID, payload
 	if err != nil {
 		return err
 	}
-	options, err := HookPayloadOptions(ctx, NewClient(world), hook)
+	options, err := HookPayloadOptions(ctx, world, hook)
 	if err != nil {
 		return err
 	}

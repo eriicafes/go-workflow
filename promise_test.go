@@ -67,7 +67,7 @@ func TestThenRecoversAndRunsDependentStepsAcrossReplay(t *testing.T) {
 	workflow.RegisterStep(registry, length)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, composedInput{})
 	if err != nil {
@@ -119,7 +119,7 @@ func TestThenAllowsOtherSelectWinnerWhileReturnedStepIsPending(t *testing.T) {
 	workflow.RegisterStep(registry, waits)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, composedInput{})
 	if err != nil {
@@ -153,7 +153,7 @@ func TestThenFollowsNestedChainWithoutAnotherEvent(t *testing.T) {
 	workflow.RegisterStep(registry, increment)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, composedInput{})
 	if err != nil {
@@ -192,7 +192,7 @@ func TestThenAdoptsReturnedResultFailure(t *testing.T) {
 			workflow.RegisterStep(registry, fails)
 			world := testsupport.New(t, registry)
 			defer world.Close()
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 			defer cancel()
 			run, err := workflow.Start(ctx, composedInput{})
 			if err != nil {
@@ -249,7 +249,7 @@ func TestThenPreservesRecordedSettlementOrder(t *testing.T) {
 			t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			clientCtx := workflow.NewContext(ctx, workflow.NewClient(world))
+			clientCtx := workflow.NewContext(ctx, world)
 			run, err := workflow.Start(clientCtx, composedInput{})
 			if err != nil {
 				t.Fatal(err)

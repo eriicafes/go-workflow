@@ -114,7 +114,7 @@ func TestFrozenStepValuesAreStoredAsStateReferences(t *testing.T) {
 	RegisterStep(registry, addPlainItem)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(NewContext(context.Background(), NewClient(world)), 30*time.Second)
+	ctx, cancel := context.WithTimeout(NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	items := []string{"a", "b", "c", "d"}
 	for _, freeze := range []bool{true, false} {
@@ -155,7 +155,7 @@ func TestFrozenValuesAreKnownByIdentity(t *testing.T) {
 	RegisterStep(registry, addFrozenItem)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(NewContext(context.Background(), NewClient(world)), 30*time.Second)
+	ctx, cancel := context.WithTimeout(NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	items := []string{"a", "b", "c"}
 	for _, refreeze := range []bool{false, true} {

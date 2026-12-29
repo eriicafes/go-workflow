@@ -93,7 +93,7 @@ func TestGoIdentifiersNamesMembersAndEmbeddedMethods(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"worlds.World", "worlds.World.RunsGet", "worlds.Storage.EventsCreate", "worlds.Capabilities", "protocol.Capabilities.Locks", "rpc.Handler", "worlds.SpecVersion"} {
+	for _, name := range []string{"worlds.World", "worlds.World.RunsGet", "worlds.Storage.EventsCreate", "worlds.Capabilities", "protocol.Capabilities.Locks", "rpc.NewServer", "worlds.SpecVersion"} {
 		if !identifiers[name] {
 			t.Errorf("%s not found", name)
 		}

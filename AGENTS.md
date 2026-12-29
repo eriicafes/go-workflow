@@ -12,14 +12,14 @@ read them.
 - `*.go` at the root: the `workflow` package that workflow code calls
   (`Register`, `RegisterStep`, `Start`, `Step`, `Sleep`, hooks, webhooks,
   streams, cancellation, `CreateLock`, `CreateRateLimit`).
-- `worlds/`: the `World` interface, the logic Worlds share, and the client.
+- `worlds/`: the `World` interface, and the logic Worlds share.
   - `worlds/worldkit`: what World packages are built with: the Runtime that
     executes deliveries through the Workflow SDK's native core
     (`internal/runtime`), the route paths, the webhook route's handler and
     the flow route's health check (`internal/flowroute` holds the flow
     route's format).
-  - `worlds/rpc`: a World's RPC over HTTP: the handler of its RPC and stream
-    routes, and the client that calls them.
+  - `worlds/rpc`: the World Remote protocol: the server of a World's RPC and
+    stream routes, and the client that calls them.
   - World backends: `local` (SQLite), `postgres`, `aws` (DynamoDB, SQS,
     Scheduler), `vercel`, `remote`.
 - `workflowtest/`: a Local World for testing workflows (`New`) with
@@ -43,14 +43,14 @@ read them.
   on, modelled on the Workflow SDK's `test-support/append-only-world.ts`.
   Tests of a World's own behaviour run on that World.
 - `internal/`: `devalue` (the SDK's payload format), `stream` (references
-  to a run's streams and its byte streams), `webhook` (the values a
-  webhook's requests are recorded as),
+  to a run's streams and its byte streams), `streamsocket` (writes streams over
+  a WebSocket), `webhook` (the values a webhook's requests are recorded as),
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
   skipped, and that the SDK's World interfaces and exports are mirrored).
 - `worlds/remote/`: the remote World, a World another process serves with
-  `rpc.Handler`, its flow route, and `Executor`, which posts deliveries to a
+  `remoteworld.Serve`, its flow route, and `Executor`, which posts deliveries to a
   Workflow SDK app's flow route. It also holds the tests that drive
-  a Go World served by `rpc.Handler` through `@eriicafes/workflow-world-remote`, the JS World of the world-remote protocol,
+  a Go World served by `remoteworld.Serve` through World Remote's npm client,
   which lives in workflow-sdk-native's `js/world-remote`. `testdata/` holds the
   Go server and the harness of the SDK's suites, `tests/` the vitest tests, the
   SDK's World test suite and the Go ports of the SDK's e2e fixtures.
@@ -112,14 +112,28 @@ CI pins both commits (`SDK_COMMIT`, `AI_SDK_COMMIT`).
 ## Code conventions
 
 - Name test files after the file they test (`world_streamer_test.go`), never
-  after a topic. Tests of a file that need its package's unexported names go
-  in `<file>_internal_test.go` when its other tests are external. Shared test helpers live once in one of those files; don't add
-  catch-all files like `export_test.go`. In `worlds/remote/tests`, shared
+  after a topic. Tests that need unexported names go in the same file, in the
+  package itself. Shared test helpers and `TestMain` live once in the test file
+  of a source they belong to; don't add `_internal_test.go`, `main_test.go` or
+  `export_test.go` files. In `worlds/remote/tests`, shared
   helpers are in `helpers.ts`.
+- Lay every World package's files out by the `worlds` interfaces, whatever
+  their size: `world.go` (config, constructor, lifecycle and the methods with no
+  file of their own), `handler.go` (`Flow`, `Webhook`, then `Handler`), and
+  `world_storage.go`, `world_queue.go`, `world_streamer.go`,
+  `world_analytics.go`, `world_locks.go`, `world_snapshots.go` and
+  `world_events_feed.go` for the World interface each names. Only those take the
+  `world_` prefix. `worlds.Store`, which the native core uses, goes in
+  `store.go`, and a backend's own files, such as `sqs.go`, have no prefix.
+- In a World's files, declare constants and exported types first, then exported
+  functions, the World's methods in interface order, other types each with its
+  methods, and unexported functions. Don't mix methods and functions.
 - Put a file's main content first and helpers at the bottom. Split large files
   by component, and keep a class's members inside the class.
 - Write plain comments that state the rule or what the code does. Don't narrate
   ("a spec 9 run says ...").
+- Don't list the packages, SDKs or Worlds that use something, in comments, docs
+  or changesets. Name the thing they share, such as World Remote.
 - The API is pre-1.0. Change signatures directly, without compatibility shims
   or deprecated aliases.
 - Worlds keep run, step and hook payloads only in the event log. Views hold

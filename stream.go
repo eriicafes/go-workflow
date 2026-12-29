@@ -103,7 +103,7 @@ func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
 	if err != nil {
 		return nil, err
 	}
-	writer, err := newStreamWriter(ctx, NewClient(execution.World()), runID, name, execution.StreamFrame)
+	writer, err := newStreamWriter(ctx, execution.World(), runID, name, execution.StreamFrame)
 	if err != nil {
 		return nil, err
 	}
@@ -135,19 +135,19 @@ func NewStream(ctx context.Context, options ...NewStreamOptions) (StreamWriter, 
 	if len(options) > 0 {
 		opts = options[len(options)-1]
 	}
-	run, client := execution.Run(), NewClient(execution.World())
+	run, world := execution.Run(), execution.World()
 	frame := execution.StreamFrame
 	if opts.Bytes {
 		frame = byteFrame
 	}
 	name := worlds.NewStreamName()
-	writer, err := newStreamWriter(ctx, client, run.RunID, name, frame)
+	writer, err := newStreamWriter(ctx, world, run.RunID, name, frame)
 	if err != nil {
 		return nil, nil, err
 	}
 	writer.bytes = opts.Bytes
 	runtime.OnStepReturn(ctx, writer.CloseStream)
-	reader := &streamReader{ctx: ctx, client: client, runID: run.RunID, deploymentID: run.DeploymentID, name: name, bytes: opts.Bytes, framed: opts.Bytes}
+	reader := &streamReader{ctx: ctx, world: world, runID: run.RunID, deploymentID: run.DeploymentID, name: name, bytes: opts.Bytes, framed: opts.Bytes}
 	return writer, reader, nil
 }
 
@@ -169,29 +169,33 @@ type streamWriter struct {
 	ctx context.Context
 	// writer is the write session, nil until the writer is open.
 	writer worlds.StreamWriteSession
-	runID  worlds.RunID
-	name   string
+	// chunkSeq is the number of chunks passed to writer.
+	chunkSeq int
+	runID    worlds.RunID
+	name     string
 	// bytes reports a writer of a byte stream.
 	bytes bool
 	// frame encodes a chunk's value as a stream frame.
 	frame func(any) ([]byte, error)
 	mu    sync.Mutex
 	cond  *sync.Cond
-	// pending holds the buffered chunks, pendingAt when each was buffered,
-	// pendingBytes their size, and storing reports a store in flight.
-	pending      [][]byte
-	pendingAt    []time.Time
+	// pending holds the buffered chunks.
+	pending [][]byte
+	// pendingAt is when each pending chunk was buffered.
+	pendingAt []time.Time
+	// pendingBytes is the size of the pending chunks.
 	pendingBytes int
-	storing      bool
-	err          error
-	closed       bool
+	// storing reports a store in flight.
+	storing bool
+	err     error
+	closed  bool
 }
 
 // newStreamWriter returns an open writer of the stream name, its stored
 // name, of run runID.
-func newStreamWriter(ctx context.Context, client Client, runID worlds.RunID, name string, frame func(any) ([]byte, error)) (*streamWriter, error) {
+func newStreamWriter(ctx context.Context, world World, runID worlds.RunID, name string, frame func(any) ([]byte, error)) (*streamWriter, error) {
 	w := newPendingStreamWriter(ctx, runID, name)
-	if err := w.start(client, frame); err != nil {
+	if err := w.start(world, frame); err != nil {
 		return nil, err
 	}
 	return w, nil
@@ -205,9 +209,9 @@ func newPendingStreamWriter(ctx context.Context, runID worlds.RunID, name string
 	return w
 }
 
-// start opens the write session with client.
-func (w *streamWriter) start(client Client, frame func(any) ([]byte, error)) error {
-	writer, err := client.StreamsCreateWriteSession(w.ctx, worlds.StreamsCreateWriteSessionOptions{RunID: w.runID, Name: w.name, WriterID: worlds.NewWriterID()})
+// start opens the write session with world.
+func (w *streamWriter) start(world World, frame func(any) ([]byte, error)) error {
+	writer, err := worlds.CreateStreamWriteSession(w.ctx, world, worlds.StreamsCreateWriteSessionOptions{RunID: w.runID, Name: w.name, WriterID: worlds.NewWriterID()})
 	if err != nil {
 		return err
 	}
@@ -220,7 +224,7 @@ func (w *streamWriter) start(client Client, frame func(any) ([]byte, error)) err
 // open opens a writer that is not open yet: in a step, with the step's
 // World, the stream of the step's run encrypted as its chunks are and
 // another run's sealed to it, closing the writer when the step returns; and
-// outside a run, with the Client of the run it was decoded from, as
+// outside a run, with the World of the run it was decoded from, as
 // Run.Writer writes. Workflow code cannot write.
 func (w *streamWriter) open() error {
 	w.mu.Lock()
@@ -232,7 +236,7 @@ func (w *streamWriter) open() error {
 		return inWorkflow("StreamWriter.Write")
 	}
 	if execution, ok := stepExecutionFromContext(w.ctx); ok {
-		client := NewClient(execution.World())
+		world := execution.World()
 		own := execution.Run().RunID
 		if w.runID == "" {
 			w.runID = own
@@ -240,22 +244,22 @@ func (w *streamWriter) open() error {
 		frame := execution.StreamFrame
 		if w.runID != own {
 			var err error
-			if frame, err = outsideStreamFrame(w.ctx, client, w.runID); err != nil {
+			if frame, err = outsideStreamFrame(w.ctx, world, w.runID); err != nil {
 				return err
 			}
 		}
-		if err := w.start(client, frame); err != nil {
+		if err := w.start(world, frame); err != nil {
 			return err
 		}
 		runtime.OnStepReturn(w.ctx, w.Close)
 		return nil
 	}
 	if bound, ok := w.ctx.Value(streamRunKey{}).(streamRun); ok && w.runID != "" {
-		frame, err := outsideStreamFrame(w.ctx, bound.client, w.runID)
+		frame, err := outsideStreamFrame(w.ctx, bound.world, w.runID)
 		if err != nil {
 			return err
 		}
-		return w.start(bound.client, frame)
+		return w.start(bound.world, frame)
 	}
 	return &contextError{call: "StreamWriter.Write", where: inStep, err: ErrNotInStep}
 }
@@ -318,8 +322,9 @@ func (w *streamWriter) store() {
 		w.mu.Unlock()
 		ctx, cancel := context.WithTimeout(w.ctx, streamStoreTimeout)
 		dispatched := time.Now()
-		err := w.writer.Write(ctx, chunks)
+		err := w.writer.Write(ctx, w.chunkSeq, chunks)
 		cancel()
+		w.chunkSeq += len(chunks)
 		bytes := 0
 		for _, chunk := range chunks {
 			bytes += len(chunk)
@@ -467,7 +472,7 @@ func Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error)
 		return nil, err
 	}
 	run := execution.Run()
-	reader, err := newStreamReader(ctx, NewClient(execution.World()), run.RunID, readerOption(options))
+	reader, err := newStreamReader(ctx, execution.World(), run.RunID, readerOption(options))
 	if err != nil {
 		return nil, err
 	}
@@ -538,21 +543,21 @@ type streamReader struct {
 	// ctx is the context the reader reads with, or, until the reader is
 	// open, the context it was decoded in.
 	ctx context.Context
-	// client is the Client the reader reads with, nil until it is open.
-	client Client
-	runID  worlds.RunID
+	// world is the World the reader reads with, nil until it is open.
+	world World
+	runID worlds.RunID
 	// deploymentID is the run's deployment, when known, to read its keys
 	// with.
 	deploymentID string
 	name         string
-	// bytes reports a byte stream, and framed one in the framed-v1
-	// framing.
-	bytes      bool
+	// bytes reports a byte stream.
+	bytes bool
+	// framed reports a byte stream in the framed-v1 framing.
 	framed     bool
 	startIndex int
-	// body is the body a reader of a body in memory reads as one chunk, and
-	// isBody reports such a reader.
-	body   []byte
+	// body is the body a reader of a body in memory reads as one chunk.
+	body []byte
+	// isBody reports a reader of a body in memory.
 	isBody bool
 	// pipe is the source a Start pipes into the stream, for a reader made
 	// with ReaderFrom or ReaderFromBytes.
@@ -568,13 +573,14 @@ type streamReader struct {
 	// partial is what a Read left of a chunk.
 	partial StreamChunk
 	closed  bool
-	// readStart is when the first read asked the World for chunks, and
-	// firstChunk reports that a chunk with data arrived since. delivered and
-	// deliveredBytes count the chunks read from the World and their size.
-	readStart      time.Time
-	firstChunk     bool
-	completed      bool
-	delivered      int
+	// readStart is when the first read asked the World for chunks.
+	readStart time.Time
+	// firstChunk reports that a chunk with data arrived since readStart.
+	firstChunk bool
+	completed  bool
+	// delivered counts the chunks read from the World.
+	delivered int
+	// deliveredBytes is the size of the chunks read from the World.
 	deliveredBytes int
 }
 
@@ -587,12 +593,12 @@ type streamValue struct {
 	isRaw bool
 }
 
-func newStreamReader(ctx context.Context, client Client, runID worlds.RunID, options ReaderOptions) (*streamReader, error) {
+func newStreamReader(ctx context.Context, world World, runID worlds.RunID, options ReaderOptions) (*streamReader, error) {
 	name, err := worlds.UserStreamName(runID, options.Name)
 	if err != nil {
 		return nil, err
 	}
-	return &streamReader{ctx: ctx, client: client, runID: runID, name: name, startIndex: options.StartIndex}, nil
+	return &streamReader{ctx: ctx, world: world, runID: runID, name: name, startIndex: options.StartIndex}, nil
 }
 
 // streamReaderOf returns a reader of the stream ref names, or of its body,
@@ -612,7 +618,7 @@ func streamReaderOf(ctx context.Context, ref stream.Ref) *streamReader {
 // whose result held it, as Run.Value decodes it, and otherwise in a step
 // with the stream of the step's run. Workflow code cannot read.
 func (r *streamReader) open() error {
-	if r.client != nil || r.isBody {
+	if r.world != nil || r.isBody {
 		return nil
 	}
 	if r.pipe != nil {
@@ -622,12 +628,12 @@ func (r *streamReader) open() error {
 		return inWorkflow("StreamReader.Read")
 	}
 	if bound, ok := r.ctx.Value(streamRunKey{}).(streamRun); ok {
-		r.client, r.runID = bound.client, bound.runID
+		r.world, r.runID = bound.world, bound.runID
 		return nil
 	}
 	if execution, ok := stepExecutionFromContext(r.ctx); ok {
 		run := execution.Run()
-		r.client, r.runID, r.deploymentID = NewClient(execution.World()), run.RunID, run.DeploymentID
+		r.world, r.runID, r.deploymentID = execution.World(), run.RunID, run.DeploymentID
 		return nil
 	}
 	return &contextError{call: "StreamReader.Read", where: inStep, err: ErrNotInStep}
@@ -679,7 +685,7 @@ func (r *streamReader) TailIndex() (int, error) {
 	if err := r.open(); err != nil {
 		return 0, err
 	}
-	info, err := r.client.StreamsGetInfo(r.ctx, worlds.StreamsGetInfoParams{RunID: r.runID, Name: r.name})
+	info, err := r.world.StreamsGetInfo(r.ctx, worlds.StreamsGetInfoParams{RunID: r.runID, Name: r.name})
 	if err != nil {
 		return 0, err
 	}
@@ -703,7 +709,7 @@ func (r *streamReader) MarshalPayloadContext(ctx context.Context) (any, error) {
 			return nil, fmt.Errorf("workflow: a reader passed to another run copies its run's stream: %w", err)
 		}
 		if r.runID != streams.runID {
-			name, pipe := streams.copyStream(r, runStream{client: r.client, runID: r.runID, deploymentID: r.deploymentID, name: r.name, startIndex: r.startIndex, bytes: r.bytes})
+			name, pipe := streams.copyStream(r, runStream{world: r.world, runID: r.runID, deploymentID: r.deploymentID, name: r.name, startIndex: r.startIndex, bytes: r.bytes})
 			r.copied = pipe
 			ref := stream.Ref{Name: name}
 			if r.bytes {
@@ -778,7 +784,7 @@ func (r *streamReader) fill() (bool, error) {
 	if r.readStart.IsZero() {
 		r.readStart = time.Now()
 	}
-	result, err := r.client.StreamsGetChunks(r.ctx, worlds.StreamsGetChunksOptions{RunID: r.runID, Name: r.name, Cursor: r.cursor, StartIndex: r.startIndex, Wait: clientWait})
+	result, err := r.world.StreamsGetChunks(r.ctx, worlds.StreamsGetChunksOptions{RunID: r.runID, Name: r.name, Cursor: r.cursor, StartIndex: r.startIndex, Wait: worldWait})
 	if err != nil {
 		return false, err
 	}
@@ -915,28 +921,28 @@ func (r *streamReader) resolveKeys() error {
 func (r *streamReader) lookupKeys() (*worlds.RunKeys, error) {
 	deploymentID := r.deploymentID
 	if deploymentID == "" {
-		run, err := r.client.RunsGet(r.ctx, worlds.RunsGetParams{RunID: r.runID, ResolveData: worlds.ResolveDataNone})
+		run, err := r.world.RunsGet(r.ctx, worlds.RunsGetParams{RunID: r.runID, ResolveData: worlds.ResolveDataNone})
 		if err != nil {
 			return nil, err
 		}
 		deploymentID = run.DeploymentID
 	}
-	return r.client.RunKeys(r.ctx, worlds.RunKeysParams{RunID: r.runID, DeploymentID: deploymentID})
+	return worlds.RunKeysFor(r.ctx, r.world, r.runID, deploymentID)
 }
 
 // outsideStreamFrame returns how a writer outside the run writes its stream
 // frames: sealed to the run's public key, encrypted with its key when it
 // published none, or plain when it has no key. A lookup that fails for good
 // returns an *EncryptionKeyLookupError.
-func outsideStreamFrame(ctx context.Context, client Client, runID worlds.RunID) (func(any) ([]byte, error), error) {
-	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+func outsideStreamFrame(ctx context.Context, world World, runID worlds.RunID) (func(any) ([]byte, error), error) {
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		return nil, keyLookupError(runID, err)
 	}
 	if publicKey := worlds.DecodePublicKey(run.EncryptionPublicKey); publicKey != nil {
 		return func(value any) ([]byte, error) { return worlds.EncodeStreamFrame(value, nil, publicKey) }, nil
 	}
-	keys, err := client.RunKeys(ctx, worlds.RunKeysParams{RunID: runID, DeploymentID: run.DeploymentID})
+	keys, err := worlds.RunKeysFor(ctx, world, runID, run.DeploymentID)
 	if err != nil {
 		return nil, keyLookupError(runID, err)
 	}
@@ -961,19 +967,19 @@ func recordStreamSpan(ctx context.Context, name string, start time.Time, runID w
 	span.End()
 }
 
-// streamRun is the run, and the Client, of the result readers and writers
+// streamRun is the run, and the World, of the result readers and writers
 // outside a run are decoded from.
 type streamRun struct {
-	client Client
-	runID  worlds.RunID
+	world World
+	runID worlds.RunID
 }
 
 type streamRunKey struct{}
 
 // withStreamRun returns a copy of ctx in which readers and writers decoded
-// outside a run read and write the streams of run runID with client.
-func withStreamRun(ctx context.Context, client Client, runID worlds.RunID) context.Context {
-	return context.WithValue(ctx, streamRunKey{}, streamRun{client: client, runID: runID})
+// outside a run read and write the streams of run runID with world.
+func withStreamRun(ctx context.Context, world World, runID worlds.RunID) context.Context {
+	return context.WithValue(ctx, streamRunKey{}, streamRun{world: world, runID: runID})
 }
 
 // decodeStreamRef decodes a stream reference of type typ, or nil for null.

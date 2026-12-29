@@ -91,11 +91,10 @@ func runEnded(ctx context.Context, world worlds.World, end runtime.RunEnd) {
 		return
 	}
 	go func() {
-		client := NewClient(world)
-		run := &Run[any]{id: end.RunID, client: client}
+		run := &Run[any]{id: end.RunID, world: world}
 		var failure *RunFailedError
 		if end.Status == StatusFailed {
-			failure = &RunFailedError{RunID: end.RunID, ErrorCode: end.ErrorCode, Cause: runEndCause(ctx, client, end)}
+			failure = &RunFailedError{RunID: end.RunID, ErrorCode: end.ErrorCode, Cause: runEndCause(ctx, world, end)}
 		}
 		for _, hooks := range handlers {
 			callLifecycleHook(ctx, end, func() {
@@ -111,12 +110,12 @@ func runEnded(ctx context.Context, world worlds.World, end runtime.RunEnd) {
 
 // runEndCause returns the error a failed run recorded, decrypted with its
 // key.
-func runEndCause(ctx context.Context, client Client, end runtime.RunEnd) error {
-	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: end.RunID, ResolveData: worlds.ResolveDataNone})
+func runEndCause(ctx context.Context, world World, end runtime.RunEnd) error {
+	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: end.RunID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		return fmt.Errorf("workflow: read error of run %s: %w", end.RunID, err)
 	}
-	keys, err := client.RunKeys(ctx, worlds.RunKeysParams{RunID: end.RunID, DeploymentID: run.DeploymentID})
+	keys, err := worlds.RunKeysFor(ctx, world, end.RunID, run.DeploymentID)
 	if err != nil {
 		return fmt.Errorf("workflow: read keys of run %s: %w", end.RunID, err)
 	}

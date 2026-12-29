@@ -15,10 +15,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -108,7 +110,7 @@ func TestStartedChildRunResumesParentHook(t *testing.T) {
 	workflow.RegisterStep(registry, resumeParentHook)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, parentRunInput{})
 	if err != nil {
@@ -154,7 +156,7 @@ func TestRunValueWaitsForAChildThroughTheCompletionHook(t *testing.T) {
 			gate := make(chan struct{})
 			world := childRunWorld(t, gate, fail)
 			defer world.Close()
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 			defer cancel()
 			run, err := workflow.Start(ctx, awaitChildInput{Values: []int{21}})
 			if err != nil {
@@ -196,7 +198,7 @@ func TestRunReturnValueReadsChildrenAwaitedTogetherInOneStep(t *testing.T) {
 	gate := make(chan struct{})
 	world := childRunWorld(t, gate, false)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, awaitChildInput{Values: []int{1, 2, 3}})
 	if err != nil {
@@ -275,7 +277,7 @@ func TestRunValueInWorkflowReadsFinishedAndCancelledRuns(t *testing.T) {
 	workflow.Register(registry, parent)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, awaitChildInput{})
 	if err != nil {
@@ -415,7 +417,7 @@ func TestStructDeclaresWorkflowOutput(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, structWorkflowInput{Value: 41})
 	if err != nil {
@@ -444,7 +446,7 @@ func TestRunMetadataReadsSkipPayloads(t *testing.T) {
 	if _, err := inner.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runTarget, WorkflowName: "target"}); err != nil {
 		t.Fatal(err)
 	}
-	ctx = workflow.NewContext(ctx, workflow.NewClient(payloadlessWorld{inner}))
+	ctx = workflow.NewContext(ctx, payloadlessWorld{inner})
 	run, err := workflow.GetRun[string](ctx, string(runTarget))
 	if err != nil {
 		t.Fatal(err)
@@ -477,7 +479,7 @@ func TestPointerWorkflowMarkerUsesElementTypeIdentity(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 41})
 	if err != nil {
@@ -504,7 +506,7 @@ func TestRunWakeCompletesPendingDurableWaits(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, timerInput{})
 	if err != nil {
@@ -543,7 +545,7 @@ func TestStartAndGetCoverRunLifecycle(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 42})
 	if err != nil {
@@ -584,7 +586,7 @@ func TestRunValueReportsDeletedData(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 42})
 	if err != nil {
@@ -610,7 +612,7 @@ func TestRunTimesAndDelete(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 1})
 	if err != nil {
@@ -661,7 +663,7 @@ func TestCancelRuns(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	sleeping, err := workflow.Start(ctx, cancelRunsInput{Sleep: true})
 	if err != nil {
@@ -697,7 +699,7 @@ func TestDeleteRuns(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 1})
 	if err != nil {
@@ -720,7 +722,7 @@ func TestDeleteRuns(t *testing.T) {
 	if _, err := workflow.DeleteRuns(ctx, run.ID(), run.ID()); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
 		t.Fatalf("DeleteRuns with a repeated run error = %v", err)
 	}
-	local := workflow.NewContext(context.Background(), workflow.NewClient(noDeleteWorld{world}))
+	local := workflow.NewContext(context.Background(), noDeleteWorld{world})
 	if _, err := workflow.DeleteRuns(local, run.ID()); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("DeleteRuns on a World without it error = %v", err)
 	}
@@ -778,7 +780,7 @@ func TestDeleteRunsInAStepRetriesFailures(t *testing.T) {
 		if _, err := inner.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runTarget, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}}); err != nil {
 			t.Fatal(err)
 		}
-		clientCtx := workflow.NewContext(ctx, workflow.NewClient(world))
+		clientCtx := workflow.NewContext(ctx, world)
 		run, err := workflow.Start(clientCtx, deleteStepInput{Target: runTarget})
 		if err != nil {
 			t.Fatal(err)
@@ -854,7 +856,7 @@ func TestStartOptions(t *testing.T) {
 	var released sync.Once
 	unblock := func() { released.Do(func() { close(release) }) }
 	defer unblock()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 
 	// A top-level run records its retention and attributes, and its input
@@ -959,12 +961,12 @@ type regionalWorld struct {
 	regions *sync.Map
 }
 
-func (w regionalWorld) CreateRunID(id worlds.RunID, region worlds.Region) worlds.RunID {
+func (w regionalWorld) CreateRunID(_ context.Context, id worlds.RunID, region worlds.Region) (worlds.RunID, error) {
 	if region == "" {
 		region = "iad1"
 	}
 	w.regions.Store(id, region)
-	return id
+	return id, nil
 }
 
 func (w regionalWorld) Features() worlds.Features {
@@ -979,6 +981,18 @@ func (w regionalWorld) RegionForRunID(id worlds.RunID) (worlds.Region, bool) {
 		return "", false
 	}
 	return region.(worlds.Region), true
+}
+
+// remoteWorldOf returns world as another process that Connects to it sees it.
+func remoteWorldOf(t *testing.T, world worlds.World) *remoteworld.World {
+	t.Helper()
+	server := httptest.NewServer(remoteworld.Serve(world, remoteworld.WithoutToken()))
+	t.Cleanup(server.Close)
+	remote, err := remoteworld.Connect(t.Context(), rpc.NewClient(server.URL), remoteworld.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return remote
 }
 
 type regionParentInput struct{}
@@ -999,11 +1013,9 @@ func TestStartRegion(t *testing.T) {
 	inner := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer inner.Close()
 	world := regionalWorld{inner, &sync.Map{}}
-	server := httptest.NewServer(rpc.Handler(world, "/v1/workflow"))
-	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for name, client := range map[string]workflow.Client{"in process": workflow.NewClient(world), "over HTTP": workflow.NewHTTPClient(server.URL + "/v1/workflow")} {
+	for name, client := range map[string]workflow.World{"in process": world, "over HTTP": remoteWorldOf(t, world)} {
 		clientCtx := workflow.NewContext(ctx, client)
 		run, err := workflow.Start(clientCtx, optionsChildInput{}, workflow.StartOptions{Region: worlds.Region("fra1")})
 		if err != nil {
@@ -1020,7 +1032,7 @@ func TestStartRegion(t *testing.T) {
 			t.Errorf("%s run without Region %s region = %s, want the World's iad1", name, plain.ID(), region)
 		}
 	}
-	parent, err := workflow.Start(workflow.NewContext(ctx, workflow.NewClient(world)), regionParentInput{})
+	parent, err := workflow.Start(workflow.NewContext(ctx, world), regionParentInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1054,11 +1066,9 @@ func TestStartHook(t *testing.T) {
 	workflow.Register(registry, func(ctx context.Context, input startHookInput) (string, error) {
 		return workflow.CreateHook[string](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx)
 	})
-	server := httptest.NewServer(rpc.Handler(world, "/v1/workflow"))
-	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for name, client := range map[string]workflow.Client{"in process": workflow.NewClient(world), "over HTTP": workflow.NewHTTPClient(server.URL + "/v1/workflow")} {
+	for name, client := range map[string]workflow.World{"in process": world, "over HTTP": remoteWorldOf(t, world)} {
 		clientCtx := workflow.NewContext(ctx, client)
 		token := "start-hook-" + strings.ReplaceAll(name, " ", "-")
 		run, err := workflow.Start(clientCtx, startHookInput{Token: token}, workflow.StartOptions{Hook: &workflow.StartHook{Token: token, MinRetention: time.Hour, Metadata: "meta"}})
@@ -1087,7 +1097,7 @@ func TestStartHook(t *testing.T) {
 			t.Fatalf("%s: run value = %q, %v", name, value, err)
 		}
 	}
-	unsupported := workflow.NewContext(ctx, workflow.NewClient(noDeleteWorld{world}))
+	unsupported := workflow.NewContext(ctx, noDeleteWorld{world})
 	if _, err := workflow.Start(unsupported, startHookInput{}, workflow.StartOptions{Hook: &workflow.StartHook{Token: "t"}}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("start hook on a World without it error = %v", err)
 	}
@@ -1114,7 +1124,7 @@ func TestStartInAWorkflowReadsAStartHookConflictOnItsFirstAttempt(t *testing.T) 
 	defer world.Close()
 	// A refused start is decided, so the step does not wait out a retry: the
 	// run finishes well inside the default one-second retry delay.
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 900*time.Millisecond)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 900*time.Millisecond)
 	defer cancel()
 	token := "start-hook-held"
 	holder, err := workflow.Start(ctx, startHookInput{Token: token}, workflow.StartOptions{Hook: &workflow.StartHook{Token: token}})
@@ -1131,12 +1141,12 @@ func TestStartInAWorkflowReadsAStartHookConflictOnItsFirstAttempt(t *testing.T) 
 }
 
 func TestStartRejectsMissingClientAndUnencodableInput(t *testing.T) {
-	if _, err := workflow.Start(context.Background(), unencodableInput{}); !errors.Is(err, workflow.ErrNoClient) {
-		t.Fatalf("Start without client = %v", err)
+	if _, err := workflow.Start(context.Background(), unencodableInput{}); !errors.Is(err, workflow.ErrNoWorld) {
+		t.Fatalf("Start without a World = %v", err)
 	}
 	world := testsupport.New(t, nil)
 	defer world.Close()
-	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
+	ctx := workflow.NewContext(context.Background(), world)
 	if _, err := workflow.Start(ctx, unencodableInput{Values: make(chan int)}); err == nil {
 		t.Fatal("Start accepted an unencodable input")
 	}
@@ -1164,7 +1174,7 @@ func TestRunCancelMakesPendingRunsTerminalAndIsIdempotent(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, wakeInput{})
 	if err != nil {
@@ -1195,7 +1205,7 @@ func TestRunWakeUpFiltersWaitCorrelationIDs(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, wakeInput{})
 	if err != nil {
@@ -1271,7 +1281,7 @@ func TestRunStreamsWorkInStepsNotWorkflowCode(t *testing.T) {
 	workflow.RegisterStep(registry, writeOwnStream)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, streamAccessInput{})
 	if err != nil {
@@ -1302,13 +1312,13 @@ func (clientChoiceInput) Workflow(clientChoiceOutput) {}
 func (clientChoiceChild) Workflow(struct{})           {}
 
 type clientChoiceWorlds struct {
-	explicit workflow.Client
+	explicit workflow.World
 }
 
 var clientChoice clientChoiceWorlds
 
 // startChildren starts one run with the step's context as given and one with
-// an explicit client.
+// an explicit World.
 func startChildren(ctx context.Context, _ struct{}) (struct{}, error) {
 	if _, err := workflow.Start(ctx, clientChoiceChild{}); err != nil {
 		return struct{}{}, err
@@ -1317,10 +1327,10 @@ func startChildren(ctx context.Context, _ struct{}) (struct{}, error) {
 	return struct{}{}, err
 }
 
-func TestStepsIgnoreInheritedClientsButUseExplicitOnes(t *testing.T) {
+func TestStepsIgnoreInheritedWorldsButUseExplicitOnes(t *testing.T) {
 	other := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer other.Close()
-	clientChoice.explicit = workflow.NewClient(other)
+	clientChoice.explicit = other
 	fn := func(ctx context.Context, _ clientChoiceInput) (clientChoiceOutput, error) {
 		_, err := workflow.Step(ctx, startChildren, struct{}{})
 		return clientChoiceOutput{}, err
@@ -1329,10 +1339,10 @@ func TestStepsIgnoreInheritedClientsButUseExplicitOnes(t *testing.T) {
 	workflow.Register(registry, fn)
 	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
-	// The delivery runs in a context that carries a client for another
+	// The delivery runs in a context that carries another
 	// World, as a queue consumer behind Middleware would.
-	ctx := workflow.NewContext(context.Background(), workflow.NewClient(other))
-	parent, err := workflow.Start(workflow.NewContext(context.Background(), workflow.NewClient(world)), clientChoiceInput{})
+	ctx := workflow.NewContext(context.Background(), other)
+	parent, err := workflow.Start(workflow.NewContext(context.Background(), world), clientChoiceInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1366,7 +1376,7 @@ func TestStepsIgnoreInheritedClientsButUseExplicitOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(own.Data) != 2 || len(foreign.Data) != 1 {
-		t.Fatalf("runs in the run's World = %d, want 2; in the explicit client's World = %d, want 1", len(own.Data), len(foreign.Data))
+		t.Fatalf("runs in the run's World = %d, want 2; in the explicit World = %d, want 1", len(own.Data), len(foreign.Data))
 	}
 }
 
@@ -1432,7 +1442,7 @@ func TestSleepUnderSynctest(t *testing.T) {
 		world := testsupport.New(t, registry)
 		defer world.Close()
 
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, monthlyInput{})
 		if err != nil {
 			t.Fatal(err)
@@ -1501,7 +1511,7 @@ func TestRunWakeUpInWorkflowWakesAChildTimer(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, wakeParentInput{})
 	if err != nil {
@@ -1549,7 +1559,7 @@ func TestRunCancellationLetsRunningStepFinish(t *testing.T) {
 				}
 				world := testsupport.New(t, executor)
 				defer world.Close()
-				ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 2*time.Second)
+				ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
 				defer cancel()
 				run, err := workflow.Start(ctx, timerInput{})
 				if err != nil {
@@ -1614,7 +1624,7 @@ func TestRunCanCancelItselfThroughAnInlineStep(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 3*time.Second)
+	ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), world), 3*time.Second)
 	defer stop()
 	run, err := workflow.Start(ctx, timerInput{})
 	if err != nil {
@@ -1697,12 +1707,10 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 	world := testsupport.New(t, registry, testsupport.WithRunKeys(func(_ context.Context, runID worlds.RunID, _ string) ([]byte, error) {
 		return worlds.DeriveRunKey(bytes.Repeat([]byte{3}, 32), "test", runID)
 	}))
-	client := workflow.NewClient(world)
+	var client workflow.World = world
 	if overHTTP {
 		// The client reads the run's key over RPC, and seals what it sends.
-		server := httptest.NewServer(rpc.Handler(world, ""))
-		defer server.Close()
-		client = workflow.NewHTTPClient(server.URL+"/v1/workflow", server.Client())
+		client = remoteWorldOf(t, world)
 	}
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 3*time.Second)
 	defer cancel()
@@ -1802,7 +1810,7 @@ func TestWorkflowNameIsTheRecordedName(t *testing.T) {
 	})
 	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
-	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
+	ctx := workflow.NewContext(context.Background(), world)
 	run, err := workflow.Start(ctx, structWorkflowInput{})
 	if err != nil {
 		t.Fatal(err)
@@ -1833,7 +1841,7 @@ func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 	}
 	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
-	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
+	ctx := workflow.NewContext(context.Background(), world)
 	// The step runs as its own delivery, so its delivery carries the name too.
 	registry := new(workflow.Registry)
 	workflow.Register(registry, fn)
@@ -1886,7 +1894,7 @@ func TestDeliveriesCarryTheWorkflowName(t *testing.T) {
 func TestRunCancelRecordsItsReason(t *testing.T) {
 	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, timerInput{})
 	if err != nil {
@@ -1957,7 +1965,7 @@ func TestStartCreatesTheRunFromItsFirstMessage(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	ctx = workflow.NewContext(ctx, workflow.NewClient(world))
+	ctx = workflow.NewContext(ctx, world)
 	run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 41})
 	if err != nil {
 		t.Fatal(err)
@@ -2007,7 +2015,7 @@ func TestFirstDeliveryInAnotherEnvironmentIsRefused(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			creator := environmentWorld{lostCreationWorld{inner}, test.creator}
-			ctx = workflow.NewContext(ctx, workflow.NewClient(creator))
+			ctx = workflow.NewContext(ctx, creator)
 			run, err := workflow.Start(ctx, &pointerWorkflowInput{Value: 41})
 			if err != nil {
 				t.Fatal(err)
@@ -2051,7 +2059,7 @@ func TestRunPastTheEventCeilingFails(t *testing.T) {
 	workflow.RegisterStep(registry, increment)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, maxEventsInput{})
 	if err != nil {
@@ -2061,3 +2069,6 @@ func TestRunPastTheEventCeilingFails(t *testing.T) {
 		t.Fatalf("run error = %v, want %v", err, worlds.ErrMaxEventsExceeded)
 	}
 }
+
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }

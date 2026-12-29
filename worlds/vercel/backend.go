@@ -17,9 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fxamacker/cbor/v2"
-
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/fxamacker/cbor/v2"
 )
 
 const (
@@ -50,91 +49,6 @@ var (
 	cborEncode cbor.EncMode
 	cborDecode cbor.DecMode
 )
-
-func init() {
-	var err error
-	// Times are tag 1 epoch seconds, which the backend reads as dates.
-	cborEncode, err = cbor.EncOptions{Time: cbor.TimeUnixMicro, TimeTag: cbor.EncTagRequired, Sort: cbor.SortNone}.EncMode()
-	if err != nil {
-		panic(err)
-	}
-	cborDecode, err = cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any](), MaxArrayElements: 1 << 24, MaxMapPairs: 1 << 24, MaxNestedLevels: 64}.DecMode()
-	if err != nil {
-		panic(err)
-	}
-}
-
-// backend sends requests to Vercel's workflow API.
-type backend struct {
-	baseURL   string
-	proxy     bool
-	token     string
-	oidc      func() (string, error)
-	http      *http.Client
-	project   string
-	team      string
-	env       string
-	userAgent string
-	// forwardTo is the backend the API proxy is asked to forward to, from
-	// VERCEL_WORKFLOW_SERVER_URL, or "" for its default.
-	forwardTo string
-}
-
-// apiError is a non-2xx answer of the workflow API.
-type apiError struct {
-	Status  int
-	Code    string
-	Message string
-	// Fields holds the rest of a structured error body, such as the
-	// counters of an in-band refusal.
-	Fields map[string]any
-	// RetryAfter is the wait the answer's Retry-After header asks for, zero
-	// for none.
-	RetryAfter time.Duration
-}
-
-// HTTPStatus is the status of the answer, which tells a server error, worth
-// another attempt, from a refusal.
-func (e *apiError) HTTPStatus() int { return e.Status }
-
-// ErrorCode is the backend's code for the error, empty for none.
-func (e *apiError) ErrorCode() string { return e.Code }
-
-func (e *apiError) Error() string {
-	message := e.Message
-	if message == "" {
-		message = http.StatusText(e.Status)
-	}
-	if e.Code != "" {
-		return fmt.Sprintf("workflow/vercel: backend %d %s: %s", e.Status, e.Code, message)
-	}
-	return fmt.Sprintf("workflow/vercel: backend %d: %s", e.Status, message)
-}
-
-func statusOf(err error) int {
-	var api *apiError
-	if errors.As(err, &api) {
-		return api.Status
-	}
-	return 0
-}
-
-func codeOf(err error) string {
-	var api *apiError
-	if errors.As(err, &api) {
-		return api.Code
-	}
-	return ""
-}
-
-// withoutRedirects returns a copy of client that does not follow redirects, so
-// a request's credentials, the trusted OIDC token header among them, never
-// reach the host a redirect names. A 3xx is returned as an *apiError.
-func withoutRedirects(client *http.Client) *http.Client {
-	copied := *client
-	copied.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &copied
-}
 
 const (
 	// maxRequestRetries is how often an event write is sent again after a
@@ -191,9 +105,6 @@ var (
 	throttleMinWait = time.Second
 )
 
-// requestKind selects the deadlines and retries of a backend request.
-type requestKind int
-
 const (
 	// entityRequest reads or writes runs, steps, hooks, analytics, and a
 	// stream's chunks and info. It has requestTimeout in all.
@@ -209,16 +120,240 @@ const (
 // errRequestTimeout is the cause of a request cancelled by its own deadline.
 var errRequestTimeout = errors.New("workflow/vercel: backend request timed out")
 
-// requestTimeout is the deadline of an entity request:
-// WORKFLOW_REQUEST_TIMEOUT_MS when it is set, within 10 seconds to 2 minutes,
-// and defaultRequestTimeout otherwise.
-func requestTimeout() time.Duration {
-	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv("WORKFLOW_REQUEST_TIMEOUT_MS")))
-	if err != nil {
-		return defaultRequestTimeout
-	}
-	return min(max(time.Duration(value)*time.Millisecond, minRequestTimeout), maxRequestTimeout)
+// backend sends requests to Vercel's workflow API.
+type backend struct {
+	baseURL   string
+	proxy     bool
+	token     string
+	oidc      func() (string, error)
+	http      *http.Client
+	project   string
+	team      string
+	env       string
+	userAgent string
+	// forwardTo is the backend the API proxy is asked to forward to, from
+	// VERCEL_WORKFLOW_SERVER_URL, or "" for its default.
+	forwardTo string
 }
+
+// request sends a request to path, relative to the backend root, and returns
+// the response for a 2xx status. Any other status is returned as an
+// *apiError after reading its body. A GET other than a stream's is sent again
+// up to maxReadRetries times while retriesRead says so. An entity request has
+// requestTimeout for all of it, the reading of the answer included.
+func (b *backend) request(ctx context.Context, kind requestKind, method, path string, query url.Values, body []byte, header http.Header) (*http.Response, error) {
+	if kind != entityRequest {
+		return b.attempts(ctx, kind, method, path, query, body, header)
+	}
+	limit := requestTimeout()
+	requestCtx, cancel := context.WithCancelCause(ctx)
+	timer := time.AfterFunc(limit, func() { cancel(errRequestTimeout) })
+	response, err := b.attempts(requestCtx, kind, method, path, query, body, header)
+	if err != nil {
+		timer.Stop()
+		if context.Cause(requestCtx) == errRequestTimeout && ctx.Err() == nil {
+			err = &transientError{err: fmt.Errorf("workflow/vercel: %s %s timed out after %s: %w", method, path, limit, err), timeout: true}
+		}
+		cancel(nil)
+		return nil, err
+	}
+	response.Body = &deadlineBody{ReadCloser: response.Body, ctx: requestCtx, cancel: cancel, timer: timer}
+	return response, nil
+}
+
+func (b *backend) attempts(ctx context.Context, kind requestKind, method, path string, query url.Values, body []byte, header http.Header) (*http.Response, error) {
+	for retry := 0; ; retry++ {
+		response, err := b.send(ctx, kind, method, path, query, body, header)
+		if err == nil || method != http.MethodGet || kind == streamRequest || retry >= maxReadRetries || !retriesRead(ctx, err) {
+			return response, err
+		}
+		wait := min(readRetryBase<<retry, readRetryMax)
+		if api, ok := errors.AsType[*apiError](err); ok && api.RetryAfter > 0 {
+			wait = min(api.RetryAfter, readRetryMax)
+		}
+		if sleep(ctx, wait) != nil {
+			return nil, err
+		}
+	}
+}
+
+// send sends one request. An event or stream request waits its phase timeout
+// for the answer's headers, and then for each read of the body.
+func (b *backend) send(ctx context.Context, kind requestKind, method, path string, query url.Values, body []byte, header http.Header) (*http.Response, error) {
+	target := b.baseURL + path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	phase := time.Duration(0)
+	switch kind {
+	case eventsRequest:
+		phase = eventsPhaseTimeout
+	case streamRequest:
+		phase = streamPhaseTimeout
+	}
+	requestCtx, cancel := context.WithCancelCause(ctx)
+	request, err := http.NewRequestWithContext(requestCtx, method, target, reader)
+	if err != nil {
+		cancel(nil)
+		return nil, err
+	}
+	maps.Copy(request.Header, header)
+	request.Header.Set("User-Agent", b.userAgent)
+	if err := b.authorize(ctx, request.Header); err != nil {
+		cancel(nil)
+		return nil, err
+	}
+	// An entity request's deadline is its caller's, and the timer is idle.
+	timer := time.NewTimer(0)
+	timer.Stop()
+	if phase > 0 {
+		timer = time.AfterFunc(phase, func() { cancel(errRequestTimeout) })
+	}
+	response, err := b.http.Do(request)
+	timer.Stop()
+	if err != nil {
+		failed := &transientError{err: fmt.Errorf("workflow/vercel: %s %s: %w", method, path, err)}
+		if context.Cause(requestCtx) == errRequestTimeout && ctx.Err() == nil {
+			failed = &transientError{err: fmt.Errorf("workflow/vercel: %s %s sent no answer within %s: %w", method, path, phase, err), timeout: true}
+		}
+		cancel(nil)
+		return nil, failed
+	}
+	response.Body = &deadlineBody{ReadCloser: response.Body, ctx: requestCtx, cancel: cancel, timer: timer, idle: phase}
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		return response, nil
+	}
+	defer response.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	api := decodeAPIError(response.StatusCode, response.Header.Get("Content-Type"), data)
+	api.RetryAfter = retryAfter(response.Header.Get("Retry-After"))
+	err = api
+	if response.StatusCode == http.StatusTooManyRequests {
+		// A 429 is the backend's rate limit, unless Vercel's firewall answered
+		// it with a challenge, which this client cannot solve: a failure of
+		// the transport, never waited out as a rate limit.
+		if response.Header.Get("X-Vercel-Mitigated") == "challenge" {
+			return nil, &transientError{err: err}
+		}
+		return nil, &worlds.ThrottleError{Cause: err, After: api.RetryAfter}
+	}
+	// A 425 is a step started before its retry is due, or a lock claim
+	// before its slot is free, returned as a TooEarlyError with the
+	// Retry-After wait.
+	if response.StatusCode == http.StatusTooEarly {
+		return nil, tooEarly(api)
+	}
+	return nil, err
+}
+
+// authorize sets the credentials of a request: a Vercel access token and the
+// project it acts in through the API proxy, or the deployment's OIDC token.
+func (b *backend) authorize(ctx context.Context, header http.Header) error {
+	if b.proxy {
+		header.Set("Authorization", "Bearer "+b.token)
+		b.setProject(header)
+		return nil
+	}
+	token, err := b.oidc()
+	if err != nil {
+		return err
+	}
+	header.Set("Authorization", "Bearer "+token)
+	header.Set("X-Vercel-Trusted-Oidc-Idp-Token", token)
+	return nil
+}
+
+// setProject sets the headers that tell the API proxy which project,
+// team, and environment a request acts in, and which backend to forward it to
+// when one is set.
+func (b *backend) setProject(header http.Header) {
+	header.Set("X-Vercel-Project-Id", b.project)
+	if b.team != "" {
+		header.Set("X-Vercel-Team-Id", b.team)
+	}
+	header.Set("X-Vercel-Environment", b.env)
+	if b.forwardTo != "" {
+		header.Set("X-Vercel-Workflow-Api-Url", b.forwardTo)
+	}
+}
+
+// do sends an entity request whose body, when set, is CBOR, and decodes a
+// CBOR answer into out when it is not nil. A GET whose answer could not be
+// read or decoded is sent again, up to maxRequestRetries times.
+func (b *backend) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
+	header := http.Header{}
+	header.Set("Accept", cborContentType)
+	var body []byte
+	if in != nil {
+		var err error
+		if body, err = cborEncode.Marshal(in); err != nil {
+			return err
+		}
+		header.Set("Content-Type", cborContentType)
+	}
+	for retry := 0; ; retry++ {
+		response, err := b.request(ctx, entityRequest, method, path, query, body, header)
+		if err != nil {
+			return err
+		}
+		data, err := readAll(response.Body)
+		_ = response.Body.Close()
+		if err == nil {
+			if out == nil {
+				return nil
+			}
+			err = decodeBody(response.Header.Get("Content-Type"), data, out)
+		}
+		timedOut := false
+		if failed, ok := errors.AsType[*transientError](err); ok {
+			timedOut = failed.timeout
+		}
+		if err == nil || method != http.MethodGet || retry >= maxRequestRetries || timedOut || ctx.Err() != nil {
+			return err
+		}
+		if sleep(ctx, requestRetryBase<<retry) != nil {
+			return err
+		}
+	}
+}
+
+// apiError is a non-2xx answer of the workflow API.
+type apiError struct {
+	Status  int
+	Code    string
+	Message string
+	// Fields holds the rest of a structured error body, such as the
+	// counters of an in-band refusal.
+	Fields map[string]any
+	// RetryAfter is the wait the answer's Retry-After header asks for, zero
+	// for none.
+	RetryAfter time.Duration
+}
+
+// HTTPStatus is the status of the answer, which tells a server error, worth
+// another attempt, from a refusal.
+func (e *apiError) HTTPStatus() int { return e.Status }
+
+// ErrorCode is the backend's code for the error, empty for none.
+func (e *apiError) ErrorCode() string { return e.Code }
+
+func (e *apiError) Error() string {
+	message := e.Message
+	if message == "" {
+		message = http.StatusText(e.Status)
+	}
+	if e.Code != "" {
+		return fmt.Sprintf("workflow/vercel: backend %d %s: %s", e.Status, e.Code, message)
+	}
+	return fmt.Sprintf("workflow/vercel: backend %d: %s", e.Status, message)
+}
+
+// requestKind selects the deadlines and retries of a backend request.
+type requestKind int
 
 // transientError is a failure that says nothing about whether the backend
 // handled the request: it never answered, its answer could not be read, or
@@ -230,18 +365,176 @@ type transientError struct {
 }
 
 func (e *transientError) Error() string { return e.err.Error() }
+
 func (e *transientError) Unwrap() error { return e.err }
+
+// Timeout reports whether the request ran past its own deadline.
+func (e *transientError) Timeout() bool { return e.timeout }
 
 // contractError is an answer of the backend that can't be decoded. It
 // matches [worlds.ErrWorldContract].
 type contractError struct{ err error }
 
-func (e *contractError) Error() string        { return e.err.Error() }
-func (e *contractError) Unwrap() error        { return e.err }
+func (e *contractError) Error() string { return e.err.Error() }
+
+func (e *contractError) Unwrap() error { return e.err }
+
 func (e *contractError) Is(target error) bool { return target == worlds.ErrWorldContract }
 
-// Timeout reports whether the request ran past its own deadline.
-func (e *transientError) Timeout() bool { return e.timeout }
+// throttleWaiter accounts the waits of one request for the backend's rate
+// limit to pass. A rate limit is a definite refusal, so the request is sent
+// again after each wait.
+type throttleWaiter struct {
+	// stepOutcome gives the waits the budget of a step's outcome.
+	stepOutcome bool
+	waited      time.Duration
+}
+
+// wait waits out one rate limit that asks for after, and reports whether the
+// request is to be sent again: false once the waits would pass the budget or
+// run into the reserve before ctx's deadline, and when ctx ends first.
+func (t *throttleWaiter) wait(ctx context.Context, after time.Duration) bool {
+	wait := max(after, throttleMinWait)
+	budget := throttleBudget
+	if _, ok := ctx.Deadline(); ok && t.stepOutcome {
+		budget = throttleMaxBudget
+	}
+	if t.waited+wait > budget || outlasts(ctx, wait) {
+		return false
+	}
+	t.waited += wait
+	return sleep(ctx, wait) == nil
+}
+
+// deadlineBody is a response body under its request's deadline. With idle
+// set, the deadline is on each read. Otherwise timer is the deadline of the
+// whole request. Closing it releases the deadline.
+type deadlineBody struct {
+	io.ReadCloser
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	timer  *time.Timer
+	idle   time.Duration
+}
+
+func (body *deadlineBody) Read(data []byte) (int, error) {
+	if body.idle > 0 {
+		body.timer.Reset(body.idle)
+	}
+	n, err := body.ReadCloser.Read(data)
+	if body.idle > 0 {
+		body.timer.Stop()
+	}
+	if err != nil && err != io.EOF && context.Cause(body.ctx) == errRequestTimeout {
+		err = &transientError{err: fmt.Errorf("%w: %w", errRequestTimeout, err), timeout: true}
+	}
+	return n, err
+}
+
+func (body *deadlineBody) Close() error {
+	body.timer.Stop()
+	err := body.ReadCloser.Close()
+	body.cancel(nil)
+	return err
+}
+
+// wireTime is a timestamp the backend sends as a CBOR date, a string, or epoch
+// milliseconds.
+type wireTime struct{ time.Time }
+
+func (t *wireTime) UnmarshalCBOR(data []byte) error {
+	var value any
+	if err := cborDecode.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	parsed, ok := asTime(value)
+	if !ok && value != nil {
+		return fmt.Errorf("workflow/vercel: invalid time %v", value)
+	}
+	t.Time = parsed
+	return nil
+}
+
+func (t *wireTime) UnmarshalJSON(data []byte) error {
+	var value any
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	parsed, ok := asTime(value)
+	if !ok && value != nil {
+		return fmt.Errorf("workflow/vercel: invalid time %v", value)
+	}
+	t.Time = parsed
+	return nil
+}
+
+func (t *wireTime) ptr() *time.Time {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	value := t.Time
+	return &value
+}
+
+// matchedError is err, a refusal, matching the errors of the worlds package
+// it maps to without adding their text.
+type matchedError struct {
+	err     error
+	matches []error
+}
+
+func (e *matchedError) Error() string { return e.err.Error() }
+
+func (e *matchedError) Unwrap() []error { return append([]error{e.err}, e.matches...) }
+
+func init() {
+	var err error
+	// Times are tag 1 epoch seconds, which the backend reads as dates.
+	cborEncode, err = cbor.EncOptions{Time: cbor.TimeUnixMicro, TimeTag: cbor.EncTagRequired, Sort: cbor.SortNone}.EncMode()
+	if err != nil {
+		panic(err)
+	}
+	cborDecode, err = cbor.DecOptions{DefaultMapType: reflect.TypeFor[map[string]any](), MaxArrayElements: 1 << 24, MaxMapPairs: 1 << 24, MaxNestedLevels: 64}.DecMode()
+	if err != nil {
+		panic(err)
+	}
+}
+
+func statusOf(err error) int {
+	var api *apiError
+	if errors.As(err, &api) {
+		return api.Status
+	}
+	return 0
+}
+
+func codeOf(err error) string {
+	var api *apiError
+	if errors.As(err, &api) {
+		return api.Code
+	}
+	return ""
+}
+
+// withoutRedirects returns a copy of client that does not follow redirects, so
+// a request's credentials, the trusted OIDC token header among them, never
+// reach the host a redirect names. A 3xx is returned as an *apiError.
+func withoutRedirects(client *http.Client) *http.Client {
+	copied := *client
+	copied.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &copied
+}
+
+// requestTimeout is the deadline of an entity request:
+// WORKFLOW_REQUEST_TIMEOUT_MS when it is set, within 10 seconds to 2 minutes,
+// and defaultRequestTimeout otherwise.
+func requestTimeout() time.Duration {
+	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv("WORKFLOW_REQUEST_TIMEOUT_MS")))
+	if err != nil {
+		return defaultRequestTimeout
+	}
+	return min(max(time.Duration(value)*time.Millisecond, minRequestTimeout), maxRequestTimeout)
+}
 
 // transient reports whether err is a failure worth sending an event write
 // again for: no readable answer, or a 5xx. A cancelled ctx is never one.
@@ -287,31 +580,6 @@ func sleep(ctx context.Context, wait time.Duration) error {
 
 func retryBackoff(retry int) time.Duration {
 	return requestRetryBase<<retry + rand.N(requestRetryJitter)
-}
-
-// throttleWaiter accounts the waits of one request for the backend's rate
-// limit to pass. A rate limit is a definite refusal, so the request is sent
-// again after each wait.
-type throttleWaiter struct {
-	// stepOutcome gives the waits the budget of a step's outcome.
-	stepOutcome bool
-	waited      time.Duration
-}
-
-// wait waits out one rate limit that asks for after, and reports whether the
-// request is to be sent again: false once the waits would pass the budget or
-// run into the reserve before ctx's deadline, and when ctx ends first.
-func (t *throttleWaiter) wait(ctx context.Context, after time.Duration) bool {
-	wait := max(after, throttleMinWait)
-	budget := throttleBudget
-	if _, ok := ctx.Deadline(); ok && t.stepOutcome {
-		budget = throttleMaxBudget
-	}
-	if t.waited+wait > budget || outlasts(ctx, wait) {
-		return false
-	}
-	t.waited += wait
-	return sleep(ctx, wait) == nil
 }
 
 // outlasts reports whether a wait would run into the reserve kept before
@@ -405,152 +673,6 @@ func lockEvent(eventType worlds.EventType) bool {
 	return false
 }
 
-// request sends a request to path, relative to the backend root, and returns
-// the response for a 2xx status. Any other status is returned as an
-// *apiError after reading its body. A GET other than a stream's is sent again
-// up to maxReadRetries times while retriesRead says so. An entity request has
-// requestTimeout for all of it, the reading of the answer included.
-func (b *backend) request(ctx context.Context, kind requestKind, method, path string, query url.Values, body []byte, header http.Header) (*http.Response, error) {
-	if kind != entityRequest {
-		return b.attempts(ctx, kind, method, path, query, body, header)
-	}
-	limit := requestTimeout()
-	requestCtx, cancel := context.WithCancelCause(ctx)
-	timer := time.AfterFunc(limit, func() { cancel(errRequestTimeout) })
-	response, err := b.attempts(requestCtx, kind, method, path, query, body, header)
-	if err != nil {
-		timer.Stop()
-		if context.Cause(requestCtx) == errRequestTimeout && ctx.Err() == nil {
-			err = &transientError{err: fmt.Errorf("workflow/vercel: %s %s timed out after %s: %w", method, path, limit, err), timeout: true}
-		}
-		cancel(nil)
-		return nil, err
-	}
-	response.Body = &deadlineBody{ReadCloser: response.Body, ctx: requestCtx, cancel: cancel, timer: timer}
-	return response, nil
-}
-
-func (b *backend) attempts(ctx context.Context, kind requestKind, method, path string, query url.Values, body []byte, header http.Header) (*http.Response, error) {
-	for retry := 0; ; retry++ {
-		response, err := b.send(ctx, kind, method, path, query, body, header)
-		if err == nil || method != http.MethodGet || kind == streamRequest || retry >= maxReadRetries || !retriesRead(ctx, err) {
-			return response, err
-		}
-		wait := min(readRetryBase<<retry, readRetryMax)
-		if api, ok := errors.AsType[*apiError](err); ok && api.RetryAfter > 0 {
-			wait = min(api.RetryAfter, readRetryMax)
-		}
-		if sleep(ctx, wait) != nil {
-			return nil, err
-		}
-	}
-}
-
-// deadlineBody is a response body under its request's deadline. With idle
-// set, the deadline is on each read. Otherwise timer is the deadline of the
-// whole request. Closing it releases the deadline.
-type deadlineBody struct {
-	io.ReadCloser
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-	timer  *time.Timer
-	idle   time.Duration
-}
-
-func (body *deadlineBody) Read(data []byte) (int, error) {
-	if body.idle > 0 {
-		body.timer.Reset(body.idle)
-	}
-	n, err := body.ReadCloser.Read(data)
-	if body.idle > 0 {
-		body.timer.Stop()
-	}
-	if err != nil && err != io.EOF && context.Cause(body.ctx) == errRequestTimeout {
-		err = &transientError{err: fmt.Errorf("%w: %w", errRequestTimeout, err), timeout: true}
-	}
-	return n, err
-}
-
-func (body *deadlineBody) Close() error {
-	body.timer.Stop()
-	err := body.ReadCloser.Close()
-	body.cancel(nil)
-	return err
-}
-
-// send sends one request. An event or stream request waits its phase timeout
-// for the answer's headers, and then for each read of the body.
-func (b *backend) send(ctx context.Context, kind requestKind, method, path string, query url.Values, body []byte, header http.Header) (*http.Response, error) {
-	target := b.baseURL + path
-	if len(query) > 0 {
-		target += "?" + query.Encode()
-	}
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	phase := time.Duration(0)
-	switch kind {
-	case eventsRequest:
-		phase = eventsPhaseTimeout
-	case streamRequest:
-		phase = streamPhaseTimeout
-	}
-	requestCtx, cancel := context.WithCancelCause(ctx)
-	request, err := http.NewRequestWithContext(requestCtx, method, target, reader)
-	if err != nil {
-		cancel(nil)
-		return nil, err
-	}
-	maps.Copy(request.Header, header)
-	request.Header.Set("User-Agent", b.userAgent)
-	if err := b.authorize(ctx, request.Header); err != nil {
-		cancel(nil)
-		return nil, err
-	}
-	// An entity request's deadline is its caller's, and the timer is idle.
-	timer := time.NewTimer(0)
-	timer.Stop()
-	if phase > 0 {
-		timer = time.AfterFunc(phase, func() { cancel(errRequestTimeout) })
-	}
-	response, err := b.http.Do(request)
-	timer.Stop()
-	if err != nil {
-		failed := &transientError{err: fmt.Errorf("workflow/vercel: %s %s: %w", method, path, err)}
-		if context.Cause(requestCtx) == errRequestTimeout && ctx.Err() == nil {
-			failed = &transientError{err: fmt.Errorf("workflow/vercel: %s %s sent no answer within %s: %w", method, path, phase, err), timeout: true}
-		}
-		cancel(nil)
-		return nil, failed
-	}
-	response.Body = &deadlineBody{ReadCloser: response.Body, ctx: requestCtx, cancel: cancel, timer: timer, idle: phase}
-	if response.StatusCode >= 200 && response.StatusCode < 300 {
-		return response, nil
-	}
-	defer response.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
-	api := decodeAPIError(response.StatusCode, response.Header.Get("Content-Type"), data)
-	api.RetryAfter = retryAfter(response.Header.Get("Retry-After"))
-	err = api
-	if response.StatusCode == http.StatusTooManyRequests {
-		// A 429 is the backend's rate limit, unless Vercel's firewall answered
-		// it with a challenge, which this client cannot solve: a failure of
-		// the transport, never waited out as a rate limit.
-		if response.Header.Get("X-Vercel-Mitigated") == "challenge" {
-			return nil, &transientError{err: err}
-		}
-		return nil, &worlds.ThrottleError{Cause: err, After: api.RetryAfter}
-	}
-	// A 425 is a step started before its retry is due, or a lock claim
-	// before its slot is free, returned as a TooEarlyError with the
-	// Retry-After wait.
-	if response.StatusCode == http.StatusTooEarly {
-		return nil, tooEarly(api)
-	}
-	return nil, err
-}
-
 // retryAfter returns the wait a Retry-After header asks for, in seconds or
 // as an HTTP date, or zero when it has none.
 func retryAfter(value string) time.Duration {
@@ -561,77 +683,6 @@ func retryAfter(value string) time.Duration {
 		return max(time.Until(at), 0)
 	}
 	return 0
-}
-
-// authorize sets the credentials of a request: a Vercel access token and the
-// project it acts in through the API proxy, or the deployment's OIDC token.
-func (b *backend) authorize(ctx context.Context, header http.Header) error {
-	if b.proxy {
-		header.Set("Authorization", "Bearer "+b.token)
-		b.setProject(header)
-		return nil
-	}
-	token, err := b.oidc()
-	if err != nil {
-		return err
-	}
-	header.Set("Authorization", "Bearer "+token)
-	header.Set("X-Vercel-Trusted-Oidc-Idp-Token", token)
-	return nil
-}
-
-// setProject sets the headers that tell the API proxy which project,
-// team, and environment a request acts in, and which backend to forward it to
-// when one is set.
-func (b *backend) setProject(header http.Header) {
-	header.Set("X-Vercel-Project-Id", b.project)
-	if b.team != "" {
-		header.Set("X-Vercel-Team-Id", b.team)
-	}
-	header.Set("X-Vercel-Environment", b.env)
-	if b.forwardTo != "" {
-		header.Set("X-Vercel-Workflow-Api-Url", b.forwardTo)
-	}
-}
-
-// do sends an entity request whose body, when set, is CBOR, and decodes a
-// CBOR answer into out when it is not nil. A GET whose answer could not be
-// read or decoded is sent again, up to maxRequestRetries times.
-func (b *backend) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
-	header := http.Header{}
-	header.Set("Accept", cborContentType)
-	var body []byte
-	if in != nil {
-		var err error
-		if body, err = cborEncode.Marshal(in); err != nil {
-			return err
-		}
-		header.Set("Content-Type", cborContentType)
-	}
-	for retry := 0; ; retry++ {
-		response, err := b.request(ctx, entityRequest, method, path, query, body, header)
-		if err != nil {
-			return err
-		}
-		data, err := readAll(response.Body)
-		_ = response.Body.Close()
-		if err == nil {
-			if out == nil {
-				return nil
-			}
-			err = decodeBody(response.Header.Get("Content-Type"), data, out)
-		}
-		timedOut := false
-		if failed, ok := errors.AsType[*transientError](err); ok {
-			timedOut = failed.timeout
-		}
-		if err == nil || method != http.MethodGet || retry >= maxRequestRetries || timedOut || ctx.Err() != nil {
-			return err
-		}
-		if sleep(ctx, requestRetryBase<<retry) != nil {
-			return err
-		}
-	}
 }
 
 func readAll(body io.Reader) ([]byte, error) {
@@ -682,44 +733,6 @@ func decodeAPIError(status int, contentType string, data []byte) *apiError {
 		result.Code = code
 	}
 	return result
-}
-
-// wireTime is a timestamp the backend sends as a CBOR date, a string, or epoch
-// milliseconds.
-type wireTime struct{ time.Time }
-
-func (t *wireTime) UnmarshalCBOR(data []byte) error {
-	var value any
-	if err := cborDecode.Unmarshal(data, &value); err != nil {
-		return err
-	}
-	parsed, ok := asTime(value)
-	if !ok && value != nil {
-		return fmt.Errorf("workflow/vercel: invalid time %v", value)
-	}
-	t.Time = parsed
-	return nil
-}
-
-func (t *wireTime) UnmarshalJSON(data []byte) error {
-	var value any
-	if err := json.Unmarshal(data, &value); err != nil {
-		return err
-	}
-	parsed, ok := asTime(value)
-	if !ok && value != nil {
-		return fmt.Errorf("workflow/vercel: invalid time %v", value)
-	}
-	t.Time = parsed
-	return nil
-}
-
-func (t *wireTime) ptr() *time.Time {
-	if t == nil || t.IsZero() {
-		return nil
-	}
-	value := t.Time
-	return &value
 }
 
 // asTime reads a decoded CBOR or JSON value as a time.
@@ -879,13 +892,3 @@ func notFound(err error, want error) error {
 func pathEscape(value string) string { return url.PathEscape(value) }
 
 func itoa(value int) string { return strconv.Itoa(value) }
-
-// matchedError is err, a refusal, matching the errors of the worlds package
-// it maps to without adding their text.
-type matchedError struct {
-	err     error
-	matches []error
-}
-
-func (e *matchedError) Error() string   { return e.err.Error() }
-func (e *matchedError) Unwrap() []error { return append([]error{e.err}, e.matches...) }

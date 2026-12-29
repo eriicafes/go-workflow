@@ -91,7 +91,7 @@ func ReaderFromBytes(source io.Reader) StreamReader {
 }
 
 // Piped waits until the stream of a reader made with ReaderFrom or
-// ReaderFromBytes is piped, as the Rust SDK's piped does: nil once the
+// ReaderFromBytes is piped: nil once the
 // source was written and the stream closed, the source's or the write's
 // error when the pipe failed, and ErrStreamNotPiped when its Start failed or
 // was refused, or its value failed to encode, its source unread. It waits
@@ -126,10 +126,10 @@ type streamSource struct {
 	stream *runStream
 }
 
-// runStream is a stream of a run copied into another run, read with client
+// runStream is a stream of a run copied into another run, read with world
 // from its start index.
 type runStream struct {
-	client       Client
+	world        World
 	runID        worlds.RunID
 	deploymentID string
 	name         string
@@ -139,29 +139,6 @@ type runStream struct {
 	// resume skips the chunks the copy already holds, so a retried step that
 	// creates a child copies again into the same stream and continues it.
 	resume bool
-}
-
-// streamPipe holds a reader's source until a payload claims it, and how its
-// pipe ended.
-type streamPipe struct {
-	mu      sync.Mutex
-	source  streamSource
-	claimed bool
-	done    chan struct{}
-	once    sync.Once
-	err     error
-}
-
-func newStreamPipe(source streamSource) *streamPipe {
-	return &streamPipe{source: source, done: make(chan struct{})}
-}
-
-// end records how the pipe ended. Later calls do nothing.
-func (p *streamPipe) end(err error) {
-	p.once.Do(func() {
-		p.err = err
-		close(p.done)
-	})
 }
 
 // payloadStreams holds the sources a payload claimed as it was encoded: a
@@ -247,24 +224,24 @@ func (s *payloadStreams) notPiped() {
 // spawn pipes each claimed source into its stream of run runID in the
 // background, sealing values to the run's public key, when it has one. A
 // pipe that fails aborts its stream and logs a warning.
-func (s *payloadStreams) spawn(ctx context.Context, client Client, runID worlds.RunID, publicKey []byte) {
+func (s *payloadStreams) spawn(ctx context.Context, world World, runID worlds.RunID, publicKey []byte) {
 	// Pipes outlive the context that encoded the payload, as the SDK flushes
 	// them with waitUntil.
 	ctx = context.WithoutCancel(ctx)
 	for _, stream := range s.take() {
-		go stream.pipeInto(ctx, client, runID, publicKey)
+		go stream.pipeInto(ctx, world, runID, publicKey)
 	}
 }
 
 // pipe pipes each claimed source into its stream of run runID, as spawn
 // does, and waits until every pipe has ended. It returns the errors of the
 // pipes that failed.
-func (s *payloadStreams) pipe(ctx context.Context, client Client, runID worlds.RunID, publicKey []byte) error {
+func (s *payloadStreams) pipe(ctx context.Context, world World, runID worlds.RunID, publicKey []byte) error {
 	claimed := s.take()
 	errs := make([]error, len(claimed))
 	var wg sync.WaitGroup
 	for index, stream := range claimed {
-		wg.Go(func() { errs[index] = stream.pipeInto(ctx, client, runID, publicKey) })
+		wg.Go(func() { errs[index] = stream.pipeInto(ctx, world, runID, publicKey) })
 	}
 	wg.Wait()
 	return errors.Join(errs...)
@@ -281,122 +258,13 @@ func (s *payloadStreams) take() []claimedStream {
 
 // pipeInto pipes the claimed source into its stream of run runID and
 // records how the pipe ended. A pipe that fails logs a warning.
-func (c claimedStream) pipeInto(ctx context.Context, client Client, runID worlds.RunID, publicKey []byte) error {
-	err := pipeSource(ctx, client, runID, c.name, c.source, publicKey)
+func (c claimedStream) pipeInto(ctx context.Context, world World, runID worlds.RunID, publicKey []byte) error {
+	err := pipeSource(ctx, world, runID, c.name, c.source, publicKey)
 	if err != nil {
 		slog.WarnContext(ctx, "Background flush of workflow streams failed", "workflowRunId", string(runID), "stream", c.name, "error", err.Error())
 	}
 	c.pipe.end(err)
 	return err
-}
-
-// pipeSource writes source to the stream name of run runID and closes it,
-// or, when the source or a write fails, stores what was written and leaves
-// the stream open. A copy that resumes continues after the chunks the stream
-// holds, and does nothing once it is closed.
-func pipeSource(ctx context.Context, client Client, runID worlds.RunID, name string, source streamSource, publicKey []byte) error {
-	sealer := publicKey
-	skip := 0
-	if source.stream != nil && source.stream.resume {
-		info, err := client.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: name})
-		if err != nil {
-			return err
-		}
-		if info.Done {
-			return nil
-		}
-		skip = info.TailIndex + 1
-	}
-	writer, err := newStreamWriter(ctx, client, runID, name, nil)
-	if err != nil {
-		return err
-	}
-	switch {
-	case source.stream != nil:
-		err = pipeStream(ctx, client, runID, writer, *source.stream, skip, publicKey, sealer)
-	case source.reader != nil:
-		err = pipeBytes(writer, source.reader)
-		if closer, ok := source.reader.(io.Closer); ok {
-			_ = closer.Close()
-		}
-	default:
-		err = pipeValues(ctx, client, runID, writer, source.values, publicKey, sealer)
-	}
-	if err != nil {
-		writer.abort()
-		return err
-	}
-	return writer.CloseStream()
-}
-
-// pipeValues writes each value of values as one payload frame, piping the
-// readers made of sources it holds into the same run.
-func pipeValues(ctx context.Context, client Client, runID worlds.RunID, writer *streamWriter, values iter.Seq2[any, error], publicKey []byte, sealer []byte) error {
-	for value, err := range values {
-		if err != nil {
-			return err
-		}
-		nested := &payloadStreams{runID: runID}
-		text, err := devalue.MarshalContext(withPayloadStreams(ctx, nested), value)
-		if err != nil {
-			nested.notPiped()
-			return err
-		}
-		nested.spawn(ctx, client, runID, publicKey)
-		frame, err := worlds.EncodeDevalueStreamFrame(text, nil, sealer)
-		if err != nil {
-			return err
-		}
-		if err := writer.writeFrame(frame); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// pipeStream copies stream into writer's stream of run runID, each chunk as
-// one chunk, after the first skip: a byte stream's chunks as they are, and an
-// object stream's payloads sealed with sealer, the readers they hold of
-// stream's run copied into run runID too. It waits for the chunks written
-// while it copies, until the stream is closed.
-func pipeStream(ctx context.Context, client Client, runID worlds.RunID, writer *streamWriter, stream runStream, skip int, publicKey []byte, sealer []byte) error {
-	reader := &streamReader{ctx: ctx, client: stream.client, runID: stream.runID, deploymentID: stream.deploymentID, name: stream.name, startIndex: stream.startIndex, bytes: stream.bytes}
-	var chunk []byte
-	for copied := 0; ; {
-		value, err := reader.pop()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if copied >= skip {
-			frame := value.raw
-			if !stream.bytes {
-				nested := &payloadStreams{}
-				text, err := copyStreams(ctx, value.text, stream, nested)
-				if err != nil {
-					nested.notPiped()
-					return err
-				}
-				nested.spawn(ctx, client, runID, publicKey)
-				if frame, err = worlds.EncodeDevalueStreamFrame(text, nil, sealer); err != nil {
-					return err
-				}
-			}
-			chunk = append(chunk, frame...)
-		}
-		// The values a chunk holds are read together.
-		if len(reader.values) > 0 && reader.values[0].index == value.index {
-			continue
-		}
-		if copied >= skip {
-			if err := writer.writeFrame(chunk); err != nil {
-				return err
-			}
-		}
-		copied, chunk = copied+1, nil
-	}
 }
 
 // copyStreams returns devalue text read from a stream of origin's run with
@@ -442,23 +310,4 @@ func renameStreams(ctx context.Context, text []byte, runID worlds.RunID, rename 
 		copied := stream.Ref{Name: rename(*ref), Type: ref.Type, Framing: ref.Framing}
 		return copied.Reduce(stream.ReadableType), true, nil
 	})
-}
-
-// pipeBytes writes each read of reader as one framed-v1 frame.
-func pipeBytes(writer *streamWriter, reader io.Reader) error {
-	buffer := make([]byte, byteSourceChunk)
-	for {
-		n, err := reader.Read(buffer)
-		if n > 0 {
-			if err := writer.writeFrame(worlds.AppendByteFrame(make([]byte, 0, 4+n), buffer[:n])); err != nil {
-				return err
-			}
-		}
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
 }

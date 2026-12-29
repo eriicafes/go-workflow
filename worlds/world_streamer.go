@@ -12,10 +12,8 @@ import (
 )
 
 // UserStreamName returns the stored name of the user stream name of run
-// runID, as the native core names it: strm_ and the run ID's ULID, then
-// _user, and for a named stream _ and the name in unpadded base64url. The
-// empty name is the run's default stream. It fails when the process has no
-// native core.
+// runID, as the native core names it. The empty name is the run's default
+// stream. It fails when the process has no native core.
 func UserStreamName(runID RunID, name string) (string, error) {
 	call := &protocol.PureCallStreamName{RunID: protocol.RunID(runID)}
 	if name != "" {
@@ -69,7 +67,8 @@ type Streamer interface {
 
 // StreamWriteSessionCreator is implemented by a World with a faster transport for a
 // writer that writes a stream many times, such as a WebSocket held for the
-// writer's lifetime. It gives the writer no exclusive hold on the stream.
+// writer's lifetime, or whose session is a StreamWriteDeduper. It gives the
+// writer no exclusive hold on the stream.
 type StreamWriteSessionCreator interface {
 	// StreamsCreateWriteSession returns a writer for the stream Name of run RunID.
 	StreamsCreateWriteSession(context.Context, StreamsCreateWriteSessionOptions) (StreamWriteSession, error)
@@ -79,9 +78,10 @@ type StreamWriteSessionCreator interface {
 // writers of the stream do not wait for. After Release or Close it
 // accepts no more writes.
 type StreamWriteSession interface {
-	// Write appends chunks in order. A closed stream drops them, or
-	// refuses them with ErrStreamClosed, as StreamsWrite does.
-	Write(ctx context.Context, chunks [][]byte) error
+	// Write appends chunks in order. chunkSeq is the writer's position of
+	// the first of them: how many chunks it wrote before. A closed stream
+	// drops them, or refuses them with ErrStreamClosed, as StreamsWrite does.
+	Write(ctx context.Context, chunkSeq int, chunks [][]byte) error
 	// Release gives up the writer and its transport once its writes are
 	// stored, leaving the stream open for other writers.
 	Release(ctx context.Context) error
@@ -93,9 +93,19 @@ type StreamWriteSession interface {
 	Close(ctx context.Context) error
 }
 
+// StreamWriteDeduper is implemented by a StreamWriteSession of a World that
+// records what each writer has stored. An rpc.Server writes through it, and
+// its answers tell a client that it can send a write again.
+type StreamWriteDeduper interface {
+	// WriteDedupe is Write, but appends only the chunks the session's writer
+	// has not stored before, in this session or another. It reports whether
+	// it had stored them all.
+	WriteDedupe(ctx context.Context, chunkSeq int, chunks [][]byte) (duplicate bool, err error)
+}
+
 // CreateStreamWriteSession returns a writer for a stream: streamer's own when it
-// implements StreamWriteSessionCreator, and otherwise one that writes through
-// StreamsWriteMulti and StreamsClose.
+// implements StreamWriteSessionCreator, and otherwise
+// NewDirectStreamWriteSession's.
 func CreateStreamWriteSession(ctx context.Context, streamer Streamer, input StreamsCreateWriteSessionOptions) (StreamWriteSession, error) {
 	if writers, ok := streamer.(StreamWriteSessionCreator); ok {
 		return writers.StreamsCreateWriteSession(ctx, input)
@@ -124,7 +134,7 @@ type directStreamWriter struct {
 	done     bool
 }
 
-func (w *directStreamWriter) Write(ctx context.Context, chunks [][]byte) error {
+func (w *directStreamWriter) Write(ctx context.Context, _ int, chunks [][]byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.done {

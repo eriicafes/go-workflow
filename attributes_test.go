@@ -47,7 +47,7 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 	workflow.RegisterStep(registry, tagFromStep)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, attributesInput{})
 	if err != nil {
@@ -136,7 +136,7 @@ func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
 	workflow.RegisterStep(registry, tagFromStep)
 	world = testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, attributesInput{})
 	if err != nil {
@@ -166,7 +166,7 @@ func TestSetAttributesPastTheRunLimitFailsTheRun(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, attributesInput{})
 	if err != nil {

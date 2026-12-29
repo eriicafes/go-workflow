@@ -107,7 +107,7 @@ func TestSDKStepErrorsThatAreNotFatalAreRetried(t *testing.T) {
 	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 1})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, sdkRetriedInput{})
 	if err != nil {
@@ -138,7 +138,7 @@ func TestSDKAnErrorWrappingAFatalErrorIsNotRetried(t *testing.T) {
 	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 3})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, sdkWrappedFatalInput{})
 	if err != nil {
@@ -213,7 +213,7 @@ func awaitChildInStep(t *testing.T, fail bool) awaitedChild {
 	workflow.RegisterStep(registry, step, workflow.StepOptions{MaxRetries: 3})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 	defer cancel()
 	child, err := workflow.Start(ctx, sdkChildInput{Fail: fail})
 	if err != nil {

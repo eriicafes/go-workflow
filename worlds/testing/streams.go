@@ -7,11 +7,84 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
+
+// conformStreamsWriteDedupe checks a World whose write sessions are
+// worlds.StreamWriteDedupers.
+func conformStreamsWriteDedupe(t *testing.T, world worlds.World) {
+	ctx := context.Background()
+	runID := conformCreateRun(t, world, "streams-write-dedupe")
+	// Each write opens its own session, as a server does for one sent again.
+	open := func(name, writerID string) worlds.StreamWriteDeduper {
+		t.Helper()
+		writer, err := worlds.CreateStreamWriteSession(ctx, world, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: name, WriterID: writerID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = writer.Release(ctx) })
+		deduper, ok := writer.(worlds.StreamWriteDeduper)
+		if !ok {
+			t.Skip("the World's write sessions do not implement worlds.StreamWriteDeduper")
+		}
+		return deduper
+	}
+	first, second := worlds.NewWriterID(), worlds.NewWriterID()
+	write := func(name, writerID string, chunkSeq int, duplicate bool, chunks ...string) {
+		t.Helper()
+		data := make([][]byte, len(chunks))
+		for index, chunk := range chunks {
+			data[index] = []byte(chunk)
+		}
+		if got, err := open(name, writerID).WriteDedupe(ctx, chunkSeq, data); err != nil || got != duplicate {
+			t.Fatalf("write of %q at %d: duplicate = %v, err = %v, want %v", chunks, chunkSeq, got, err, duplicate)
+		}
+	}
+	write("once", first, 0, false, "a", "b")
+	write("once", first, 0, true, "a", "b")
+	// Each writer has its own positions, in each stream.
+	write("once", second, 0, false, "c")
+	write("other", first, 0, false, "x")
+	// Only the chunks past those stored are appended.
+	write("once", first, 1, false, "b", "d")
+	write("once", first, 0, true, "a", "b")
+	write("once", first, 3, false, "e")
+	// The same write sent many times at once is stored once.
+	var group sync.WaitGroup
+	var applied atomic.Int32
+	for range 8 {
+		writer := open("once", second)
+		group.Go(func() {
+			duplicate, err := writer.WriteDedupe(ctx, 1, [][]byte{[]byte("f")})
+			if err != nil {
+				t.Error(err)
+			} else if !duplicate {
+				applied.Add(1)
+			}
+		})
+	}
+	group.Wait()
+	if applied.Load() != 1 {
+		t.Fatalf("applied = %d, want 1", applied.Load())
+	}
+	for name, want := range map[string]string{"once": "abcdef", "other": "x"} {
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stored strings.Builder
+		for _, chunk := range chunks.Data {
+			stored.Write(chunk.Data)
+		}
+		if stored.String() != want {
+			t.Fatalf("stream %q = %q, want %q", name, stored.String(), want)
+		}
+	}
+}
 
 func conformStreams(t *testing.T, world worlds.World) {
 	ctx := context.Background()
@@ -26,25 +99,25 @@ func conformStreams(t *testing.T, world worlds.World) {
 	}
 	// Writers of one stream write at once, each in order.
 	first, second := open(), open()
-	if err := first.Write(ctx, [][]byte{[]byte("a"), []byte("b")}); err != nil {
+	if err := first.Write(ctx, 0, [][]byte{[]byte("a"), []byte("b")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.Write(ctx, [][]byte{[]byte("c")}); err != nil {
+	if err := second.Write(ctx, 0, [][]byte{[]byte("c")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Release(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.Write(ctx, [][]byte{[]byte("released")}); err == nil {
+	if err := first.Write(ctx, 2, [][]byte{[]byte("released")}); err == nil {
 		t.Fatal("released writer accepted a write")
 	}
-	if err := second.Write(ctx, [][]byte{[]byte("d")}); err != nil {
+	if err := second.Write(ctx, 1, [][]byte{[]byte("d")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := second.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	conformExpectDropped(t, open().Write(ctx, [][]byte{[]byte("late")}), "writer of a closed stream")
+	conformExpectDropped(t, open().Write(ctx, 0, [][]byte{[]byte("late")}), "writer of a closed stream")
 	err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "output", Chunk: []byte("closed")})
 	conformExpectDropped(t, err, "direct write on closed stream")
 	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: "output"}); err != nil {

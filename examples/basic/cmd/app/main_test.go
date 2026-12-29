@@ -17,7 +17,7 @@ import (
 
 func TestReportWorkflows(t *testing.T) {
 	w := workflowtest.New(t)
-	handler := workflow.Middleware(routes(), w.Client())
+	handler := workflow.Middleware(routes(), w)
 
 	ctx, cancel := context.WithTimeout(w.Context(t.Context()), 30*time.Second)
 	defer cancel()

@@ -24,53 +24,6 @@ const (
 // analytics reads the backend's analytics endpoints, /v2/analytics.
 type analytics struct{ world *World }
 
-func (a analytics) get(ctx context.Context, path string, query url.Values, out any) error {
-	return a.world.api.do(ctx, http.MethodGet, "/v2/analytics"+path, query, nil, out)
-}
-
-func runPath(runID worlds.RunID) string { return "/runs/" + pathEscape(string(runID)) }
-
-// analyticsQuery returns the pagination parameters of a listing whose page
-// is at most limit items.
-func analyticsQuery(pagination worlds.PaginationOptions, limit int) url.Values {
-	query := url.Values{}
-	if pagination.Limit > 0 {
-		query.Set("limit", strconv.Itoa(min(pagination.Limit, limit)))
-	}
-	if pagination.Cursor != "" {
-		query.Set("cursor", pagination.Cursor)
-	}
-	if pagination.SortOrder != "" {
-		query.Set("sortOrder", string(pagination.SortOrder))
-	}
-	return query
-}
-
-// setWindow sets the creation time window. It refuses one bound without
-// the other, which the backend does not take, and a start after the end.
-func setWindow(query url.Values, start, end *time.Time) error {
-	switch {
-	case start == nil && end == nil:
-		return nil
-	case start == nil || end == nil:
-		return fmt.Errorf("%w: StartTime and EndTime must be set together", worlds.ErrInvalidArgument)
-	case start.After(*end):
-		return fmt.Errorf("%w: StartTime is after EndTime", worlds.ErrInvalidArgument)
-	}
-	query.Set("startTime", start.UTC().Format(time.RFC3339Nano))
-	query.Set("endTime", end.UTC().Format(time.RFC3339Nano))
-	return nil
-}
-
-// analyticsPage converts a page of the backend's analytics with convert.
-func analyticsPage[T any](page listResponse, convert func(map[string]any) T) worlds.PaginatedResponse[T] {
-	result := worlds.PaginatedResponse[T]{Data: make([]T, len(page.Data)), Cursor: page.cursor(), HasMore: page.HasMore}
-	for i, values := range page.Data {
-		result.Data[i] = convert(values)
-	}
-	return result
-}
-
 func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
 	var values map[string]any
 	if err := a.get(ctx, runPath(input.RunID), nil, &values); err != nil {
@@ -231,6 +184,53 @@ func (a analytics) WaitsList(ctx context.Context, input worlds.AnalyticsWaitsLis
 		return worlds.PaginatedResponse[worlds.AnalyticsWait]{}, notFound(err, worlds.ErrRunNotFound)
 	}
 	return analyticsPage(page, toAnalyticsWait), nil
+}
+
+func (a analytics) get(ctx context.Context, path string, query url.Values, out any) error {
+	return a.world.api.do(ctx, http.MethodGet, "/v2/analytics"+path, query, nil, out)
+}
+
+func runPath(runID worlds.RunID) string { return "/runs/" + pathEscape(string(runID)) }
+
+// analyticsQuery returns the pagination parameters of a listing whose page
+// is at most limit items.
+func analyticsQuery(pagination worlds.PaginationOptions, limit int) url.Values {
+	query := url.Values{}
+	if pagination.Limit > 0 {
+		query.Set("limit", strconv.Itoa(min(pagination.Limit, limit)))
+	}
+	if pagination.Cursor != "" {
+		query.Set("cursor", pagination.Cursor)
+	}
+	if pagination.SortOrder != "" {
+		query.Set("sortOrder", string(pagination.SortOrder))
+	}
+	return query
+}
+
+// setWindow sets the creation time window. It refuses one bound without
+// the other, which the backend does not take, and a start after the end.
+func setWindow(query url.Values, start, end *time.Time) error {
+	switch {
+	case start == nil && end == nil:
+		return nil
+	case start == nil || end == nil:
+		return fmt.Errorf("%w: StartTime and EndTime must be set together", worlds.ErrInvalidArgument)
+	case start.After(*end):
+		return fmt.Errorf("%w: StartTime is after EndTime", worlds.ErrInvalidArgument)
+	}
+	query.Set("startTime", start.UTC().Format(time.RFC3339Nano))
+	query.Set("endTime", end.UTC().Format(time.RFC3339Nano))
+	return nil
+}
+
+// analyticsPage converts a page of the backend's analytics with convert.
+func analyticsPage[T any](page listResponse, convert func(map[string]any) T) worlds.PaginatedResponse[T] {
+	result := worlds.PaginatedResponse[T]{Data: make([]T, len(page.Data)), Cursor: page.cursor(), HasMore: page.HasMore}
+	for i, values := range page.Data {
+		result.Data[i] = convert(values)
+	}
+	return result
 }
 
 func toAnalyticsRun(values map[string]any) worlds.AnalyticsRun {

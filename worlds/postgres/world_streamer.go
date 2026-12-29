@@ -10,10 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oklog/ulid/v2"
-
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/jackc/pgx/v5"
+	"github.com/oklog/ulid/v2"
 )
 
 const (
@@ -104,62 +103,6 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParam
 	})
 }
 
-// streamRun takes the share lock of the row of the run runID, a stream
-// write's, and reports whether the run's data has expired, and whether
-// Config.MetadataRetention deleted the run. A deleted run's streams take
-// nothing, not even a close, and the write is dropped, as the Workflow
-// SDK's world-postgres drops it. A write that waited for the run's
-// deletion finds no row, and the deletion's tombstone, read by a statement
-// of its own, which sees the deletion's commit.
-func (w *World) streamRun(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (expired, swept bool, err error) {
-	err = tx.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= $2, false) FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), runID, w.now()).Scan(&expired)
-	if errors.Is(err, pgx.ErrNoRows) {
-		swept, err = w.runSwept(ctx, tx, runID)
-	}
-	return expired, swept, err
-}
-
-// lockStream takes the stream's write lock and returns its last chunk ID and
-// whether it is closed.
-func (w *World) lockStream(ctx context.Context, tx pgx.Tx, name string) (string, bool, error) {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, w.prefix+streamKey(name)); err != nil {
-		return "", false, err
-	}
-	var last *string
-	var closed bool
-	err := tx.QueryRow(ctx, w.q(`SELECT max(id), coalesce(bool_or(eof), false) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), name).Scan(&last, &closed)
-	if err != nil || last == nil {
-		return "", closed, err
-	}
-	return *last, closed, nil
-}
-
-// chunkIDs returns count new chunk IDs, each after the one before, the first
-// after last.
-func chunkIDs(last string, count int) []string {
-	ids := make([]string, count)
-	previous, _ := ulid.ParseStrict(strings.TrimPrefix(last, "chnk_"))
-	for i := range ids {
-		next := ulid.Make()
-		if next.Compare(previous) <= 0 {
-			next = incrementULID(previous)
-		}
-		ids[i], previous = "chnk_"+next.String(), next
-	}
-	return ids
-}
-
-// incrementULID returns the ULID after id.
-func incrementULID(id ulid.ULID) ulid.ULID {
-	for i := len(id) - 1; i >= 0; i-- {
-		id[i]++
-		if id[i] != 0 {
-			break
-		}
-	}
-	return id
-}
-
 func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
 	start, err := worlds.StreamsStartIndex(ctx, w, input)
 	if err != nil {
@@ -192,6 +135,59 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 		}
 		release()
 	}
+}
+
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+	var info worlds.StreamInfoResponse
+	var count int64
+	err := w.pool.QueryRow(ctx, w.q(`SELECT count(*) FILTER (WHERE NOT eof), coalesce(bool_or(eof), false) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), input.Name).Scan(&count, &info.Done)
+	if err != nil {
+		return worlds.StreamInfoResponse{}, err
+	}
+	info.TailIndex = int(count) - 1
+	return info, nil
+}
+
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
+	rows, err := w.pool.Query(ctx, w.q(`SELECT DISTINCT stream_id COLLATE "C" FROM workflow.workflow_stream_chunks WHERE run_id = $1 ORDER BY 1`), input.RunID)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(row pgx.Row) (string, error) {
+		var name string
+		err := row.Scan(&name)
+		return name, err
+	})
+}
+
+// streamRun takes the share lock of the row of the run runID, a stream
+// write's, and reports whether the run's data has expired, and whether
+// Config.MetadataRetention deleted the run. A deleted run's streams take
+// nothing, not even a close, and the write is dropped, as the Workflow
+// SDK's world-postgres drops it. A write that waited for the run's
+// deletion finds no row, and the deletion's tombstone, read by a statement
+// of its own, which sees the deletion's commit.
+func (w *World) streamRun(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (expired, swept bool, err error) {
+	err = tx.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= $2, false) FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), runID, w.now()).Scan(&expired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		swept, err = w.runSwept(ctx, tx, runID)
+	}
+	return expired, swept, err
+}
+
+// lockStream takes the stream's write lock and returns its last chunk ID and
+// whether it is closed.
+func (w *World) lockStream(ctx context.Context, tx pgx.Tx, name string) (string, bool, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, w.prefix+streamKey(name)); err != nil {
+		return "", false, err
+	}
+	var last *string
+	var closed bool
+	err := tx.QueryRow(ctx, w.q(`SELECT max(id), coalesce(bool_or(eof), false) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), name).Scan(&last, &closed)
+	if err != nil || last == nil {
+		return "", closed, err
+	}
+	return *last, closed, nil
 }
 
 // readChunks reads the stream's state and chunks in one transaction, so the
@@ -242,29 +238,6 @@ func (w *World) readChunks(ctx context.Context, name string, start, limit int) (
 	return result, available, err
 }
 
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
-	var info worlds.StreamInfoResponse
-	var count int64
-	err := w.pool.QueryRow(ctx, w.q(`SELECT count(*) FILTER (WHERE NOT eof), coalesce(bool_or(eof), false) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), input.Name).Scan(&count, &info.Done)
-	if err != nil {
-		return worlds.StreamInfoResponse{}, err
-	}
-	info.TailIndex = int(count) - 1
-	return info, nil
-}
-
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
-	rows, err := w.pool.Query(ctx, w.q(`SELECT DISTINCT stream_id COLLATE "C" FROM workflow.workflow_stream_chunks WHERE run_id = $1 ORDER BY 1`), input.RunID)
-	if err != nil {
-		return nil, err
-	}
-	return collect(rows, func(row pgx.Row) (string, error) {
-		var name string
-		err := row.Scan(&name)
-		return name, err
-	})
-}
-
 // purgeStreams deletes the chunks of a run's streams, leaving each empty and
 // closed.
 func (w *World) purgeStreams(ctx context.Context, tx pgx.Tx, runID worlds.RunID) error {
@@ -285,6 +258,32 @@ func (w *World) purgeStreams(ctx context.Context, tx pgx.Tx, runID worlds.RunID)
 		}
 	}
 	return nil
+}
+
+// chunkIDs returns count new chunk IDs, each after the one before, the first
+// after last.
+func chunkIDs(last string, count int) []string {
+	ids := make([]string, count)
+	previous, _ := ulid.ParseStrict(strings.TrimPrefix(last, "chnk_"))
+	for i := range ids {
+		next := ulid.Make()
+		if next.Compare(previous) <= 0 {
+			next = incrementULID(previous)
+		}
+		ids[i], previous = "chnk_"+next.String(), next
+	}
+	return ids
+}
+
+// incrementULID returns the ULID after id.
+func incrementULID(id ulid.ULID) ulid.ULID {
+	for i := len(id) - 1; i >= 0; i-- {
+		id[i]++
+		if id[i] != 0 {
+			break
+		}
+	}
+	return id
 }
 
 // streamKey identifies a stream in notifications. It is a hash, because

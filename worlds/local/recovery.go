@@ -129,36 +129,6 @@ func (w *World) recoverReclaims(ctx context.Context) error {
 	return nil
 }
 
-// runMessage returns an orchestrator message of run, addressed to its
-// deployment, with opts.
-func runMessage(run runRecord, opts worlds.QueueOptions) worlds.QueueParams {
-	opts.DeploymentID, opts.SpecVersion = run.DeploymentID, run.SpecVersion
-	return worlds.QueueParams{
-		QueueName: worlds.WorkflowQueueName(run.WorkflowName),
-		Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.RunID, RunSpecVersion: run.SpecVersion}},
-		Opts:      opts,
-	}
-}
-
-// backstopWakeDelay returns the delay of a recovered wait's backstop wake:
-// until the wait is due, or none for an overdue wait. A wait due after the
-// longest timer, maxBackstopDelay, gets no wake, and ok is false: a plain
-// wake would fire early and re-arm nothing, and the run's recovery flow arms
-// that wait's timer.
-func backstopWakeDelay(resumeAt, now time.Time) (delay time.Duration, ok bool) {
-	delay = max(resumeAt.Sub(now), 0)
-	return delay, delay <= maxBackstopDelay
-}
-
-// stepOwnership is what a run's events record of a step's inline ownership.
-type stepOwnership struct {
-	name      string
-	inline    bool
-	retried   bool
-	finished  bool
-	startedAt time.Time
-}
-
 // releaseOrphanedSteps hands every step that a previous process was running
 // inline back to the queue by recording step_retrying for it: the flow that
 // owned it is gone, and a recovery flow sends a step delivery only for a
@@ -246,6 +216,36 @@ func (w *World) releaseOrphanedSteps(ctx context.Context, runID worlds.RunID) er
 		}
 	}
 	return nil
+}
+
+// stepOwnership is what a run's events record of a step's inline ownership.
+type stepOwnership struct {
+	name      string
+	inline    bool
+	retried   bool
+	finished  bool
+	startedAt time.Time
+}
+
+// runMessage returns an orchestrator message of run, addressed to its
+// deployment, with opts.
+func runMessage(run runRecord, opts worlds.QueueOptions) worlds.QueueParams {
+	opts.DeploymentID, opts.SpecVersion = run.DeploymentID, run.SpecVersion
+	return worlds.QueueParams{
+		QueueName: worlds.WorkflowQueueName(run.WorkflowName),
+		Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.RunID, RunSpecVersion: run.SpecVersion}},
+		Opts:      opts,
+	}
+}
+
+// backstopWakeDelay returns the delay of a recovered wait's backstop wake:
+// until the wait is due, or none for an overdue wait. A wait due after the
+// longest timer, maxBackstopDelay, gets no wake, and ok is false: a plain
+// wake would fire early and re-arm nothing, and the run's recovery flow arms
+// that wait's timer.
+func backstopWakeDelay(resumeAt, now time.Time) (delay time.Duration, ok bool) {
+	delay = max(resumeAt.Sub(now), 0)
+	return delay, delay <= maxBackstopDelay
 }
 
 // orphanedStepError returns the error payload a released step's attempt

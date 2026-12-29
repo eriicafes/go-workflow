@@ -144,7 +144,7 @@ func TestContinuousTraceModeChainsEachDeliveryUnderTheOneThatSentIt(t *testing.T
 	workflow.RegisterStep(registry, chainedTracedStep)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	starter := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{9}, SpanID: trace.SpanID{10}, TraceFlags: trace.FlagsSampled, Remote: true})
 	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), chainedTracedInput{})
@@ -197,7 +197,7 @@ func TestWorkflowRunSpanRecordsASuspendedReplay(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	if _, err := workflow.Start(ctx, suspendedTracedInput{}); err != nil {
 		t.Fatal(err)
@@ -230,7 +230,7 @@ func TestWorkflowRunSpanRecordsAFailedWorkflow(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, failingTracedInput{})
 	if err != nil {
@@ -282,7 +282,7 @@ func TestStepSpansEachAttempt(t *testing.T) {
 	workflow.RegisterStep(registry, tracedStep, workflow.StepOptions{MaxRetries: 1})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, tracedStepInput{})
 	if err != nil {
@@ -357,7 +357,7 @@ func TestStepSpanRecordsAFatalErrorAndACompletedStep(t *testing.T) {
 	workflow.RegisterStep(registry, failingTracedStep)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, fatalTracedStepInput{})
 	if err != nil {
@@ -400,7 +400,7 @@ func TestStepExecutionDurationIsRecordedPerAttemptWithItsStatus(t *testing.T) {
 	workflow.RegisterStep(registry, tracedStep, workflow.StepOptions{MaxRetries: 1})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	ok, err := workflow.Start(ctx, startTracedInput{})
 	if err != nil {
@@ -462,7 +462,7 @@ func runTracedWorkflow(t *testing.T) ([]tracetest.SpanStub, trace.SpanContext, s
 	})
 	workflow.RegisterStep(registry, startTracedStep)
 	world := testsupport.New(t, registry)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), startTracedInput{})
 	if err != nil {

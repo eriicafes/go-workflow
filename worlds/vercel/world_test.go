@@ -14,7 +14,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
@@ -449,8 +449,8 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	all, _, backend := newWorlds(t, 1)
 	world := all[0]
 	ctx := context.WithValue(context.Background(), requestIDKey{}, "iad1::abc-123")
-	runID, err := worlds.CreateRun(ctx, world, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{WorkflowName: "wf", Input: runInput(t)}})
-	if err != nil {
+	runID := worlds.NewRunID()
+	if err := worlds.StartRun(ctx, world, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
@@ -487,15 +487,14 @@ func TestRunsCreatedInARegionAreRoutedThere(t *testing.T) {
 	all, queue, _ := newWorlds(t, 1)
 	world := all[0]
 	ctx := context.Background()
-	client := worlds.NewClient(world)
-	runID, err := client.RunsNewID(ctx, worlds.ClientRunsNewIDParams{Region: RegionSYD1})
+	runID, err := worlds.CreateRunID(ctx, world, worlds.NewRunID(), RegionSYD1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if region, ok := world.RegionForRunID(runID); !ok || region != RegionSYD1 {
 		t.Fatalf("run %s region = %s, %t", runID, region, ok)
 	}
-	if _, err := client.RunsCreate(ctx, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Input: runInput(t)}}); err != nil {
+	if err := worlds.StartRun(ctx, world, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
 		t.Fatal(err)
 	}
 	if region := messageRegion(runID); region != RegionSYD1 {
@@ -669,7 +668,7 @@ func TestStreamsRunEndToEndEncrypted(t *testing.T) {
 		return workflow.Step(ctx, sumAndDouble, input.Numbers)
 	})
 	workflow.RegisterStep(registry, sumAndDouble)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 20*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 20*time.Second)
 	defer cancel()
 	go deliverAll(ctx, t, queue, Flow(world, registry))
 
@@ -770,7 +769,7 @@ func TestRunInputSurvivesReplay(t *testing.T) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: fmt.Sprintf("mailbox:%d", input.ChatID)})
 		return hook.Next(ctx)
 	})
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 20*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 20*time.Second)
 	defer cancel()
 	go deliverAll(ctx, t, queue, Flow(world, registry))
 
@@ -840,7 +839,7 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 	workflow.RegisterStep(registry, double)
 	workflow.RegisterStep(registry, writeText)
 	consumer := Flow(world, registry)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), timeout)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), timeout)
 	defer cancel()
 	go deliverAll(ctx, t, queue, consumer)
 
@@ -1012,7 +1011,7 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 		}
 		return lockedOutput{FencingToken: slot.FencingToken, Released: release.Released}, nil
 	})
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 30*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	go deliverAll(ctx, t, queue, Flow(world, registry))
 
@@ -1054,90 +1053,199 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 	}
 }
 
-func TestHandlersTakeTheRequestToken(t *testing.T) {
-	newWorld := func(t *testing.T) *World {
-		world, err := New(Config{BaseURL: "https://app.example.com", BackendURL: "http://127.0.0.1:1", QueueURL: "http://127.0.0.1:1"})
-		if err != nil {
-			t.Fatal(err)
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }
+
+func TestRunIDsMatchWorldVercel(t *testing.T) {
+	// The expected IDs are what the Workflow SDK's Vercel World encodes.
+	for _, test := range []struct {
+		ulid   string
+		region worlds.Region
+		want   string
+	}{
+		{"01ARZ3NDEKTSV4RRFFQ69G5FAV", RegionIAD1, "41ARZ3NDEK0GV4RRFFQ69G5FAV"},
+		{"01ARZ3NDEKTSV4RRFFQ69G5FAV", RegionSYD1, "41ARZ3NDEKBGV4RRFFQ69G5FAV"},
+		{"01ARZ3NDEKTSV4RRFFQ69G5FAV", RegionFRA1, "41ARZ3NDEK50V4RRFFQ69G5FAV"},
+		{"01KD7T6Y0000000000000000ZZ", RegionIAD1, "41KD7T6Y000GG00000000000ZZ"},
+		{"01KD7T6Y0000000000000000ZZ", RegionSYD1, "41KD7T6Y00BGG00000000000ZZ"},
+		{"3ZZZZZZZZZZZZZZZZZZZZZZZZZ", RegionFRA1, "7ZZZZZZZZZ50ZZZZZZZZZZZZZZ"},
+	} {
+		got := tagRunID(worlds.RunID("wrun_"+test.ulid), test.region)
+		if got != worlds.RunID("wrun_"+test.want) {
+			t.Errorf("tag %s in %s = %s, want wrun_%s", test.ulid, test.region, got, test.want)
 		}
-		return world
+		if region, ok := runRegion(got); !ok || region != test.region {
+			t.Errorf("region of %s = %s, %t", got, region, ok)
+		}
 	}
-	request := func(token string) *http.Request {
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		r.Header.Set("x-vercel-oidc-token", token)
-		return r
+	if region, ok := runRegion("wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV"); !ok || region != RegionIAD1 {
+		t.Errorf("untagged run region = %s, %t; want iad1", region, ok)
 	}
-	token := func(t *testing.T, world *World) string {
-		value, err := world.oidcToken()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return value
+	if _, ok := runRegion("wrun_missing"); ok {
+		t.Error("a non-ULID run ID has a region")
 	}
-	handlers := map[string]func(*World) http.Handler{
-		"flow":    func(world *World) http.Handler { return Flow(world, nil) },
-		"webhook": Webhook,
-		"rpc":     func(world *World) http.Handler { return RPC(world) },
-		"middleware": func(world *World) http.Handler {
-			return workflow.Middleware(http.NotFoundHandler(), workflow.NewClient(world))
-		},
+	if got := tagRunID("wrun_missing", RegionSYD1); got != "wrun_missing" {
+		t.Errorf("tagging a non-ULID run ID = %s", got)
 	}
-	for name, handler := range handlers {
-		t.Run(name, func(t *testing.T) {
-			t.Setenv(oidcTokenEnv, "environment")
-			t.Setenv("VERCEL", "1")
-			world := newWorld(t)
-			if got := token(t, world); got != "environment" {
-				t.Fatalf("token before a request = %q", got)
-			}
-			serve := handler(world)
-			for _, sent := range []string{"first", "rotated"} {
-				serve.ServeHTTP(httptest.NewRecorder(), request(sent))
-				if got := token(t, world); got != sent {
-					t.Fatalf("token = %q, want %q", got, sent)
-				}
-			}
-			serve.ServeHTTP(httptest.NewRecorder(), request(""))
-			if got := token(t, world); got != "rotated" {
-				t.Fatalf("token after a request without one = %q", got)
-			}
-		})
+	// The zero Region is VERCEL_REGION's.
+	t.Setenv("VERCEL_REGION", "lhr1")
+	if region, _ := runRegion(tagRunID("wrun_01ARZ3NDEKTSV4RRFFQ69G5FAV", "")); region != RegionLHR1 {
+		t.Errorf("default region = %s, want lhr1", region)
 	}
-	t.Run("outside a deployment", func(t *testing.T) {
-		t.Setenv(oidcTokenEnv, "environment")
-		t.Setenv("VERCEL", "")
-		world := newWorld(t)
-		world.UseRequest(request("forged"))
-		if got := token(t, world); got != "environment" {
-			t.Fatalf("token = %q", got)
+}
+
+func TestResolveLatestDeploymentID(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	all, _, _ := newWorlds(t, 1)
+	world := all[0]
+	t.Setenv("VERCEL", "1")
+	t.Setenv("VERCEL_TOKEN", "user-token")
+	useOIDCToken(world, "test-oidc")
+	world.config.DeploymentID, world.config.TeamID = "dpl_current", "team_1"
+	var requests []string
+	api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests = append(requests, request.Header.Get("Authorization")+" "+request.URL.String())
+		switch {
+		case request.URL.Path == "/v6/deployments":
+			_, _ = writer.Write([]byte(`{"deployments":[{"uid":"dpl_source"}]}`))
+		case request.URL.Path == "/v1/workflow/resolve-latest-deployment/dpl_missing":
+			http.Error(writer, "not found", http.StatusNotFound)
+		case strings.HasPrefix(request.URL.Path, "/v1/workflow/resolve-latest-deployment/"):
+			_, _ = writer.Write([]byte(`{"id":"dpl_latest"}`))
+		default:
+			http.NotFound(writer, request)
 		}
-	})
-	t.Run("a token file", func(t *testing.T) {
-		file := filepath.Join(t.TempDir(), "token")
-		t.Setenv("VERCEL", "1")
-		t.Setenv(oidcTokenEnv, "environment")
-		t.Setenv(oidcTokenFileEnv, file)
-		world := newWorld(t)
-		if got, err := world.oidcToken(); err == nil {
-			t.Fatalf("a missing token file gave %q", got)
+	}))
+	defer api.Close()
+	world.apiURL = api.URL
+
+	// In a deployment, Vercel's API answers for it, asked with the OIDC token,
+	// which names the deployment's own team, rather than VERCEL_TOKEN.
+	if id, err := world.ResolveLatestDeploymentID(ctx); err != nil || id != "dpl_latest" {
+		t.Fatalf("latest = %q, %v", id, err)
+	}
+	if want := "Bearer test-oidc /v1/workflow/resolve-latest-deployment/dpl_current?teamId=team_1"; len(requests) != 1 || requests[0] != want {
+		t.Fatalf("requests = %q, want %q", requests, want)
+	}
+
+	// Outside a deployment, it starts from the project's newest ready
+	// deployment in its environment, asked with VERCEL_TOKEN.
+	t.Setenv("VERCEL", "")
+	requests = nil
+	world.config.DeploymentID, world.config.ProjectID, world.config.Environment, world.config.GitBranch = "", "prj_1", "preview", "main"
+	if id, err := world.ResolveLatestDeploymentID(ctx); err != nil || id != "dpl_latest" {
+		t.Fatalf("latest outside a deployment = %q, %v", id, err)
+	}
+	if len(requests) != 2 || requests[0] != "Bearer user-token /v6/deployments?branch=main&limit=1&projectId=prj_1&state=READY&target=preview&teamId=team_1" || !strings.Contains(requests[1], "/resolve-latest-deployment/dpl_source") {
+		t.Fatalf("requests = %q", requests)
+	}
+	world.config.GitBranch = ""
+	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil || !strings.Contains(err.Error(), "GitBranch") {
+		t.Fatalf("latest preview without a branch = %v, want a GitBranch error", err)
+	}
+	world.config.ProjectID = ""
+	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil {
+		t.Fatal("latest without a deployment or project resolved")
+	}
+
+	// A deployment the token's team cannot see fails with a hint to set the
+	// team.
+	world.config.DeploymentID = "dpl_missing"
+	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil || !strings.Contains(err.Error(), "Config.TeamID") {
+		t.Fatalf("latest of a deployment of another team = %v, want a TeamID hint", err)
+	}
+}
+
+func TestEncryptionKeysMatchWorldVercel(t *testing.T) {
+	deploymentKey := bytes.Repeat([]byte{1}, 32)
+	t.Setenv("VERCEL", "1")
+	t.Setenv("VERCEL_DEPLOYMENT_ID", "dpl_this")
+	t.Setenv("VERCEL_DEPLOYMENT_KEY", base64.StdEncoding.EncodeToString(deploymentKey))
+	t.Setenv("VERCEL_PROJECT_ID", "prj_1")
+	t.Setenv("VERCEL_TOKEN", "")
+	all, _, _ := newWorlds(t, 1)
+	world := all[0]
+	ctx := context.Background()
+
+	// A run of this deployment derives its key from the deployment key.
+	want, err := worlds.DeriveRunKey(deploymentKey, "prj_1", "wrun_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, deploymentID := range []string{"", "dpl_this"} {
+		if key, err := world.EncryptionKeyForRun(ctx, "wrun_1", deploymentID); err != nil || !bytes.Equal(key, want) {
+			t.Fatalf("local key for %q = %x err=%v", deploymentID, key, err)
 		}
-		for _, content := range []string{"first\n", "rotated"} {
-			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if got := token(t, world); got != strings.TrimSpace(content) {
-				t.Fatalf("token = %q", got)
-			}
+	}
+
+	// A run of another deployment asks Vercel's API, authorized by the OIDC
+	// token, retrying while it is unavailable.
+	shorten(t, &readRetryBase, time.Millisecond)
+	other := bytes.Repeat([]byte{9}, 32)
+	calls := 0
+	api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		calls++
+		if calls == 1 {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+			return
 		}
-		if err := os.WriteFile(file, []byte(" \n"), 0o600); err != nil {
-			t.Fatal(err)
+		if request.URL.Path != "/v1/workflow/run-key/dpl_other" || request.URL.Query().Get("projectId") != "prj_1" || request.URL.Query().Get("runId") == "" || request.Header.Get("Authorization") != "Bearer test-oidc" {
+			http.Error(writer, "unexpected request "+request.URL.String(), http.StatusBadRequest)
+			return
 		}
-		if got, err := world.oidcToken(); err == nil {
-			t.Fatalf("an empty token file gave %q", got)
+		if request.URL.Query().Get("runId") == "wrun_none" {
+			_, _ = writer.Write([]byte(`{"key":null}`))
+			return
 		}
-		world.UseRequest(request("request"))
-		if got := token(t, world); got != "request" {
-			t.Fatalf("token = %q, want the request's", got)
-		}
-	})
+		_, _ = writer.Write([]byte(`{"key":"` + base64.StdEncoding.EncodeToString(other) + `"}`))
+	}))
+	defer api.Close()
+	world.apiURL = api.URL
+	if key, err := world.EncryptionKeyForRun(ctx, "wrun_1", "dpl_other"); err != nil || !bytes.Equal(key, other) || calls != 2 {
+		t.Fatalf("fetched key = %x err=%v calls=%d", key, err, calls)
+	}
+
+	// Outside a function, a key asked for without a deployment is the one of
+	// the deployment the run is pinned to.
+	t.Setenv("VERCEL", "")
+	pinned := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: pinned, WorkflowName: "flow", Input: []byte(`[1]`), DeploymentID: "dpl_other"}); err != nil {
+		t.Fatal(err)
+	}
+	calls = 1
+	if key, err := world.EncryptionKeyForRun(ctx, pinned, ""); err != nil || !bytes.Equal(key, other) || calls != 2 {
+		t.Fatalf("key of the run's deployment = %x err=%v calls=%d", key, err, calls)
+	}
+	// A run the backend does not have yet is this World's deployment's, and
+	// without a deployment of its own the World has no key for it.
+	own := world.config.DeploymentID
+	world.config.DeploymentID = ""
+	if key, err := world.EncryptionKeyForRun(ctx, worlds.NewRunID(), ""); err != nil || key != nil {
+		t.Fatalf("key of a missing run without a deployment = %x err=%v", key, err)
+	}
+	world.config.DeploymentID = "dpl_other"
+	calls = 1
+	if key, err := world.EncryptionKeyForRun(ctx, worlds.NewRunID(), ""); err != nil || !bytes.Equal(key, other) || calls != 2 {
+		t.Fatalf("key of a missing run = %x err=%v calls=%d, want the World's deployment's", key, err, calls)
+	}
+	world.config.DeploymentID = own
+	t.Setenv("VERCEL", "1")
+
+	// A rate limit is Vercel's answer, and is not asked about again.
+	limited := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		calls++
+		writer.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer limited.Close()
+	calls, world.apiURL = 0, limited.URL
+	if _, err := world.EncryptionKeyForRun(ctx, "wrun_1", "dpl_other"); err == nil || calls != 1 {
+		t.Fatalf("rate limited key = %v after %d calls, want its failure after one", err, calls)
+	}
+
+	// Without a project, payloads are not encrypted.
+	t.Setenv("VERCEL_PROJECT_ID", "")
+	if key, err := world.EncryptionKeyForRun(ctx, "wrun_1", ""); err != nil || key != nil {
+		t.Fatalf("key without project = %x err=%v", key, err)
+	}
 }

@@ -4,25 +4,33 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	workflow "github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
-	"github.com/fxamacker/cbor/v2"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
-const token = "secret"
+const (
+	token = "secret"
+	// basePath is where the tests mount a served World.
+	basePath = "/internal/workflow"
+)
 
 type greetInput struct{ Name string }
 
@@ -46,12 +54,12 @@ var greeter = func() *workflow.Registry {
 
 func TestAWorkflowRunsOnARemoteWorld(t *testing.T) {
 	app, served := serve(t, nil)
-	world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served, Token: token})
+	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{BaseURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	app.Config.Handler = remoteworld.Flow(world, greeter)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+	app.Config.Handler = remoteworld.Handler(world, greeter)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, greetInput{Name: "ada"})
 	if err != nil {
@@ -60,49 +68,6 @@ func TestAWorkflowRunsOnARemoteWorld(t *testing.T) {
 	output, err := run.Value(ctx)
 	if err != nil || output != "hello ada" {
 		t.Fatalf("output = %q, err = %v", output, err)
-	}
-}
-
-func TestTheFlowRouteServesOnlyTheServer(t *testing.T) {
-	_, served := serve(t, nil)
-	world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served, Token: token})
-	if err != nil {
-		t.Fatal(err)
-	}
-	post := func(handler http.Handler, header map[string]string) int {
-		request := httptest.NewRequest(http.MethodPost, "/.well-known/workflow/v1/flow", strings.NewReader("{}"))
-		for name, value := range header {
-			request.Header.Set(name, value)
-		}
-		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, request)
-		return recorder.Code
-	}
-	// By default a delivery must carry the World's token. One that does gets
-	// as far as reading the delivery.
-	flow := remoteworld.Flow(world, greeter)
-	if code := post(flow, nil); code != http.StatusUnauthorized {
-		t.Fatalf("without the token: %d", code)
-	}
-	if code := post(flow, map[string]string{"Authorization": "Bearer " + token}); code != http.StatusBadRequest {
-		t.Fatalf("with the token: %d", code)
-	}
-	// Middleware decides in its place.
-	signed := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("X-Signature") != "ok" {
-				w.WriteHeader(http.StatusForbidden)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-	flow = remoteworld.Flow(world, greeter, signed)
-	if code := post(flow, map[string]string{"Authorization": "Bearer " + token}); code != http.StatusForbidden {
-		t.Fatalf("with the token alone: %d", code)
-	}
-	if code := post(flow, map[string]string{"X-Signature": "ok"}); code != http.StatusBadRequest {
-		t.Fatalf("signed: %d", code)
 	}
 }
 
@@ -116,23 +81,23 @@ func TestTheWorldSendsItsHeader(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	}
-	_, served := serve(t, []rpc.Option{rpc.WithClientMiddleware(session)})
-	if _, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served}); err == nil {
+	_, served := serve(t, []remoteworld.ServeOption{remoteworld.WithoutToken(), remoteworld.WithMiddleware(session)})
+	if _, err := remoteworld.Connect(context.Background(), rpc.NewClient(served), remoteworld.Config{}); err == nil {
 		t.Fatal("connected without the session")
 	}
-	if _, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served, Header: http.Header{"X-Session": {"ok"}}}); err != nil {
+	if _, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithHeader(http.Header{"X-Session": {"ok"}})), remoteworld.Config{}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestRunsRecordTheAppsDeployment(t *testing.T) {
 	app, served := serve(t, nil)
-	world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: served, Token: token, DeploymentID: "dpl_a"})
+	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{BaseURL: "https://app.example.com", DeploymentID: "dpl_a"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	app.Config.Handler = remoteworld.Flow(world, greeter)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, greetInput{Name: "bo"})
 	if err != nil {
@@ -149,32 +114,37 @@ func TestRunsRecordTheAppsDeployment(t *testing.T) {
 
 func TestWorldVectors(t *testing.T) {
 	t.Parallel()
+	const missing = "a missing record is a 404 over RPC, so it is not_found, where the reference World's error has no status"
 	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
 		served := testsupport.New(t, nil, testsupport.WithClock(now))
-		server := httptest.NewServer(rpc.Handler(served, "/v1/workflow"))
+		server := httptest.NewServer(remoteworld.Serve(served, remoteworld.WithoutToken()))
 		t.Cleanup(server.Close)
-		world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: server.URL + "/v1/workflow"})
+		world, err := remoteworld.Connect(context.Background(), rpc.NewClient(server.URL+basePath), remoteworld.Config{BaseURL: "https://app.example.com"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return world
-	}, nil)
+	}, testingworld.Divergences{
+		"a log is read a page at a time":                      {10: missing},
+		"a step is created, retried and completed":            {10: missing},
+		"a wait is created and completed by its orchestrator": {7: missing},
+	})
 }
 
 // serve starts the app, whose handler a test sets, and a server of a test
 // World that pushes deliveries to the app, and returns the app and the
 // server's URL.
-func serve(t *testing.T, options []rpc.Option) (*httptest.Server, string) {
+func serve(t *testing.T, options []remoteworld.ServeOption) (*httptest.Server, string) {
 	t.Helper()
 	app := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(app.Close)
 	world := testsupport.New(t, remoteworld.Executor{FlowURL: remoteworld.FlowURLString(app.URL + "/.well-known/workflow/v1/flow"), Token: token})
 	if options == nil {
-		options = []rpc.Option{rpc.WithClientToken(token)}
+		options = []remoteworld.ServeOption{remoteworld.WithToken(token)}
 	}
-	server := httptest.NewServer(rpc.Handler(world, "/v1/workflow", options...))
+	server := httptest.NewServer(remoteworld.Serve(world, options...))
 	t.Cleanup(server.Close)
-	return app, server.URL + "/v1/workflow"
+	return app, server.URL + basePath
 }
 
 func TestListedBatchesGoInOneCallAndNotifyEachParentOnce(t *testing.T) {
@@ -196,7 +166,7 @@ func TestListedBatchesGoInOneCallAndNotifyEachParentOnce(t *testing.T) {
 		t.Fatalf("calls = %v", calls)
 	}
 
-	result, err := worlds.CancelRuns(ctx, worlds.NewClient(world), worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{child, missing}})
+	result, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{child, missing}})
 	if err != nil || result.Results[0].Outcome != worlds.CancelCancelled || result.Results[1].Outcome != worlds.CancelNotFound {
 		t.Fatalf("result = %#v, err = %v", result, err)
 	}
@@ -229,7 +199,7 @@ func TestUnlistedBatchesFallBackWithoutTheirCalls(t *testing.T) {
 		t.Fatalf("calls = %v", calls)
 	}
 
-	result, err := worlds.CancelRuns(ctx, worlds.NewClient(world), worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{one, two}})
+	result, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{one, two}})
 	if err != nil || result.Summary.Cancelled != 2 {
 		t.Fatalf("result = %#v, err = %v", result, err)
 	}
@@ -251,7 +221,7 @@ func TestAListedMemberTheServerRefusesFails(t *testing.T) {
 	if _, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyParams{RunIDs: []worlds.RunID{run}}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := worlds.CancelRuns(ctx, worlds.NewClient(world), worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{run}}); !errors.Is(err, errors.ErrUnsupported) {
+	if _, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{run}}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("err = %v", err)
 	}
 	// Neither falls back.
@@ -356,33 +326,24 @@ func startServer(t *testing.T, mode mode) *server {
 		world = testsupport.New(t, nil, testsupport.WithEventsFeed())
 	}
 	s := &server{}
-	record := rpc.WithClientMiddleware(func(next http.Handler) http.Handler {
+	record := remoteworld.WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			call := "GET " + r.URL.Path
-			if r.Method == http.MethodPost {
-				body, _ := io.ReadAll(r.Body)
-				r.Body = io.NopCloser(bytes.NewReader(body))
-				var envelope struct {
-					Method string `cbor:"method"`
-				}
-				_ = cbor.Unmarshal(body, &envelope)
-				call = envelope.Method
-			}
+			call := path.Base(r.URL.Path)
 			s.mutex.Lock()
 			s.calls = append(s.calls, call)
 			s.mutex.Unlock()
 			next.ServeHTTP(w, r)
 		})
 	})
-	httpServer := httptest.NewServer(rpc.Handler(world, "/v1/workflow", record))
+	httpServer := httptest.NewServer(remoteworld.Serve(world, remoteworld.WithoutToken(), record))
 	t.Cleanup(httpServer.Close)
-	s.url = httpServer.URL + "/v1/workflow"
+	s.url = httpServer.URL + basePath
 	return s
 }
 
 func (s *server) connect(t *testing.T) *remoteworld.World {
 	t.Helper()
-	world, err := remoteworld.Connect(context.Background(), remoteworld.Config{BaseURL: "https://app.example.com", URL: s.url})
+	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(s.url), remoteworld.Config{BaseURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -466,4 +427,279 @@ func (w batchWorld) RunsCancelMany(ctx context.Context, input worlds.RunsCancelM
 		}
 	}
 	return worlds.NewCancelResult(results), nil
+}
+
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }
+
+func TestARemoteWorldExecutesAWorkflow(t *testing.T) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
+		return clientOutput{Value: input.Value}, nil
+	})
+	world := testsupport.New(t, registry)
+	defer world.Close()
+	client := connectWorld(t, world)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, clientInput{Value: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := run.Value(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output.Value != 7 {
+		t.Fatalf("output = %#v", output)
+	}
+}
+
+func TestARemoteWorldWritesAndReadsRunStreams(t *testing.T) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(_ context.Context, input clientInput) (clientOutput, error) {
+		return clientOutput{Value: input.Value}, nil
+	})
+	world := testsupport.New(t, registry)
+	defer world.Close()
+	client := connectWorld(t, world)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, clientInput{Value: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Value(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := run.Writer(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte("remote")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.CloseStream(); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := run.Reader(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "remote" {
+		t.Fatalf("stream = %q", data)
+	}
+}
+
+// TestARemoteWorldWritesStreamsOverTheSocket checks that a remote client's
+// writer reaches the server's stream through its socket.
+func TestARemoteWorldWritesStreamsOverTheSocket(t *testing.T) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(context.Context, clientInput) (clientOutput, error) {
+		return clientOutput{}, nil
+	})
+	world := testsupport.New(t, registry)
+	defer world.Close()
+	var upgrades atomic.Int32
+	handler := rpc.NewServer(world)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+			upgrades.Add(1)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	remote, err := remoteworld.Connect(context.Background(), rpc.NewClient(server.URL+basePath), remoteworld.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), remote), 5*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, clientInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := run.Writer(ctx, workflow.WriterOptions{Name: "remote"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); upgrades.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("client never opened a socket")
+		}
+	}
+	for _, chunk := range []string{"one", "two", "three"} {
+		if _, err := writer.Write([]byte(chunk)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.CloseStream(); err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: worlds.MustUserStreamName(worlds.RunID(run.ID()), "remote")})
+	var last [][]byte
+	if err == nil && len(chunks.Data) == 3 {
+		last, err = worlds.DecodeStreamFrames(chunks.Data[2].Data, nil)
+	}
+	if err != nil || !chunks.Done || len(last) != 1 || string(last[0]) != "three" {
+		t.Fatalf("remote stream = %#v err=%v", chunks, err)
+	}
+}
+
+func TestARemoteWorldReturnsWorldErrors(t *testing.T) {
+	world := testsupport.New(t, nil)
+	defer world.Close()
+	client := connectWorld(t, world)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
+	defer cancel()
+
+	if _, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_missing"}); !errors.Is(err, worlds.ErrRunNotFound) {
+		t.Fatalf("RunsGet error = %v, want ErrRunNotFound", err)
+	}
+	// An error type crosses with its fields.
+	err := workflow.ResumeHook(ctx, "token-missing", "value")
+	if notFound, ok := errors.AsType[*workflow.HookNotFoundError](err); !ok || notFound.Token != "token-missing" {
+		t.Fatalf("ResumeHook error = %v, want a *HookNotFoundError for token-missing", err)
+	}
+	if hook, ok, err := workflow.GetHook[string](ctx, "token-missing"); hook != nil || ok || err != nil {
+		t.Fatalf("GetHook = %v, %v, %v, want not found", hook, ok, err)
+	}
+	run, err := workflow.GetRun[clientOutput](ctx, "wrun_missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := run.Exists(ctx); exists || err != nil {
+		t.Fatalf("Exists = %v, %v, want false", exists, err)
+	}
+}
+
+func TestARemoteWorldCarriesAnUnconfirmedStart(t *testing.T) {
+	t.Parallel()
+	manual := testsupport.New(t, nil, testsupport.HoldQueue())
+	defer manual.Close()
+	runID := worlds.NewRunID()
+	err := worlds.StartRun(context.Background(), connectWorld(t, undecidedStartWorld{manual}), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token"}})
+	var unconfirmed *worlds.StartError
+	if !errors.As(err, &unconfirmed) || unconfirmed.RunID != runID || unconfirmed.Stage != worlds.StartStageAdmission {
+		t.Fatalf("start error = %v, want a *StartError for the run's admission", err)
+	}
+}
+
+func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing.T) {
+	for _, mode := range []string{"direct resume", "HTTP resume", "webhook"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			base := testsupport.New(t, nil, testsupport.HoldQueue())
+			defer base.Close()
+			world := &hookTakeoverWorld{World: base}
+			for _, id := range []worlds.RunID{runOld, runNew} {
+				if _, err := base.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: id, WorkflowName: "takeover"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data := jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token"}`)
+			if mode == "webhook" {
+				data = jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","isWebhook":true}`)
+			}
+			if _, err := base.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_oldrun", Data: data}}); err != nil {
+				t.Fatal(err)
+			}
+			world.takeover.Store(true)
+			if mode == "webhook" {
+				response := httptest.NewRecorder()
+				worldkit.Webhook(world).ServeHTTP(response, httptest.NewRequest(http.MethodPost, worldkit.WebhookPath+"racing-token", bytes.NewBufferString(`{"value":42}`)))
+				if response.Code != http.StatusServiceUnavailable {
+					t.Fatalf("takeover response=%d body=%s", response.Code, response.Body.String())
+				}
+			} else {
+				var resumed worlds.World = world
+				if mode == "HTTP resume" {
+					resumed = connectWorld(t, world)
+				}
+				hook, err := resumed.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "racing-token"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := worlds.ResumeHook(ctx, resumed, hook, []byte(`42`), "resume_1"); err == nil || !strings.Contains(err.Error(), "was force-claimed by another workflow") {
+					t.Fatalf("resume race error=%v", err)
+				}
+			}
+			for _, id := range []worlds.RunID{runOld, runNew} {
+				page, err := base.EventsList(ctx, worlds.EventsListParams{RunID: id})
+				if err != nil {
+					t.Fatal(err)
+				}
+				receives := 0
+				for _, event := range page.Data {
+					if event.EventType == worlds.EventTypeHookReceived {
+						receives++
+					}
+				}
+				want := 0
+				if receives != want {
+					t.Fatalf("run=%s receives=%d want=%d", id, receives, want)
+				}
+			}
+		})
+	}
+}
+
+type hookTakeoverWorld struct {
+	worlds.World
+	takeover atomic.Bool
+}
+
+func (w *hookTakeoverWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+	if input.Event.EventType == worlds.EventTypeHookReceived && input.RunID == runOld && w.takeover.CompareAndSwap(true, false) {
+		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runNew, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","force":true}`)}}); err != nil {
+			return worlds.EventResult{}, err
+		}
+		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted}}); err != nil {
+			return worlds.EventResult{}, err
+		}
+	}
+	return w.World.EventsCreate(ctx, input)
+}
+
+var runOld = worlds.NewRunID()
+
+var runNew = worlds.NewRunID()
+
+// undecidedStartWorld is a World whose start hook admission is switched off.
+
+type undecidedStartWorld struct{ *testsupport.AppendOnlyWorld }
+
+func (undecidedStartWorld) EventsCreateRun(context.Context, worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+	return worlds.EventResult{}, fmt.Errorf("%w: off", worlds.ErrStartHookDisabled)
+}
+
+type clientInput struct{ Value int }
+
+func (clientInput) Workflow(clientOutput) {}
+
+type clientOutput struct{ Value int }
+
+// connectWorld returns world as another process that Connects to it sees it.
+func connectWorld(t *testing.T, world worlds.World) *remoteworld.World {
+	t.Helper()
+	server := httptest.NewServer(rpc.NewServer(world))
+	t.Cleanup(server.Close)
+	remote, err := remoteworld.Connect(context.Background(), rpc.NewClient(server.URL+basePath), remoteworld.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return remote
+}
+
+// jsonData returns event Data of eventType from its JSON view.
+func jsonData(eventType worlds.EventType, text string) []byte {
+	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+	if err != nil {
+		panic(err)
+	}
+	return data
 }

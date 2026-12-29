@@ -1,119 +1,392 @@
-package rpc_test
+package rpc
 
 import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/rpc"
 	"github.com/fxamacker/cbor/v2"
 )
 
-func TestRootPrefixServesTheClientRoutesAtTheRoot(t *testing.T) {
+// The method is what follows the last /rpc/, so a server works under any
+// base path, and one a mux strips nothing from.
+func TestTheServerServesUnderAnyBasePath(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
-	response := httptest.NewRecorder()
-	rpc.Handler(world, "/").ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/rpc", nil))
-	if response.Code == http.StatusNotFound {
-		t.Fatalf("POST /rpc = %d, want the RPC", response.Code)
+	for _, base := range []string{"", httpPrefix, "/internal/rpc/nested"} {
+		server := httptest.NewServer(NewServer(world))
+		spec, err := NewClient(server.URL + base + "/").Spec(context.Background())
+		server.Close()
+		if err != nil || spec.DeploymentID != world.DeploymentID() {
+			t.Errorf("base %q: spec = %#v, %v", base, spec, err)
+		}
 	}
 }
 
-func TestCBORRPCAndDefaultPrefix(t *testing.T) {
-	world := testsupport.New(t, nil)
-	handler := rpc.Handler(world, "")
+func TestTheServerRefusesOtherRequests(t *testing.T) {
+	handler := NewServer(testsupport.New(t, nil))
+	for _, test := range []struct {
+		method, target string
+		want           int
+	}{
+		{http.MethodPost, httpPrefix + "/rpc", http.StatusNotFound},
+		{http.MethodPost, httpPrefix + "/other/world.spec", http.StatusNotFound},
+		{http.MethodGet, httpPrefix + "/rpc/streams.read?name=out", http.StatusBadRequest},
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(test.method, test.target, nil))
+		if response.Code != test.want {
+			t.Errorf("%s %s = %d, want %d", test.method, test.target, response.Code, test.want)
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(method, httpPrefix+"/rpc/world.spec", nil))
+		assertRPCError(t, response, "invalid_argument")
+	}
+	assertRPCError(t, rpcResponseOf(t, handler, "", nil), "invalid_argument")
+}
+
+func TestACallWritesAnEvent(t *testing.T) {
+	handler := NewServer(testsupport.New(t, nil))
 	data, err := runCreatedJSON(worlds.EventRunCreatedRequest{RunID: runRpc, WorkflowName: "rpc"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := cbor.Marshal(map[string]any{"runId": runRpc, "event": worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := cbor.Marshal(rpcRequest{Method: "events.create", Input: input})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", "application/cbor")
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
-	}
-	var envelope rpcResponse
-	if err := cbor.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
-		t.Fatal(err)
-	}
-	if envelope.Error != nil {
-		t.Fatal(envelope.Error)
-	}
+	input := map[string]any{"runId": runRpc, "event": worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data}}
 	var result struct {
 		Event *worlds.Event
 		Run   *worlds.Run
 	}
-	if err := cbor.Unmarshal(envelope.Output, &result); err != nil {
+	if err := cbor.Unmarshal(rpcOutput(t, handler, "events.create", input), &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.Event == nil || result.Event.EventID != worlds.EventIDForSlot(1) || result.Run == nil || result.Run.RunID != runRpc {
 		t.Fatalf("result=%#v", result)
 	}
+	assertRPCError(t, rpcResponseOf(t, handler, "events.create", input), "conflict")
+}
 
-	request = httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", "application/cbor")
-	response = httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	assertRPCError(t, response, "conflict")
+func TestRPCRejectsUnsupportedContentAndReportsEnvelopeErrors(t *testing.T) {
+	handler := NewServer(testsupport.New(t, nil))
+	call := func(method, contentType string, body []byte) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc/"+method, bytes.NewReader(body))
+		request.Header.Set("Content-Type", contentType)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+	if response := call("runs.get", "application/json", []byte("{}")); response.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("unsupported content status = %d", response.Code)
+	}
+	if response := call("runs.get", "application/cbor", make([]byte, 8<<20+1)); response.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status over the limit = %d", response.Code)
+	}
+	assertRPCError(t, call("runs.get", "application/cbor", []byte("not cbor")), "invalid_argument")
+	assertRPCError(t, call("unknown.method", "application/cbor", nil), "invalid_argument")
+}
 
-	body, err = cbor.Marshal(rpcRequest{Method: "world.spec"})
+func TestRPCRejectsMismatchedRPCVersion(t *testing.T) {
+	handler := NewServer(testsupport.New(t, nil))
+	call := func(version string) *httptest.ResponseRecorder {
+		request := newRPCRequest(t, "world.getDeploymentId", nil)
+		if version != "" {
+			request.Header.Set("X-Workflow-RPC-Version", version)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+	assertRPCError(t, call(strconv.Itoa(worlds.RPCVersion+1)), "invalid_argument")
+	for _, version := range []string{"", strconv.Itoa(worlds.RPCVersion)} {
+		var envelope rpcResponse
+		if err := cbor.Unmarshal(call(version).Body.Bytes(), &envelope); err != nil || envelope.Error != nil {
+			t.Fatalf("version %q: %v, %+v", version, err, envelope.Error)
+		}
+	}
+}
+
+func TestSpecDescribesTheWorld(t *testing.T) {
+	world := testsupport.New(t, nil)
+	defer world.Close()
+	handler := NewServer(world)
+
+	var spec worlds.Spec
+	if err := cbor.Unmarshal(rpcOutput(t, handler, "world.spec", nil), &spec); err != nil {
+		t.Fatal(err)
+	}
+	capabilities := world.Capabilities()
+	if spec.RPCVersion != worlds.RPCVersion || spec.SpecVersion != worlds.SpecVersionLocks || spec.DeploymentID != world.DeploymentID() {
+		t.Fatalf("spec = %#v", spec)
+	}
+	if !spec.Features.Analytics || !spec.Features.GetMany {
+		t.Fatalf("features = %#v", spec.Features)
+	}
+	if !reflect.DeepEqual(spec.Capabilities, capabilities) {
+		t.Fatalf("capabilities = %#v, want %#v", spec.Capabilities, capabilities)
+	}
+
+	// The capabilities travel in the Workflow SDK's names and shapes.
+	var wire struct {
+		Capabilities map[string]any `cbor:"capabilities"`
+	}
+	if err := cbor.Unmarshal(rpcOutput(t, handler, "world.spec", nil), &wire); err != nil {
+		t.Fatal(err)
+	}
+	if retention, ok := wire.Capabilities["hookRetention"].(map[any]any); !ok || retention["active"] != true {
+		t.Fatalf("capabilities = %#v", wire.Capabilities)
+	}
+	if wire.Capabilities["inBandFence"] != true || wire.Capabilities["hookForceClaim"] != true {
+		t.Fatalf("capabilities = %#v", wire.Capabilities)
+	}
+}
+
+func TestTheServerNamesRunsForItsWorld(t *testing.T) {
+	ctx := context.Background()
+	client := newInMemoryClient(regionalWorld{testsupport.New(t, nil)})
+	want := worlds.NewRunID()
+	got, err := client.CreateRunID(ctx, want, "syd1")
+	if err != nil || got != "syd1_"+want {
+		t.Fatalf("CreateRunID = %q, %v, want the World's ID", got, err)
+	}
+	// A World without regions keeps the ID it is given.
+	plain := newInMemoryClient(testsupport.New(t, nil))
+	if got, err := plain.CreateRunID(ctx, want, ""); err != nil || got != want {
+		t.Fatalf("CreateRunID = %q, %v, want %q", got, err, want)
+	}
+}
+
+func TestMethodsTheWorldLacksAreUnsupported(t *testing.T) {
+	handler := NewServer(bareWorld{testsupport.New(t, nil)})
+	for method, input := range map[string]any{
+		"runs.getMany":        map[string]any{"runIds": []string{"wrun_1"}},
+		"runs.cancelMany":     map[string]any{"runIds": []string{"wrun_1"}},
+		"analytics.runs.list": map[string]any{},
+		"locks.tick":          map[string]any{},
+	} {
+		t.Run(method, func(t *testing.T) {
+			assertRPCError(t, rpcResponseOf(t, handler, method, input), "unimplemented")
+		})
+	}
+	assertRPCError(t, rpcResponseOf(t, handler, "runs.unknown", map[string]any{}), "invalid_argument")
+}
+
+func TestRPCCapsWaits(t *testing.T) {
+	world := &recordingWaitWorld{AppendOnlyWorld: testsupport.New(t, nil)}
+	defer world.Close()
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runWait, WorkflowName: "rpc"}); err != nil {
+		t.Fatal(err)
+	}
+	handler := NewServer(world)
+	callRPC(t, handler, "runs.waitForTerminalStatus", worlds.RunsWaitForTerminalStatusParams{RunID: runWait, Timeout: time.Hour})
+	callRPC(t, handler, "streams.getChunks", worlds.StreamsGetChunksOptions{RunID: runWait, Name: "s", Wait: time.Hour})
+	if world.timeout != 30*time.Second || world.wait != 30*time.Second {
+		t.Fatalf("timeout = %s, wait = %s, want 30s each", world.timeout, world.wait)
+	}
+}
+
+func TestRPCDeletesRunData(t *testing.T) {
+	ctx := context.Background()
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
+	client := newInMemoryClient(world)
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runDelete, WorkflowName: "wf", Input: []byte(`"input"`)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, eventType := range []worlds.EventType{worlds.EventTypeRunStarted, worlds.EventTypeRunCancelled} {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runDelete, Event: worlds.EventsCreateRequest{EventType: eventType}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runDelete, "wrun_missing"}})
+	want := worlds.RunsDeleteDataManyResult{
+		Summary: worlds.DeleteDataSummary{Requested: 2, Deleted: 1, NotFound: 1},
+		Results: []worlds.RunsDeleteDataResult{{RunID: runDelete, Outcome: worlds.DeleteDataDeleted}, {RunID: "wrun_missing", Outcome: worlds.DeleteDataNotFound}},
+	}
+	if err != nil || result.Summary != want.Summary || len(result.Results) != 2 || result.Results[0] != want.Results[0] || result.Results[1] != want.Results[1] {
+		t.Fatalf("delete = %+v, %v", result, err)
+	}
+	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: runDelete})
+	if err != nil || run.ExpiredAt == nil || run.Input != nil {
+		t.Fatalf("deleted run = %+v, %v", run, err)
+	}
+	if _, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
+		t.Fatalf("empty delete error = %v", err)
+	}
+	unsupported := newInMemoryClient(noDeleteWorld{world})
+	if _, err := unsupported.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runDelete}}); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("unsupported delete error = %v", err)
+	}
+}
+
+func TestRPCQueueBatchCarriesEachItemsOutcome(t *testing.T) {
+	manual := testsupport.New(t, nil, testsupport.HoldQueue())
+	defer manual.Close()
+	handler := NewServer(refusingQueue{AppendOnlyWorld: manual, refuse: "wrun_b", cause: &worlds.ThrottleError{}})
+	output := rpcOutput(t, handler, "queue.queueBatch", worlds.QueueBatchParams{QueueName: worlds.WorkflowQueueName("w"), Items: []worlds.QueueBatchItem{
+		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_a"}}},
+		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_b"}}},
+	}})
+	// A refused item is part of the answer, not a failure of the request.
+	var results []map[string]any
+	if err := cbor.Unmarshal(output, &results); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 2 || results[0]["messageId"] == "" || results[0]["error"] != nil || results[1]["messageId"] != "" || results[1]["error"] != "workflow: rate limited" || results[1]["retryable"] != true {
+		t.Fatalf("results = %+v, want the first stored and the second refused retryably", results)
+	}
+}
+
+func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
+	world := testsupport.New(t, nil)
+	defer world.Close()
+	ctx := context.Background()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runRpcInterfaces, WorkflowName: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	dueAt := time.Now().Add(time.Minute).UTC()
+	payload, err := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: dueAt})
 	if err != nil {
 		t.Fatal(err)
 	}
-	request = httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", "application/cbor")
-	response = httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK {
-		t.Fatalf("spec status=%d body=%s", response.Code, response.Body.String())
-	}
-	if err := cbor.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+	created, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runRpcInterfaces, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_rpc", Data: payload}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if envelope.Error != nil {
-		t.Fatal(envelope.Error)
+	handler := NewServer(world)
+
+	call := func(method string, input any, output any) {
+		t.Helper()
+		if err := cbor.Unmarshal(rpcOutput(t, handler, method, input), output); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var spec worlds.Spec
-	if err := cbor.Unmarshal(envelope.Output, &spec); err != nil {
-		t.Fatal(err)
+
+	var event worlds.Event
+	call("events.get", worlds.EventsGetParams{RunID: runRpcInterfaces, EventID: created.EventID}, &event)
+	if event.EventID != created.EventID {
+		t.Fatalf("event = %#v", event)
 	}
-	if spec.RPCVersion != worlds.RPCVersion || spec.SpecVersion != worlds.SpecVersionLocks || !spec.Features.Analytics || !spec.Features.SetAttributes ||
-		!spec.Features.Usage || !spec.Features.StreamRead || spec.Features.Manifest || spec.Capabilities.HookRetention == nil {
-		t.Fatalf("spec=%#v", spec)
+	var waits worlds.PaginatedResponse[worlds.AnalyticsWait]
+	call("analytics.waits.list", worlds.AnalyticsWaitsListParams{RunID: runRpcInterfaces}, &waits)
+	if len(waits.Data) != 1 || waits.Data[0].WaitID != "wait_rpc" {
+		t.Fatalf("waits = %#v", waits)
 	}
 }
+
+func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
+	ctx := context.Background()
+	world := testsupport.New(t, nil)
+	defer world.Close()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "usage", Input: []byte(`"AQID"`)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []worlds.EventsCreateRequest{
+		{EventType: worlds.EventTypeRunStarted},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"fetch","input":"AQIDBA=="}`)},
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepStarted, `{}`)},
+		{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepRetrying, `{"error":"AQ=="}`)},
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepStarted, `{}`)},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCompleted, `{"result":"AQI="}`)},
+		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"tok"}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
+	} {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
+			t.Fatalf("%s: %v", event.EventType, err)
+		}
+	}
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("abc"), []byte("de")}}); err != nil {
+		t.Fatal(err)
+	}
+
+	var usage worlds.RunUsageAggregates
+	if err := cbor.Unmarshal(rpcOutput(t, NewServer(world), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: runID}), &usage); err != nil {
+		t.Fatal(err)
+	}
+	if usage.RunID != runID || usage.WorkflowName != "usage" || usage.StreamBytes != 5 || usage.Calls.Wait != 1 {
+		t.Fatalf("usage = %#v", usage)
+	}
+	if len(usage.StepGroups) != 1 {
+		t.Fatalf("step groups = %#v", usage.StepGroups)
+	}
+	step := usage.StepGroups[0]
+	if step.StepName == nil || *step.StepName != "fetch" || step.Steps != 1 || step.Events != 5 || step.Started != 2 ||
+		step.Retries != 1 || step.Restarts != 1 || step.Bytes != 4+1+2 {
+		t.Fatalf("step group = %#v", step)
+	}
+	if len(usage.HookGroups) != 1 || usage.HookGroups[0].Token == nil || *usage.HookGroups[0].Token != "tok" || usage.HookGroups[0].Events != 1 {
+		t.Fatalf("hook groups = %#v", usage.HookGroups)
+	}
+	created := usage.EventGroups[0]
+	if created.EventType != worlds.EventTypeRunCreated || created.Events != 1 || created.Bytes != int64(len(`"AQID"`)) {
+		t.Fatalf("event groups = %#v", usage.EventGroups)
+	}
+}
+
+func TestRunUsageOfAMissingRunIsNotFound(t *testing.T) {
+	response := rpcResponseOf(t, NewServer(testsupport.New(t, nil)), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
+	assertRPCError(t, response, "not_found")
+}
+
+func TestRemoteVectorScripts(t *testing.T) {
+	for file, vector := range remoteVectors(t, "remoteScript") {
+		t.Run(file, func(t *testing.T) {
+			world := testsupport.New(t, nil, testsupport.HoldQueue())
+			defer world.Close()
+			handler := NewServer(world)
+			vars := map[string]any{}
+			for index, step := range vector["script"].([]any) {
+				step := step.(map[string]any)
+				call := step["call"].(map[string]any)
+				var input any
+				if value, ok := call["input"]; ok {
+					input = vectorValue(substitute(value, vars))
+				}
+				request := newRPCRequest(t, call["method"].(string), input)
+				if version, ok := call["rpcVersion"]; ok {
+					request.Header.Set("X-Workflow-RPC-Version", fmt.Sprint(version))
+				}
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, request)
+				var envelope map[string]any
+				if err := cbor.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+					t.Fatalf("step %d: %v", index, err)
+				}
+				where := fmt.Sprintf("step %d %s", index, call["method"])
+				if want, ok := step["error"]; ok {
+					if envelope["error"] == nil {
+						t.Fatalf("%s: answered %v, want error %v", where, envelope["output"], want)
+					}
+					matchVector(t, where+" error", want, envelope["error"], vars)
+					continue
+				}
+				if envelope["error"] != nil {
+					t.Fatalf("%s: error %v", where, envelope["error"])
+				}
+				matchVector(t, where, step["output"], envelope["output"], vars)
+			}
+		})
+	}
+}
+
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }
 
 const httpPrefix = "/v1/workflow"
-
-type rpcRequest struct {
-	Method     string          `cbor:"method"`
-	Input      cbor.RawMessage `cbor:"input"`
-	RPCVersion *int            `cbor:"rpcVersion,omitempty"`
-}
 
 type rpcResponse struct {
 	Output cbor.RawMessage `cbor:"output,omitempty"`
@@ -124,14 +397,100 @@ type rpcResponse struct {
 }
 
 // scriptedStartWorld answers a start's EventsCreateRun and Queue calls with
-
 // the errors scripted for them, in order, and then as the World would.
 
 var runRpc = worlds.NewRunID()
 
-// runStepCancel is a run ID minted when the tests start, as a World requires
+// newRPCRequest returns a call of method with input as its CBOR body, or with
+// no body when input is nil.
+func newRPCRequest(t *testing.T, method string, input any) *http.Request {
+	t.Helper()
+	var body []byte
+	if input != nil {
+		var err error
+		if body, err = cbor.Marshal(input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc/"+method, bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/cbor")
+	return request
+}
 
-// of a new run.
+func rpcResponseOf(t *testing.T, handler http.Handler, method string, input any) *httptest.ResponseRecorder {
+	t.Helper()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, newRPCRequest(t, method, input))
+	return response
+}
+
+func rpcOutput(t *testing.T, handler http.Handler, method string, input any) cbor.RawMessage {
+	t.Helper()
+	var envelope rpcResponse
+	if err := cbor.Unmarshal(rpcResponseOf(t, handler, method, input).Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Error != nil {
+		t.Fatalf("%s: %s %s", method, envelope.Error.Code, envelope.Error.Message)
+	}
+	return envelope.Output
+}
+
+func assertRPCError(t *testing.T, response *httptest.ResponseRecorder, code string) {
+	t.Helper()
+	if response.Code != http.StatusOK {
+		t.Fatalf("RPC status = %d: %s", response.Code, response.Body.String())
+	}
+	var envelope rpcResponse
+	if err := cbor.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Error == nil || envelope.Error.Code != code {
+		t.Fatalf("RPC error = %#v, want code %q", envelope.Error, code)
+	}
+}
+
+// callRPC sends one RPC request to handler and decodes its output into a map
+// keyed as the wire carries it.
+func callRPC(t *testing.T, handler http.Handler, method string, input any) map[string]cbor.RawMessage {
+	t.Helper()
+	var output map[string]cbor.RawMessage
+	if err := cbor.Unmarshal(rpcOutput(t, handler, method, input), &output); err != nil {
+		t.Fatal(err)
+	}
+	return output
+}
+
+// createRunRPC creates the run input describes with an events.create RPC
+// call of its run_created.
+func createRunRPC(t *testing.T, handler http.Handler, input worlds.EventRunCreatedRequest) map[string]cbor.RawMessage {
+	t.Helper()
+	data, err := runCreatedJSON(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data}
+	return callRPC(t, handler, "events.create", map[string]any{"runId": input.RunID, "event": event})
+}
+
+// jsonData returns event Data of eventType from its JSON view.
+func jsonData(eventType worlds.EventType, text string) []byte {
+	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+	if err != nil {
+		panic(err)
+	}
+	return data
+}
+
+// runCreatedJSON returns the Data of the run_created of input as JSON text,
+// as RPC calls carry it.
+func runCreatedJSON(input worlds.EventRunCreatedRequest) ([]byte, error) {
+	data, err := worlds.RunCreatedData(input)
+	if err != nil {
+		return nil, err
+	}
+	return worlds.EventDataJSON(worlds.EventTypeRunCreated, data)
+}
 
 // remoteVectors returns the World Remote vectors of kind, read from
 // WORLD_REMOTE_VECTORS or the workflow-sdk-native checkout beside this
@@ -161,115 +520,6 @@ func remoteVectors(t *testing.T, kind string) map[string]map[string]any {
 		}
 	}
 	return vectors
-}
-
-func TestRemoteVectorScripts(t *testing.T) {
-	for file, vector := range remoteVectors(t, "remoteScript") {
-		t.Run(file, func(t *testing.T) {
-			world := testsupport.New(t, nil, testsupport.HoldQueue())
-			defer world.Close()
-			handler := rpc.Handler(world, "")
-			vars := map[string]any{}
-			for index, step := range vector["script"].([]any) {
-				step := step.(map[string]any)
-				call := step["call"].(map[string]any)
-				request := map[string]any{"method": call["method"]}
-				if input, ok := call["input"]; ok {
-					request["input"] = vectorValue(substitute(input, vars))
-				}
-				if version, ok := call["rpcVersion"]; ok {
-					request["rpcVersion"] = int(version.(float64))
-				}
-				body, err := cbor.Marshal(request)
-				if err != nil {
-					t.Fatal(err)
-				}
-				httpRequest := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-				httpRequest.Header.Set("Content-Type", rpc.RPCContentType)
-				response := httptest.NewRecorder()
-				handler.ServeHTTP(response, httpRequest)
-				var envelope map[string]any
-				if err := cbor.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
-					t.Fatalf("step %d: %v", index, err)
-				}
-				where := fmt.Sprintf("step %d %s", index, call["method"])
-				if want, ok := step["error"]; ok {
-					if envelope["error"] == nil {
-						t.Fatalf("%s: answered %v, want error %v", where, envelope["output"], want)
-					}
-					matchVector(t, where+" error", want, envelope["error"], vars)
-					continue
-				}
-				if envelope["error"] != nil {
-					t.Fatalf("%s: error %v", where, envelope["error"])
-				}
-				matchVector(t, where, step["output"], envelope["output"], vars)
-			}
-		})
-	}
-}
-
-func TestRemoteVectorWireDecodes(t *testing.T) {
-	for file, vector := range remoteVectors(t, "remoteWire") {
-		t.Run(file, func(t *testing.T) {
-			encoded, err := hex.DecodeString(vector["cbor"].(string))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var decoded any
-			if err := cbor.Unmarshal(encoded, &decoded); err != nil {
-				t.Fatal(err)
-			}
-			matchVector(t, "value", vector["value"], decoded, map[string]any{})
-		})
-	}
-}
-
-func TestRemoteVectorEventsFeed(t *testing.T) {
-	vectors := remoteVectors(t, "remoteEventsFeed")
-	if len(vectors) != 3 {
-		t.Fatalf("%d event feed vectors", len(vectors))
-	}
-	for file, vector := range vectors {
-		t.Run(file, func(t *testing.T) {
-			var reads []io.Reader
-			for _, read := range vector["reads"].([]any) {
-				data, err := hex.DecodeString(read.(string))
-				if err != nil {
-					t.Fatal(err)
-				}
-				reads = append(reads, bytes.NewReader(data))
-			}
-			var got []map[string]any
-			err := rpc.ReadFeedFrames(io.MultiReader(reads...), func(event worlds.Event) {
-				got = append(got, map[string]any{"eventId": string(event.EventID), "eventType": string(event.EventType)})
-			})
-			expect := asMap(vector["expect"])
-			var want []map[string]any
-			for _, event := range expect["events"].([]any) {
-				want = append(want, asMap(event))
-			}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("events = %v, want %v", got, want)
-			}
-			switch expect["end"] {
-			case "end":
-				if !errors.Is(err, rpc.ErrFeedEnded) {
-					t.Fatalf("err = %v", err)
-				}
-			case "cutOff":
-				if !errors.Is(err, io.ErrUnexpectedEOF) {
-					t.Fatalf("err = %v", err)
-				}
-			case "error":
-				if asMap(expect["error"])["sentinel"] != "run_not_found" || !errors.Is(err, worlds.ErrRunNotFound) {
-					t.Fatalf("err = %v, want %v", err, expect["error"])
-				}
-			default:
-				t.Fatalf("end %v", expect["end"])
-			}
-		})
-	}
 }
 
 // vectorValue returns the CBOR value a marked JSON vector value stands for.
@@ -442,321 +692,70 @@ func asNumber(value any) (float64, bool) {
 	return 0, false
 }
 
-func TestSpecDescribesTheWorldAndTheServer(t *testing.T) {
-	world := testsupport.New(t, nil)
-	defer world.Close()
-	manifest := worlds.Functions{Workflows: map[string]worlds.WorkflowFunction{"workflow//example.com/app//Order": {}}}.Manifest()
-	handler := rpc.Handler(world, "", rpc.WithManifest(manifest))
+var runRpcInterfaces = worlds.NewRunID()
 
-	var spec worlds.Spec
-	if err := cbor.Unmarshal(rpcOutput(t, handler, "world.spec", nil), &spec); err != nil {
-		t.Fatal(err)
-	}
-	capabilities := world.Capabilities()
-	if spec.RPCVersion != worlds.RPCVersion || spec.SpecVersion != worlds.SpecVersionLocks || spec.DeploymentID != world.DeploymentID() {
-		t.Fatalf("spec = %#v", spec)
-	}
-	if !spec.Features.Manifest || !spec.Features.StreamRead || !spec.Features.Usage {
-		t.Fatalf("features = %#v", spec.Features)
-	}
-	if !reflect.DeepEqual(spec.Capabilities, capabilities) {
-		t.Fatalf("capabilities = %#v, want %#v", spec.Capabilities, capabilities)
-	}
+var runWait = worlds.NewRunID()
 
-	var served worlds.Manifest
-	if err := cbor.Unmarshal(rpcOutput(t, handler, "client.manifest", nil), &served); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(served, manifest) {
-		t.Fatalf("manifest = %#v, want %#v", served, manifest)
-	}
+var runDelete = worlds.NewRunID()
 
-	// The capabilities travel in the Workflow SDK's names and shapes.
-	var wire struct {
-		Capabilities map[string]any `cbor:"capabilities"`
-	}
-	if err := cbor.Unmarshal(rpcOutput(t, handler, "world.spec", nil), &wire); err != nil {
-		t.Fatal(err)
-	}
-	if retention, ok := wire.Capabilities["hookRetention"].(map[any]any); !ok || retention["active"] != true {
-		t.Fatalf("capabilities = %#v", wire.Capabilities)
-	}
-	if wire.Capabilities["inBandFence"] != true || wire.Capabilities["hookForceClaim"] != true {
-		t.Fatalf("capabilities = %#v", wire.Capabilities)
-	}
+// recordingWaitWorld records the waits it is asked for.
+
+type recordingWaitWorld struct {
+	*testsupport.AppendOnlyWorld
+	timeout, wait time.Duration
 }
 
-func TestClientManifestIsUnsupportedWithoutAManifest(t *testing.T) {
-	assertRPCError(t, rpcResponseOf(t, rpc.Handler(testsupport.New(t, nil), ""), "client.manifest", nil), "unimplemented")
+func (w *recordingWaitWorld) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
+	w.timeout = input.Timeout
+	return w.AppendOnlyWorld.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID})
 }
 
-func TestManifestListsFunctionsByPackage(t *testing.T) {
-	manifest := worlds.Functions{
-		Workflows: map[string]worlds.WorkflowFunction{
-			"workflow//example.com/app/flows//Order": {},
-			"custom":                                 {},
-		},
-		Steps: map[string]worlds.StepFunction{
-			"step//example.com/app/flows//Publish.func1": {},
-		},
-	}.Manifest()
-	order := manifest.Workflows["example.com/app/flows"]["Order"]
-	if order.WorkflowID != "workflow//example.com/app/flows//Order" || order.Graph.Nodes == nil || order.Graph.Edges == nil {
-		t.Fatalf("Order = %#v", order)
-	}
-	if step := manifest.Steps["example.com/app/flows"]["Publish.func1"]; step.StepID != "step//example.com/app/flows//Publish.func1" {
-		t.Fatalf("steps = %#v", manifest.Steps)
-	}
-	if custom := manifest.Workflows["custom"]["custom"]; custom.WorkflowID != "custom" {
-		t.Fatalf("workflows = %#v", manifest.Workflows)
-	}
+func (w *recordingWaitWorld) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+	w.wait = input.Wait
+	input.Wait = 0
+	return w.AppendOnlyWorld.StreamsGetChunks(ctx, input)
 }
 
-func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
-	ctx := context.Background()
-	world := testsupport.New(t, nil)
-	defer world.Close()
-	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "usage", Input: []byte(`"AQID"`)}); err != nil {
-		t.Fatal(err)
-	}
-	for _, event := range []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"fetch","input":"AQIDBA=="}`)},
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepStarted, `{}`)},
-		{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepRetrying, `{"error":"AQ=="}`)},
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepStarted, `{}`)},
-		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCompleted, `{"result":"AQI="}`)},
-		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"tok"}`)},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
-	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
-			t.Fatalf("%s: %v", event.EventType, err)
-		}
-	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("abc"), []byte("de")}}); err != nil {
-		t.Fatal(err)
-	}
+// regionalWorld prefixes run IDs with their region.
+type regionalWorld struct{ *testsupport.AppendOnlyWorld }
 
-	var usage worlds.RunUsageAggregates
-	if err := cbor.Unmarshal(rpcOutput(t, rpc.Handler(world, ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: runID}), &usage); err != nil {
-		t.Fatal(err)
-	}
-	if usage.RunID != runID || usage.WorkflowName != "usage" || usage.StreamBytes != 5 || usage.Calls.Wait != 1 {
-		t.Fatalf("usage = %#v", usage)
-	}
-	if len(usage.StepGroups) != 1 {
-		t.Fatalf("step groups = %#v", usage.StepGroups)
-	}
-	step := usage.StepGroups[0]
-	if step.StepName == nil || *step.StepName != "fetch" || step.Steps != 1 || step.Events != 5 || step.Started != 2 ||
-		step.Retries != 1 || step.Restarts != 1 || step.Bytes != 4+1+2 {
-		t.Fatalf("step group = %#v", step)
-	}
-	if len(usage.HookGroups) != 1 || usage.HookGroups[0].Token == nil || *usage.HookGroups[0].Token != "tok" || usage.HookGroups[0].Events != 1 {
-		t.Fatalf("hook groups = %#v", usage.HookGroups)
-	}
-	created := usage.EventGroups[0]
-	if created.EventType != worlds.EventTypeRunCreated || created.Events != 1 || created.Bytes != int64(len(`"AQID"`)) {
-		t.Fatalf("event groups = %#v", usage.EventGroups)
-	}
+func (regionalWorld) CreateRunID(_ context.Context, id worlds.RunID, region worlds.Region) (worlds.RunID, error) {
+	return worlds.RunID(region) + "_" + id, nil
 }
 
-func TestRunUsageOfAMissingRunIsNotFound(t *testing.T) {
-	response := rpcResponseOf(t, rpc.Handler(testsupport.New(t, nil), ""), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
-	assertRPCError(t, response, "not_found")
+func (w regionalWorld) Features() worlds.Features {
+	features := w.AppendOnlyWorld.Features()
+	features.RegionalRunIDs = true
+	return features
 }
 
-func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
-	ctx := context.Background()
-	world := testsupport.New(t, nil)
-	defer world.Close()
-	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "stream"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(rpc.Handler(world, ""))
-	defer server.Close()
+// bareWorld is a World without optional members.
+type bareWorld struct{ worlds.World }
 
-	response, err := http.Get(server.URL + httpPrefix + "/runs/" + string(runID) + "/streams/out?startIndex=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	frames := make(chan streamFrame)
-	go readStreamFrames(t, response.Body, frames)
+func (bareWorld) Features() worlds.Features   { return worlds.Features{} }
+func (bareWorld) Analytics() worlds.Analytics { return nil }
 
-	if frame := <-frames; frame.meta["type"] != "chunks" || frame.meta["index"] != uint64(1) || !reflect.DeepEqual(frame.chunks, [][]byte{[]byte("b")}) {
-		t.Fatalf("first frame = %#v", frame)
-	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("c")}); err != nil {
-		t.Fatal(err)
-	}
-	if frame := <-frames; frame.meta["type"] != "chunks" || frame.meta["index"] != uint64(2) || !reflect.DeepEqual(frame.chunks, [][]byte{[]byte("c")}) {
-		t.Fatalf("live frame = %#v", frame)
-	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: "out"}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case frame := <-frames:
-		if frame.meta["type"] != "end" {
-			t.Fatalf("last frame = %#v", frame)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no end frame")
-	}
+// noDeleteWorld is a World that does not delete run data.
+
+type noDeleteWorld struct{ *testsupport.AppendOnlyWorld }
+
+func (noDeleteWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
+	return worlds.RunsDeleteDataManyResult{}, errors.ErrUnsupported
 }
 
-func TestTheEventFeedSendsARunsEvents(t *testing.T) {
-	world := testsupport.New(t, nil, testsupport.WithEventsFeed())
-	ctx := context.Background()
-	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "feed"}); err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(rpc.Handler(world, ""))
-	defer server.Close()
-	response, err := http.Get(server.URL + "/v1/workflow/runs/" + string(runID) + "/events?afterSlot=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
-		t.Fatal(err)
-	}
-	meta, err := readFramePart(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := readFramePart(response.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var header struct{ Type string }
-	if err := cbor.Unmarshal(meta, &header); err != nil || header.Type != "events" {
-		t.Fatalf("meta = %v, err = %v", header, err)
-	}
-	var events []map[string]any
-	if err := cbor.Unmarshal(body, &events); err != nil || len(events) != 1 || events[0]["eventId"] != string(worlds.EventIDForSlot(2)) || events[0]["eventType"] != "run_started" {
-		t.Fatalf("events = %v, err = %v", events, err)
-	}
+type refusingQueue struct {
+	*testsupport.AppendOnlyWorld
+	refuse worlds.RunID
+	cause  error
 }
 
-func TestTheEventFeedOfAWorldWithoutOneAnswersAnError(t *testing.T) {
-	server := httptest.NewServer(rpc.Handler(testsupport.New(t, nil), ""))
-	defer server.Close()
-	response, err := http.Get(server.URL + "/v1/workflow/runs/wrun_1/events")
-	if err != nil {
-		t.Fatal(err)
+func (q refusingQueue) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
+	if input.Message.RunID() == q.refuse {
+		return worlds.QueueResult{}, q.cause
 	}
-	defer response.Body.Close()
-	err = rpc.ReadFeedFrames(response.Body, func(worlds.Event) { t.Error("an event") })
-	if !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("err = %v", err)
-	}
+	return q.AppendOnlyWorld.Queue(ctx, input)
 }
 
-func TestTheFeedIsListedOnlyBesideTheStreamRead(t *testing.T) {
-	world := testsupport.New(t, nil, testsupport.WithEventsFeed())
-	var spec worlds.Spec
-	if err := cbor.Unmarshal(rpcOutput(t, rpc.Handler(world, ""), "world.spec", nil), &spec); err != nil || !spec.Features.EventsFeed {
-		t.Fatalf("features = %#v, err = %v", spec.Features, err)
-	}
-	if err := cbor.Unmarshal(rpcOutput(t, rpc.RPCOnlyHandler(world), "world.spec", nil), &spec); err != nil || spec.Features.EventsFeed {
-		t.Fatalf("features = %#v, err = %v", spec.Features, err)
-	}
-}
-
-func TestUnlistedBatchesAreUnknownMethods(t *testing.T) {
-	handler := rpc.Handler(testsupport.New(t, nil), "")
-	response := rpcResponseOf(t, handler, "runs.cancelMany", map[string]any{"runIds": []string{"wrun_1"}})
-	assertRPCError(t, response, "invalid_argument")
-}
-
-func TestStreamReadNeedsTheClientToken(t *testing.T) {
-	handler := rpc.Handler(testsupport.New(t, nil), "", rpc.WithClientToken("secret"))
-	request := httptest.NewRequest(http.MethodGet, httpPrefix+"/runs/wrun_x/streams/out", nil)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d", response.Code)
-	}
-}
-
-type streamFrame struct {
-	meta   map[string]any
-	chunks [][]byte
-}
-
-func readStreamFrames(t *testing.T, body io.Reader, frames chan<- streamFrame) {
-	defer close(frames)
-	for {
-		meta, err := readFramePart(body)
-		if err != nil {
-			return
-		}
-		data, err := readFramePart(body)
-		if err != nil {
-			return
-		}
-		var frame streamFrame
-		if err := cbor.Unmarshal(meta, &frame.meta); err != nil {
-			t.Error(err)
-			return
-		}
-		for len(data) >= 4 {
-			size := binary.BigEndian.Uint32(data)
-			frame.chunks = append(frame.chunks, data[4:4+size])
-			data = data[4+size:]
-		}
-		if frame.meta["type"] != "ping" {
-			frames <- frame
-		}
-	}
-}
-
-func readFramePart(body io.Reader) ([]byte, error) {
-	var size [4]byte
-	if _, err := io.ReadFull(body, size[:]); err != nil {
-		return nil, err
-	}
-	part := make([]byte, binary.BigEndian.Uint32(size[:]))
-	_, err := io.ReadFull(body, part)
-	return part, err
-}
-
-func rpcResponseOf(t *testing.T, handler http.Handler, method string, input any) *httptest.ResponseRecorder {
-	t.Helper()
-	var encoded []byte
-	if input != nil {
-		var err error
-		if encoded, err = cbor.Marshal(input); err != nil {
-			t.Fatal(err)
-		}
-	}
-	body, err := cbor.Marshal(rpcRequest{Method: method, Input: encoded})
-	if err != nil {
-		t.Fatal(err)
-	}
-	request := httptest.NewRequest(http.MethodPost, httpPrefix+"/rpc", bytes.NewReader(body))
-	request.Header.Set("Content-Type", rpc.RPCContentType)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, request)
-	return response
-}
-
-func rpcOutput(t *testing.T, handler http.Handler, method string, input any) cbor.RawMessage {
-	t.Helper()
-	var envelope rpcResponse
-	if err := cbor.Unmarshal(rpcResponseOf(t, handler, method, input).Body.Bytes(), &envelope); err != nil {
-		t.Fatal(err)
-	}
-	if envelope.Error != nil {
-		t.Fatalf("%s: %s %s", method, envelope.Error.Code, envelope.Error.Message)
-	}
-	return envelope.Output
+func (q refusingQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
+	return worlds.QueueEach(ctx, q.Queue, input), nil
 }

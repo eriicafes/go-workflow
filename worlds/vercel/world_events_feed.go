@@ -45,19 +45,6 @@ const (
 	gapFillPageSize = 100
 )
 
-// eventsSocketURL returns the events socket URL of run runID.
-func eventsSocketURL(base string, runID worlds.RunID) (string, error) {
-	parsed, err := url.Parse(base)
-	if err != nil {
-		return "", err
-	}
-	scheme := map[string]string{"https": "wss", "http": "ws"}[parsed.Scheme]
-	if scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("workflow/vercel: invalid events socket base URL %q", base)
-	}
-	return scheme + "://" + parsed.Host + strings.TrimRight(parsed.EscapedPath(), "/") + "/websockets/v1/runs/" + url.PathEscape(string(runID)), nil
-}
-
 // EventsSubscribe pushes the run's events after afterSlot over the backend's
 // events socket. The socket is reachable with a deployment's OIDC token only,
 // so through the API proxy the feed reports itself down at once.
@@ -276,4 +263,17 @@ func (f *eventsFeed) fillGap(ctx context.Context, through uint64) {
 			return
 		}
 	}
+}
+
+// eventsSocketURL returns the events socket URL of run runID.
+func eventsSocketURL(base string, runID worlds.RunID) (string, error) {
+	parsed, err := url.Parse(base)
+	if err != nil {
+		return "", err
+	}
+	scheme := map[string]string{"https": "wss", "http": "ws"}[parsed.Scheme]
+	if scheme == "" || parsed.Host == "" {
+		return "", fmt.Errorf("workflow/vercel: invalid events socket base URL %q", base)
+	}
+	return scheme + "://" + parsed.Host + strings.TrimRight(parsed.EscapedPath(), "/") + "/websockets/v1/runs/" + url.PathEscape(string(runID)), nil
 }

@@ -14,12 +14,6 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
-// sqsAPI is the subset of the SQS client used by World.
-type sqsAPI interface {
-	SendMessage(context.Context, *sqs.SendMessageInput, ...func(*sqs.Options)) (*sqs.SendMessageOutput, error)
-	ChangeMessageVisibility(context.Context, *sqs.ChangeMessageVisibilityInput, ...func(*sqs.Options)) (*sqs.ChangeMessageVisibilityOutput, error)
-}
-
 const (
 	// maxSQSDelay is the longest DelaySeconds SQS accepts.
 	maxSQSDelay = 15 * time.Minute
@@ -43,43 +37,10 @@ const (
 // than maxSQSOnlyDelay ahead.
 var errDueBeyondSQS error = dueBeyondSQSError{}
 
-type dueBeyondSQSError struct{}
-
-func (dueBeyondSQSError) Error() string {
-	return "workflow/aws: a delivery due more than 1h ahead requires Config.Scheduler"
-}
-
-func (dueBeyondSQSError) Unwrap() error { return worlds.ErrQueueDelayUnsupported }
-
-// waitBeyond reports whether message is a hop of the timer of a wait due
-// after limit.
-func waitBeyond(message worlds.QueuePayload, limit time.Time) bool {
-	if !message.Intermediate() {
-		return false
-	}
-	return message.WorkflowInvoke.WaitContinuation.ResumeAt.After(limit)
-}
-
-// queueMessage is the SQS and Scheduler message body. The queue item stays
-// authoritative, and the body only identifies it, with its message when it
-// fits.
-type queueMessage struct {
-	ID      string               `json:"id"`
-	Message *worlds.QueuePayload `json:"message,omitempty"`
-}
-
-// executor executes deliveries, as worlds.BoundExecutor does.
-type executor interface {
-	Execute(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
-}
-
 var _ executor = worlds.BoundExecutor{}
 
-// target is the queue deliveries are published to.
-type target struct {
-	url string
-	arn string
-}
+// maxScheduleInput is the longest target input a schedule takes.
+const maxScheduleInput = 8192
 
 // target returns the World's queue.
 func (w *World) target() target {
@@ -106,26 +67,6 @@ func (w *World) publish(ctx context.Context, queue target, id string, message wo
 		return err
 	}
 	return w.createSchedule(ctx, schedule, time.Now().Add(delay), scheduleBody(id, message), queue)
-}
-
-// maxScheduleInput is the longest target input a schedule takes.
-const maxScheduleInput = 8192
-
-// scheduleBody is the body a schedule sends: message id with its message, or
-// only its ID when the message does not fit a schedule, since the queue
-// record holds it either way.
-func scheduleBody(id string, message worlds.QueuePayload) string {
-	body, err := json.Marshal(queueMessage{ID: id, Message: &message})
-	if err != nil || len(body) > maxScheduleInput {
-		body, _ = json.Marshal(queueMessage{ID: id})
-	}
-	return string(body)
-}
-
-// scheduled reports whether a delivery due after delay is published through
-// Scheduler: beyond the SQS delay limit.
-func scheduled(delay time.Duration) bool {
-	return delay > maxSQSDelay
 }
 
 // consume handles one SQS batch. Records whose queue item is gone were
@@ -204,14 +145,6 @@ func (w *World) setVisibility(ctx context.Context, queueURL, receiptHandle strin
 	if err != nil && ctx.Err() == nil {
 		slog.Warn("workflow/aws: change message visibility failed", "error", err)
 	}
-}
-
-// retryBackoff doubles from one second with each receive, up to
-// maxRetryBackoff.
-func retryBackoff(receiveCount string) time.Duration {
-	count, _ := strconv.Atoi(receiveCount)
-	backoff := time.Second << min(max(count-1, 0), 10)
-	return min(backoff, maxRetryBackoff)
 }
 
 // deliver executes the delivery a message body names. The queue record keeps
@@ -301,6 +234,73 @@ func (w *World) resend(ctx context.Context, id string, record queueRecord, delay
 		delay = min(delay, maxSQSDelay)
 	}
 	return w.publish(ctx, queue, id, record.message, max(delay, 0), scheduleName(ulid.Make().String()))
+}
+
+// sqsAPI is the subset of the SQS client used by World.
+type sqsAPI interface {
+	SendMessage(context.Context, *sqs.SendMessageInput, ...func(*sqs.Options)) (*sqs.SendMessageOutput, error)
+	ChangeMessageVisibility(context.Context, *sqs.ChangeMessageVisibilityInput, ...func(*sqs.Options)) (*sqs.ChangeMessageVisibilityOutput, error)
+}
+
+type dueBeyondSQSError struct{}
+
+func (dueBeyondSQSError) Error() string {
+	return "workflow/aws: a delivery due more than 1h ahead requires Config.Scheduler"
+}
+
+func (dueBeyondSQSError) Unwrap() error { return worlds.ErrQueueDelayUnsupported }
+
+// queueMessage is the SQS and Scheduler message body. The queue item stays
+// authoritative, and the body only identifies it, with its message when it
+// fits.
+type queueMessage struct {
+	ID      string               `json:"id"`
+	Message *worlds.QueuePayload `json:"message,omitempty"`
+}
+
+// executor executes deliveries, as worlds.BoundExecutor does.
+type executor interface {
+	Execute(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
+}
+
+// target is the queue deliveries are published to.
+type target struct {
+	url string
+	arn string
+}
+
+// waitBeyond reports whether message is a hop of the timer of a wait due
+// after limit.
+func waitBeyond(message worlds.QueuePayload, limit time.Time) bool {
+	if !message.Intermediate() {
+		return false
+	}
+	return message.WorkflowInvoke.WaitContinuation.ResumeAt.After(limit)
+}
+
+// scheduleBody is the body a schedule sends: message id with its message, or
+// only its ID when the message does not fit a schedule, since the queue
+// record holds it either way.
+func scheduleBody(id string, message worlds.QueuePayload) string {
+	body, err := json.Marshal(queueMessage{ID: id, Message: &message})
+	if err != nil || len(body) > maxScheduleInput {
+		body, _ = json.Marshal(queueMessage{ID: id})
+	}
+	return string(body)
+}
+
+// scheduled reports whether a delivery due after delay is published through
+// Scheduler: beyond the SQS delay limit.
+func scheduled(delay time.Duration) bool {
+	return delay > maxSQSDelay
+}
+
+// retryBackoff doubles from one second with each receive, up to
+// maxRetryBackoff.
+func retryBackoff(receiveCount string) time.Duration {
+	count, _ := strconv.Atoi(receiveCount)
+	backoff := time.Second << min(max(count-1, 0), 10)
+	return min(backoff, maxRetryBackoff)
 }
 
 // delaySeconds rounds delay up to whole seconds within SQS's range.

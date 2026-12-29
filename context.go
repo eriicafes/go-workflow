@@ -9,28 +9,28 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// NewContext returns a copy of ctx that carries client. Start, Get, GetHook,
+// NewContext returns a copy of ctx that carries world. Start, Get, GetHook,
 // ResumeHook, and Run methods use it, and in step context it takes precedence
 // over the World that records the run.
-func NewContext(ctx context.Context, client Client) context.Context {
-	return worlds.NewClientContext(ctx, client)
+func NewContext(ctx context.Context, world World) context.Context {
+	return worlds.NewContext(ctx, world)
 }
 
-// NewRequestContext returns a copy of r's context that carries client, as
-// NewContext does, and gives r to the client's World. Middleware calls it for
-// each request.
-func NewRequestContext(r *http.Request, client Client) context.Context {
-	if c, ok := client.(interface{ UseRequest(*http.Request) }); ok {
+// NewRequestContext returns a copy of r's context that carries world, as
+// NewContext does, and gives r to world when it takes requests, as the Vercel
+// World does for its credentials. Middleware calls it for each request.
+func NewRequestContext(r *http.Request, world World) context.Context {
+	if c, ok := world.(interface{ UseRequest(*http.Request) }); ok {
 		c.UseRequest(r)
 	}
-	return NewContext(r.Context(), client)
+	return NewContext(r.Context(), world)
 }
 
 // Middleware returns an http.Handler that serves each request with handler,
-// adding client to the request context as NewRequestContext does.
-func Middleware(handler http.Handler, client Client) http.Handler {
+// adding world to the request context as NewRequestContext does.
+func Middleware(handler http.Handler, world World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handler.ServeHTTP(w, r.WithContext(NewRequestContext(r, client)))
+		handler.ServeHTTP(w, r.WithContext(NewRequestContext(r, world)))
 	})
 }
 
@@ -110,21 +110,21 @@ func GetStepMetadata(ctx context.Context) StepMetadata {
 // It is shorthand for GetStepMetadata(ctx).ID.
 func StepID(ctx context.Context) string { return GetStepMetadata(ctx).ID }
 
-// clientFromContext returns the Client that operations started from ctx use,
-// which is the Client NewContext or Middleware put in ctx. In a run without
-// one, it is a Client for the World that records the run. It returns
-// ErrNoClient outside a run when ctx carries none.
+// worldFromContext returns the World that operations started from ctx use,
+// which is the World NewContext or Middleware put in ctx. In a run without
+// one, it is the World that records the run. It returns ErrNoWorld outside a
+// run when ctx carries none.
 //
-// The runtime removes the Client from a delivery's context, so in a run a
-// Client in ctx is always one the run's own code set.
-func clientFromContext(ctx context.Context) (Client, error) {
-	if client, ok := worlds.ClientFromContext(ctx); ok {
-		return client, nil
+// The runtime removes the World from a delivery's context, so in a run a
+// World in ctx is always one the run's own code set.
+func worldFromContext(ctx context.Context) (World, error) {
+	if world, ok := worlds.FromContext(ctx); ok {
+		return world, nil
 	}
 	if execution, ok := runtime.ExecutionFromContext(ctx); ok {
-		return NewClient(execution.World()), nil
+		return execution.World(), nil
 	}
-	return nil, ErrNoClient
+	return nil, ErrNoWorld
 }
 
 // workflowExecutionFromContext returns the Execution ctx belongs to when ctx

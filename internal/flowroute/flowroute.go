@@ -30,8 +30,11 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
+// BasePath is the path, under an app's base URL, of the Workflow SDK's routes.
+const BasePath = "/.well-known/workflow/v1/"
+
 // Path is the flow route's path under an app's base URL.
-const Path = "/.well-known/workflow/v1/flow"
+const Path = BasePath + "flow"
 
 // AuthHeader is the request header that carries the app's queue key to the
 // flow route, the Workflow SDK's QUEUE_AUTH_HEADER.

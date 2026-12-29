@@ -319,7 +319,8 @@ func contractCounters(t *testing.T, world *World, runID worlds.RunID) (int, int,
 	return *seq, *seqInBand, page
 }
 
-func TestBackendContract(t *testing.T)     { backendContract(t, false) }
+func TestBackendContract(t *testing.T) { backendContract(t, false) }
+
 func TestBackendContractLive(t *testing.T) { backendContract(t, true) }
 
 func backendContract(t *testing.T, live bool) {
@@ -446,7 +447,8 @@ func backendContract(t *testing.T, live bool) {
 	})
 }
 
-func TestBackendAssumptions(t *testing.T)     { backendAssumptions(t, false) }
+func TestBackendAssumptions(t *testing.T) { backendAssumptions(t, false) }
+
 func TestBackendAssumptionsLive(t *testing.T) { backendAssumptions(t, true) }
 
 // backendAssumptions checks what the World assumes of the backend and
@@ -895,9 +897,9 @@ type fakeBackend struct {
 	vercelIDs []string
 	// specs holds the spec version each run was created with.
 	specs map[worlds.RunID]int
-	// heartbeat, when set, is the interval of the events socket's
-	// heartbeats. noEventsSocket declines the events socket.
-	heartbeat      time.Duration
+	// heartbeat, when set, is the interval of the events socket's heartbeats.
+	heartbeat time.Duration
+	// noEventsSocket declines the events socket.
 	noEventsSocket bool
 	// dropPush is a slot whose push the events socket loses.
 	dropPush uint64
@@ -992,7 +994,10 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 			writeError(writer, http.StatusNotFound, "not_found", "no stream sockets")
 			return
 		}
-		rpc.Handler(f.store, "/").ServeHTTP(writer, request)
+		query.Set("runId", parts[3])
+		query.Set("name", parts[5])
+		request.URL.Path, request.URL.RawQuery = "/rpc/streams.writeSession", query.Encode()
+		rpc.NewServer(f.store).ServeHTTP(writer, request)
 	case len(parts) == 2 && parts[0] == "v5" && parts[1] == "lock-ticks" && request.Method == http.MethodPost:
 		f.lockTick(ctx, writer, request)
 	case len(parts) == 3 && parts[0] == "v4" && parts[1] == "runs" && parts[2] == "purge" && request.Method == http.MethodPost:

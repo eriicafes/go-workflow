@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -44,3 +45,6 @@ type panickingWorld struct{ worlds.World }
 func (panickingWorld) RunsGet(context.Context, worlds.RunsGetParams) (worlds.Run, error) {
 	panic("the World panicked")
 }
+
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }

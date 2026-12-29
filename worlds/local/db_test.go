@@ -1,6 +1,8 @@
 package localworld
 
-import "testing"
+import (
+	"testing"
+)
 
 // TestStreamChunksAllowNoRun checks a chunk row needs no run: the column is
 // nullable, and the stream is still read by its name.

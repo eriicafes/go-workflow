@@ -8,8 +8,8 @@ import (
 )
 
 var (
-	// ErrNoClient reports that the context has no client.
-	ErrNoClient = errors.New("workflow: context has no client")
+	// ErrNoWorld reports that the context has no World.
+	ErrNoWorld = errors.New("workflow: context has no World")
 	// ErrNoWorkflow is matched by the error of a call made outside the run
 	// context it needs, such as Sleep outside workflow code. The error
 	// names the call.

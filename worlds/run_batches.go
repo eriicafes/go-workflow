@@ -53,14 +53,16 @@ type (
 		NotFound         int
 		Failed           int
 	}
-	// RunsCancelResult is the outcome of cancelling one run. Status is set
-	// for CancelNotCancellable, and Code and Retryable for CancelFailed.
+	// RunsCancelResult is the outcome of cancelling one run.
 	RunsCancelResult struct {
-		RunID     RunID
-		Outcome   CancelOutcome
-		Status    Status `cbor:",omitempty"`
-		Code      string `cbor:",omitempty"`
-		Retryable bool   `cbor:",omitempty"`
+		RunID   RunID
+		Outcome CancelOutcome
+		// Status is set for CancelNotCancellable.
+		Status Status `cbor:",omitempty"`
+		// Code is set for CancelFailed.
+		Code string `cbor:",omitempty"`
+		// Retryable is set for CancelFailed.
+		Retryable bool `cbor:",omitempty"`
 	}
 )
 
@@ -177,32 +179,30 @@ func GetRunsEach(ctx context.Context, world StorageRuns, input RunsGetManyParams
 	return runs, nil
 }
 
-// CancelRuns cancels the runs input names as client.RunsCancel cancels
-// each, and reports each one's outcome in the order asked. A Client of a
-// World that CancelBatches reports cancels them in one operation, then
-// resumes the completion hook of each cancelled run's parent. Otherwise it
+// CancelRuns cancels the runs input names as CancelRun cancels each, and
+// reports each one's outcome in the order asked. On a World that
+// CancelBatches reports, it cancels them in one operation, then resumes the
+// completion hook of each cancelled run's parent. Otherwise it
 // cancels at most 20 at a time: an already cancelled run is reported as
 // CancelCancelled, as cancelling it again succeeds, and a run it fails to
 // cancel as CancelFailed, retryable.
-func CancelRuns(ctx context.Context, client Client, input RunsCancelManyRequest) (RunsCancelManyResult, error) {
+func CancelRuns(ctx context.Context, world World, input RunsCancelManyRequest) (RunsCancelManyResult, error) {
 	if err := CheckCancelInput(input); err != nil {
 		return RunsCancelManyResult{}, err
 	}
-	if local, ok := client.(worldClient); ok {
-		if batch, ok := CancelBatches(local.world); ok {
-			result, err := batch.RunsCancelMany(ctx, input)
-			if err != nil {
-				return RunsCancelManyResult{}, err
-			}
-			// The batch does not wake the runs waiting on the ones it
-			// cancelled, so each is woken here, as RunsCancel does.
-			for _, item := range result.Results {
-				if item.Outcome == CancelCancelled {
-					NotifyRunEnd(ctx, local.world, item.RunID, nil, StatusCancelled)
-				}
-			}
-			return result, nil
+	if batch, ok := CancelBatches(world); ok {
+		result, err := batch.RunsCancelMany(ctx, input)
+		if err != nil {
+			return RunsCancelManyResult{}, err
 		}
+		// The batch does not wake the runs waiting on the ones it
+		// cancelled, so each is woken here, as CancelRun does.
+		for _, item := range result.Results {
+			if item.Outcome == CancelCancelled {
+				NotifyRunEnd(ctx, world, item.RunID, nil, StatusCancelled)
+			}
+		}
+		return result, nil
 	}
 	results := make([]RunsCancelResult, len(input.RunIDs))
 	var group sync.WaitGroup
@@ -211,16 +211,16 @@ func CancelRuns(ctx context.Context, client Client, input RunsCancelManyRequest)
 		limit <- struct{}{}
 		group.Go(func() {
 			defer func() { <-limit }()
-			results[index] = cancelOne(ctx, client, id, input.CancelReason)
+			results[index] = cancelOne(ctx, world, id, input.CancelReason)
 		})
 	}
 	group.Wait()
 	return NewCancelResult(results), nil
 }
 
-// cancelOne cancels one run through client and reports its outcome.
-func cancelOne(ctx context.Context, client Client, id RunID, reason string) RunsCancelResult {
-	err := client.RunsCancel(ctx, ClientRunsCancelParams{RunID: id, Reason: reason})
+// cancelOne cancels one run and reports its outcome.
+func cancelOne(ctx context.Context, world World, id RunID, reason string) RunsCancelResult {
+	err := CancelRun(ctx, world, id, reason)
 	if err == nil {
 		return RunsCancelResult{RunID: id, Outcome: CancelCancelled}
 	}

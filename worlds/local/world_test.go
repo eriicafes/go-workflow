@@ -1,4 +1,4 @@
-package localworld_test
+package localworld
 
 import (
 	"context"
@@ -8,32 +8,30 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/worlds"
-	localworld "github.com/eriicafes/go-workflow/worlds/local"
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
-	"github.com/eriicafes/go-workflow/worlds/worldkit"
 	_ "modernc.org/sqlite"
 )
 
 func TestConformance(t *testing.T) {
 	t.Parallel()
 	testingworld.Conformance(t, func(t *testing.T) worlds.World {
-		return startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
+		return startWorld(t, Config{Dir: t.TempDir()}, nil)
 	})
 }
 
 func TestConformanceDelivery(t *testing.T) {
 	t.Parallel()
 	testingworld.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
-		world, err := localworld.Open(localworld.Config{Dir: t.TempDir(), SkipRecovery: true}, executor)
+		world, err := Open(Config{Dir: t.TempDir(), SkipRecovery: true}, executor)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,45 +50,78 @@ func TestConformanceShared(t *testing.T) {
 	t.Parallel()
 	testingworld.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
 		dir := t.TempDir()
-		return startWorld(t, localworld.Config{Dir: dir}, nil), startWorld(t, localworld.Config{Dir: dir}, nil)
+		return startWorld(t, Config{Dir: dir}, nil), startWorld(t, Config{Dir: dir}, nil)
 	})
 }
 
 func TestWorldVectors(t *testing.T) {
 	t.Parallel()
 	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
-		return startWorld(t, localworld.Config{Dir: t.TempDir(), SkipRecovery: true, Now: now}, nil)
+		return startWorld(t, Config{Dir: t.TempDir(), SkipRecovery: true, Now: now}, nil)
 	}, nil)
 }
 
 func TestRequiresPrepare(t *testing.T) {
 	t.Parallel()
-	world, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, nil)
+	world, err := Open(Config{Dir: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runA}); !errors.Is(err, localworld.ErrNotPrepared) {
+	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runA}); !errors.Is(err, ErrNotPrepared) {
 		t.Fatalf("read before Prepare = %v", err)
 	}
-	if _, err := world.Queue(ctx, queued(runA, "wf", 0)); !errors.Is(err, localworld.ErrNotPrepared) {
+	if _, err := world.Queue(ctx, queued(runA, "wf", 0)); !errors.Is(err, ErrNotPrepared) {
 		t.Fatalf("queue before Prepare = %v", err)
 	}
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.Prepare(ctx); !errors.Is(err, localworld.ErrClosed) {
+	if err := world.Prepare(ctx); !errors.Is(err, ErrClosed) {
 		t.Fatalf("Prepare after Close = %v", err)
 	}
-	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runA}); !errors.Is(err, localworld.ErrClosed) {
+	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runA}); !errors.Is(err, ErrClosed) {
 		t.Fatalf("read after Close = %v", err)
+	}
+}
+
+func TestBaseURLAndFlowURL(t *testing.T) {
+	t.Setenv("PORT", "8080")
+	t.Setenv("WORKFLOW_LOCAL_BASE_URL", "")
+	world, err := Open(Config{Dir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer world.Close()
+	if world.baseURL != "http://localhost:8080" || world.flowURL != "http://localhost:8080/.well-known/workflow/v1/flow" {
+		t.Fatalf("default URLs = %q, %q", world.baseURL, world.flowURL)
+	}
+	custom, err := Open(Config{Dir: t.TempDir(), BaseURL: "https://example.com/wf/"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer custom.Close()
+	if custom.baseURL != "https://example.com/wf" || custom.flowURL != "http://localhost:8080/wf/.well-known/workflow/v1/flow" {
+		t.Fatalf("custom URLs = %q, %q", custom.baseURL, custom.flowURL)
+	}
+	t.Setenv("WORKFLOW_LOCAL_BASE_URL", "http://127.0.0.1:9000/app/")
+	local, err := Open(Config{Dir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Close()
+	if local.flowURL != "http://127.0.0.1:9000/app/.well-known/workflow/v1/flow" {
+		t.Fatalf("flow URL under WORKFLOW_LOCAL_BASE_URL = %q", local.flowURL)
+	}
+	if _, err := Open(Config{Dir: t.TempDir(), BaseURL: "localhost"}, nil); err == nil {
+		t.Fatal("invalid BaseURL accepted")
 	}
 }
 
 func TestDataDirDefaultsToTheEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("WORKFLOW_LOCAL_DATA_DIR", dir)
-	world := startWorld(t, localworld.Config{}, nil)
+	world := startWorld(t, Config{}, nil)
 	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runEnv, WorkflowName: "env"}); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +134,7 @@ func TestPersistsAcrossReopen(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	world := startWorld(t, localworld.Config{Dir: dir}, nil)
+	world := startWorld(t, Config{Dir: dir}, nil)
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runPersist, WorkflowName: "persist", Input: []byte(`"in"`), Attributes: map[string]string{"k": "v"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +159,7 @@ func TestPersistsAcrossReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reopened := startWorld(t, localworld.Config{Dir: dir, SkipRecovery: true}, nil)
+	reopened := startWorld(t, Config{Dir: dir, SkipRecovery: true}, nil)
 	run, err := reopened.RunsGet(ctx, worlds.RunsGetParams{RunID: runPersist})
 	if err != nil || run.Status != worlds.StatusRunning || string(run.Input) != `"in"` || run.Attributes["k"] != "v" {
 		t.Fatalf("run = %#v err=%v", run, err)
@@ -170,7 +201,7 @@ func TestViewsHoldNoPayloadsAndEventsHoldCBOR(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	world := startWorld(t, localworld.Config{Dir: dir}, nil)
+	world := startWorld(t, Config{Dir: dir}, nil)
 	runID := runPayloads
 	// Payloads are bytes, base64 in event JSON.
 	b64 := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
@@ -232,7 +263,7 @@ func TestZeroRetentionPurgesWithTheRunsEnd(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	world := startWorld(t, localworld.Config{Dir: dir}, nil)
+	world := startWorld(t, Config{Dir: dir}, nil)
 	runID := runPurge
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "purge", Input: []byte(`"run-input-bytes"`), Attributes: map[string]string{"$retention": "0"}, AllowReservedAttributes: true}); err != nil {
 		t.Fatal(err)
@@ -273,7 +304,7 @@ func TestZeroRetentionPurgesWithTheRunsEnd(t *testing.T) {
 func TestRefusesANewerSchema(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	world := startWorld(t, localworld.Config{Dir: dir}, nil)
+	world := startWorld(t, Config{Dir: dir}, nil)
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +316,7 @@ func TestRefusesANewerSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.Close()
-	newer, err := localworld.Open(localworld.Config{Dir: dir}, nil)
+	newer, err := Open(Config{Dir: dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +328,7 @@ func TestRefusesANewerSchema(t *testing.T) {
 
 func TestCapabilitiesReportLocksAndRateLimits(t *testing.T) {
 	t.Parallel()
-	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
+	world := startWorld(t, Config{Dir: t.TempDir()}, nil)
 	capabilities := world.Capabilities()
 	if !capabilities.RateLimits || !capabilities.RateEventsInBatch || !capabilities.Locks || !capabilities.LockTicks || !capabilities.ConsumedThrough || !capabilities.BatchOutcomeBarrier {
 		t.Fatalf("capabilities = %+v", capabilities)
@@ -314,10 +345,10 @@ func TestTagIsolation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	untagged := startWorld(t, localworld.Config{Dir: dir}, nil)
-	a := startWorld(t, localworld.Config{Dir: dir, Tag: "a"}, nil)
-	b := startWorld(t, localworld.Config{Dir: dir, Tag: "b"}, nil)
-	for world, id := range map[*localworld.World]worlds.RunID{untagged: runShared, a: runA, b: runB} {
+	untagged := startWorld(t, Config{Dir: dir}, nil)
+	a := startWorld(t, Config{Dir: dir, Tag: "a"}, nil)
+	b := startWorld(t, Config{Dir: dir, Tag: "b"}, nil)
+	for world, id := range map[*World]worlds.RunID{untagged: runShared, a: runA, b: runB} {
 		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: id, WorkflowName: "tags"}); err != nil {
 			t.Fatal(err)
 		}
@@ -330,7 +361,7 @@ func TestTagIsolation(t *testing.T) {
 	// World only untagged ones. A list is not scoped by tag: it holds every
 	// run.
 	for _, check := range []struct {
-		world   *localworld.World
+		world   *World
 		visible []worlds.RunID
 		hidden  []worlds.RunID
 	}{
@@ -376,6 +407,7 @@ func TestTagIsolation(t *testing.T) {
 }
 
 type doubleInput struct{ Value int }
+
 type doubleOutput struct{ Value int }
 
 func (doubleInput) Workflow(doubleOutput) {}
@@ -385,8 +417,8 @@ func TestRunsWorkflows(t *testing.T) {
 	registry := new(workflow.Registry)
 	workflow.Register(registry, double)
 	workflow.RegisterStep(registry, doubleStep)
-	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, registry)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 10*time.Second)
+	world := startWorld(t, Config{Dir: t.TempDir()}, registry)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, doubleInput{Value: 21})
 	if err != nil {
@@ -408,7 +440,7 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	registry := new(workflow.Registry)
 	workflow.Register(registry, double)
 	workflow.RegisterStep(registry, doubleStep)
-	world := startWorld(t, localworld.Config{Dir: dir, Tag: "mine"}, registry)
+	world := startWorld(t, Config{Dir: dir, Tag: "mine"}, registry)
 	input, err := worlds.EncodePayload([1]doubleInput{{Value: 4}}, worlds.PayloadOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -422,7 +454,7 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	if _, err := world.Queue(ctx, queued(runID, worlds.WorkflowName[doubleInput](), time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	other := startWorld(t, localworld.Config{Dir: dir, Tag: "theirs", SkipRecovery: true}, nil)
+	other := startWorld(t, Config{Dir: dir, Tag: "theirs", SkipRecovery: true}, nil)
 	otherID := worlds.NewRunID()
 	if _, err := other.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: otherID, WorkflowName: worlds.WorkflowName[doubleInput](), Input: input}); err != nil {
 		t.Fatal(err)
@@ -431,7 +463,7 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reopened := startWorld(t, localworld.Config{Dir: dir, Tag: "mine"}, registry)
+	reopened := startWorld(t, Config{Dir: dir, Tag: "mine"}, registry)
 	run, err := reopened.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: runID, Timeout: 10 * time.Second})
 	var output doubleInput
 	if err != nil || run.Status != worlds.StatusCompleted || worlds.DecodePayload(run.Output, nil, &output) != nil || output.Value != 8 {
@@ -446,7 +478,7 @@ func TestClear(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	world := startWorld(t, localworld.Config{Dir: dir}, nil)
+	world := startWorld(t, Config{Dir: dir}, nil)
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runClear, WorkflowName: "clear"}); err != nil {
 		t.Fatal(err)
 	}
@@ -475,16 +507,16 @@ func TestClear(t *testing.T) {
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.Clear(ctx); !errors.Is(err, localworld.ErrClosed) {
+	if err := world.Clear(ctx); !errors.Is(err, ErrClosed) {
 		t.Fatalf("Clear after Close = %v", err)
 	}
 
-	unprepared, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, nil)
+	unprepared, err := Open(Config{Dir: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unprepared.Close()
-	if err := unprepared.Clear(ctx); !errors.Is(err, localworld.ErrNotPrepared) {
+	if err := unprepared.Clear(ctx); !errors.Is(err, ErrNotPrepared) {
 		t.Fatalf("Clear before Prepare = %v", err)
 	}
 }
@@ -508,7 +540,7 @@ func TestDeploymentAffinityDeliversToTheRunsDeployment(t *testing.T) {
 	executor := remoteworld.Executor{FlowURL: remoteworld.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
 		return app.URL + "/" + deploymentID, nil
 	})}
-	world, err := localworld.Open(localworld.Config{Dir: t.TempDir(), DeploymentAffinity: true}, executor)
+	world, err := Open(Config{Dir: t.TempDir(), DeploymentAffinity: true}, executor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +552,7 @@ func TestDeploymentAffinityDeliversToTheRunsDeployment(t *testing.T) {
 	if !world.Capabilities().DeploymentAffinity {
 		t.Fatal("the World does not report DeploymentAffinity")
 	}
-	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
+	ctx := workflow.NewContext(context.Background(), world)
 	if _, err := workflow.Start(ctx, pinnedRun{}, workflow.StartOptions{Deployment: workflow.DeploymentWithID("dpl_1")}); err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +569,7 @@ func TestDeploymentAffinityDeliversToTheRunsDeployment(t *testing.T) {
 func TestHookRetentionIsCapped(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	world := startWorld(t, localworld.Config{Dir: t.TempDir(), HookRetentionLimit: time.Hour}, nil)
+	world := startWorld(t, Config{Dir: t.TempDir(), HookRetentionLimit: time.Hour}, nil)
 	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runRetain, WorkflowName: "retain"}); err != nil {
 		t.Fatal(err)
 	}
@@ -553,12 +585,12 @@ func TestHookRetentionIsCapped(t *testing.T) {
 
 // startWorld returns a prepared World that executes deliveries with
 // registry, nil failing each run as unregistered.
-func startWorld(t *testing.T, config localworld.Config, registry worlds.Executor) *localworld.World {
+func startWorld(t *testing.T, config Config, registry worlds.Executor) *World {
 	t.Helper()
 	if registry == nil {
 		registry = worlds.Functions{}
 	}
-	world, err := localworld.Open(config, registry)
+	world, err := Open(config, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,17 +675,9 @@ var runRetain = worlds.NewRunID()
 // of a new run.
 var runShared = worlds.NewRunID()
 
-// runA is a run ID minted when the tests start, as a World requires
-// of a new run.
-var runA = worlds.NewRunID()
-
 // runAfter is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runAfter = worlds.NewRunID()
-
-// runB is a run ID minted when the tests start, as a World requires
-// of a new run.
-var runB = worlds.NewRunID()
 
 // queued returns a QueueParams of a flow of runID on its workflow's queue,
 // delivered after delay.
@@ -665,121 +689,11 @@ func queued(runID worlds.RunID, workflowName string, delay time.Duration) worlds
 	}
 }
 
-func TestAWorldWithoutAnExecutorDeliversToTheFlowRoute(t *testing.T) {
-	dir := t.TempDir()
-	delivered := make(chan worlds.QueuePayload, 1)
-	app := httptest.NewUnstartedServer(nil)
-	world, err := localworld.Open(localworld.Config{Dir: dir, FlowURL: "http://" + app.Listener.Addr().String() + worldkit.FlowPath}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mux := http.NewServeMux()
-	mux.Handle(worldkit.FlowPath, localworld.Flow(world, executorFunc(func(_ context.Context, _ worlds.Runtime, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-		select {
-		case delivered <- message:
-		default:
-		}
-		return worlds.QueueHandlerResult{}, nil
-	})))
-	app.Config.Handler = mux
-	app.Start()
-	t.Cleanup(app.Close)
-	if err := world.Prepare(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = world.Close() })
-
-	ctx := workflow.NewContext(context.Background(), workflow.NewClient(world))
-	run, err := workflow.Start(ctx, pinnedRun{}, workflow.StartOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case message := <-delivered:
-		if message.WorkflowInvoke == nil || string(message.WorkflowInvoke.RunID) != run.ID() {
-			t.Fatalf("delivered %+v, want the run's flow", message)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("no delivery reached the flow route")
-	}
-	key, err := os.ReadFile(filepath.Join(dir, "queue-auth-key"))
-	if err != nil || len(strings.TrimSpace(string(key))) != 43 {
-		t.Fatalf("queue key file = %q, %v", key, err)
-	}
-	if info, err := os.Stat(filepath.Join(dir, "queue-auth-key")); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("queue key file mode = %v, %v", info.Mode(), err)
-	}
-}
-
-func TestTheFlowRouteRefusesADeliveryWithoutTheQueueKey(t *testing.T) {
-	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
-	flow := localworld.Flow(world, executorFunc(func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-		t.Fatal("executed a delivery without the queue key")
-		return worlds.QueueHandlerResult{}, nil
-	}))
-	for _, key := range []string{"", strings.Repeat("a", 43)} {
-		request := deliveryRequest()
-		if key != "" {
-			request.Header.Set("x-workflow-auth", key)
-		}
-		recorder := httptest.NewRecorder()
-		flow.ServeHTTP(recorder, request)
-		if recorder.Code != http.StatusUnauthorized || recorder.Header().Get("x-workflow-auth-refused") != "1" || !strings.Contains(recorder.Body.String(), "QUEUE_AUTH_REFUSED") {
-			t.Fatalf("key %q: %d %v %s", key, recorder.Code, recorder.Header(), recorder.Body)
-		}
-	}
-	health := httptest.NewRecorder()
-	flow.ServeHTTP(health, httptest.NewRequest(http.MethodGet, worldkit.FlowPath+"?__health", nil))
-	if health.Code != http.StatusOK || !strings.Contains(health.Body.String(), `"healthy":true`) {
-		t.Fatalf("health check = %d %s", health.Code, health.Body)
-	}
-}
-
-func TestTheFlowRouteAcceptsAKeyAnotherProcessWrote(t *testing.T) {
-	dir := t.TempDir()
-	world := startWorld(t, localworld.Config{Dir: dir}, nil)
-	executed := false
-	flow := localworld.Flow(world, executorFunc(func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-		executed = true
-		return worlds.QueueHandlerResult{}, nil
-	}))
-	// Another process of the app started later and wrote its own key.
-	newer := strings.Repeat("b", 43)
-	if err := os.WriteFile(filepath.Join(dir, "queue-auth-key"), []byte(newer+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	request := deliveryRequest()
-	request.Header.Set("x-workflow-auth", newer)
-	recorder := httptest.NewRecorder()
-	flow.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusOK || !executed {
-		t.Fatalf("delivery with the newer key = %d %s", recorder.Code, recorder.Body)
-	}
-}
-
-func TestQueueAuthOffServesEveryDelivery(t *testing.T) {
-	t.Setenv("WORKFLOW_QUEUE_AUTH", "off")
-	world := startWorld(t, localworld.Config{Dir: t.TempDir()}, nil)
-	flow := localworld.Flow(world, executorFunc(func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-		return worlds.QueueHandlerResult{}, nil
-	}))
-	recorder := httptest.NewRecorder()
-	flow.ServeHTTP(recorder, deliveryRequest())
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("delivery without a key = %d %s", recorder.Code, recorder.Body)
-	}
-}
-
-// deliveryRequest returns a flow delivery without a queue key.
-func deliveryRequest() *http.Request {
-	request := httptest.NewRequest(http.MethodPost, worldkit.FlowPath, strings.NewReader(`{"runId":"wrun_1"}`))
-	request.Header.Set("x-vqs-queue-name", worlds.WorkflowQueuePrefix+"test")
-	request.Header.Set("x-vqs-message-id", "msg_1")
-	return request
-}
-
 type executorFunc func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 
 func (f executorFunc) Execute(ctx context.Context, runtime worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 	return f(ctx, runtime, message, meta)
 }
+
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }

@@ -425,7 +425,7 @@ func TestGenerateInclude(t *testing.T) {
 		testCallOptions.Include = &ai.IncludeOptions{RequestBody: true, ResponseBody: true, RequestMessages: true}
 		world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(GenerateWorkflow)))
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, Generate{Prompt: "weather in Lagos?"})
 		if err != nil {
 			t.Fatal(err)
@@ -2187,7 +2187,7 @@ func sdkModelCallRunAgent(t *testing.T, generate bool, messages []workflowai.Mod
 	t.Helper()
 	world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(sdkModelCallWorkflow)))
 	defer world.Close()
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+	ctx := workflow.NewContext(t.Context(), world)
 	run, err := workflow.Start(ctx, sdkModelCallChat{Messages: messages, Generate: generate})
 	if err != nil {
 		t.Fatal(err)

@@ -147,28 +147,23 @@ func registerSteps(r *workflow.Registry) {
 // ManifestPath is the route the suite reads the manifest from.
 const ManifestPath = "/.well-known/workflow/v1/manifest.json"
 
-// Manifest returns the manifest the suite reads to find each fixture's
+// ManifestHandler serves the manifest the suite reads to find each fixture's
 // workflow name. Fixtures are listed under workflows/99_e2e, which the suite
 // matches to workflows/99_e2e.ts by its stem. It strips only .ts and .py
 // extensions, so the key has none.
-func Manifest() worlds.Manifest {
-	workflows := map[string]worlds.ManifestWorkflow{}
+func ManifestHandler() http.Handler {
+	workflows := map[string]any{}
 	for name := range Functions().Workflows {
-		workflows[name[strings.LastIndex(name, "//")+2:]] = worlds.ManifestWorkflow{
-			WorkflowID: name,
-			Graph:      worlds.ManifestGraph{Nodes: []map[string]any{}, Edges: []map[string]any{}},
+		workflows[name[strings.LastIndex(name, "//")+2:]] = map[string]any{
+			"workflowId": name,
+			"graph":      map[string]any{"nodes": []any{}, "edges": []any{}},
 		}
 	}
-	return worlds.Manifest{
-		Version:   "1.0.0",
-		Workflows: map[string]map[string]worlds.ManifestWorkflow{"workflows/99_e2e": workflows},
-		Steps:     map[string]map[string]worlds.ManifestStep{},
+	manifest := map[string]any{
+		"version":   "1.0.0",
+		"workflows": map[string]any{"workflows/99_e2e": workflows},
+		"steps":     map[string]any{},
 	}
-}
-
-// ManifestHandler serves Manifest as JSON.
-func ManifestHandler() http.Handler {
-	manifest := Manifest()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(manifest)

@@ -30,7 +30,7 @@ func TestMiddlewareAddsClientToRequestContext(t *testing.T) {
 			return
 		}
 		writer.WriteHeader(http.StatusNoContent)
-	}), workflow.NewClient(world))
+	}), world)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/", nil))
 	if response.Code != http.StatusNoContent {
@@ -54,7 +54,7 @@ func TestWorkflowAndStepMetadataAreAvailableDuringExecution(t *testing.T) {
 	workflow.RegisterStep(registry, metadata)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, metadataInput{})
 	if err != nil {

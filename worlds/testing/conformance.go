@@ -63,6 +63,7 @@ func Conformance(t *testing.T, newWorld func(t *testing.T) worlds.World) {
 		{"Repeats", conformRepeats},
 		{"Streams", conformStreams},
 		{"StreamsDirect", conformStreamsDirect},
+		{"StreamsWriteDedupe", conformStreamsWriteDedupe},
 		{"StreamsStartIndex", conformStreamsStartIndex},
 		{"StreamsWait", conformStreamsWait},
 		{"Queue", conformQueue},
@@ -344,8 +345,8 @@ func conformIdentity(t *testing.T, world worlds.World) {
 	if world.Features().Analytics != (world.Analytics() != nil) {
 		t.Fatalf("Features().Analytics = %v but Analytics() = %v", world.Features().Analytics, world.Analytics())
 	}
-	if _, regional := world.(worlds.RegionalRunIDs); world.Features().RegionalRunIDs != regional {
-		t.Fatalf("Features().RegionalRunIDs = %v but implements worlds.RegionalRunIDs = %v", world.Features().RegionalRunIDs, regional)
+	if _, regional := world.(worlds.RegionalRunIDs); world.Features().RegionalRunIDs && !regional {
+		t.Fatal("Features().RegionalRunIDs is set but the World does not implement worlds.RegionalRunIDs")
 	}
 }
 

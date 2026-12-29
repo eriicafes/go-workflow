@@ -903,3 +903,33 @@ func fromMaxEvents(maxEvents *int) *uint32 {
 	limit := uint32(min(*maxEvents, math.MaxUint32))
 	return &limit
 }
+
+// methods returns the dotted names of the Workflow SDK World methods world
+// has, by its features, from which the native core takes the members it
+// uses.
+func methods(world worlds.World) []string {
+	declared := world.Features()
+	var methods []string
+	for _, method := range featureMethods {
+		if method.has(declared) {
+			methods = append(methods, method.name)
+		}
+	}
+	return methods
+}
+
+// featureMethods names the Workflow SDK World method each feature stands
+// for.
+var featureMethods = []struct {
+	name string
+	has  func(worlds.Features) bool
+}{
+	{"analytics.*", func(f worlds.Features) bool { return f.Analytics }},
+	{"runs.experimentalSetAttributes", func(f worlds.Features) bool { return f.SetAttributes }},
+	{"runs.deleteDataMany", func(f worlds.Features) bool { return f.DeleteData }},
+	{"regionForRunId", func(f worlds.Features) bool { return f.RegionalRunIDs }},
+	{"events.createBatch", func(f worlds.Features) bool { return f.CreateBatch }},
+	{"runs.getMany", func(f worlds.Features) bool { return f.GetMany }},
+	{"runs.cancelMany", func(f worlds.Features) bool { return f.CancelMany }},
+	{"events.subscribe", func(f worlds.Features) bool { return f.EventsFeed }},
+}

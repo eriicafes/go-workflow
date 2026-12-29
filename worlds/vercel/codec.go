@@ -7,9 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oklog/ulid/v2"
-
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/oklog/ulid/v2"
 )
 
 // The backend keeps an event as metadata it reads, in a fixed set of fields
@@ -32,6 +31,15 @@ var payloadFields = map[worlds.EventType]string{
 	worlds.EventTypeHookCreated:   "metadata",
 	worlds.EventTypeHookReceived:  "payload",
 }
+
+// computeInstanceID identifies this process to the backend, which records
+// on a step_started the instance that ran the attempt: cinst_ and a ULID made
+// on first use, the same for every invocation the process handles.
+var computeInstanceID = sync.OnceValue(func() string { return "cinst_" + ulid.Make().String() })
+
+// decidedTimeKeys are the times of rate limit and lock event data, which
+// the backend may send as dates, ISO text or epoch milliseconds.
+var decidedTimeKeys = map[string]bool{"expiresAt": true, "acquireAt": true, "retryAt": true, "heldAt": true, "leaseExpiresAt": true}
 
 // wireEvent is an event as the backend returns it. Data is its eventData,
 // with the payload field holding the payload bytes when it has one.
@@ -353,11 +361,6 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 	return nil, nil, fmt.Errorf("%w: %s cannot be written", worlds.ErrEventInvalid, event.EventType)
 }
 
-// computeInstanceID identifies this process to the backend, which records
-// on a step_started the instance that ran the attempt: cinst_ and a ULID made
-// on first use, the same for every invocation the process handles.
-var computeInstanceID = sync.OnceValue(func() string { return "cinst_" + ulid.Make().String() })
-
 // setString sets meta[key] to value when value is not empty.
 func setString(meta map[string]any, key, value string) {
 	if value != "" {
@@ -534,10 +537,6 @@ func eventDataFields(wire wireEvent, payload func(field string) json.RawMessage)
 	// slot fillers carry no Data.
 	return nil, nil
 }
-
-// decidedTimeKeys are the times of rate limit and lock event data, which
-// the backend may send as dates, ISO text or epoch milliseconds.
-var decidedTimeKeys = map[string]bool{"expiresAt": true, "acquireAt": true, "retryAt": true, "heldAt": true, "leaseExpiresAt": true}
 
 // decidedData returns the Data of a rate limit or lock event, whose eventData
 // the backend returns under the names of the World's event data: the fields

@@ -210,11 +210,12 @@ func openDedupeWriter(t *testing.T, backend *dedupeBackend) worlds.StreamWriteSe
 	return writer
 }
 
-// writeEach writes each text as one chunk of its own write, letting what the
+// writeEach writes each text as one chunk of its own write, from the writer's
+// first position, letting what the
 // server sends behind an acknowledgment arrive before the next.
 func writeEach(writer worlds.StreamWriteSession, texts ...string) error {
-	for _, text := range texts {
-		if err := writer.Write(context.Background(), [][]byte{[]byte(text)}); err != nil {
+	for chunkSeq, text := range texts {
+		if err := writer.Write(context.Background(), chunkSeq, [][]byte{[]byte(text)}); err != nil {
 			return err
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -338,7 +339,7 @@ func TestStreamWriterNamesTheRangeOfEachHTTPRequest(t *testing.T) {
 	world := newBackendWorld(t, backend.ServeHTTP)
 	input := worlds.StreamsCreateWriteSessionOptions{RunID: "wrun_1", Name: "out", WriterID: worlds.NewWriterID()}
 	writer := &streamWriter{world: world, input: input}
-	if err := writer.WriteAt(context.Background(), 5, make([][]byte, streamChunksPerWrite+1)); err != nil {
+	if err := writer.Write(context.Background(), 5, make([][]byte, streamChunksPerWrite+1)); err != nil {
 		t.Fatal(err)
 	}
 	writes, _, _ := backend.received()

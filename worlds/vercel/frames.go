@@ -28,24 +28,13 @@ var errFrameInvalid = errors.New("workflow/vercel: invalid frame")
 type truncatedError struct{ err error }
 
 func (e *truncatedError) Error() string { return e.err.Error() }
+
 func (e *truncatedError) Unwrap() error { return e.err }
 
 // frame is one decoded frame.
 type frame struct {
 	Meta map[string]any
 	Body []byte
-}
-
-// encodeFrame appends the frame of meta and body to dst.
-func encodeFrame(dst []byte, meta map[string]any, body []byte) ([]byte, error) {
-	encoded, err := cborEncode.Marshal(meta)
-	if err != nil {
-		return nil, err
-	}
-	dst = binary.BigEndian.AppendUint32(dst, uint32(len(encoded)))
-	dst = append(dst, encoded...)
-	dst = binary.BigEndian.AppendUint32(dst, uint32(len(body)))
-	return append(dst, body...), nil
 }
 
 // frameReader reads frames from a response body.
@@ -110,6 +99,18 @@ type eventPage struct {
 	// MaxEvents is the most events the run may record, from the
 	// x-wf-max-events header, or nil when the answer names none.
 	MaxEvents *int
+}
+
+// encodeFrame appends the frame of meta and body to dst.
+func encodeFrame(dst []byte, meta map[string]any, body []byte) ([]byte, error) {
+	encoded, err := cborEncode.Marshal(meta)
+	if err != nil {
+		return nil, err
+	}
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(encoded)))
+	dst = append(dst, encoded...)
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(body)))
+	return append(dst, body...), nil
 }
 
 // readEventPage reads event frames until the end frame. Each event frame's

@@ -12,6 +12,22 @@ import (
 
 var _ worlds.Locks = (*World)(nil)
 
+// lockNotGrantedCode is the code of the 425 answering a lock_acquired whose
+// call still waits for a slot.
+const lockNotGrantedCode = "lock-not-granted"
+
+// lockRefusalCodes are the codes of the lock writes the backend refuses for
+// good, with nothing committed.
+var lockRefusalCodes = map[string]bool{
+	worlds.LockRequestMismatch:        true,
+	worlds.LockAcquiredWithoutCreated: true,
+	worlds.LockNotHeld:                true,
+	worlds.LockCallUnknown:            true,
+}
+
+// maxSafeInteger is 2^53 - 1: a float64 holds every integer up to it exactly.
+const maxSafeInteger = 1<<53 - 1
+
 // LocksTick runs a lock tick with the backend's POST /v5/lock-ticks: the
 // backend hands the free slots of the tick's queue to waiting calls, and
 // names when the tick runs next while calls still wait. A malformed handoff
@@ -49,19 +65,6 @@ func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (wo
 type lockTickRequest struct {
 	ID           string `cbor:"id"`
 	DeploymentID string `cbor:"deploymentId"`
-}
-
-// lockNotGrantedCode is the code of the 425 answering a lock_acquired whose
-// call still waits for a slot.
-const lockNotGrantedCode = "lock-not-granted"
-
-// lockRefusalCodes are the codes of the lock writes the backend refuses for
-// good, with nothing committed.
-var lockRefusalCodes = map[string]bool{
-	worlds.LockRequestMismatch:        true,
-	worlds.LockAcquiredWithoutCreated: true,
-	worlds.LockNotHeld:                true,
-	worlds.LockCallUnknown:            true,
 }
 
 // tooEarly returns the TooEarlyError of a 425 answer. A lock_acquired whose
@@ -125,9 +128,6 @@ func decodeLockTick(value any) *worlds.LockTickRef {
 	}
 	return worlds.DecodeLockTickRef(encoded)
 }
-
-// maxSafeInteger is 2^53 - 1: a float64 holds every integer up to it exactly.
-const maxSafeInteger = 1<<53 - 1
 
 // fencingToken reads a handoff's fencing token: a positive safe integer.
 func fencingToken(value any) (uint64, bool) {

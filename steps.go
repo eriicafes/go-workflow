@@ -113,7 +113,7 @@ func spawnStepStreams(ctx context.Context, execution *runtime.Execution, streams
 	if keys != nil {
 		publicKey = keys.PublicKey
 	}
-	streams.spawn(ctx, NewClient(execution.World()), execution.Run().RunID, publicKey)
+	streams.spawn(ctx, execution.World(), execution.Run().RunID, publicKey)
 	return nil
 }
 

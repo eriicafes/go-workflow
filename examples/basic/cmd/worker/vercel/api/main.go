@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	vercelworld "github.com/eriicafes/go-workflow/worlds/vercel"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
@@ -21,9 +22,10 @@ func main() {
 
 	address := cmp.Or(os.Getenv("PORT"), ":8081")
 	log.Printf("workflow API listening on %s", address)
-	// The World's RPC serves the app's client, and webhooks reach their runs.
+	// The app reaches the World with remoteworld.Connect and the same
+	// WORKFLOW_REMOTE_TOKEN, and webhooks reach their runs.
 	mux := http.NewServeMux()
-	mux.Handle("/v1/workflow/", vercelworld.RPC(world))
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world))
 	mux.Handle(worldkit.WebhookPath+"{token}", vercelworld.Webhook(world))
 	log.Fatal(http.ListenAndServe(address, mux))
 }

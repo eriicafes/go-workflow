@@ -264,7 +264,7 @@ func conformRunBatches(t *testing.T, world worlds.World) {
 
 	// CancelRuns reports each run's outcome in the order asked, through
 	// RunsCancelMany when the World implements it.
-	result, err := worlds.CancelRuns(ctx, worlds.NewClient(world), worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{missing, completed, running, cancelled}, CancelReason: "batch"})
+	result, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{missing, completed, running, cancelled}, CancelReason: "batch"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,9 +293,9 @@ func conformRunBatches(t *testing.T, world worlds.World) {
 		t.Fatalf("completed run = %+v, err=%v", run, err)
 	}
 
-	_, err = worlds.CancelRuns(ctx, worlds.NewClient(world), worlds.RunsCancelManyRequest{})
+	_, err = worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{})
 	conformExpect(t, err, worlds.ErrCancelInvalid, "CancelRuns without run IDs")
-	_, err = worlds.CancelRuns(ctx, worlds.NewClient(world), worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{running, running}})
+	_, err = worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{running, running}})
 	conformExpect(t, err, worlds.ErrCancelInvalid, "CancelRuns with a repeated run ID")
 }
 

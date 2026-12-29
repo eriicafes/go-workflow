@@ -9,16 +9,15 @@
 // default); postgres, in a fresh schema of the database at
 // WORKFLOW_POSTGRES_URL, or DATABASE_URL; aws, on DynamoDB Local and
 // ElasticMQ (see openAWS); or vercel, on Vercel's workflow backend (see
-// openVercel). WORKFLOW_REMOTE_TOKEN, when set, protects the client endpoints
-// and authenticates the deliveries. HARNESS_DEBUG, when set, logs
+// openVercel). WORKFLOW_REMOTE_TOKEN, when set, protects the World's
+// routes and authenticates the deliveries. HARNESS_DEBUG, when set, logs
 // each delivery and, on exit, every run's events; set to a path, it appends
 // the log to that file.
 //
 // HARNESS_APP=go runs the Go ports of the SDK's e2e fixtures in
-// worlds/remote/tests/sdk-e2e in process instead, serves their manifest
-// through the World, and serves the routes the suite reads from the app beside
-// the World: the manifest, the webhook route, and the flow route's health
-// check.
+// worlds/remote/tests/sdk-e2e in process instead, and serves the routes
+// the suite reads from the app beside the World: the manifest, the webhook
+// route, and the flow route's health check.
 //
 // It prints one line of JSON with its URL, then serves. When its standard
 // input is a pipe, it exits once the pipe closes, which happens when the
@@ -38,6 +37,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -45,7 +45,6 @@ import (
 
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 
-	"github.com/eriicafes/go-workflow/worlds/rpc"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -119,19 +118,16 @@ func main() {
 		defer dumpEvents(world)
 	}
 
-	var options []rpc.Option
-	if token != "" {
-		options = append(options, rpc.WithClientToken(token))
-	}
-	if goApp {
-		options = append(options, rpc.WithManifest(sdke2e.Manifest()))
+	var options []remoteworld.ServeOption
+	if os.Getenv("WORKFLOW_REMOTE_TOKEN") == "" {
+		options = append(options, remoteworld.WithoutToken())
 	}
 	mux := http.NewServeMux()
-	var handler http.Handler = rpc.Handler(world, "", options...)
+	handler := remoteworld.Serve(world, options...)
 	if os.Getenv("HARNESS_DEBUG") != "" {
 		handler = logRPC(handler)
 	}
-	mux.Handle("/", handler)
+	mux.Handle("/v1/workflow/", handler)
 	mux.HandleFunc("POST /_harness/remote", func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil || !strings.HasPrefix(string(body), "http") {
@@ -182,7 +178,7 @@ func main() {
 // HARNESS_DEBUG.
 func logRPC(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasSuffix(r.URL.Path, "/rpc") {
+		if r.Method != http.MethodPost {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -190,18 +186,16 @@ func logRPC(next http.Handler) http.Handler {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		recorder := &bodyRecorder{ResponseWriter: w}
 		next.ServeHTTP(recorder, r)
-		var request struct {
-			Method string         `cbor:"method"`
-			Input  map[string]any `cbor:"input"`
-		}
-		_ = cbor.Unmarshal(body, &request)
+		method := path.Base(r.URL.Path)
+		var input map[string]any
+		_ = cbor.Unmarshal(body, &input)
 		var response struct {
 			Output any `cbor:"output"`
 			Error  any `cbor:"error"`
 		}
 		_ = cbor.Unmarshal(recorder.body.Bytes(), &response)
-		if strings.HasPrefix(request.Method, "events.create") || request.Method == "runs.getEncryptionKey" || response.Error != nil {
-			log.Printf("harness: rpc %s input=%v error=%v output=%.600v", request.Method, summarize(request.Input), response.Error, response.Output)
+		if strings.HasPrefix(method, "events.create") || method == "runs.getEncryptionKey" || response.Error != nil {
+			log.Printf("harness: rpc %s input=%v error=%v output=%.600v", method, summarize(input), response.Error, response.Output)
 		}
 	})
 }

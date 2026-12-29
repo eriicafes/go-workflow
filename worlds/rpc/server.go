@@ -1,107 +1,321 @@
-// Package rpc carries a World over HTTP: Handler serves a World's RPC and
-// stream routes, and Client calls a World served that way, as world-remote
-// and the web UI do.
+// Package rpc serves a World over HTTP with the World Remote protocol, and calls
+// one served that way.
 package rpc
 
 import (
-	"crypto/subtle"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"path"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/fxamacker/cbor/v2"
 )
 
-const defaultHTTPPrefix = "/v1/workflow"
+const (
+	versionHeader = "X-Workflow-RPC-Version"
+	maxBody       = 8 << 20
+	// maxRPCWait keeps a caller from holding a connection open indefinitely.
+	maxRPCWait = 30 * time.Second
+)
 
-// prefixPath returns the path Handler serves under for prefix: a
-// leading slash and no trailing slash, /v1/workflow when prefix is empty, or
-// "" for the root when prefix is "/".
-func prefixPath(prefix string) string {
-	if prefix == "" {
-		return defaultHTTPPrefix
+// Server serves a World to Clients. It does no authorization, and can read and
+// change every run: serve it with remoteworld.Serve, or behind the app's own
+// check.
+type Server struct {
+	world worlds.World
+	// plainSessions is set once the World's write sessions are known not to
+	// be worlds.StreamWriteDedupers.
+	plainSessions atomic.Bool
+}
+
+func NewServer(world worlds.World) *Server { return &Server{world: world} }
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if world, ok := s.world.(interface{ UseRequest(*http.Request) }); ok {
+		world.UseRequest(r)
 	}
-	if trimmed := strings.Trim(prefix, "/"); trimmed != "" {
-		return "/" + trimmed
+	if dir, method := path.Split(r.URL.Path); strings.HasSuffix(dir, "/rpc/") {
+		s.rpc(w, r, method)
+		return
 	}
-	return ""
+	http.NotFound(w, r)
 }
 
-// Option configures Handler.
-type Option func(*handlerOptions)
-
-type handlerOptions struct {
-	client   func(http.Handler) http.Handler
-	manifest *worlds.Manifest
-}
-
-// WithManifest serves manifest at client.manifest, so the Workflow SDK web UI
-// lists the app's workflows and steps. Functions.Manifest builds one.
-func WithManifest(manifest worlds.Manifest) Option {
-	return func(o *handlerOptions) { o.manifest = &manifest }
-}
-
-// WithClientToken makes the client endpoints, RPC, stream reads and the
-// stream socket, answer 401 unless a request carries token as a bearer token,
-// such as WORKFLOW_REMOTE_TOKEN, which world-remote sends. An empty token refuses every
-// client request, so an unset secret never opens them. Webhooks are
-// unaffected: the hook token in their URL authorizes them.
-func WithClientToken(token string) Option {
-	want := []byte("Bearer " + token)
-	return WithClientMiddleware(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
-				w.Header().Set("WWW-Authenticate", "Bearer")
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			next.ServeHTTP(w, r)
+func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
+	switch r.Method + " " + method {
+	case "POST world.spec":
+		serve(w, r, func(context.Context, cbor.RawMessage) (worlds.Spec, error) {
+			return worlds.SpecOf(s.world), nil
 		})
-	})
+	case "POST world.getDeploymentId":
+		serve(w, r, func(context.Context, cbor.RawMessage) (string, error) {
+			return s.world.DeploymentID(), nil
+		})
+	case "POST world.resolveLatestDeploymentId":
+		serve(w, r, func(ctx context.Context, _ cbor.RawMessage) (string, error) {
+			return worlds.StartDeploymentID(ctx, s.world, worlds.LatestDeployment)
+		})
+	case "POST world.createRunId":
+		serve(w, r, func(ctx context.Context, input createRunIDInput) (worlds.RunID, error) {
+			return worlds.CreateRunID(ctx, s.world, cmp.Or(input.RunID, worlds.NewRunID()), input.Region)
+		})
+
+	case "POST runs.get":
+		serve(w, r, s.world.RunsGet)
+	case "POST runs.list":
+		serve(w, r, s.world.RunsList)
+	case "POST runs.getMany":
+		serve(w, r, func(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+			batches, ok := worlds.ReadBatches(s.world)
+			if !ok {
+				return nil, fmt.Errorf("%w: the World does not read runs in batches", errors.ErrUnsupported)
+			}
+			return batches.RunsGetMany(ctx, input)
+		})
+	case "POST runs.cancelMany":
+		serve(w, r, func(ctx context.Context, input worlds.RunsCancelManyRequest) (worlds.RunsCancelManyResult, error) {
+			batches, ok := worlds.CancelBatches(s.world)
+			if !ok {
+				return worlds.RunsCancelManyResult{}, fmt.Errorf("%w: the World does not cancel runs in batches", errors.ErrUnsupported)
+			}
+			return batches.RunsCancelMany(ctx, input)
+		})
+	case "POST runs.waitForTerminalStatus":
+		serve(w, r, func(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
+			input.Timeout = min(input.Timeout, maxRPCWait)
+			return s.world.RunsWaitForTerminalStatus(ctx, input)
+		})
+	case "POST runs.setAttributes":
+		serve(w, r, noOutput(s.world.RunsSetAttributes))
+	case "POST runs.deleteDataMany":
+		serve(w, r, s.world.RunsDeleteDataMany)
+	case "POST runs.getEncryptionKey":
+		serve(w, r, func(ctx context.Context, input getEncryptionKeyInput) ([]byte, error) {
+			keys, ok := s.world.(worlds.EncryptionKeys)
+			if !ok {
+				return nil, nil
+			}
+			return keys.EncryptionKeyForRun(ctx, input.RunID, input.DeploymentID)
+		})
+
+	case "POST steps.get":
+		serve(w, r, s.world.StepsGet)
+	case "POST steps.list":
+		serve(w, r, s.world.StepsList)
+
+	case "POST events.create":
+		serve(w, r, s.eventsCreate)
+	case "POST events.createBatch":
+		serve(w, r, s.eventsCreateBatch)
+	case "POST events.get":
+		serve(w, r, s.world.EventsGet)
+	case "POST events.list":
+		serve(w, r, s.world.EventsList)
+	case "POST events.listByCorrelationId":
+		serve(w, r, s.world.EventsListByCorrelationID)
+	case "GET events.subscribe":
+		s.eventsSubscribe(w, r)
+
+	case "POST hooks.get":
+		serve(w, r, s.world.HooksGet)
+	case "POST hooks.getByToken":
+		serve(w, r, s.world.HooksGetByToken)
+	case "POST hooks.list":
+		serve(w, r, s.world.HooksList)
+
+	case "POST locks.tick":
+		serve(w, r, func(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
+			locks, ok := s.world.(worlds.Locks)
+			if !ok {
+				return worlds.LocksTickResult{}, fmt.Errorf("%w: the World does not run lock ticks", errors.ErrUnsupported)
+			}
+			return locks.LocksTick(ctx, input)
+		})
+
+	case "POST queue.queue":
+		serve(w, r, s.world.Queue)
+	case "POST queue.queueBatch":
+		serve(w, r, func(ctx context.Context, input worlds.QueueBatchParams) ([]queueBatchOutput, error) {
+			queued, err := s.world.QueueBatch(ctx, input)
+			if err != nil {
+				return nil, err
+			}
+			results := make([]queueBatchOutput, len(queued))
+			for index, result := range queued {
+				results[index] = queueBatchOutput{MessageID: result.MessageID, Retryable: result.Retryable}
+				if result.Err != nil {
+					results[index].Error = result.Err.Error()
+				}
+			}
+			return results, nil
+		})
+
+	case "POST streams.write":
+		serve(w, r, noOutput(s.world.StreamsWrite))
+	case "POST streams.writeMulti":
+		serve(w, r, func(ctx context.Context, input streamsWriteInput) (streamsWriteOutput, error) {
+			if input.WriterID != "" && !s.plainSessions.Load() {
+				writer, err := worlds.CreateStreamWriteSession(ctx, s.world, worlds.StreamsCreateWriteSessionOptions{RunID: input.RunID, Name: input.Name, WriterID: input.WriterID})
+				if err != nil {
+					return streamsWriteOutput{}, err
+				}
+				defer writer.Release(context.WithoutCancel(ctx))
+				if deduper, ok := writer.(worlds.StreamWriteDeduper); ok {
+					dedupe, err := writeDedupe(ctx, deduper, input.ChunkSeq, input.Chunks)
+					return streamsWriteOutput{Dedupe: dedupe}, err
+				}
+				s.plainSessions.Store(true)
+			}
+			return streamsWriteOutput{}, s.world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: input.Chunks})
+		})
+	case "POST streams.close":
+		serve(w, r, noOutput(s.world.StreamsClose))
+	case "POST streams.getChunks":
+		serve(w, r, func(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+			input.Wait = min(input.Wait, maxRPCWait)
+			return s.world.StreamsGetChunks(ctx, input)
+		})
+	case "POST streams.getInfo":
+		serve(w, r, s.world.StreamsGetInfo)
+	case "POST streams.list":
+		serve(w, r, s.world.StreamsList)
+	case "GET streams.read":
+		s.streamsRead(w, r)
+	case "GET streams.writeSession":
+		s.streamsWriteSession(w, r)
+
+	case "POST analytics.runs.get":
+		serve(w, r, analytics(s.world, worlds.Analytics.RunsGet))
+	case "POST analytics.runs.list":
+		serve(w, r, analytics(s.world, worlds.Analytics.RunsList))
+	case "POST analytics.attributes.list":
+		serve(w, r, analytics(s.world, worlds.Analytics.AttributesList))
+	case "POST analytics.steps.get":
+		serve(w, r, analytics(s.world, worlds.Analytics.StepsGet))
+	case "POST analytics.steps.list":
+		serve(w, r, analytics(s.world, worlds.Analytics.StepsList))
+	case "POST analytics.events.get":
+		serve(w, r, analytics(s.world, worlds.Analytics.EventsGet))
+	case "POST analytics.events.getMany":
+		serve(w, r, analytics(s.world, worlds.Analytics.EventsGetMany))
+	case "POST analytics.events.list":
+		serve(w, r, analytics(s.world, worlds.Analytics.EventsList))
+	case "POST analytics.events.listByCorrelationId":
+		serve(w, r, analytics(s.world, worlds.Analytics.EventsListByCorrelationID))
+	case "POST analytics.hooks.get":
+		serve(w, r, analytics(s.world, worlds.Analytics.HooksGet))
+	case "POST analytics.hooks.list":
+		serve(w, r, analytics(s.world, worlds.Analytics.HooksList))
+	case "POST analytics.waits.get":
+		serve(w, r, analytics(s.world, worlds.Analytics.WaitsGet))
+	case "POST analytics.waits.list":
+		serve(w, r, analytics(s.world, worlds.Analytics.WaitsList))
+	case "POST analytics.usage.getRun":
+		serve(w, r, func(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.RunUsageAggregates, error) {
+			usage, err := worlds.RunUsage(ctx, s.world, input.RunID)
+			if err != nil && !errors.Is(err, worlds.ErrRunNotFound) && !errors.Is(err, worlds.ErrUsageUnavailable) {
+				err = fmt.Errorf("%w: %w", worlds.ErrUsageReadFailed, err)
+			}
+			return usage, err
+		})
+
+	default:
+		reply(w, wireResponse{Error: newRPCError(fmt.Errorf("%w: unknown method %q", errRPCInvalidInput, method))})
+	}
 }
 
-// WithClientMiddleware wraps the client endpoints, RPC, stream reads and the
-// stream socket, in middleware, such as a session or IP check, and leaves webhooks reachable
-// by their callers.
-// Several wrap in order, the first outermost.
-func WithClientMiddleware(middleware func(http.Handler) http.Handler) Option {
-	return func(o *handlerOptions) {
-		if o.client == nil {
-			o.client = middleware
+type createRunIDInput struct {
+	Region worlds.Region
+	RunID  worlds.RunID `cbor:"runId,omitempty"`
+}
+
+type getEncryptionKeyInput struct {
+	RunID        worlds.RunID
+	DeploymentID string
+}
+
+type streamsWriteInput struct {
+	RunID    worlds.RunID
+	Name     string
+	WriterID string `cbor:"writerId,omitempty"`
+	ChunkSeq int    `cbor:"chunkSeq,omitempty"`
+	Chunks   [][]byte
+}
+
+type streamsWriteOutput struct {
+	Dedupe string `cbor:"dedupe,omitempty"`
+}
+
+type queueBatchOutput struct {
+	MessageID string
+	Error     string `cbor:",omitempty"`
+	Retryable bool   `cbor:",omitempty"`
+}
+
+func serve[In, Out any](w http.ResponseWriter, r *http.Request, run func(context.Context, In) (Out, error)) {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != contentType {
+		http.Error(w, "workflow/rpc: Content-Type must be application/cbor", http.StatusUnsupportedMediaType)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		if isError[*http.MaxBytesError](err) {
+			http.Error(w, "workflow/rpc: the RPC request body is too large", http.StatusRequestEntityTooLarge)
 			return
 		}
-		outer := o.client
-		o.client = func(next http.Handler) http.Handler { return outer(middleware(next)) }
+		http.Error(w, "workflow/rpc: could not read the RPC request", http.StatusBadRequest)
+		return
 	}
+	var (
+		input  In
+		output Out
+		answer wireResponse
+	)
+	if version := r.Header.Get(versionHeader); version != "" && version != strconv.Itoa(worlds.RPCVersion) {
+		err = fmt.Errorf("%w: RPC version does not match server: client=%s server=%d", errRPCInvalidInput, version, worlds.RPCVersion)
+	} else if err = decodeInput(body, &input); err == nil {
+		output, err = run(r.Context(), input)
+	}
+	if err == nil {
+		answer.Output, err = encodeOutput(&output)
+	}
+	if err != nil {
+		answer = wireResponse{Error: newRPCError(err)}
+	}
+	reply(w, answer)
 }
 
-// Handler returns the mux that exposes world to clients, such as
-// world-remote. It serves the client endpoints, the RPC at
-// POST <prefix>/rpc, streamReadHandler at
-// GET <prefix>/runs/{runId}/streams/{name}, streamSocketHandler at
-// GET <prefix>/websockets/v1/runs/{runId}/streams/{name} and
-// eventsFeedHandler at GET <prefix>/runs/{runId}/events. An empty prefix
-// uses /v1/workflow. It does not execute deliveries. Worlds can register their own
-// routes, such as delivery callbacks, on the returned mux.
-//
-// The client endpoints can read and change every run and are unauthenticated
-// unless options protect them, with WithClientToken or WithClientMiddleware.
-func Handler(world worlds.World, prefix string, options ...Option) *http.ServeMux {
-	var o handlerOptions
-	for _, option := range options {
-		option(&o)
+func reply(w http.ResponseWriter, answer wireResponse) {
+	encoded, err := rpcEncoding.Marshal(answer)
+	if err != nil {
+		http.Error(w, "workflow/rpc: could not encode RPC response", http.StatusInternalServerError)
+		return
 	}
-	var rpc http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handleRPC(w, r, rpcServer{world: world, manifest: o.manifest, streamRead: true})
-	})
-	read, socket, feed := streamReadHandler(world), streamSocketHandler(world), eventsFeedHandler(world)
-	if o.client != nil {
-		rpc, read, socket, feed = o.client(rpc), o.client(read), o.client(socket), o.client(feed)
+	w.Header().Set("Content-Type", contentType)
+	_, _ = w.Write(encoded)
+}
+
+func noOutput[In any](run func(context.Context, In) error) func(context.Context, In) (struct{}, error) {
+	return func(ctx context.Context, input In) (struct{}, error) { return struct{}{}, run(ctx, input) }
+}
+
+func analytics[In, Out any](world worlds.World, read func(worlds.Analytics, context.Context, In) (Out, error)) func(context.Context, In) (Out, error) {
+	return func(ctx context.Context, input In) (Out, error) {
+		reader := world.Analytics()
+		if reader == nil {
+			var none Out
+			return none, fmt.Errorf("%w: the World has no analytics", errors.ErrUnsupported)
+		}
+		return read(reader, ctx, input)
 	}
-	mux := http.NewServeMux()
-	prefix = prefixPath(prefix)
-	mux.Handle("POST "+prefix+"/rpc", rpc)
-	mux.Handle("GET "+prefix+streamReadRoute, read)
-	mux.Handle("GET "+prefix+streamSocketRoute, socket)
-	mux.Handle("GET "+prefix+eventsFeedRoute, feed)
-	return mux
 }

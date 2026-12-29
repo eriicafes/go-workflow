@@ -14,7 +14,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	sch "github.com/aws/aws-sdk-go-v2/service/scheduler/types"
-
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
@@ -67,9 +66,6 @@ func (w *World) expireRun(ctx context.Context, id string, record queueRecord) er
 	}
 	return w.deleteQueueRecord(ctx, id)
 }
-
-// expiryMessageID returns the ID of the expiry message of run runID.
-func expiryMessageID(runID worlds.RunID) string { return "expire-" + string(runID) }
 
 // queueReclaim stores the reclaim message of the run runID, whose end is
 // about to commit, due reclaimRecoveryDelay from now, and publishes it. Its
@@ -144,17 +140,12 @@ func (w *World) wake(ctx context.Context, handoffs []worlds.LockHandoff) {
 	}
 }
 
-// reclaimMessageID returns the ID of the reclaim message of run runID.
-func reclaimMessageID(runID worlds.RunID) string { return "reclaim-" + string(runID) }
-
 // purgeRunItems deletes the items of a run's data, which a committed
-// decision purged: the payloads in its event items, which are also its run,
-// step, and hook payloads, and its streams' chunks, leaving each stream
-// empty and closed. It then sets the run's dataPurged. A run that does not
-// exist has nothing to delete.
+// decision purged, leaving each stream empty and closed. A run that does
+// not exist has nothing to delete.
 func (w *World) purgeRunItems(ctx context.Context, runID worlds.RunID) error {
 	var events []map[string]ddb.AttributeValue
-	var streams []map[string]ddb.AttributeValue
+	var streams, writers []map[string]ddb.AttributeValue
 	found := false
 	err := w.query(ctx, &dynamodb.QueryInput{
 		KeyConditionExpression:    awsv2.String("pk = :pk"),
@@ -168,6 +159,8 @@ func (w *World) purgeRunItems(ctx context.Context, runID worlds.RunID) error {
 			events = append(events, item)
 		case strings.HasPrefix(sk, "STREAM#"):
 			streams = append(streams, item)
+		case strings.HasPrefix(sk, "WRITER#"):
+			writers = append(writers, key(read(item, "pk"), sk))
 		}
 		return true
 	})
@@ -214,6 +207,9 @@ func (w *World) purgeRunItems(ctx context.Context, runID worlds.RunID) error {
 			return err
 		}
 	}
+	if err := w.deleteItems(ctx, writers); err != nil {
+		return err
+	}
 	_, err = w.dynamo.UpdateItem(ctx, &dynamodb.UpdateItemInput{
 		TableName:                 awsv2.String(w.config.TableName),
 		Key:                       runKey(string(runID)),
@@ -227,13 +223,9 @@ func (w *World) purgeRunItems(ctx context.Context, runID worlds.RunID) error {
 	return err
 }
 
-// deleteRunItems deletes a run a committed decision deleted, with every
-// item of it: the items of its partition, which hold its events, steps,
-// waits, resumes, start hook rejection, lock calls and streams, the hook,
-// disposal and token items of its hooks that still name it, found from its
-// hook_created events and its META item's hookIds, its flow lease and its
-// reclaim message, then its META item, last, so a deletion cut short is
-// decided again. Lock keys, rate limit keys and lock ticks stay.
+// deleteRunItems deletes every item of a run a committed decision deleted.
+// The META item goes last, so a deletion cut short is decided again. Lock
+// keys, rate limit keys and lock ticks stay.
 func (w *World) deleteRunItems(ctx context.Context, runID worlds.RunID) error {
 	meta, found, err := w.item(ctx, runKey(string(runID)))
 	if err != nil || !found {
@@ -323,3 +315,9 @@ func (w *World) deleteItems(ctx context.Context, keys []map[string]ddb.Attribute
 	}
 	return nil
 }
+
+// expiryMessageID returns the ID of the expiry message of run runID.
+func expiryMessageID(runID worlds.RunID) string { return "expire-" + string(runID) }
+
+// reclaimMessageID returns the ID of the reclaim message of run runID.
+func reclaimMessageID(runID worlds.RunID) string { return "reclaim-" + string(runID) }

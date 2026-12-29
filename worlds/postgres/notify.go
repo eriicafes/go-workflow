@@ -24,6 +24,37 @@ const (
 
 var listenChannels = []string{channelQueue, channelRuns, channelStreams, channelEvents}
 
+// announce sends a committed transaction's notifications. They are best
+// effort: a waiter that misses one finds the change on its next poll, so a
+// failure is ignored. The write returns once a run's end or a stream chunk is
+// announced, and does not wait for the other channels. Notifications sent
+// together share one statement.
+func (w *World) announce(ctx context.Context, pending []notification) {
+	if len(pending) == 0 {
+		return
+	}
+	channels, payloads := make([]string, len(pending)), make([]string, len(pending))
+	await := false
+	for i, n := range pending {
+		channels[i], payloads[i] = n.channel, n.payload
+		await = await || n.channel == channelRuns || n.channel == channelStreams
+	}
+	send := func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, _ = w.pool.Exec(ctx, `SELECT pg_notify(n.channel, n.payload) FROM unnest($1::text[], $2::text[]) AS n(channel, payload)`, channels, payloads)
+	}
+	if await {
+		// The write has committed, so its caller's cancellation does not
+		// hold the announcement back.
+		send(context.WithoutCancel(ctx))
+		return
+	}
+	w.announcing.Go(func() {
+		send(context.Background())
+	})
+}
+
 // notifier owns one LISTEN connection per World and fans notifications out
 // to waiters keyed by channel and payload. Notifications are only wake-ups,
 // because waiters always re-read state and also poll, so a missed one is not
@@ -41,11 +72,6 @@ type notifier struct {
 func newNotifier(pool *pgxpool.Pool) *notifier {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &notifier{pool: pool, ctx: ctx, cancel: cancel, done: make(chan struct{}), waiters: make(map[string]*waiter)}
-}
-
-type waiter struct {
-	ch   chan struct{}
-	refs int
 }
 
 // wait registers interest in the next notification for channel and payload.
@@ -160,7 +186,10 @@ func (n *notifier) listen() error {
 	}
 }
 
-func notifyKey(channel, payload string) string { return channel + ":" + payload }
+type waiter struct {
+	ch   chan struct{}
+	refs int
+}
 
 // notifyingTx is a write transaction of inTx, which holds the notifications
 // of its writes until it commits.
@@ -170,6 +199,14 @@ type notifyingTx struct {
 }
 
 type notification struct{ channel, payload string }
+
+// chunkNotification is the payload of a workflow_event_chunk notification.
+type chunkNotification struct {
+	StreamID string `json:"streamId"`
+	ChunkID  string `json:"chunkId"`
+}
+
+func notifyKey(channel, payload string) string { return channel + ":" + payload }
 
 // notify queues a notification on tx, which announce sends once it commits. A
 // NOTIFY never runs inside the write's transaction, where its failure would
@@ -183,41 +220,4 @@ func notify(tx pgx.Tx, channel, payload string) {
 		}
 	}
 	pending.pending = append(pending.pending, notification{channel, payload})
-}
-
-// announce sends a committed transaction's notifications. They are best
-// effort: a waiter that misses one finds the change on its next poll, so a
-// failure is ignored. The write returns once a run's end or a stream chunk is
-// announced, and does not wait for the other channels. Notifications sent
-// together share one statement.
-func (w *World) announce(ctx context.Context, pending []notification) {
-	if len(pending) == 0 {
-		return
-	}
-	channels, payloads := make([]string, len(pending)), make([]string, len(pending))
-	await := false
-	for i, n := range pending {
-		channels[i], payloads[i] = n.channel, n.payload
-		await = await || n.channel == channelRuns || n.channel == channelStreams
-	}
-	send := func(ctx context.Context) {
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		_, _ = w.pool.Exec(ctx, `SELECT pg_notify(n.channel, n.payload) FROM unnest($1::text[], $2::text[]) AS n(channel, payload)`, channels, payloads)
-	}
-	if await {
-		// The write has committed, so its caller's cancellation does not
-		// hold the announcement back.
-		send(context.WithoutCancel(ctx))
-		return
-	}
-	w.announcing.Go(func() {
-		send(context.Background())
-	})
-}
-
-// chunkNotification is the payload of a workflow_event_chunk notification.
-type chunkNotification struct {
-	StreamID string `json:"streamId"`
-	ChunkID  string `json:"chunkId"`
 }

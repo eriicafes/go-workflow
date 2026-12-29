@@ -235,8 +235,8 @@ func TestStreamReadsFromTheBeginningOnAnInvalidCursor(t *testing.T) {
 func writeThroughWriter(t *testing.T, world *World) []string {
 	t.Helper()
 	ctx := context.Background()
-	runID, err := worlds.CreateRun(ctx, world, worlds.ClientRunsCreateParams{EventRunCreatedRequest: worlds.EventRunCreatedRequest{WorkflowName: "wf", Input: runInput(t)}})
-	if err != nil {
+	runID := worlds.NewRunID()
+	if err := worlds.StartRun(ctx, world, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
 		t.Fatal(err)
 	}
 	writer, err := world.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: worlds.MustUserStreamName(runID, "")})
@@ -246,7 +246,7 @@ func writeThroughWriter(t *testing.T, world *World) []string {
 	// Give the socket time to open, so the writes travel over it when the
 	// backend accepts it.
 	time.Sleep(100 * time.Millisecond)
-	if err := writer.Write(ctx, [][]byte{[]byte("a"), []byte("b")}); err != nil {
+	if err := writer.Write(ctx, 0, [][]byte{[]byte("a"), []byte("b")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := writer.Close(ctx); err != nil {

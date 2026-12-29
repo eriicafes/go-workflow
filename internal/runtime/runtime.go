@@ -85,12 +85,12 @@ func New(world worlds.World, options ...Option) *Runtime {
 // the steps it runs. A result without a Timeout acknowledges the message, one
 // with a Timeout asks for it again, and an error retries it.
 //
-// Execute removes any Client NewClientContext put in ctx, so a run never
-// uses a Client it inherited from the context its delivery runs in.
+// Execute removes any World worlds.NewContext put in ctx, so a run never
+// uses a World it inherited from the context its delivery runs in.
 func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta) (_ worlds.QueueHandlerResult, err error) {
 	ctx, span := r.startDeliverySpan(ctx, message, meta)
 	defer func() { span.end(err) }()
-	ctx = worlds.NewClientContext(ctx, nil)
+	ctx = worlds.NewContext(ctx, nil)
 	var failed failedCalls
 	done, err := r.deliver(ctx, functions, message, meta, &failed)
 	if err != nil {
@@ -499,39 +499,6 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 		return protocol.CommandReply{}, fmt.Errorf("%w: decode native core reply: %w", worlds.ErrInternal, err)
 	}
 	return reply, nil
-}
-
-// methods returns the dotted names of the Workflow SDK World methods world
-// has, by its features, from which the native core takes the members it
-// uses.
-func methods(world worlds.World) []string {
-	declared := world.Features()
-	var methods []string
-	for _, method := range featureMethods {
-		if method.has(declared) {
-			methods = append(methods, method.name)
-		}
-	}
-	return methods
-}
-
-// featureMethods names the Workflow SDK World method each feature stands
-// for.
-var featureMethods = []struct {
-	name string
-	has  func(worlds.Features) bool
-}{
-	{"analytics.*", func(f worlds.Features) bool { return f.Analytics }},
-	{"runs.experimentalSetAttributes", func(f worlds.Features) bool { return f.SetAttributes }},
-	{"runs.deleteDataMany", func(f worlds.Features) bool { return f.DeleteData }},
-	{"regionForRunId", func(f worlds.Features) bool { return f.RegionalRunIDs }},
-	{"events.createBatch", func(f worlds.Features) bool { return f.CreateBatch }},
-	{"getManifest", func(f worlds.Features) bool { return f.Manifest }},
-	{"streams.get", func(f worlds.Features) bool { return f.StreamRead }},
-	{"experimental_usage.*", func(f worlds.Features) bool { return f.Usage }},
-	{"runs.getMany", func(f worlds.Features) bool { return f.GetMany }},
-	{"runs.cancelMany", func(f worlds.Features) bool { return f.CancelMany }},
-	{"events.subscribe", func(f worlds.Features) bool { return f.EventsFeed }},
 }
 
 // maxQueueDelay returns the furthest ahead world's queue takes a message,

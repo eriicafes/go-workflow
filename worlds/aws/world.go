@@ -7,18 +7,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"net/http"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/nativecore"
-	"github.com/eriicafes/go-workflow/worlds/rpc"
-
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 // DefaultDeploymentID is the deployment the World reports when
@@ -44,15 +39,15 @@ const (
 	DefaultMaxRunEndRecords = 20
 )
 
+// keyList is the AWS World's root key list scheme, the one the SDK's
+// Postgres World keys runs with, under its own label.
+var keyList = worlds.EncryptionKeyList{World: "AWS", Env: "WORKFLOW_AWS_ENCRYPTION_KEYS", Label: "workflow-aws"}
+
 // Config configures the AWS World.
 type Config struct {
 	// BaseURL is the app's absolute public URL, its origin and any base
 	// path, which webhook URLs are made under. It is required.
 	BaseURL string
-	// HTTPPrefix is the path RPC serves the client endpoints under, such as
-	// /internal/workflow. Empty uses /v1/workflow, and / serves them at the
-	// root.
-	HTTPPrefix string
 	// TableName is the DynamoDB table, laid out as CreateTable creates it. It
 	// is required.
 	TableName string
@@ -169,52 +164,14 @@ func New(config Config, dynamoClient *dynamodb.Client, sqsClient *sqs.Client) (*
 	return newWorld(config, dynamoClient, sqsClient, schedulerClient)
 }
 
-func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, schedulerClient schedulerAPI) (*World, error) {
-	if config.TableName == "" || config.QueueURL == "" || config.BaseURL == "" {
-		return nil, errors.New("workflow/aws: base URL, table name and queue URL are required")
-	}
-	encryptionKey, err := keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyFunc)
-	if err != nil {
-		return nil, err
-	}
-	if config.BaseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
-		return nil, err
-	}
-	if config.Scheduler != nil && (schedulerClient == nil || config.Scheduler.TargetARN == "" || config.Scheduler.RoleARN == "") {
-		return nil, errors.New("workflow/aws: scheduler requires a client, target ARN, and role ARN")
-	}
-	switch {
-	case config.DataRetention < 0 || config.MetadataRetention < 0:
-		return nil, errors.New("workflow/aws: retention cannot be negative")
-	case config.DataRetention > 0 && config.Scheduler == nil:
-		return nil, errors.New("workflow/aws: DataRetention requires Config.Scheduler")
-	case config.MetadataRetention > 0 && config.Scheduler == nil:
-		return nil, errors.New("workflow/aws: MetadataRetention requires Config.Scheduler")
-	case config.MaxLockWaiters < 0 || config.MaxLockConcurrency < 0 || config.MaxRunEndRecords < 0:
-		return nil, errors.New("workflow/aws: lock and run end limits cannot be negative")
-	}
-	if config.Now == nil {
-		config.Now = time.Now
-	}
-	config.DeploymentID = cmp.Or(config.DeploymentID, DefaultDeploymentID)
-	config.MaxLockWaiters = cmp.Or(config.MaxLockWaiters, DefaultMaxLockWaiters)
-	config.MaxLockConcurrency = cmp.Or(config.MaxLockConcurrency, DefaultMaxLockConcurrency)
-	config.MaxRunEndRecords = cmp.Or(config.MaxRunEndRecords, DefaultMaxRunEndRecords)
-	limits := worlds.StoreLimits{HookRetention: hookRetentionDays * 24 * time.Hour, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: config.DataRetention, MetadataRetention: config.MetadataRetention}
-	nativecore.Preload()
-	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient, encryptionKey: encryptionKey, limits: limits}, nil
-}
-
-// now returns the time the World decides calls by, Config.Now, in UTC.
-func (w *World) now() time.Time { return w.config.Now().UTC() }
-
 // Close does nothing, because the World holds no resources beyond the
 // supplied clients, which the caller keeps owning.
-func (*World) Close()                 {}
-func (w *World) DeploymentID() string { return w.config.DeploymentID }
+func (*World) Close() {}
+
 func (w *World) Analytics() worlds.Analytics {
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }
+
 func (w *World) Capabilities() worlds.Capabilities {
 	return worlds.Capabilities{
 		HookRetention:   &worlds.Active{Active: true},
@@ -252,34 +209,7 @@ func (w *World) Features() worlds.Features {
 	return features
 }
 
-// RPC returns a handler serving the World's RPC and stream endpoints under
-// Config.HTTPPrefix, which clients such as world-remote and the web UI call.
-// They are unauthenticated unless options protect them, such as
-// rpc.WithClientToken.
-func RPC(world *World, options ...rpc.Option) http.Handler {
-	return rpc.Handler(world, world.config.HTTPPrefix, options...)
-}
-
-// Webhook returns the handler of the app's webhook route, worldkit.Webhook,
-// authorized by the hook token in its URL. Mount it at
-// worldkit.WebhookPath+"{token}".
-func Webhook(world *World) http.Handler { return worldkit.Webhook(world) }
-
-// Flow returns the SQS Lambda handler, which executes deliveries with
-// executor. Attach it through an SQS event source mapping with
-// ReportBatchItemFailures enabled. It reports each failed delivery
-// individually, so SQS redelivers only those.
-// It panics with worlds.ErrNoFunctions when executor holds no functions (see
-// worlds.CheckExecutor).
-func Flow(world *World, executor worlds.Executor) func(context.Context, events.SQSEvent) (events.SQSEventResponse, error) {
-	if err := worlds.CheckExecutor(executor); err != nil {
-		panic(err)
-	}
-	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.config.BaseURL))}
-	return func(ctx context.Context, event events.SQSEvent) (events.SQSEventResponse, error) {
-		return world.consume(ctx, bound, event), nil
-	}
-}
+func (w *World) DeploymentID() string { return w.config.DeploymentID }
 
 // EncryptionKeyForRun returns the key of a run's payloads, as
 // Config.EncryptionKeys or Config.EncryptionKeyFunc resolve it, or nil when
@@ -291,6 +221,41 @@ func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, dep
 	return w.encryptionKey(ctx, runID, deploymentID)
 }
 
-// keyList is the AWS World's root key list scheme, the one the SDK's
-// Postgres World keys runs with, under its own label.
-var keyList = worlds.EncryptionKeyList{World: "AWS", Env: "WORKFLOW_AWS_ENCRYPTION_KEYS", Label: "workflow-aws"}
+// now returns the time the World decides calls by, Config.Now, in UTC.
+func (w *World) now() time.Time { return w.config.Now().UTC() }
+
+func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, schedulerClient schedulerAPI) (*World, error) {
+	if config.TableName == "" || config.QueueURL == "" || config.BaseURL == "" {
+		return nil, errors.New("workflow/aws: base URL, table name and queue URL are required")
+	}
+	encryptionKey, err := keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyFunc)
+	if err != nil {
+		return nil, err
+	}
+	if config.BaseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
+		return nil, err
+	}
+	if config.Scheduler != nil && (schedulerClient == nil || config.Scheduler.TargetARN == "" || config.Scheduler.RoleARN == "") {
+		return nil, errors.New("workflow/aws: scheduler requires a client, target ARN, and role ARN")
+	}
+	switch {
+	case config.DataRetention < 0 || config.MetadataRetention < 0:
+		return nil, errors.New("workflow/aws: retention cannot be negative")
+	case config.DataRetention > 0 && config.Scheduler == nil:
+		return nil, errors.New("workflow/aws: DataRetention requires Config.Scheduler")
+	case config.MetadataRetention > 0 && config.Scheduler == nil:
+		return nil, errors.New("workflow/aws: MetadataRetention requires Config.Scheduler")
+	case config.MaxLockWaiters < 0 || config.MaxLockConcurrency < 0 || config.MaxRunEndRecords < 0:
+		return nil, errors.New("workflow/aws: lock and run end limits cannot be negative")
+	}
+	if config.Now == nil {
+		config.Now = time.Now
+	}
+	config.DeploymentID = cmp.Or(config.DeploymentID, DefaultDeploymentID)
+	config.MaxLockWaiters = cmp.Or(config.MaxLockWaiters, DefaultMaxLockWaiters)
+	config.MaxLockConcurrency = cmp.Or(config.MaxLockConcurrency, DefaultMaxLockConcurrency)
+	config.MaxRunEndRecords = cmp.Or(config.MaxRunEndRecords, DefaultMaxRunEndRecords)
+	limits := worlds.StoreLimits{HookRetention: hookRetentionDays * 24 * time.Hour, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: config.DataRetention, MetadataRetention: config.MetadataRetention}
+	nativecore.Preload()
+	return &World{config: config, dynamo: dynamoClient, sqs: sqsClient, scheduler: schedulerClient, encryptionKey: encryptionKey, limits: limits}, nil
+}

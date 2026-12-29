@@ -11,6 +11,7 @@ import (
 	"github.com/eriicafes/go-workflow"
 	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
 	postgresworld "github.com/eriicafes/go-workflow/worlds/postgres"
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
@@ -35,9 +36,10 @@ func main() {
 
 	address := cmp.Or(os.Getenv("WORKFLOW_ADDR"), ":8081")
 	log.Printf("workflow worker listening on %s", address)
-	// The World's RPC serves the app's client, and webhooks reach their runs.
+	// The app reaches the World with remoteworld.Connect and the same
+	// WORKFLOW_REMOTE_TOKEN, and webhooks reach their runs.
 	mux := http.NewServeMux()
-	mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-	mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+	mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()))
 	log.Fatal(http.ListenAndServe(address, mux))
 }

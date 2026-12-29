@@ -26,6 +26,7 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	"github.com/digitallysavvy/go-ai/pkg/telemetry"
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/workflowai"
 	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -268,7 +269,7 @@ func chatWithSteps(t *testing.T, messages []workflowai.ModelMessage) (workflowai
 	t.Helper()
 	world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(ChatWorkflow)))
 	defer world.Close()
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+	ctx := workflow.NewContext(t.Context(), world)
 	run, err := workflow.Start(ctx, Chat{Messages: messages})
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +322,7 @@ func chatSteps(t *testing.T, messages []workflowai.ModelMessage) (workflowai.Res
 	t.Helper()
 	world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(ChatWorkflow)))
 	defer world.Close()
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+	ctx := workflow.NewContext(t.Context(), world)
 	run, err := workflow.Start(ctx, Chat{Messages: messages})
 	if err != nil {
 		t.Fatal(err)
@@ -658,7 +659,7 @@ func TestGenerate(t *testing.T) {
 		setup(toolCalls(call("c1", "getWeather", `{"city":"Lagos"}`)), text("21 degrees."))
 		world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(GenerateWorkflow)))
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, Generate{Prompt: "weather in Lagos?"})
 		if err != nil {
 			t.Fatal(err)
@@ -698,7 +699,7 @@ func TestGenerateDefaultStepLimit(t *testing.T) {
 		setup(responses...)
 		world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(GenerateWorkflow)))
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, Generate{Prompt: "weather in Lagos?"})
 		if err != nil {
 			t.Fatal(err)
@@ -2592,7 +2593,7 @@ func sdkAgentStream(t *testing.T, messages []workflowai.ModelMessage) (workflowa
 	t.Helper()
 	world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(SDKAgentChatWorkflow)))
 	defer world.Close()
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+	ctx := workflow.NewContext(t.Context(), world)
 	run, err := workflow.Start(ctx, SDKAgentChat{Messages: messages})
 	if err != nil {
 		t.Fatal(err)
@@ -2627,7 +2628,7 @@ func sdkAgentSteps(t *testing.T, messages []workflowai.ModelMessage) (workflowai
 	t.Helper()
 	world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(SDKAgentChatWorkflow)))
 	defer world.Close()
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+	ctx := workflow.NewContext(t.Context(), world)
 	run, err := workflow.Start(ctx, SDKAgentChat{Messages: messages})
 	if err != nil {
 		t.Fatal(err)
@@ -4274,7 +4275,7 @@ func TestSDKRunToolCallConcurrencyOrder(t *testing.T) {
 
 						world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(sdkRunWorkflow)))
 						defer world.Close()
-						ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+						ctx := workflow.NewContext(t.Context(), world)
 						run, err := workflow.Start(ctx, input)
 						if err != nil {
 							t.Fatal(err)
@@ -5139,7 +5140,7 @@ func TestSDKRunBoundaryHookPastDeadline(t *testing.T) {
 		testCallOptions.Timeout = 5 * time.Second
 		world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(sdkRunWorkflow)))
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Wait for the user."})
 		if err != nil {
 			t.Fatal(err)
@@ -5177,7 +5178,7 @@ func TestSDKRunBoundaryCancelWhileHookWaits(t *testing.T) {
 		testOptions.Tools = sdkRunHookTools()
 		world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(sdkRunWorkflow)))
 		defer world.Close()
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+		ctx := workflow.NewContext(t.Context(), world)
 		run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Wait for the user."})
 		if err != nil {
 			t.Fatal(err)
@@ -5225,7 +5226,7 @@ func TestSDKRunBoundaryRichResult(t *testing.T) {
 				}
 				world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(sdkRunWorkflow)))
 				defer world.Close()
-				ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+				ctx := workflow.NewContext(t.Context(), world)
 				run, err := workflow.Start(ctx, sdkRunInput{Generate: true, Prompt: "Return rich content."})
 				if err != nil {
 					t.Fatal(err)
@@ -5321,11 +5322,11 @@ type sdkRunInput struct {
 func (sdkRunInput) Workflow(workflowai.Result) {}
 
 var (
-	// sdkRunBefore wraps the workflow's context before the call, for example to
-	// cancel it, and sdkRunAfter runs after the call, for example to wait on
-	// a hook.
+	// sdkRunBefore wraps the workflow's context before the call, for example
+	// to cancel it.
 	sdkRunBefore func(ctx context.Context) (context.Context, error)
-	sdkRunAfter  func(ctx context.Context) error
+	// sdkRunAfter runs after the call, for example to wait on a hook.
+	sdkRunAfter func(ctx context.Context) error
 	// sdkRunEvents records what callbacks and workflow-context tools see. The
 	// workflow resets it, so it holds the events of the run's last replay.
 	sdkRunEvents sdkRunLog
@@ -5373,9 +5374,9 @@ type sdkRunOutcome struct {
 	err    error
 	// steps are the names of the run's steps in order.
 	steps []string
-	// parts are the stream parts of a Stream, and closed reports whether the
-	// stream was closed.
-	parts  []workflowai.ModelCallStreamPart
+	// parts are the stream parts of a Stream.
+	parts []workflowai.ModelCallStreamPart
+	// closed reports whether the stream was closed.
 	closed bool
 }
 
@@ -5405,7 +5406,7 @@ func sdkRunDo(t *testing.T, input sdkRunInput) sdkRunOutcome {
 	t.Helper()
 	world := workflowtest.New(t, workflowtest.WithExecutor(testRegistry(sdkRunWorkflow)))
 	defer world.Close()
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
+	ctx := workflow.NewContext(t.Context(), world)
 	run, err := workflow.Start(ctx, input)
 	if err != nil {
 		t.Fatal(err)
@@ -6218,3 +6219,6 @@ func sdkRunHookTools() workflowai.ToolSet {
 		}),
 	}}
 }
+
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }

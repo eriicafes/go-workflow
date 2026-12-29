@@ -98,12 +98,10 @@ const (
 // does not happen before its timeout.
 var ErrWaitTimeout = errors.New("workflowtest: wait timed out")
 
-// World is a Local World in a test's temporary directory, with a client of
-// it, that executes every delivery in the test's process.
+// World is a Local World in a test's temporary directory that executes every
+// delivery in the test's process.
 type World struct {
 	*localworld.World
-
-	client workflow.Client
 }
 
 // Option sets up a World of New.
@@ -140,17 +138,14 @@ func New(t testing.TB, options ...Option) *World {
 	if err := world.Prepare(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return &World{World: world, client: workflow.NewClient(world)}
+	return &World{World: world}
 }
 
-// Client returns the World's client.
-func (w *World) Client() workflow.Client { return w.client }
-
-// Context returns a copy of ctx that carries the World's client, which
+// Context returns a copy of ctx that carries the World, which
 // workflow.Start, workflow.GetRun, workflow.ResumeHook and a Run's methods
 // read.
 func (w *World) Context(ctx context.Context) context.Context {
-	return workflow.NewContext(ctx, w.client)
+	return workflow.NewContext(ctx, w.World)
 }
 
 // Run is the run a wait helper reads, such as a *workflow.Run of any
