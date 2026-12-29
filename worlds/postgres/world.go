@@ -1,6 +1,6 @@
 // Package postgresworld implements a World on PostgreSQL, for production
 // deployments where any number of application and worker processes share one
-// database. Deliveries are rows in the database, which the processes that
+// database. Deliveries are Graphile Worker jobs, which the processes that
 // call Start claim and execute in process with the executor Open is given,
 // or, without one, post to the app's flow route, which Flow serves.
 package postgresworld
@@ -10,14 +10,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -34,6 +37,10 @@ const (
 	// for a child run holds its delivery meanwhile, so a low limit starves
 	// workflows that fan out.
 	defaultConcurrency = 50
+	// defaultJobPrefix is Config.JobPrefix's default.
+	defaultJobPrefix = "workflow_"
+	// defaultJobLockStale is Config.JobLockStale's default.
+	defaultJobLockStale = 5 * time.Minute
 )
 
 // keyList is the Postgres World's root key list scheme, as the SDK's
@@ -57,6 +64,14 @@ type Config struct {
 	// Schema is the schema the World's tables live in, created when missing.
 	// Empty uses workflow.
 	Schema string
+	// GraphileSchema is the schema Graphile Worker's tables live in, created
+	// when missing. Empty uses GRAPHILE_WORKER_SCHEMA, or graphile_worker.
+	GraphileSchema string
+	// JobPrefix starts the names of the World's Graphile Worker tasks. Apps
+	// that share a database need prefixes of their own, which keep their
+	// deliveries, startup recovery, retention, rate limits and locks apart.
+	// Empty uses WORKFLOW_POSTGRES_JOB_PREFIX, or workflow_.
+	JobPrefix string
 	// HookRetentionLimit caps a hook's token retention. Zero uses
 	// WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS, or 30 days.
 	HookRetentionLimit time.Duration
@@ -67,10 +82,13 @@ type Config struct {
 	// QueueConcurrency is the most deliveries the World executes at once
 	// once started. Zero uses WORKFLOW_POSTGRES_WORKER_CONCURRENCY, or 50.
 	QueueConcurrency int
-	// LeaseDuration is how long a claimed delivery stays hidden from other
-	// processes. The process renews it while executing, so it only bounds how
-	// soon a crashed process's delivery is retried. Zero uses 1 minute.
-	LeaseDuration time.Duration
+	// JobLockStale is how long the lock of a delivery may go unrenewed
+	// before another process releases it for redelivery. A process renews the
+	// locks of the deliveries it executes, so it only bounds how soon a crashed
+	// process's deliveries are retried. Zero uses
+	// WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS, or 5 minutes, and a negative
+	// value, like the variable's 0, neither renews nor releases locks.
+	JobLockStale time.Duration
 	// DataRetention is how long after a run finishes its data is deleted:
 	// its inputs, outputs, errors, event payloads, hook metadata and stream
 	// chunks. The run's rows are kept and read as expired. Zero uses
@@ -116,15 +134,17 @@ type Config struct {
 	// DisableRecoverActiveRuns leaves the active runs alone when the World
 	// starts, rather than queueing a flow for each of them again.
 	DisableRecoverActiveRuns bool
-	// DeploymentID is the deployment the World reports: runs started without
-	// one record it, and with DeploymentAffinity their deliveries are
-	// addressed to it. Empty uses "postgres".
+	// DeploymentID pins each run to the deployment that started it: the
+	// World then executes only the deliveries of its own deployment's runs,
+	// and leaves those of others to their Worlds. It holds letters, digits, ".",
+	// "-", "_" and "@", and isn't "postgres". Empty uses
+	// WORKFLOW_POSTGRES_DEPLOYMENT_ID, or leaves runs unpinned, reporting the
+	// deployment "postgres".
 	DeploymentID string
 	// DeploymentAffinity declares that the World's executor delivers each
 	// delivery to the deployment its QueueMeta.DeploymentID names, as a
-	// remoteworld.Executor with a FlowURLFunc does. Runs then replay only on
-	// the deployment they are pinned to. Leave it unset when the World's
-	// deliveries all execute in one place.
+	// remoteworld.Executor with a FlowURLFunc does. The World then executes the
+	// deliveries of every deployment, and DeploymentID only names its own.
 	DeploymentAffinity bool
 	// Now returns the time the World decides calls by, such as the time it
 	// records an event at or a lock's lease expires by. Nil uses time.Now.
@@ -138,6 +158,7 @@ type Config struct {
 type World struct {
 	qualifier
 	pool     *pgxpool.Pool
+	jobs     *graphile.Queue
 	ownsPool bool
 	baseURL  string
 	flowURL  string
@@ -152,8 +173,15 @@ type World struct {
 	encryptionKey worlds.EncryptionKeyFunc
 	interval      time.Duration
 	concurrency   int
-	lease         time.Duration
-	notifier      *notifier
+	jobLockStale  time.Duration
+	// appPrefix is Config.JobPrefix: the scope of the World's rate limit and
+	// lock keys, and of its retention. jobPrefix adds the deployment when each
+	// has its own workers, and flowsTask is the task the World's workers take
+	// jobs of.
+	appPrefix, jobPrefix, flowsTask string
+	// delivered are the idempotency keys the World delivered.
+	delivered deliveredKeys
+	notifier  *notifier
 	// announcing tracks the notifications sent after commits, which Close
 	// waits for.
 	announcing sync.WaitGroup
@@ -166,8 +194,10 @@ type World struct {
 	disableRecoverActiveRuns bool
 	// deploymentID is Config.DeploymentID, or its default.
 	deploymentID string
-	// deploymentAffinity is Config.DeploymentAffinity.
+	// deploymentAffinity is Config.DeploymentAffinity, and pinned reports
+	// that Config.DeploymentID is set.
 	deploymentAffinity bool
+	pinned             bool
 	// clock is Config.Now.
 	clock func() time.Time
 	// recovery guards recovered, which is set once the World recovered the
@@ -237,8 +267,16 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	if config.QueueConcurrency <= 0 {
 		config.QueueConcurrency = cmp.Or(positiveIntEnv("WORKFLOW_POSTGRES_WORKER_CONCURRENCY"), defaultConcurrency)
 	}
-	if config.LeaseDuration <= 0 {
-		config.LeaseDuration = time.Minute
+	if config.JobLockStale == 0 {
+		config.JobLockStale = jobLockStaleEnv()
+	}
+	config.JobPrefix = cmp.Or(config.JobPrefix, strings.TrimSpace(os.Getenv("WORKFLOW_POSTGRES_JOB_PREFIX")), defaultJobPrefix)
+	config.DeploymentID = cmp.Or(config.DeploymentID, strings.TrimSpace(os.Getenv("WORKFLOW_POSTGRES_DEPLOYMENT_ID")))
+	jobPrefix := config.JobPrefix
+	if config.DeploymentID != "" && !config.DeploymentAffinity {
+		if jobPrefix, err = deploymentPrefix(config.JobPrefix, config.DeploymentID); err != nil {
+			return nil, err
+		}
 	}
 	dataRetention, err := retentionSetting("DataRetention", dataRetentionEnv, config.DataRetention)
 	if err != nil {
@@ -254,7 +292,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	}
 	// The native core compiles while the schema migrates.
 	nativecore.Preload()
-	schema := newQualifier(cmp.Or(config.Schema, defaultSchema))
+	schema := newQualifier(cmp.Or(config.Schema, defaultSchema), cmp.Or(config.GraphileSchema, os.Getenv("GRAPHILE_WORKER_SCHEMA"), graphile.DefaultSchema))
 	if err := migrate(ctx, pool, schema); err != nil {
 		return nil, err
 	}
@@ -271,17 +309,23 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 		limits:                   worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, MetadataRetention: metadataRetention},
 		dataRetention:            dataRetention,
 		pool:                     pool,
+		jobs:                     graphile.New(pool, schema.graphileName),
 		baseURL:                  baseURL,
 		flowURL:                  flowURL,
 		queueKey:                 queueKey,
 		encryptionKey:            encryptionKey,
 		interval:                 config.PollInterval,
 		concurrency:              config.QueueConcurrency,
-		lease:                    config.LeaseDuration,
+		jobLockStale:             config.JobLockStale,
+		appPrefix:                config.JobPrefix,
+		jobPrefix:                jobPrefix,
+		flowsTask:                jobPrefix + "flows",
+		delivered:                deliveredKeys{inflight: map[string]chan struct{}{}, completed: map[string]bool{}},
 		notifier:                 newNotifier(pool),
 		disableRecoverActiveRuns: config.DisableRecoverActiveRuns,
 		deploymentID:             cmp.Or(config.DeploymentID, DefaultDeploymentID),
 		deploymentAffinity:       config.DeploymentAffinity,
+		pinned:                   config.DeploymentID != "",
 		clock:                    clock,
 	}
 	world.execute = worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.baseURL))}.Execute
@@ -314,6 +358,7 @@ func (w *World) Start(ctx context.Context) error {
 	ctx, w.stop = context.WithCancel(ctx)
 	w.started = true
 	w.workers.Go(func() { w.work(ctx) })
+	w.workers.Go(func() { w.maintain(ctx) })
 	if w.dataRetention > 0 || w.limits.MetadataRetention > 0 {
 		w.workers.Go(func() { w.retentionLoop(ctx) })
 	}
@@ -364,7 +409,7 @@ func (w *World) Capabilities() worlds.Capabilities {
 		Locks:              true,
 		HookResumeDedup:    true,
 		HookForceClaim:     true,
-		DeploymentAffinity: w.deploymentAffinity,
+		DeploymentAffinity: w.deploymentAffinity || w.pinned,
 	}
 }
 
@@ -394,6 +439,21 @@ func positiveIntEnv(name string) int {
 		return 0
 	}
 	return value
+}
+
+// jobLockStaleEnv returns Config.JobLockStale's default. A value of
+// WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS that is neither 0 nor at least 1
+// is ignored.
+func jobLockStaleEnv() time.Duration {
+	seconds, err := strconv.ParseFloat(os.Getenv("WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS"), 64)
+	switch {
+	case err == nil && seconds == 0:
+		return -1
+	case err == nil && seconds >= 1 && seconds <= math.MaxInt32:
+		return time.Duration(seconds) * time.Second
+	default:
+		return defaultJobLockStale
+	}
 }
 
 // hookRetentionLimit returns the cap on a hook's token retention:

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/eriicafes/go-workflow/internal/migration"
+	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -24,24 +25,27 @@ var migrationFiles embed.FS
 // run the first n.
 var migrations = migration.MustLoad(migrationFiles)
 
-// qualifier rewrites the "workflow." of the World's statements to its
-// schema. scope is the schema's name, the scope of the World's rate limit
-// and lock keys.
-type qualifier struct{ prefix, scope string }
+// qualifier rewrites the "workflow." and "graphile_worker." of the World's
+// statements to its schema and Graphile Worker's, which it holds quoted and
+// with the dot, and the name of Graphile Worker's.
+type qualifier struct{ schema, graphile, graphileName string }
 
-func newQualifier(schema string) qualifier {
-	return qualifier{prefix: pgx.Identifier{schema}.Sanitize() + ".", scope: schema}
+func newQualifier(schema, graphileSchema string) qualifier {
+	return qualifier{schema: pgx.Identifier{schema}.Sanitize() + ".", graphile: pgx.Identifier{graphileSchema}.Sanitize() + ".", graphileName: graphileSchema}
 }
 
-// q returns statement naming the World's schema.
+// q returns statement naming the World's schemas.
 func (s qualifier) q(statement string) string {
-	if s.prefix == `"`+defaultSchema+`".` {
-		return statement
+	if s.schema != `"`+defaultSchema+`".` {
+		statement = strings.ReplaceAll(statement, defaultSchema+".", s.schema)
 	}
-	return strings.ReplaceAll(statement, "workflow.", s.prefix)
+	if s.graphile != `"`+graphile.DefaultSchema+`".` {
+		statement = strings.ReplaceAll(statement, graphile.DefaultSchema+".", s.graphile)
+	}
+	return statement
 }
 
-// migrate creates the schema and applies pending migrations in one
+// migrate creates the schemas and applies pending migrations in one
 // transaction under a transaction-scoped advisory lock, so concurrent
 // processes migrate once.
 func migrate(ctx context.Context, pool *pgxpool.Pool, schema qualifier) error {
@@ -49,7 +53,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, schema qualifier) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaLockKey); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+strings.TrimSuffix(schema.prefix, ".")); err != nil {
+		if _, err := tx.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+strings.TrimSuffix(schema.schema, ".")); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, schema.q(`CREATE TABLE IF NOT EXISTS workflow.workflow_schema_version (
@@ -73,7 +77,7 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, schema qualifier) error {
 				return err
 			}
 		}
-		return nil
+		return graphile.Migrate(ctx, tx, schema.graphileName)
 	})
 	if err != nil {
 		return fmt.Errorf("workflow/postgres: migrate: %w", err)

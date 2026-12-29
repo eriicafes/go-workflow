@@ -104,10 +104,18 @@ func TestConfigDefaults(t *testing.T) {
 		t.Cleanup(world.Close)
 		return world
 	}
+	t.Setenv("GRAPHILE_WORKER_SCHEMA", schema+"_jobs")
+	t.Setenv("WORKFLOW_POSTGRES_JOB_PREFIX", "")
+	t.Setenv("WORKFLOW_POSTGRES_DEPLOYMENT_ID", "")
 	t.Setenv("WORKFLOW_POSTGRES_POLL_INTERVAL_MS", "")
 	t.Setenv("WORKFLOW_POSTGRES_WORKER_CONCURRENCY", "")
-	if world := open(); world.interval != 500*time.Millisecond || world.concurrency != 50 {
-		t.Fatalf("defaults = %v, %d", world.interval, world.concurrency)
+	if world := open(); world.interval != 500*time.Millisecond || world.concurrency != 50 || world.flowsTask != "workflow_flows" || world.appPrefix != "workflow_" {
+		t.Fatalf("defaults = %v, %d, %q, %q", world.interval, world.concurrency, world.flowsTask, world.appPrefix)
+	}
+	t.Setenv("WORKFLOW_POSTGRES_JOB_PREFIX", "app_")
+	t.Setenv("WORKFLOW_POSTGRES_DEPLOYMENT_ID", "dpl_1")
+	if world := open(); world.flowsTask != "app_dpl_1_flows" || world.appPrefix != "app_" {
+		t.Fatalf("task from the environment = %q, prefix %q", world.flowsTask, world.appPrefix)
 	}
 	t.Setenv("WORKFLOW_POSTGRES_POLL_INTERVAL_MS", "125")
 	t.Setenv("WORKFLOW_POSTGRES_WORKER_CONCURRENCY", "7")
@@ -119,6 +127,15 @@ func TestConfigDefaults(t *testing.T) {
 	t.Setenv("WORKFLOW_POSTGRES_WORKER_CONCURRENCY", "-1")
 	if world := open(); world.interval != 500*time.Millisecond || world.concurrency != 50 {
 		t.Fatalf("defaults over an invalid environment = %v, %d", world.interval, world.concurrency)
+	}
+}
+
+func TestJobLockStaleDefaults(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": 5 * time.Minute, "0": -1, "8": 8 * time.Second, "0.5": 5 * time.Minute, "-3": 5 * time.Minute, "soon": 5 * time.Minute} {
+		t.Setenv("WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS", value)
+		if got := jobLockStaleEnv(); got != want {
+			t.Errorf("default for %q = %v, want %v", value, got, want)
+		}
 	}
 }
 
@@ -181,7 +198,7 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 	// Deliveries may still be settling after the runs turned terminal.
 	var pending int
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_queue`).Scan(&pending); err != nil {
+		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM _private_jobs`).Scan(&pending); err != nil {
 			t.Fatal(err)
 		}
 		if pending == 0 {
@@ -218,7 +235,7 @@ func TestStartBacksOffFailedDelivery(t *testing.T) {
 	var notBefore time.Time
 	var leased bool
 	for time.Now().Before(deadline) {
-		if err := world.pool.QueryRow(ctx, `SELECT deliveries, not_before, lease_until IS NOT NULL FROM workflow_queue WHERE id = $1`, queued.MessageID).Scan(&attempts, &notBefore, &leased); err != nil {
+		if err := world.pool.QueryRow(ctx, `SELECT attempts, run_at, locked_at IS NOT NULL FROM _private_jobs WHERE key = $1`, queued.MessageID).Scan(&attempts, &notBefore, &leased); err != nil {
 			t.Fatal(err)
 		}
 		if attempts == 1 && !leased {
@@ -230,7 +247,7 @@ func TestStartBacksOffFailedDelivery(t *testing.T) {
 		t.Fatalf("after failure attempts=%d leased=%v notBefore in %v", attempts, leased, time.Until(notBefore))
 	}
 	time.Sleep(200 * time.Millisecond)
-	if err := world.pool.QueryRow(ctx, `SELECT deliveries FROM workflow_queue WHERE id = $1`, queued.MessageID).Scan(&attempts); err != nil || attempts != 1 {
+	if err := world.pool.QueryRow(ctx, `SELECT attempts FROM _private_jobs WHERE key = $1`, queued.MessageID).Scan(&attempts); err != nil || attempts != 1 {
 		t.Fatalf("redelivered before backoff: attempts=%d err=%v", attempts, err)
 	}
 }
@@ -346,7 +363,7 @@ func testSchema(t testing.TB) (string, string) {
 			return
 		}
 		defer conn.Close(ctx)
-		if _, err := conn.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+		if _, err := conn.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+", "+schema+"_jobs CASCADE"); err != nil {
 			t.Error(err)
 		}
 	})
@@ -359,7 +376,7 @@ func testPool(t testing.TB, url, schema string) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config.ConnConfig.RuntimeParams["search_path"] = schema
+	config.ConnConfig.RuntimeParams["search_path"] = schema + "," + schema + "_jobs"
 	config.MaxConns = 4
 	pool, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {
@@ -391,8 +408,8 @@ func openWorld(t testing.TB, pool *pgxpool.Pool, config Config, executor worlds.
 	t.Helper()
 	config.BaseURL = testBaseURL
 	if config.Schema == "" {
-		// The tests' tables live in the pool's test schema.
-		config.Schema = pool.Config().ConnConfig.RuntimeParams["search_path"]
+		// The tests' tables live in the pool's test schemas.
+		config.Schema, config.GraphileSchema, _ = strings.Cut(pool.Config().ConnConfig.RuntimeParams["search_path"], ",")
 	}
 	if config.PollInterval == 0 {
 		config.PollInterval = 50 * time.Millisecond
@@ -435,7 +452,7 @@ func TestSDKOpenReadsTheURLFromTheEnvironment(t *testing.T) {
 	url, schema := testSchema(t)
 	open := func() error {
 		t.Helper()
-		world, err := Open(context.Background(), Config{BaseURL: testBaseURL, Schema: schema}, nil)
+		world, err := Open(context.Background(), Config{BaseURL: testBaseURL, Schema: schema, GraphileSchema: schema + "_jobs"}, nil)
 		if err == nil {
 			world.Close()
 		}
@@ -462,7 +479,7 @@ func TestSDKPollIntervalDefaultsAndOverride(t *testing.T) {
 	pool := testPool(t, url, schema)
 	t.Setenv("WORKFLOW_POSTGRES_POLL_INTERVAL_MS", "")
 	for configured, want := range map[time.Duration]time.Duration{0: 500 * time.Millisecond, 2 * time.Second: 2 * time.Second} {
-		world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema, PollInterval: configured}, nil)
+		world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema, GraphileSchema: schema + "_jobs", PollInterval: configured}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -478,7 +495,7 @@ func TestSDKCloseLeavesACallerOwnedPoolOpen(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
 	pool := testPool(t, url, schema)
-	world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema}, nil)
+	world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema, GraphileSchema: schema + "_jobs"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +540,7 @@ func TestNewResolvesRunKeysFromItsKeyList(t *testing.T) {
 	}
 
 	t.Setenv("WORKFLOW_POSTGRES_ENCRYPTION_KEYS", `[{"id":"k1"}]`)
-	if _, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema}, nil); err == nil {
+	if _, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema, GraphileSchema: schema + "_jobs"}, nil); err == nil {
 		t.Fatal("New with a malformed key list succeeded")
 	}
 }

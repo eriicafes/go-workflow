@@ -232,7 +232,7 @@ func (w *World) streamRun(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (e
 // lockStream takes the stream's write lock and returns its last chunk ID and
 // whether it is closed.
 func (w *World) lockStream(ctx context.Context, tx pgx.Tx, name string) (string, bool, error) {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, w.prefix+streamKey(name)); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, w.schema+streamKey(name)); err != nil {
 		return "", false, err
 	}
 	var last *string

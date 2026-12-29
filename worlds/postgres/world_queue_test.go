@@ -2,6 +2,7 @@ package postgresworld
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -13,25 +14,14 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
+	"github.com/jackc/pgx/v5"
 )
-
-func TestBackoff(t *testing.T) {
-	// The delay is e^attempts seconds over the first ten attempts.
-	cases := map[int]float64{0: math.E, 1: math.E, 2: math.Exp(2), 3: math.Exp(3), 9: math.Exp(9), 10: math.Exp(10), 11: math.Exp(10), 1000: math.Exp(10)}
-	for attempts, seconds := range cases {
-		want := time.Duration(seconds * float64(time.Second))
-		if got := backoff(attempts); got != want {
-			t.Errorf("backoff(%d) = %v, want %v", attempts, got, want)
-		}
-	}
-	if longest := backoff(73); longest < 6*time.Hour || longest > 7*time.Hour {
-		t.Errorf("longest backoff = %v, want about 6 hours", longest)
-	}
-}
 
 func TestQueueRoundTripsEveryField(t *testing.T) {
 	t.Parallel()
-	world := newTestWorld(t)
+	url, schema := testSchema(t)
+	world := testWorld(t, testPool(t, url, schema), Config{DeploymentAffinity: true})
 	ctx := context.Background()
 	due := time.Now().Add(-time.Second).UTC().Round(time.Millisecond)
 	resumeAt, hopAt := due.Add(time.Hour), due
@@ -51,24 +41,28 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := world.claim(ctx, 10)
+	claimed, err := world.claimJobs(ctx, 10)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
 	if !strings.HasPrefix(queued.MessageID, "msg_") {
 		t.Fatalf("message ID %q, want msg_<ULID>", queued.MessageID)
 	}
-	got := claimed[0]
-	if !reflect.DeepEqual(got.stored.Message, want.Message) || got.stored.Opts != want.Opts {
-		t.Fatalf("claimed message = %#v %#v\nwant %#v %#v", got.stored.Message.WorkflowInvoke, got.stored.Opts, want.Message.WorkflowInvoke, want.Opts)
+	var message worlds.QueuePayload
+	var meta worlds.QueueMeta
+	deliverWith(ctx, world, func(_ context.Context, delivered worlds.QueuePayload, deliveredMeta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		message, meta = delivered, deliveredMeta
+		return worlds.QueueHandlerResult{}, nil
+	}, claimed[0])
+	if !reflect.DeepEqual(message, want.Message) {
+		t.Fatalf("delivered message = %#v\nwant %#v", message.WorkflowInvoke, want.Message.WorkflowInvoke)
 	}
-	// The World stamps when the message was queued.
-	if created := got.meta.CreatedAt; created.IsZero() || time.Since(created) > time.Minute {
-		t.Fatalf("CreatedAt = %s", created)
+	if meta.CreatedAt.IsZero() || time.Since(meta.CreatedAt) > time.Minute || time.Since(meta.InvocationStartedAt) > time.Minute {
+		t.Fatalf("CreatedAt = %s, InvocationStartedAt = %s", meta.CreatedAt, meta.InvocationStartedAt)
 	}
-	wantMeta := worlds.QueueMeta{QueueName: want.QueueName, MessageID: queued.MessageID, Attempt: 1, CreatedAt: got.meta.CreatedAt, DeliveryCount: 1, DeploymentID: "dpl_1"}
-	if got.meta != wantMeta {
-		t.Fatalf("meta = %#v, want %#v", got.meta, wantMeta)
+	wantMeta := worlds.QueueMeta{QueueName: want.QueueName, MessageID: queued.MessageID, Attempt: 1, CreatedAt: meta.CreatedAt, DeliveryCount: 1, DeploymentID: "dpl_1", InvocationStartedAt: meta.InvocationStartedAt}
+	if meta != wantMeta {
+		t.Fatalf("meta = %#v, want %#v", meta, wantMeta)
 	}
 }
 
@@ -82,45 +76,53 @@ func TestQueueHoldsAMessageForItsDelay(t *testing.T) {
 	if _, err := world.Queue(ctx, input); err != nil {
 		t.Fatal(err)
 	}
-	if claimed, err := world.claim(ctx, 10); err != nil || len(claimed) != 0 {
+	if claimed, err := world.claimJobs(ctx, 10); err != nil || len(claimed) != 0 {
 		t.Fatalf("claimed before the delay = %#v err=%v", claimed, err)
 	}
 }
 
+// TestQueueDeduplicatesByIdempotencyKey checks a keyed message is stored
+// once while a job holds its key, executing included, and that a message of
+// an earlier run instead replaces the one queued and keeps when it is due.
 func TestQueueDeduplicatesByIdempotencyKey(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
 	ctx := context.Background()
-	first, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{IdempotencyKey: "key"}))
+	keyed := func(specVersion int, delay time.Duration) worlds.QueueInput {
+		return invokeInput(worlds.WorkflowInvokePayload{RunID: runA, RunSpecVersion: specVersion}, worlds.QueueOptions{IdempotencyKey: fmt.Sprint("key-", specVersion), Delay: delay})
+	}
+	first, err := world.Queue(ctx, keyed(9, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The key belongs to its run, and conformance checks the rest of the
-	// contract.
-	other, err := world.Queue(ctx, flowInput("wrun_b", worlds.QueueOptions{IdempotencyKey: "key"}))
-	if err != nil || other.MessageID == first.MessageID {
-		t.Fatalf("same key in another run = %#v err=%v", other, err)
-	}
-	// An executing message still deduplicates.
-	claimed, err := world.claim(ctx, 10)
-	if err != nil || !slices.ContainsFunc(claimed, func(item delivery) bool { return item.id == first.MessageID }) {
+	claimed, err := world.claimJobs(ctx, 10)
+	if err != nil || len(claimed) != 1 || claimed[0].data.MessageID != first.MessageID {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
-	if again, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{IdempotencyKey: "key"})); err != nil || again.MessageID != first.MessageID {
+	if again, err := world.Queue(ctx, keyed(9, 0)); err != nil || again.MessageID != first.MessageID || jobCount(t, world) != 1 {
 		t.Fatalf("key while executing = %#v err=%v", again, err)
 	}
-	// Once the message is gone, the key queues a new one.
-	if _, err := world.pool.Exec(ctx, `DELETE FROM workflow_queue WHERE id = $1`, first.MessageID); err != nil {
+	if _, err := world.jobs.Complete(ctx, claimed[0].Job); err != nil {
 		t.Fatal(err)
 	}
-	if fresh, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{IdempotencyKey: "key"})); err != nil || fresh.MessageID == first.MessageID {
-		t.Fatalf("key after delete = %#v err=%v", fresh, err)
+	if fresh, err := world.Queue(ctx, keyed(9, time.Hour)); err != nil || fresh.MessageID == first.MessageID {
+		t.Fatalf("key after its job completed = %#v err=%v", fresh, err)
+	}
+	earlier, err := world.Queue(ctx, keyed(8, time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replaced, err := world.Queue(ctx, keyed(8, 0)); err != nil || replaced.MessageID == earlier.MessageID || jobCount(t, world) != 2 {
+		t.Fatalf("key of a spec 8 run = %#v err=%v", replaced, err)
+	}
+	if claimed, err := world.claimJobs(ctx, 10); err != nil || len(claimed) != 0 {
+		t.Fatalf("claimed before the first message was due = %#v err=%v", claimed, err)
 	}
 }
 
 // TestQueueKeepsAMessagePastItsRetention checks a message does not expire:
-// past its Retention it is still claimed, with its Retention, and still
-// holds its idempotency key.
+// past its Retention it is still claimed, and still holds its idempotency
+// key.
 func TestQueueKeepsAMessagePastItsRetention(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
@@ -133,13 +135,12 @@ func TestQueueKeepsAMessagePastItsRetention(t *testing.T) {
 	if repeat, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{IdempotencyKey: "key"})); err != nil || repeat.MessageID != queued.MessageID {
 		t.Fatalf("key past the retention = %#v err=%v, want message %s", repeat, err, queued.MessageID)
 	}
-	claimed, err := world.claim(ctx, 10)
-	if err != nil || len(claimed) != 1 || claimed[0].id != queued.MessageID || claimed[0].stored.Opts.Retention != time.Millisecond {
+	claimed, err := world.claimJobs(ctx, 10)
+	if err != nil || len(claimed) != 1 || claimed[0].data.MessageID != queued.MessageID {
 		t.Fatalf("claimed past the retention = %#v err=%v", claimed, err)
 	}
 }
 
-// executorFunc executes deliveries with a function.
 // executorFunc executes a delivery in place of the World's executor.
 type executorFunc = func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 
@@ -166,7 +167,7 @@ func redeliver(timeout time.Duration) outcome { return outcome{result: worlds.Re
 
 // flowInput returns the input of a flow message of runID.
 func flowInput(runID worlds.RunID, opts worlds.QueueOptions) worlds.QueueInput {
-	return invokeInput(worlds.WorkflowInvokePayload{RunID: runID}, opts)
+	return invokeInput(worlds.WorkflowInvokePayload{RunID: runID, RunSpecVersion: worlds.SpecVersion}, opts)
 }
 
 // invokeInput returns the input of a run's message.
@@ -213,61 +214,14 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 			t.Errorf("delivery %d: message %s count %d attempt %d, want %s %v", index, meta.MessageID, meta.DeliveryCount, meta.Attempt, queued.MessageID, wantCounts[index])
 		}
 	}
-	var rows int
-	if err := world.pool.QueryRow(ctx, `SELECT count(*) FROM workflow_queue`).Scan(&rows); err != nil || rows != 0 {
-		t.Fatalf("rows after success = %d err=%v", rows, err)
-	}
-}
-
-func TestClaimHoldsAFlowWhileAnotherOfItsRunRuns(t *testing.T) {
-	t.Parallel()
-	world := newTestWorld(t)
-	ctx := context.Background()
-	resumeAt, hopAt := time.Now().Add(time.Hour), time.Now()
-	ids := map[string]string{}
-	for name, input := range map[string]worlds.QueueInput{
-		"flowA1": flowInput(runA, worlds.QueueOptions{IdempotencyKey: "1"}),
-		"flowA2": flowInput(runA, worlds.QueueOptions{IdempotencyKey: "2"}),
-		"stepA":  invokeInput(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_a"}, worlds.QueueOptions{}),
-		"hopA":   invokeInput(worlds.WorkflowInvokePayload{RunID: runA, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait", ResumeAt: &resumeAt, HopAt: &hopAt}}, worlds.QueueOptions{}),
-		"flowB":  flowInput("wrun_b", worlds.QueueOptions{}),
-	} {
-		queued, err := world.Queue(ctx, input)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids[queued.MessageID] = name
-	}
-	claimed, err := world.claim(ctx, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]bool{}
-	var flowA delivery
-	for _, item := range claimed {
-		names[ids[item.id]] = true
-		if name := ids[item.id]; name == "flowA1" || name == "flowA2" {
-			flowA = item
-		}
-	}
-	if len(claimed) != 4 || !names["stepA"] || !names["hopA"] || !names["flowB"] || names["flowA1"] == names["flowA2"] {
-		t.Fatalf("first claim = %v", names)
-	}
-	if again, err := world.claim(ctx, 10); err != nil || len(again) != 0 {
-		t.Fatalf("flow claimed while another flow of its run executes: %#v err=%v", again, err)
-	}
-	deliverWith(ctx, world, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-		return worlds.QueueHandlerResult{}, nil
-	}), flowA)
-	again, err := world.claim(ctx, 10)
-	if err != nil || len(again) != 1 || again[0].id == flowA.id || !again[0].stored.Message.SerializedFlow() || again[0].stored.Message.RunID() != runA {
-		t.Fatalf("claim after flow finished = %#v err=%v", again, err)
+	if jobs := jobCount(t, world); jobs != 0 {
+		t.Fatalf("jobs after success = %d", jobs)
 	}
 }
 
 // TestQueueDeliversOneFlowOfARunAtATime runs workers in two Worlds and checks
 // two flows of one run never execute at once, while step deliveries run beside
-// them.
+// them, and that every message is settled.
 func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
@@ -287,8 +241,7 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 		}
 	}
 	var mu sync.Mutex
-	runningFlows, runningSteps, maxFlows, maxSteps, finished := 0, 0, 0, 0, 0
-	done := make(chan struct{})
+	runningFlows, runningSteps, maxFlows, maxSteps := 0, 0, 0, 0
 	execute := executorFunc(func(_ context.Context, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		mu.Lock()
 		if message.SerializedFlow() {
@@ -307,17 +260,14 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 		} else {
 			runningSteps--
 		}
-		if finished++; finished == flows+steps {
-			close(done)
-		}
 		return worlds.QueueHandlerResult{}, nil
 	})
 	workerCtx, stop := context.WithCancel(ctx)
 	stoppedA, stoppedB := runWork(workerCtx, a, execute, 4), runWork(workerCtx, b, execute, 4)
-	select {
-	case <-done:
-	case <-time.After(20 * time.Second):
-		t.Fatal("deliveries did not finish")
+	for deadline := time.Now().Add(20 * time.Second); jobCount(t, a) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("deliveries did not finish")
+		}
 	}
 	stop()
 	<-stoppedA
@@ -327,55 +277,16 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 	}
 }
 
-// TestQueueDeliversOneMessageOfALockTickAtATime queues a lock tick's
-// messages for two grid points, deduplicated by their keys, and checks one
-// is claimed at a time.
-func TestQueueDeliversOneMessageOfALockTickAtATime(t *testing.T) {
-	t.Parallel()
-	world := newTestWorld(t)
-	ctx := context.Background()
-	const id = "lk:tick"
-	queueName := worlds.LockTickQueueName(worlds.WorkflowQueueName("wf"))
-	var ids []string
-	for _, point := range []time.Time{worlds.LockTickGridTime(time.Now()), worlds.LockTickGridTime(time.Now().Add(time.Minute)), worlds.LockTickGridTime(time.Now())} {
-		key, _ := worlds.LockTickMessageKeys(id, point)
-		queued, err := world.Queue(ctx, worlds.QueueInput{QueueName: queueName, Message: worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: id, DeploymentID: "dpl_1"}}, Opts: worlds.QueueOptions{IdempotencyKey: key}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, queued.MessageID)
-	}
-	if ids[0] != ids[2] || ids[0] == ids[1] || queueRows(t, world) != 2 {
-		t.Fatalf("tick messages = %v, rows %d", ids, queueRows(t, world))
-	}
-	if _, err := world.pool.Exec(ctx, `UPDATE workflow_queue SET not_before = now() - interval '1 second'`); err != nil {
-		t.Fatal(err)
-	}
-	claimed, err := world.claim(ctx, 10)
-	if err != nil || len(claimed) != 1 || claimed[0].stored.Message.LockTick == nil || claimed[0].stored.Message.LockTick.ID != id {
-		t.Fatalf("claimed = %+v err=%v", claimed, err)
-	}
-	if again, err := world.claim(ctx, 10); err != nil || len(again) != 0 {
-		t.Fatalf("claimed while the tick runs = %+v err=%v", again, err)
-	}
-	deliverWith(ctx, world, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-		return worlds.QueueHandlerResult{}, nil
-	}), claimed[0])
-	if next, err := world.claim(ctx, 10); err != nil || len(next) != 1 || next[0].id == claimed[0].id {
-		t.Fatalf("claimed after the tick ran = %+v err=%v", next, err)
-	}
-}
-
-// deliverDue makes the message's row due, claims it, and delivers it with
+// deliverDue makes the message's job due, claims it, and delivers it with
 // result, returning the meta its delivery saw, or false when nothing was
 // claimed.
-func deliverDue(t *testing.T, world *World, id string, result outcome) (worlds.QueueMeta, bool) {
+func deliverDue(t *testing.T, world *World, messageID string, result outcome) (worlds.QueueMeta, bool) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := world.pool.Exec(ctx, `UPDATE workflow_queue SET not_before = now() - interval '1 second' WHERE id = $1`, id); err != nil {
+	if _, err := world.pool.Exec(ctx, `UPDATE _private_jobs SET run_at = now() WHERE payload->>'messageId' = $1`, messageID); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := world.claim(ctx, 10)
+	claimed, err := world.claimJobs(ctx, 10)
 	if err != nil || len(claimed) > 1 {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
@@ -383,21 +294,45 @@ func deliverDue(t *testing.T, world *World, id string, result outcome) (worlds.Q
 		return worlds.QueueMeta{}, false
 	}
 	var seen worlds.QueueMeta
-	deliverWith(ctx, world, executorFunc(func(_ context.Context, _ worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	deliverWith(ctx, world, func(_ context.Context, _ worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		seen = meta
 		return result.result, result.err
-	}), claimed[0])
+	}, claimed[0])
 	return seen, true
 }
 
-// queueRows counts the queue's rows.
-func queueRows(t *testing.T, world *World) int {
+// jobCount counts the queue's jobs.
+func jobCount(t *testing.T, world *World) int {
 	t.Helper()
-	var rows int
-	if err := world.pool.QueryRow(context.Background(), `SELECT count(*) FROM workflow_queue`).Scan(&rows); err != nil {
+	return count(t, world, `SELECT count(*) FROM _private_jobs`)
+}
+
+// queuedFlows returns the flows queued, by run.
+func queuedFlows(t *testing.T, world *World) map[worlds.RunID][]messageData {
+	t.Helper()
+	rows, err := world.pool.Query(context.Background(), `SELECT payload::text FROM _private_jobs`)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return rows
+	payloads, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	flows := map[worlds.RunID][]messageData{}
+	for _, payload := range payloads {
+		var data messageData
+		if err := json.Unmarshal([]byte(payload), &data); err != nil {
+			t.Fatal(err)
+		}
+		message, err := data.message()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message.SerializedFlow() {
+			flows[message.RunID()] = append(flows[message.RunID()], data)
+		}
+	}
+	return flows
 }
 
 // TestRedeliveryCountsAttemptsAsWorldPostgres checks Attempt across
@@ -453,73 +388,326 @@ func TestRedeliveryCountsAttemptsAsWorldPostgres(t *testing.T) {
 					t.Fatalf("delivery %d: message %s count %d attempt %d, want %s %d %d", index, seen.MessageID, seen.DeliveryCount, seen.Attempt, queued.MessageID, index+1, test.attempts[index])
 				}
 			}
-			if rows := queueRows(t, world); rows != 0 {
-				t.Fatalf("rows after success = %d", rows)
+			if jobs := jobCount(t, world); jobs != 0 {
+				t.Fatalf("jobs after success = %d", jobs)
 			}
 		})
 	}
 }
 
-// TestFailedDeliveryIsDroppedAfterTheJobsAttempts checks a message whose job
-// failed maxJobAttempts deliveries is deleted, that a crashed delivery
-// counts, and that a Redelivery starts a new job with its own attempts.
-func TestFailedDeliveryIsDroppedAfterTheJobsAttempts(t *testing.T) {
+// TestFailedDeliveryIsRetriedUpToTheJobsAttempts checks a failed delivery is
+// retried after Graphile Worker's backoff, or later when its error asks for
+// it, until the job is out of attempts, and that a redelivery starts a new job
+// with its own attempts.
+func TestFailedDeliveryIsRetriedUpToTheJobsAttempts(t *testing.T) {
 	t.Parallel()
 	failed := outcome{err: errors.New("failed")}
-	t.Run("failure", func(t *testing.T) {
+	// afterDelivery sets the job's attempts, delivers it, and returns how long
+	// until it is due again.
+	afterDelivery := func(t *testing.T, world *World, messageID string, attempts int, result outcome) time.Duration {
+		t.Helper()
+		ctx := context.Background()
+		if _, err := world.pool.Exec(ctx, `UPDATE _private_jobs SET attempts = $1`, attempts); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := deliverDue(t, world, messageID, result); !ok {
+			t.Fatal("nothing claimed")
+		}
+		var seconds float64
+		if err := world.pool.QueryRow(ctx, `SELECT extract(epoch FROM run_at - now()) FROM _private_jobs WHERE locked_at IS NULL`).Scan(&seconds); err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(seconds * float64(time.Second))
+	}
+	t.Run("backoff", func(t *testing.T) {
 		t.Parallel()
 		world := newTestWorld(t)
 		queued, err := world.Queue(context.Background(), flowInput(runA, worlds.QueueOptions{}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The job has failed all but its last two attempts.
-		if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_queue SET deliveries = $1`, maxJobAttempts-2); err != nil {
-			t.Fatal(err)
+		for attempt, seconds := range map[int]float64{1: math.E, 2: math.Exp(2), 10: math.Exp(10), 40: math.Exp(10)} {
+			want := time.Duration(seconds * float64(time.Second))
+			if got := afterDelivery(t, world, queued.MessageID, attempt-1, failed); got > want || got < want-time.Second {
+				t.Errorf("retried in %s after attempt %d, want %s", got, attempt, want)
+			}
 		}
-		if _, ok := deliverDue(t, world, queued.MessageID, failed); !ok || queueRows(t, world) != 1 {
-			t.Fatalf("message dropped before its job's last attempt")
-		}
-		if _, ok := deliverDue(t, world, queued.MessageID, failed); !ok || queueRows(t, world) != 0 {
-			t.Fatalf("message kept after its job's last attempt failed: rows %d", queueRows(t, world))
+		throttled := outcome{err: &worlds.ThrottleError{After: time.Minute}}
+		if got := afterDelivery(t, world, queued.MessageID, 0, throttled); got > time.Minute || got < 59*time.Second {
+			t.Errorf("throttled delivery retried in %s", got)
 		}
 	})
-	t.Run("crash", func(t *testing.T) {
+	t.Run("last attempt", func(t *testing.T) {
 		t.Parallel()
 		world := newTestWorld(t)
 		queued, err := world.Queue(context.Background(), flowInput(runA, worlds.QueueOptions{}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A worker crashed during the job's last attempt.
-		if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_queue SET deliveries = $1, lease_until = now() - interval '1 second'`, maxJobAttempts); err != nil {
-			t.Fatal(err)
-		}
-		if seen, ok := deliverDue(t, world, queued.MessageID, outcome{}); ok || queueRows(t, world) != 0 {
-			t.Fatalf("exhausted message delivered = %#v, rows %d", seen, queueRows(t, world))
+		afterDelivery(t, world, queued.MessageID, maxJobAttempts-1, failed)
+		if seen, ok := deliverDue(t, world, queued.MessageID, outcome{}); ok {
+			t.Fatalf("delivered after the job's last attempt: %+v", seen)
 		}
 	})
 	t.Run("redelivery", func(t *testing.T) {
 		t.Parallel()
 		world := newTestWorld(t)
-		queued, err := world.Queue(context.Background(), flowInput(runA, worlds.QueueOptions{SpecVersion: worlds.SpecVersion}))
+		queued, err := world.Queue(context.Background(), flowInput(runA, worlds.QueueOptions{}))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_queue SET deliveries = $1`, maxJobAttempts-1); err != nil {
-			t.Fatal(err)
-		}
-		// The job's last attempt redelivers, so the next job has every
-		// attempt.
-		if _, ok := deliverDue(t, world, queued.MessageID, redeliver(time.Millisecond)); !ok {
-			t.Fatal("nothing claimed")
-		}
-		for range 2 {
-			if _, ok := deliverDue(t, world, queued.MessageID, failed); !ok || queueRows(t, world) != 1 {
-				t.Fatalf("redelivered message dropped: rows %d", queueRows(t, world))
-			}
+		afterDelivery(t, world, queued.MessageID, maxJobAttempts-1, redeliver(time.Millisecond))
+		if seen, ok := deliverDue(t, world, queued.MessageID, failed); !ok || seen.DeliveryCount != maxJobAttempts+1 {
+			t.Fatalf("redelivery = %+v, delivered %v", seen, ok)
 		}
 	})
+}
+
+// TestRunLeaseHoldsAFlowsMessage checks what a flow leaves on its run's lease
+// while another is delivered: a wake the holder runs again for, and a message
+// with data of its own, which is queued once the lease is released.
+func TestRunLeaseHoldsAFlowsMessage(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	input := invokeInput(worlds.WorkflowInvokePayload{RunID: runA, RunInput: &worlds.RunInput{Input: []byte(`"in"`), WorkflowName: "wf", SpecVersion: worlds.SpecVersion}}, worlds.QueueOptions{})
+	if _, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{})); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := world.claimJobs(ctx, 1)
+	if err != nil || len(holder) != 1 {
+		t.Fatalf("claimed = %#v err=%v", holder, err)
+	}
+	var counts []int
+	execute := func(_ context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		counts = append(counts, meta.DeliveryCount)
+		if len(counts) > 1 {
+			return worlds.QueueHandlerResult{}, nil
+		}
+		// Two wakes and a start arrive while the first flow is delivered.
+		for _, input := range []worlds.QueueInput{flowInput(runA, worlds.QueueOptions{}), flowInput(runA, worlds.QueueOptions{}), input} {
+			if _, err := world.Queue(ctx, input); err != nil {
+				t.Error(err)
+			}
+		}
+		others, err := world.claimJobs(ctx, 10)
+		if err != nil || len(others) != 3 {
+			t.Errorf("claimed = %#v err=%v", others, err)
+		}
+		for _, other := range others {
+			world.deliver(ctx, other)
+		}
+		if held := len(counts); held != 1 || jobCount(t, world) != 1 {
+			t.Errorf("%d flows delivered beside the first, %d jobs", held-1, jobCount(t, world))
+		}
+		return worlds.QueueHandlerResult{}, nil
+	}
+	deliverWith(ctx, world, execute, holder[0])
+	if !slices.Equal(counts, []int{1, 2}) {
+		t.Fatalf("delivery counts = %v, want the holder's delivery and one re-run", counts)
+	}
+	left := queuedFlows(t, world)[runA]
+	if len(left) != 1 || count(t, world, `SELECT count(*) FROM workflow_run_delivery_leases`) != 0 {
+		t.Fatalf("queued after the lease's release = %+v", left)
+	}
+	if message, err := left[0].message(); err != nil || message.WorkflowInvoke.RunInput == nil {
+		t.Fatalf("deferred message = %+v err=%v", message.WorkflowInvoke, err)
+	}
+	if seen, ok := deliverDue(t, world, left[0].MessageID, outcome{}); !ok || seen.Attempt != 1 || seen.DeliveryCount != 1 {
+		t.Fatalf("deferred delivery = %+v, delivered %v", seen, ok)
+	}
+}
+
+// TestRecoverOrphansQueuesWhatALeaseHeld checks a lease whose owner can't run
+// anymore is deleted and what was left on it queued, and a live one kept.
+func TestRecoverOrphansQueuesWhatALeaseHeld(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	for range 2 {
+		if _, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claimed, err := world.claimJobs(ctx, 2)
+	if err != nil || len(claimed) != 2 {
+		t.Fatalf("claimed = %#v err=%v", claimed, err)
+	}
+	if claim, err := world.claimLease(ctx, runA, claimed[0], true); err != nil || claim != leaseOwned {
+		t.Fatalf("first claim = %v err=%v", claim, err)
+	}
+	if claim, err := world.claimLease(ctx, runA, claimed[1], true); err != nil || claim != leaseLeft {
+		t.Fatalf("second claim = %v err=%v", claim, err)
+	}
+	if _, err := world.jobs.Complete(ctx, claimed[1].Job); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.recoverOrphans(ctx); err != nil || count(t, world, `SELECT count(*) FROM workflow_run_delivery_leases`) != 1 {
+		t.Fatalf("a live lease was recovered, err=%v", err)
+	}
+	if _, err := world.jobs.Complete(ctx, claimed[0].Job); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.recoverOrphans(ctx); err != nil {
+		t.Fatal(err)
+	}
+	left := queuedFlows(t, world)[runA]
+	if len(left) != 1 || left[0].MessageID != claimed[1].data.MessageID || count(t, world, `SELECT count(*) FROM workflow_run_delivery_leases`) != 0 {
+		t.Fatalf("queued after recovery = %+v", left)
+	}
+}
+
+// TestFlowWithoutASpecVersionTakesTheLease checks a flow whose sender did not
+// know its run's spec version is delivered with the version the run records.
+func TestFlowWithoutASpecVersionTakesTheLease(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	runID := startRun(t, world, "")
+	if _, err := world.Queue(ctx, invokeInput(worlds.WorkflowInvokePayload{RunID: runID}, worlds.QueueOptions{})); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := world.claimJobs(ctx, 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claimed = %#v err=%v", claimed, err)
+	}
+	version, leases := 0, 0
+	deliverWith(ctx, world, func(_ context.Context, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		version, leases = message.WorkflowInvoke.RunSpecVersion, count(t, world, `SELECT count(*) FROM workflow_run_delivery_leases`)
+		return worlds.QueueHandlerResult{}, nil
+	}, claimed[0])
+	if version < specVersionSingleOrchestrator || leases != 1 {
+		t.Fatalf("delivered with spec version %d and %d leases", version, leases)
+	}
+}
+
+// TestDeploymentsHaveTheirOwnTasks checks a World with a DeploymentID delivers
+// only its deployment's messages, and any World sends a message to the task
+// of the deployment it is addressed to.
+func TestDeploymentsHaveTheirOwnTasks(t *testing.T) {
+	t.Parallel()
+	url, schema := testSchema(t)
+	open := func(deploymentID string) *World {
+		return testWorld(t, testPool(t, url, schema), Config{DeploymentID: deploymentID})
+	}
+	unpinned, a, b := open(""), open("dpl_a"), open("dpl_b")
+	if unpinned.Capabilities().DeploymentAffinity || !a.Capabilities().DeploymentAffinity {
+		t.Fatal("only a World with a DeploymentID declares deployment affinity")
+	}
+	ctx := context.Background()
+	for sender, deployments := range map[*World][]string{unpinned: {"", "dpl_a"}, a: {"", "dpl_b", DefaultDeploymentID}} {
+		for _, deployment := range deployments {
+			if _, err := sender.Queue(ctx, flowInput(worlds.NewRunID(), worlds.QueueOptions{DeploymentID: deployment})); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for world, want := range map[*World]int{unpinned: 2, a: 2, b: 1} {
+		if claimed, err := world.claimJobs(ctx, 10); err != nil || len(claimed) != want {
+			t.Errorf("%s claimed %d messages, want %d, err=%v", world.flowsTask, len(claimed), want, err)
+		}
+	}
+	if _, err := New(ctx, unpinned.pool, Config{DeploymentID: "a b"}, worlds.Functions{}); err == nil {
+		t.Error("a deployment ID with a space was accepted")
+	}
+}
+
+// TestReleasedJobsAreAnnounced checks an interrupted delivery's job is
+// released with the notification that wakes the other processes. It is not parallel: every test's World notifies
+// the database's one channel.
+func TestReleasedJobsAreAnnounced(t *testing.T) {
+	world := newTestWorld(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{})); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := world.claimJobs(ctx, 1)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claimed = %#v err=%v", claimed, err)
+	}
+	conn, err := world.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, `LISTEN "`+graphile.Channel+`"`); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := world.jobs.Release(ctx, claimed[0].Job); err != nil || !held {
+		t.Fatalf("released = %v err=%v", held, err)
+	}
+	if _, err := conn.Conn().WaitForNotification(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := world.jobs.Release(ctx, claimed[0].Job); err != nil || held {
+		t.Fatalf("released again = %v err=%v", held, err)
+	}
+}
+
+// TestStaleJobLocksAreReleased checks a delivery whose lock went unrenewed is
+// delivered again, a step's as well as a flow's, and one still renewed isn't.
+func TestStaleJobLocksAreReleased(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	step := invokeInput(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_1", RunSpecVersion: worlds.SpecVersion}, worlds.QueueOptions{IdempotencyKey: "step_1"})
+	for _, input := range []worlds.QueueInput{step, flowInput(runA, worlds.QueueOptions{}), flowInput(worlds.NewRunID(), worlds.QueueOptions{})} {
+		if _, err := world.Queue(ctx, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claimed, err := world.claimJobs(ctx, 10)
+	if err != nil || len(claimed) != 3 {
+		t.Fatalf("claimed = %#v err=%v", claimed, err)
+	}
+	if _, err := world.pool.Exec(ctx, `UPDATE _private_jobs SET locked_at = now() - interval '6 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := world.jobs.Renew(ctx, claimed[2].Job); err != nil || !held {
+		t.Fatalf("renewed = %v err=%v", held, err)
+	}
+	if err := world.releaseStaleJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	again, err := world.claimJobs(ctx, 10)
+	if err != nil || len(again) != 2 {
+		t.Fatalf("claimed after the release = %#v err=%v", again, err)
+	}
+	for _, job := range again {
+		if job.data.MessageID == claimed[2].data.MessageID || job.attempt() != 2 {
+			t.Errorf("claimed %s on attempt %d", job.data.MessageID, job.attempt())
+		}
+	}
+}
+
+// TestWakePendingIsClearedByAFlow checks an event that wakes its run leaves
+// wake_pending set until a flow of the run completes; a step's delivery
+// doesn't clear it.
+func TestWakePendingIsClearedByAFlow(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	runID := startRun(t, world, "")
+	writeEvent(t, world, runID, worlds.EventTypeRunStarted, "", nil)
+	pending := func() int {
+		return count(t, world, `SELECT count(*) FROM workflow_runs WHERE id = $1 AND wake_pending`, runID)
+	}
+	if pending() != 1 {
+		t.Fatal("a started run has no wake pending")
+	}
+	for _, step := range []worlds.StepID{"step_1", ""} {
+		queued, err := world.Queue(ctx, invokeInput(worlds.WorkflowInvokePayload{RunID: runID, StepID: step, RunSpecVersion: worlds.SpecVersion}, worlds.QueueOptions{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := deliverDue(t, world, queued.MessageID, outcome{}); !ok {
+			t.Fatal("nothing claimed")
+		}
+		if cleared := pending() == 0; cleared != (step == "") {
+			t.Errorf("wake cleared by the delivery of step %q = %v", step, cleared)
+		}
+	}
 }
 
 // runA is a run ID minted when the tests start, as a World requires
@@ -528,7 +716,7 @@ var runA = worlds.NewRunID()
 
 // deliverWith executes the claimed item with execute in place of the World's
 // executor.
-func deliverWith(ctx context.Context, world *World, execute executorFunc, item delivery) {
+func deliverWith(ctx context.Context, world *World, execute executorFunc, item claimedJob) {
 	world.execute = execute
 	world.deliver(ctx, item)
 }
@@ -537,13 +725,13 @@ func deliverWith(ctx context.Context, world *World, execute executorFunc, item d
 func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{LeaseDuration: 300 * time.Millisecond})
+	world := testWorld(t, testPool(t, url, schema), Config{JobLockStale: 300 * time.Millisecond})
 	ctx := context.Background()
 	queued, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := world.claim(ctx, 10)
+	claimed, err := world.claimJobs(ctx, 10)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
@@ -558,13 +746,16 @@ func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 	// The delivery outlives its lease four times over, and no other worker
 	// claims it meanwhile.
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if again, err := world.claim(ctx, 10); err != nil || len(again) != 0 {
+		if err := world.releaseStaleJobs(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if again, err := world.claimJobs(ctx, 10); err != nil || len(again) != 0 {
 			t.Fatalf("claimed while the delivery runs = %#v err=%v", again, err)
 		}
 	}
 	<-done
-	if rows := queueRows(t, world); rows != 0 {
-		t.Fatalf("message %s left %d rows after its delivery succeeded", queued.MessageID, rows)
+	if jobs := jobCount(t, world); jobs != 0 {
+		t.Fatalf("message %s left %d jobs after its delivery succeeded", queued.MessageID, jobs)
 	}
 }
 
@@ -572,13 +763,13 @@ func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{LeaseDuration: 300 * time.Millisecond})
+	world := testWorld(t, testPool(t, url, schema), Config{JobLockStale: 300 * time.Millisecond})
 	ctx := context.Background()
 	queued, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := world.claim(ctx, 10)
+	claimed, err := world.claimJobs(ctx, 10)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
@@ -589,7 +780,7 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 		deliverWith(ctx, world, executorFunc(func(ctx context.Context, _ worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 			// Another worker takes the delivery over, as after this one
 			// stalled past its lease.
-			if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_queue SET deliveries = deliveries + 1, lease_until = now() + interval '1 minute' WHERE id = $1`, queued.MessageID); err != nil {
+			if _, err := world.pool.Exec(context.Background(), `UPDATE _private_jobs SET locked_by = 'worker-other' WHERE key = $1`, queued.MessageID); err != nil {
 				return worlds.QueueHandlerResult{}, err
 			}
 			select {
@@ -608,13 +799,8 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 		t.Fatal("the delivery was not told it lost its lease")
 	}
 	<-done
-	var deliveries int
-	var leased bool
-	if err := world.pool.QueryRow(ctx, `SELECT deliveries, lease_until > now() FROM workflow_queue WHERE id = $1`, queued.MessageID).Scan(&deliveries, &leased); err != nil {
-		t.Fatalf("the other worker's delivery is gone: %v", err)
-	}
-	if deliveries != claimed[0].deliveries+1 || !leased {
-		t.Fatalf("row = deliveries %d leased %v, want the other worker's", deliveries, leased)
+	if held := count(t, world, `SELECT count(*) FROM _private_jobs WHERE key = $1 AND locked_by = 'worker-other'`, queued.MessageID); held != 1 {
+		t.Fatal("the other worker's job is gone")
 	}
 }
 
@@ -628,13 +814,13 @@ func TestSDKJobHasAttemptsPastTheCoresMaxDeliveries(t *testing.T) {
 	}
 	// The core records MAX_DELIVERIES_EXCEEDED on delivery 49, and a
 	// transient failure of that write must still be redelivered.
-	if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_queue SET deliveries = 48`); err != nil {
+	if _, err := world.pool.Exec(context.Background(), `UPDATE _private_jobs SET attempts = 48`); err != nil {
 		t.Fatal(err)
 	}
 	if seen, ok := deliverDue(t, world, queued.MessageID, outcome{err: errors.New("terminal write failed")}); !ok || seen.Attempt != 49 {
 		t.Fatalf("delivery = %#v claimed %v, want attempt 49", seen, ok)
 	}
-	if rows := queueRows(t, world); rows != 1 {
-		t.Fatalf("rows after the failed terminal write = %d, want the message kept", rows)
+	if jobs := jobCount(t, world); jobs != 1 {
+		t.Fatalf("jobs after the failed terminal write = %d, want the message kept", jobs)
 	}
 }

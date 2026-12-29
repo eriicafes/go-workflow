@@ -271,9 +271,9 @@ execute, or `""`. Runs `workflow.Start` creates in the World record it on
 deliveries are addressed to the run's deployment through
 `QueueOptions.DeploymentID`, which the World reports as
 `QueueMeta.DeploymentID`, and misdelivered ones are re-routed. The Vercel
-World reports affinity when it has a deployment ID, and the local, Postgres,
-and AWS Worlds when `Config.DeploymentAffinity` declares that their executor
-delivers each delivery to its deployment.
+and Postgres Worlds report affinity when they have a deployment ID, and the
+local, Postgres, and AWS Worlds when `Config.DeploymentAffinity` declares that
+their executor delivers each delivery to its deployment.
 
 A World with affinity can also implement `LatestDeployments`, whose
 `ResolveLatestDeploymentID(ctx)` returns its newest deployment, or `""` when it knows

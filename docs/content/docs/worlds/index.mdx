@@ -23,7 +23,7 @@ Your workflow code is the same on every World. Choose one per environment.
 | --- | --- | --- | --- | --- |
 | [Vercel](/docs/worlds/vercel) | Vercel workflow storage, Vercel Queues | any number | `vercelworld.Flow` | Vercel Functions |
 | [AWS](/docs/worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | any number | `awsworld.Flow` | AWS Lambda |
-| [Postgres](/docs/worlds/postgres) | PostgreSQL, LISTEN/NOTIFY workers | any number | `World.Start` | servers and containers |
+| [Postgres](/docs/worlds/postgres) | PostgreSQL, Graphile Worker jobs | any number | `World.Start` | servers and containers |
 | [Remote](/docs/worlds/remote) | another process's World, over HTTP | any number | `remoteworld.Flow` | apps that can't hold the World's credentials |
 | [Local](/docs/worlds/local) | SQLite, in-process delivery | one per directory | `World.Prepare` | development, tests, single-process apps |
 
@@ -35,7 +35,7 @@ Your workflow code is the same on every World. Choose one per environment.
     DynamoDB, SQS, and EventBridge Scheduler, for AWS Lambda.
   </Card>
   <Card icon={<Database />} title="Postgres" href="/docs/worlds/postgres">
-    PostgreSQL storage with LISTEN/NOTIFY workers, for servers and containers.
+    PostgreSQL storage with Graphile Worker jobs, for servers and containers.
   </Card>
   <Card icon={<Plug />} title="Remote" href="/docs/worlds/remote">
     Another process's World over HTTP, for apps that can't reach its storage.

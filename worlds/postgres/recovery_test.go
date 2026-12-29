@@ -2,7 +2,6 @@ package postgresworld
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"strconv"
 	"testing"
@@ -27,7 +26,8 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 		hook     bool
 		wait     string // "", "future", or "due"
 		step     string // "", or the step's status
-		flow     string // "", "due", "leased", or "future"
+		wake     bool   // a wake is pending
+		flow     string // "", "queued", or "locked"
 		recovers bool
 	}
 	runs := map[string]run{
@@ -35,13 +35,13 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 		"running":                 {status: "running", spec: 9, recovers: true},
 		"parked on a hook":        {status: "running", spec: 9, hook: true},
 		"parked on a wait":        {status: "running", spec: 9, wait: "future"},
-		"parked with a timer":     {status: "running", spec: 9, wait: "future", flow: "future"},
+		"parked with a timer":     {status: "running", spec: 9, wait: "future", flow: "queued"},
 		"parked, step completed":  {status: "running", spec: 9, hook: true, step: "completed"},
 		"hook and a running step": {status: "running", spec: 9, hook: true, step: "running", recovers: true},
 		"hook and a pending step": {status: "running", spec: 9, hook: true, step: "pending", recovers: true},
 		"wait due":                {status: "running", spec: 9, wait: "due", recovers: true},
-		"hook and a due flow":     {status: "running", spec: 9, hook: true, flow: "due", recovers: true},
-		"hook and a leased flow":  {status: "running", spec: 9, hook: true, flow: "leased", recovers: true},
+		"hook and a wake":         {status: "running", spec: 9, hook: true, wake: true, recovers: true},
+		"hook and a locked flow":  {status: "running", spec: 9, hook: true, flow: "locked", recovers: true},
 		"legacy on a hook":        {status: "running", spec: 1, hook: true, recovers: true},
 		"completed":               {status: "completed", spec: 9},
 		"failed":                  {status: "failed", spec: 9},
@@ -50,7 +50,7 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 	var recovered []worlds.RunID
 	for name, value := range runs {
 		id := worlds.NewRunID()
-		exec(`INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, $2, $3, $4, 'dpl_1')`, id, value.status, name, strconv.Itoa(value.spec))
+		exec(`INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id, wake_pending) VALUES ($1, $2, $3, $4, 'dpl_1', $5)`, id, value.status, name, strconv.Itoa(value.spec), value.wake)
 		if value.hook {
 			exec(`INSERT INTO workflow_hooks (run_id, hook_id, token, owner_id, project_id, environment) VALUES ($1, $2, $2, '', '', '')`, id, "hook_"+string(id))
 		}
@@ -63,13 +63,14 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 		if value.step != "" {
 			exec(`INSERT INTO workflow_steps (run_id, step_id, step_name, status, attempt) VALUES ($1, $2, 'step', $3, 1)`, id, "step_"+string(id), value.step)
 		}
-		switch value.flow {
-		case "due":
-			exec(`INSERT INTO workflow_queue (id, run_id, payload, serialized, not_before) VALUES ($1, $2, '{}', true, now())`, newMessageID(), id)
-		case "leased":
-			exec(`INSERT INTO workflow_queue (id, run_id, payload, serialized, not_before, lease_until, running) VALUES ($1, $2, '{}', true, now() - interval '1 minute', now() + interval '1 minute', true)`, newMessageID(), id)
-		case "future":
-			exec(`INSERT INTO workflow_queue (id, run_id, payload, serialized, not_before) VALUES ($1, $2, '{}', true, now() + interval '1 hour')`, newMessageID(), id)
+		if value.flow != "" {
+			queued, err := world.Queue(ctx, flowInput(id, worlds.QueueOptions{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if value.flow == "locked" {
+				exec(`UPDATE _private_jobs SET locked_at = now(), locked_by = 'worker-stopped' WHERE key = $1`, queued.MessageID)
+			}
 		}
 		if value.recovers {
 			recovered = append(recovered, id)
@@ -80,31 +81,15 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 }
 
 // recoveryFlows returns the startup recovery flows queued, by run.
-func recoveryFlows(t *testing.T, world *World) map[worlds.RunID]worlds.QueueInput {
+func recoveryFlows(t *testing.T, world *World) map[worlds.RunID]messageData {
 	t.Helper()
-	rows, err := world.pool.Query(context.Background(), `SELECT payload FROM workflow_queue WHERE idempotency_key LIKE 'startup-recovery:%'`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	flows := map[worlds.RunID]worlds.QueueInput{}
-	for rows.Next() {
-		var payload []byte
-		var stored storedMessage
-		if err := rows.Scan(&payload); err != nil {
-			t.Fatal(err)
+	flows := map[worlds.RunID]messageData{}
+	for runID, queued := range queuedFlows(t, world) {
+		for _, data := range queued {
+			if data.JobKey != "" {
+				flows[runID] = data
+			}
 		}
-		if err := json.Unmarshal(payload, &stored); err != nil {
-			t.Fatal(err)
-		}
-		runID := stored.Message.RunID()
-		if _, ok := flows[runID]; ok {
-			t.Fatalf("run %s has two recovery flows", runID)
-		}
-		flows[runID] = worlds.QueueInput{QueueName: stored.QueueName, Message: stored.Message, Opts: stored.Opts}
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
 	}
 	return flows
 }
@@ -130,14 +115,36 @@ func TestRecoverActiveRuns(t *testing.T) {
 	var got []worlds.RunID
 	for id, flow := range flows {
 		got = append(got, id)
-		invoke := flow.Message.WorkflowInvoke
-		if _, named := worlds.QueueWorkflowName(flow.QueueName); !named || invoke == nil || flow.Opts.IdempotencyKey != "startup-recovery:"+string(id) || flow.Opts.DeploymentID != "dpl_1" || invoke.RunSpecVersion == 0 || invoke.Recovery || invoke.StepID != "" {
+		message, err := flow.message()
+		invoke := message.WorkflowInvoke
+		if err != nil || flow.Prefix != worlds.WorkflowQueuePrefix || invoke == nil || flow.JobKey != "startup-recovery:"+string(id) || flow.DeploymentID != "dpl_1" || invoke.RunSpecVersion == 0 || invoke.Recovery || invoke.StepID != "" {
 			t.Errorf("recovery flow of run %s = %#v", id, flow)
 		}
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("recovered runs = %v, want %v", got, want)
+	}
+}
+
+// TestRecoveryLeavesOtherAppsRuns checks recovery queues only the runs
+// created with the World's job prefix, and those that record none.
+func TestRecoveryLeavesOtherAppsRuns(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	runs := map[string]worlds.RunID{"workflow_": worlds.NewRunID(), "other_": worlds.NewRunID(), "": worlds.NewRunID()}
+	for prefix, id := range runs {
+		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id, job_prefix) VALUES ($1, 'running', 'wf', '9', '', nullif($2, ''))`, id, prefix); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := world.recoverActiveRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	flows := recoveryFlows(t, world)
+	if _, other := flows[runs["other_"]]; other || len(flows) != 2 {
+		t.Fatalf("recovery flows = %+v", flows)
 	}
 }
 
@@ -173,8 +180,8 @@ func TestSDKRecoveryQueuesNothingWithoutActiveRuns(t *testing.T) {
 	if err := world.recoverActiveRuns(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if rows := queueRows(t, world); rows != 0 {
-		t.Fatalf("recovery queued %d messages", rows)
+	if jobs := jobCount(t, world); jobs != 0 {
+		t.Fatalf("recovery queued %d messages", jobs)
 	}
 }
 
@@ -223,8 +230,8 @@ func TestSDKRecoveryStampsEachFlowWithItsRunsSpecVersion(t *testing.T) {
 	}
 	flows := recoveryFlows(t, world)
 	for id, version := range versions {
-		if flow, ok := flows[id]; !ok || flow.Message.WorkflowInvoke.RunSpecVersion != version {
-			t.Errorf("recovery flow of a spec %d run = %+v, %v", version, flow, ok)
+		if message, err := flows[id].message(); err != nil || message.WorkflowInvoke.RunSpecVersion != version {
+			t.Errorf("recovery flow of a spec %d run = %+v, %v", version, message, err)
 		}
 	}
 }

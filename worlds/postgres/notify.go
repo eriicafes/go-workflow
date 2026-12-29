@@ -7,22 +7,22 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // The channels: workflow_run_events carries the run ID of every committed
 // write, workflow_run_status the run ID of a run that ended, and
-// workflow_event_chunk a written chunk's {streamId, chunkId}. workflow_queue
-// wakes Go's workers.
+// workflow_event_chunk a written chunk's {streamId, chunkId}. Graphile
+// Worker's graphile.Channel wakes the workers.
 const (
-	channelQueue   = "workflow_queue"
 	channelRuns    = "workflow_run_status"
 	channelStreams = "workflow_event_chunk"
 	channelEvents  = "workflow_run_events"
 )
 
-var listenChannels = []string{channelQueue, channelRuns, channelStreams, channelEvents}
+var listenChannels = []string{graphile.Channel, channelRuns, channelStreams, channelEvents}
 
 // announce sends a committed transaction's notifications. They are best
 // effort: a waiter that misses one finds the change on its next poll, so a
@@ -163,7 +163,7 @@ func (n *notifier) listen() error {
 	conn := pooled.Hijack()
 	defer conn.Close(context.Background())
 	for _, channel := range listenChannels {
-		if _, err := conn.Exec(n.ctx, "LISTEN "+channel); err != nil {
+		if _, err := conn.Exec(n.ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
 			return err
 		}
 	}
@@ -175,7 +175,10 @@ func (n *notifier) listen() error {
 			return err
 		}
 		payload := notification.Payload
-		if notification.Channel == channelStreams {
+		switch notification.Channel {
+		case graphile.Channel:
+			payload = ""
+		case channelStreams:
 			// A chunk's waiters wait on its stream.
 			var chunk chunkNotification
 			if json.Unmarshal([]byte(payload), &chunk) == nil {

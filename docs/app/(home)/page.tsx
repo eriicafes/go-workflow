@@ -11,7 +11,7 @@ import { replayDemoCode } from '@/lib/replay-demo-code';
 const worlds = [
   { name: 'Vercel', href: '/docs/worlds/vercel', body: 'Vercel Functions on Vercel Queues.' },
   { name: 'AWS', href: '/docs/worlds/aws', body: 'Lambda on DynamoDB, SQS, and EventBridge.' },
-  { name: 'Postgres', href: '/docs/worlds/postgres', body: 'Servers and containers. LISTEN/NOTIFY workers.' },
+  { name: 'Postgres', href: '/docs/worlds/postgres', body: 'Servers and containers. Graphile Worker jobs.' },
   { name: 'Local', href: '/docs/worlds/local', body: 'One process and a file on disk.' },
   { name: 'Yours', href: '/docs/worlds/custom', body: 'Implement World, pass the conformance suite.' },
 ];

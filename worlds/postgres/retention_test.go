@@ -13,7 +13,7 @@ import (
 )
 
 // retentionTables are the tables that hold rows of a run.
-var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_queue", "workflow_stream_chunks", "workflow_stream_writers", "workflow_lock_calls", "workflow_start_hook_admissions"}
+var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_stream_chunks", "workflow_stream_writers", "workflow_lock_calls", "workflow_start_hook_admissions"}
 
 // TestExpireRuns checks a finished run's data is deleted once
 // Config.DataRetention has passed since it ended, and not before, while its
@@ -336,7 +336,7 @@ func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
 	if state := lockState(t, world, "key_4"); len(state.Entries) != 1 || state.Entries[0].RunID != waiter || state.Entries[0].Status != worlds.LockEntryGranted {
 		t.Fatalf("key state = %+v, want lock_w granted", state)
 	}
-	if wakes := count(t, world, `SELECT count(*) FROM workflow_queue WHERE run_id = $1`, waiter); wakes != 1 {
+	if wakes := len(queuedFlows(t, world)[waiter]); wakes != 1 {
 		t.Fatalf("%d wakes of the waiter queued, want 1", wakes)
 	}
 }
@@ -408,7 +408,7 @@ func TestReclaimEndedRunsReleasesWhatAnEndedRunHolds(t *testing.T) {
 	if state := lockState(t, world, "key_2"); len(state.Entries) != 1 || state.Entries[0].RunID != waiter || state.Entries[0].Status != worlds.LockEntryGranted {
 		t.Fatalf("key state = %+v, want lock_w granted", state)
 	}
-	if wakes := count(t, world, `SELECT count(*) FROM workflow_queue WHERE run_id = $1`, waiter); wakes != 1 {
+	if wakes := len(queuedFlows(t, world)[waiter]); wakes != 1 {
 		t.Fatalf("%d wakes of the waiter queued, want 1", wakes)
 	}
 }

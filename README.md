@@ -156,7 +156,7 @@ handle reads and controls the run with `Value`, `Status`, `Cancel`, and
 | Package | Storage and delivery | Entry points |
 | --- | --- | --- |
 | [`worlds/local`](worlds/local) | SQLite, in-process delivery | `World.Prepare` |
-| [`worlds/postgres`](worlds/postgres) | PostgreSQL, LISTEN/NOTIFY workers | `World.Start` |
+| [`worlds/postgres`](worlds/postgres) | PostgreSQL, Graphile Worker jobs | `World.Start` |
 | [`worlds/vercel`](worlds/vercel) | Vercel workflow storage, Vercel Queues | `vercelworld.Flow` |
 | [`worlds/aws`](worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | `awsworld.Flow` |
 

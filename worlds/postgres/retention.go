@@ -50,9 +50,9 @@ func (w *World) retentionLoop(ctx context.Context) {
 }
 
 // expireDue deletes the data that is due, then calls runs.expire, through
-// ExpireRun, for each run the World's indexes find due, a batch at a time, until a batch is short or changes
-// nothing, and wakes the runs of the waiting calls the expiries handed
-// slots to.
+// ExpireRun, for each run the World's indexes find due, a batch at a time,
+// until a batch is short or changes nothing, and wakes the runs of the
+// waiting calls the expiries handed slots to.
 func (w *World) expireDue(ctx context.Context) {
 	w.deleteDueData(ctx)
 	for ctx.Err() == nil {
@@ -102,7 +102,8 @@ func (w *World) deleteDueData(ctx context.Context) {
 // Config.DataRetention ago and still have their data, by when they ended.
 func (w *World) runsWithDueData(ctx context.Context) ([]worlds.RunID, error) {
 	rows, err := w.pool.Query(ctx, w.q(`SELECT id FROM workflow.workflow_runs
-		WHERE completed_at IS NOT NULL AND expired_at IS NULL AND completed_at <= $1 ORDER BY completed_at LIMIT $2`), w.now().Add(-w.dataRetention), expireBatch)
+		WHERE completed_at IS NOT NULL AND expired_at IS NULL AND completed_at <= $1 AND (app_prefix IS NULL OR app_prefix = $3)
+		ORDER BY completed_at LIMIT $2`), w.now().Add(-w.dataRetention), expireBatch, w.appPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -116,10 +117,11 @@ func (w *World) runsWithDueData(ctx context.Context) ([]worlds.RunID, error) {
 func (w *World) dueRuns(ctx context.Context) ([]worlds.RunID, error) {
 	now := w.now()
 	query := `SELECT h.run_id FROM workflow.workflow_hooks h JOIN workflow.workflow_runs r ON r.id = h.run_id
-		WHERE h.token_retention_until <= $1 AND r.status IN ('completed', 'failed', 'cancelled')`
-	args := []any{now, expireBatch}
+		WHERE h.token_retention_until <= $1 AND r.status IN ('completed', 'failed', 'cancelled') AND (r.app_prefix IS NULL OR r.app_prefix = $3)`
+	args := []any{now, expireBatch, w.appPrefix}
 	if retention := w.limits.MetadataRetention; retention > 0 {
-		query += ` UNION SELECT r.id FROM workflow.workflow_runs r WHERE r.completed_at < $3 AND r.status IN ('completed', 'failed', 'cancelled')
+		query += ` UNION SELECT r.id FROM workflow.workflow_runs r WHERE r.completed_at < $4 AND r.status IN ('completed', 'failed', 'cancelled')
+			AND (r.app_prefix IS NULL OR r.app_prefix = $3)
 			AND NOT EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id AND h.token_retention_until > $1)`
 		args = append(args, now.Add(-retention))
 	}
@@ -147,11 +149,11 @@ func (w *World) expire(ctx context.Context, runID worlds.RunID) (runtime.RunExpi
 // it.
 func (w *World) reclaimEndedRuns(ctx context.Context) error {
 	rows, err := w.pool.Query(ctx, w.q(`SELECT r.id FROM workflow.workflow_runs r
-		WHERE r.status IN ('completed', 'failed', 'cancelled') AND r.completed_at < $1 AND r.id IN (
+		WHERE r.status IN ('completed', 'failed', 'cancelled') AND r.completed_at < $1 AND (r.app_prefix IS NULL OR r.app_prefix = $3) AND r.id IN (
 			SELECT c.run_id FROM workflow.workflow_lock_calls c WHERE c.closed_reason IS NULL
 			UNION
 			SELECT h.run_id FROM workflow.workflow_hooks h WHERE h.token_retention_until IS NULL)
-		ORDER BY r.id LIMIT $2`), w.now().Add(-retentionInterval), expireBatch)
+		ORDER BY r.id LIMIT $2`), w.now().Add(-retentionInterval), expireBatch, w.appPrefix)
 	if err != nil {
 		return err
 	}
@@ -231,7 +233,7 @@ func (w *World) scrubEvents(ctx context.Context, tx pgx.Tx, events []worlds.Even
 	return tx.SendBatch(ctx, batch).Close()
 }
 
-// Worker deletes the data of each run that ended Config.DataRetention ago,
+// The retention sweep deletes the data of each run that ended Config.DataRetention ago,
 // as runs.deleteData decides it: the run, step, event and hook rows stay,
 // their payloads go, its streams are left empty and closed, and expired_at
 // records when.

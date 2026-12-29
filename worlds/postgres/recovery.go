@@ -17,9 +17,9 @@ const specVersionLegacy = 1
 // before it queued the run's first delivery, resumes. The queue persists, so
 // the flow is not a Recovery flow: the run's queued messages still arrive.
 //
-// A run parked on a hook or a wait is left out, and each run's flow is keyed
-// startup-recovery:<run ID>, so a start while an earlier start's flow is still
-// queued or executing queues nothing more.
+// A run parked on a hook or a wait is left out, and each run's job has the
+// key startup-recovery:<run ID>, so a later start replaces the job of an
+// earlier one that is still queued.
 func (w *World) recoverActiveRuns(ctx context.Context) error {
 	runs, err := w.recoverableRuns(ctx)
 	if err != nil {
@@ -29,9 +29,9 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 		flow := worlds.QueueInput{
 			QueueName: worlds.WorkflowQueueName(run.workflowName),
 			Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.runID, RunSpecVersion: run.specVersion}},
-			Opts:      worlds.QueueOptions{DeploymentID: run.deploymentID, IdempotencyKey: "startup-recovery:" + string(run.runID), SpecVersion: run.specVersion},
+			Opts:      worlds.QueueOptions{DeploymentID: run.deploymentID},
 		}
-		if _, err := w.Queue(ctx, flow); err != nil {
+		if _, err := w.queue(ctx, flow, w.flowsTask, "startup-recovery:"+string(run.runID)); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -42,30 +42,30 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 }
 
 // recoverableRuns lists the pending and running runs startup recovery queues
-// a flow for. It leaves out a running run that is parked: one of spec 2 or
-// later with a hook or an open wait, no pending or running step, no open wait
-// that is due, and no wake pending. Its next wake is a hook delivery or a
-// wait timer that queues its own flow, so replaying it on every start only
-// adds load.
-//
-// The queue keeps a pending wake and a delivery that may have been cut off as
-// rows: a flow of the run that is due or leased is a wake pending or a
-// delivery in flight, and lists the run. A wait timer that is not due yet is
-// neither.
+// a flow for: those created with the World's job prefix. It leaves out a
+// running run that is parked: one of spec 2 or later with a hook or an open
+// wait, no pending or running step, no open wait that is due, no wake pending
+// and no flow being delivered. Its next wake is a hook delivery or a wait
+// timer that queues its own flow, so replaying it on every start only adds
+// load.
 func (w *World) recoverableRuns(ctx context.Context) ([]recoveryRun, error) {
+	locked, err := w.lockedFlows(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := w.pool.Query(ctx, w.q(`SELECT r.id, r.name, r.deployment_id, coalesce(r.spec_version::int4, 0) FROM workflow.workflow_runs r
-		WHERE r.status IN ('pending', 'running')
+		WHERE r.status IN ('pending', 'running') AND (r.job_prefix IS NULL OR r.job_prefix = $2)
 			AND NOT (
 				r.status = 'running'
-				AND r.spec_version::int4 > $1
+				AND NOT r.wake_pending
+				AND r.id <> ALL($3)
+				AND coalesce(r.spec_version::int4, 0) > $1
 				AND (EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id)
 					OR EXISTS (SELECT 1 FROM workflow.workflow_waits wt WHERE wt.run_id = r.id AND wt.status = 'waiting'))
 				AND NOT EXISTS (SELECT 1 FROM workflow.workflow_steps s WHERE s.run_id = r.id AND s.status IN ('pending', 'running'))
 				AND NOT EXISTS (SELECT 1 FROM workflow.workflow_waits wt WHERE wt.run_id = r.id AND wt.status = 'waiting' AND wt.resume_at <= now())
-				AND NOT EXISTS (SELECT 1 FROM workflow.workflow_queue q WHERE q.run_id = r.id AND q.serialized
-					AND (q.not_before <= now() OR q.lease_until IS NOT NULL))
 			)
-		ORDER BY r.id`), specVersionLegacy)
+		ORDER BY r.id`), specVersionLegacy, w.jobPrefix, locked)
 	if err != nil {
 		return nil, err
 	}

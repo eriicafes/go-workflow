@@ -1,106 +1,100 @@
 package postgresworld
 
 import (
-	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oklog/ulid/v2"
 )
 
 const (
-	// backoffCap is the most failed deliveries the retry delay grows over.
-	backoffCap = 10
-	// maxJobAttempts is the most deliveries of one job: the delivery on
-	// which the core fails a step with MAX_DELIVERIES_EXCEEDED, the 49th,
-	// plus 24 retries of its terminal write. A row's job starts when it is queued and again on every
-	// Redelivery, and a row whose job failed this many deliveries is deleted.
-	maxJobAttempts = 49 + 24
 	// specVersionSingleOrchestrator is the first spec version whose runs
-	// have one orchestrator delivery at a time.
+	// have one flow delivered at a time.
 	specVersionSingleOrchestrator = 9
+	// maxReruns is the most times a flow runs again for the wakes left on
+	// its run's lease.
+	maxReruns = 32
+	// maxCompletedKeys is the most idempotency keys of delivered messages a
+	// World remembers.
+	maxCompletedKeys = 10_000
+	// orphanInterval is how often a started World recovers orphaned leases.
+	orphanInterval = time.Minute
+	// settleTimeout bounds the statements that settle a delivery, which run
+	// even as the World closes.
+	settleTimeout = 30 * time.Second
 )
 
-// Queue stores a row holding the message. A message with an IdempotencyKey is
-// stored once while it lives: a Queue with the key of a run's message that is
-// still queued or executing stores nothing and returns that message's ID.
+// Queue adds a Graphile Worker job holding the message, as the Workflow SDK's
+// Postgres World does. The job's key is the message's IdempotencyKey, or its
+// ID. A step's message, and a keyed message of a run of spec version 9 or
+// later, is stored once while any job holds its key: Queue then returns the
+// ID of the message that job holds. Any other keyed message takes the place
+// of the one queued under its key, and is due when that one was.
 //
-// A message does not expire: its row stays until a delivery succeeds or its
-// job runs out of attempts, since dropping it would leave its step or flow
-// with nothing to run it. QueueOptions.Retention is a limit of queues that do
+// A message does not expire: its job stays until a delivery succeeds or its
+// attempts run out, since dropping it would leave its step or flow with
+// nothing to run it. QueueOptions.Retention is a limit of queues that do
 // expire messages, which the runtime keeps a step's retries within.
 func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
+	return w.queue(ctx, input, w.taskOf(input.Opts.DeploymentID), "")
+}
+
+// queue is Queue for a job of task, under jobKey when it is set.
+func (w *World) queue(ctx context.Context, input worlds.QueueInput, task, jobKey string) (worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
-	// The message is created now.
-	createdAt := time.Now().UTC().Truncate(time.Millisecond)
-	payload, err := json.Marshal(storedMessage{QueueName: input.QueueName, Message: input.Message, Opts: input.Opts, CreatedAt: createdAt})
+	message, err := json.Marshal(input.Message)
 	if err != nil {
 		return worlds.QueueResult{}, fmt.Errorf("workflow/postgres: queue: %w", err)
 	}
-	var stepID *string
-	if invoke := input.Message.WorkflowInvoke; invoke != nil && invoke.StepID != "" {
-		value := string(invoke.StepID)
-		stepID = &value
-	}
-	// A message is serialized under its gate: a run's flows under the run,
-	// and a lock tick's messages under the tick, so one delivery per tick
-	// runs at a time.
-	route, err := worlds.RouteMessage(input.Message, input.Opts)
+	route, err := worlds.RouteMessage(input.Message, worlds.QueueOptions{})
 	if err != nil {
 		return worlds.QueueResult{}, fmt.Errorf("workflow/postgres: queue: %w", err)
 	}
-	runID, serialized := cmp.Or(route.GateKey, string(input.Message.RunID())), route.GateKey != ""
-	for attempt := 1; ; attempt++ {
-		var id string
-		err := w.inTx(ctx, func(tx pgx.Tx) error {
-			id = ""
-			var inserted bool
-			err := tx.QueryRow(ctx, w.q(`WITH inserted AS (
-					INSERT INTO workflow.workflow_queue (id, run_id, step_id, idempotency_key, not_before, payload, serialized)
-					VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6, $7)
-					ON CONFLICT (run_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING
-					RETURNING id
-				)
-				SELECT id, true FROM inserted
-				UNION ALL
-				SELECT id, false FROM workflow.workflow_queue WHERE $4 <> '' AND run_id = $2 AND idempotency_key = $4
-				LIMIT 1`),
-				newMessageID(), runID, stepID, input.Opts.IdempotencyKey, input.Opts.Delay.Seconds(), payload, serialized).Scan(&id, &inserted)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return nil
-			}
-			if err != nil || !inserted {
-				return err
-			}
-			notify(tx, channelQueue, "")
-			return nil
-		})
-		if err != nil {
-			return worlds.QueueResult{}, err
-		}
-		// No row means the conflicting row was committed or deleted after this
-		// statement's snapshot, so try again.
-		if id != "" {
-			return worlds.QueueResult{MessageID: id}, nil
-		}
-		if attempt == txAttempts {
-			return worlds.QueueResult{}, fmt.Errorf("workflow/postgres: idempotency key %q of run %s is contended", input.Opts.IdempotencyKey, input.Message.RunID())
-		}
+	prefix, id := "", input.QueueName
+	if workflowName, ok := worlds.QueueWorkflowName(input.QueueName); ok {
+		prefix, id = strings.TrimSuffix(input.QueueName, workflowName), workflowName
 	}
+	mode, invoke := graphile.PreserveRunAt, input.Message.WorkflowInvoke
+	if input.Opts.IdempotencyKey != "" && (route.SpecVersion >= specVersionSingleOrchestrator || invoke != nil && invoke.StepID != "") {
+		mode = graphile.UnsafeDedupe
+	}
+	_, messageID, err := w.addJob(ctx, w.pool, newJob{
+		task: task,
+		data: messageData{
+			Attempt:        1,
+			MessageID:      newMessageID(),
+			CreatedAt:      time.Now().UTC().Truncate(time.Millisecond),
+			IdempotencyKey: input.Opts.IdempotencyKey,
+			JobKey:         jobKey,
+			ID:             id,
+			Prefix:         prefix,
+			DeploymentID:   input.Opts.DeploymentID,
+			Data:           base64.StdEncoding.EncodeToString(message),
+		},
+		delay:       input.Opts.Delay,
+		mode:        mode,
+		maxAttempts: maxJobAttempts,
+	})
+	if err != nil {
+		return worlds.QueueResult{}, err
+	}
+	return worlds.QueueResult{MessageID: messageID}, nil
 }
 
 // QueueBatch queues the items one after another, and reports an item that
@@ -109,107 +103,29 @@ func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
+// taskOf returns the task whose workers deliver the messages addressed to a
+// deployment: the World's own, unless each deployment has its own workers
+// and the message is another deployment's.
+func (w *World) taskOf(deploymentID string) string {
+	if deploymentID == "" || deploymentID == w.deploymentID || w.deploymentAffinity {
+		return w.flowsTask
+	}
+	prefix := w.appPrefix
+	if deploymentID != DefaultDeploymentID {
+		var err error
+		if prefix, err = deploymentPrefix(w.appPrefix, deploymentID); err != nil {
+			return w.flowsTask
+		}
+	}
+	return prefix + "flows"
+}
+
 // post delivers message to the flow route with the app's queue key.
 func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 	return flowroute.Send(ctx, nil, w.flowURL, http.Header{flowroute.AuthHeader: {w.queueKey}}, message, meta)
 }
 
-// claim leases up to limit due rows that are not leased by a live worker. A
-// serialized flow is claimed only while no other serialized flow of its run is
-// running, at most one per run, and the unique index on running flows turns a
-// race between two workers into a retry. The deliveries counter doubles as a
-// fencing token for later updates.
-func (w *World) claim(ctx context.Context, limit int) ([]delivery, error) {
-	for attempt := 1; ; attempt++ {
-		claimed, err := w.claimOnce(ctx, limit)
-		var pgErr *pgconn.PgError
-		if attempt < txAttempts && errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		return w.dropExhausted(ctx, claimed), nil
-	}
-}
-
-// dropExhausted deletes the claimed rows whose job has no attempts left,
-// as after workers that claimed it crashed, and returns the others. A row
-// that fails to delete stays leased, and is dropped when it is claimed again.
-func (w *World) dropExhausted(ctx context.Context, claimed []delivery) []delivery {
-	kept := claimed[:0]
-	for _, item := range claimed {
-		if item.jobAttempts() <= maxJobAttempts {
-			kept = append(kept, item)
-			continue
-		}
-		slog.Warn("workflow/postgres: dropping message with no attempts left", "messageId", item.id, "runId", item.stored.Message.RunID(), "deliveries", item.deliveries)
-		if err := w.dropDelivery(ctx, item); err != nil {
-			slog.Warn("workflow/postgres: drop message failed", "messageId", item.id, "error", err)
-		}
-	}
-	return kept
-}
-
-// dropDelivery deletes a claimed row and wakes the workers when it was a
-// running flow, which may let another flow of its run be claimed.
-func (w *World) dropDelivery(ctx context.Context, item delivery) error {
-	if _, err := w.pool.Exec(ctx, w.q(`DELETE FROM workflow.workflow_queue WHERE id = $1 AND deliveries = $2`), item.id, item.deliveries); err != nil {
-		return err
-	}
-	if item.serialized {
-		_, err := w.pool.Exec(ctx, `SELECT pg_notify($1, '')`, channelQueue)
-		return err
-	}
-	return nil
-}
-
-func (w *World) claimOnce(ctx context.Context, limit int) ([]delivery, error) {
-	rows, err := w.pool.Query(ctx, w.q(`WITH locked AS (
-			SELECT q.id, q.run_id, q.serialized, q.not_before FROM workflow.workflow_queue q
-			WHERE q.not_before <= now() AND (q.lease_until IS NULL OR q.lease_until < now())
-				AND (NOT q.serialized OR NOT EXISTS (
-					SELECT 1 FROM workflow.workflow_queue r WHERE r.run_id = q.run_id AND r.running AND r.id <> q.id))
-			ORDER BY q.not_before, q.id
-			LIMIT $1
-			FOR UPDATE SKIP LOCKED
-		), candidate AS (
-			SELECT id FROM locked WHERE NOT serialized
-			UNION ALL
-			(SELECT DISTINCT ON (run_id) id FROM locked WHERE serialized ORDER BY run_id, not_before, id)
-		)
-		UPDATE workflow.workflow_queue q
-		SET lease_until = now() + make_interval(secs => $2), deliveries = q.deliveries + 1, running = q.serialized
-		FROM candidate WHERE q.id = candidate.id
-		RETURNING q.id, q.deliveries, q.handoffs, q.serialized, q.payload`),
-		limit, w.lease.Seconds())
-	if err != nil {
-		return nil, err
-	}
-	return collect(rows, func(row pgx.Row) (delivery, error) {
-		var value delivery
-		var handoffs int
-		var payload []byte
-		if err := row.Scan(&value.id, &value.deliveries, &handoffs, &value.serialized, &payload); err != nil {
-			return delivery{}, err
-		}
-		if err := json.Unmarshal(payload, &value.stored); err != nil {
-			return delivery{}, fmt.Errorf("delivery %s: %w", value.id, err)
-		}
-		value.jobStart = value.stored.JobStart
-		value.meta = worlds.QueueMeta{
-			QueueName:     value.stored.QueueName,
-			MessageID:     value.id,
-			Attempt:       value.deliveries - handoffs,
-			CreatedAt:     value.stored.CreatedAt,
-			DeliveryCount: value.deliveries,
-			DeploymentID:  value.stored.Opts.DeploymentID,
-		}
-		return value, nil
-	})
-}
-
-// work is the delivery loop. It claims as many due rows as there are free slots,
+// work is the delivery loop. It claims as many due jobs as there are free slots,
 // executes each in its own goroutine, and sleeps until a notification, a free
 // slot, or PollInterval.
 func (w *World) work(ctx context.Context) {
@@ -218,21 +134,21 @@ func (w *World) work(ctx context.Context) {
 	finished := make(chan struct{}, w.concurrency)
 	inflight := 0
 	for {
-		wake, release := w.notifier.wait(channelQueue, "")
+		wake, release := w.notifier.wait(graphile.Channel, "")
 		claimedAll := false
 		if free := w.concurrency - inflight; free > 0 {
-			deliveries, err := w.claim(ctx, free)
+			jobs, err := w.claimJobs(ctx, free)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("workflow/postgres: claim failed", "error", err)
 			}
-			for _, item := range deliveries {
+			for _, job := range jobs {
 				inflight++
 				group.Go(func() {
-					w.deliver(ctx, item)
+					w.deliver(ctx, job)
 					finished <- struct{}{}
 				})
 			}
-			claimedAll = len(deliveries) == free
+			claimedAll = len(jobs) == free
 		}
 		if claimedAll {
 			release()
@@ -263,111 +179,304 @@ func (w *World) work(ctx context.Context) {
 	}
 }
 
-// deliver executes one claimed row, renewing its lease meanwhile. Success
-// deletes the row. A result with a Timeout keeps it, due after the timeout,
-// and starts the row's next job, counting Attempt as redeliveryHandoffs describes. Failure
-// schedules a retry after backoff, until the row's job has failed
-// maxJobAttempts deliveries, which deletes it. A shutdown releases the
-// lease so another worker takes it now. A lease lost to another worker, as
-// after this worker stalled past it, cancels the execution.
-func (w *World) deliver(ctx context.Context, item delivery) {
-	executeCtx, loseLease := context.WithCancel(ctx)
-	defer loseLease()
-	renewCtx, stopRenew := context.WithCancel(ctx)
+// maintain releases stale job locks and recovers orphaned leases until ctx
+// is done.
+func (w *World) maintain(ctx context.Context) {
+	orphans := time.NewTicker(orphanInterval)
+	defer orphans.Stop()
+	var stale <-chan time.Time
+	if w.jobLockStale > 0 {
+		ticker := time.NewTicker(max(w.jobLockStale/2, 100*time.Millisecond))
+		defer ticker.Stop()
+		stale = ticker.C
+	}
+	for {
+		var err error
+		select {
+		case <-ctx.Done():
+			return
+		case <-stale:
+			err = w.releaseStaleJobs(ctx)
+		case <-orphans.C:
+			err = w.recoverOrphans(ctx)
+		}
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("workflow/postgres: release what stopped processes held failed", "error", err)
+		}
+	}
+}
+
+// deliver delivers one claimed job's message, renewing the job's lock
+// meanwhile, and completes the job, or fails it for a retry. When the World
+// closes, it releases the job so that another worker takes it now. A lock
+// lost to another worker, as after this worker stalled until the lock went
+// stale, cancels the delivery.
+func (w *World) deliver(ctx context.Context, job claimedJob) {
+	deliverCtx, cancel := context.WithCancelCause(ctx)
 	renewed := make(chan struct{})
 	go func() {
 		defer close(renewed)
-		ticker := time.NewTicker(w.lease / 3)
+		if w.jobLockStale <= 0 {
+			return
+		}
+		ticker := time.NewTicker(min(w.jobLockStale/4, 10*time.Second))
+		defer ticker.Stop()
 		for {
 			select {
-			case <-renewCtx.Done():
+			case <-deliverCtx.Done():
 				return
 			case <-ticker.C:
-				tag, err := w.pool.Exec(renewCtx, w.q(`UPDATE workflow.workflow_queue SET lease_until = now() + make_interval(secs => $3) WHERE id = $1 AND deliveries = $2`),
-					item.id, item.deliveries, w.lease.Seconds())
-				if err != nil && renewCtx.Err() == nil {
-					slog.Warn("workflow/postgres: renew lease failed", "messageId", item.id, "error", err)
+				held, err := w.jobs.Renew(deliverCtx, job.Job)
+				if err != nil && deliverCtx.Err() == nil {
+					slog.Warn("workflow/postgres: renew job lock failed", "messageId", job.data.MessageID, "error", err)
 				}
-				if err == nil && tag.RowsAffected() == 0 {
-					slog.Warn("workflow/postgres: message lost its lease, cancelling it", "messageId", item.id)
-					loseLease()
+				if err == nil && !held {
+					cancel(errJobLost)
 					return
 				}
 			}
 		}
 	}()
-	result, err := w.execute(executeCtx, item.stored.Message, item.meta)
-	stopRenew()
+	err := w.deliverOnce(deliverCtx, job)
+	cancel(nil)
 	<-renewed
 
-	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	var updateErr error
-	notify := item.serialized
+	settleCtx, stop := settling(ctx)
+	defer stop()
+	var held bool
+	var settleErr error
 	switch {
-	case err == nil && result.Timeout == nil:
-		_, updateErr = w.pool.Exec(finish, w.q(`DELETE FROM workflow.workflow_queue WHERE id = $1 AND deliveries = $2`), item.id, item.deliveries)
-	case ctx.Err() != nil:
-		_, updateErr = w.pool.Exec(finish, w.q(`UPDATE workflow.workflow_queue SET lease_until = NULL, running = false WHERE id = $1 AND deliveries = $2`), item.id, item.deliveries)
 	case err == nil:
-		// The same row is delivered again after the timeout, as the next job
-		// of its message.
-		timeout := *result.Timeout
-		if timeout == 0 {
-			notify = true
+		held, settleErr = w.jobs.Complete(settleCtx, job.Job)
+	case ctx.Err() != nil:
+		held, settleErr = w.jobs.Release(settleCtx, job.Job)
+	default:
+		slog.Warn("workflow/postgres: message failed", "messageId", job.data.MessageID, "attempt", job.attempt(), "attemptsLeft", job.remainingAttempts()-1, "error", err)
+		held, settleErr = w.jobs.Fail(settleCtx, job.Job, err.Error(), worlds.DeliveryRetryDelay(err, 0))
+	}
+	if settleErr != nil {
+		slog.Warn("workflow/postgres: settle message failed", "messageId", job.data.MessageID, "error", settleErr)
+	} else if !held {
+		slog.Warn("workflow/postgres: message lost its job lock, leaving it to another worker", "messageId", job.data.MessageID)
+	}
+}
+
+// settling returns a context for the statements that settle a delivery,
+// which outlives ctx.
+func settling(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+}
+
+// deliverOnce delivers the job's message unless a delivery of its
+// idempotency key completed in this process: a job whose key is being
+// delivered waits for that delivery's outcome.
+func (w *World) deliverOnce(ctx context.Context, job claimedJob) error {
+	if job.data.IdempotencyKey == "" {
+		_, err := w.deliverMessage(ctx, job)
+		return err
+	}
+	finish, err := w.delivered.begin(ctx, job.data.IdempotencyKey)
+	if err != nil || finish == nil {
+		return err
+	}
+	completed, err := w.deliverMessage(ctx, job)
+	finish(completed && err == nil)
+	return err
+}
+
+// deliverMessage delivers the job's message, a flow of a run of spec
+// version 9 or later under its run's lease. It reports whether the message is
+// done, rather than continued by another job.
+func (w *World) deliverMessage(ctx context.Context, job claimedJob) (completed bool, err error) {
+	message, err := job.data.message()
+	if err != nil {
+		return false, fmt.Errorf("workflow/postgres: read the message: %w", err)
+	}
+	route, err := worlds.RouteMessage(message, worlds.QueueOptions{})
+	if err != nil {
+		return false, err
+	}
+	if route.SpecVersion == 0 && message.SerializedFlow() {
+		// The sender did not know the run's spec version.
+		if route.SpecVersion, err = w.runSpecVersion(ctx, message.RunID()); err != nil {
+			return false, err
 		}
-		stored := item.stored
-		stored.JobStart = item.deliveries
-		payload, err := json.Marshal(stored)
-		if err != nil {
-			updateErr = err
+		message.WorkflowInvoke.RunSpecVersion = route.SpecVersion
+	}
+	if route.SpecVersion < specVersionSingleOrchestrator || !message.SerializedFlow() {
+		return w.runMessage(ctx, job, message, route.SpecVersion, nil)
+	}
+	runID := message.RunID()
+	claim, err := w.claimLease(ctx, runID, job, route.Coalescible)
+	if err != nil {
+		return false, fmt.Errorf("workflow/postgres: claim the delivery lease of run %s: %w", runID, err)
+	}
+	switch claim {
+	case leaseLeft:
+		return false, nil
+	case leaseFull:
+		// Tried again after half the message's age, from 1 to 60 seconds.
+		_, _, err := w.addJob(ctx, w.pool, newJob{
+			task:        w.flowsTask,
+			data:        job.continued(),
+			delay:       min(max(time.Since(job.data.CreatedAt)/2, time.Second), time.Minute),
+			mode:        graphile.PreserveRunAt,
+			maxAttempts: job.remainingAttempts(),
+		})
+		return false, err
+	case leaseContended:
+		return w.runMessage(ctx, job, message, route.SpecVersion, nil)
+	}
+	lease := &runLease{runID: runID}
+	completed, err = w.runMessage(ctx, job, message, route.SpecVersion, lease)
+	if lease.handedOff {
+		return completed, err
+	}
+	settleCtx, stop := settling(ctx)
+	defer stop()
+	if releaseErr := w.releaseLease(settleCtx, runID, job); releaseErr != nil {
+		return false, errors.Join(err, fmt.Errorf("workflow/postgres: release the delivery lease of run %s: %w", runID, releaseErr))
+	}
+	return completed, err
+}
+
+// runLease is the lease a delivery owns.
+type runLease struct {
+	runID worlds.RunID
+	// handedOff is set once the job that continues the delivery owns it.
+	handedOff bool
+}
+
+// runMessage executes the message, again for each wake left on lease
+// meanwhile, and adds the job that continues it when the execution asks for
+// a redelivery.
+func (w *World) runMessage(ctx context.Context, job claimedJob, message worlds.QueuePayload, specVersion int, lease *runLease) (completed bool, err error) {
+	meta := worlds.QueueMeta{
+		QueueName:           job.data.Prefix + job.data.ID,
+		MessageID:           job.data.MessageID,
+		Attempt:             job.attempt(),
+		CreatedAt:           job.data.CreatedAt,
+		DeliveryCount:       job.deliveryCount(),
+		DeploymentID:        job.data.DeploymentID,
+		InvocationStartedAt: time.Now(),
+	}
+	var result worlds.QueueHandlerResult
+	for reruns := 0; ; reruns++ {
+		if result, err = w.execute(ctx, message, meta); err != nil {
+			return false, err
+		}
+		if lease == nil || result.Timeout != nil || reruns == maxReruns || ctx.Err() != nil {
 			break
 		}
-		_, updateErr = w.pool.Exec(finish, w.q(`UPDATE workflow.workflow_queue SET lease_until = NULL, running = false, not_before = now() + make_interval(secs => $3), handoffs = handoffs + $4, payload = $5 WHERE id = $1 AND deliveries = $2`),
-			item.id, item.deliveries, timeout.Seconds(), redeliveryHandoffs(item, timeout), payload)
-	case item.jobAttempts() >= maxJobAttempts:
-		slog.Warn("workflow/postgres: dropping failed message with no attempts left", "messageId", item.id, "runId", item.stored.Message.RunID(), "attempt", item.meta.Attempt, "error", err)
-		updateErr = w.dropDelivery(finish, item)
-		notify = false
-	default:
-		delay := worlds.DeliveryRetryDelay(err, backoff(item.jobAttempts()))
-		slog.Warn("workflow/postgres: message failed", "messageId", item.id, "runId", item.stored.Message.RunID(), "attempt", item.meta.Attempt, "retryIn", delay, "error", err)
-		_, updateErr = w.pool.Exec(finish, w.q(`UPDATE workflow.workflow_queue SET lease_until = NULL, running = false, not_before = now() + make_interval(secs => $3) WHERE id = $1 AND deliveries = $2`),
-			item.id, item.deliveries, delay.Seconds())
+		wakeCtx, stop := settling(ctx)
+		woken, err := w.takeWake(wakeCtx, lease.runID, job)
+		stop()
+		if err != nil {
+			return false, fmt.Errorf("workflow/postgres: read the wake of run %s: %w", lease.runID, err)
+		}
+		if !woken {
+			break
+		}
+		meta.DeliveryCount++
 	}
-	// A finished flow may let another flow of its run be claimed, and a
-	// handoff is due now, so wake the workers.
-	if updateErr == nil && notify {
-		_, updateErr = w.pool.Exec(finish, `SELECT pg_notify($1, '')`, channelQueue)
+	if errors.Is(context.Cause(ctx), errJobLost) {
+		// The message is the other worker's to complete or continue.
+		return false, errJobLost
 	}
-	if updateErr != nil {
-		slog.Warn("workflow/postgres: settle message failed", "messageId", item.id, "error", updateErr)
+	settleCtx, stop := settling(ctx)
+	defer stop()
+	if result.Timeout == nil {
+		if message.SerializedFlow() {
+			// The run has read what woke it, so startup recovery may find
+			// it parked again.
+			if _, err := w.pool.Exec(settleCtx, w.q(`UPDATE workflow.workflow_runs SET wake_pending = false WHERE id = $1 AND wake_pending`), message.RunID()); err != nil {
+				slog.Warn("workflow/postgres: clear the run's pending wake failed", "runId", message.RunID(), "error", err)
+			}
+		}
+		return true, nil
+	}
+	next := newJob{task: w.flowsTask, data: job.data, delay: *result.Timeout, mode: graphile.PreserveRunAt, maxAttempts: maxJobAttempts}
+	next.data.Attempt, next.data.DeliveryOffset = meta.Attempt+1, meta.DeliveryCount
+	switch single := specVersion >= specVersionSingleOrchestrator; {
+	case single && *result.Timeout == 0:
+		// A handoff keeps its attempt.
+		next.data.Attempt, next.data.AttemptOffset, next.priority = meta.Attempt, meta.Attempt-1, handoffPriority
+	case single && message.SerializedFlow():
+		next.data.AttemptOffset = meta.Attempt
+	}
+	// Any other redelivery, as a step's in-place retry, starts the attempts
+	// over from where its job did, so that a step retried in place many times
+	// on one message is not failed for exceeding its deliveries.
+	if next.priority == handoffPriority && lease != nil {
+		lease.handedOff, err = w.handOffLease(settleCtx, lease.runID, job, next)
+		return false, err
+	}
+	_, _, err = w.addJob(settleCtx, w.pool, next)
+	return false, err
+}
+
+// runSpecVersion returns the spec version the run records, or zero for a run
+// that doesn't exist.
+func (w *World) runSpecVersion(ctx context.Context, runID worlds.RunID) (version int, err error) {
+	err = w.pool.QueryRow(ctx, w.q(`SELECT coalesce(spec_version::int4, 0) FROM workflow.workflow_runs WHERE id = $1`), runID).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return version, err
+}
+
+// deliveredKeys are the idempotency keys a World is delivering, and the
+// latest whose delivery completed.
+type deliveredKeys struct {
+	mu        sync.Mutex
+	inflight  map[string]chan struct{}
+	completed map[string]bool
+	// order holds the completed keys, oldest first.
+	order []string
+}
+
+// begin returns a function to call with whether the delivery of key
+// completed, or nil when an earlier delivery of it did. It waits for a
+// delivery of the key that is in flight.
+func (k *deliveredKeys) begin(ctx context.Context, key string) (finish func(completed bool), err error) {
+	for {
+		k.mu.Lock()
+		if k.completed[key] {
+			k.mu.Unlock()
+			return nil, nil
+		}
+		done, waiting := k.inflight[key]
+		if !waiting {
+			done = make(chan struct{})
+			k.inflight[key] = done
+		}
+		k.mu.Unlock()
+		if !waiting {
+			return func(completed bool) { k.finish(key, done, completed) }, nil
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 }
 
-// storedMessage is a queue row's payload. deliveries - JobStart is the
-// attempts of the row's current job.
-type storedMessage struct {
-	QueueName string              `json:"queueName"`
-	Message   worlds.QueuePayload `json:"message"`
-	Opts      worlds.QueueOptions `json:"opts"`
-	CreatedAt time.Time           `json:"createdAt"`
-	JobStart  int                 `json:"jobStart,omitempty"`
+func (k *deliveredKeys) finish(key string, done chan struct{}, completed bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.inflight, key)
+	close(done)
+	if !completed {
+		return
+	}
+	k.completed[key] = true
+	k.order = append(k.order, key)
+	if len(k.order) > maxCompletedKeys {
+		delete(k.completed, k.order[0])
+		k.order = slices.Delete(k.order, 0, 1)
+	}
 }
-
-type delivery struct {
-	id         string
-	deliveries int
-	// jobStart is the deliveries when the row's current job began.
-	jobStart   int
-	serialized bool
-	stored     storedMessage
-	meta       worlds.QueueMeta
-}
-
-// jobAttempts is how many times the row's current job was delivered, this
-// delivery included.
-func (d delivery) jobAttempts() int { return d.deliveries - d.jobStart }
 
 // loadQueueKey returns the app's queue key, generating it when the
 // database has none.
@@ -384,35 +493,3 @@ func loadQueueKey(ctx context.Context, pool *pgxpool.Pool, schema qualifier) (st
 
 // newMessageID returns a queue message ID, msg_<ULID>.
 func newMessageID() string { return "msg_" + ulid.Make().String() }
-
-// redeliveryHandoffs returns how many of a redelivered row's deliveries are
-// added to those not counted in Attempt, which sets its next delivery's
-// Attempt. A handoff, a zero Timeout of a single-orchestrator run's message,
-// keeps Attempt, and such a run's flow redelivered after a delay is a counted
-// redelivery, which adds one to it. Any other redelivery, as a step's
-// in-place retry, starts Attempt over from where the row's job started it, so
-// a step retried in place many times on one message is not failed for
-// exceeding its deliveries.
-func redeliveryHandoffs(item delivery, after time.Duration) int {
-	// The run's spec version is the message's, as the core reads it.
-	route, _ := worlds.RouteMessage(item.stored.Message, item.stored.Opts)
-	single := max(item.stored.Opts.SpecVersion, route.SpecVersion) >= specVersionSingleOrchestrator
-	switch {
-	case after == 0 && single:
-		return 1
-	case single && item.stored.Message.SerializedFlow():
-		return 0
-	default:
-		return item.jobAttempts()
-	}
-}
-
-// backoff returns the retry delay after a job's given number of failed
-// deliveries: e^attempts seconds, growing over the first backoffCap, so 2.7s,
-// 7.4s, 20s, 55s, ... up to about 6 hours. The 24 deliveries a job has past
-// the core's MAX_DELIVERIES_EXCEEDED failure of a step then retry its
-// terminal write for about 6 days.
-func backoff(attempts int) time.Duration {
-	attempts = min(max(attempts, 1), backoffCap)
-	return time.Duration(math.Exp(float64(attempts)) * float64(time.Second))
-}

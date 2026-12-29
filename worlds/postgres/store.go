@@ -57,7 +57,7 @@ const (
 // StoreConfig returns the World's scope and limits. Its transactions read
 // every record they decide from, so it checks no conditions.
 func (w *World) StoreConfig() worlds.StoreConfig {
-	return worlds.StoreConfig{Tag: w.scope, Limits: w.limits, Now: w.now}
+	return worlds.StoreConfig{Tag: w.appPrefix, Limits: w.limits, Now: w.now}
 }
 
 // Transact runs write in a transaction and commits what it returns.
@@ -92,7 +92,7 @@ func (w *World) newRulesStore(tx pgx.Tx) *rulesStore {
 // schema.
 func (w *World) recordLock(kind byte, key string) int64 {
 	hash := fnv.New64a()
-	hash.Write([]byte(w.prefix))
+	hash.Write([]byte(w.schema))
 	hash.Write([]byte{0, kind, 0})
 	hash.Write([]byte(key))
 	return int64(hash.Sum64())
@@ -349,7 +349,7 @@ func (s *rulesStore) plan(read protocol.RulesRead) (readPlan, bool) {
 				return protocol.RulesRecord{LockKey: &protocol.RulesRecordLockKey{State: runtime.FromLockKeyState(state)}}, rows.Err()
 			}}, true
 	case read.RateKey != nil:
-		return readPlan{lockOfRateKey, read.RateKey.Key, `SELECT tat_us FROM workflow.workflow_rate_limits WHERE scope = $1 AND key = $2 AND tat_us IS NOT NULL`, []any{s.w.scope, read.RateKey.Key},
+		return readPlan{lockOfRateKey, read.RateKey.Key, `SELECT tat_us FROM workflow.workflow_rate_limits WHERE scope = $1 AND key = $2 AND tat_us IS NOT NULL`, []any{s.w.appPrefix, read.RateKey.Key},
 			one(func(row pgx.Rows) (protocol.RulesRecord, error) {
 				var tatUs int64
 				err := row.Scan(&tatUs)
@@ -417,6 +417,7 @@ func (s *rulesStore) commit(ctx context.Context, commit protocol.StoreCommit) er
 	// tokens holds the statements of the token writes, which update the
 	// hook rows the decision's hook writes leave, so they run after them.
 	tokens := &pgx.Batch{}
+	woken := map[worlds.RunID]bool{}
 	for _, value := range commit.Events {
 		event, err := runtime.ToEvent(value)
 		if err != nil {
@@ -447,6 +448,9 @@ func (s *rulesStore) commit(ctx context.Context, commit protocol.StoreCommit) er
 				batch.Queue(s.w.q(`INSERT INTO workflow.workflow_start_hook_admissions (run_id, token, decision) VALUES ($1, $2, 'accepted') ON CONFLICT (run_id) DO NOTHING`),
 					event.RunID, hook.Token)
 			}
+		}
+		if wakes(event.EventType) {
+			woken[event.RunID] = true
 		}
 		notify(s.tx, channelEvents, string(event.RunID))
 	}
@@ -532,7 +536,7 @@ func (s *rulesStore) commit(ctx context.Context, commit protocol.StoreCommit) er
 				call.RunID, call.CorrelationID, call.Tag, call.Key, int64(call.Concurrency), int64(call.LeaseTtlMs), reason, token, closedAtMs)
 		case write.PutRateKey != nil:
 			s.lock(batch, lockOfRateKey, write.PutRateKey.Key)
-			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_rate_limits (scope, key, tat_us) VALUES ($1, $2, $3) ON CONFLICT (scope, key) DO UPDATE SET tat_us = excluded.tat_us`), s.w.scope, write.PutRateKey.Key, write.PutRateKey.State.TatUs)
+			batch.Queue(s.w.q(`INSERT INTO workflow.workflow_rate_limits (scope, key, tat_us) VALUES ($1, $2, $3) ON CONFLICT (scope, key) DO UPDATE SET tat_us = excluded.tat_us`), s.w.appPrefix, write.PutRateKey.Key, write.PutRateKey.State.TatUs)
 		case write.PurgeRun != nil:
 			runID := worlds.RunID(write.PurgeRun.RunID)
 			s.lock(batch, lockOfRun, string(runID))
@@ -567,8 +571,23 @@ func (s *rulesStore) commit(ctx context.Context, commit protocol.StoreCommit) er
 		}
 	}
 	appendBatch(batch, tokens)
+	for runID := range woken {
+		batch.Queue(s.w.q(`UPDATE workflow.workflow_runs SET wake_pending = true WHERE id = $1 AND NOT wake_pending`), runID)
+	}
 	s.pending = batch
 	return nil
+}
+
+// wakes reports whether an event leaves its run something to deliver. Such
+// an event sets the run's wake_pending, so that startup recovery does not find
+// the run parked before a flow has read the event.
+func wakes(eventType worlds.EventType) bool {
+	switch eventType {
+	case worlds.EventTypeRunStarted, worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeWaitCompleted, worlds.EventTypeHookReceived, worlds.EventTypeHookDisposed:
+		return true
+	default:
+		return false
+	}
 }
 
 // putRun writes a run the rules wrote, and its in-band count.
@@ -593,8 +612,8 @@ func (s *rulesStore) putRun(batch *pgx.Batch, record protocol.RunRecord) error {
 		}
 	}
 	s.lock(batch, lockOfRun, string(run.RunID))
-	batch.Queue(s.w.q(`INSERT INTO workflow.workflow_runs AS r (id, name, status, attributes, deployment_id, encryption_public_key, execution_context_cbor, spec_version, created_at, updated_at, started_at, completed_at, expired_at, error_code, start_hook_cbor, input_cbor, output_cbor, error_cbor)
-		VALUES ($1, $2, $3::text::workflow.status, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+	batch.Queue(s.w.q(`INSERT INTO workflow.workflow_runs AS r (id, name, status, attributes, deployment_id, encryption_public_key, execution_context_cbor, spec_version, created_at, updated_at, started_at, completed_at, expired_at, error_code, start_hook_cbor, input_cbor, output_cbor, error_cbor, job_prefix, app_prefix)
+		VALUES ($1, $2, $3::text::workflow.status, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		ON CONFLICT (id) DO UPDATE SET name = excluded.name, status = excluded.status, attributes = excluded.attributes, deployment_id = excluded.deployment_id,
 			encryption_public_key = excluded.encryption_public_key, execution_context_cbor = coalesce(excluded.execution_context_cbor, r.execution_context_cbor), spec_version = excluded.spec_version,
 			created_at = excluded.created_at, updated_at = excluded.updated_at, started_at = excluded.started_at, completed_at = excluded.completed_at, expired_at = excluded.expired_at,
@@ -602,7 +621,7 @@ func (s *rulesStore) putRun(batch *pgx.Batch, record protocol.RunRecord) error {
 			input_cbor = coalesce(excluded.input_cbor, r.input_cbor), output_cbor = coalesce(excluded.output_cbor, r.output_cbor), error_cbor = coalesce(excluded.error_cbor, r.error_cbor)`),
 		run.RunID, run.WorkflowName, string(run.Status), attributes, run.DeploymentID, nullable(run.EncryptionPublicKey), executionContext, strconv.FormatUint(uint64(run.SpecVersion), 10),
 		timeOf(run.CreatedAt), timeOf(run.UpdatedAt), optionalTime(run.StartedAt), optionalTime(run.CompletedAt), optionalTime(run.ExpiredAt), nullable(run.ErrorCode), startHook,
-		encodePayload(run.Input), encodePayload(run.Output), encodePayload(run.Error))
+		encodePayload(run.Input), encodePayload(run.Output), encodePayload(run.Error), s.w.jobPrefix, s.w.appPrefix)
 	batch.Queue(s.w.q(`INSERT INTO workflow.workflow_event_slots (run_id, seq_in_band) VALUES ($1, $2) ON CONFLICT (run_id) DO UPDATE SET seq_in_band = excluded.seq_in_band`),
 		run.RunID, int64(min(record.SeqInBand, math.MaxInt32)))
 	if worlds.Status(run.Status).Terminal() {
@@ -735,7 +754,7 @@ func (s *rulesStore) deleteRun(ctx context.Context, runID worlds.RunID) error {
 	}
 	batch.Queue(s.w.q(`SELECT 1 FROM workflow.workflow_runs WHERE id = $1 FOR UPDATE`), runID)
 	batch.Queue(s.w.q(`INSERT INTO workflow.workflow_swept_runs (run_id) VALUES ($1) ON CONFLICT DO NOTHING`), runID)
-	for _, table := range []string{"workflow_steps", "workflow_hooks", "workflow_waits", "workflow_events", "workflow_event_slots", "workflow_stream_chunks", "workflow_stream_writers", "workflow_lock_calls", "workflow_start_hook_admissions", "workflow_queue", "workflow_runs"} {
+	for _, table := range []string{"workflow_steps", "workflow_hooks", "workflow_waits", "workflow_events", "workflow_event_slots", "workflow_stream_chunks", "workflow_stream_writers", "workflow_lock_calls", "workflow_start_hook_admissions", "workflow_runs"} {
 		column := "run_id"
 		if table == "workflow_runs" {
 			column = "id"

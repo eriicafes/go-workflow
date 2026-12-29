@@ -1,6 +1,6 @@
 ---
 title: "Postgres World"
-description: "PostgreSQL storage with LISTEN/NOTIFY workers."
+description: "PostgreSQL storage with Graphile Worker jobs."
 icon: Database
 sidebarTitle: "Postgres"
 ---
@@ -46,16 +46,19 @@ existing pool and leaves it open on `Close`.
 | `EncryptionKeyForRun` | none | Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `ConnectionString` | `WORKFLOW_POSTGRES_URL`, or `DATABASE_URL` | Connection string, used by `Open`. |
 | `Schema` | `workflow` | The schema the World's tables live in, created when missing. |
+| `GraphileSchema` | `GRAPHILE_WORKER_SCHEMA`, or `graphile_worker` | The schema Graphile Worker's tables live in, created when missing. |
+| `JobPrefix` | `WORKFLOW_POSTGRES_JOB_PREFIX`, or `workflow_` | Starts the names of the World's Graphile Worker tasks. Apps that share a database need prefixes of their own, which also keep their recovery, retention, rate limits and locks apart. |
 | `HookRetentionLimit` | `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `PollInterval` | `WORKFLOW_POSTGRES_POLL_INTERVAL_MS`, or 500 ms | Longest sleep of the delivery loop and waiters when no notification arrives. |
 | `QueueConcurrency` | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`, or 50 | Deliveries a started World executes at once. A step that waits for a child run holds its delivery meanwhile, so a low limit starves workflows that fan out. |
-| `LeaseDuration` | 1 min | How long a claimed delivery is hidden from other processes. The process renews it while executing, so it only bounds how quickly a crashed process's delivery is retried. |
+| `JobLockStale` | `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS`, or 5 min | How long a delivery's job lock may go unrenewed before another process delivers it. A process renews the locks of what it executes, so it only bounds how quickly a crashed process's delivery is retried. Negative, or 0 in the variable, neither renews nor releases locks. |
 | `DataRetention` | `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS`, or keep | How long after a run finishes its data is deleted. See [retention](#retention). |
 | `MetadataRetention` | `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS`, or keep | How long after a run finishes the run and every row of it are deleted. See [retention](#retention). |
 | `MaxLockWaiters` | 100,000 | The most calls that may wait on one lock key. A call that would wait beyond it fails with `lock_failed` reason `waitlist_full`. |
 | `MaxLockConcurrency` | no maximum | The most concurrency a lock call may ask for. A call asking for more fails with `lock_failed` reason `concurrency_too_high`. |
 | `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and a started World releases what a stopped process left, once a minute. |
 | `DisableRecoverActiveRuns` | false | Leaves active runs alone when the World starts. See [recovery](#recovery). |
+| `DeploymentID` | `WORKFLOW_POSTGRES_DEPLOYMENT_ID`, or unpinned | Pins each run to the deployment that started it: the World then executes only the deliveries of its own deployment's runs. |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to the database's clock and `time.Now`. |
 
@@ -117,62 +120,39 @@ When the application and worker share a process, pass the World to
 
 ## Schema and migrations
 
-`Open` and `New` create `Config.Schema` and migrate it. Migrations run in one
-transaction under `pg_advisory_xact_lock`, so processes starting together
-migrate once, and the applied versions are recorded in
-`workflow_schema_version`. A database with a newer version than the library
-knows is rejected.
+`Open` and `New` create `Config.Schema` and `Config.GraphileSchema` and migrate
+them. Migrations run in one transaction under `pg_advisory_xact_lock`, so
+processes starting together migrate once. The applied versions are recorded in
+`workflow_schema_version`, and Graphile Worker's in its `migrations` table. A
+database with a newer version than the library knows is rejected.
 
-The tables are world-postgres's, with its names and columns:
+The tables are world-postgres's, with its names, columns and stored formats:
 
 | Table | Contents |
 | --- | --- |
-| `workflow_runs` | Runs, keyed by `id`, with `status` as the `status` enum, `name`, `attributes`, `error_code`, `execution_context_cbor`, `start_hook_cbor`, and the slot of the run's result. |
+| `workflow_runs` | Runs, keyed by `id`, with their `status`, `name`, `attributes`, `error_code`, payloads, and the `job_prefix` and `app_prefix` they were created under. `wake_pending` marks a run with an event no flow has read yet. |
 | `workflow_events` | The event log, keyed by `(run_id, id)`, where `id` is the slot's `evnt_` ID. `payload_cbor` holds the event's data. A `hook_received` records its `resume_id` and `resume_payload_digest`, which deduplicate a resume, and a `hook_disposed` is its hook's disposal. |
 | `workflow_event_slots` | Each run's in-band fence, `seq_in_band`. |
-| `workflow_steps` | Steps, keyed by `(run_id, step_id)`, with the slots of their input and result. |
+| `workflow_steps` | Steps, keyed by `step_id`, with their input and result. |
 | `workflow_hooks` | Hooks. `claims_token` marks the hook that holds its token, unique per token, with `token_retention_until`. A hook's row is deleted when it is disposed, and when its run ends unless its token is retained, then once its retention ends or its token is next claimed. |
 | `workflow_waits` | A run's waits, deleted when it ends. |
 | `workflow_start_hook_admissions` | Each start hook candidate's decision: `accepted`, written with the run it admits, or `rejected`, with the run that held its token. |
 | `workflow_stream_chunks` | Stream chunks, ordered by their `chnk_` ID. An `eof` chunk closes a stream. |
-| `workflow_queue` | Live messages: the whole delivery in `payload`, with `not_before`, `deliveries`, `handoffs`, `lease_until`, and `running`. |
+| `workflow_stream_writers` | How many chunks each writer of a stream has stored, so a write sent again stores nothing twice. |
+| `workflow_run_delivery_leases` | The job that delivers each run's flows, and what other flows of the run left for it. |
 | `workflow_rate_limits` | Each rate limit key's next free slot, by `(scope, key)`. |
 | `workflow_lock_keys` | Each lock key's holders and queue, by `(scope, key)`, never deleted, so a key's fencing tokens only go up. |
 | `workflow_lock_calls` | Each lock call of a run, so the run's end closes them, kept while its run lives. |
-| `workflow_lock_ticks` | The lock ticks the World named: the scope, key, and deployment each serves. |
 | `workflow_swept_runs` | The runs `Config.MetadataRetention` deleted, so a late write to one is refused instead of creating it again. |
 | `workflow_settings` | Values the World keeps once per database, such as the app's queue key. |
 
-They differ from world-postgres's where Go needs it:
-- Payloads are stored once, in the events. The run, step, and hook rows name
-  the slot of the event holding each payload, and reads join it.
-- `payload_cbor` holds the event data the native core writes, as it writes it:
-  CBOR with payloads as byte strings and times as Unix milliseconds, not
-  cbor-x. There are no deprecated `jsonb` columns.
-- Steps are keyed by run and step, since a step ID is unique only within
-  its run. That key leads with the run, so there is no
-  `workflow_steps_run_id_index`.
-- `workflow_runs.data_purged` serves `Config.DataRetention`.
-- The `scope` of rate limit keys, lock keys, lock calls, and lock ticks is
-  `Config.Schema`, where world-postgres uses its `jobPrefix`.
-- A lock key's `state` is `json` rather than `jsonb`, which keeps the order
-  of its entries.
-- There is no `workflow_events_entity_creation_unique`: an `attr_set` from a
-  step is appended whatever its correlation ID, which that index would
-  refuse. An index on `(run_id, correlation_id, id)` sits beside
-  world-postgres's on `correlation_id`.
-- Hooks fill in `resume_context`, which world-postgres leaves empty, with the
-  run's workflow, deployment, public key, and spec version, so a resume
-  queues its delivery without reading the run. There are no `owner_id`,
-  `project_id`, or `environment` columns.
-- The queue is Go's own, `workflow_queue`. There are no snapshot or invocation
-  tables.
+They differ from world-postgres's where Go needs it. There are no deprecated
+`jsonb` columns, no tables for invocations, snapshots or job lock holders, and
+`workflow_stream_writers`, `workflow_settings`, and an index of events on
+`(run_id, correlation_id, id)` are the World's own.
 
-Indexes have world-postgres's names (`workflow_runs_name_index`,
-`workflow_hooks_token_claim_unique`, and so on). The World's own are
-`workflow_runs_data_expiry_idx`, which finds the runs whose `expired_at` has
-passed with their data still there, `workflow_events_correlation_index`, and
-those of `workflow_queue`.
+A database belongs to Worlds of one language: a Go process cannot run a
+JavaScript app's workflows, and their schema versions are recorded apart.
 
 ## Lists
 
@@ -183,8 +163,8 @@ minted before it was stored is not the order of `created_at`. A page's cursor
 is its last ID, and the last page has one too. `Analytics().RunsList` pages
 the same way, oldest first.
 
-Attributes are `jsonb`, execution contexts and start hooks are CBOR in
-world-postgres's `_cbor` columns, a hook's `claimed_from` is CBOR in `bytea`, and timestamps are `timestamptz` at
+Attributes are `jsonb`, payloads, event data, execution contexts and start hooks
+are CBOR in world-postgres's `_cbor` columns, and timestamps are `timestamptz` at
 microsecond precision. Times returned by the World are UTC.
 
 ## Consistency
@@ -206,51 +186,48 @@ serialization failures and deadlocks.
 
 ## Worker model
 
-`Queue` inserts a row holding the whole delivery and, once that commits,
-sends `NOTIFY workflow_queue`. A delivery with an
-`IdempotencyKey` is stored once while its message lives: a unique index on the
-run and key makes a `Queue` with the key of a queued or executing message store
-nothing and return that message's ID. A delivery without a key is never
-deduplicated.
+`Queue` adds a [Graphile Worker](https://worker.graphile.org) job holding the
+message, to the task `<JobPrefix>flows`, or `<JobPrefix><DeploymentID>_flows`
+for a deployment's own workers. A step's message, and a keyed message of a run of
+spec 9 or later, is stored once while any job holds its `IdempotencyKey`,
+executing included: `Queue` then returns that job's message ID. Any other keyed
+message replaces the one queued under its key.
 
-A message does not expire. Its row stays until a delivery of it succeeds or
-its job runs out of attempts, since a dropped message would leave its step or
-flow with nothing to run it. `QueueOptions.Retention` is a limit of queues that
-expire messages, and is stored with the delivery but not enforced.
+A message does not expire. Its job stays until a delivery of it succeeds or it
+runs out of attempts, since a dropped message would leave its step or flow with
+nothing to run it. `QueueOptions.Retention` is a limit of queues that expire
+messages, and is not enforced.
 
-A message's ID is `msg_<ULID>`. A started World claims due rows with
-`FOR UPDATE SKIP LOCKED`, sets `lease_until`, and increments `deliveries`, which
-fences the lease. Every delivery of a message has the row's ID as its
-`QueueMeta.MessageID`, `deliveries` as its `DeliveryCount`, and
-`deliveries - handoffs` as its `Attempt`. The World executes each:
+A started World takes due jobs with `FOR UPDATE SKIP LOCKED` and locks each while
+it delivers it, renewing the lock. Every delivery of a message has its ID,
+`msg_<ULID>`. The World executes each:
 
-- success deletes the row.
-- a result with a `Timeout` keeps the row and makes it due again after it, as
-  the next job of its message. A handoff (a `Timeout` of zero on a spec 9 run's
-  message) keeps `Attempt`. A spec 9 run's flow redelivered after a delay is a
-  counted redelivery, one more `Attempt`. Any other redelivery, such as a step's
-  in-place retry, starts `Attempt` over from where the job started it, so a step
-  retried in place many times on one message is not failed by the runtime's
-  limit of 48 deliveries.
-- failure keeps the row and sets `not_before` to now plus a backoff of
-  e&lt;sup>n&lt;/sup> seconds after the job's nth failed delivery, growing over the
-  first ten (2.7 s, 7.4 s, 20 s, 55 s, … up to about 6 hours), or the wait a
-  `*worlds.ThrottleError` asks for when that is longer, and logs the error. Once
-  the message's current job has been delivered 73 times (the runtime's
-  `MAX_DELIVERIES_EXCEEDED` failure on delivery 49 plus 24 retries of its terminal write),
-  its last failure deletes the row. Those 24 retries span about 6 days. A row a
-  crashed worker left with no attempts
-  is deleted when it is next claimed. Every redelivery starts a new job with
-  all 73.
-- shutdown releases the lease so another process picks the row up immediately.
+- success deletes the job.
+- a result with a `Timeout` adds the job that continues the message after it. A
+  handoff (a `Timeout` of zero on a spec 9 run's message) keeps `Attempt`. A
+  spec 9 run's flow redelivered after a delay is one more `Attempt`. Any other
+  redelivery, such as a step's in-place retry, starts `Attempt` over from where
+  the job started it, so a step retried in place many times on one message is
+  not failed by the runtime's limit of 48 deliveries.
+- failure logs the error and retries the job after a backoff of
+  e&lt;sup>n&lt;/sup> seconds after its nth attempt, growing over the first ten
+  (2.7 s, 7.4 s, 20 s, 55 s, … up to about 6 hours), or after the wait a
+  `*worlds.ThrottleError` asks for when that is longer. A job has 73 attempts
+  (the runtime's `MAX_DELIVERIES_EXCEEDED` failure on delivery 49 plus 24
+  retries of its terminal write), those 24 spanning about 6 days. A job out of
+  attempts stays in Graphile Worker's table, undelivered, for you to inspect or
+  delete.
+- shutdown releases the job so another process takes it immediately.
+- a job whose process crashed is released once its lock has gone unrenewed for
+  `JobLockStale`.
 
-Flows of one run execute one at a time across every process. A claimed
-serialized flow (`QueuePayload.SerializedFlow`) is marked `running`, and the claim skips a
-serialized flow while another of its run is running, taking at most one per
-run. A unique index on the run's running flow turns a race between two processes
-into a retried claim. A running flow whose process crashed holds the run's other
-flows back until its lease expires and it is claimed again. Step deliveries and
-intermediate hops of a wait's timer are never held back.
+Flows of one run execute one at a time across every process. A flow takes its
+run's row in `workflow_run_delivery_leases` while it is delivered. A flow that
+finds the row taken leaves its message there and completes: the owner runs
+again for a message that only wakes the run, and queues any other when it
+finishes. The lease lives while its owner's job can still run, so a crashed
+flow holds the run's others back until its job is delivered again. Step
+deliveries and intermediate hops of a wait's timer are never held back.
 
 Delivery is at least once. The runtime's event admission and the in-band fence
 make duplicate deliveries inert.
@@ -262,14 +239,15 @@ anything, so a run whose process exited before it queued the run's delivery
 resumes. A process that does not start its World recovers nothing, and
 `Config.DisableRecoverActiveRuns` turns recovery off.
 
-Recovery leaves out a running run that is parked: one of spec 2 or later with a
-hook or an open wait, no pending or running step, no open wait that is due, and
-no flow of its run in the queue that is due or leased. Its next wake is a hook
-delivery or a wait timer that queues its own flow. Each recovery flow carries
-the run's spec version and is keyed `startup-recovery:<run ID>`, so starting
-more Worlds while it is queued or executing queues nothing more. The queue
-persists, so the flow is not a `Recovery` flow: the run's queued messages still
-arrive.
+Recovery covers the runs created with the World's job prefix, its deployment
+included. It leaves out a running run that is parked: one of spec 2 or later with
+a hook or an open wait, no pending or running step, no open wait that is due, no
+event that a flow has yet to read (`wake_pending`), and no flow being delivered.
+Its next wake is a hook delivery or a wait timer that queues its own flow. Each
+recovery flow carries the run's spec version, and its job has the key
+`startup-recovery:<run ID>`, so a later start replaces the one still queued. The
+queue persists, so the flow is not a `Recovery` flow: the run's queued messages
+still arrive.
 
 ## Start hooks
 
@@ -291,16 +269,15 @@ When a run's data is deleted, the run, step, event and remaining hook rows stay
 with their IDs, statuses, timestamps and attributes, the payloads in the run's
 events are removed from their CBOR, keeping the rest of each event's data, and
 its streams' chunks are deleted, leaving each stream empty and closed. The run's
-`expired_at` is set and `data_purged` records that its rows no longer hold its
-data. Reads hide a run's payloads once `expired_at` has passed.
+`expired_at` is set to when its data was deleted.
 
 - **`$retention: "0"`.** The append that finishes the run deletes its data in
   the same transaction, before waiters are notified.
 - **`RunsDeleteDataMany`.** Deletes a finished run's data on demand, one
   transaction per run.
-- **`Config.DataRetention`.** When a run finishes, its `expired_at` is set to
-  its completion time plus `DataRetention`. Changing the retention applies to
-  runs that finish afterwards.
+- **`Config.DataRetention`.** A started World deletes the data of the runs that
+  finished longer ago than `DataRetention`, which stays readable until then.
+  Changing the retention applies to every run.
 - **`Config.MetadataRetention`.** The runs that finished longer ago than
   `MetadataRetention` are deleted with every row of them, and each is recorded
   in `workflow_swept_runs`, which is never pruned. A run with a hook whose
@@ -315,12 +292,12 @@ data. Reads hide a run's payloads once `expired_at` has passed.
 
 The World rules decide what to delete and when. Each started World finds the
 runs with something due, at start and then every minute, 100 at a time: data
-past `expired_at`, hooks past their token retention, and runs past
+past `DataRetention`, hooks past their token retention, and runs past
 `MetadataRetention`. It deletes what is due for each run in its own
 transaction, releasing what a run still holds before deleting it.
 
-Started Worlds enforce both, so every process sharing the database should set
-the same values.
+Started Worlds enforce both on the runs of their `JobPrefix`, so every process of
+an app should set the same values.
 
 Every writer takes the run's row lock first, so a step that settles after its
 run's data was deleted has its result scrubbed as it lands, and a stream write
@@ -331,7 +308,8 @@ to a deleted run is refused.
 Each World opens one dedicated connection on first use and listens on
 world-postgres's channels, `workflow_run_events` (the run ID of every committed
 write), `workflow_run_status` (sent when a run ends), and `workflow_event_chunk`
-(each written chunk's `{streamId, chunkId}`), and on `workflow_queue`. Started
+(each written chunk's `{streamId, chunkId}`), and on Graphile Worker's
+`jobs:insert`. Started
 Worlds, flows waiting on their inline steps, `RunsWaitForTerminalStatus`, and
 `StreamsGetChunks` wake on these notifications and also re-check every
 `PollInterval`, so a lost notification only adds latency. A write sends its
@@ -349,13 +327,13 @@ the World at Postgres directly or use session pooling.
 ## Scaling
 
 Start the World in as many processes as needed. `SKIP LOCKED`
-gives each row to one process at a time. Size `QueueConcurrency` to the work your
+gives each job to one process at a time. Size `QueueConcurrency` to the work your
 workflow functions do, and the pool to roughly `QueueConcurrency` plus your API traffic. Each
 World uses one extra connection for `LISTEN`.
 
 ## Security
 
-- Give the database role only the permissions it needs on the World's schema (plus `CREATE` on the schema for migrations, or migrate with a
+- Give the database role only the permissions it needs on the World's two schemas (plus `CREATE` on them for migrations, or migrate with a
   separate role), require TLS, and keep the database reachable only from your
   application and worker network.
 - A World served with `remoteworld.Serve` requires
@@ -373,5 +351,5 @@ go test -race ./worlds/postgres/...
 
 The tests use `DATABASE_URL`, defaulting to
 `postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable`. Each
-database test creates and drops its own schema and passes it as
-`Config.Schema`.
+database test creates and drops its own schemas and passes them as
+`Config.Schema` and `Config.GraphileSchema`.

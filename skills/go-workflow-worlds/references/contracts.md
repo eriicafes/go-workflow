@@ -219,8 +219,8 @@ Workflow SDK's World rules, run by the native core in sessions on the World's
   finish a release a stopped process left, such as at startup or in a sweep.
 - The World's tag (`runtime.NewRulesStart`) partitions its lock keys: a
   lock call and a lock tick record the tag of their key, and rate limit keys
-  are kept under the World's tag. The Postgres World's tag is its schema
-  name, the `scope` of its key, call and tick rows.
+  are kept under the World's tag. The Postgres World's tag is its
+  `Config.JobPrefix`, the `scope` of its key and call rows.
 - `LocksTick` runs a tick the World named through the rules
   (`runtime.RulesLocksTick`, answering the `lockTick` read from the World's
   tick record): it closes ended runs' calls on the key, does the key's

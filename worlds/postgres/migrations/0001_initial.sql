@@ -43,7 +43,7 @@ CREATE TABLE workflow.workflow_events (
 	resume_id varchar,
 	resume_payload_digest varchar,
 	consumed_through integer,
-	PRIMARY KEY (run_id, id)
+	CONSTRAINT workflow_events_run_id_id_pk PRIMARY KEY (run_id, id)
 );
 CREATE INDEX workflow_events_correlation_id_index ON workflow.workflow_events (correlation_id);
 CREATE INDEX workflow_events_run_correlation_index ON workflow.workflow_events (run_id, correlation_id, id);
@@ -61,14 +61,14 @@ CREATE TABLE workflow.workflow_rate_limits (
 	scope varchar NOT NULL,
 	key varchar NOT NULL,
 	tat_us bigint,
-	PRIMARY KEY (scope, key)
+	CONSTRAINT workflow_rate_limits_scope_key_pk PRIMARY KEY (scope, key)
 );
 
 CREATE TABLE workflow.workflow_lock_keys (
 	scope varchar NOT NULL,
 	key varchar NOT NULL,
 	state jsonb NOT NULL,
-	PRIMARY KEY (scope, key)
+	CONSTRAINT workflow_lock_keys_scope_key_pk PRIMARY KEY (scope, key)
 );
 
 CREATE TABLE workflow.workflow_lock_calls (
@@ -81,7 +81,7 @@ CREATE TABLE workflow.workflow_lock_calls (
 	closed_reason varchar,
 	fencing_token bigint,
 	closed_at_ms bigint,
-	PRIMARY KEY (run_id, correlation_id)
+	CONSTRAINT workflow_lock_calls_run_id_correlation_id_pk PRIMARY KEY (run_id, correlation_id)
 );
 
 CREATE TABLE workflow.workflow_start_hook_admissions (
@@ -154,7 +154,7 @@ CREATE TABLE workflow.workflow_stream_chunks (
 	data bytea NOT NULL,
 	created_at timestamptz NOT NULL DEFAULT now(),
 	eof boolean NOT NULL,
-	PRIMARY KEY (stream_id, id)
+	CONSTRAINT workflow_stream_chunks_stream_id_id_pk PRIMARY KEY (stream_id, id)
 );
 CREATE INDEX workflow_stream_chunks_run_id_index ON workflow.workflow_stream_chunks (run_id);
 
@@ -172,11 +172,6 @@ CREATE TABLE workflow.workflow_run_delivery_leases (
 	claimed_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE TABLE workflow.workflow_job_lock_holders (
-	worker_id text PRIMARY KEY,
-	renewed_at timestamptz NOT NULL DEFAULT now()
-);
-
 CREATE TABLE workflow.workflow_stream_writers (
 	stream_id varchar NOT NULL,
 	writer_id varchar NOT NULL,
@@ -185,32 +180,6 @@ CREATE TABLE workflow.workflow_stream_writers (
 	PRIMARY KEY (stream_id, writer_id)
 );
 CREATE INDEX workflow_stream_writers_run_id_index ON workflow.workflow_stream_writers (run_id);
-
--- A queue row keeps its message across redeliveries: payload holds the SDK
--- queue name, message and options, with the message's creation time and the
--- delivery count its current job began at, deliveries counts every delivery
--- and fences its lease, and handoffs counts the deliveries that are not
--- attempts. An idempotency key deduplicates while its message lives, and
--- running marks the one serialized flow of a run that executes. A message
--- does not expire.
-CREATE TABLE workflow.workflow_queue (
-	id text PRIMARY KEY,
-	run_id text NOT NULL,
-	step_id text,
-	idempotency_key text NOT NULL DEFAULT '',
-	payload bytea NOT NULL,
-	serialized boolean NOT NULL DEFAULT false,
-	not_before timestamptz NOT NULL,
-	deliveries integer NOT NULL DEFAULT 0,
-	handoffs integer NOT NULL DEFAULT 0,
-	lease_until timestamptz,
-	running boolean NOT NULL DEFAULT false,
-	created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX workflow_queue_claim_index ON workflow.workflow_queue (not_before, id);
-CREATE INDEX workflow_queue_run_id_index ON workflow.workflow_queue (run_id);
-CREATE UNIQUE INDEX workflow_queue_idempotency_key_unique ON workflow.workflow_queue (run_id, idempotency_key) WHERE idempotency_key <> '';
-CREATE UNIQUE INDEX workflow_queue_running_unique ON workflow.workflow_queue (run_id) WHERE running;
 
 -- Values the World keeps once per database, such as the app's queue key.
 CREATE TABLE workflow.workflow_settings (

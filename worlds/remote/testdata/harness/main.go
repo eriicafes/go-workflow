@@ -6,7 +6,7 @@
 // 127.0.0.1 on a free port by default.
 //
 // HARNESS_WORLD selects the World: local, in a temporary directory (the
-// default); postgres, in a fresh schema of the database at
+// default); postgres, in fresh schemas of the database at
 // WORKFLOW_POSTGRES_URL, or DATABASE_URL; aws, on DynamoDB Local and
 // ElasticMQ (see openAWS); or vercel, on Vercel's workflow backend (see
 // openVercel). WORKFLOW_REMOTE_TOKEN, when set, protects the World's
@@ -256,7 +256,7 @@ func dumpEvents(world worlds.World) {
 	}
 }
 
-// dropSchema drops the postgres World's schema.
+// dropSchema drops the postgres World's schemas.
 func dropSchema(schema string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -266,7 +266,7 @@ func dropSchema(schema string) {
 		return
 	}
 	defer conn.Close(ctx)
-	if _, err := conn.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+" CASCADE"); err != nil {
+	if _, err := conn.Exec(ctx, "DROP SCHEMA IF EXISTS "+schema+", "+schema+"_jobs CASCADE"); err != nil {
 		log.Printf("harness: drop schema %s: %v", schema, err)
 	}
 }
@@ -293,7 +293,7 @@ func open(ctx context.Context, kind, baseURL string, executor worlds.Executor) (
 		}, nil
 	case "postgres":
 		schema := fmt.Sprintf("harness_%d_%d", os.Getpid(), time.Now().UnixNano())
-		world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: baseURL, Schema: schema}, executor)
+		world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: baseURL, Schema: schema, GraphileSchema: schema + "_jobs"}, executor)
 		if err != nil {
 			return nil, nil, err
 		}
