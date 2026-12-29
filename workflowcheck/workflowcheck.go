@@ -188,6 +188,8 @@ func checkBody(pass *analysis.Pass, body *ast.BlockStmt) {
 					pass.Reportf(node.Pos(), "workflow body calls %s, use workflow.Now instead", banned)
 				} else if strings.HasPrefix(banned, "time.") {
 					pass.Reportf(node.Pos(), "workflow body calls %s, use workflow.Sleep instead", banned)
+				} else if strings.Contains(banned, "uuid") {
+					pass.Reportf(node.Pos(), "workflow body calls %s, use workflow.RandomUUID instead", banned)
 				} else if strings.HasPrefix(banned, "crypto/rand.") || strings.HasPrefix(banned, "math/rand") {
 					pass.Reportf(node.Pos(), "workflow body calls %s, use workflow.RandReader instead", banned)
 				} else {
@@ -475,8 +477,22 @@ func bannedCall(pass *analysis.Pass, call *ast.CallExpr) (string, bool) {
 			return path + "." + name, true
 		}
 	}
-	if path == "os" || path == "io" || path == "net/http" || path == "database/sql" || path == "crypto/rand" || path == "math/rand" || path == "math/rand/v2" || strings.Contains(path, "uuid") {
+	if path == "os" || path == "io" || path == "net/http" || path == "database/sql" || path == "crypto/rand" || path == "math/rand" || path == "math/rand/v2" || generatesUUID(path, name) {
 		return path + "." + name, true
 	}
 	return "", false
+}
+
+// generatesUUID reports whether the function name of the package at path makes
+// a UUID of the time or random bytes, as New, NewString and NewV7 do. Other
+// functions of UUID packages, and those that hash a name, are deterministic.
+func generatesUUID(path, name string) bool {
+	if !strings.Contains(path, "uuid") || !strings.HasPrefix(name, "New") {
+		return false
+	}
+	switch name {
+	case "NewHash", "NewMD5", "NewSHA1", "NewV3", "NewV5":
+		return false
+	}
+	return true
 }

@@ -198,6 +198,15 @@ func (e *Execution) ULID() string {
 	return reply.ULID.ULID
 }
 
+// UUID draws a version 4 UUID from the run's seed.
+func (e *Execution) UUID() string {
+	reply := e.command(protocol.Command{UUID: &protocol.CommandUUID{}})
+	if reply.UUID == nil {
+		panic(e.exit(deliveryError{cause: fmt.Errorf("%w: native core drew no UUID", worlds.ErrInternal)}))
+	}
+	return reply.UUID.UUID
+}
+
 // Settled reports whether the job that settles id has been applied.
 func (e *Execution) Settled(id string) bool {
 	_, ok := e.settled[id]

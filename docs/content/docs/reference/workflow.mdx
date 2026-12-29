@@ -192,6 +192,7 @@ constructors belong in steps or external code.
 ```go
 func Now(ctx context.Context) time.Time
 func RandReader(ctx context.Context) io.Reader
+func RandomUUID(ctx context.Context) string
 func Sleep(ctx context.Context, duration time.Duration) error
 func Timer(ctx context.Context, duration time.Duration) *Result[struct{}]
 ```
@@ -200,6 +201,7 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}]
 | --- | --- | --- |
 | `Now` | W, S, O | The replay clock in workflow context, and `time.Now()` elsewhere. |
 | `RandReader` | W | Reader of random bytes drawn from the run's seed. Its `Read` returns `ErrNoWorkflow` outside workflow context. |
+| `RandomUUID` | W, S, O | A version 4 UUID: drawn from the run's seed in workflow context, as the Workflow SDK's `crypto.randomUUID` is, and a new random one elsewhere. |
 | `Sleep` | W | Suspends the run for `duration`. |
 | `Timer` | W | Promise that settles after `duration`. |
 

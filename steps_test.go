@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	goruntime "runtime"
 	"slices"
 	"strings"
@@ -263,6 +264,7 @@ func TestNowReadsTheReplayClock(t *testing.T) {
 		return nowOutput{Before: before, After: workflow.Now(ctx)}, nil
 	})
 	workflow.RegisterStep(registry, echoBytes)
+	workflow.RegisterStep(registry, echoString)
 	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
@@ -998,13 +1000,18 @@ func TestBackgroundRunsInlineAndHandsRetriesToStepDeliveries(t *testing.T) {
 }
 
 type randInput struct{}
-type randOutput struct{ Before, Echoed, After []byte }
+type randOutput struct {
+	Before, Echoed, After []byte
+	UUID, EchoedUUID      string
+}
 
 func (randInput) Workflow(randOutput) {}
 
 func echoBytes(_ context.Context, value []byte) ([]byte, error) { return value, nil }
 
-func TestRandReaderReplaysTheSameBytes(t *testing.T) {
+func echoString(_ context.Context, value string) (string, error) { return value, nil }
+
+func TestRandomnessReplays(t *testing.T) {
 	registry := new(workflow.Registry)
 	workflow.Register(registry, func(ctx context.Context, _ randInput) (randOutput, error) {
 		var output randOutput
@@ -1019,11 +1026,16 @@ func TestRandReaderReplaysTheSameBytes(t *testing.T) {
 			return output, err
 		}
 		output.Echoed = echoed
+		output.UUID = workflow.RandomUUID(ctx)
+		if output.EchoedUUID, err = workflow.Step(ctx, echoString, output.UUID); err != nil {
+			return output, err
+		}
 		output.After = make([]byte, 8)
 		_, err = io.ReadFull(workflow.RandReader(ctx), output.After)
 		return output, err
 	})
 	workflow.RegisterStep(registry, echoBytes)
+	workflow.RegisterStep(registry, echoString)
 	world := testsupport.New(t, registry)
 	defer world.Close()
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
@@ -1038,6 +1050,15 @@ func TestRandReaderReplaysTheSameBytes(t *testing.T) {
 	}
 	if !bytes.Equal(output.Before, output.Echoed) || bytes.Equal(output.Before, output.After) {
 		t.Fatalf("output = %+v, want Before replayed and After drawn after it", output)
+	}
+	outside := workflow.RandomUUID(ctx)
+	for _, id := range []string{output.UUID, outside} {
+		if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(id) {
+			t.Fatalf("UUID = %q, want version 4", id)
+		}
+	}
+	if output.UUID != output.EchoedUUID || outside == workflow.RandomUUID(ctx) {
+		t.Fatalf("UUIDs = %+v, %s, want the workflow's replayed and new ones outside", output, outside)
 	}
 	if _, err := workflow.RandReader(ctx).Read(make([]byte, 1)); !errors.Is(err, workflow.ErrNoWorkflow) {
 		t.Fatalf("RandReader outside workflow = %v, want ErrNoWorkflow", err)

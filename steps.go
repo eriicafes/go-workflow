@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -205,7 +206,7 @@ func Now(ctx context.Context) time.Time {
 
 // RandReader returns a reader of random bytes for workflow code. The bytes
 // are drawn from the run's seed, so every replay reads the same bytes in the
-// same order. A workflow reads randomness only through RandReader. Outside
+// same order. A workflow reads randomness only through RandReader and RandomUUID. Outside
 // workflow context, including step context, its Read returns ErrNoWorkflow.
 func RandReader(ctx context.Context) io.Reader {
 	execution, ok := workflowExecutionFromContext(ctx)
@@ -213,6 +214,20 @@ func RandReader(ctx context.Context) io.Reader {
 		return errorReader{noWorkflow("RandReader", inWorkflowCode)}
 	}
 	return execution.RandReader()
+}
+
+// RandomUUID returns a random version 4 UUID. In workflow context it is drawn
+// from the run's seed, as the Workflow SDK's crypto.randomUUID is, so every
+// replay returns the same UUID at the same point. Elsewhere, including step
+// context, it is made of new random bytes.
+func RandomUUID(ctx context.Context) string {
+	if execution, ok := workflowExecutionFromContext(ctx); ok {
+		return execution.UUID()
+	}
+	var id [16]byte
+	_, _ = rand.Read(id[:])
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
 // errorReader is a reader whose Read returns err.

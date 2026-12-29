@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/google/uuid"
 )
 
 type Input struct{ Name string }
@@ -49,6 +50,12 @@ func Report(ctx context.Context, in Input) (Output, error) {
 	_, _ = io.ReadFull(workflow.RandReader(ctx), buffer)
 	random := workflow.RandReader(ctx)
 	_, _ = io.ReadFull(random, buffer)
+	// Only the functions that generate a UUID break replay.
+	id := uuid.New()    // want `workflow body calls github.com/google/uuid.New, use workflow.RandomUUID instead`
+	_, _ = uuid.NewV7() // want `workflow body calls github.com/google/uuid.NewV7, use workflow.RandomUUID instead`
+	id, _ = uuid.Parse("")
+	_ = uuid.NewSHA1(id, nil).String()
+	_, _ = uuid.NewRandomFromReader(workflow.RandReader(ctx))
 	_ = time.Since(time.Time{})  // want `workflow body calls time.Since, use workflow.Now instead`
 	time.Sleep(time.Millisecond) // want `workflow body calls time.Sleep, use workflow.Sleep instead`
 
