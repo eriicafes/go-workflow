@@ -96,19 +96,9 @@ func (b vercelBuild) run() error {
 	if _, err := os.Stat(filepath.Join(root, vercelMainDir)); err == nil {
 		return fmt.Errorf("workflow: %s already exists; the vercel build adds its functions there", filepath.Join(root, vercelMainDir))
 	}
-	files, err := workflowgen.Generate(workflowgen.Config{BuildFlags: b.BuildFlags, Env: env}, b.Patterns...)
+	files, imports, err := markedFiles(workflowgen.Config{BuildFlags: b.BuildFlags, Env: env}, b.Patterns, "the flow function")
 	if err != nil {
 		return err
-	}
-	if len(files) == 0 {
-		return fmt.Errorf("workflow: no functions in %s are marked with //use: directives", strings.Join(b.Patterns, " "))
-	}
-	var imports []string
-	for _, file := range files {
-		if file.Name == "main" {
-			return fmt.Errorf("workflow: %s is a command, which the flow function cannot import; move its marked functions to another package", file.Package)
-		}
-		imports = append(imports, file.Package)
 	}
 	work, err := os.MkdirTemp("", "go-workflow-vercel-")
 	if err != nil {
@@ -124,7 +114,7 @@ func (b vercelBuild) run() error {
 	if err != nil {
 		return err
 	}
-	goFlags, err := moduleFileFlags(root, work, env)
+	goFlags, err := moduleFileFlags(root, work, env, goBridge, goBridgeVersion)
 	if err != nil {
 		return err
 	}
@@ -316,7 +306,7 @@ func moduleRoot(env []string) (string, error) {
 	}
 	gomod := strings.TrimSpace(string(out))
 	if gomod == "" || gomod == os.DevNull {
-		return "", errors.New("workflow: the vercel build runs in a Go module; no go.mod was found")
+		return "", errors.New("workflow: the build runs in a Go module; no go.mod was found")
 	}
 	return filepath.Dir(gomod), nil
 }
@@ -329,13 +319,35 @@ const (
 	goBridgeVersion = "v0.0.0-20260827232521-cfc76d26d554"
 )
 
+// markedFiles returns the registration files of the packages patterns name and
+// the packages' import paths, for a generated main package to import. The
+// packages must mark functions and be importable; importer names the main
+// package in the error otherwise.
+func markedFiles(config workflowgen.Config, patterns []string, importer string) ([]workflowgen.File, []string, error) {
+	files, err := workflowgen.Generate(config, patterns...)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(files) == 0 {
+		return nil, nil, fmt.Errorf("workflow: no functions in %s are marked with //use: directives", strings.Join(patterns, " "))
+	}
+	var imports []string
+	for _, file := range files {
+		if file.Name == "main" {
+			return nil, nil, fmt.Errorf("workflow: %s is a command, which %s cannot import; move its marked functions to another package", file.Package, importer)
+		}
+		imports = append(imports, file.Package)
+	}
+	return files, imports, nil
+}
+
 // moduleFileFlags returns the go flags that build with copies of the
-// module's go.mod and go.sum in work, which require goBridge, at
-// goBridgeVersion unless the module already requires it, and take the
-// functions' other missing go.sum entries, so the build never changes the
-// module's own. A workspace, which has no such flags, must require goBridge
-// itself, and it returns none.
-func moduleFileFlags(root, work string, env []string) ([]string, error) {
+// module's go.mod and go.sum in work, which take the go.sum entries the build
+// misses, so it never changes the module's own. The copy requires the module
+// required, at version unless the module already requires it; empty is none.
+// A workspace, which has no such flags, must require it itself, and it
+// returns none.
+func moduleFileFlags(root, work string, env []string, required, version string) ([]string, error) {
 	goCommand := func(args ...string) ([]byte, error) {
 		cmd := exec.Command("go", args...)
 		cmd.Dir, cmd.Env = root, env
@@ -352,8 +364,11 @@ func moduleFileFlags(root, work string, env []string) ([]string, error) {
 		return nil, err
 	}
 	if gowork := strings.TrimSpace(string(out)); gowork != "" && gowork != "off" {
-		if _, err := goCommand("list", "-m", goBridge); err != nil {
-			return nil, fmt.Errorf("workflow: the workspace %s does not require %s, which the Vercel functions import; add it with go get %s@%s", gowork, goBridge, goBridge, goBridgeVersion)
+		if required == "" {
+			return nil, nil
+		}
+		if _, err := goCommand("list", "-m", required); err != nil {
+			return nil, fmt.Errorf("workflow: the workspace %s does not require %s, which the build imports; add it with go get %s@%s", gowork, required, required, version)
 		}
 		return nil, nil
 	}
@@ -370,9 +385,11 @@ func moduleFileFlags(root, work string, env []string) ([]string, error) {
 		}
 	}
 	modfile := "-modfile=" + filepath.Join(work, "go.mod")
-	if _, err := goCommand("list", modfile, "-m", goBridge); err != nil {
-		if _, err := goCommand("get", modfile, goBridge+"@"+goBridgeVersion); err != nil {
-			return nil, err
+	if required != "" {
+		if _, err := goCommand("list", modfile, "-m", required); err != nil {
+			if _, err := goCommand("get", modfile, required+"@"+version); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return []string{modfile, "-mod=mod"}, nil

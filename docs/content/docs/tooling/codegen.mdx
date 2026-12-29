@@ -89,6 +89,29 @@ go build -overlay "$(go tool workflow overlay ./cmd/worker)" -o bin/worker ./cmd
 With [go-dev](/docs/tooling/dev), `workflowdev.Package` builds a process the
 same way on every start or reload.
 
+## Local World
+
+`workflow local` builds and runs a process that executes the marked functions of
+the packages, `./...` by default, and their dependencies on a
+[Local World](/docs/worlds/local), for an app that does not open a World itself.
+It serves the World at `http://localhost:9100/v1/workflow`, for the app to
+connect to with `remoteworld.Connect`, and the World's webhooks:
+
+```sh
+go tool workflow local ./internal/orders
+```
+
+| Flag | Description |
+| --- | --- |
+| `-addr` | The address the World is served at. Defaults to `localhost:9100`. |
+| `-base-url` | The public URL that webhook URLs are made under. Defaults to `http://` and the address. |
+| `-data-dir` | The World's data directory. Defaults to `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data`. |
+| `-tags` | The build tags to build the process with. |
+| `-o` | Writes the process's binary to a file, in place of running it. |
+
+To reload it on every change, use
+[`workflowdev.Local`](/docs/tooling/dev#local) with go-dev.
+
 ## The default registry
 
 `workflow.Registered()` returns the default registry, which holds the workflows

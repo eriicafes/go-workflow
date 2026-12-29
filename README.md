@@ -620,7 +620,9 @@ Worlds refuse to execute deliveries with an empty `workflow.Registered()`.
 The [`workflowdev`](workflowdev) package integrates with
 [go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Package` builds a
 process with the registration, `workflowdev.Check` runs the analyzer before
-every start or reload, and `workflowdev.Web` runs the Workflow
+every start or reload, `workflowdev.Local` executes the workflows of an app that
+does not open a World itself, such as one of API functions, on a Local World in
+a process of its own, and `workflowdev.Web` runs the Workflow
 SDK web UI against a World served by `remoteworld.Serve`, sending the
 `WORKFLOW_REMOTE_TOKEN` of its environment. The web UI needs the Workflow SDK
 CLI and `@eriicafes/workflow-world-remote`, installed in the directory go-dev runs from.

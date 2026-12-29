@@ -199,6 +199,14 @@ secret and keep the served World off public routes. See
 </Step>
 </Steps>
 
+## Apps that don't open a World
+
+An app of API functions, such as the Go functions of a Next.js project, has no
+process that stays running to execute deliveries.
+[`workflowdev.Local`](/docs/tooling/dev#local) runs its workflows on a Local
+World in a process of its own, which the app connects to with
+`remoteworld.Connect`.
+
 ## Splitting later
 
 Nothing here ties you to one process. When you deploy, the same workflow functions and

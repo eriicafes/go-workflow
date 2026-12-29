@@ -31,6 +31,17 @@
 // /.well-known/workflow/v1/webhook/:token, to the webhook function:
 //
 //	workflow vercel [-project dir] [-output dir] [-max-duration seconds|max] [-base-url url] [-tags tags] [packages]
+//
+// The local command runs the workflows and steps marked in packages (./... by
+// default) and their dependencies on a Local World during development, for an
+// app that does not open a World itself. It builds the process from a main
+// package the overlay adds, as the vercel command does, and serves the World
+// at http://<addr>/v1/workflow, localhost:9100 by default, for the app to
+// connect to, and its webhooks. A WORKFLOW_REMOTE_TOKEN in the environment is
+// required of the app, and an -addr other machines reach serves only requests
+// with one. With -o it writes the process's binary and does not run it:
+//
+//	workflow local [-o file] [-addr host:port] [-base-url url] [-data-dir dir] [-tags tags] [packages]
 package main
 
 import (
@@ -64,6 +75,8 @@ func run(args []string) (int, error) {
 		return overlayCommand(args[1:])
 	case "vercel":
 		return vercelCommand(args[1:])
+	case "local":
+		return localCommand(args[1:])
 	}
 	if !goCommands[args[0]] {
 		return 2, fmt.Errorf("workflow: unknown command %q\n%s", args[0], usage)
@@ -99,7 +112,8 @@ func run(args []string) (int, error) {
 
 const usage = `usage: workflow <build|install|run|test|vet|list> [go arguments]
        workflow overlay [-o dir] [-test] [-tags tags] [packages]
-       workflow vercel [-project dir] [-output dir] [-max-duration seconds|max] [-base-url url] [-tags tags] [packages]`
+       workflow vercel [-project dir] [-output dir] [-max-duration seconds|max] [-base-url url] [-tags tags] [packages]
+       workflow local [-o file] [-addr host:port] [-base-url url] [-data-dir dir] [-tags tags] [packages]`
 
 // goCommands are the go commands that take -overlay.
 var goCommands = map[string]bool{"build": true, "install": true, "run": true, "test": true, "vet": true, "list": true}

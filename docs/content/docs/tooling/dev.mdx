@@ -49,6 +49,54 @@ dev.Cmd{
 }
 ```
 
+## Local
+
+`workflowdev.Local` returns a go-dev command that executes an app's workflows on
+a [Local World](/docs/worlds/local) in a process of its own. Use it for an app
+that does not open a World itself, such as one of API functions in a Next.js
+project. A server that stays running opens its own World, and is run with
+`workflowdev.Package`.
+
+```go
+session.Run(workflowdev.Local(workflowdev.LocalConfig{
+	Packages: dev.Values("./internal/orders"),
+	Prepare:  dev.Hooks(workflowdev.Check()),
+	Commands: dev.Commands(dev.Cmd{
+		Run:  dev.Binary("pnpm"),
+		Args: dev.Values("exec", "next", "dev"),
+	}),
+}))
+```
+
+The process executes the marked functions of `Packages` and their dependencies,
+and serves the World and its webhooks. The app connects to it at
+`http://localhost:9100/v1/workflow`:
+
+```go
+client := rpc.NewClient("http://localhost:9100/v1/workflow")
+world, err := remoteworld.Connect(ctx, client, remoteworld.Config{})
+```
+
+| Field | Default | Description |
+| --- | --- | --- |
+| `Packages` | `./...` | The packages whose marked functions the World executes. A change in their directories reloads the World. |
+| `Addr` | `localhost:9100` | The address the World is served at. |
+| `BaseURL` | `http://` and `Addr` | The public URL that webhook URLs are made under. |
+| `DataDir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | The World's data directory. |
+| `Watch` | none | Other paths that reload the World, such as a package that `Packages` import. |
+
+`Dir`, `WatchExclude`, `Prepare`, `Env`, `BuildEnv`, `Commands` and `Phase` are
+those of the `dev.Cmd`. A reload builds the new process, stops the old one and
+then starts the new one, which resumes the active runs. A failed build leaves
+the old one running.
+
+The World needs no token while only your machine reaches `Addr`. When
+`WORKFLOW_REMOTE_TOKEN` is set, or `Addr` is one that other machines reach, the
+app must send that token.
+
+Without go-dev, the [`workflow` command](/docs/tooling/codegen#local-world) runs
+the same process.
+
 ## Check
 
 `workflowdev.Check` returns a go-dev hook that runs the

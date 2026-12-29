@@ -370,7 +370,7 @@ func NewHookToken() string
 | Function | Context | Description |
 | --- | --- | --- |
 | `CreateHook` | W | Creates a local handle. Receiving from or selecting this hook registers it. `GetConflict` claims ownership without awaiting payloads. |
-| `DefineHook` | — | Declares a reusable hook. An empty token is generated when a handle is created. |
+| `DefineHook` | — | Declares a reusable hook. When its `Token` is empty, a token is generated at creation. |
 | `HookDefinition.Create` | W | Creates an unregistered handle for the declared hook. Invalid context errors are reported when used. |
 | `ResumeHook` | S, O | Resumes the active hook with `token`. Readers of other runs' streams in the payload are copied into the hook's run, and sources piped, before it is sent. |
 | `ResumeHookWithRetries` | S, O | Attempts resume immediately, then at fixed intervals while the hook is not found, up to `attempts` times. |
