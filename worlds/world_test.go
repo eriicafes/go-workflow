@@ -12,6 +12,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func TestNormalizeBaseURL(t *testing.T) {
@@ -155,7 +156,7 @@ func TestEventResultReportsMaterializedStep(t *testing.T) {
 	}
 	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{
 		RunID: runStepResult,
-		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_result", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"result"}`)},
+		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_result", Data: marshalData(protocol.StepCreatedData{StepName: "result"})},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +174,7 @@ func TestEventsGetAndAnalyticsWaitsUseDedicatedInterfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	dueAt := time.Now().Add(time.Minute).UTC().Truncate(time.Millisecond)
-	payload, err := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: dueAt})
+	payload, err := protocol.Marshal(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(dueAt.UnixMilli())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +348,7 @@ func TestResumeHookQueuesNothingWhenTheHookIsGone(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runResume, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runResume, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_resumed", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"resume-token"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runResume, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_resumed", Data: marshalData(protocol.HookCreatedData{Token: "resume-token", IsWebhook: true})}}); err != nil {
 		t.Fatal(err)
 	}
 	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "resume-token"})
@@ -420,21 +421,18 @@ func (queueOutage) Queue(context.Context, worlds.QueueInput) (worlds.QueueResult
 // TestMain compiles the native core before any test's deadline starts.
 func TestMain(m *testing.M) { nativecoretest.Main(m) }
 
-// jsonData returns event Data of eventType from its JSON view.
-func jsonData(eventType worlds.EventType, text string) []byte {
-	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+// marshalData returns value, an event's data as its protocol type, as a World
+// holds it. Data already encoded, or none, is returned as it is.
+func marshalData(value any) []byte {
+	switch value := value.(type) {
+	case nil:
+		return nil
+	case []byte:
+		return value
+	}
+	data, err := protocol.Marshal(value)
 	if err != nil {
 		panic(err)
 	}
 	return data
-}
-
-// eventJSON returns event Data in its JSON view.
-func eventJSON(t *testing.T, eventType worlds.EventType, data []byte) []byte {
-	t.Helper()
-	text, err := worlds.EventDataJSON(eventType, data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return text
 }

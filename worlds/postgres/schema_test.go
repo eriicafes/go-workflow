@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -53,7 +54,7 @@ func TestSchemaQualifiesEveryTable(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "qualified", Input: []byte(`"in"`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_q", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"qualified"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_q", Data: marshalData(protocol.HookCreatedData{Token: "qualified", IsWebhook: true})}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("x")}); err != nil {

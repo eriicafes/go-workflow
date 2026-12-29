@@ -6,6 +6,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
@@ -27,7 +28,7 @@ func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 		t.Fatalf("payloads = %v, want none", received)
 	}
 
-	created, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: worlds.ChildRunCompletionToken(parent), IsSystem: true})
+	created, _ := protocol.Marshal(protocol.HookCreatedData{Token: worlds.ChildRunCompletionToken(parent), IsSystem: true})
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: parent, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_completion", Data: created}}); err != nil {
 		t.Fatal(err)
 	}

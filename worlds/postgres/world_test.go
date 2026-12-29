@@ -21,6 +21,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/worlds"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oklog/ulid/v2"
@@ -298,7 +299,7 @@ func TestConcurrentForcedClaims(t *testing.T) {
 		group.Go(func() {
 			_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{
 				RunID: runID,
-				Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: jsonData(worlds.EventTypeHookCreated, `{"token":"forced","force":true}`)},
+				Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: marshalData(protocol.HookCreatedData{Token: "forced", Force: true, IsWebhook: true})},
 			})
 			errs <- err
 		})
@@ -490,9 +491,16 @@ func TestSDKCloseLeavesACallerOwnedPoolOpen(t *testing.T) {
 // TestMain compiles the native core before any test's deadline starts.
 func TestMain(m *testing.M) { nativecoretest.Main(m) }
 
-// jsonData returns event Data of eventType from its JSON view.
-func jsonData(eventType worlds.EventType, text string) []byte {
-	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+// marshalData returns value, an event's data as its protocol type, as a World
+// holds it. Data already encoded, or none, is returned as it is.
+func marshalData(value any) []byte {
+	switch value := value.(type) {
+	case nil:
+		return nil
+	case []byte:
+		return value
+	}
+	data, err := protocol.Marshal(value)
 	if err != nil {
 		panic(err)
 	}
@@ -804,3 +812,6 @@ func randomKey(t *testing.T) []byte {
 func jsonNumber(value int64) string {
 	return fmt.Sprintf("%d", value)
 }
+
+// timeOf returns the time at names.
+func timeOf(at protocol.Timestamp) time.Time { return time.UnixMilli(int64(at)).UTC() }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // TestRunEndReleasesTheRestThroughReclaims checks a run that ends holding
@@ -20,14 +21,14 @@ func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
 		if _, err := writeInBand(t, world, holder, lockCreated(t, fmt.Sprintf("lock_%d", index), fmt.Sprintf("key_%d", index), time.Hour)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := claimToken(world, holder, fmt.Sprintf("hook_%d", index), fmt.Sprintf("token_%d", index), worlds.DataHookCreated{}, worlds.EventsCreateInput{}); err != nil {
+		if _, err := claimToken(world, holder, fmt.Sprintf("hook_%d", index), fmt.Sprintf("token_%d", index), protocol.HookCreatedData{}, worlds.EventsCreateInput{}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if _, err := writeInBand(t, world, waiter, lockCreated(t, "lock_w", "key_4", time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	ended := appendEvent(t, world, holder, worlds.EventTypeRunCompleted, "", []byte(`{"output":null}`))
+	ended := appendEvent(t, world, holder, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{})
 	if len(ended.LockHandoffs) != 1 || ended.LockHandoffs[0].RunID != waiter || ended.LockHandoffs[0].CorrelationID != "lock_w" {
 		t.Fatalf("run end handoffs = %+v, want lock_w alone", ended.LockHandoffs)
 	}

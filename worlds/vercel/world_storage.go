@@ -17,6 +17,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/fxamacker/cbor/v2"
 	"github.com/klauspost/compress/zstd"
 )
@@ -359,7 +360,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 			meta["maxSlot"] = *input.ExpectedSeqInBand
 		}
 	}
-	if created := input.StepCreatedAt; !created.IsZero() && input.Event.EventType == worlds.EventTypeStepStarted && meta["attempt"] == 1 && payload == nil {
+	if created := input.StepCreatedAt; !created.IsZero() && input.Event.EventType == worlds.EventTypeStepStarted && meta["attempt"] == uint32(1) && payload == nil {
 		// The backend reads the step's creation time, in milliseconds, only
 		// on the first attempt's start of a step created before it.
 		meta["stepCreatedAt"] = created.UnixMilli()
@@ -691,15 +692,15 @@ func (w *World) hookView(ctx context.Context, values map[string]any, resolve wor
 	for _, event := range events.Data {
 		switch event.EventType {
 		case worlds.EventTypeHookCreated:
-			var created worlds.DataHookCreated
-			if worlds.UnmarshalEventData(event.EventType, event.Data, &created) == nil {
+			var created protocol.HookCreatedData
+			if protocol.Unmarshal(event.Data, &created) == nil {
 				hook.IsWebhook = hook.IsWebhook || created.IsWebhook
 				hook.IsSystem = hook.IsSystem || created.IsSystem
 				if hook.Metadata == nil {
 					hook.Metadata = created.Metadata
 				}
-				if hook.ClaimedFrom == nil {
-					hook.ClaimedFrom = created.ForceClaimedFrom
+				if hook.ClaimedFrom == nil && created.ForceClaimedFrom != nil {
+					hook.ClaimedFrom = runtime.ToHookClaim(*created.ForceClaimedFrom)
 				}
 			}
 		}
@@ -1246,8 +1247,10 @@ func toHook(values map[string]any) (worlds.Hook, error) {
 		HookID:              worlds.HookID(str(values, "hookId")),
 		Token:               str(values, "token"),
 		TokenRetentionUntil: timeField(values, "tokenRetentionUntil"),
-		ClaimedFrom:         hookClaim(values["claimedFrom"]),
 		CreatedAt:           requiredTime(values, "createdAt"),
+	}
+	if claim := hookClaim(values["claimedFrom"]); claim != nil {
+		hook.ClaimedFrom = runtime.ToHookClaim(*claim)
 	}
 	if resume, ok := values["resumeContext"].(map[string]any); ok {
 		hook.ResumeContext = worlds.HookResumeContext{DeploymentID: str(resume, "deploymentId"), WorkflowName: str(resume, "workflowName"), EncryptionPublicKey: str(resume, "encryptionPublicKey"), WorkflowCoreVersion: str(resume, "workflowCoreVersion"), NodeVersion: str(resume, "nodeVersion")}

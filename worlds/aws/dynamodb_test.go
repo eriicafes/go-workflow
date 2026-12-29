@@ -12,6 +12,7 @@ import (
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func TestKeys(t *testing.T) {
@@ -181,7 +182,7 @@ func TestViewItems(t *testing.T) {
 	if got := stepFromItem(stepItem(step)); got.Attempt != 2 || !got.RetryAfter.Equal(now) || got.createdEventID != step.createdEventID || got.resultEventID != step.resultEventID {
 		t.Fatalf("step = %#v", got)
 	}
-	event := worlds.Event{RunID: "wrun_1", EventID: worlds.EventIDForSlot(4), EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: jsonData(worlds.EventTypeWaitCreated, "{}"), CreatedAt: now}
+	event := worlds.Event{RunID: "wrun_1", EventID: worlds.EventIDForSlot(4), EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: marshalData(protocol.WaitCreatedData{}), CreatedAt: now}
 	if got := eventFromItem(eventItem(event, 4)); got.EventID != event.EventID || got.CorrelationID != "w" || !bytes.Equal(got.Data, event.Data) || !got.CreatedAt.Equal(now) {
 		t.Fatalf("event = %#v", got)
 	}
@@ -210,7 +211,7 @@ func TestLargeDataIsReferencedFromItsEvent(t *testing.T) {
 	if back := stepFromItem(stepItem(step)); back.Input != nil || back.Output != nil || back.createdEventID != step.createdEventID || back.resultEventID != step.resultEventID {
 		t.Fatalf("reloaded step = %#v", back)
 	}
-	result, _ := worlds.MarshalEventData(worlds.EventTypeStepCompleted, worlds.DataStepResult{Result: large})
+	result, _ := protocol.Marshal(protocol.StepResultData{Result: large})
 	if got := worlds.EventPayload(worlds.Event{EventType: worlds.EventTypeStepCompleted, Data: result}); string(got) != string(large) {
 		t.Fatal("event payload differs from the referenced output")
 	}

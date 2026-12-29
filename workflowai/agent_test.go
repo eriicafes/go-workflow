@@ -30,6 +30,7 @@ import (
 	"github.com/eriicafes/go-workflow/workflowai"
 	"github.com/eriicafes/go-workflow/workflowtest"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
@@ -302,8 +303,8 @@ func stepNames(t *testing.T, world worlds.World, runID string) []string {
 			if event.EventType != worlds.EventTypeStepCreated && event.EventType != worlds.EventTypeStepStarted || seen[event.CorrelationID] {
 				continue
 			}
-			var data struct{ StepName string }
-			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
+			var data protocol.StepStartedData
+			if err := protocol.Unmarshal(event.Data, &data); err != nil {
 				t.Fatal(err)
 			}
 			seen[event.CorrelationID] = true

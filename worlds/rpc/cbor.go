@@ -19,6 +19,12 @@ type wireResponse struct {
 	Error  *wireError      `cbor:"error,omitempty"`
 }
 
+// frameHeader is the meta of a frame that carries no chunks.
+type frameHeader struct {
+	Type  string     `cbor:"type"`
+	Error *wireError `cbor:"error,omitempty"`
+}
+
 var cborNull, cborEmptyMap = []byte{0xf6}, []byte{0xa0}
 
 // rpcEncoding writes times as tagged RFC 3339 strings with nanoseconds, so
@@ -48,14 +54,7 @@ func decodeInput(body []byte, input any) error {
 	if err := genericDecoding.Unmarshal(body, input); err != nil {
 		return fmt.Errorf("%w: decode input: %w", errRPCInvalidInput, err)
 	}
-	return eventDataFromJSON(input)
-}
-
-func encodeOutput(output any) (cbor.RawMessage, error) {
-	if err := eventDataToJSON(output); err != nil {
-		return nil, err
-	}
-	return marshalRPC(output)
+	return nil
 }
 
 // The RPC names struct fields in lower camel case, as the SDK does: RunID

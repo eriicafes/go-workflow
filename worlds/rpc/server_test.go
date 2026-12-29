@@ -19,6 +19,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -63,7 +64,7 @@ func TestTheServerRefusesOtherRequests(t *testing.T) {
 
 func TestACallWritesAnEvent(t *testing.T) {
 	handler := NewServer(testsupport.New(t, nil))
-	data, err := runCreatedJSON(worlds.EventsCreateRunInput{RunID: runRpc, WorkflowName: "rpc"})
+	data, err := worlds.RunCreatedData(worlds.EventsCreateRunInput{RunID: runRpc, WorkflowName: "rpc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +260,7 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	dueAt := time.Now().Add(time.Minute).UTC()
-	payload, err := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: dueAt})
+	payload, err := protocol.Marshal(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(dueAt.UnixMilli())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,13 +299,13 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 	}
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"fetch","input":"AQIDBA=="}`)},
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepStarted, `{}`)},
-		{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepRetrying, `{"error":"AQ=="}`)},
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepStarted, `{}`)},
-		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a", Data: jsonData(worlds.EventTypeStepCompleted, `{"result":"AQI="}`)},
-		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"tok"}`)},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: marshalData(protocol.StepCreatedData{StepName: "fetch", Input: []byte{1, 2, 3, 4}})},
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: marshalData(protocol.StepStartedData{})},
+		{EventType: worlds.EventTypeStepRetrying, CorrelationID: "step_a", Data: marshalData(protocol.StepResultData{Error: []byte{1}})},
+		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: marshalData(protocol.StepStartedData{})},
+		{EventType: worlds.EventTypeStepCompleted, CorrelationID: "step_a", Data: marshalData(protocol.StepResultData{Result: []byte{1, 2}})},
+		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: marshalData(protocol.HookCreatedData{Token: "tok", IsWebhook: true})},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: marshalData(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC).UnixMilli())})},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
@@ -466,7 +467,7 @@ func callRPC(t *testing.T, handler http.Handler, method string, input any) map[s
 // call of its run_created.
 func createRunRPC(t *testing.T, handler http.Handler, input worlds.EventsCreateRunInput) map[string]cbor.RawMessage {
 	t.Helper()
-	data, err := runCreatedJSON(input)
+	data, err := worlds.RunCreatedData(input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,23 +475,20 @@ func createRunRPC(t *testing.T, handler http.Handler, input worlds.EventsCreateR
 	return callRPC(t, handler, "events.create", map[string]any{"runId": input.RunID, "event": event})
 }
 
-// jsonData returns event Data of eventType from its JSON view.
-func jsonData(eventType worlds.EventType, text string) []byte {
-	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+// marshalData returns value, an event's data as its protocol type, as a World
+// holds it. Data already encoded, or none, is returned as it is.
+func marshalData(value any) []byte {
+	switch value := value.(type) {
+	case nil:
+		return nil
+	case []byte:
+		return value
+	}
+	data, err := protocol.Marshal(value)
 	if err != nil {
 		panic(err)
 	}
 	return data
-}
-
-// runCreatedJSON returns the Data of the run_created of input as JSON text,
-// as RPC calls carry it.
-func runCreatedJSON(input worlds.EventsCreateRunInput) ([]byte, error) {
-	data, err := worlds.RunCreatedData(input)
-	if err != nil {
-		return nil, err
-	}
-	return worlds.EventDataJSON(worlds.EventTypeRunCreated, data)
 }
 
 // remoteVectors returns the World Remote vectors of kind, read from
@@ -537,8 +535,8 @@ func vectorValue(value any) any {
 			data, _ := base64.StdEncoding.DecodeString(encoded)
 			return data
 		}
-		if inner, ok := value["$json"]; ok {
-			data, _ := json.Marshal(inner)
+		if inner, ok := value["$data"]; ok {
+			data, _ := protocol.Marshal(dataValue(inner))
 			return data
 		}
 		if text, ok := value["$time"].(string); ok {
@@ -553,6 +551,27 @@ func vectorValue(value any) any {
 	case float64:
 		if value == float64(int64(value)) {
 			return int64(value)
+		}
+		return value
+	default:
+		return value
+	}
+}
+
+// dataValue returns a marked JSON vector value as event data holds it: its
+// times are tag 1 times.
+func dataValue(value any) any {
+	switch value := vectorValue(value).(type) {
+	case time.Time:
+		return protocol.Timestamp(value.UnixMilli())
+	case map[string]any:
+		for key, item := range value {
+			value[key] = dataValue(item)
+		}
+		return value
+	case []any:
+		for i, item := range value {
+			value[i] = dataValue(item)
 		}
 		return value
 	default:
@@ -607,10 +626,10 @@ func matchVector(t *testing.T, where string, want, got any, vars map[string]any)
 			}
 			return
 		}
-		if inner, ok := want["$json"]; ok {
+		if inner, ok := want["$data"]; ok {
 			var decoded any
-			if err := json.Unmarshal(asBytes(got), &decoded); err != nil {
-				t.Errorf("%s: %q is not JSON", where, asBytes(got))
+			if err := cbor.Unmarshal(asBytes(got), &decoded); err != nil {
+				t.Errorf("%s: %q is not CBOR", where, asBytes(got))
 				return
 			}
 			matchVector(t, where, inner, decoded, vars)
@@ -618,7 +637,7 @@ func matchVector(t *testing.T, where string, want, got any, vars map[string]any)
 		}
 		if text, ok := want["$time"].(string); ok {
 			at, _ := time.Parse(time.RFC3339Nano, text)
-			if gotTime, ok := got.(time.Time); !ok || !gotTime.Equal(at) {
+			if gotTime, ok := got.(time.Time); !ok || !gotTime.Round(time.Millisecond).Equal(at) {
 				t.Errorf("%s: %v, want %s", where, got, text)
 			}
 			return

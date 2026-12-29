@@ -14,6 +14,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -367,8 +368,8 @@ func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 	var token string
 	for _, event := range events.Data {
 		if event.EventType == worlds.EventTypeHookCreated {
-			var created worlds.DataHookCreated
-			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &created); err != nil {
+			var created protocol.HookCreatedData
+			if err := protocol.Unmarshal(event.Data, &created); err != nil {
 				t.Fatal(err)
 			}
 			token = created.Token

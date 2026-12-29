@@ -1,13 +1,14 @@
 package vercelworld
 
 import (
-	"encoding/json"
+	"cmp"
 	"fmt"
 	"math"
 	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -126,7 +127,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		if len(event.Data) == 0 {
 			return nil
 		}
-		if err := worlds.UnmarshalEventData(event.EventType, event.Data, value); err != nil {
+		if err := protocol.Unmarshal(event.Data, value); err != nil {
 			return invalid(err)
 		}
 		return nil
@@ -138,7 +139,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 	case worlds.EventTypeRunCompleted:
 		return meta, worlds.DecodeRunCompleted(event.Data), nil
 	case worlds.EventTypeRunFailed:
-		var data worlds.DataRunFailed
+		var data protocol.RunFailedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -147,23 +148,23 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		}
 		return meta, data.Error, nil
 	case worlds.EventTypeWaitCompleted:
-		var data worlds.DataWaitCompleted
+		var data protocol.WaitCompletedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
 		if data.ResumeAt != nil {
-			meta["resumeAt"] = data.ResumeAt.UTC()
+			meta["resumeAt"] = utcTime(*data.ResumeAt)
 		}
 		return meta, nil, nil
 	case worlds.EventTypeRunCancelled:
-		var data worlds.DataRunCancelled
+		var data protocol.RunCancelledData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
 		setString(meta, "cancelReason", data.CancelReason)
 		return meta, nil, nil
 	case worlds.EventTypeHookDisposed:
-		var data worlds.DataHookDisposed
+		var data protocol.HookDisposedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -171,7 +172,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		setString(meta, "hookToken", data.Token)
 		return meta, nil, nil
 	case worlds.EventTypeStepStarted:
-		var data worlds.DataStepStarted
+		var data protocol.StepStartedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -187,7 +188,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		}
 		return meta, data.Input, nil
 	case worlds.EventTypeAttrSet:
-		var data worlds.DataAttrSet
+		var data protocol.AttrSetData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -201,7 +202,12 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		}
 		writer := map[string]any{"type": data.Writer.Type}
 		if data.Writer.Type == worlds.AttributeWriterStep {
-			writer["stepId"], writer["attempt"] = string(data.Writer.StepID), data.Writer.Attempt
+			if data.Writer.StepID != nil {
+				writer["stepId"] = string(*data.Writer.StepID)
+			}
+			if data.Writer.Attempt != nil {
+				writer["attempt"] = *data.Writer.Attempt
+			}
 		}
 		meta["changes"], meta["writer"] = changes, writer
 		if data.AllowReservedAttributes {
@@ -209,7 +215,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		}
 		return meta, nil, nil
 	case worlds.EventTypeStepCreated:
-		var data worlds.DataStepCreated
+		var data protocol.StepCreatedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -218,7 +224,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		setString(meta, "creatorMessageId", data.CreatorMessageID)
 		return meta, data.Input, nil
 	case worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying:
-		var data worlds.DataStepResult
+		var data protocol.StepResultData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -229,20 +235,20 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 			meta["attempt"] = data.Attempt
 		}
 		if data.RetryAfter != nil {
-			meta["retryAfter"] = data.RetryAfter.UTC()
+			meta["retryAfter"] = utcTime(*data.RetryAfter)
 		}
 		// Latency telemetry the backend takes for its metrics and does not
 		// return.
-		for key, value := range map[string]*int64{"ttfs": data.TTFS, "stso": data.STSO, "rsfs": data.RSFS, "finalSchedulingReplay": data.FinalSchedulingReplay} {
+		for key, value := range map[string]*uint64{"ttfs": data.Ttfs, "stso": data.Stso, "rsfs": data.Rsfs, "finalSchedulingReplay": data.FinalSchedulingReplay} {
 			if value != nil {
 				meta[key] = *value
 			}
 		}
-		if data.StepCount > 0 {
-			meta["stepCount"] = data.StepCount
+		if data.StepCount != nil {
+			meta["stepCount"] = *data.StepCount
 		}
-		if data.EventCount > 0 {
-			meta["eventCount"] = data.EventCount
+		if data.EventCount != nil {
+			meta["eventCount"] = *data.EventCount
 		}
 		if data.Optimizations != nil {
 			meta["optimizations"] = data.Optimizations
@@ -252,7 +258,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		}
 		return meta, data.Error, nil
 	case worlds.EventTypeHookCreated:
-		var data worlds.DataHookCreated
+		var data protocol.HookCreatedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -263,14 +269,14 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 			meta["hookIsSystem"] = true
 		}
 		if data.TokenRetentionUntil != nil {
-			meta["hookTokenRetentionUntil"] = data.TokenRetentionUntil.UTC()
+			meta["hookTokenRetentionUntil"] = utcTime(*data.TokenRetentionUntil)
 		}
 		if data.Force {
 			meta["hookForce"] = true
 		}
 		return meta, data.Metadata, nil
 	case worlds.EventTypeHookReceived:
-		var data worlds.DataHookReceived
+		var data protocol.HookReceivedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -279,19 +285,19 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		setString(meta, "hookToken", data.Token)
 		return meta, data.Payload, nil
 	case worlds.EventTypeWaitCreated:
-		var data worlds.DataWaitCreated
+		var data protocol.WaitCreatedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
-		if !data.ResumeAt.IsZero() {
-			meta["resumeAt"] = data.ResumeAt.UTC()
+		if len(event.Data) > 0 {
+			meta["resumeAt"] = utcTime(data.ResumeAt)
 		}
 		setString(meta, "creatorMessageId", data.CreatorMessageID)
 		return meta, nil, nil
 	case worlds.EventTypeRateCreated:
 		// A rate limit call rides under the rate names, since key, limit
 		// and the rest are generic.
-		var data worlds.DataRateCreated
+		var data protocol.RateCreatedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -302,13 +308,13 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		if data.AllowReservedKey {
 			meta["rateAllowReservedKey"] = true
 		}
-		if !data.ExpiresAt.IsZero() {
-			meta["rateExpiresAt"] = data.ExpiresAt.UTC()
+		if data.ExpiresAt != 0 {
+			meta["rateExpiresAt"] = utcTime(data.ExpiresAt)
 		}
 		setString(meta, "creatorMessageId", data.CreatorMessageID)
 		return meta, nil, nil
 	case worlds.EventTypeRateAcquired:
-		var data worlds.DataRateAcquired
+		var data protocol.RateAcquiredData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -317,11 +323,11 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		}
 		return meta, nil, nil
 	case worlds.EventTypeLockCreated:
-		var data worlds.DataLockCreated
+		var data protocol.LockCreatedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
-		meta["lockKey"], meta["lockConcurrency"], meta["lockLeaseTtlMs"] = data.Key, data.Concurrency, data.LeaseTTLMs
+		meta["lockKey"], meta["lockConcurrency"], meta["lockLeaseTtlMs"] = data.Key, data.Concurrency, data.LeaseTtlMs
 		if data.LockTicks {
 			meta["lockTicks"] = true
 		}
@@ -331,7 +337,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		setString(meta, "creatorMessageId", data.CreatorMessageID)
 		return meta, nil, nil
 	case worlds.EventTypeLockAcquired:
-		var data worlds.DataLockAcquired
+		var data protocol.LockAcquiredData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -345,7 +351,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 		}
 		return meta, nil, nil
 	case worlds.EventTypeLockReleased:
-		var data worlds.DataLockReleased
+		var data protocol.LockReleasedData
 		if err := decode(&data); err != nil {
 			return nil, nil, err
 		}
@@ -399,7 +405,7 @@ func eventData(wire wireEvent) ([]byte, error) {
 	// A payload that is not bytes is kept in payloadErr, which eventData
 	// returns in place of the Data.
 	var payloadErr error
-	payload := func(field string) json.RawMessage {
+	payload := func(field string) []byte {
 		value, err := payloadBytes(d[field])
 		if err != nil && payloadErr == nil {
 			payloadErr = fmt.Errorf("%w: %s", err, field)
@@ -413,12 +419,12 @@ func eventData(wire wireEvent) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return worlds.EventDataFromJSON(worlds.EventType(wire.EventType), data)
+	return data, nil
 }
 
 // eventDataFields rebuilds the Data of a backend event, reading its payload
 // fields with payload.
-func eventDataFields(wire wireEvent, payload func(field string) json.RawMessage) ([]byte, error) {
+func eventDataFields(wire wireEvent, payload func(field string) []byte) ([]byte, error) {
 	d := wire.Data
 	switch worlds.EventType(wire.EventType) {
 	case worlds.EventTypeRunCreated:
@@ -427,41 +433,43 @@ func eventDataFields(wire wireEvent, payload func(field string) json.RawMessage)
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(worlds.DataRunCreated{WorkflowName: str(d, "workflowName"), Input: payload("input"), Attributes: stringMap(d["attributes"]), DeploymentID: str(d, "deploymentId"), EncryptionPublicKey: str(d, "encryptionPublicKey"), ExecutionContext: executionContext, StartHook: hook, AllowReservedAttributes: d["allowReservedAttributes"] == true})
+		return protocol.Marshal(protocol.RunCreatedData{WorkflowName: str(d, "workflowName"), Input: payload("input"), Attributes: stringMap(d["attributes"]), DeploymentID: str(d, "deploymentId"), EncryptionPublicKey: str(d, "encryptionPublicKey"), ExecutionContext: executionContext, StartHook: hook, AllowReservedAttributes: d["allowReservedAttributes"] == true})
 	case worlds.EventTypeRunCompleted:
-		return json.Marshal(worlds.DataRunCompleted{Output: payload("output")})
+		return protocol.Marshal(protocol.RunCompletedData{Output: payload("output")})
 	case worlds.EventTypeRunFailed:
-		return json.Marshal(worlds.DataRunFailed{Error: payload("error"), ErrorCode: str(d, "errorCode")})
+		return protocol.Marshal(protocol.RunFailedData{Error: payload("error"), ErrorCode: str(d, "errorCode")})
 	case worlds.EventTypeAttrSet:
 		allowReserved, _ := d["allowReservedAttributes"].(bool)
-		return json.Marshal(worlds.DataAttrSet{Changes: attributeChanges(d["changes"]), Writer: attributeWriter(d["writer"]), AllowReservedAttributes: allowReserved})
+		return protocol.Marshal(protocol.AttrSetData{Changes: attributeChanges(d["changes"]), Writer: attributeWriter(d["writer"]), AllowReservedAttributes: allowReserved})
 	case worlds.EventTypeStepCreated:
 		inline, _ := d["inline"].(bool)
-		return json.Marshal(worlds.DataStepCreated{StepName: str(d, "stepName"), WorkflowName: str(d, "workflowName"), Input: payload("input"), Inline: inline, CreatorMessageID: str(d, "creatorMessageId")})
+		return protocol.Marshal(protocol.StepCreatedData{StepName: str(d, "stepName"), WorkflowName: str(d, "workflowName"), Input: payload("input"), Inline: inline, CreatorMessageID: str(d, "creatorMessageId")})
 	case worlds.EventTypeStepStarted:
 		attempt, _ := asInt(d["attempt"])
 		inline, _ := d["inline"].(bool)
-		return json.Marshal(worlds.DataStepStarted{StepName: str(d, "stepName"), Attempt: attempt, WorkflowName: str(d, "workflowName"), Input: payload("input"), Inline: inline})
+		return protocol.Marshal(protocol.StepStartedData{StepName: str(d, "stepName"), Attempt: uint32(attempt), WorkflowName: str(d, "workflowName"), Input: payload("input"), Inline: inline})
 	case worlds.EventTypeStepCompleted, worlds.EventTypeStepFailed, worlds.EventTypeStepRetrying:
 		attempt, _ := asInt(d["attempt"])
-		result := worlds.DataStepResult{StepName: str(d, "stepName"), WorkflowName: str(d, "workflowName"), Attempt: attempt, CreatorMessageID: str(d, "creatorMessageId")}
+		result := protocol.StepResultData{StepName: str(d, "stepName"), WorkflowName: str(d, "workflowName"), Attempt: uint32(attempt), CreatorMessageID: str(d, "creatorMessageId")}
 		if wire.EventType == string(worlds.EventTypeStepCompleted) {
 			result.Result = payload("result")
 		} else {
 			result.Error = payload("error")
 		}
-		if value, ok := asTime(d["retryAfter"]); ok && wire.EventType == string(worlds.EventTypeStepRetrying) {
+		if value, ok := asTimestamp(d["retryAfter"]); ok && wire.EventType == string(worlds.EventTypeStepRetrying) {
 			result.RetryAfter = &value
 		}
 		// Latency telemetry, when the backend returns what it was sent.
-		for key, field := range map[string]**int64{"ttfs": &result.TTFS, "stso": &result.STSO, "rsfs": &result.RSFS, "finalSchedulingReplay": &result.FinalSchedulingReplay} {
-			if value, ok := asFloat(d[key]); ok {
-				millis := int64(math.Round(value))
-				*field = &millis
+		for key, field := range map[string]**uint64{"ttfs": &result.Ttfs, "stso": &result.Stso, "rsfs": &result.Rsfs, "finalSchedulingReplay": &result.FinalSchedulingReplay} {
+			if value, ok := asFloat(d[key]); ok && value >= 0 {
+				*field = new(uint64(math.Round(value)))
 			}
 		}
-		result.StepCount, _ = asInt(d["stepCount"])
-		result.EventCount, _ = asInt(d["eventCount"])
+		for key, field := range map[string]**uint32{"stepCount": &result.StepCount, "eventCount": &result.EventCount} {
+			if value, ok := asInt(d[key]); ok {
+				*field = new(uint32(value))
+			}
+		}
 		if items, ok := d["optimizations"].([]any); ok {
 			result.Optimizations = make([]string, 0, len(items))
 			for _, item := range items {
@@ -470,68 +478,58 @@ func eventDataFields(wire wireEvent, payload func(field string) json.RawMessage)
 				}
 			}
 		}
-		return json.Marshal(result)
-	case worlds.EventTypeHookCreated, worlds.EventTypeHookConflict:
-		data := worlds.DataHookCreated{Token: str(d, "token"), Metadata: payload("metadata")}
+		return protocol.Marshal(result)
+	case worlds.EventTypeHookConflict:
+		return protocol.Marshal(protocol.HookConflictData{Token: str(d, "token"), ConflictingRunID: protocol.RunID(str(d, "conflictingRunId"))})
+	case worlds.EventTypeHookCreated:
+		data := protocol.HookCreatedData{Token: str(d, "token"), Metadata: payload("metadata"), ForceClaimedFrom: hookClaim(d["forceClaimedFrom"])}
 		// Data without isWebhook is a webhook's.
-		data.IsWebhook = true
-		if value, ok := d["isWebhook"].(bool); ok {
-			data.IsWebhook = value
-		}
+		data.IsWebhook = d["isWebhook"] != false
 		data.IsSystem, _ = d["isSystem"].(bool)
 		data.Force, _ = d["force"].(bool)
-		if until, ok := asTime(d["tokenRetentionUntil"]); ok {
+		if until, ok := asTimestamp(d["tokenRetentionUntil"]); ok {
 			data.TokenRetentionUntil = &until
 		}
-		if claim := hookClaim(d["forceClaimedFrom"]); claim != nil {
-			data.ForceClaimedFrom = claim
-		}
-		if wire.EventType == string(worlds.EventTypeHookConflict) {
-			data.ConflictingRunID = worlds.RunID(str(d, "conflictingRunId"))
-			if token := str(d, "token"); token != "" {
-				data.Token = token
-			}
-		}
-		return json.Marshal(data)
+		return protocol.Marshal(data)
 	case worlds.EventTypeHookReceived:
-		return json.Marshal(worlds.DataHookReceived{Payload: payload("payload"), WorkflowName: str(d, "workflowName"), Token: str(d, "token")})
+		return protocol.Marshal(protocol.HookReceivedData{Payload: payload("payload"), WorkflowName: str(d, "workflowName"), Token: str(d, "token")})
 	case worlds.EventTypeHookDisposed:
 		claim, token := hookClaim(d["forceClaimedBy"]), str(d, "token")
 		if claim == nil && token == "" {
 			return nil, nil
 		}
-		return json.Marshal(worlds.DataHookDisposed{Token: token, ForceClaimedBy: claim})
+		return protocol.Marshal(protocol.HookDisposedData{Token: token, ForceClaimedBy: claim})
 	case worlds.EventTypeWaitCreated:
-		resumeAt, ok := asTime(d["resumeAt"])
+		resumeAt, ok := asTimestamp(d["resumeAt"])
 		if !ok {
 			// Written without Data.
 			return nil, nil
 		}
-		return json.Marshal(worlds.DataWaitCreated{ResumeAt: resumeAt, CreatorMessageID: str(d, "creatorMessageId")})
+		return protocol.Marshal(protocol.WaitCreatedData{ResumeAt: resumeAt, CreatorMessageID: str(d, "creatorMessageId")})
 	case worlds.EventTypeWaitCompleted:
-		resumeAt, ok := asTime(d["resumeAt"])
+		resumeAt, ok := asTimestamp(d["resumeAt"])
 		if !ok {
 			return nil, nil
 		}
-		return json.Marshal(worlds.DataWaitCompleted{ResumeAt: &resumeAt})
+		return protocol.Marshal(protocol.WaitCompletedData{ResumeAt: &resumeAt})
 	case worlds.EventTypeRunCancelled:
 		if reason := str(d, "cancelReason"); reason != "" {
-			return json.Marshal(worlds.DataRunCancelled{CancelReason: reason})
+			return protocol.Marshal(protocol.RunCancelledData{CancelReason: reason})
 		}
 	case worlds.EventTypeRateCreated:
-		return decidedData(d, &worlds.DataRateCreated{})
+		return decidedData(d, &protocol.RateCreatedData{})
 	case worlds.EventTypeRateAcquired:
-		return decidedData(d, &worlds.DataRateAcquired{})
+		return decidedData(d, &protocol.RateAcquiredData{})
 	case worlds.EventTypeRateFailed:
-		return decidedData(d, &worlds.DataRateFailed{})
+		return decidedData(d, &protocol.RateFailedData{})
 	case worlds.EventTypeLockCreated:
-		return decidedData(d, &worlds.DataLockCreated{})
+		return decidedData(d, &protocol.LockCreatedData{})
 	case worlds.EventTypeLockAcquired:
-		return decidedData(d, &worlds.DataLockAcquired{})
+		return decidedData(d, &protocol.LockAcquiredData{})
 	case worlds.EventTypeLockReleased:
-		return decidedData(d, &worlds.DataLockReleased{})
+		return decidedData(d, &protocol.LockReleasedData{})
 	case worlds.EventTypeLockFailed:
-		return decidedData(d, &worlds.DataLockFailed{})
+		return decidedData(d, &protocol.LockFailedData{})
 	}
 	// run_started, a run_cancelled without a reason, and the backend's noop
 	// slot fillers carry no Data.
@@ -539,31 +537,39 @@ func eventDataFields(wire wireEvent, payload func(field string) json.RawMessage)
 }
 
 // decidedData returns the Data of a rate limit or lock event, whose eventData
-// the backend returns under the names of the World's event data: the fields
-// of data, a pointer to the event type's Data, read from d and written as
-// JSON. Fields data does not have, consumedThrough among them, are dropped.
+// the backend returns under the names of the World's event data, read into
+// data, a pointer to the event type's Data. Fields data does not have,
+// consumedThrough among them, are dropped.
 func decidedData(d map[string]any, data any) ([]byte, error) {
 	if d == nil {
 		return nil, nil
 	}
 	fields := make(map[string]any, len(d))
 	for key, value := range d {
-		if decidedTimeKeys[key] {
-			if at, ok := asTime(value); ok {
-				value = at
-			}
+		if at, ok := asTimestamp(value); ok && decidedTimeKeys[key] {
+			value = at
+		} else if number, ok := value.(float64); ok && number == math.Trunc(number) {
+			value = int64(number)
 		}
 		fields[key] = value
 	}
-	encoded, err := json.Marshal(fields)
+	encoded, err := protocol.Marshal(fields)
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(encoded, data); err != nil {
+	if err := protocol.Unmarshal(encoded, data); err != nil {
 		return nil, err
 	}
-	return json.Marshal(data)
+	return protocol.Marshal(data)
 }
+
+// asTimestamp is asTime in the protocol's form.
+func asTimestamp(value any) (protocol.Timestamp, bool) {
+	at, ok := asTime(value)
+	return protocol.Timestamp(at.UnixMilli()), ok
+}
+
+func utcTime(at protocol.Timestamp) time.Time { return time.UnixMilli(int64(at)).UTC() }
 
 // asFloat reads a decoded CBOR or JSON number as a float.
 func asFloat(value any) (float64, bool) {
@@ -599,15 +605,15 @@ func stringMap(value any) map[string]string {
 	return result
 }
 
-func attributeChanges(value any) []worlds.AttributeChange {
+func attributeChanges(value any) []protocol.AttributeChange {
 	items, _ := value.([]any)
-	changes := make([]worlds.AttributeChange, 0, len(items))
+	changes := make([]protocol.AttributeChange, 0, len(items))
 	for _, item := range items {
 		values, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		change := worlds.AttributeChange{Key: str(values, "key")}
+		change := protocol.AttributeChange{Key: str(values, "key")}
 		if text, ok := values["value"].(string); ok {
 			change.Value = &text
 		}
@@ -616,35 +622,41 @@ func attributeChanges(value any) []worlds.AttributeChange {
 	return changes
 }
 
-func attributeWriter(value any) worlds.AttributeWriter {
+func attributeWriter(value any) protocol.AttributeWriter {
 	values, _ := value.(map[string]any)
-	writer := worlds.AttributeWriter{Type: str(values, "type")}
-	if writer.Type == "" {
-		writer.Type = worlds.AttributeWriterWorkflow
+	writer := protocol.AttributeWriter{Type: cmp.Or(str(values, "type"), worlds.AttributeWriterWorkflow)}
+	if stepID := str(values, "stepId"); stepID != "" {
+		writer.StepID = new(protocol.StepID(stepID))
 	}
-	writer.StepID = worlds.StepID(str(values, "stepId"))
-	writer.Attempt, _ = asInt(values["attempt"])
+	if attempt, ok := asInt(values["attempt"]); ok {
+		writer.Attempt = new(uint32(attempt))
+	}
 	return writer
 }
 
-func hookClaim(value any) *worlds.HookClaimedFrom {
+func hookClaim(value any) *protocol.HookForceClaim {
 	values, ok := value.(map[string]any)
 	if !ok || str(values, "runId") == "" {
 		return nil
 	}
-	claim := &worlds.HookClaimedFrom{RunID: worlds.RunID(str(values, "runId")), HookID: worlds.HookID(str(values, "hookId")), WorkflowName: str(values, "workflowName"), DeploymentID: str(values, "deploymentId")}
-	claim.RunSpecVersion, _ = asInt(values["runSpecVersion"])
+	claim := &protocol.HookForceClaim{RunID: protocol.RunID(str(values, "runId")), HookID: protocol.HookID(str(values, "hookId")), WorkflowName: str(values, "workflowName"), DeploymentID: str(values, "deploymentId")}
+	if spec, ok := asInt(values["runSpecVersion"]); ok {
+		claim.RunSpecVersion = new(uint32(spec))
+	}
 	return claim
 }
 
 // startHook reads a run_created's startHook, or nil.
-func startHook(value any) (*worlds.StartHook, error) {
+func startHook(value any) (*protocol.StartHook, error) {
 	fields, ok := value.(map[string]any)
 	if !ok || str(fields, "token") == "" {
 		return nil, nil
 	}
-	hook := &worlds.StartHook{Token: str(fields, "token"), HookID: worlds.HookID(str(fields, "hookId"))}
-	if until, ok := asTime(fields["tokenRetentionUntil"]); ok {
+	hook := &protocol.StartHook{Token: str(fields, "token")}
+	if hookID := str(fields, "hookId"); hookID != "" {
+		hook.HookID = new(protocol.HookID(hookID))
+	}
+	if until, ok := asTimestamp(fields["tokenRetentionUntil"]); ok {
 		hook.TokenRetentionUntil = &until
 	}
 	metadata, err := payloadBytes(fields["metadata"])

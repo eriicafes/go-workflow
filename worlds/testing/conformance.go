@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // Conformance runs the World contract against Worlds created by newWorld. Each
@@ -252,7 +253,7 @@ func conformTryCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID
 
 // conformReceived returns hook_received Data carrying value as its payload.
 // A []byte value is used as the JSON payload as is.
-func conformReceived(t *testing.T, value any) worlds.DataHookReceived {
+func conformReceived(t *testing.T, value any) protocol.HookReceivedData {
 	t.Helper()
 	payload, ok := value.([]byte)
 	if !ok {
@@ -261,18 +262,12 @@ func conformReceived(t *testing.T, value any) worlds.DataHookReceived {
 			t.Fatal(err)
 		}
 	}
-	return worlds.DataHookReceived{Payload: payload}
+	return protocol.HookReceivedData{Payload: payload}
 }
 
 func conformEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateRequest {
 	t.Helper()
-	event := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID}
-	encoded, err := eventData(eventType, data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	event.Data = encoded
-	return event
+	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: marshalData(data)}
 }
 
 func conformExpect(t *testing.T, err, want error, label string) {
@@ -324,17 +319,17 @@ func conformAllEvents(t *testing.T, world worlds.World, runID worlds.RunID) []wo
 	}
 }
 
-func conformHookData(token string, webhook bool, retention time.Duration) worlds.DataHookCreated {
-	data := worlds.DataHookCreated{Token: token, Metadata: []byte("meta"), IsWebhook: webhook}
+func conformHookData(token string, webhook bool, retention time.Duration) protocol.HookCreatedData {
+	data := protocol.HookCreatedData{Token: token, Metadata: []byte("meta"), IsWebhook: webhook}
 	if retention > 0 {
 		until := time.Now().UTC().Add(retention)
-		data.TokenRetentionUntil = &until
+		data.TokenRetentionUntil = new(protocol.Timestamp(until.UnixMilli()))
 	}
 	return data
 }
 
 func conformClaim(world worlds.World, runID worlds.RunID, hookID worlds.HookID, token string, force bool) (worlds.EventResult, error) {
-	data, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: token, Force: force, Metadata: []byte("meta")})
+	data, _ := protocol.Marshal(protocol.HookCreatedData{Token: token, Force: force, Metadata: []byte("meta")})
 	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{
 		RunID: runID,
 		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hookID), Data: data},
@@ -353,30 +348,22 @@ func conformIdentity(t *testing.T, world worlds.World) {
 // conformWait is the data of a wait_created due long after any test ends,
 // and conformWaitData the same encoded.
 var (
-	conformWait     = worlds.DataWaitCreated{ResumeAt: time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)}
-	conformWaitData = jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2099-01-01T00:00:00.000Z"}`)
+	conformWait     = protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC).UnixMilli())}
+	conformWaitData = marshalData(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC).UnixMilli())})
 )
 
-// jsonData returns event Data of eventType from its JSON view.
-func jsonData(eventType worlds.EventType, text string) []byte {
-	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+// marshalData returns value, an event's data as its protocol type, as a World
+// holds it. Data already encoded, or none, is returned as it is.
+func marshalData(value any) []byte {
+	switch value := value.(type) {
+	case nil:
+		return nil
+	case []byte:
+		return value
+	}
+	data, err := protocol.Marshal(value)
 	if err != nil {
 		panic(err)
 	}
 	return data
-}
-
-// eventData returns event Data of eventType from data: nil, Data's JSON
-// text, Data as a World holds it, or a value of its JSON view.
-func eventData(eventType worlds.EventType, data any) ([]byte, error) {
-	switch value := data.(type) {
-	case nil:
-		return nil, nil
-	case []byte:
-		if json.Valid(value) {
-			return worlds.EventDataFromJSON(eventType, value)
-		}
-		return value, nil
-	}
-	return worlds.MarshalEventData(eventType, data)
 }

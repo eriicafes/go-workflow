@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -230,7 +231,7 @@ func TestInBandWriteReadsAnIncompleteReportAsMore(t *testing.T) {
 	})
 	ctx := context.Background()
 	held, inBand := 2, 2
-	data, _ := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+	data, _ := protocol.Marshal(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())})
 	create := worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: data}
 	result, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: "wrun_1", Event: create, EventCount: &held, InBand: true, ExpectedSeqInBand: new(inBand)})
 	if err != nil {
@@ -482,9 +483,9 @@ func TestStepStartedCarriesItsStepsCreationTime(t *testing.T) {
 	})
 	ctx := context.Background()
 	created := time.UnixMilli(1_700_000_000_123).UTC()
-	start := func(data worlds.DataStepStarted, params worlds.EventsCreateInput) map[string]any {
+	start := func(data protocol.StepStartedData, params worlds.EventsCreateInput) map[string]any {
 		t.Helper()
-		encoded, _ := worlds.MarshalEventData(worlds.EventTypeStepStarted, data)
+		encoded, _ := protocol.Marshal(data)
 		before := len(metas)
 		params.RunID, params.Event = "wrun_1", worlds.EventsCreateRequest{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_a", Data: encoded}
 		if _, err := world.EventsCreate(ctx, params); err != nil {
@@ -497,15 +498,15 @@ func TestStepStartedCarriesItsStepsCreationTime(t *testing.T) {
 	}
 	// The first attempt's start of a step created before it carries the
 	// time, in milliseconds.
-	if meta := start(worlds.DataStepStarted{StepName: "step", Attempt: 1}, worlds.EventsCreateInput{StepCreatedAt: created}); fmt.Sprint(meta["stepCreatedAt"]) != "1700000000123" {
+	if meta := start(protocol.StepStartedData{StepName: "step", Attempt: 1}, worlds.EventsCreateInput{StepCreatedAt: created}); fmt.Sprint(meta["stepCreatedAt"]) != "1700000000123" {
 		t.Fatalf("meta = %v, want stepCreatedAt 1700000000123", meta)
 	}
 	// Nothing else does: a start without the time, a retry's, and the start
 	// that creates an inline step, which carries the step's input.
 	for name, meta := range map[string]map[string]any{
-		"a start without a creation time": start(worlds.DataStepStarted{StepName: "step", Attempt: 1}, worlds.EventsCreateInput{}),
-		"a retry's start":                 start(worlds.DataStepStarted{StepName: "step", Attempt: 2}, worlds.EventsCreateInput{StepCreatedAt: created}),
-		"a start that creates its step":   start(worlds.DataStepStarted{StepName: "step", WorkflowName: "flow", Attempt: 1, Inline: true, Input: []byte("input")}, worlds.EventsCreateInput{StepCreatedAt: created}),
+		"a start without a creation time": start(protocol.StepStartedData{StepName: "step", Attempt: 1}, worlds.EventsCreateInput{}),
+		"a retry's start":                 start(protocol.StepStartedData{StepName: "step", Attempt: 2}, worlds.EventsCreateInput{StepCreatedAt: created}),
+		"a start that creates its step":   start(protocol.StepStartedData{StepName: "step", WorkflowName: "flow", Attempt: 1, Inline: true, Input: []byte("input")}, worlds.EventsCreateInput{StepCreatedAt: created}),
 	} {
 		if _, sent := meta["stepCreatedAt"]; sent {
 			t.Errorf("%s carries stepCreatedAt: %v", name, meta)
@@ -517,7 +518,7 @@ func TestInBandWriteKeepsItsConsumedThrough(t *testing.T) {
 	all, _, _ := newWorlds(t, 1)
 	run := newCallRun(t, all[0])
 	through := uint64(2)
-	data, _ := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+	data, _ := protocol.Marshal(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())})
 	run.commit(t, worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: data, ConsumedThrough: &through})
 	page, err := run.world.EventsList(context.Background(), worlds.EventsListInput{RunID: run.id})
 	if err != nil {
@@ -539,8 +540,8 @@ func TestInBandLockCallsCarryTheirHandoffsAndTicks(t *testing.T) {
 	}
 	waitingCall := lockCreated("db", time.Minute)
 	waiting := b.commit(t, waitingCall)
-	var created worlds.DataLockCreated
-	if err := worlds.UnmarshalEventData(waiting.EventType, waiting.Data, &created); err != nil || waiting.EventType != worlds.EventTypeLockCreated || created.RetryAt == nil {
+	var created protocol.LockCreatedData
+	if err := protocol.Unmarshal(waiting.Data, &created); err != nil || waiting.EventType != worlds.EventTypeLockCreated || created.RetryAt == nil {
 		t.Fatalf("busy key committed %s %s, %v, want lock_created with retryAt", waiting.EventType, waiting.Data, err)
 	}
 	if waiting.LockTick == nil || !worlds.IsLockTickID(waiting.LockTick.ID) {
@@ -585,8 +586,8 @@ func TestBatchDecidesRateEventsAndRefusesLockEvents(t *testing.T) {
 	if batch.Results[0].Err != nil || batch.Results[0].EventType != worlds.EventTypeRateAcquired {
 		t.Fatalf("first = %+v, want rate_acquired", batch.Results[0])
 	}
-	var waiting worlds.DataRateCreated
-	if err := worlds.UnmarshalEventData(batch.Results[1].EventType, batch.Results[1].Data, &waiting); batch.Results[1].Err != nil || batch.Results[1].EventType != worlds.EventTypeRateCreated || err != nil || waiting.AcquireAt == nil || !waiting.AcquireAt.After(time.Now()) {
+	var waiting protocol.RateCreatedData
+	if err := protocol.Unmarshal(batch.Results[1].Data, &waiting); batch.Results[1].Err != nil || batch.Results[1].EventType != worlds.EventTypeRateCreated || err != nil || waiting.AcquireAt == nil || !utcTime(*waiting.AcquireAt).After(time.Now()) {
 		t.Fatalf("second = %+v, %v, want rate_created with a later acquireAt", batch.Results[1], err)
 	}
 	count += batch.Allocated
@@ -647,14 +648,14 @@ func nextCall(prefix string) string {
 // rateCreated returns a new rate limit call's rate_created request, one call
 // a minute.
 func rateCreated() worlds.EventsCreateRequest {
-	data, _ := worlds.MarshalEventData(worlds.EventTypeRateCreated, worlds.DataRateCreated{Key: "api", Limit: 1, PeriodMs: 60_000, ExpiresAt: time.Now().Add(10 * time.Minute), CreatorMessageID: "msg_1"})
+	data, _ := protocol.Marshal(protocol.RateCreatedData{Key: "api", Limit: 1, PeriodMs: 60_000, ExpiresAt: protocol.Timestamp(time.Now().Add(10 * time.Minute).UnixMilli()), CreatorMessageID: "msg_1"})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: nextCall("rate"), Data: data, SpecVersion: worlds.SpecVersionRateLimits}
 }
 
 // lockCreated returns a new lock call's lock_created request for one slot
 // of key.
 func lockCreated(key string, lease time.Duration) worlds.EventsCreateRequest {
-	data, _ := worlds.MarshalEventData(worlds.EventTypeLockCreated, worlds.DataLockCreated{Key: key, Concurrency: 1, LeaseTTLMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1", LockTicks: true})
+	data, _ := protocol.Marshal(protocol.LockCreatedData{Key: key, Concurrency: 1, LeaseTtlMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1", LockTicks: true})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: nextCall("lock"), Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
@@ -665,21 +666,21 @@ func lockAcquired(t *testing.T, correlationID string, waiting worlds.EventResult
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := worlds.MarshalEventData(worlds.EventTypeLockAcquired, worlds.DataLockAcquired{CreatedSlot: &slot, LockTicks: true})
+	data, _ := protocol.Marshal(protocol.LockAcquiredData{CreatedSlot: &slot, LockTicks: true})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockAcquired, CorrelationID: correlationID, Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
 // lockReleased returns a lock call's lock_released of token.
 func lockReleased(correlationID string, token uint64) worlds.EventsCreateRequest {
-	data, _ := worlds.MarshalEventData(worlds.EventTypeLockReleased, worlds.DataLockReleased{FencingToken: token})
+	data, _ := protocol.Marshal(protocol.LockReleasedData{FencingToken: token})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockReleased, CorrelationID: correlationID, Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
 // tokenOf returns the fencing token a committed lock_acquired holds.
 func tokenOf(t *testing.T, result worlds.EventResult) uint64 {
 	t.Helper()
-	var data worlds.DataLockAcquired
-	if err := worlds.UnmarshalEventData(result.EventType, result.Data, &data); err != nil || data.FencingToken == nil {
+	var data protocol.LockAcquiredData
+	if err := protocol.Unmarshal(result.Data, &data); err != nil || data.FencingToken == nil {
 		t.Fatalf("%s %s holds no fencing token: %v", result.EventType, result.Data, err)
 	}
 	return *data.FencingToken
@@ -701,7 +702,7 @@ func TestForceClaimedDeliveryNamesItsToken(t *testing.T) {
 		writer.WriteHeader(http.StatusConflict)
 		_, _ = writer.Write([]byte(`{"error":"hook-force-claimed","message":"taken","claimedBy":{"runId":"wrun_new","hookId":"hook_new"}}`))
 	})
-	data, err := worlds.MarshalEventData(worlds.EventTypeHookReceived, worlds.DataHookReceived{Payload: []byte("late"), Token: "tok"})
+	data, err := protocol.Marshal(protocol.HookReceivedData{Payload: []byte("late"), Token: "tok"})
 	if err != nil {
 		t.Fatal(err)
 	}

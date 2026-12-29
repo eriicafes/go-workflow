@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -188,17 +187,13 @@ func (c *Client) StepsList(ctx context.Context, input worlds.StepsListInput) (wo
 }
 
 func (c *Client) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
-	created := worlds.DataRunCreated{
-		WorkflowName: input.WorkflowName, Input: input.Input, Attributes: input.Attributes, DeploymentID: input.DeploymentID,
-		EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, StartHook: input.StartHook,
-		AllowReservedAttributes: input.AllowReservedAttributes,
-	}
-	if created.StartHook != nil {
-		hook := *created.StartHook
+	if input.StartHook != nil {
+		// The World that creates the run names its hook.
+		hook := *input.StartHook
 		hook.HookID = ""
-		created.StartHook = &hook
+		input.StartHook = &hook
 	}
-	data, err := json.Marshal(created)
+	data, err := worlds.RunCreatedData(input)
 	if err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -209,22 +204,57 @@ func (c *Client) EventsCreateRun(ctx context.Context, input worlds.EventsCreateR
 }
 
 func (c *Client) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
-	wire := newEventsCreateInput(input)
-	if err := eventDataToJSON(&wire); err != nil {
-		return worlds.EventResult{}, err
-	}
 	var result eventsCreateOutput
-	err := c.call(ctx, "events.create", wire, &result)
+	err := c.call(ctx, "events.create", newEventsCreateInput(input), &result)
 	return result.EventResult(), err
 }
 
-func (c *Client) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
-	if err := eventDataToJSON(&input); err != nil {
-		return worlds.EventBatchResult{}, err
+func newEventsCreateInput(params worlds.EventsCreateInput) eventsCreateInput {
+	return eventsCreateInput{RunID: params.RunID, Event: params.Event, Options: eventsCreateOptions{
+		EventCount: params.EventCount, SinceCursor: params.SinceCursor, ResolveData: params.ResolveData,
+		InBand: params.InBand, ExpectedSeqInBand: params.ExpectedSeqInBand, ResumeID: params.ResumeID, ResumePayloadDigest: params.ResumePayloadDigest,
+		AfterStepBody: params.AfterStepBody, StepCreatedAt: params.StepCreatedAt, SkipPreload: params.SkipPreload,
+		ReplayDivergenceCount: params.ReplayDivergenceCount, ReplayDivergenceEventIDs: params.ReplayDivergenceEventIDs,
+	}}
+}
+
+func (r eventsCreateOutput) EventResult() worlds.EventResult {
+	result := worlds.EventResult{Event: r.Event, Run: r.Run, Step: r.Step, Hook: r.Hook, Wait: r.Wait, StepCreated: r.StepCreated, Events: r.Events, LockHandoffs: r.LockHandoffs, LockTick: r.LockTick, MaxEvents: r.MaxEvents}
+	if r.Event != nil {
+		result.EventID, result.EventType, result.CreatedAt, result.Data = r.Event.EventID, r.Event.EventType, r.Event.CreatedAt, r.Event.Data
 	}
+	if r.Allocated != nil {
+		result.Allocated = *r.Allocated
+	}
+	if r.HasMore != nil {
+		result.HasMore = *r.HasMore
+	}
+	return result
+}
+
+func (c *Client) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	var result eventsCreateBatchOutput
 	err := c.call(ctx, "events.createBatch", input, &result)
 	return result.EventBatchResult(), err
+}
+
+func (r eventsCreateBatchOutput) EventBatchResult() worlds.EventBatchResult {
+	result := worlds.EventBatchResult{Results: make([]worlds.EventBatchItemResult, len(r.Results)), Events: r.Events}
+	if r.HasMore != nil {
+		result.HasMore = *r.HasMore
+	}
+	for index, item := range r.Results {
+		if item.Failure != nil {
+			result.Results[index].Err = newRPCClientError(*item.Failure)
+			continue
+		}
+		result.Results[index].EventResult = eventsCreateOutput{Event: item.Event, Run: item.Run, Step: item.Step, Wait: item.Wait}.EventResult()
+		result.Allocated += result.Results[index].Allocated
+	}
+	if r.Allocated != nil {
+		result.Allocated = *r.Allocated
+	}
+	return result
 }
 
 func (c *Client) EventsGet(ctx context.Context, input worlds.EventsGetInput) (worlds.Event, error) {
@@ -406,7 +436,7 @@ func (c *Client) call(ctx context.Context, method string, input, output any) err
 	if err := genericDecoding.Unmarshal(answer.Output, output); err != nil {
 		return fmt.Errorf("workflow/rpc: decode RPC output: %w", err)
 	}
-	return eventDataFromJSON(output)
+	return nil
 }
 
 func (c *Client) request(ctx context.Context, method, target string, body io.Reader) (*http.Request, error) {

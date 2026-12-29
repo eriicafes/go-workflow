@@ -3,7 +3,6 @@ package workflow_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -370,7 +369,7 @@ func openGateOnceWaiting(t *testing.T, ctx context.Context, world worlds.World, 
 
 // completionHookEvents returns the creations of the run's completion hook,
 // the number of payloads it received, and the names of the run's steps.
-func completionHookEvents(t *testing.T, ctx context.Context, world worlds.World, runID string) (created []worlds.DataHookCreated, received int, steps []string) {
+func completionHookEvents(t *testing.T, ctx context.Context, world worlds.World, runID string) (created []protocol.HookCreatedData, received int, steps []string) {
 	t.Helper()
 	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(runID)})
 	if err != nil {
@@ -385,16 +384,14 @@ func completionHookEvents(t *testing.T, ctx context.Context, world worlds.World,
 				continue
 			}
 			started[event.CorrelationID] = true
-			var data struct {
-				StepName string `json:"stepName"`
-			}
-			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
+			var data protocol.StepStartedData
+			if err := protocol.Unmarshal(event.Data, &data); err != nil {
 				t.Fatal(err)
 			}
 			steps = append(steps, data.StepName[strings.LastIndex(data.StepName, "//")+2:])
 		case worlds.EventTypeHookCreated:
-			var data worlds.DataHookCreated
-			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
+			var data protocol.HookCreatedData
+			if err := protocol.Unmarshal(event.Data, &data); err != nil {
 				t.Fatal(err)
 			}
 			if data.Token == worlds.ChildRunCompletionToken(worlds.RunID(runID)) {
@@ -1749,11 +1746,10 @@ func testEncryptedRun(t *testing.T, overHTTP bool) {
 		if bytes.Contains(event.Data, []byte("secret")) {
 			t.Fatalf("%s holds plaintext: %s", event.EventType, event.Data)
 		}
-		var data map[string]json.RawMessage
-		_ = worlds.UnmarshalEventData(event.EventType, event.Data, &data)
+		var data map[string]any
+		_ = protocol.Unmarshal(event.Data, &data)
 		for _, field := range []string{"input", "result", "output", "payload"} {
-			var payload []byte
-			if json.Unmarshal(data[field], &payload) == nil && len(payload) > 0 {
+			if payload, _ := data[field].([]byte); len(payload) > 0 {
 				labels[event.EventType] = worlds.PeekPayload(payload)
 			}
 		}
@@ -1912,8 +1908,8 @@ func TestRunCancelRecordsItsReason(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := events.Data[len(events.Data)-1]
-	if text, _ := worlds.EventDataJSON(last.EventType, last.Data); last.EventType != worlds.EventTypeRunCancelled || string(text) != `{"cancelReason":"duplicate order"}` || worlds.RunCancelReason(last.Data) != "duplicate order" {
-		t.Fatalf("last event = %s %s, want the cancellation with its reason", last.EventType, text)
+	if last.EventType != worlds.EventTypeRunCancelled || worlds.RunCancelReason(last.Data) != "duplicate order" {
+		t.Fatalf("last event = %s %q, want the cancellation with its reason", last.EventType, last.Data)
 	}
 	// A cancellation without a reason records no data.
 	other, err := workflow.Start(ctx, timerInput{})

@@ -2,10 +2,10 @@ package worlds
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"slices"
 	"strings"
+
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // RunUsageAggregates are the counts a run's usage is built from, in the
@@ -146,7 +146,8 @@ func newUsageCounts() *usageCounts {
 }
 
 func (c *usageCounts) add(event Event) {
-	data := usageData(event.EventType, event.Data)
+	var data map[string]any
+	_ = protocol.Unmarshal(event.Data, &data)
 	bytes := usagePayloadBytes(data, usagePayloadPaths[event.EventType])
 	kind := string(event.EventType)
 	switch {
@@ -157,7 +158,7 @@ func (c *usageCounts) add(event Event) {
 			c.steps[event.CorrelationID] = step
 			c.stepOrder = append(c.stepOrder, event.CorrelationID)
 		}
-		if name, ok := usageString(data, "stepName"); ok && step.name == nil {
+		if name, ok := data["stepName"].(string); ok && step.name == nil {
 			step.name = &name
 		}
 		step.events++
@@ -183,7 +184,7 @@ func (c *usageCounts) add(event Event) {
 			c.hooks[id] = hook
 			c.hookOrder = append(c.hookOrder, id)
 		}
-		if token, ok := usageString(data, "token"); ok && token != "" && hook.Token == nil &&
+		if token, ok := data["token"].(string); ok && token != "" && hook.Token == nil &&
 			(event.EventType == EventTypeHookCreated || event.EventType == EventTypeHookConflict) {
 			hook.Token = &token
 		}
@@ -191,13 +192,9 @@ func (c *usageCounts) add(event Event) {
 	case strings.HasPrefix(kind, "wait_") && event.CorrelationID != "":
 		c.waits[event.CorrelationID] = struct{}{}
 	case event.EventType == EventTypeRunCreated && c.startToken == nil:
-		if hook, ok := data["startHook"]; ok {
-			var fields map[string]json.RawMessage
-			if json.Unmarshal(hook, &fields) == nil {
-				if token, ok := usageString(fields, "token"); ok && token != "" {
-					c.startToken = &token
-				}
-			}
+		hook, _ := data["startHook"].(map[string]any)
+		if token, ok := hook["token"].(string); ok && token != "" {
+			c.startToken = &token
 		}
 	}
 	group := c.types[event.EventType]
@@ -283,71 +280,16 @@ func usageStreamBytes(ctx context.Context, world World, runID RunID) (int64, err
 	return total, nil
 }
 
-// usageData returns an event's Data in its JSON view, by member.
-func usageData(eventType EventType, data []byte) map[string]json.RawMessage {
-	var object map[string]json.RawMessage
-	if text, err := EventDataJSON(eventType, data); err == nil && len(text) > 0 {
-		_ = json.Unmarshal(text, &object)
-	}
-	return object
-}
-
-func usageString(object map[string]json.RawMessage, key string) (string, bool) {
-	var value string
-	raw, ok := object[key]
-	if !ok || json.Unmarshal(raw, &value) != nil {
-		return "", false
-	}
-	return value, true
-}
-
-// usagePayloadBytes adds up the bytes of the payloads at paths in data. A
-// payload is bytes in base64, as a string or a Uint8Array, and any other
-// value counts as its JSON.
-func usagePayloadBytes(data map[string]json.RawMessage, paths [][]string) int64 {
+func usagePayloadBytes(data map[string]any, paths [][]string) int64 {
 	var total int64
 	for _, path := range paths {
-		object := data
-		var raw json.RawMessage
-		for i, key := range path {
-			value, ok := object[key]
-			if !ok {
-				raw = nil
-				break
-			}
-			if i == len(path)-1 {
-				raw = value
-				break
-			}
-			object = nil
-			if json.Unmarshal(value, &object) != nil {
-				break
-			}
+		var value any = data
+		for _, key := range path {
+			object, _ := value.(map[string]any)
+			value = object[key]
 		}
-		total += usageValueBytes(raw)
+		payload, _ := value.([]byte)
+		total += int64(len(payload))
 	}
 	return total
-}
-
-func usageValueBytes(raw json.RawMessage) int64 {
-	if len(raw) == 0 || string(raw) == "null" {
-		return 0
-	}
-	var text string
-	if json.Unmarshal(raw, &text) == nil {
-		if decoded, err := base64.StdEncoding.DecodeString(text); err == nil {
-			return int64(len(decoded))
-		}
-		return int64(len(raw))
-	}
-	var typed struct {
-		Type string `json:"__type"`
-		Data string `json:"data"`
-	}
-	if json.Unmarshal(raw, &typed) == nil && typed.Type == "Uint8Array" {
-		if decoded, err := base64.StdEncoding.DecodeString(typed.Data); err == nil {
-			return int64(len(decoded))
-		}
-	}
-	return int64(len(raw))
 }

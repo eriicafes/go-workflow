@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // feedRecorder records what an events feed delivers and why it stopped.
@@ -51,7 +52,7 @@ func TestEventsFeedFillsAGapAHeartbeatReveals(t *testing.T) {
 	// naming that slot, has the feed read it from the log.
 	backend.dropPush = 3
 	for _, id := range []string{"wait_a", "wait_b"} {
-		data, _ := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+		data, _ := protocol.Marshal(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())})
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: id, Data: data}}); err != nil {
 			t.Fatal(err)
 		}

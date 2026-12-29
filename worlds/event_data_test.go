@@ -1,74 +1,17 @@
 package worlds_test
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-func TestEventDataRoundTrips(t *testing.T) {
-	at := time.Date(2026, 11, 21, 10, 0, 0, 123000000, time.UTC)
-	payload := []byte{0, 1, 2, 0xff, 'd', 'e', 'v', 'l'}
-	typed := func(value any) []byte {
-		data, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return data
-	}
-	for _, test := range []struct {
-		name      string
-		eventType worlds.EventType
-		data      []byte
-		// raw is a payload the CBOR holds as a byte string.
-		raw []byte
-	}{
-		{"run created", worlds.EventTypeRunCreated, typed(worlds.DataRunCreated{WorkflowName: "wf", Input: payload, Attributes: map[string]string{"a": "b"}, ExecutionContext: map[string]any{"n": 1.5, "nested": map[string]any{"x": "y"}}, StartHook: &worlds.StartHook{Token: "tok", TokenRetentionUntil: &at, Metadata: payload}}), payload},
-		{"step result", worlds.EventTypeStepRetrying, typed(worlds.DataStepResult{StepName: "s", Attempt: 2, Error: payload, RetryAfter: &at}), payload},
-		{"wait", worlds.EventTypeWaitCreated, typed(worlds.DataWaitCreated{ResumeAt: at}), nil},
-		{"hook disposed", worlds.EventTypeHookDisposed, typed(worlds.DataHookDisposed{ForceClaimedBy: &worlds.HookClaimedFrom{RunID: "wrun_a", HookID: "hook_b"}}), nil},
-		{"attributes", worlds.EventTypeAttrSet, typed(worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "k"}}, Writer: worlds.AttributeWriter{Type: "run"}}), nil},
-		{"unknown field", worlds.EventTypeStepCompleted, []byte(`{"result":"AAE=","extra":{"big":9007199254740993,"f":0.5,"list":[true,null,"s"]}}`), []byte{0, 1}},
-		{"no struct", worlds.EventTypeNoop, []byte(`{"reason":"stop","n":9007199254740993}`), nil},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			encoded, err := worlds.EventDataFromJSON(test.eventType, test.data)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if test.raw != nil && !bytes.Contains(encoded, test.raw) {
-				t.Fatalf("CBOR %x does not hold the payload bytes", encoded)
-			}
-			decoded, err := worlds.EventDataJSON(test.eventType, encoded)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if a, b := canonicalJSON(t, test.data), canonicalJSON(t, decoded); a != b {
-				t.Fatalf("decoded %s, want %s", b, a)
-			}
-		})
-	}
-}
-
-func TestEventDataEmpty(t *testing.T) {
-	if encoded, err := worlds.EventDataFromJSON(worlds.EventTypeRunStarted, nil); encoded != nil || err != nil {
-		t.Fatalf("encoded %x err=%v", encoded, err)
-	}
-	if decoded, err := worlds.EventDataJSON(worlds.EventTypeRunStarted, nil); decoded != nil || err != nil {
-		t.Fatalf("decoded %s err=%v", decoded, err)
-	}
-	if _, err := worlds.EventDataFromJSON(worlds.EventTypeNoop, []byte("{")); !errors.Is(err, worlds.ErrEventInvalid) {
-		t.Fatalf("malformed data: %v", err)
-	}
-}
-
-// Removing a run's data leaves its metadata, and the empty input the core
-// reads, which the JSON view leaves out.
+// Removing a run's data leaves its metadata.
 func TestScrubEventData(t *testing.T) {
 	data, err := worlds.RunCreatedData(worlds.EventsCreateRunInput{RunID: "wrun_a", WorkflowName: "wf", Input: []byte("in"), DeploymentID: "dpl", StartHook: &worlds.StartHook{Token: "tok", Metadata: []byte("meta")}})
 	if err != nil {
@@ -81,72 +24,46 @@ func TestScrubEventData(t *testing.T) {
 	if input := worlds.EventPayload(worlds.Event{EventType: worlds.EventTypeRunCreated, Data: scrubbed}); input != nil {
 		t.Fatalf("scrubbed input = %q", input)
 	}
-	text, err := worlds.EventDataJSON(worlds.EventTypeRunCreated, scrubbed)
-	if err != nil || string(text) != `{"deploymentId":"dpl","startHook":{"hookId":"hook_a","token":"tok"},"workflowName":"wf"}` {
-		t.Fatalf("scrubbed = %s, %v", text, err)
+	if got, want := fieldsOf(t, scrubbed), (map[string]any{"deploymentId": "dpl", "startHook": map[string]any{"hookId": "hook_a", "token": "tok"}, "workflowName": "wf"}); !reflect.DeepEqual(got, want) {
+		t.Fatalf("scrubbed = %v, want %v", got, want)
 	}
 	request, err := worlds.NewEventsCreateRunInput("wrun_a", worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data})
 	if err != nil || request.WorkflowName != "wf" || string(request.Input) != "in" || request.StartHook == nil || request.StartHook.HookID != "hook_a" || string(request.StartHook.Metadata) != "meta" {
 		t.Fatalf("request = %+v, %v", request, err)
 	}
-	if same := worlds.ScrubEventData(worlds.EventTypeWaitCreated, jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00.000Z"}`)); same == nil {
+	if same := worlds.ScrubEventData(worlds.EventTypeWaitCreated, marshalData(protocol.WaitCreatedData{ResumeAt: 1_893_456_000_000})); same == nil {
 		t.Fatal("a wait_created lost its data")
 	}
 }
 
 func TestRunCreatedRecordsItsDeploymentAndOmitsAbsentAttributes(t *testing.T) {
-	data, err := json.Marshal(worlds.DataRunCreated{WorkflowName: "wf", Input: []byte("in")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recorded map[string]any
-	if err := json.Unmarshal(data, &recorded); err != nil {
-		t.Fatal(err)
-	}
+	recorded := fieldsOf(t, marshalData(protocol.RunCreatedData{WorkflowName: "wf", Input: []byte("in")}))
 	if deployment, ok := recorded["deploymentId"]; !ok || deployment != "" {
 		t.Fatalf("deploymentId = %#v, recorded %v", deployment, ok)
 	}
 	if _, ok := recorded["attributes"]; ok {
-		t.Fatalf("run_created without attributes = %s", data)
+		t.Fatalf("run_created without attributes = %v", recorded)
 	}
 }
 
-func TestHookConflictRecordsOnlyItsTokenAndHolder(t *testing.T) {
-	data, err := json.Marshal(worlds.DataHookCreated{Token: "tok", Metadata: []byte("meta"), IsWebhook: true, IsSystem: true, ConflictingRunID: "wrun_holder"})
-	if err != nil || string(data) != `{"token":"tok","conflictingRunId":"wrun_holder"}` {
-		t.Fatalf("hook_conflict data = %s, %v", data, err)
-	}
-	// A hook_created keeps every field.
-	data, err = json.Marshal(worlds.DataHookCreated{Token: "tok", IsSystem: true})
-	if err != nil || string(data) != `{"token":"tok","isWebhook":false,"isSystem":true}` {
-		t.Fatalf("hook_created data = %s, %v", data, err)
-	}
-}
-
-// canonicalJSON returns JSON text with its objects' keys sorted and its
-// numbers as written.
-func canonicalJSON(t *testing.T, data []byte) string {
+// fieldsOf returns event Data by field.
+func fieldsOf(t *testing.T, data []byte) map[string]any {
 	t.Helper()
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
+	var fields map[string]any
+	if err := protocol.Unmarshal(data, &fields); err != nil {
 		t.Fatal(err)
 	}
-	text, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(text)
+	return fields
 }
 
 // SDK: packages/world/src/events.test.ts > hook_created token retention > coerces tokenRetentionUntil to a Date
 func TestSDKHookCreatedReadsTokenRetentionUntilAsATime(t *testing.T) {
-	var created worlds.DataHookCreated
-	if err := json.Unmarshal([]byte(`{"token":"order:123","tokenRetentionUntil":"2026-08-01T00:00:00.000Z"}`), &created); err != nil {
+	want := protocol.Timestamp(time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC).UnixMilli())
+	var created protocol.HookCreatedData
+	if err := protocol.Unmarshal(marshalData(map[string]any{"token": "order:123", "tokenRetentionUntil": want}), &created); err != nil {
 		t.Fatal(err)
 	}
-	if want := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC); created.TokenRetentionUntil == nil || !created.TokenRetentionUntil.Equal(want) {
+	if created.TokenRetentionUntil == nil || *created.TokenRetentionUntil != want {
 		t.Fatalf("tokenRetentionUntil = %v, want %v", created.TokenRetentionUntil, want)
 	}
 }
@@ -182,8 +99,8 @@ func TestSDKEventPayloadReadsTheMappedField(t *testing.T) {
 	if fields[worlds.EventTypeRunCreated] != "input" || fields[worlds.EventTypeStepCompleted] != "result" {
 		t.Fatalf("payload fields = %v", fields)
 	}
-	created := worlds.Event{EventType: worlds.EventTypeRunCreated, Data: jsonData(worlds.EventTypeRunCreated, `{"workflowName":"w","input":"aW4="}`)}
-	completed := worlds.Event{EventType: worlds.EventTypeStepCompleted, Data: jsonData(worlds.EventTypeStepCompleted, `{"stepName":"s","result":"b3V0"}`)}
+	created := worlds.Event{EventType: worlds.EventTypeRunCreated, Data: marshalData(protocol.RunCreatedData{WorkflowName: "w", Input: []byte("in")})}
+	completed := worlds.Event{EventType: worlds.EventTypeStepCompleted, Data: marshalData(protocol.StepResultData{StepName: "s", Result: []byte("out")})}
 	if string(worlds.EventPayload(created)) != "in" || string(worlds.EventPayload(completed)) != "out" {
 		t.Fatalf("payloads = %q, %q", worlds.EventPayload(created), worlds.EventPayload(completed))
 	}
@@ -196,7 +113,7 @@ func TestSDKUnknownEventTypesHaveNoPayloadField(t *testing.T) {
 		if field, ok := fields[eventType]; ok {
 			t.Errorf("payload field of %s = %q", eventType, field)
 		}
-		if payload := worlds.EventPayload(worlds.Event{EventType: eventType, Data: []byte(`{"input":"aW4="}`)}); payload != nil {
+		if payload := worlds.EventPayload(worlds.Event{EventType: eventType, Data: marshalData(map[string]any{"input": []byte("in")})}); payload != nil {
 			t.Errorf("payload of %s = %q", eventType, payload)
 		}
 	}
@@ -204,20 +121,19 @@ func TestSDKUnknownEventTypesHaveNoPayloadField(t *testing.T) {
 
 // SDK: packages/world/src/events.test.ts > lock_created lockTicks > is optional, and kept when set
 func TestSDKLockCreatedLockTicksIsOptionalAndKept(t *testing.T) {
-	for _, test := range []struct {
-		data string
-		want bool
-	}{
-		{`{"key":"k","concurrency":1,"leaseTtlMs":60000}`, false},
-		{`{"key":"k","concurrency":1,"leaseTtlMs":60000,"lockTicks":true}`, true},
-	} {
-		var created worlds.DataLockCreated
-		if err := json.Unmarshal([]byte(test.data), &created); err != nil || created.LockTicks != test.want {
-			t.Errorf("lock_created %s = %+v, %v, want lockTicks %v", test.data, created, err, test.want)
+	call := map[string]any{"key": "k", "concurrency": 1, "leaseTtlMs": 60_000}
+	for _, want := range []bool{false, true} {
+		if want {
+			call["lockTicks"] = true
+		}
+		var created protocol.LockCreatedData
+		if err := protocol.Unmarshal(marshalData(call), &created); err != nil || created.LockTicks != want {
+			t.Errorf("lock_created %v = %+v, %v, want lockTicks %v", call, created, err, want)
 		}
 	}
-	var created worlds.DataLockCreated
-	if err := json.Unmarshal([]byte(`{"key":"k","concurrency":1,"leaseTtlMs":60000,"lockTicks":"yes"}`), &created); err == nil {
+	call["lockTicks"] = "yes"
+	var created protocol.LockCreatedData
+	if err := protocol.Unmarshal(marshalData(call), &created); err == nil {
 		t.Fatalf("lock_created with lockTicks \"yes\" = %+v, want an error", created)
 	}
 }
@@ -226,10 +142,10 @@ func TestSDKLockCreatedLockTicksIsOptionalAndKept(t *testing.T) {
 // SDK: packages/world/src/events.test.ts > lock_failed reason > accepts a reason this SDK does not know, so the log stays readable
 func TestSDKLockFailedKeepsItsReason(t *testing.T) {
 	for _, reason := range []string{"waitlist_full", "some_future_reason"} {
-		var failed worlds.DataLockFailed
-		data := `{"key":"k","concurrency":300,"leaseTtlMs":3600000,"reason":"` + reason + `"}`
-		if err := json.Unmarshal([]byte(data), &failed); err != nil || failed.Reason != reason {
-			t.Errorf("lock_failed %s = %+v, %v, want reason %s", data, failed, err, reason)
+		var failed protocol.LockFailedData
+		data := marshalData(map[string]any{"key": "k", "concurrency": 300, "leaseTtlMs": 3_600_000, "reason": reason})
+		if err := protocol.Unmarshal(data, &failed); err != nil || failed.Reason != reason {
+			t.Errorf("lock_failed = %+v, %v, want reason %s", failed, err, reason)
 		}
 	}
 }
@@ -243,47 +159,38 @@ func TestSDKLockFailedKeepsItsReason(t *testing.T) {
 // SDK: packages/world-local/src/storage.test.ts > stripEventDataRefs > should pass through events with no ref fields (e.g. run_started)
 // SDK: packages/world-local/src/storage.test.ts > stripEventDataRefs > should strip metadata from hook_created, keep token
 func TestSDKResolveEventDataStripsPayloads(t *testing.T) {
+	payload := []byte{1, 2, 3}
 	tests := []struct {
 		name      string
 		eventType worlds.EventType
-		data      string
+		data      map[string]any
 		resolve   worlds.EventsResolveData
-		want      string
+		want      map[string]any
 	}{
-		{"step_created", worlds.EventTypeStepCreated, `{"stepName":"my-step","input":"AQID"}`, worlds.EventsResolveDataNone, `{"stepName":"my-step"}`},
-		{"run_created", worlds.EventTypeRunCreated, `{"deploymentId":"dpl_123","workflowName":"my-workflow","input":"AQID"}`, worlds.EventsResolveDataNone, `{"deploymentId":"dpl_123","workflowName":"my-workflow"}`},
-		{"step_completed", worlds.EventTypeStepCompleted, `{"result":"BAU="}`, worlds.EventsResolveDataNone, ``},
-		{"run_failed", worlds.EventTypeRunFailed, `{"error":"AQID","errorCode":"TIMEOUT"}`, worlds.EventsResolveDataNone, `{"errorCode":"TIMEOUT"}`},
-		{"step_failed", worlds.EventTypeStepFailed, `{"error":"AQID"}`, worlds.EventsResolveDataNone, ``},
-		{"all", worlds.EventTypeStepCreated, `{"stepName":"my-step","input":"AQID"}`, worlds.EventsResolveDataAll, `{"stepName":"my-step","input":"AQID"}`},
-		{"run_started", worlds.EventTypeRunStarted, ``, worlds.EventsResolveDataNone, ``},
-		{"hook_created", worlds.EventTypeHookCreated, `{"token":"tok_abc","metadata":"AQID"}`, worlds.EventsResolveDataNone, `{"token":"tok_abc"}`},
+		{"step_created", worlds.EventTypeStepCreated, map[string]any{"stepName": "my-step", "input": payload}, worlds.EventsResolveDataNone, map[string]any{"stepName": "my-step"}},
+		{"run_created", worlds.EventTypeRunCreated, map[string]any{"deploymentId": "dpl_123", "workflowName": "my-workflow", "input": payload}, worlds.EventsResolveDataNone, map[string]any{"deploymentId": "dpl_123", "workflowName": "my-workflow"}},
+		{"step_completed", worlds.EventTypeStepCompleted, map[string]any{"result": payload}, worlds.EventsResolveDataNone, nil},
+		{"run_failed", worlds.EventTypeRunFailed, map[string]any{"error": payload, "errorCode": "TIMEOUT"}, worlds.EventsResolveDataNone, map[string]any{"errorCode": "TIMEOUT"}},
+		{"step_failed", worlds.EventTypeStepFailed, map[string]any{"error": payload}, worlds.EventsResolveDataNone, nil},
+		{"all", worlds.EventTypeStepCreated, map[string]any{"stepName": "my-step", "input": payload}, worlds.EventsResolveDataAll, map[string]any{"stepName": "my-step", "input": payload}},
+		{"run_started", worlds.EventTypeRunStarted, nil, worlds.EventsResolveDataNone, nil},
+		{"hook_created", worlds.EventTypeHookCreated, map[string]any{"token": "tok_abc", "metadata": payload}, worlds.EventsResolveDataNone, map[string]any{"token": "tok_abc"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			data, err := worlds.EventDataFromJSON(test.eventType, []byte(test.data))
-			if err != nil {
-				t.Fatal(err)
+			var data []byte
+			if test.data != nil {
+				data = marshalData(test.data)
 			}
-			got, err := worlds.EventDataJSON(test.eventType, worlds.ResolveEventData(test.eventType, data, test.resolve))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if test.want == "" {
-				if got != nil {
-					t.Fatalf("data = %s, want none", got)
+			resolved := worlds.ResolveEventData(test.eventType, data, test.resolve)
+			if test.want == nil {
+				if resolved != nil {
+					t.Fatalf("data = %x, want none", resolved)
 				}
 				return
 			}
-			var gotValue, wantValue any
-			if err := json.Unmarshal(got, &gotValue); err != nil {
-				t.Fatalf("data = %q: %v", got, err)
-			}
-			_ = json.Unmarshal([]byte(test.want), &wantValue)
-			gotJSON, _ := json.Marshal(gotValue)
-			wantJSON, _ := json.Marshal(wantValue)
-			if string(gotJSON) != string(wantJSON) {
-				t.Fatalf("data = %s, want %s", gotJSON, wantJSON)
+			if got := fieldsOf(t, resolved); !reflect.DeepEqual(got, test.want) {
+				t.Fatalf("data = %v, want %v", got, test.want)
 			}
 		})
 	}

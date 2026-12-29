@@ -23,9 +23,11 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -1487,9 +1489,8 @@ func (f *fakeBackend) apply(ctx context.Context, runID worlds.RunID, in frame, f
 		f.mu.Unlock()
 	}
 	if eventType == worlds.EventTypeRunCreated {
-		var created worlds.DataRunCreated
-		_ = worlds.UnmarshalEventData(worlds.EventTypeRunCreated, data, &created)
-		if _, err := f.store.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: created.WorkflowName, Input: created.Input, Attributes: created.Attributes, DeploymentID: created.DeploymentID, EncryptionPublicKey: created.EncryptionPublicKey, ExecutionContext: created.ExecutionContext, StartHook: created.StartHook, AllowReservedAttributes: created.AllowReservedAttributes, SpecVersion: spec}); err != nil {
+		input, _ := worlds.NewEventsCreateRunInput(runID, worlds.EventsCreateRequest{EventType: eventType, Data: data, SpecVersion: spec})
+		if _, err := f.store.EventsCreateRun(ctx, input); err != nil {
 			return refuse(err)
 		}
 		f.mu.Lock()
@@ -1676,8 +1677,8 @@ func (f *fakeBackend) wireEvent(event worlds.Event, _ bool) map[string]any {
 	stored := map[string]any{}
 	switch event.EventType {
 	case worlds.EventTypeRunCreated:
-		var created worlds.DataRunCreated
-		_ = worlds.UnmarshalEventData(event.EventType, event.Data, &created)
+		var created protocol.RunCreatedData
+		_ = protocol.Unmarshal(event.Data, &created)
 		stored["workflowName"], stored["deploymentId"], stored["attributes"] = created.WorkflowName, created.DeploymentID, created.Attributes
 		if len(created.Input) > 0 {
 			stored["input"] = uint8Array(created.Input)
@@ -1686,9 +1687,12 @@ func (f *fakeBackend) wireEvent(event worlds.Event, _ bool) map[string]any {
 			stored["executionContext"] = created.ExecutionContext
 		}
 		if hook := created.StartHook; hook != nil {
-			wire := map[string]any{"token": hook.Token, "hookId": string(hook.HookID)}
+			wire := map[string]any{"token": hook.Token}
+			if hook.HookID != nil {
+				wire["hookId"] = string(*hook.HookID)
+			}
 			if hook.TokenRetentionUntil != nil {
-				wire["tokenRetentionUntil"] = *hook.TokenRetentionUntil
+				wire["tokenRetentionUntil"] = utcTime(*hook.TokenRetentionUntil)
 			}
 			if len(hook.Metadata) > 0 {
 				wire["metadata"] = uint8Array(hook.Metadata)
@@ -1696,21 +1700,21 @@ func (f *fakeBackend) wireEvent(event worlds.Event, _ bool) map[string]any {
 			stored["startHook"] = wire
 		}
 	case worlds.EventTypeHookConflict:
-		var created worlds.DataHookCreated
-		_ = worlds.UnmarshalEventData(event.EventType, event.Data, &created)
+		var created protocol.HookConflictData
+		_ = protocol.Unmarshal(event.Data, &created)
 		stored["token"], stored["conflictingRunId"] = created.Token, string(created.ConflictingRunID)
 	case worlds.EventTypeRateCreated, worlds.EventTypeRateAcquired, worlds.EventTypeRateFailed, worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased, worlds.EventTypeLockFailed:
 		// What the backend decided, under the names of the World's event
 		// data, with its times as dates.
-		_ = worlds.UnmarshalEventData(event.EventType, event.Data, &stored)
+		_ = protocol.Unmarshal(event.Data, &stored)
 		for key, value := range stored {
 			if text, ok := value.(string); ok && decidedTimeKeys[key] {
 				stored[key], _ = time.Parse(time.RFC3339Nano, text)
 			}
 		}
 	case worlds.EventTypeHookDisposed:
-		var disposed worlds.DataHookDisposed
-		if len(event.Data) > 0 && worlds.UnmarshalEventData(event.EventType, event.Data, &disposed) == nil {
+		var disposed protocol.HookDisposedData
+		if len(event.Data) > 0 && protocol.Unmarshal(event.Data, &disposed) == nil {
 			if disposed.Token != "" {
 				stored["token"] = disposed.Token
 			}
@@ -1732,9 +1736,9 @@ func (f *fakeBackend) wireEvent(event worlds.Event, _ bool) map[string]any {
 			stored[field] = uint8Array(payload)
 		}
 		if event.EventType == worlds.EventTypeHookCreated {
-			var created worlds.DataHookCreated
-			if worlds.UnmarshalEventData(event.EventType, event.Data, &created) == nil && created.ForceClaimedFrom != nil {
-				stored["forceClaimedFrom"] = f.wireClaim(created.ForceClaimedFrom)
+			var created protocol.HookCreatedData
+			if protocol.Unmarshal(event.Data, &created) == nil && created.ForceClaimedFrom != nil {
+				stored["forceClaimedFrom"] = f.wireClaim(runtime.ToHookClaim(*created.ForceClaimedFrom))
 			}
 		}
 	}

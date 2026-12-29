@@ -287,7 +287,7 @@ func serve[In, Out any](w http.ResponseWriter, r *http.Request, run func(context
 		output, err = run(r.Context(), input)
 	}
 	if err == nil {
-		answer.Output, err = encodeOutput(&output)
+		answer.Output, err = marshalRPC(&output)
 	}
 	if err != nil {
 		answer = wireResponse{Error: newRPCError(err)}

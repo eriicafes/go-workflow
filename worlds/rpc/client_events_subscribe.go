@@ -98,9 +98,6 @@ func readFeedFrames(body io.Reader, onEvent func(worlds.Event)) error {
 				return fmt.Errorf("workflow/rpc: decode event feed events: %w", err)
 			}
 			for _, event := range events {
-				if err := eventDataFromJSON(&event); err != nil {
-					return err
-				}
 				onEvent(event)
 			}
 		case "end":

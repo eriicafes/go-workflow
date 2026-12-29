@@ -16,6 +16,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // The tests of a server in another process, such as another SDK's.
@@ -221,7 +222,7 @@ func TestServerNamesItsErrors(t *testing.T) {
 	if err := worlds.CancelRun(ctx, world, runID, ""); err != nil {
 		t.Fatal(err)
 	}
-	data, err := worlds.MarshalEventData(worlds.EventTypeStepCreated, worlds.DataStepCreated{StepName: "a"})
+	data, err := protocol.Marshal(protocol.StepCreatedData{StepName: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}

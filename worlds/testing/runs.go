@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -56,8 +56,8 @@ func conformRunCreate(t *testing.T, world worlds.World) {
 	if len(events) != 1 || events[0].EventType != worlds.EventTypeRunCreated || events[0].RunID != runID || events[0].CreatedAt.IsZero() {
 		t.Fatalf("events = %#v", events)
 	}
-	var data worlds.DataRunCreated
-	if err := worlds.UnmarshalEventData(events[0].EventType, events[0].Data, &data); err != nil || data.WorkflowName != "conformance" || string(data.Input) != `"input"` || data.ExecutionContext[worlds.ExecutionContextReplayedFromRunID] != source {
+	var data protocol.RunCreatedData
+	if err := protocol.Unmarshal(events[0].Data, &data); err != nil || data.WorkflowName != "conformance" || string(data.Input) != `"input"` || data.ExecutionContext[worlds.ExecutionContextReplayedFromRunID] != source {
 		t.Fatalf("run_created data = %s err=%v", events[0].Data, err)
 	}
 
@@ -90,11 +90,11 @@ func conformRunLifecycle(t *testing.T, world worlds.World) {
 	// A run is updated by its own events only: a wait of the run leaves it
 	// as it was.
 	time.Sleep(2 * time.Millisecond)
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_lifecycle", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_lifecycle", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())})
 	if waited, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || !waited.UpdatedAt.Equal(run.UpdatedAt) {
 		t.Fatalf("run after a wait = %#v err=%v, want UpdatedAt %v", waited, err, run.UpdatedAt)
 	}
-	conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: json.RawMessage(`"output"`)})
+	conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`"output"`)})
 	run, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 	if err != nil || run.Status != worlds.StatusCompleted || string(run.Output) != `"output"` || run.CompletedAt == nil {
 		t.Fatalf("completed run = %#v err=%v", run, err)
@@ -112,7 +112,7 @@ func conformRunLifecycle(t *testing.T, world worlds.World) {
 	conformExpectType[*worlds.RunExpiredError](t, err, "cancel completed run")
 
 	failed := conformCreateRun(t, world, "failed")
-	conformAppend(t, world, failed, worlds.EventTypeRunFailed, "", worlds.DataRunFailed{Error: json.RawMessage(`{"message":"boom"}`)})
+	conformAppend(t, world, failed, worlds.EventTypeRunFailed, "", protocol.RunFailedData{Error: []byte(`{"message":"boom"}`)})
 	run, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: failed})
 	if err != nil || run.Status != worlds.StatusFailed || string(run.Error) != `{"message":"boom"}` || run.CompletedAt == nil {
 		t.Fatalf("failed run = %#v err=%v", run, err)
@@ -143,7 +143,7 @@ func conformRunsWaitForTerminalStatus(t *testing.T, world worlds.World) {
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		_, _ = world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"ImRvbmUi"}`)}})
+		_, _ = world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: marshalData(protocol.RunCompletedData{Output: []byte(`"done"`)})}})
 	}()
 	run, err = world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: 10 * time.Second})
 	if err != nil || run.Status != worlds.StatusCompleted || string(run.Output) != `"done"` {
@@ -250,7 +250,7 @@ func conformRunBatches(t *testing.T, world worlds.World) {
 	conformAppend(t, world, running, worlds.EventTypeRunStarted, "", nil)
 	completed := conformCreateRun(t, world, "batch_completed")
 	conformAppend(t, world, completed, worlds.EventTypeRunStarted, "", nil)
-	conformAppend(t, world, completed, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`"output"`)})
+	conformAppend(t, world, completed, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`"output"`)})
 	cancelled := conformCreateRun(t, world, "batch_cancelled")
 	conformAppend(t, world, cancelled, worlds.EventTypeRunCancelled, "", nil)
 	missing := conformRunID("batch_missing")
@@ -345,7 +345,7 @@ func conformSnapshots(t *testing.T, world worlds.World) {
 		t.Fatal(err)
 	}
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
-	conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`"output"`)})
+	conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`"output"`)})
 	if _, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runID}}); err != nil {
 		t.Fatal(err)
 	}
@@ -371,19 +371,19 @@ func conformDeleteData(t *testing.T, world worlds.World) {
 	}
 	token := fmt.Sprintf("conformance-delete-%s", purged)
 	conformAppend(t, world, purged, worlds.EventTypeRunStarted, "", nil)
-	conformAppend(t, world, purged, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "work", Input: []byte(`"step-input"`)})
+	conformAppend(t, world, purged, worlds.EventTypeStepCreated, "step_a", protocol.StepCreatedData{StepName: "work", Input: []byte(`"step-input"`)})
 	conformAppend(t, world, purged, worlds.EventTypeStepStarted, "step_a", nil)
-	conformAppend(t, world, purged, worlds.EventTypeStepCompleted, "step_a", worlds.DataStepResult{Result: []byte(`"step-output"`)})
-	conformAppend(t, world, purged, worlds.EventTypeStepCreated, "step_b", worlds.DataStepCreated{StepName: "late", Input: []byte(`"late-input"`)})
+	conformAppend(t, world, purged, worlds.EventTypeStepCompleted, "step_a", protocol.StepResultData{Result: []byte(`"step-output"`)})
+	conformAppend(t, world, purged, worlds.EventTypeStepCreated, "step_b", protocol.StepCreatedData{StepName: "late", Input: []byte(`"late-input"`)})
 	conformAppend(t, world, purged, worlds.EventTypeStepStarted, "step_b", nil)
-	conformAppend(t, world, purged, worlds.EventTypeHookCreated, "hook_a", worlds.DataHookCreated{Token: token, Metadata: []byte(`"metadata"`)})
+	conformAppend(t, world, purged, worlds.EventTypeHookCreated, "hook_a", protocol.HookCreatedData{Token: token, Metadata: []byte(`"metadata"`)})
 	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: purged, Name: "out", Chunk: []byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
-	conformAppend(t, world, purged, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`"output"`)})
+	conformAppend(t, world, purged, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`"output"`)})
 	// A step still running when the run finished settles after it, and what
 	// it brought is deleted too.
-	conformAppend(t, world, purged, worlds.EventTypeStepCompleted, "step_b", worlds.DataStepResult{Result: []byte(`"late-output"`)})
+	conformAppend(t, world, purged, worlds.EventTypeStepCompleted, "step_b", protocol.StepResultData{Result: []byte(`"late-output"`)})
 	conformExpectDataDeleted(t, world, purged)
 	if hook, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_a"}); err == nil && (hook.Metadata != nil || hook.Token != token) {
 		t.Fatalf("deleted run's hook = %+v", hook)
@@ -421,8 +421,8 @@ func conformDeleteData(t *testing.T, world worlds.World) {
 		t.Fatal(err)
 	}
 	conformAppend(t, world, kept, worlds.EventTypeRunStarted, "", nil)
-	conformAppend(t, world, kept, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "work", Input: []byte(`"step-input"`)})
-	conformAppend(t, world, kept, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`"output"`)})
+	conformAppend(t, world, kept, worlds.EventTypeStepCreated, "step_a", protocol.StepCreatedData{StepName: "work", Input: []byte(`"step-input"`)})
+	conformAppend(t, world, kept, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`"output"`)})
 	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: kept})
 	if err != nil || run.ExpiredAt != nil || string(run.Output) != `"output"` {
 		t.Fatalf("kept run = %+v, err=%v", run, err)
@@ -491,8 +491,8 @@ func conformExpectDataDeleted(t *testing.T, world worlds.World, runID worlds.Run
 			t.Fatalf("deleted run %s event payload = %s", event.EventType, payload)
 		}
 		if event.EventType == worlds.EventTypeStepCreated {
-			var created worlds.DataStepCreated
-			if worlds.UnmarshalEventData(event.EventType, event.Data, &created) != nil || created.StepName == "" {
+			var created protocol.StepCreatedData
+			if protocol.Unmarshal(event.Data, &created) != nil || created.StepName == "" {
 				t.Fatalf("deleted run step_created data = %s", event.Data)
 			}
 		}
@@ -612,23 +612,23 @@ func conformValidation(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
 	long := string(make([]byte, worlds.MaxAttributeValueBytes+1))
 	gold := "gold"
-	for label, changes := range map[string][]worlds.AttributeChange{
+	for label, changes := range map[string][]protocol.AttributeChange{
 		"an attribute value over the limit": {{Key: "tier", Value: &long}},
 		"a key changed twice":               {{Key: "tier", Value: &gold}, {Key: "tier", Value: nil}},
 		"a reserved key":                    {{Key: "$tier", Value: &gold}},
 	} {
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeAttrSet, "", worlds.DataAttrSet{Changes: changes, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeAttrSet, "", protocol.AttrSetData{Changes: changes, Writer: protocol.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})})
 		conformExpect(t, err, worlds.ErrAttributeInvalid, label)
 	}
 
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_missing", worlds.DataStepStarted{StepName: "missing", Attempt: 1})})
+	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_missing", protocol.StepStartedData{StepName: "missing", Attempt: 1})})
 	conformExpect(t, err, worlds.ErrStepNotFound, "step_started of a missing step")
-	conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_done", worlds.DataStepCreated{StepName: "done"})
-	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_done", worlds.DataStepStarted{StepName: "done", Attempt: 1})
-	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_done", worlds.DataStepResult{StepName: "done"})
+	conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_done", protocol.StepCreatedData{StepName: "done"})
+	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_done", protocol.StepStartedData{StepName: "done", Attempt: 1})
+	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_done", protocol.StepResultData{StepName: "done"})
 	for _, event := range []worlds.EventsCreateRequest{
-		conformEvent(t, worlds.EventTypeStepStarted, "step_done", worlds.DataStepStarted{StepName: "done", Attempt: 2}),
-		conformEvent(t, worlds.EventTypeStepFailed, "step_done", worlds.DataStepResult{StepName: "done", Attempt: 1, Error: []byte(`{"message":"x"}`)}),
+		conformEvent(t, worlds.EventTypeStepStarted, "step_done", protocol.StepStartedData{StepName: "done", Attempt: 2}),
+		conformEvent(t, worlds.EventTypeStepFailed, "step_done", protocol.StepResultData{StepName: "done", Attempt: 1, Error: []byte(`{"message":"x"}`)}),
 	} {
 		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event})
 		conformExpect(t, err, worlds.ErrEntityConflict, string(event.EventType)+" of a finished step")
@@ -783,9 +783,9 @@ func conformSDKRunCreate(t *testing.T, world worlds.World) {
 		// The run_created the start writes carries the key as the
 		// World's run_created events do, so a replay of the log reads it.
 		keyOf := func(runID worlds.RunID) string {
-			var created worlds.DataRunCreated
+			var created protocol.RunCreatedData
 			events := conformAllEvents(t, world, runID)
-			if events[0].EventType != worlds.EventTypeRunCreated || worlds.UnmarshalEventData(events[0].EventType, events[0].Data, &created) != nil {
+			if events[0].EventType != worlds.EventTypeRunCreated || protocol.Unmarshal(events[0].Data, &created) != nil {
 				t.Fatalf("first event = %+v", events[0])
 			}
 			return created.EncryptionPublicKey
@@ -825,10 +825,10 @@ func conformSDKRunUpdates(t *testing.T, world worlds.World) {
 		}
 		return run
 	}
-	attrSet := func(runID worlds.RunID, correlationID string, writer worlds.AttributeWriter, reserved bool, changes ...worlds.AttributeChange) (worlds.EventResult, error) {
-		return sdkTry(world, runID, worlds.EventTypeAttrSet, correlationID, worlds.DataAttrSet{Changes: changes, Writer: writer, AllowReservedAttributes: reserved})
+	attrSet := func(runID worlds.RunID, correlationID string, writer protocol.AttributeWriter, reserved bool, changes ...protocol.AttributeChange) (worlds.EventResult, error) {
+		return sdkTry(world, runID, worlds.EventTypeAttrSet, correlationID, protocol.AttrSetData{Changes: changes, Writer: writer, AllowReservedAttributes: reserved})
 	}
-	workflow := worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}
+	workflow := protocol.AttributeWriter{Type: worlds.AttributeWriterWorkflow}
 	value := func(s string) *string { return &s }
 	t.Run("run_started", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
@@ -845,7 +845,7 @@ func conformSDKRunUpdates(t *testing.T, world worlds.World) {
 	})
 	t.Run("run_completed", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
-		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`[1]`)})
+		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`[1]`)})
 		if run := get(t, runID); run.Status != worlds.StatusCompleted || string(run.Output) != `[1]` || run.CompletedAt == nil {
 			t.Fatalf("completed run = %+v", run)
 		}
@@ -853,13 +853,13 @@ func conformSDKRunUpdates(t *testing.T, world worlds.World) {
 	t.Run("run_failed", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		serialized := []byte(`{"message":"opaque"}`)
-		conformAppend(t, world, runID, worlds.EventTypeRunFailed, "", worlds.DataRunFailed{Error: serialized})
+		conformAppend(t, world, runID, worlds.EventTypeRunFailed, "", protocol.RunFailedData{Error: serialized})
 		if run := get(t, runID); run.Status != worlds.StatusFailed || string(run.Error) != string(serialized) || run.CompletedAt == nil {
 			t.Fatalf("failed run = %+v", run)
 		}
 	})
 	t.Run("run_failed of a missing run", func(t *testing.T) {
-		_, err := sdkTry(world, "wrun_nonexistent", worlds.EventTypeRunFailed, "", worlds.DataRunFailed{Error: []byte(`"Something went wrong"`)})
+		_, err := sdkTry(world, "wrun_nonexistent", worlds.EventTypeRunFailed, "", protocol.RunFailedData{Error: []byte(`"Something went wrong"`)})
 		conformExpect(t, err, worlds.ErrRunNotFound, "run_failed of a missing run")
 	})
 	if !world.Features().SetAttributes {
@@ -870,7 +870,7 @@ func conformSDKRunUpdates(t *testing.T, world worlds.World) {
 		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "test-workflow", Attributes: map[string]string{"stale": "remove"}}); err != nil {
 			t.Fatal(err)
 		}
-		result, err := attrSet(runID, "attr_1", workflow, false, worlds.AttributeChange{Key: "phase", Value: value("ready")}, worlds.AttributeChange{Key: "stale"})
+		result, err := attrSet(runID, "attr_1", workflow, false, protocol.AttributeChange{Key: "phase", Value: value("ready")}, protocol.AttributeChange{Key: "stale"})
 		if err != nil || result.EventType != worlds.EventTypeAttrSet {
 			t.Fatalf("attr_set = %+v err = %v", result, err)
 		}
@@ -880,9 +880,9 @@ func conformSDKRunUpdates(t *testing.T, world worlds.World) {
 	})
 	t.Run("reserved attributes", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
-		_, err := attrSet(runID, "", workflow, false, worlds.AttributeChange{Key: "$system", Value: value("nope")})
+		_, err := attrSet(runID, "", workflow, false, protocol.AttributeChange{Key: "$system", Value: value("nope")})
 		conformExpect(t, err, worlds.ErrAttributeInvalid, "reserved attribute without the opt-in")
-		if _, err := attrSet(runID, "", workflow, true, worlds.AttributeChange{Key: "$system", Value: value("ok")}); err != nil {
+		if _, err := attrSet(runID, "", workflow, true, protocol.AttributeChange{Key: "$system", Value: value("ok")}); err != nil {
 			t.Fatal(err)
 		}
 		if run := get(t, runID); len(run.Attributes) != 1 || run.Attributes["$system"] != "ok" {
@@ -898,21 +898,21 @@ func conformSDKRunUpdates(t *testing.T, world worlds.World) {
 		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "test-workflow", Attributes: initial}); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := attrSet(runID, "", workflow, false, worlds.AttributeChange{Key: "a63", Value: value("v")}); err != nil {
+		if _, err := attrSet(runID, "", workflow, false, protocol.AttributeChange{Key: "a63", Value: value("v")}); err != nil {
 			t.Fatal(err)
 		}
 		if run := get(t, runID); len(run.Attributes) != 64 {
 			t.Fatalf("attributes at the cap = %d", len(run.Attributes))
 		}
-		_, err := attrSet(runID, "", workflow, false, worlds.AttributeChange{Key: "a64", Value: value("v")})
+		_, err := attrSet(runID, "", workflow, false, protocol.AttributeChange{Key: "a64", Value: value("v")})
 		conformExpect(t, err, worlds.ErrAttributeInvalid, "a 65th attribute")
-		if _, err := attrSet(runID, "", worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: "step_1", Attempt: 1}, false, worlds.AttributeChange{Key: "a0", Value: value("updated")}); err != nil {
+		if _, err := attrSet(runID, "", protocol.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: new(protocol.StepID("step_1")), Attempt: new(uint32(1))}, false, protocol.AttributeChange{Key: "a0", Value: value("updated")}); err != nil {
 			t.Fatal(err)
 		}
 		if run := get(t, runID); run.Attributes["a0"] != "updated" {
 			t.Fatalf("upserted attribute = %q", run.Attributes["a0"])
 		}
-		if _, err := attrSet(runID, "", workflow, false, worlds.AttributeChange{Key: "a1"}, worlds.AttributeChange{Key: "replacement", Value: value("v")}); err != nil {
+		if _, err := attrSet(runID, "", workflow, false, protocol.AttributeChange{Key: "a1"}, protocol.AttributeChange{Key: "replacement", Value: value("v")}); err != nil {
 			t.Fatal(err)
 		}
 		run := get(t, runID)
@@ -922,7 +922,7 @@ func conformSDKRunUpdates(t *testing.T, world worlds.World) {
 	})
 	t.Run("oversized value", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
-		_, err := attrSet(runID, "", workflow, false, worlds.AttributeChange{Key: "note", Value: value(strings.Repeat("v", 257))})
+		_, err := attrSet(runID, "", workflow, false, protocol.AttributeChange{Key: "note", Value: value(strings.Repeat("v", 257))})
 		conformExpect(t, err, worlds.ErrAttributeInvalid, "a 257-byte value")
 	})
 	t.Run("invalid initial attributes", func(t *testing.T) {
@@ -950,8 +950,8 @@ func conformSDKRunUpdates(t *testing.T, world worlds.World) {
 func conformSDKRunTerminal(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	finish := map[worlds.EventType]any{
-		worlds.EventTypeRunCompleted: worlds.DataRunCompleted{Output: []byte(`[3]`)},
-		worlds.EventTypeRunFailed:    worlds.DataRunFailed{Error: []byte(`"Failed"`)},
+		worlds.EventTypeRunCompleted: protocol.RunCompletedData{Output: []byte(`[3]`)},
+		worlds.EventTypeRunFailed:    protocol.RunFailedData{Error: []byte(`"Failed"`)},
 		worlds.EventTypeRunCancelled: nil,
 	}
 	for _, ended := range []worlds.EventType{worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled} {
@@ -1064,7 +1064,7 @@ func conformSDKRunsWait(t *testing.T, world worlds.World) {
 	}
 	t.Run("already terminal", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
-		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`[2]`)})
+		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`[2]`)})
 		started := time.Now()
 		if run, err := wait(ctx, runID, 30*time.Second); err != nil || run.Status != worlds.StatusCompleted || time.Since(started) >= time.Second {
 			t.Fatalf("wait = %+v err = %v after %v", run, err, time.Since(started))
@@ -1078,7 +1078,7 @@ func conformSDKRunsWait(t *testing.T, world worlds.World) {
 				time.Sleep(20 * time.Millisecond)
 				var data any
 				if end == worlds.EventTypeRunCompleted {
-					data = worlds.DataRunCompleted{Output: []byte(`[2]`)}
+					data = protocol.RunCompletedData{Output: []byte(`[2]`)}
 				}
 				_, err := sdkTry(world, runID, end, "", data)
 				done <- err
@@ -1299,7 +1299,7 @@ func sdkRetentionRun(t *testing.T, world worlds.World, attributes map[string]str
 	}
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
 	sdkStep(t, world, runID, "step_001", "step//./mod//doWork", sdkStepInput)
-	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_001", worlds.DataStepResult{Result: sdkStepOutput})
+	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_001", protocol.StepResultData{Result: sdkStepOutput})
 	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: sdkRunStream("stream-a", runID), Chunk: sdkStreamChunk}); err != nil {
 		t.Fatal(err)
 	}
@@ -1311,7 +1311,7 @@ func sdkRetentionRun(t *testing.T, world worlds.World, attributes map[string]str
 
 func sdkComplete(t *testing.T, world worlds.World, runID worlds.RunID) {
 	t.Helper()
-	conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: sdkRunOutput})
+	conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: sdkRunOutput})
 }
 
 // sdkRunStream returns a stream name made of name and the end of runID. A
@@ -1453,8 +1453,8 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 			t.Fatalf("event types = %v", sdkTypes(events))
 		}
 		noPayloads(t, runID)
-		var created worlds.DataStepCreated
-		if worlds.UnmarshalEventData(events[2].EventType, events[2].Data, &created) != nil || created.StepName != "step//./mod//doWork" {
+		var created protocol.StepCreatedData
+		if protocol.Unmarshal(events[2].Data, &created) != nil || created.StepName != "step//./mod//doWork" {
 			t.Fatalf("step_created data = %s", events[2].Data)
 		}
 	})
@@ -1491,11 +1491,11 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 	})
 	for _, late := range []struct {
 		eventType worlds.EventType
-		data      worlds.DataStepResult
+		data      protocol.StepResultData
 	}{
-		{worlds.EventTypeStepCompleted, worlds.DataStepResult{Result: sdkStepOutput}},
-		{worlds.EventTypeStepFailed, worlds.DataStepResult{Error: sdkStepOutput}},
-		{worlds.EventTypeStepRetrying, worlds.DataStepResult{Error: sdkStepOutput}},
+		{worlds.EventTypeStepCompleted, protocol.StepResultData{Result: sdkStepOutput}},
+		{worlds.EventTypeStepFailed, protocol.StepResultData{Error: sdkStepOutput}},
+		{worlds.EventTypeStepRetrying, protocol.StepResultData{Error: sdkStepOutput}},
 	} {
 		t.Run("late "+string(late.eventType), func(t *testing.T) {
 			runID := sdkRetentionRun(t, world, sdkRetainNone(), nil)
@@ -1525,7 +1525,7 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 		runID := sdkRetentionRun(t, world, sdkRetainNone(), nil)
 		token := "reserved-token:" + string(runID)
 		until := time.Now().Add(time.Minute).UTC()
-		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_001", worlds.DataHookCreated{Token: token, TokenRetentionUntil: &until, Metadata: sdkHookMeta})
+		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_001", protocol.HookCreatedData{Token: token, TokenRetentionUntil: new(protocol.Timestamp(until.UnixMilli())), Metadata: sdkHookMeta})
 		sdkComplete(t, world, runID)
 		hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
 		if err != nil || hook.HookID != "hook_001" || hook.Metadata != nil {
@@ -1534,7 +1534,7 @@ func conformSDKRetainNone(t *testing.T, world worlds.World) {
 	})
 	t.Run("failed run", func(t *testing.T) {
 		runID := sdkRetentionRun(t, world, sdkRetainNone(), nil)
-		conformAppend(t, world, runID, worlds.EventTypeRunFailed, "", worlds.DataRunFailed{Error: []byte(`[255]`)})
+		conformAppend(t, world, runID, worlds.EventTypeRunFailed, "", protocol.RunFailedData{Error: []byte(`[255]`)})
 		if run := get(t, runID); run.Status != worlds.StatusFailed || run.Error != nil || run.ExpiredAt == nil {
 			t.Fatalf("failed run = %+v", run)
 		}
@@ -1608,7 +1608,7 @@ func conformSDKRetainNoneLateSteps(t *testing.T, world worlds.World) {
 		return err
 	}
 	finish := func(runID worlds.RunID) (worlds.EventResult, error) {
-		return sdkTry(world, runID, worlds.EventTypeStepCompleted, "step_late", worlds.DataStepResult{Result: sdkLateResult})
+		return sdkTry(world, runID, worlds.EventTypeStepCompleted, "step_late", protocol.StepResultData{Result: sdkLateResult})
 	}
 	step := func(t *testing.T, runID worlds.RunID) worlds.Step {
 		t.Helper()
@@ -1639,8 +1639,8 @@ func conformSDKRetainNoneLateSteps(t *testing.T, world worlds.World) {
 		late, err := finish(runID)
 		must(t, err)
 		event, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: late.EventID})
-		var data worlds.DataStepResult
-		if err != nil || late.EventType != worlds.EventTypeStepCompleted || worlds.UnmarshalEventData(event.EventType, event.Data, &data) != nil && event.Data != nil || data.Result != nil {
+		var data protocol.StepResultData
+		if err != nil || late.EventType != worlds.EventTypeStepCompleted || protocol.Unmarshal(event.Data, &data) != nil && event.Data != nil || data.Result != nil {
 			t.Fatalf("late step_completed = %+v, stored %s err = %v", late, event.Data, err)
 		}
 		if got := step(t, runID); got.Status != worlds.StatusCompleted || got.Output != nil || got.Input != nil {
@@ -1662,7 +1662,7 @@ func conformSDKRetainNoneLateSteps(t *testing.T, world worlds.World) {
 		t.Run(string(late.eventType)+" after a cancel", func(t *testing.T) {
 			runID := running(t, sdkRetainNone())
 			must(t, cancel(runID))
-			conformAppend(t, world, runID, late.eventType, "step_late", worlds.DataStepResult{Error: sdkLateError})
+			conformAppend(t, world, runID, late.eventType, "step_late", protocol.StepResultData{Error: sdkLateError})
 			if got := step(t, runID); got.Status != late.status || got.Error != nil {
 				t.Fatalf("late step = %+v", got)
 			}
@@ -1712,8 +1712,8 @@ func conformSDKRetainNoneLateSteps(t *testing.T, world worlds.World) {
 			t.Fatalf("step = %+v", got)
 		}
 		event, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: late.EventID})
-		var data worlds.DataStepResult
-		if err != nil || worlds.UnmarshalEventData(event.EventType, event.Data, &data) != nil || string(data.Result) != string(sdkLateResult) {
+		var data protocol.StepResultData
+		if err != nil || protocol.Unmarshal(event.Data, &data) != nil || string(data.Result) != string(sdkLateResult) {
 			t.Fatalf("step_completed = %s err = %v", event.Data, err)
 		}
 		if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || string(run.Input) != string(sdkRunInput) {
@@ -1783,7 +1783,7 @@ func conformSDKRetentionKeeps(t *testing.T, world worlds.World) {
 		runID := sdkRetentionRun(t, world, nil, nil)
 		sdkLateStep(t, world, runID, sdkStepInput)
 		sdkComplete(t, world, runID)
-		conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_late", worlds.DataStepResult{Result: sdkStepOutput})
+		conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_late", protocol.StepResultData{Result: sdkStepOutput})
 		if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: sdkRunStream("stream-late", runID), Chunk: []byte("kept")}); err != nil {
 			t.Fatal(err)
 		}
@@ -1874,11 +1874,11 @@ func conformSDKDeleteDataMany(t *testing.T, world worlds.World) {
 	})
 	for _, late := range []struct {
 		eventType worlds.EventType
-		data      worlds.DataStepResult
+		data      protocol.StepResultData
 	}{
-		{worlds.EventTypeStepCompleted, worlds.DataStepResult{Result: sdkStepOutput}},
-		{worlds.EventTypeStepFailed, worlds.DataStepResult{Error: sdkStepOutput}},
-		{worlds.EventTypeStepRetrying, worlds.DataStepResult{Error: sdkStepOutput}},
+		{worlds.EventTypeStepCompleted, protocol.StepResultData{Result: sdkStepOutput}},
+		{worlds.EventTypeStepFailed, protocol.StepResultData{Error: sdkStepOutput}},
+		{worlds.EventTypeStepRetrying, protocol.StepResultData{Error: sdkStepOutput}},
 	} {
 		t.Run("late "+string(late.eventType), func(t *testing.T) {
 			runID := sdkRetentionRun(t, world, nil, nil)
@@ -2103,23 +2103,7 @@ func conformSDKAttributeEventDataSize(t *testing.T, world worlds.World) {
 	if !world.Features().SetAttributes {
 		t.Skip("the World does not store attribute writes")
 	}
-	type change struct {
-		Key   string `json:"key"`
-		Value string `json:"value"`
-	}
-	type eventData struct {
-		Changes []change `json:"changes"`
-		Writer  struct {
-			Type string `json:"type"`
-		} `json:"writer"`
-	}
-	encode := func(data eventData) []byte {
-		encoded, err := json.Marshal(data)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return encoded
-	}
+	size := func(data protocol.AttrSetData) int { return worlds.AttrSetDataSize(marshalData(data)) }
 	for _, test := range []struct{ label, key, value string }{
 		{"envelope", "key", ""},
 		{"long keys", strings.Repeat("k", 180), ""},
@@ -2128,24 +2112,23 @@ func conformSDKAttributeEventDataSize(t *testing.T, world worlds.World) {
 		{"JSON escapes", "\n\"\\", strings.Repeat("\n\"\\", 12)},
 	} {
 		t.Run(test.label, func(t *testing.T) {
-			data := eventData{}
-			data.Writer.Type = worlds.AttributeWriterWorkflow
+			data := protocol.AttrSetData{Writer: protocol.AttributeWriter{Type: worlds.AttributeWriterWorkflow}}
 			for index := range 32 {
-				data.Changes = append(data.Changes, change{Key: fmt.Sprintf("%d%s", index, test.key), Value: test.value})
+				data.Changes = append(data.Changes, protocol.AttributeChange{Key: fmt.Sprintf("%d%s", index, test.key), Value: new(test.value)})
 			}
-			remaining := worlds.MaxAttrSetDataBytes - len(encode(data))
+			remaining := worlds.MaxAttrSetDataBytes - size(data)
 			for index := range data.Changes {
-				padding := min(remaining, worlds.MaxAttributeValueBytes-len(data.Changes[index].Value))
-				data.Changes[index].Value += strings.Repeat("x", padding)
+				padding := min(remaining, worlds.MaxAttributeValueBytes-len(*data.Changes[index].Value))
+				*data.Changes[index].Value += strings.Repeat("x", padding)
 				remaining -= padding
 			}
-			if size := len(encode(data)); remaining != 0 || size != worlds.MaxAttrSetDataBytes {
-				t.Fatalf("attr_set data is %d bytes, %d short", size, remaining)
+			if remaining != 0 || size(data) != worlds.MaxAttrSetDataBytes {
+				t.Fatalf("attr_set data is %d bytes, %d short", size(data), remaining)
 			}
 			changes := func() []worlds.AttributeChange {
 				var changes []worlds.AttributeChange
 				for _, change := range data.Changes {
-					changes = append(changes, conformSDKChange(change.Key, change.Value))
+					changes = append(changes, conformSDKChange(change.Key, *change.Value))
 				}
 				return changes
 			}
@@ -2153,17 +2136,17 @@ func conformSDKAttributeEventDataSize(t *testing.T, world worlds.World) {
 				t.Fatalf("changes at the limit: %v", err)
 			}
 			atLimit := conformCreateRun(t, world, "sdk_attr_size")
-			conformAppend(t, world, atLimit, worlds.EventTypeAttrSet, "attr_size", encode(data))
+			conformAppend(t, world, atLimit, worlds.EventTypeAttrSet, "attr_size", data)
 
 			data.Changes[0].Key += "x"
-			if size := len(encode(data)); size != worlds.MaxAttrSetDataBytes+1 {
-				t.Fatalf("attr_set data is %d bytes, want %d", size, worlds.MaxAttrSetDataBytes+1)
+			if size(data) != worlds.MaxAttrSetDataBytes+1 {
+				t.Fatalf("attr_set data is %d bytes, want %d", size(data), worlds.MaxAttrSetDataBytes+1)
 			}
 			if err := worlds.CheckAttributeChanges(nil, changes(), false); err != nil {
 				t.Fatalf("changes over the limit: %v", err)
 			}
 			overLimit := conformCreateRun(t, world, "sdk_attr_size")
-			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: overLimit, Event: conformEvent(t, worlds.EventTypeAttrSet, "attr_size", encode(data))})
+			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: overLimit, Event: conformEvent(t, worlds.EventTypeAttrSet, "attr_size", data)})
 			conformExpect(t, err, worlds.ErrAttributeInvalid, "attr_set over the limit")
 		})
 	}
@@ -2189,7 +2172,7 @@ func conformSDKRetention(t *testing.T, world worlds.World) {
 			t.Fatalf("EventsCreateRun: %v", err)
 		}
 		conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
-		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`"output"`)})
+		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`"output"`)})
 		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 		if err != nil {
 			t.Fatal(err)

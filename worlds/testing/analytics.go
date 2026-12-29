@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func conformAnalytics(t *testing.T, world worlds.World) {
@@ -59,9 +60,9 @@ func conformAnalytics(t *testing.T, world worlds.World) {
 	}
 
 	due := time.Now().Add(time.Minute).UTC().Truncate(time.Millisecond)
-	conformAppend(t, world, second, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: due})
+	conformAppend(t, world, second, worlds.EventTypeWaitCreated, "wait_a", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(due.UnixMilli())})
 	time.Sleep(2 * time.Millisecond)
-	conformAppend(t, world, second, worlds.EventTypeWaitCreated, "wait_b", worlds.DataWaitCreated{ResumeAt: due})
+	conformAppend(t, world, second, worlds.EventTypeWaitCreated, "wait_b", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(due.UnixMilli())})
 	conformCompleteWait(t, world, second, "wait_a", nil)
 	waits, err := analytics.WaitsList(ctx, worlds.AnalyticsWaitsListInput{RunID: second})
 	if err != nil || len(waits.Data) != 2 || waits.Data[0].WaitID != "wait_a" || waits.Data[0].Status != worlds.WaitStatusCompleted || waits.Data[0].CompletedAt == nil || !waits.Data[0].ResumeAt.Equal(due) || waits.Data[1].Status != worlds.WaitStatusWaiting || waits.Data[1].CompletedAt != nil || !waits.Data[1].ResumeAt.Equal(due) {
@@ -81,7 +82,7 @@ func conformAnalytics(t *testing.T, world worlds.World) {
 
 	// Steps, events, and hooks are summarized without their payloads, and a
 	// disposed hook is still reported, from its events.
-	conformAppend(t, world, second, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "charge", Input: []byte("input")})
+	conformAppend(t, world, second, worlds.EventTypeStepCreated, "step_a", protocol.StepCreatedData{StepName: "charge", Input: []byte("input")})
 	step, err := analytics.StepsGet(ctx, worlds.AnalyticsStepsGetInput{RunID: second, StepID: "step_a"})
 	if err != nil || step.StepName != "charge" || step.Status != worlds.StatusPending {
 		t.Fatalf("analytics step = %#v err=%v", step, err)

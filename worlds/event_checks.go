@@ -68,7 +68,7 @@ func CheckAttributeChanges(attributes map[string]string, changes []AttributeChan
 	count := len(attributes)
 	for _, change := range changes {
 		if seen[change.Key] {
-			return attributeError(fmt.Sprintf("Attribute key %s appears more than once in the same batch", jsonString(change.Key)))
+			return attributeError(fmt.Sprintf("Attribute key %s appears more than once in the same batch", jsonText(change.Key)))
 		}
 		seen[change.Key] = true
 		_, exists := attributes[change.Key]
@@ -89,13 +89,13 @@ func CheckAttributeChanges(attributes map[string]string, changes []AttributeChan
 const MaxAttrSetDataBytes = 8192
 
 // AttrSetDataSize returns the size MaxAttrSetDataBytes limits: the bytes of
-// an attr_set's Data in JSON, as EventDataJSON writes it.
+// an attr_set's Data in JSON.
 func AttrSetDataSize(data []byte) int {
-	text, err := EventDataJSON(EventTypeAttrSet, data)
-	if err != nil {
+	var value any
+	if protocol.Unmarshal(data, &value) != nil {
 		return len(data)
 	}
-	return len(text)
+	return len(jsonText(value))
 }
 
 // CheckAttrSet returns ErrAttributeInvalid unless the attr_set Data is within
@@ -132,19 +132,18 @@ func checkAttributeKey(key string, allowReserved bool) error {
 		return attributeError("Attribute key must not be empty")
 	case len(units) > MaxAttributeKeyLength:
 		prefix := string(utf16.Decode(units[:32]))
-		return attributeError(fmt.Sprintf("Attribute key length %d exceeds limit %d: %s\u2026", len(units), MaxAttributeKeyLength, jsonString(prefix)))
+		return attributeError(fmt.Sprintf("Attribute key length %d exceeds limit %d: %s\u2026", len(units), MaxAttributeKeyLength, jsonText(prefix)))
 	case !allowReserved && strings.HasPrefix(key, ReservedAttributePrefix):
-		return attributeError(fmt.Sprintf("Attribute key %s starts with reserved prefix %q \u2014 that namespace is reserved for framework/library code. Set { allowReservedAttributes: true } only if your caller is framework-level.", jsonString(key), ReservedAttributePrefix))
+		return attributeError(fmt.Sprintf("Attribute key %s starts with reserved prefix %q \u2014 that namespace is reserved for framework/library code. Set { allowReservedAttributes: true } only if your caller is framework-level.", jsonText(key), ReservedAttributePrefix))
 	}
 	return nil
 }
 
-// jsonString returns s as a JSON string that writes <, > and & as
-// themselves.
-func jsonString(s string) string {
+// jsonText returns value in JSON, with <, > and & as themselves.
+func jsonText(value any) string {
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(s)
+	_ = encoder.Encode(value)
 	return strings.TrimSuffix(buffer.String(), "\n")
 }

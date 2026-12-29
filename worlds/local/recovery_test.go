@@ -3,7 +3,6 @@ package localworld
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -30,15 +29,15 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumeAt := time.Now().Add(200 * time.Millisecond).UTC().Truncate(time.Millisecond)
-	inline, _ := worlds.MarshalEventData(worlds.EventTypeStepStarted, worlds.DataStepStarted{StepName: "inline", Input: []byte(`[]`), Inline: true})
+	inline, _ := protocol.Marshal(protocol.StepStartedData{StepName: "inline", Input: []byte(`[]`), Inline: true})
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		// An inline step a dead process was running, and a queued step,
 		// which is left to its message.
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_inline", Data: inline},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_queued", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"queued"}`)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_queued", Data: marshalData(protocol.StepCreatedData{StepName: "queued"})},
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_queued"},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"`+resumeAt.Format(time.RFC3339Nano)+`"}`)},
+		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: marshalData(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(resumeAt.UnixMilli())})},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
@@ -79,13 +78,13 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 		t.Fatalf("released %q, want the inline step", released)
 	}
 	// The release names the step and a fixed error, and nothing else.
-	var fields map[string]json.RawMessage
-	if err := worlds.UnmarshalEventData(release.EventType, release.Data, &fields); err != nil || len(fields) != 2 || string(fields["stepName"]) != `"inline"` {
+	var fields map[string]any
+	if err := protocol.Unmarshal(release.Data, &fields); err != nil || len(fields) != 2 || fields["stepName"] != "inline" {
 		t.Fatalf("release data = %s err=%v, want its stepName and error alone", release.Data, err)
 	}
-	var result worlds.DataStepResult
+	var result protocol.StepResultData
 	const payload = `devl[["Error",1],{"name":2,"message":3},"Error","The process running this step exited before it finished."]`
-	if err := worlds.UnmarshalEventData(release.EventType, release.Data, &result); err != nil || string(result.Error) != payload {
+	if err := protocol.Unmarshal(release.Data, &result); err != nil || string(result.Error) != payload {
 		t.Fatalf("release error = %q err=%v", result.Error, err)
 	}
 	if decoded := worlds.DecodeErrorPayload(result.Error, nil); decoded == nil || decoded.Message != orphanedStepMessage {
@@ -123,7 +122,7 @@ func TestRecoveryReleasesWhatAnEndedRunHolds(t *testing.T) {
 		commitCall(t, world, holder, newLockCall(fmt.Sprintf("key_%d", index), 1, time.Hour))
 	}
 	waiting := commitCall(t, world, waiter, newLockCall("key_2", 1, time.Hour))
-	if _, err := claimToken(world, holder, "hook_a", "token_a", worlds.DataHookCreated{}, worlds.EventsCreateInput{}); err != nil {
+	if _, err := claimToken(world, holder, "hook_a", "token_a", protocol.HookCreatedData{}, worlds.EventsCreateInput{}); err != nil {
 		t.Fatal(err)
 	}
 	// The end commits alone, as if its process stopped right after.
@@ -132,7 +131,7 @@ func TestRecoveryReleasesWhatAnEndedRunHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopped := &stopsAfterCommit{World: world}
-	if _, err := runtime.CreateEvent(ctx, stopped, worlds.EventsCreateInput{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: new(page.Snapshot.SeqInBand)}); err != nil {
+	if _, err := runtime.CreateEvent(ctx, stopped, worlds.EventsCreateInput{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: marshalData(protocol.RunCompletedData{})}, InBand: true, ExpectedSeqInBand: new(page.Snapshot.SeqInBand)}); err != nil {
 		t.Fatal(err)
 	}
 	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open == 0 {
@@ -257,8 +256,7 @@ func restartWith(t *testing.T, config Config, executor func(*World) testExecutor
 
 func sdkAppend(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) {
 	t.Helper()
-	encoded := eventData(t, eventType, data)
-	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}}); err != nil {
+	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: marshalData(data)}}); err != nil {
 		t.Fatalf("%s %s: %v", eventType, correlationID, err)
 	}
 }
@@ -285,7 +283,7 @@ func startRun(t *testing.T, world *World) worlds.RunID {
 // inline.
 func startInlineStep(t *testing.T, world *World, runID worlds.RunID, stepID string) {
 	t.Helper()
-	sdkAppend(t, world, runID, worlds.EventTypeStepStarted, stepID, worlds.DataStepStarted{StepName: "myStep", Inline: true, Input: []byte{1}})
+	sdkAppend(t, world, runID, worlds.EventTypeStepStarted, stepID, protocol.StepStartedData{StepName: "myStep", Inline: true, Input: []byte{1}})
 }
 
 // stepEventTypes returns the types of a step's events, in order.
@@ -354,8 +352,8 @@ func TestSDKRecoveryReleasesAnInlineStepBeforeQueueingItsRun(t *testing.T) {
 		t.Fatal("run not delivered")
 	}
 	events := stepEvents(t, world, runID, "step_inline")
-	var retrying worlds.DataStepResult
-	if err := worlds.UnmarshalEventData(events[len(events)-1].EventType, events[len(events)-1].Data, &retrying); err != nil || retrying.StepName != "myStep" {
+	var retrying protocol.StepResultData
+	if err := protocol.Unmarshal(events[len(events)-1].Data, &retrying); err != nil || retrying.StepName != "myStep" {
 		t.Fatalf("step_retrying data = %s err=%v", events[len(events)-1].Data, err)
 	}
 	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"})
@@ -375,15 +373,15 @@ func TestSDKRecoveryLeavesQueuedAndFinishedStepsAlone(t *testing.T) {
 	previous := writer(t, dir, "")
 	runID := startRun(t, previous)
 	// Started by a queued step message.
-	sdkAppend(t, previous, runID, worlds.EventTypeStepCreated, "step_queued", worlds.DataStepCreated{StepName: "myStep", Input: []byte{1}})
+	sdkAppend(t, previous, runID, worlds.EventTypeStepCreated, "step_queued", protocol.StepCreatedData{StepName: "myStep", Input: []byte{1}})
 	sdkAppend(t, previous, runID, worlds.EventTypeStepStarted, "step_queued", nil)
 	startInlineStep(t, previous, runID, "step_completed")
-	sdkAppend(t, previous, runID, worlds.EventTypeStepCompleted, "step_completed", worlds.DataStepResult{Result: []byte{1}})
+	sdkAppend(t, previous, runID, worlds.EventTypeStepCompleted, "step_completed", protocol.StepResultData{Result: []byte{1}})
 	startInlineStep(t, previous, runID, "step_failed")
-	sdkAppend(t, previous, runID, worlds.EventTypeStepFailed, "step_failed", worlds.DataStepResult{Error: []byte{1}})
+	sdkAppend(t, previous, runID, worlds.EventTypeStepFailed, "step_failed", protocol.StepResultData{Error: []byte{1}})
 	// Retried once already, so the step is the queue's from then on.
 	startInlineStep(t, previous, runID, "step_retried")
-	sdkAppend(t, previous, runID, worlds.EventTypeStepRetrying, "step_retried", worlds.DataStepResult{Error: []byte{1}})
+	sdkAppend(t, previous, runID, worlds.EventTypeStepRetrying, "step_retried", protocol.StepResultData{Error: []byte{1}})
 	sdkAppend(t, previous, runID, worlds.EventTypeStepStarted, "step_retried", nil)
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
@@ -556,9 +554,9 @@ func TestSDKRecoveryQueuesPendingAndRunningRuns(t *testing.T) {
 	running := createRun(t, world, "otherWorkflow")
 	sdkAppend(t, world, running, worlds.EventTypeRunStarted, "", nil)
 	completed := startRun(t, world)
-	sdkAppend(t, world, completed, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte{4}})
+	sdkAppend(t, world, completed, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte{4}})
 	failed := startRun(t, world)
-	sdkAppend(t, world, failed, worlds.EventTypeRunFailed, "", worlds.DataRunFailed{Error: []byte("boom")})
+	sdkAppend(t, world, failed, worlds.EventTypeRunFailed, "", protocol.RunFailedData{Error: []byte("boom")})
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +570,7 @@ func TestSDKRecoveryQueuesNothingWithoutActiveRuns(t *testing.T) {
 	dir := t.TempDir()
 	world := writer(t, dir, "")
 	runID := startRun(t, world)
-	sdkAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte{2}})
+	sdkAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte{2}})
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}

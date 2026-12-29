@@ -81,7 +81,7 @@ func sendEventsFeed(ctx context.Context, w http.ResponseWriter, world worlds.Wor
 		case <-queue.ready:
 			events, err := queue.take()
 			if len(events) > 0 {
-				body, encodeErr := encodeFeedEvents(events)
+				body, encodeErr := marshalRPC(events)
 				if encodeErr != nil {
 					err = encodeErr
 				} else if !send(frameHeader{Type: "events"}, body) {
@@ -142,15 +142,4 @@ func (q *feedQueue) take() ([]worlds.Event, error) {
 	events := q.events
 	q.events = nil
 	return events, q.err
-}
-
-func encodeFeedEvents(events []worlds.Event) ([]byte, error) {
-	wire := make([]worlds.Event, len(events))
-	for i, event := range events {
-		if err := eventDataToJSON(&event); err != nil {
-			return nil, err
-		}
-		wire[i] = event
-	}
-	return marshalRPC(wire)
 }

@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/fxamacker/cbor/v2"
 )
 
@@ -28,7 +28,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 	}
 
 	// A step event carries the step it changed, and no run.
-	stepData, _ := json.Marshal(worlds.DataStepCreated{StepName: "pkg.step", Input: json.RawMessage(`1`)})
+	stepData, _ := protocol.Marshal(protocol.StepCreatedData{StepName: "pkg.step", Input: []byte(`1`)})
 	step := callRPC(t, handler, "events.create", worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}})
 	if _, ok := step["run"]; ok {
 		t.Fatalf("step event result has a run: %v", step)
@@ -45,7 +45,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 
 	// A batch reports each event's own outcome: a repeated run_started is
 	// refused, while the wait is committed.
-	waitData, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)})
+	waitData, _ := protocol.Marshal(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC).UnixMilli())})
 	batch := callRPC(t, handler, "events.createBatch", worlds.EventsCreateBatchInput{RunID: run.RunID, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeRunStarted},
@@ -79,7 +79,7 @@ func TestRPCBatchDoesNotReappendAfterAnInternalError(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := NewServer(failingBatchWorld{world})
-	input := worlds.EventsCreateBatchInput{RunID: runBatch, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeAttrSet, Data: []byte(`{"changes":[],"writer":{"type":"workflow"}}`)}}}
+	input := worlds.EventsCreateBatchInput{RunID: runBatch, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeAttrSet, Data: marshalData(protocol.AttrSetData{Writer: protocol.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})}}}
 	assertRPCError(t, rpcResponseOf(t, handler, "events.createBatch", input), "internal")
 	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runBatch})
 	if err != nil || len(page.Data) != 2 {
@@ -94,11 +94,11 @@ func TestRPCCreatedEventKeepsItsDataWithoutResolveData(t *testing.T) {
 	if err := cbor.Unmarshal(created["run"], &run); err != nil {
 		t.Fatal(err)
 	}
-	stepData, _ := json.Marshal(worlds.DataStepCreated{StepName: "pkg.step", Input: json.RawMessage(`"in"`)})
+	stepData, _ := protocol.Marshal(protocol.StepCreatedData{StepName: "pkg.step", Input: []byte(`"in"`)})
 	step := callRPC(t, handler, "events.create", worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}, ResolveData: worlds.EventsResolveDataNone})
 	var event worlds.Event
-	var data worlds.DataStepCreated
-	if err := cbor.Unmarshal(step["event"], &event); err != nil || json.Unmarshal(event.Data, &data) != nil || data.StepName != "pkg.step" || string(data.Input) != `"in"` {
+	var data protocol.StepCreatedData
+	if err := cbor.Unmarshal(step["event"], &event); err != nil || protocol.Unmarshal(event.Data, &data) != nil || data.StepName != "pkg.step" || string(data.Input) != `"in"` {
 		t.Fatalf("created event data = %s, err = %v, want %s", event.Data, err, stepData)
 	}
 }

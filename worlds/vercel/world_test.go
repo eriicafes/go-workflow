@@ -472,8 +472,8 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := events.Data[len(events.Data)-1]
-	var failed worlds.DataRunFailed
-	if err := worlds.UnmarshalEventData(last.EventType, last.Data, &failed); err != nil || failed.ErrorCode != "MAX_EVENTS_EXCEEDED" {
+	var failed protocol.RunFailedData
+	if err := protocol.Unmarshal(last.Data, &failed); err != nil || failed.ErrorCode != "MAX_EVENTS_EXCEEDED" {
 		t.Fatalf("run_failed data = %s, err=%v", last.Data, err)
 	}
 	backend.mu.Lock()
@@ -913,8 +913,8 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 		if event.EventType != worlds.EventTypeWaitCreated {
 			continue
 		}
-		var data worlds.DataWaitCreated
-		if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil || data.ResumeAt.IsZero() {
+		var data protocol.WaitCreatedData
+		if err := protocol.Unmarshal(event.Data, &data); err != nil || data.ResumeAt == 0 {
 			t.Fatalf("wait as the backend keeps it = %s err=%v", event.Data, err)
 		}
 	}
@@ -1036,8 +1036,8 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 		}
 		tokens[output.FencingToken] = true
 		for _, event := range events.Data {
-			var created worlds.DataLockCreated
-			if event.EventType == worlds.EventTypeLockCreated && worlds.UnmarshalEventData(event.EventType, event.Data, &created) == nil && created.RetryAt != nil {
+			var created protocol.LockCreatedData
+			if event.EventType == worlds.EventTypeLockCreated && protocol.Unmarshal(event.Data, &created) == nil && created.RetryAt != nil {
 				waited = true
 			}
 		}

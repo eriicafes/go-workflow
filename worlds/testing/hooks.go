@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -26,7 +27,7 @@ func conformHookTokens(t *testing.T, world worlds.World) {
 	other := conformCreateRun(t, world, "hooks_other")
 	token := fmt.Sprintf("token-%d", time.Now().UnixNano())
 
-	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_x", worlds.DataHookCreated{Token: ""})})
+	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_x", protocol.HookCreatedData{Token: ""})})
 	conformExpect(t, err, worlds.ErrEventInvalid, "claim without token")
 	_, err = conformClaim(world, "wrun_missing", "hook_x", token, false)
 	conformExpect(t, err, worlds.ErrRunNotFound, "claim for missing run")
@@ -57,14 +58,14 @@ func conformHookTokens(t *testing.T, world worlds.World) {
 	conformExpectType[*worlds.HookNotFoundError](t, err, "missing token")
 
 	conflict, err := conformClaim(world, other, "hook_b", token, false)
-	var data worlds.DataHookCreated
-	if err != nil || conflict.EventType != worlds.EventTypeHookConflict || worlds.UnmarshalEventData(conflict.EventType, conflict.Data, &data) != nil || data.ConflictingRunID != runID {
+	var data protocol.HookConflictData
+	if err != nil || conflict.EventType != worlds.EventTypeHookConflict || protocol.Unmarshal(conflict.Data, &data) != nil || worlds.RunID(data.ConflictingRunID) != runID {
 		t.Fatalf("conflict = %#v, %v", conflict, err)
 	}
 	// A conflict records the token and the run holding it, and nothing else
 	// of the hook that was refused.
 	var recorded map[string]any
-	if err := worlds.UnmarshalEventData(conflict.EventType, conflict.Data, &recorded); err != nil || len(recorded) != 2 || recorded["token"] != token || recorded["conflictingRunId"] != string(runID) {
+	if err := protocol.Unmarshal(conflict.Data, &recorded); err != nil || len(recorded) != 2 || recorded["token"] != token || recorded["conflictingRunId"] != string(runID) {
 		t.Fatalf("conflict data = %s, %v", conflict.Data, err)
 	}
 
@@ -152,9 +153,9 @@ func conformHooksForce(t *testing.T, world worlds.World) {
 	}
 	events := conformAllEvents(t, world, owner)
 	last := events[len(events)-1]
-	var disposed worlds.DataHookDisposed
-	if last.EventType != worlds.EventTypeHookDisposed || last.CorrelationID != "hook_owner" || worlds.UnmarshalEventData(last.EventType, last.Data, &disposed) != nil ||
-		disposed.ForceClaimedBy == nil || disposed.ForceClaimedBy.RunID != claimant || disposed.ForceClaimedBy.HookID != "hook_claimant" {
+	var disposed protocol.HookDisposedData
+	if last.EventType != worlds.EventTypeHookDisposed || last.CorrelationID != "hook_owner" || protocol.Unmarshal(last.Data, &disposed) != nil ||
+		disposed.ForceClaimedBy == nil || worlds.RunID(disposed.ForceClaimedBy.RunID) != claimant || disposed.ForceClaimedBy.HookID != "hook_claimant" {
 		t.Fatalf("owner events = %#v", events)
 	}
 	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
@@ -165,7 +166,7 @@ func conformHooksForce(t *testing.T, world worlds.World) {
 	// advances the fence by what it allocated: the claim, as the SDK's Local
 	// World counts it, or the disposal too.
 	seen, fence := 2, 1
-	self, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: claimant, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_self", worlds.DataHookCreated{Token: token, Force: true}), EventCount: &seen, InBand: true, ExpectedSeqInBand: new(fence)})
+	self, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: claimant, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_self", protocol.HookCreatedData{Token: token, Force: true}), EventCount: &seen, InBand: true, ExpectedSeqInBand: new(fence)})
 	if err != nil || (self.Allocated != 1 && self.Allocated != 2) || conformSnapshot(t, world, claimant).SeqInBand != fence+self.Allocated || len(self.Events) != 1 || self.Events[0].EventType != worlds.EventTypeHookDisposed || self.Events[0].CorrelationID != "hook_claimant" {
 		t.Fatalf("same-run takeover = %#v err=%v", self, err)
 	}
@@ -531,8 +532,8 @@ func sdkHookID(name string, runID worlds.RunID) string {
 // holder, and that it created no hook.
 func sdkConflict(t *testing.T, result worlds.EventResult, token string, holder worlds.RunID) {
 	t.Helper()
-	var data worlds.DataHookCreated
-	if result.EventType != worlds.EventTypeHookConflict || worlds.UnmarshalEventData(result.EventType, result.Data, &data) != nil || data.Token != token || data.ConflictingRunID != holder || result.Hook != nil {
+	var data protocol.HookConflictData
+	if result.EventType != worlds.EventTypeHookConflict || protocol.Unmarshal(result.Data, &data) != nil || data.Token != token || worlds.RunID(data.ConflictingRunID) != holder || result.Hook != nil {
 		t.Fatalf("claim = %+v (data %s), want a hook_conflict over %q naming %s", result, result.Data, token, holder)
 	}
 }
@@ -540,10 +541,10 @@ func sdkConflict(t *testing.T, result worlds.EventResult, token string, holder w
 // sdkClaim appends a hook_created of hookID claiming token.
 func sdkClaim(t *testing.T, world worlds.World, runID worlds.RunID, hookID, token string, retention time.Duration) worlds.EventResult {
 	t.Helper()
-	data := worlds.DataHookCreated{Token: token}
+	data := protocol.HookCreatedData{Token: token}
 	if retention > 0 {
 		until := time.Now().Add(retention).UTC().Truncate(time.Millisecond)
-		data.TokenRetentionUntil = &until
+		data.TokenRetentionUntil = new(protocol.Timestamp(until.UnixMilli()))
 	}
 	return conformAppend(t, world, runID, worlds.EventTypeHookCreated, hookID, data)
 }
@@ -630,7 +631,7 @@ func conformSDKHooks(t *testing.T, world worlds.World) {
 		var group sync.WaitGroup
 		for i := range 5 {
 			group.Go(func() {
-				results[i], errs[i] = sdkTry(world, runID, worlds.EventTypeHookCreated, fmt.Sprintf("concurrent_hook_%d", i), worlds.DataHookCreated{Token: shared})
+				results[i], errs[i] = sdkTry(world, runID, worlds.EventTypeHookCreated, fmt.Sprintf("concurrent_hook_%d", i), protocol.HookCreatedData{Token: shared})
 			})
 		}
 		group.Wait()
@@ -660,7 +661,7 @@ func conformSDKHooks(t *testing.T, world worlds.World) {
 	})
 	t.Run("get without data", func(t *testing.T) {
 		runID := newRun(t)
-		conformAppend(t, world, runID, worlds.EventTypeHookCreated, sdkHookID("hook_with_response", runID), worlds.DataHookCreated{Token: token("test-token", runID), Metadata: []byte(`"meta"`)})
+		conformAppend(t, world, runID, worlds.EventTypeHookCreated, sdkHookID("hook_with_response", runID), protocol.HookCreatedData{Token: token("test-token", runID), Metadata: []byte(`"meta"`)})
 		created := getByID(t, worlds.HookID(sdkHookID("hook_with_response", runID)), worlds.ResolveDataAll)
 		if string(created.Metadata) != `"meta"` {
 			t.Fatalf("hook with data = %+v", created)
@@ -767,7 +768,7 @@ func conformSDKHooksList(t *testing.T, world worlds.World) {
 	})
 	t.Run("without data", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
-		conformAppend(t, world, runID, worlds.EventTypeHookCreated, sdkHookID("hook_with_response", runID), worlds.DataHookCreated{Token: "token-with-response:" + string(runID), Metadata: []byte(`"meta"`)})
+		conformAppend(t, world, runID, worlds.EventTypeHookCreated, sdkHookID("hook_with_response", runID), protocol.HookCreatedData{Token: "token-with-response:" + string(runID), Metadata: []byte(`"meta"`)})
 		if page := list(t, worlds.HooksListInput{RunID: runID, ResolveData: worlds.ResolveDataAll}); len(page.Data) != 1 {
 			t.Fatalf("hooks with data = %+v", page.Data)
 		}
@@ -789,15 +790,15 @@ func conformSDKHooksList(t *testing.T, world worlds.World) {
 func conformSDKHookRetention(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	ends := map[worlds.EventType]any{
-		worlds.EventTypeRunCompleted: worlds.DataRunCompleted{Output: []byte(`[]`)},
-		worlds.EventTypeRunFailed:    worlds.DataRunFailed{Error: []byte(`[]`)},
+		worlds.EventTypeRunCompleted: protocol.RunCompletedData{Output: []byte(`[]`)},
+		worlds.EventTypeRunFailed:    protocol.RunFailedData{Error: []byte(`[]`)},
 		worlds.EventTypeRunCancelled: nil,
 	}
 	for _, end := range []worlds.EventType{worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled} {
 		t.Run("retained after "+string(end), func(t *testing.T) {
 			runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 			until := time.Now().Add(time.Minute).UTC().Truncate(time.Millisecond)
-			conformAppend(t, world, runID, worlds.EventTypeHookCreated, sdkHookID("hook_retained", runID), worlds.DataHookCreated{Token: "retained-token:" + string(runID), TokenRetentionUntil: &until})
+			conformAppend(t, world, runID, worlds.EventTypeHookCreated, sdkHookID("hook_retained", runID), protocol.HookCreatedData{Token: "retained-token:" + string(runID), TokenRetentionUntil: new(protocol.Timestamp(until.UnixMilli()))})
 			conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
 			conformAppend(t, world, runID, end, "", ends[end])
 			page, err := world.HooksList(ctx, worlds.HooksListInput{RunID: runID})
@@ -809,7 +810,7 @@ func conformSDKHookRetention(t *testing.T, world worlds.World) {
 	t.Run("expired hooks", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		until := time.Now().Add(200 * time.Millisecond).UTC()
-		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_expired", worlds.DataHookCreated{Token: "expired-hook:" + string(runID), TokenRetentionUntil: &until})
+		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_expired", protocol.HookCreatedData{Token: "expired-hook:" + string(runID), TokenRetentionUntil: new(protocol.Timestamp(until.UnixMilli()))})
 		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", ends[worlds.EventTypeRunCompleted])
 		time.Sleep(time.Until(until) + 10*time.Millisecond)
 		if page, err := world.HooksList(ctx, worlds.HooksListInput{RunID: runID}); err != nil || len(page.Data) != 0 {
@@ -820,7 +821,7 @@ func conformSDKHookRetention(t *testing.T, world worlds.World) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		token := "expired-retention-token:" + string(runID)
 		until := time.Now().Add(200 * time.Millisecond).UTC()
-		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_owner", worlds.DataHookCreated{Token: token, TokenRetentionUntil: &until})
+		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_owner", protocol.HookCreatedData{Token: token, TokenRetentionUntil: new(protocol.Timestamp(until.UnixMilli()))})
 		replacement := sdkRun(t, world, "replacement", []byte(`[]`))
 		time.Sleep(time.Until(until) + 10*time.Millisecond)
 		sdkConflict(t, sdkClaim(t, world, replacement, "hook_conflict", token, 0), token, runID)
@@ -848,7 +849,7 @@ func conformSDKHookRetention(t *testing.T, world worlds.World) {
 // SDK: packages/world-local/src/storage.test.ts > Storage > concurrent entity-creation races > does not mutate an already-committed hook entity when a duplicate hook_created retry collides
 func conformSDKRepeatedCreations(t *testing.T, world worlds.World) {
 	ctx := context.Background()
-	workflow := worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}
+	workflow := protocol.AttributeWriter{Type: worlds.AttributeWriterWorkflow}
 	value := func(s string) *string { return &s }
 	correlated := func(t *testing.T, runID worlds.RunID, eventType worlds.EventType, correlationID string) int {
 		t.Helper()
@@ -865,11 +866,11 @@ func conformSDKRepeatedCreations(t *testing.T, world worlds.World) {
 			t.Skip("the World does not store attributes")
 		}
 		runID := sdkStartedRun(t, world)
-		running := worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "phase", Value: value("running")}}, Writer: workflow}
+		running := protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: "phase", Value: value("running")}}, Writer: workflow}
 		conformAppend(t, world, runID, worlds.EventTypeAttrSet, "attr_dup_1", running)
 		_, err := sdkTry(world, runID, worlds.EventTypeAttrSet, "attr_dup_1", running)
 		conformExpect(t, err, worlds.ErrEntityConflict, "repeated attr_set")
-		_, err = sdkTry(world, runID, worlds.EventTypeAttrSet, "attr_dup_1", worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "phase", Value: value("DIVERGED")}}, Writer: workflow})
+		_, err = sdkTry(world, runID, worlds.EventTypeAttrSet, "attr_dup_1", protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: "phase", Value: value("DIVERGED")}}, Writer: workflow})
 		conformExpect(t, err, worlds.ErrEntityConflict, "repeated attr_set with other changes")
 		if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.Attributes["phase"] != "running" {
 			t.Fatalf("attributes = %v err = %v", run.Attributes, err)
@@ -883,9 +884,9 @@ func conformSDKRepeatedCreations(t *testing.T, world worlds.World) {
 			t.Skip("the World does not store attributes")
 		}
 		runID := sdkStartedRun(t, world)
-		_, err := sdkTry(world, runID, worlds.EventTypeAttrSet, "attr_validation_retry", worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "$reserved", Value: value("nope")}}, Writer: workflow})
+		_, err := sdkTry(world, runID, worlds.EventTypeAttrSet, "attr_validation_retry", protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: "$reserved", Value: value("nope")}}, Writer: workflow})
 		conformExpect(t, err, worlds.ErrAttributeInvalid, "a reserved attribute without the opt-in")
-		conformAppend(t, world, runID, worlds.EventTypeAttrSet, "attr_validation_retry", worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "$reserved", Value: value("ok")}}, Writer: workflow, AllowReservedAttributes: true})
+		conformAppend(t, world, runID, worlds.EventTypeAttrSet, "attr_validation_retry", protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: "$reserved", Value: value("ok")}}, Writer: workflow, AllowReservedAttributes: true})
 		if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.Attributes["$reserved"] != "ok" {
 			t.Fatalf("attributes = %v err = %v", run.Attributes, err)
 		}
@@ -893,14 +894,14 @@ func conformSDKRepeatedCreations(t *testing.T, world worlds.World) {
 	t.Run("step_created twice", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		sdkStep(t, world, runID, "step_seq_dup", "test-step", []byte(`[]`))
-		_, err := sdkTry(world, runID, worlds.EventTypeStepCreated, "step_seq_dup", worlds.DataStepCreated{StepName: "test-step", Input: []byte(`[]`)})
+		_, err := sdkTry(world, runID, worlds.EventTypeStepCreated, "step_seq_dup", protocol.StepCreatedData{StepName: "test-step", Input: []byte(`[]`)})
 		conformExpect(t, err, worlds.ErrEntityConflict, "repeated step_created")
 	})
 	t.Run("same hook twice", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		token := "idempotent-token:" + string(runID)
 		sdkClaim(t, world, runID, "hook_idem_1", token, 0)
-		_, err := sdkTry(world, runID, worlds.EventTypeHookCreated, "hook_idem_1", worlds.DataHookCreated{Token: token})
+		_, err := sdkTry(world, runID, worlds.EventTypeHookCreated, "hook_idem_1", protocol.HookCreatedData{Token: token})
 		conformExpect(t, err, worlds.ErrEntityConflict, "repeated hook_created")
 		if created, conflicts := correlated(t, runID, worlds.EventTypeHookCreated, "hook_idem_1"), sdkCount(t, world, runID, worlds.EventTypeHookConflict); created != 1 || conflicts != 0 {
 			t.Fatalf("hook_created events = %d, hook_conflict events = %d", created, conflicts)
@@ -922,14 +923,14 @@ func conformSDKRepeatedCreations(t *testing.T, world worlds.World) {
 	t.Run("a repeat with other data", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		token := "no-mutate-on-duplicate-token:" + string(runID)
-		first := conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_no_mutate_on_duplicate", worlds.DataHookCreated{Token: token, Metadata: []byte(`[170]`), IsWebhook: true})
+		first := conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_no_mutate_on_duplicate", protocol.HookCreatedData{Token: token, Metadata: []byte(`[170]`), IsWebhook: true})
 		if first.EventType != worlds.EventTypeHookCreated || first.Hook == nil {
 			t.Fatalf("hook_created = %+v", first)
 		}
 		if hook, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_no_mutate_on_duplicate"}); err != nil || string(hook.Metadata) != `[170]` || !hook.IsWebhook {
 			t.Fatalf("hook = %+v err = %v", hook, err)
 		}
-		_, err := sdkTry(world, runID, worlds.EventTypeHookCreated, "hook_no_mutate_on_duplicate", worlds.DataHookCreated{Token: token, Metadata: []byte(`[187]`), IsWebhook: false})
+		_, err := sdkTry(world, runID, worlds.EventTypeHookCreated, "hook_no_mutate_on_duplicate", protocol.HookCreatedData{Token: token, Metadata: []byte(`[187]`), IsWebhook: false})
 		conformExpect(t, err, worlds.ErrEntityConflict, "repeated hook_created with other data")
 		if hook, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_no_mutate_on_duplicate"}); err != nil || string(hook.Metadata) != `[170]` || !hook.IsWebhook {
 			t.Fatalf("hook = %+v err = %v", hook, err)
@@ -955,7 +956,7 @@ func conformSDKForceClaimRace(t *testing.T, world worlds.World) {
 	var group sync.WaitGroup
 	for index, runID := range claimers {
 		group.Go(func() {
-			results[index], errs[index] = sdkTry(world, runID, worlds.EventTypeHookCreated, fmt.Sprintf("hook_claimer_%d", index+1), worlds.DataHookCreated{Token: token, Force: true})
+			results[index], errs[index] = sdkTry(world, runID, worlds.EventTypeHookCreated, fmt.Sprintf("hook_claimer_%d", index+1), protocol.HookCreatedData{Token: token, Force: true})
 		})
 	}
 	group.Wait()
@@ -977,8 +978,8 @@ func conformSDKForceClaimRace(t *testing.T, world worlds.World) {
 			disposal = &event
 		}
 	}
-	var disposed worlds.DataHookDisposed
-	if disposal == nil || worlds.UnmarshalEventData(disposal.EventType, disposal.Data, &disposed) != nil || disposed.ForceClaimedBy == nil || !slices.Contains(claimers, disposed.ForceClaimedBy.RunID) {
+	var disposed protocol.HookDisposedData
+	if disposal == nil || protocol.Unmarshal(disposal.Data, &disposed) != nil || disposed.ForceClaimedBy == nil || !slices.Contains(claimers, worlds.RunID(disposed.ForceClaimedBy.RunID)) {
 		t.Fatalf("victim's disposal = %+v", disposal)
 	}
 	for _, runID := range claimers {
@@ -1107,7 +1108,7 @@ func conformSDKResumeConvergence(t *testing.T, world worlds.World) {
 	})
 	t.Run("finished run", func(t *testing.T) {
 		runID := setup(t)
-		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`[]`)})
+		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`[]`)})
 		_, err := write(runID, "r_term", []byte(`[1]`))
 		if !is[*worlds.HookNotFoundError](err) && !is[*worlds.RunExpiredError](err) {
 			t.Fatalf("resume of a finished run = %v, want HookNotFoundError or RunExpiredError", err)

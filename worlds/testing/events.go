@@ -3,7 +3,6 @@ package testingworld
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func conformEventDeltas(t *testing.T, world worlds.World) {
@@ -274,8 +274,8 @@ func conformBatch(t *testing.T, world worlds.World) {
 	}
 	result, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
-		conformEvent(t, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "a"}),
-		conformEvent(t, worlds.EventTypeStepStarted, "step_a", worlds.DataStepStarted{StepName: "a", Attempt: 1}),
+		conformEvent(t, worlds.EventTypeStepCreated, "step_a", protocol.StepCreatedData{StepName: "a"}),
+		conformEvent(t, worlds.EventTypeStepStarted, "step_a", protocol.StepStartedData{StepName: "a", Attempt: 1}),
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -311,7 +311,7 @@ func conformBatch(t *testing.T, world worlds.World) {
 	mixed, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_batch", Data: conformWaitData},
 		{EventType: worlds.EventTypeRunStarted},
-		conformEvent(t, worlds.EventTypeStepCompleted, "step_a", worlds.DataStepResult{StepName: "a", Result: []byte(`"out"`)}),
+		conformEvent(t, worlds.EventTypeStepCompleted, "step_a", protocol.StepResultData{StepName: "a", Result: []byte(`"out"`)}),
 		{EventType: worlds.EventTypeRunStarted},
 	}})
 	if err != nil || len(mixed.Results) != 4 || mixed.Allocated != 0 {
@@ -321,10 +321,10 @@ func conformBatch(t *testing.T, world worlds.World) {
 		t.Fatalf("mixed batch outcomes = %v, %v, %v, %v", mixed.Results[0].Err, mixed.Results[1].Err, mixed.Results[2].Err, mixed.Results[3].Err)
 	}
 
-	conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_x", worlds.DataStepCreated{StepName: "x"})
-	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_x", worlds.DataStepStarted{StepName: "x", Attempt: 1})
+	conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_x", protocol.StepCreatedData{StepName: "x"})
+	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_x", protocol.StepStartedData{StepName: "x", Attempt: 1})
 	completed, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"Im91dCI="}`)},
+		{EventType: worlds.EventTypeRunCompleted, Data: marshalData(protocol.RunCompletedData{Output: []byte(`"out"`)})},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "late", Data: conformWaitData},
 	}})
 	if err != nil || completed.Results[0].Err != nil || !is[*worlds.RunExpiredError](completed.Results[1].Err) {
@@ -333,20 +333,20 @@ func conformBatch(t *testing.T, world worlds.World) {
 	// The finished run refuses another attempt, and so the failure behind
 	// it, which alone it accepts.
 	ordered, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateRequest{
-		conformEvent(t, worlds.EventTypeStepStarted, "step_x", worlds.DataStepStarted{StepName: "x", Attempt: 2}),
-		conformEvent(t, worlds.EventTypeStepFailed, "step_x", worlds.DataStepResult{StepName: "x", Attempt: 1, Error: []byte(`{"message":"x"}`)}),
+		conformEvent(t, worlds.EventTypeStepStarted, "step_x", protocol.StepStartedData{StepName: "x", Attempt: 2}),
+		conformEvent(t, worlds.EventTypeStepFailed, "step_x", protocol.StepResultData{StepName: "x", Attempt: 1, Error: []byte(`{"message":"x"}`)}),
 	}})
 	if err != nil || !is[*worlds.RunExpiredError](ordered.Results[0].Err) || ordered.Results[1].Err == nil || ordered.Allocated != 0 {
 		t.Fatalf("batch after a refused event of the same step = %#v err=%v", ordered, err)
 	}
-	conformAppend(t, world, runID, worlds.EventTypeStepFailed, "step_x", worlds.DataStepResult{StepName: "x", Attempt: 1, Error: []byte(`{"message":"x"}`)})
+	conformAppend(t, world, runID, worlds.EventTypeStepFailed, "step_x", protocol.StepResultData{StepName: "x", Attempt: 1, Error: []byte(`{"message":"x"}`)})
 }
 
 func conformEventsList(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "events")
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)})
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC).UnixMilli())})
 	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_b", conformWait)
 	conformCompleteWait(t, world, runID, "wait_a", nil)
 
@@ -431,11 +431,11 @@ func conformEventsList(t *testing.T, world worlds.World) {
 		t.Fatalf("EventsList ResolveDataNone = %#v err=%v", stripped, err)
 	}
 	// Omitting payloads drops the run input and keeps the workflow name.
-	var created map[string]json.RawMessage
-	if err := worlds.UnmarshalEventData(stripped.Data[0].EventType, stripped.Data[0].Data, &created); err != nil {
+	var created map[string]any
+	if err := protocol.Unmarshal(stripped.Data[0].Data, &created); err != nil {
 		t.Fatalf("run_created Data without payloads = %q: %v", stripped.Data[0].Data, err)
 	}
-	if _, ok := created["input"]; ok || string(created["workflowName"]) != `"conformance"` {
+	if _, ok := created["input"]; ok || created["workflowName"] != "conformance" {
 		t.Fatalf("run_created Data without payloads = %s", stripped.Data[0].Data)
 	}
 	correlated, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "wait_a"})
@@ -459,8 +459,8 @@ func conformWaits(t *testing.T, world worlds.World) {
 	_, err := conformTryCompleteWait(t, world, runID, "wait_a", nil)
 	conformExpect(t, err, worlds.ErrEventNotFound, "wait_completed of a wait never created")
 	resumeAt := time.Now().Add(time.Hour).UTC()
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: resumeAt})
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_b", worlds.DataWaitCreated{ResumeAt: resumeAt})
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(resumeAt.UnixMilli())})
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_b", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(resumeAt.UnixMilli())})
 	conformCompleteWait(t, world, runID, "wait_a", nil)
 	// A wait completes once.
 	_, err = conformTryCompleteWait(t, world, runID, "wait_a", nil)
@@ -538,7 +538,7 @@ func conformEventShapes(t *testing.T, world worlds.World) {
 	if err != nil || run.Attributes == nil || run.SpecVersion != worlds.MintedSpecVersion(world.Capabilities()) {
 		t.Fatalf("run = %+v err = %v, want attributes and spec version %d", run, err, worlds.MintedSpecVersion(world.Capabilities()))
 	}
-	step := conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_shape", worlds.DataStepCreated{StepName: "shape", Input: []byte(`"x"`)})
+	step := conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_shape", protocol.StepCreatedData{StepName: "shape", Input: []byte(`"x"`)})
 	if step.Step == nil || step.Step.SpecVersion != worlds.SpecVersion {
 		t.Fatalf("step_created step = %+v", step.Step)
 	}
@@ -553,17 +553,17 @@ func conformEventShapes(t *testing.T, world worlds.World) {
 		t.Fatalf("hook = %+v err = %v", got, err)
 	}
 	resumeAt := time.Now().Add(time.Hour).UTC().Truncate(time.Millisecond)
-	created := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_shape", worlds.DataWaitCreated{ResumeAt: resumeAt})
+	created := conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_shape", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(resumeAt.UnixMilli())})
 	wait := created.Wait
 	if wait == nil || wait.WaitID != string(runID)+"-wait_shape" || wait.RunID != runID || wait.Status != worlds.WaitStatusWaiting || wait.ResumeAt == nil || !wait.ResumeAt.Equal(resumeAt) || wait.CompletedAt != nil || wait.SpecVersion != worlds.SpecVersion {
 		t.Fatalf("wait_created wait = %+v", wait)
 	}
-	completed := conformCompleteWait(t, world, runID, "wait_shape", worlds.DataWaitCompleted{ResumeAt: &resumeAt})
+	completed := conformCompleteWait(t, world, runID, "wait_shape", protocol.WaitCompletedData{ResumeAt: new(protocol.Timestamp(resumeAt.UnixMilli()))})
 	wait = completed.Wait
 	if wait == nil || wait.Status != worlds.WaitStatusCompleted || wait.CompletedAt == nil || wait.ResumeAt == nil || !wait.ResumeAt.Equal(resumeAt) {
 		t.Fatalf("wait_completed wait = %+v", wait)
 	}
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateRequest{conformEvent(t, worlds.EventTypeWaitCreated, "wait_batch", worlds.DataWaitCreated{ResumeAt: resumeAt})}})
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateRequest{conformEvent(t, worlds.EventTypeWaitCreated, "wait_batch", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(resumeAt.UnixMilli())})}})
 	if err != nil || len(batch.Results) != 1 || batch.Results[0].Wait == nil || batch.Results[0].Wait.Status != worlds.WaitStatusWaiting {
 		t.Fatalf("batch = %+v err = %v", batch, err)
 	}
@@ -590,8 +590,8 @@ func conformRepeats(t *testing.T, world worlds.World) {
 	runID := conformCreateRun(t, world, "repeats")
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
 	resumeAt := time.Now().Add(time.Hour).UTC()
-	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: resumeAt})
-	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: resumeAt})})
+	conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "wait_a", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(resumeAt.UnixMilli())})
+	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCreated, "wait_a", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(resumeAt.UnixMilli())})})
 	conformExpect(t, err, worlds.ErrEntityConflict, "repeated wait_created")
 
 	token := fmt.Sprintf("repeat-%d", time.Now().UnixNano())
@@ -602,7 +602,7 @@ func conformRepeats(t *testing.T, world worlds.World) {
 	conformExpect(t, err, worlds.ErrEntityConflict, "repeated hook_created")
 
 	gold := "gold"
-	attributes := worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "tier", Value: &gold}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}}
+	attributes := protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: "tier", Value: &gold}}, Writer: protocol.AttributeWriter{Type: worlds.AttributeWriterWorkflow}}
 	conformAppend(t, world, runID, worlds.EventTypeAttrSet, "attr_a", attributes)
 	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeAttrSet, "attr_a", attributes)})
 	conformExpect(t, err, worlds.ErrEntityConflict, "repeated attr_set")
@@ -632,17 +632,12 @@ func sdkStartedRun(t *testing.T, world worlds.World) worlds.RunID {
 // sdkStep appends the step_created of stepID with input.
 func sdkStep(t *testing.T, world worlds.World, runID worlds.RunID, stepID, name string, input []byte) worlds.EventResult {
 	t.Helper()
-	return conformAppend(t, world, runID, worlds.EventTypeStepCreated, stepID, worlds.DataStepCreated{StepName: name, Input: input})
+	return conformAppend(t, world, runID, worlds.EventTypeStepCreated, stepID, protocol.StepCreatedData{StepName: name, Input: input})
 }
 
 // sdkTry appends an event and returns the World's answer.
 func sdkTry(world worlds.World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) (worlds.EventResult, error) {
-	event := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID}
-	encoded, err := eventData(eventType, data)
-	if err != nil {
-		return worlds.EventResult{}, err
-	}
-	event.Data = encoded
+	event := worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: marshalData(data)}
 	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: event})
 }
 
@@ -692,12 +687,12 @@ func sdkPayloads(t *testing.T, world worlds.World, runID worlds.RunID) []string 
 	t.Helper()
 	var payloads []string
 	for _, event := range conformAllEvents(t, world, runID) {
-		var data map[string]json.RawMessage
-		if len(event.Data) == 0 || worlds.UnmarshalEventData(event.EventType, event.Data, &data) != nil {
+		var data map[string]any
+		if len(event.Data) == 0 || protocol.Unmarshal(event.Data, &data) != nil {
 			continue
 		}
 		for _, field := range []string{"input", "output", "result", "error", "metadata", "payload"} {
-			if value, ok := data[field]; ok && string(value) != "null" {
+			if value := data[field]; value != nil {
 				payloads = append(payloads, fmt.Sprintf("%s %s=%s", event.EventType, field, value))
 			}
 		}
@@ -754,7 +749,7 @@ func conformSDKEventsCreate(t *testing.T, world worlds.World) {
 	})
 	t.Run("run_completed", func(t *testing.T) {
 		runID := sdkRun(t, world, "sdk", []byte(`[]`))
-		result := conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`2`)})
+		result := conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`2`)})
 		event, err := world.EventsGet(context.Background(), worlds.EventsGetInput{RunID: runID, EventID: result.EventID})
 		if err != nil || result.EventType != worlds.EventTypeRunCompleted || event.CorrelationID != "" {
 			t.Fatalf("run_completed = %+v, event %+v err = %v", result, event, err)
@@ -827,8 +822,8 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 		runID := sdkStartedRun(t, world)
 		cursor := sdkLastID(t, world, runID)
 		sdkStep(t, world, runID, "corr_seq", "seq-step", []byte(`[]`))
-		conformAppend(t, world, runID, worlds.EventTypeStepStarted, "corr_seq", worlds.DataStepStarted{StepName: "seq-step"})
-		result := since(t, runID, cursor, worlds.EventTypeStepCompleted, "corr_seq", worlds.DataStepResult{StepName: "seq-step", Result: []byte(`1`)})
+		conformAppend(t, world, runID, worlds.EventTypeStepStarted, "corr_seq", protocol.StepStartedData{StepName: "seq-step"})
+		result := since(t, runID, cursor, worlds.EventTypeStepCompleted, "corr_seq", protocol.StepResultData{StepName: "seq-step", Result: []byte(`1`)})
 		if types := append(sdkTypes(result.Events), result.EventType); !slices.Equal(types, []worlds.EventType{worlds.EventTypeStepCreated, worlds.EventTypeStepStarted, worlds.EventTypeStepCompleted}) {
 			t.Fatalf("delta types = %v", types)
 		}
@@ -837,12 +832,12 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 	t.Run("an interleaved hook_received", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		token := "tok_inband:" + string(runID)
-		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "corr_hook", worlds.DataHookCreated{Token: token})
+		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "corr_hook", protocol.HookCreatedData{Token: token})
 		cursor := sdkLastID(t, world, runID)
 		sdkStep(t, world, runID, "corr_seq2", "seq-step", []byte(`[]`))
-		conformAppend(t, world, runID, worlds.EventTypeStepStarted, "corr_seq2", worlds.DataStepStarted{StepName: "seq-step"})
-		conformAppend(t, world, runID, worlds.EventTypeHookReceived, "corr_hook", worlds.DataHookReceived{Token: token, Payload: []byte(`9`)})
-		result := since(t, runID, cursor, worlds.EventTypeStepCompleted, "corr_seq2", worlds.DataStepResult{StepName: "seq-step", Result: []byte(`1`)})
+		conformAppend(t, world, runID, worlds.EventTypeStepStarted, "corr_seq2", protocol.StepStartedData{StepName: "seq-step"})
+		conformAppend(t, world, runID, worlds.EventTypeHookReceived, "corr_hook", protocol.HookReceivedData{Token: token, Payload: []byte(`9`)})
+		result := since(t, runID, cursor, worlds.EventTypeStepCompleted, "corr_seq2", protocol.StepResultData{StepName: "seq-step", Result: []byte(`1`)})
 		if !slices.Contains(sdkTypes(result.Events), worlds.EventTypeHookReceived) {
 			t.Fatalf("delta types = %v, want the hook_received", sdkTypes(result.Events))
 		}
@@ -851,8 +846,8 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 	t.Run("no SinceCursor", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		sdkStep(t, world, runID, "corr_seq3", "seq-step", []byte(`[]`))
-		conformAppend(t, world, runID, worlds.EventTypeStepStarted, "corr_seq3", worlds.DataStepStarted{StepName: "seq-step"})
-		result := conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "corr_seq3", worlds.DataStepResult{StepName: "seq-step", Result: []byte(`1`)})
+		conformAppend(t, world, runID, worlds.EventTypeStepStarted, "corr_seq3", protocol.StepStartedData{StepName: "seq-step"})
+		result := conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "corr_seq3", protocol.StepResultData{StepName: "seq-step", Result: []byte(`1`)})
 		if len(result.Events) != 0 || result.HasMore {
 			t.Fatalf("delta without SinceCursor = %+v", result.Events)
 		}
@@ -861,7 +856,7 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 		runID := sdkStartedRun(t, world)
 		cursor := sdkLastID(t, world, runID)
 		sdkStep(t, world, runID, "corr_seq4", "seq-step", []byte(`[]`))
-		result := since(t, runID, cursor, worlds.EventTypeStepStarted, "corr_seq4", worlds.DataStepStarted{StepName: "seq-step"})
+		result := since(t, runID, cursor, worlds.EventTypeStepStarted, "corr_seq4", protocol.StepStartedData{StepName: "seq-step"})
 		if result.EventType != worlds.EventTypeStepStarted {
 			t.Fatalf("written event = %s", result.EventType)
 		}
@@ -870,10 +865,10 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 	t.Run("wait_completed", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		past := time.Now().Add(-time.Second).UTC()
-		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "corr_wait1", worlds.DataWaitCreated{ResumeAt: past})
+		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, "corr_wait1", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(past.UnixMilli())})
 		cursor := sdkLastID(t, world, runID)
 		// Only the run's orchestrator completes a wait, in band.
-		event := conformEvent(t, worlds.EventTypeWaitCompleted, "corr_wait1", worlds.DataWaitCompleted{ResumeAt: &past})
+		event := conformEvent(t, worlds.EventTypeWaitCompleted, "corr_wait1", protocol.WaitCompletedData{ResumeAt: new(protocol.Timestamp(past.UnixMilli()))})
 		result, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event, SinceCursor: string(cursor), InBand: true, ExpectedSeqInBand: new(conformSnapshot(t, world, runID).SeqInBand)})
 		if err != nil {
 			t.Fatalf("wait_completed with SinceCursor: %v", err)
@@ -886,9 +881,9 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 	t.Run("hook_conflict", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		token := "delta-conflict-token:" + string(runID)
-		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "corr_hook_owner", worlds.DataHookCreated{Token: token})
+		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "corr_hook_owner", protocol.HookCreatedData{Token: token})
 		cursor := sdkLastID(t, world, runID)
-		result := since(t, runID, cursor, worlds.EventTypeHookCreated, "corr_hook_loser", worlds.DataHookCreated{Token: token})
+		result := since(t, runID, cursor, worlds.EventTypeHookCreated, "corr_hook_loser", protocol.HookCreatedData{Token: token})
 		if result.EventType != worlds.EventTypeHookConflict {
 			t.Fatalf("written event = %s, want hook_conflict", result.EventType)
 		}
@@ -897,8 +892,8 @@ func conformSDKSinceCursorDeltas(t *testing.T, world worlds.World) {
 	t.Run("hook_conflict without SinceCursor", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		token := "no-delta-conflict-token:" + string(runID)
-		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "corr_hook_owner2", worlds.DataHookCreated{Token: token})
-		result := conformAppend(t, world, runID, worlds.EventTypeHookCreated, "corr_hook_loser2", worlds.DataHookCreated{Token: token})
+		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "corr_hook_owner2", protocol.HookCreatedData{Token: token})
+		result := conformAppend(t, world, runID, worlds.EventTypeHookCreated, "corr_hook_loser2", protocol.HookCreatedData{Token: token})
 		if result.EventType != worlds.EventTypeHookConflict || len(result.Events) != 0 {
 			t.Fatalf("conflict = %+v", result)
 		}
@@ -946,7 +941,7 @@ func conformSDKEventsList(t *testing.T, world worlds.World) {
 		for i := range 5 {
 			id := fmt.Sprintf("corr_%d", i)
 			sdkStep(t, world, runID, id, fmt.Sprintf("step-%d", i), []byte(`[]`))
-			conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, worlds.DataStepResult{Result: fmt.Append(nil, i)})
+			conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, protocol.StepResultData{Result: fmt.Append(nil, i)})
 		}
 		first, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 2}})
 		if err != nil || len(first.Data) != 2 || first.Cursor == "" {
@@ -998,9 +993,9 @@ func conformSDKEventsByCorrelation(t *testing.T, world worlds.World) {
 		sdkStep(t, world, runID, "different-step", "different-step", []byte(`[]`))
 		started := conformAppend(t, world, runID, worlds.EventTypeStepStarted, id, nil)
 		time.Sleep(2 * time.Millisecond)
-		completed := conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, worlds.DataStepResult{Result: []byte(`1`)})
+		completed := conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, protocol.StepResultData{Result: []byte(`1`)})
 		conformAppend(t, world, runID, worlds.EventTypeStepStarted, "different-step", nil)
-		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`2`)})
+		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`2`)})
 		page := list(t, runID, id, worlds.PaginationOptions{}, "")
 		if len(page.Data) != 3 || page.Data[0].EventType != worlds.EventTypeStepCreated || page.Data[1].EventID != started.EventID || page.Data[2].EventID != completed.EventID {
 			t.Fatalf("correlated events = %+v", page.Data)
@@ -1015,9 +1010,9 @@ func conformSDKEventsByCorrelation(t *testing.T, world worlds.World) {
 		runID := sdkRun(t, world, "sdk", []byte(`[]`))
 		other := sdkRun(t, world, "sdk-2", []byte(`[]`))
 		id := "hook-xyz789"
-		created := conformAppend(t, world, runID, worlds.EventTypeHookCreated, id, worlds.DataHookCreated{Token: "test-token-" + id + string(runID)})
+		created := conformAppend(t, world, runID, worlds.EventTypeHookCreated, id, protocol.HookCreatedData{Token: "test-token-" + id + string(runID)})
 		time.Sleep(2 * time.Millisecond)
-		waited := conformAppend(t, world, other, worlds.EventTypeWaitCreated, id, worlds.DataWaitCreated{ResumeAt: time.Now().UTC()})
+		waited := conformAppend(t, world, other, worlds.EventTypeWaitCreated, id, protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Now().UTC().UnixMilli())})
 		time.Sleep(2 * time.Millisecond)
 		disposed := conformAppend(t, world, runID, worlds.EventTypeHookDisposed, id, nil)
 		page := list(t, runID, id, worlds.PaginationOptions{}, "")
@@ -1048,11 +1043,11 @@ func conformSDKEventsByCorrelation(t *testing.T, world worlds.World) {
 		sdkStep(t, world, runID, id, "test-step", []byte(`[]`))
 		conformAppend(t, world, runID, worlds.EventTypeStepStarted, id, nil)
 		time.Sleep(2 * time.Millisecond)
-		conformAppend(t, world, runID, worlds.EventTypeStepRetrying, id, worlds.DataStepResult{Error: []byte(`"retry error"`)})
+		conformAppend(t, world, runID, worlds.EventTypeStepRetrying, id, protocol.StepResultData{Error: []byte(`"retry error"`)})
 		time.Sleep(2 * time.Millisecond)
 		conformAppend(t, world, runID, worlds.EventTypeStepStarted, id, nil)
 		time.Sleep(2 * time.Millisecond)
-		conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, worlds.DataStepResult{Result: []byte(`1`)})
+		conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, protocol.StepResultData{Result: []byte(`1`)})
 		first := list(t, runID, id, worlds.PaginationOptions{Limit: 2}, "")
 		if len(first.Data) != 2 || !first.HasMore || first.Cursor == "" {
 			t.Fatalf("first page = %+v", first)
@@ -1065,15 +1060,15 @@ func conformSDKEventsByCorrelation(t *testing.T, world worlds.World) {
 	t.Run("without data", func(t *testing.T) {
 		runID := sdkRun(t, world, "sdk", []byte(`[]`))
 		id := "step-with-data"
-		conformAppend(t, world, runID, worlds.EventTypeStepCreated, id, []byte(`{"stepName":"test-step","input":"W10="}`))
-		conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, []byte(`{"result":"MQ=="}`))
+		conformAppend(t, world, runID, worlds.EventTypeStepCreated, id, protocol.StepCreatedData{StepName: "test-step", Input: []byte("[]")})
+		conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, protocol.StepResultData{Result: []byte("1")})
 		page := list(t, runID, id, worlds.PaginationOptions{}, worlds.EventsResolveDataNone)
 		if len(page.Data) != 2 || page.Data[0].CorrelationID != id {
 			t.Fatalf("events = %+v", page.Data)
 		}
 		// A Go World records a step_created's inline flag, metadata it keeps.
 		var created map[string]any
-		if err := worlds.UnmarshalEventData(page.Data[0].EventType, page.Data[0].Data, &created); err == nil && created["inline"] == false {
+		if err := protocol.Unmarshal(page.Data[0].Data, &created); err == nil && created["inline"] == false {
 			delete(created, "inline")
 		}
 		if len(created) != 1 || created["stepName"] != "test-step" {
@@ -1090,7 +1085,7 @@ func conformSDKEventsByCorrelation(t *testing.T, world worlds.World) {
 		time.Sleep(2 * time.Millisecond)
 		started := conformAppend(t, world, runID, worlds.EventTypeStepStarted, id, nil)
 		time.Sleep(2 * time.Millisecond)
-		completed := conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, worlds.DataStepResult{Result: []byte(`1`)})
+		completed := conformAppend(t, world, runID, worlds.EventTypeStepCompleted, id, protocol.StepResultData{Result: []byte(`1`)})
 		return runID, id, started, completed
 	}
 	t.Run("ascending by default", func(t *testing.T) {
@@ -1110,11 +1105,11 @@ func conformSDKEventsByCorrelation(t *testing.T, world worlds.World) {
 	t.Run("hook lifecycle", func(t *testing.T) {
 		runID := sdkRun(t, world, "sdk", []byte(`[]`))
 		id := "hook_test123"
-		created := conformAppend(t, world, runID, worlds.EventTypeHookCreated, id, worlds.DataHookCreated{Token: "test-token-" + string(runID)})
+		created := conformAppend(t, world, runID, worlds.EventTypeHookCreated, id, protocol.HookCreatedData{Token: "test-token-" + string(runID)})
 		time.Sleep(2 * time.Millisecond)
-		first := conformAppend(t, world, runID, worlds.EventTypeHookReceived, id, worlds.DataHookReceived{Payload: []byte(`1`)})
+		first := conformAppend(t, world, runID, worlds.EventTypeHookReceived, id, protocol.HookReceivedData{Payload: []byte(`1`)})
 		time.Sleep(2 * time.Millisecond)
-		second := conformAppend(t, world, runID, worlds.EventTypeHookReceived, id, worlds.DataHookReceived{Payload: []byte(`2`)})
+		second := conformAppend(t, world, runID, worlds.EventTypeHookReceived, id, protocol.HookReceivedData{Payload: []byte(`2`)})
 		time.Sleep(2 * time.Millisecond)
 		disposed := conformAppend(t, world, runID, worlds.EventTypeHookDisposed, id, nil)
 		page := list(t, runID, id, worlds.PaginationOptions{}, "")
@@ -1133,7 +1128,7 @@ func conformSDKEventsByCorrelation(t *testing.T, world worlds.World) {
 // SDK: packages/world-local/src/storage/slot-identity.test.ts > slot event ids > orders a terminal event after every event it raced
 func conformSDKSlotIDs(t *testing.T, world worlds.World) {
 	create := func(runID worlds.RunID, id, name string) (worlds.EventResult, error) {
-		return sdkTry(world, runID, worlds.EventTypeStepCreated, id, worlds.DataStepCreated{StepName: name, Input: []byte(`[]`)})
+		return sdkTry(world, runID, worlds.EventTypeStepCreated, id, protocol.StepCreatedData{StepName: name, Input: []byte(`[]`)})
 	}
 	t.Run("dense", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
@@ -1192,7 +1187,7 @@ func conformSDKSlotIDs(t *testing.T, world worlds.World) {
 		runID := sdkStartedRun(t, world)
 		const width = 8
 		start := func(i int) (worlds.EventResult, error) {
-			return sdkTry(world, runID, worlds.EventTypeStepStarted, fmt.Sprintf("step_%d", i), worlds.DataStepStarted{StepName: fmt.Sprintf("step%d", i), Attempt: 1, Input: []byte(`[]`), Inline: true})
+			return sdkTry(world, runID, worlds.EventTypeStepStarted, fmt.Sprintf("step_%d", i), protocol.StepStartedData{StepName: fmt.Sprintf("step%d", i), Attempt: 1, Input: []byte(`[]`), Inline: true})
 		}
 		for i := range width {
 			if _, err := start(i); err != nil {
@@ -1222,7 +1217,7 @@ func conformSDKSlotIDs(t *testing.T, world worlds.World) {
 		if _, err := create(runID, "step_a", "a"); err != nil {
 			t.Fatal(err)
 		}
-		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`"done"`)})
+		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`"done"`)})
 		events := conformAllEvents(t, world, runID)
 		if last := events[len(events)-1]; last.EventID != worlds.EventIDForSlot(uint64(len(events))) || last.EventType != worlds.EventTypeRunCompleted {
 			t.Fatalf("last event = %+v of %d", last, len(events))
@@ -1247,7 +1242,7 @@ func conformSDKSkippedSlotReport(t *testing.T, world worlds.World) {
 	}
 	wait := func(t *testing.T, runID worlds.RunID, params worlds.EventsCreateInput) worlds.EventResult {
 		t.Helper()
-		params.RunID, params.Event = runID, conformEvent(t, worlds.EventTypeWaitCreated, "wait_a", worlds.DataWaitCreated{ResumeAt: time.Unix(0, 0).UTC()})
+		params.RunID, params.Event = runID, conformEvent(t, worlds.EventTypeWaitCreated, "wait_a", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Unix(0, 0).UTC().UnixMilli())})
 		result, err := world.EventsCreate(ctx, params)
 		if err != nil {
 			t.Fatal(err)
@@ -1296,7 +1291,7 @@ func conformSDKSkippedSlotReport(t *testing.T, world worlds.World) {
 		var group sync.WaitGroup
 		for i := range width {
 			group.Go(func() {
-				event := conformEvent(t, worlds.EventTypeStepCreated, fmt.Sprintf("racer_%d", i), worlds.DataStepCreated{StepName: fmt.Sprintf("racer%d", i), Input: []byte(`[]`)})
+				event := conformEvent(t, worlds.EventTypeStepCreated, fmt.Sprintf("racer_%d", i), protocol.StepCreatedData{StepName: fmt.Sprintf("racer%d", i), Input: []byte(`[]`)})
 				results[i], errs[i] = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event, EventCount: &stale})
 			})
 		}
@@ -1338,7 +1333,7 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 	}
 	t.Run("refused write", func(t *testing.T) {
 		runID := sdkRun(t, world, "fenceWorkflow", []byte(`[]`))
-		created := conformEvent(t, worlds.EventTypeStepCreated, "step_1", worlds.DataStepCreated{StepName: "add", Input: []byte(`[1]`)})
+		created := conformEvent(t, worlds.EventTypeStepCreated, "step_1", protocol.StepCreatedData{StepName: "add", Input: []byte(`[1]`)})
 		if _, err := inBand(runID, created, 1, worlds.EventsCreateInput{}); err != nil {
 			t.Fatal(err)
 		}
@@ -1355,7 +1350,7 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 	t.Run("failed write", func(t *testing.T) {
 		runID := sdkRun(t, world, "fenceWorkflow", []byte(`[]`))
 		snapshot, before := slots(t, runID)
-		_, err := inBand(runID, conformEvent(t, worlds.EventTypeStepStarted, "step_missing", worlds.DataStepStarted{StepName: "add", Attempt: 1}), snapshot.SeqInBand, worlds.EventsCreateInput{})
+		_, err := inBand(runID, conformEvent(t, worlds.EventTypeStepStarted, "step_missing", protocol.StepStartedData{StepName: "add", Attempt: 1}), snapshot.SeqInBand, worlds.EventsCreateInput{})
 		if err == nil {
 			t.Fatal("step_started of a missing step was accepted")
 		}
@@ -1367,7 +1362,7 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 		runID := sdkRun(t, world, "fenceWorkflow", []byte(`[]`))
 		for i := range 3 {
 			value := fmt.Sprint(i)
-			conformAppend(t, world, runID, worlds.EventTypeAttrSet, "", worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "k", Value: &value}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
+			conformAppend(t, world, runID, worlds.EventTypeAttrSet, "", protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: "k", Value: &value}}, Writer: protocol.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
 		}
 		first, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 2}})
 		if err != nil {
@@ -1384,7 +1379,7 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 			t.Fatal(err)
 		}
 		token := "tok-" + string(runID)
-		if _, err := inBand(runID, conformEvent(t, worlds.EventTypeHookCreated, "hook_1", worlds.DataHookCreated{Token: token}), 2, worlds.EventsCreateInput{}); err != nil {
+		if _, err := inBand(runID, conformEvent(t, worlds.EventTypeHookCreated, "hook_1", protocol.HookCreatedData{Token: token}), 2, worlds.EventsCreateInput{}); err != nil {
 			t.Fatal(err)
 		}
 		sdkRequireResumeDedup(t, world, token)
@@ -1415,7 +1410,7 @@ func conformSDKInBandFence(t *testing.T, world worlds.World) {
 func conformSDKEventData(t *testing.T, world worlds.World) {
 	runID := conformCreateRun(t, world, "sdk_bare")
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
-	conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_bare", worlds.DataStepCreated{StepName: "bare", Input: []byte(`"input"`)})
+	conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_bare", protocol.StepCreatedData{StepName: "bare", Input: []byte(`"input"`)})
 	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_bare", nil)
 	conformAppend(t, world, runID, worlds.EventTypeRunCancelled, "", nil)
 

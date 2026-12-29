@@ -24,6 +24,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/rpc"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 const (
@@ -601,9 +602,9 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 					t.Fatal(err)
 				}
 			}
-			data := jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token"}`)
+			data := marshalData(protocol.HookCreatedData{Token: "racing-token", IsWebhook: true})
 			if mode == "webhook" {
-				data = jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","isWebhook":true}`)
+				data = marshalData(protocol.HookCreatedData{Token: "racing-token", IsWebhook: true})
 			}
 			if _, err := base.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_oldrun", Data: data}}); err != nil {
 				t.Fatal(err)
@@ -655,7 +656,7 @@ type hookTakeoverWorld struct {
 
 func (w *hookTakeoverWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
 	if input.Event.EventType == worlds.EventTypeHookReceived && input.RunID == runOld && w.takeover.CompareAndSwap(true, false) {
-		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runNew, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","force":true}`)}}); err != nil {
+		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runNew, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: marshalData(protocol.HookCreatedData{Token: "racing-token", Force: true, IsWebhook: true})}}); err != nil {
 			return worlds.EventResult{}, err
 		}
 		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted}}); err != nil {
@@ -695,9 +696,16 @@ func connectWorld(t *testing.T, world worlds.World) *remoteworld.World {
 	return remote
 }
 
-// jsonData returns event Data of eventType from its JSON view.
-func jsonData(eventType worlds.EventType, text string) []byte {
-	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+// marshalData returns value, an event's data as its protocol type, as a World
+// holds it. Data already encoded, or none, is returned as it is.
+func marshalData(value any) []byte {
+	switch value := value.(type) {
+	case nil:
+		return nil
+	case []byte:
+		return value
+	}
+	data, err := protocol.Marshal(value)
 	if err != nil {
 		panic(err)
 	}

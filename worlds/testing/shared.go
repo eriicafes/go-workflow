@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func conformConcurrentAppends(t *testing.T, a, b worlds.World) {
@@ -167,7 +168,7 @@ func conformSDKSharedDeleteData(t *testing.T, a, b worlds.World) {
 			}
 			var data any
 			if end == worlds.EventTypeRunCompleted {
-				data = worlds.DataRunCompleted{Output: sdkRunOutput}
+				data = protocol.RunCompletedData{Output: sdkRunOutput}
 			}
 			conformAppend(t, b, runID, end, "", data)
 			deleted, err := b.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runID}})
@@ -176,10 +177,10 @@ func conformSDKSharedDeleteData(t *testing.T, a, b worlds.World) {
 			}
 			for range 2 {
 				events := correlated(t)
-				var created worlds.DataStepCreated
-				var completed worlds.DataStepResult
-				_ = worlds.UnmarshalEventData(events[0].EventType, events[0].Data, &created)
-				_ = worlds.UnmarshalEventData(events[1].EventType, events[1].Data, &completed)
+				var created protocol.StepCreatedData
+				var completed protocol.StepResultData
+				_ = protocol.Unmarshal(events[0].Data, &created)
+				_ = protocol.Unmarshal(events[1].Data, &completed)
 				if created.Input != nil || completed.Result != nil {
 					t.Fatalf("step events after the deletion = %s and %s", events[0].Data, events[1].Data)
 				}
@@ -204,7 +205,7 @@ func conformSDKSharedResumes(t *testing.T, a, b worlds.World) {
 		// The other instance writes, then this one writes past it.
 		attr := func(world worlds.World, key string) {
 			x := "x"
-			conformAppend(t, world, runID, worlds.EventTypeAttrSet, "attr_"+key, worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: key, Value: &x}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
+			conformAppend(t, world, runID, worlds.EventTypeAttrSet, "attr_"+key, protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: key, Value: &x}}, Writer: protocol.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
 		}
 		attr(b, "seed")
 		attr(a, "ahead_1")
@@ -252,7 +253,7 @@ func conformSDKSharedResumes(t *testing.T, a, b worlds.World) {
 func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 	ctx := context.Background()
 	attrSet := func(world worlds.World, runID worlds.RunID, value string, count int) error {
-		data, _ := worlds.MarshalEventData(worlds.EventTypeAttrSet, worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "k", Value: &value}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
+		data, _ := protocol.Marshal(protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: "k", Value: &value}}, Writer: protocol.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
 		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}, InBand: true, ExpectedSeqInBand: new(count)})
 		return err
 	}
@@ -329,9 +330,9 @@ func conformSDKSharedHookRetention(t *testing.T, a, b worlds.World) {
 	owner := sdkRun(t, a, "test-workflow", []byte(`[]`))
 	token := "concurrent-expired-retention-token:" + string(owner)
 	until := time.Now().Add(500 * time.Millisecond).UTC()
-	conformAppend(t, a, owner, worlds.EventTypeHookCreated, "hook_expiring_owner", worlds.DataHookCreated{Token: token, TokenRetentionUntil: &until})
+	conformAppend(t, a, owner, worlds.EventTypeHookCreated, "hook_expiring_owner", protocol.HookCreatedData{Token: token, TokenRetentionUntil: new(protocol.Timestamp(until.UnixMilli()))})
 	conformAppend(t, a, owner, worlds.EventTypeRunStarted, "", nil)
-	conformAppend(t, a, owner, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{Output: []byte(`[]`)})
+	conformAppend(t, a, owner, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`[]`)})
 	const contenders = 10
 	instance := func(index int) worlds.World {
 		if index%2 == 1 {
@@ -349,7 +350,7 @@ func conformSDKSharedHookRetention(t *testing.T, a, b worlds.World) {
 	var group sync.WaitGroup
 	for index := range contenders {
 		group.Go(func() {
-			results[index], errs[index] = sdkTry(instance(index), runs[index], worlds.EventTypeHookCreated, fmt.Sprintf("hook_contender_%d", index), worlds.DataHookCreated{Token: token})
+			results[index], errs[index] = sdkTry(instance(index), runs[index], worlds.EventTypeHookCreated, fmt.Sprintf("hook_contender_%d", index), protocol.HookCreatedData{Token: token})
 		})
 	}
 	group.Wait()

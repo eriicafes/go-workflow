@@ -81,7 +81,7 @@ type StorageEvents interface {
 	// A step event needs its unfinished step: ErrStepNotFound without it,
 	// ErrEntityConflict once it finished, and a *TooEarlyError for a
 	// step_started before its retry is due. An inline step's first
-	// step_started, whose DataStepStarted has Inline, StepName, and Input,
+	// step_started, whose protocol.StepStartedData has Inline, StepName, and Input,
 	// creates the step. An attr_set's changes are checked as CheckAttrSet
 	// says.
 	//
@@ -531,7 +531,7 @@ const (
 	// or response.
 	EventTypeHookReceived EventType = "hook_received"
 	// EventTypeHookDisposed records that a hook released its token, or lost
-	// it to a forced claim when its DataHookDisposed has ForceClaimedBy.
+	// it to a forced claim when its protocol.HookDisposedData has ForceClaimedBy.
 	EventTypeHookDisposed EventType = "hook_disposed"
 	// EventTypeHookConflict records that a hook could not be created because
 	// another run owns its token.

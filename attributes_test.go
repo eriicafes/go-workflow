@@ -11,6 +11,7 @@ import (
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 type attributesInput struct{}
@@ -79,8 +80,8 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 		if event.EventType != worlds.EventTypeAttrSet {
 			continue
 		}
-		var data worlds.DataAttrSet
-		if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
+		var data protocol.AttrSetData
+		if err := protocol.Unmarshal(event.Data, &data); err != nil {
 			t.Fatal(err)
 		}
 		keys := make([]string, len(data.Changes))
@@ -94,7 +95,7 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 				t.Fatalf("workflow write correlation ID = %q", event.CorrelationID)
 			}
 		case worlds.AttributeWriterStep:
-			if event.CorrelationID != "" || data.Writer.StepID == "" || data.Writer.Attempt != 1 {
+			if event.CorrelationID != "" || data.Writer.StepID == nil || data.Writer.Attempt == nil || *data.Writer.Attempt != 1 {
 				t.Fatalf("step write = %+v correlation %q", data, event.CorrelationID)
 			}
 		}
@@ -115,7 +116,7 @@ func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
 	writeAsRun := func(ctx context.Context, _ struct{}) (struct{}, error) {
 		step := workflow.GetStepMetadata(ctx)
 		runID := worlds.RunID(workflow.GetWorkflowMetadata(ctx).RunID)
-		data, err := worlds.MarshalEventData(worlds.EventTypeAttrSet, worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "phase", Value: new("step")}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: worlds.StepID(step.ID), Attempt: step.Attempt}})
+		data, err := protocol.Marshal(protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: "phase", Value: new("step")}}, Writer: protocol.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: new(protocol.StepID(step.ID)), Attempt: new(uint32(step.Attempt))}})
 		if err != nil {
 			return struct{}{}, err
 		}

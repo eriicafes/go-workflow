@@ -16,6 +16,7 @@ import (
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -47,7 +48,7 @@ func TestRetentionDynamo(t *testing.T) {
 	clock := newTestClock()
 	world, schedules := retentionWorld(t, Config{DataRetention: time.Hour, Now: clock.Now})
 	ctx := context.Background()
-	runID := retentionRun(t, world, `{"token":"token"}`)
+	runID := retentionRun(t, world, protocol.HookCreatedData{Token: "token", IsWebhook: true})
 	if _, err := world.writeStream(ctx, worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: "out", WriterID: "wrtr_1"}, 0, [][]byte{[]byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
@@ -112,10 +113,10 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 	world, _ := retentionWorld(t, Config{MetadataRetention: 25 * time.Hour, Now: clock.Now})
 	ctx := context.Background()
 	retained := clock.Now().Add(27 * time.Hour).Truncate(time.Second)
-	plain := retentionRun(t, world, `{"token":"plain"}`)
-	kept := retentionRun(t, world, `{"token":"kept","tokenRetentionUntil":"`+retained.Format(time.RFC3339)+`"}`)
+	plain := retentionRun(t, world, protocol.HookCreatedData{Token: "plain", IsWebhook: true})
+	kept := retentionRun(t, world, protocol.HookCreatedData{Token: "kept", IsWebhook: true, TokenRetentionUntil: new(protocol.Timestamp(retained.UnixMilli()))})
 	for _, runID := range []worlds.RunID{plain, kept} {
-		if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock", worlds.DataLockCreated{Key: "key_" + string(runID), Concurrency: 1, LeaseTTLMs: 60_000}); err != nil {
+		if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock", protocol.LockCreatedData{Key: "key_" + string(runID), Concurrency: 1, LeaseTtlMs: 60_000}); err != nil {
 			t.Fatal(err)
 		}
 		if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("chunk")}); err != nil {
@@ -187,7 +188,7 @@ func TestShortMetadataRetentionWaitsForRunIDDynamo(t *testing.T) {
 	clock := newTestClock()
 	world, _ := retentionWorld(t, Config{MetadataRetention: time.Minute, Now: clock.Now})
 	ctx := context.Background()
-	runID := retentionRun(t, world, `{"token":"token"}`)
+	runID := retentionRun(t, world, protocol.HookCreatedData{Token: "token", IsWebhook: true})
 	completeRun(t, world, runID)
 	id, err := ulid.ParseStrict(strings.TrimPrefix(string(runID), "wrun_"))
 	if err != nil {
@@ -215,8 +216,8 @@ func TestRetainedHookExpiresWithoutRetention(t *testing.T) {
 	world, schedules := retentionWorld(t, Config{Now: clock.Now})
 	ctx := context.Background()
 	retained := clock.Now().Add(2 * time.Hour).Truncate(time.Second)
-	plain := retentionRun(t, world, `{"token":"plain"}`)
-	kept := retentionRun(t, world, `{"token":"kept","tokenRetentionUntil":"`+retained.Format(time.RFC3339)+`"}`)
+	plain := retentionRun(t, world, protocol.HookCreatedData{Token: "plain", IsWebhook: true})
+	kept := retentionRun(t, world, protocol.HookCreatedData{Token: "kept", IsWebhook: true, TokenRetentionUntil: new(protocol.Timestamp(retained.UnixMilli()))})
 	completeRun(t, world, plain)
 	completeRun(t, world, kept)
 
@@ -264,7 +265,7 @@ func TestExpiryDelayFollowsNow(t *testing.T) {
 	clock.add(time.Hour)
 	world, schedules := retentionWorld(t, Config{DataRetention: 10 * time.Minute, Now: clock.Now})
 	ctx := context.Background()
-	runID := retentionRun(t, world, `{"token":"token"}`)
+	runID := retentionRun(t, world, protocol.HookCreatedData{Token: "token", IsWebhook: true})
 	completeRun(t, world, runID)
 
 	var body string
@@ -313,7 +314,7 @@ func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
 	holder, waiter := lockRun(t, world, ""), lockRun(t, world, "")
 	const n = 5
 	createLocksAndHooks(t, world, holder, n)
-	if _, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", worlds.DataLockCreated{Key: "key_4", Concurrency: 1, LeaseTTLMs: 60_000}); err != nil {
+	if _, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", protocol.LockCreatedData{Key: "key_4", Concurrency: 1, LeaseTtlMs: 60_000}); err != nil {
 		t.Fatal(err)
 	}
 	endAlone(t, world, holder)
@@ -343,7 +344,7 @@ func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
 func TestDeleteDataDynamo(t *testing.T) {
 	world, _ := retentionWorld(t, Config{})
 	ctx := context.Background()
-	done, alive := retentionRun(t, world, `{"token":"done"}`), retentionRun(t, world, `{"token":"alive"}`)
+	done, alive := retentionRun(t, world, protocol.HookCreatedData{Token: "done", IsWebhook: true}), retentionRun(t, world, protocol.HookCreatedData{Token: "alive", IsWebhook: true})
 	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +398,7 @@ func TestRecoverReclaimReleasesWhatAnEndedRunHolds(t *testing.T) {
 	const n = 15
 	createLocksAndHooks(t, world, holder, n)
 	// lock_9's call is released last, by the reclaims.
-	if _, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", worlds.DataLockCreated{Key: "key_9", Concurrency: 1, LeaseTTLMs: 60_000}); err != nil {
+	if _, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", protocol.LockCreatedData{Key: "key_9", Concurrency: 1, LeaseTtlMs: 60_000}); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.queueReclaim(ctx, holder, "locks"); err != nil {
@@ -447,7 +448,7 @@ func retentionWorld(t *testing.T, config Config) (*World, *fakeScheduler) {
 
 // retentionRun creates and starts a run with a step and a hook created with
 // hook as its data.
-func retentionRun(t *testing.T, world *World, hook string) worlds.RunID {
+func retentionRun(t *testing.T, world *World, hook protocol.HookCreatedData) worlds.RunID {
 	t.Helper()
 	ctx := context.Background()
 	runID := worlds.NewRunID()
@@ -456,8 +457,8 @@ func retentionRun(t *testing.T, world *World, hook string) worlds.RunID {
 	}
 	for _, event := range []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"step","input":"aW5wdXQ="}`)},
-		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_" + string(runID), Data: jsonData(worlds.EventTypeHookCreated, hook)},
+		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: marshalData(protocol.StepCreatedData{StepName: "step", Input: []byte("input")})},
+		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_" + string(runID), Data: marshalData(hook)},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("EventsCreate(%s): %v", event.EventType, err)
@@ -469,7 +470,7 @@ func retentionRun(t *testing.T, world *World, hook string) worlds.RunID {
 // completeRun completes runID.
 func completeRun(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
-	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"b2s="}`)}}); err != nil {
+	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: marshalData(protocol.RunCompletedData{Output: []byte("ok")})}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -557,7 +558,7 @@ func (c *testClock) add(d time.Duration) {
 func TestHookRetentionBeyondAnHourRequiresScheduler(t *testing.T) {
 	world := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil)
 	hook := func(until time.Time) worlds.EventsCreateRequest {
-		return worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"kept","tokenRetentionUntil":"`+until.UTC().Format(time.RFC3339Nano)+`"}`)}
+		return worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook", Data: marshalData(protocol.HookCreatedData{Token: "kept", IsWebhook: true, TokenRetentionUntil: new(protocol.Timestamp(until.UnixMilli()))})}
 	}
 	err := world.checkRequest("wrun_1", hook(world.now().Add(2*time.Hour)))
 	if !errors.Is(err, worlds.ErrEventInvalid) || !errors.Is(err, errDueBeyondSQS) {

@@ -11,6 +11,7 @@ import (
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 type cancellationInput struct{}
@@ -419,8 +420,8 @@ func TestWorkflowAbortIsRecordedOnceOnItsControllerHook(t *testing.T) {
 	for _, event := range events.Data {
 		switch event.EventType {
 		case worlds.EventTypeHookCreated:
-			var data worlds.DataHookCreated
-			if err := worlds.UnmarshalEventData(event.EventType, event.Data, &data); err != nil {
+			var data protocol.HookCreatedData
+			if err := protocol.Unmarshal(event.Data, &data); err != nil {
 				t.Fatal(err)
 			}
 			if !strings.HasPrefix(data.Token, "abrt_") || !data.IsSystem {

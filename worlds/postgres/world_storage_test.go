@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func TestQueryBuilder(t *testing.T) {
@@ -90,7 +91,7 @@ func TestListsOrderByID(t *testing.T) {
 		t.Fatalf("second page of runs = %#v err=%v, want %s", runs, err, earlier)
 	}
 	for _, step := range []string{"step_02", "step_01"} {
-		data, _ := worlds.MarshalEventData(worlds.EventTypeStepCreated, worlds.DataStepCreated{StepName: "s"})
+		data, _ := protocol.Marshal(protocol.StepCreatedData{StepName: "s"})
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: earlier, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: step, Data: data}}); err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +102,7 @@ func TestListsOrderByID(t *testing.T) {
 		t.Fatalf("steps = %#v err=%v", steps, err)
 	}
 	for _, hook := range []string{"hook_02", "hook_01"} {
-		data, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: hook + string(earlier)})
+		data, _ := protocol.Marshal(protocol.HookCreatedData{Token: hook + string(earlier)})
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: earlier, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hook, Data: data}}); err != nil {
 			t.Fatal(err)
 		}
@@ -264,7 +265,7 @@ func TestResumeOfAFinishedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, event := range []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"finished"}`)},
+		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: marshalData(protocol.HookCreatedData{Token: "finished", IsWebhook: true})},
 		{EventType: worlds.EventTypeRunCompleted},
 	} {
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
@@ -293,7 +294,7 @@ func TestResumeStoresItsPayloadDigest(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"digest"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: marshalData(protocol.HookCreatedData{Token: "digest", IsWebhook: true})}}); err != nil {
 		t.Fatal(err)
 	}
 	resume := func(payload string) (worlds.EventResult, error) {
@@ -328,12 +329,12 @@ func TestForceClaimedRefusalNamesTheTokensHolder(t *testing.T) {
 		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
 			t.Fatal(err)
 		}
-		event := worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: jsonData(worlds.EventTypeHookCreated, `{"token":"chained","force":true}`)}
+		event := worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: marshalData(protocol.HookCreatedData{Token: "chained", Force: true, IsWebhook: true})}
 		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	data, _ := worlds.MarshalEventData(worlds.EventTypeHookReceived, worlds.DataHookReceived{Payload: []byte(`"late"`), WorkflowName: "w", Token: "chained"})
+	data, _ := protocol.Marshal(protocol.HookReceivedData{Payload: []byte(`"late"`), WorkflowName: "w", Token: "chained"})
 	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runs[0], Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: "hook_0", Data: data}})
 	claimed, ok := errors.AsType[*worlds.HookForceClaimedError](err)
 	if !ok || claimed.Token != "chained" || claimed.RunID != runs[2] || claimed.HookID != "hook_2" {
@@ -380,12 +381,12 @@ func TestConsumedThroughIsStoredOnInBandWrites(t *testing.T) {
 	if written.Event == nil || written.Event.ConsumedThrough == nil || *written.Event.ConsumedThrough != through || written.Run == nil || written.Run.Status != worlds.StatusRunning {
 		t.Fatalf("in-band answer = %+v", written)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_out", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`), ConsumedThrough: &through}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_out", Data: marshalData(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC).UnixMilli())}), ConsumedThrough: &through}}); err != nil {
 		t.Fatal(err)
 	}
-	step := batchEvent(t, worlds.EventTypeStepCreated, "step", worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
+	step := batchEvent(t, worlds.EventTypeStepCreated, "step", protocol.StepCreatedData{StepName: "s", Input: []byte(`"x"`)})
 	step.ConsumedThrough = new(uint64(3))
-	batch, err := batchInBand(t, world, runID, step, batchEvent(t, worlds.EventTypeWaitCreated, "wait_in", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)}))
+	batch, err := batchInBand(t, world, runID, step, batchEvent(t, worlds.EventTypeWaitCreated, "wait_in", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())}))
 	if err != nil || batch.Results[0].Err != nil || batch.Results[0].Event == nil || batch.Results[0].Step == nil || batch.Results[1].Wait == nil {
 		t.Fatalf("batch = %+v err=%v", batch, err)
 	}
@@ -415,9 +416,9 @@ func TestBatchOutcomeBarrier(t *testing.T) {
 	ctx := context.Background()
 	runID := startRun(t, world, "")
 	events := []worlds.EventsCreateRequest{
-		batchEvent(t, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "a", Input: []byte(`"x"`)}),
-		batchEvent(t, worlds.EventTypeStepCompleted, "step_missing", worlds.DataStepResult{}),
-		batchEvent(t, worlds.EventTypeWaitCreated, "wait", worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)}),
+		batchEvent(t, worlds.EventTypeStepCreated, "step_a", protocol.StepCreatedData{StepName: "a", Input: []byte(`"x"`)}),
+		batchEvent(t, worlds.EventTypeStepCompleted, "step_missing", protocol.StepResultData{}),
+		batchEvent(t, worlds.EventTypeWaitCreated, "wait", protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())}),
 	}
 	barred, err := batchInBand(t, world, runID, events...)
 	if err != nil {
@@ -426,7 +427,7 @@ func TestBatchOutcomeBarrier(t *testing.T) {
 	if barred.Results[0].Err != nil || !errors.Is(barred.Results[1].Err, worlds.ErrStepNotFound) || !errors.Is(barred.Results[2].Err, worlds.ErrStepNotStartable) || barred.Allocated != 1 {
 		t.Fatalf("in-band batch = %+v", barred)
 	}
-	events[0] = batchEvent(t, worlds.EventTypeStepCreated, "step_b", worlds.DataStepCreated{StepName: "b", Input: []byte(`"x"`)})
+	events[0] = batchEvent(t, worlds.EventTypeStepCreated, "step_b", protocol.StepCreatedData{StepName: "b", Input: []byte(`"x"`)})
 	open, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: events})
 	if err != nil {
 		t.Fatal(err)
@@ -458,7 +459,7 @@ func BenchmarkEventsCreate(b *testing.B) {
 				runID = newRun()
 				b.StartTimer()
 			}
-			data, _ := worlds.MarshalEventData(worlds.EventTypeStepCreated, worlds.DataStepCreated{StepName: "s", Input: []byte(`"x"`)})
+			data, _ := protocol.Marshal(protocol.StepCreatedData{StepName: "s", Input: []byte(`"x"`)})
 			if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: fmt.Sprintf("step_%d", i), Data: data}}); err != nil {
 				b.Fatal(err)
 			}
@@ -473,12 +474,12 @@ func BenchmarkEventsCreate(b *testing.B) {
 				b.StopTimer()
 				runID = newRun()
 				hook := worlds.HookID(fmt.Sprintf("hook_bench_%s", runID))
-				if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hook), Data: jsonData(worlds.EventTypeHookCreated, fmt.Sprintf(`{"token":"bench-%s"}`, runID))}}); err != nil {
+				if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hook), Data: marshalData(protocol.HookCreatedData{Token: "bench-" + string(runID), IsWebhook: true})}}); err != nil {
 					b.Fatal(err)
 				}
 				b.StartTimer()
 			}
-			data, _ := worlds.MarshalEventData(worlds.EventTypeHookReceived, worlds.DataHookReceived{Payload: []byte(`"x"`)})
+			data, _ := protocol.Marshal(protocol.HookReceivedData{Payload: []byte(`"x"`)})
 			if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: fmt.Sprintf("hook_bench_%s", runID), Data: data}, ResumeID: fmt.Sprintf("resume_%d", i), ResumePayloadDigest: "00"}); err != nil {
 				b.Fatal(err)
 			}
@@ -500,8 +501,8 @@ func TestRateLimitReservesSlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var acquired worlds.DataRateAcquired
-	if first.EventType != worlds.EventTypeRateAcquired || worlds.UnmarshalEventData(first.EventType, first.Data, &acquired) != nil || acquired.AcquireAt == nil || acquired.AcquireAt.After(first.CreatedAt) || *acquired.Key != "key" {
+	var acquired protocol.RateAcquiredData
+	if first.EventType != worlds.EventTypeRateAcquired || protocol.Unmarshal(first.Data, &acquired) != nil || acquired.AcquireAt == nil || timeOf(*acquired.AcquireAt).After(first.CreatedAt) || *acquired.Key != "key" {
 		t.Fatalf("idle key's answer = %s %s at %v", first.EventType, first.Data, first.CreatedAt)
 	}
 
@@ -509,13 +510,13 @@ func TestRateLimitReservesSlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var created worlds.DataRateCreated
-	if second.EventType != worlds.EventTypeRateCreated || worlds.UnmarshalEventData(second.EventType, second.Data, &created) != nil || created.AcquireAt == nil ||
-		created.AcquireAt.Sub(*acquired.AcquireAt) < time.Hour-time.Millisecond || created.AllowReservedKey || created.CreatorMessageID != "msg_creator" {
+	var created protocol.RateCreatedData
+	if second.EventType != worlds.EventTypeRateCreated || protocol.Unmarshal(second.Data, &created) != nil || created.AcquireAt == nil ||
+		timeOf(*created.AcquireAt).Sub(timeOf(*acquired.AcquireAt)) < time.Hour-time.Millisecond || created.AllowReservedKey || created.CreatorMessageID != "msg_creator" {
 		t.Fatalf("busy key's answer = %s %s", second.EventType, second.Data)
 	}
 	slot := slotOfResult(t, second)
-	_, err = writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", worlds.DataRateAcquired{CreatedSlot: &slot})
+	_, err = writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", protocol.RateAcquiredData{CreatedSlot: &slot})
 	if early, ok := errors.AsType[*worlds.TooEarlyError](err); !ok || early.RetryAfter < 59*time.Minute || early.RetryAfter%time.Second != 0 {
 		t.Fatalf("early claim = %v", err)
 	}
@@ -525,8 +526,8 @@ func TestRateLimitReservesSlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var failure worlds.DataRateFailed
-	if failed.EventType != worlds.EventTypeRateFailed || worlds.UnmarshalEventData(failed.EventType, failed.Data, &failure) != nil || failure.Reason != "max_wait" || failure.AcquireAt == nil {
+	var failure protocol.RateFailedData
+	if failed.EventType != worlds.EventTypeRateFailed || protocol.Unmarshal(failed.Data, &failure) != nil || failure.Reason != "max_wait" || failure.AcquireAt == nil {
 		t.Fatalf("call past its deadline = %s %s", failed.EventType, failed.Data)
 	}
 	if got := rateTat(t, world, "key"); got != tat {
@@ -548,25 +549,25 @@ func TestRateAcquiredTakesItsRecordedSlot(t *testing.T) {
 	if err != nil || waiting.EventType != worlds.EventTypeRateCreated {
 		t.Fatalf("second call = %s err=%v", waiting.EventType, err)
 	}
-	var created worlds.DataRateCreated
-	if err := worlds.UnmarshalEventData(waiting.EventType, waiting.Data, &created); err != nil {
+	var created protocol.RateCreatedData
+	if err := protocol.Unmarshal(waiting.Data, &created); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(time.Until(*created.AcquireAt) + 10*time.Millisecond)
+	time.Sleep(time.Until(timeOf(*created.AcquireAt)) + 10*time.Millisecond)
 	slot := slotOfResult(t, waiting)
-	claimed, err := writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", worlds.DataRateAcquired{CreatedSlot: &slot})
+	claimed, err := writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", protocol.RateAcquiredData{CreatedSlot: &slot})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var acquired worlds.DataRateAcquired
-	if claimed.EventType != worlds.EventTypeRateAcquired || worlds.UnmarshalEventData(claimed.EventType, claimed.Data, &acquired) != nil || *acquired.CreatedSlot != slot || !acquired.AcquireAt.Equal(*created.AcquireAt) {
+	var acquired protocol.RateAcquiredData
+	if claimed.EventType != worlds.EventTypeRateAcquired || protocol.Unmarshal(claimed.Data, &acquired) != nil || *acquired.CreatedSlot != slot || *acquired.AcquireAt != *created.AcquireAt {
 		t.Fatalf("claim = %s %s", claimed.EventType, claimed.Data)
 	}
-	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", worlds.DataRateAcquired{CreatedSlot: &slot}); !errors.Is(err, worlds.ErrEntityConflict) {
+	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", protocol.RateAcquiredData{CreatedSlot: &slot}); !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("second claim = %v", err)
 	}
 	other := uint64(1)
-	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_c", worlds.DataRateAcquired{CreatedSlot: &other}); !errors.Is(err, worlds.ErrEntityConflict) {
+	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_c", protocol.RateAcquiredData{CreatedSlot: &other}); !errors.Is(err, worlds.ErrEntityConflict) {
 		t.Fatalf("claim of another event = %v", err)
 	}
 }
@@ -579,7 +580,7 @@ func TestRateWritesAreRefused(t *testing.T) {
 	ctx := context.Background()
 	runID := startRun(t, world, "")
 	deadline := time.Now().Add(time.Hour)
-	data, _ := worlds.MarshalEventData(worlds.EventTypeRateCreated, rateCreated("key", time.Second, deadline))
+	data, _ := protocol.Marshal(rateCreated("key", time.Second, deadline))
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band rate_created = %v", err)
 	}
@@ -590,7 +591,7 @@ func TestRateWritesAreRefused(t *testing.T) {
 	reserved.AllowReservedKey = true
 	committed, err := writeInBand(t, world, runID, worlds.EventTypeRateCreated, "rate_reserved", reserved)
 	var fields map[string]any
-	if err != nil || worlds.UnmarshalEventData(committed.EventType, committed.Data, &fields) != nil || fields["allowReservedKey"] != nil {
+	if err != nil || protocol.Unmarshal(committed.Data, &fields) != nil || fields["allowReservedKey"] != nil {
 		t.Fatalf("allowed reserved key = %s err=%v, want a committed event without the opt-in", committed.Data, err)
 	}
 	invalid := rateCreated("key", time.Second, deadline)
@@ -598,7 +599,7 @@ func TestRateWritesAreRefused(t *testing.T) {
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateCreated, "rate", invalid); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("limit 0 = %v", err)
 	}
-	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateFailed, "rate", worlds.DataRateFailed{Reason: "max_wait"}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateFailed, "rate", protocol.RateFailedData{Reason: "max_wait"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("rate_failed = %v", err)
 	}
 	older := startRun(t, world, "")
@@ -633,7 +634,7 @@ func TestRateEventsInBatch(t *testing.T) {
 	tat := rateTat(t, world, "key")
 	// A refused outcome bars the rate limit write behind it.
 	result, err = batchInBand(t, world, runID,
-		batchEvent(t, worlds.EventTypeStepCompleted, "step_missing", worlds.DataStepResult{}),
+		batchEvent(t, worlds.EventTypeStepCompleted, "step_missing", protocol.StepResultData{}),
 		batchEvent(t, worlds.EventTypeRateCreated, "rate_c", rateCreated("key", time.Hour, deadline)),
 	)
 	if err != nil {
@@ -648,8 +649,8 @@ func TestRateEventsInBatch(t *testing.T) {
 }
 
 // rateCreated returns a rate_created request on key of one call per period.
-func rateCreated(key string, period time.Duration, deadline time.Time) worlds.DataRateCreated {
-	return worlds.DataRateCreated{Key: key, Limit: 1, PeriodMs: uint64(period.Milliseconds()), ExpiresAt: deadline.UTC(), CreatorMessageID: "msg_creator"}
+func rateCreated(key string, period time.Duration, deadline time.Time) protocol.RateCreatedData {
+	return protocol.RateCreatedData{Key: key, Limit: 1, PeriodMs: uint64(period.Milliseconds()), ExpiresAt: protocol.Timestamp(deadline.UTC().UnixMilli()), CreatorMessageID: "msg_creator"}
 }
 
 // rateTat returns key's stored tat in microseconds.
@@ -672,7 +673,7 @@ func batchInBand(t *testing.T, world *World, runID worlds.RunID, events ...world
 // batchEvent returns an event of data to append in a batch.
 func batchEvent(t *testing.T, eventType worlds.EventType, correlationID string, data any) worlds.EventsCreateRequest {
 	t.Helper()
-	encoded, err := worlds.MarshalEventData(eventType, data)
+	encoded, err := protocol.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
 	}

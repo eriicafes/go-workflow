@@ -13,6 +13,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/webhook"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func TestWebhookURLIsTheSDKRoute(t *testing.T) {
@@ -36,7 +37,7 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		data, err := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: token, IsWebhook: webhook, Metadata: encoded})
+		data, err := protocol.Marshal(protocol.HookCreatedData{Token: token, IsWebhook: webhook, Metadata: encoded})
 		if err != nil {
 			t.Fatal(err)
 		}

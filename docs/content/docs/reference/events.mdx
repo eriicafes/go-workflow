@@ -34,31 +34,29 @@ Event IDs encode the event's **slot**, its 1-based position in the log.
 
 An event's `Data` is the CBOR the native core writes, which Worlds store and
 return as they got it: a map with the Workflow SDK's fields, payloads as byte
-strings, and times as Unix milliseconds. The types below, defined with their
-helpers in `worlds/event_data.go`, and the rate and lock ones in
-`worlds/rate_limits.go` and `worlds/lock_entries.go`, are its JSON view, which the
-Vercel World and World Remote's RPC carry. `worlds.MarshalEventData` and
-`worlds.UnmarshalEventData` convert a type to and from `Data`, and
-`worlds.EventDataJSON` and `worlds.EventDataFromJSON` convert the JSON text.
+strings, and times as CBOR times. The core's Go package,
+`github.com/eriicafes/workflow-sdk-native/go/protocol`, has a type for each,
+which `protocol.Marshal` and `protocol.Unmarshal` convert to and from `Data`.
 Each type keeps its payload in one named field:
 
 | Type | Events | Payload field |
 | --- | --- | --- |
-| `DataRunCreated` | `run_created` | `input` |
-| `DataStepCreated` | `step_created` | `input` |
-| `DataStepStarted` | `step_started` | `input`, on the one that creates an inline step |
-| `DataStepResult` | `step_completed` | `result` |
-| `DataStepResult` | `step_retrying`, `step_failed` | `error` |
-| `DataRunCompleted` | `run_completed` | `output` |
-| `DataRunFailed` | `run_failed` | `error` |
-| `DataHookCreated` | `hook_created`, `hook_conflict` | `metadata` |
-| `DataHookReceived` | `hook_received` | `payload` |
-| `DataHookDisposed` | `hook_disposed` | |
-| `DataRunCancelled` | `run_cancelled` | |
-| `DataWaitCreated` | `wait_created` | |
-| `DataAttrSet` | `attr_set` | |
-| `DataRateCreated`, `DataRateAcquired`, `DataRateFailed` | `rate_created`, `rate_acquired`, `rate_failed` | |
-| `DataLockCreated`, `DataLockAcquired`, `DataLockReleased`, `DataLockFailed` | `lock_created`, `lock_acquired`, `lock_released`, `lock_failed` | |
+| `RunCreatedData` | `run_created` | `input` |
+| `StepCreatedData` | `step_created` | `input` |
+| `StepStartedData` | `step_started` | `input`, on the one that creates an inline step |
+| `StepResultData` | `step_completed` | `result` |
+| `StepResultData` | `step_retrying`, `step_failed` | `error` |
+| `RunCompletedData` | `run_completed` | `output` |
+| `RunFailedData` | `run_failed` | `error` |
+| `HookCreatedData` | `hook_created` | `metadata` |
+| `HookConflictData` | `hook_conflict` | |
+| `HookReceivedData` | `hook_received` | `payload` |
+| `HookDisposedData` | `hook_disposed` | |
+| `RunCancelledData` | `run_cancelled` | |
+| `WaitCreatedData`, `WaitCompletedData` | `wait_created`, `wait_completed` | |
+| `AttrSetData` | `attr_set` | |
+| `RateCreatedData`, `RateAcquiredData`, `RateFailedData` | `rate_created`, `rate_acquired`, `rate_failed` | |
+| `LockCreatedData`, `LockAcquiredData`, `LockReleasedData`, `LockFailedData` | `lock_created`, `lock_acquired`, `lock_released`, `lock_failed` | |
 
 Metadata fields are the SDK's: every step event records `stepName`, a
 `step_created` whether the step is `inline` and the `creatorMessageId` of the

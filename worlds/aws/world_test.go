@@ -23,6 +23,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/worlds"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/oklog/ulid/v2"
 )
 
@@ -595,11 +596,21 @@ var runLimits = worlds.NewRunID()
 // TestMain compiles the native core before any test's deadline starts.
 func TestMain(m *testing.M) { nativecoretest.Main(m) }
 
-// jsonData returns event Data of eventType from its JSON view.
-func jsonData(eventType worlds.EventType, text string) []byte {
-	data, err := worlds.EventDataFromJSON(eventType, []byte(text))
+// marshalData returns value, an event's data as its protocol type, as a World
+// holds it. Data already encoded, or none, is returned as it is.
+func marshalData(value any) []byte {
+	switch value := value.(type) {
+	case nil:
+		return nil
+	case []byte:
+		return value
+	}
+	data, err := protocol.Marshal(value)
 	if err != nil {
 		panic(err)
 	}
 	return data
 }
+
+// timeOf returns the time at names.
+func timeOf(at protocol.Timestamp) time.Time { return time.UnixMilli(int64(at)).UTC() }

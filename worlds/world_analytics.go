@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 const (
@@ -507,9 +509,9 @@ func (a LogAnalytics) waits(ctx context.Context, runID RunID) ([]AnalyticsWait, 
 		switch event.EventType {
 		case EventTypeWaitCreated:
 			wait := AnalyticsWait{RunID: runID, WaitID: WaitID(event.CorrelationID), Status: WaitStatusWaiting, CreatedAt: event.CreatedAt, UpdatedAt: event.CreatedAt}
-			var created DataWaitCreated
-			if UnmarshalEventData(event.EventType, event.Data, &created) == nil && !created.ResumeAt.IsZero() {
-				wait.ResumeAt = &created.ResumeAt
+			var created protocol.WaitCreatedData
+			if protocol.Unmarshal(event.Data, &created) == nil {
+				wait.ResumeAt = optionalTime(&created.ResumeAt)
 			}
 			index[event.CorrelationID] = len(waits)
 			waits = append(waits, wait)
@@ -551,34 +553,34 @@ func analyticsEvent(run Run, event Event) AnalyticsEvent {
 	}
 	switch event.EventType {
 	case EventTypeStepCreated:
-		var created DataStepCreated
-		_ = UnmarshalEventData(event.EventType, event.Data, &created)
+		var created protocol.StepCreatedData
+		_ = protocol.Unmarshal(event.Data, &created)
 		summary.StepName = created.StepName
 	case EventTypeStepStarted:
-		var started DataStepStarted
-		_ = UnmarshalEventData(event.EventType, event.Data, &started)
+		var started protocol.StepStartedData
+		_ = protocol.Unmarshal(event.Data, &started)
 		summary.StepName = started.StepName
 	case EventTypeStepCompleted, EventTypeStepFailed, EventTypeStepRetrying:
-		var result DataStepResult
-		_ = UnmarshalEventData(event.EventType, event.Data, &result)
-		summary.StepName, summary.RetryAfter = result.StepName, result.RetryAfter
+		var result protocol.StepResultData
+		_ = protocol.Unmarshal(event.Data, &result)
+		summary.StepName, summary.RetryAfter = result.StepName, optionalTime(result.RetryAfter)
 	case EventTypeWaitCreated:
-		var created DataWaitCreated
-		if UnmarshalEventData(event.EventType, event.Data, &created) == nil && !created.ResumeAt.IsZero() {
-			summary.ResumeAt = &created.ResumeAt
+		var created protocol.WaitCreatedData
+		if protocol.Unmarshal(event.Data, &created) == nil {
+			summary.ResumeAt = optionalTime(&created.ResumeAt)
 		}
 	case EventTypeWaitCompleted:
-		var completed DataWaitCompleted
-		_ = UnmarshalEventData(event.EventType, event.Data, &completed)
-		summary.ResumeAt = completed.ResumeAt
+		var completed protocol.WaitCompletedData
+		_ = protocol.Unmarshal(event.Data, &completed)
+		summary.ResumeAt = optionalTime(completed.ResumeAt)
 	case EventTypeHookCreated:
-		var created DataHookCreated
-		if UnmarshalEventData(event.EventType, event.Data, &created) == nil {
+		var created protocol.HookCreatedData
+		if protocol.Unmarshal(event.Data, &created) == nil {
 			summary.IsWebhook, summary.IsSystem = &created.IsWebhook, &created.IsSystem
 		}
 	case EventTypeRunFailed:
-		var failed DataRunFailed
-		_ = UnmarshalEventData(event.EventType, event.Data, &failed)
+		var failed protocol.RunFailedData
+		_ = protocol.Unmarshal(event.Data, &failed)
 		summary.ErrorCode = failed.ErrorCode
 	}
 	return summary
@@ -596,8 +598,8 @@ func analyticsHooks(events []Event) []AnalyticsHook {
 			if event.EventType == EventTypeHookConflict {
 				hook.Status = AnalyticsHookConflict
 			}
-			var created DataHookCreated
-			if UnmarshalEventData(event.EventType, event.Data, &created) == nil {
+			var created protocol.HookCreatedData
+			if protocol.Unmarshal(event.Data, &created) == nil {
 				hook.IsWebhook, hook.IsSystem = created.IsWebhook, created.IsSystem
 			}
 			index[event.CorrelationID] = len(hooks)

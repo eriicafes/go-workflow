@@ -24,10 +24,10 @@ func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
 	const n = 15
 	createLocksAndHooks(t, world, holder, n)
 	// lock_9's call is released last, by a reclaim.
-	if _, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", worlds.DataLockCreated{Key: "key_9", Concurrency: 1, LeaseTTLMs: 60_000}); err != nil {
+	if _, err := inBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", protocol.LockCreatedData{Key: "key_9", Concurrency: 1, LeaseTtlMs: 60_000}); err != nil {
 		t.Fatal(err)
 	}
-	ended, err := inBand(t, world, holder, worlds.EventTypeRunCompleted, "", worlds.DataRunCompleted{})
+	ended, err := inBand(t, world, holder, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,11 +56,11 @@ func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
 func createLocksAndHooks(t *testing.T, world *World, runID worlds.RunID, n int) {
 	t.Helper()
 	for index := range n {
-		call := worlds.DataLockCreated{Key: fmt.Sprintf("key_%d", index), Concurrency: 1, LeaseTTLMs: 60_000}
+		call := protocol.LockCreatedData{Key: fmt.Sprintf("key_%d", index), Concurrency: 1, LeaseTtlMs: 60_000}
 		if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, fmt.Sprintf("lock_%d", index), call); err != nil {
 			t.Fatal(err)
 		}
-		hook := worlds.DataHookCreated{Token: fmt.Sprintf("token_%s_%d", runID, index)}
+		hook := protocol.HookCreatedData{Token: fmt.Sprintf("token_%s_%d", runID, index)}
 		if _, err := inBand(t, world, runID, worlds.EventTypeHookCreated, fmt.Sprintf("hook_%d", index), hook); err != nil {
 			t.Fatal(err)
 		}
@@ -73,7 +73,7 @@ func createLocksAndHooks(t *testing.T, world *World, runID worlds.RunID, n int) 
 func endAlone(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
 	stopped := &stopsAfterCommit{World: world}
-	if _, err := runtime.CreateEvent(context.Background(), stopped, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID))}); err != nil || stopped.reclaim == nil {
+	if _, err := runtime.CreateEvent(context.Background(), stopped, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: marshalData(protocol.RunCompletedData{})}, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID))}); err != nil || stopped.reclaim == nil {
 		t.Fatalf("end err = %v reclaim = %v, want a reclaim left", err, stopped.reclaim)
 	}
 }
