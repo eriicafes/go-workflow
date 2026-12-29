@@ -30,7 +30,7 @@ func connectServer(t *testing.T) *remoteworld.World {
 	if url == "" {
 		t.Skip("WORLD_REMOTE_SERVER is not set")
 	}
-	world, err := remoteworld.Connect(t.Context(), rpc.NewClient(url, rpc.WithToken(os.Getenv("WORKFLOW_REMOTE_TOKEN"))), remoteworld.Config{BaseURL: "https://app.example.com"})
+	world, err := remoteworld.Connect(t.Context(), rpc.NewClient(url, rpc.WithToken(os.Getenv("WORKFLOW_REMOTE_TOKEN"))), remoteworld.Config{PublicURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}

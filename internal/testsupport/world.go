@@ -21,8 +21,8 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// BaseURL is the base URL of the World's runs.
-const BaseURL = "http://localhost:3000"
+// PublicURL is the public URL of the World's runs.
+const PublicURL = "http://localhost:3000"
 
 // DeploymentID is the deployment the World's runs are created on.
 const DeploymentID = "dpl_test"
@@ -95,7 +95,7 @@ func New(t testing.TB, executor worlds.Executor, options ...Option) *AppendOnlyW
 		w.executor = worlds.Functions{}
 	}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
-	w.runtime = worldkit.NewRuntime(w, worldkit.WithBaseURL(BaseURL))
+	w.runtime = worldkit.NewRuntime(w, worldkit.WithPublicURL(PublicURL))
 	w.queue.inflight = map[string]string{}
 	w.queue.gates = map[string]chan struct{}{}
 	t.Cleanup(func() { _ = w.Close() })

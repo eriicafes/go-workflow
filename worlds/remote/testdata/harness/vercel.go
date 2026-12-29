@@ -36,7 +36,7 @@ const vercelLease = 5 * time.Minute
 // Vercel Queues, which push deliveries to a deployment, are played by a local
 // queue that pushes them to the World's queue handler. HARNESS_UNENCRYPTED,
 // when set, gives runs no keys.
-func openVercel(ctx context.Context, baseURL string, executor worlds.Executor) (worlds.World, func(), error) {
+func openVercel(ctx context.Context, publicURL string, executor worlds.Executor) (worlds.World, func(), error) {
 	token := os.Getenv("WORKFLOW_VERCEL_AUTH_TOKEN")
 	if token == "" {
 		return nil, nil, errors.New("harness: set WORKFLOW_VERCEL_AUTH_TOKEN for the Vercel World")
@@ -49,7 +49,7 @@ func openVercel(ctx context.Context, baseURL string, executor worlds.Executor) (
 	queue := &localQueue{}
 	server := httptest.NewServer(queue)
 	config := vercelworld.Config{
-		BaseURL:      baseURL,
+		PublicURL:    publicURL,
 		QueueURL:     server.URL + "/api/v3",
 		Topic:        "workflow",
 		Token:        token,

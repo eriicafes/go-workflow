@@ -64,7 +64,7 @@ const WebhookPath = "/.well-known/workflow/v1/webhook/"
 
 func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime
 func WithConcurrency(n int) RuntimeOption
-func WithBaseURL(baseURL string) RuntimeOption
+func WithPublicURL(publicURL string) RuntimeOption
 func Webhook(world worlds.World) http.Handler
 func WithHealthCheck(world worlds.World, handler http.Handler) http.Handler
 func HealthCheck(ctx context.Context, world worlds.World, options HealthCheckOptions) (HealthCheckResult, error)
@@ -95,9 +95,9 @@ memory grows with the payloads its deliveries hold and is never given back,
 so one whose memory grew past 8 MiB is closed rather than kept. A delivery
 beyond them waits for one, unless none of them has been called for 50 ms, as
 when each runs a step that waits for another run; it then runs on an instance
-of its own. `WithBaseURL` sets the app's absolute public URL, which runs make webhook URLs
-under, `<BaseURL>/.well-known/workflow/v1/webhook/<token>`, and report in
-their metadata. Each World passes its own `Config.BaseURL`.
+of its own. `WithPublicURL` sets the app's absolute public URL, which runs make webhook URLs
+under, `<PublicURL>/.well-known/workflow/v1/webhook/<token>`, and report in
+their metadata. Each World passes its own `Config.PublicURL`.
 
 `Webhook` serves the webhook requests of a World's runs; mount it at
 `WebhookPath+"{token}"`. `WithHealthCheck` wraps an app's flow route, mounted

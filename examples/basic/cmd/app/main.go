@@ -47,8 +47,8 @@ func main() {
 
 // openWorld returns the World the app schedules runs with. A local world is
 // also mounted on mux, so the web UI and webhooks can reach it under
-// baseURL, the app's URL.
-func openWorld(mux *http.ServeMux, baseURL string) (workflow.World, func() error, error) {
+// publicURL, the app's URL.
+func openWorld(mux *http.ServeMux, publicURL string) (workflow.World, func() error, error) {
 	if cmp.Or(os.Getenv("ENVIRONMENT"), "development") != "development" {
 		client := rpc.NewClient(cmp.Or(os.Getenv("WORKFLOW_URL"), "http://localhost:8081/v1/workflow"))
 		world, err := remoteworld.Connect(context.Background(), client, remoteworld.Config{})
@@ -59,16 +59,12 @@ func openWorld(mux *http.ServeMux, baseURL string) (workflow.World, func() error
 	}
 
 	registry := workflow.Registered()
-
-	world, err := localworld.Open(localworld.Config{
-		DataDir: ".workflows",
-		BaseURL: cmp.Or(os.Getenv("WORKFLOWS_LOCAL_BASE_URL"), baseURL),
-	}, registry)
+	world, err := localworld.Open(context.Background(), localworld.Config{
+		Executor:  registry,
+		DataDir:   ".workflows",
+		PublicURL: cmp.Or(os.Getenv("WORKFLOW_PUBLIC_URL"), publicURL),
+	})
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := world.Prepare(context.Background()); err != nil {
-		_ = world.Close()
 		return nil, nil, err
 	}
 	mux.Handle("/v1/workflow/", remoteworld.Serve(world, remoteworld.WithoutToken()))

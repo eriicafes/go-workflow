@@ -4,26 +4,22 @@
 (`@workflow/world-local`), for development and single-machine deployments. It stores runs, events, steps,
 waits, hooks, and stream chunks in a SQLite database, `world.db` in its data
 directory, and delivers queued work from an in-memory queue: in process with
-the executor `Open` is given, or, with a nil executor, to the app's flow route,
-which `Handler` serves, mounted at `worldkit.BasePath`.
+`Config.Executor`, or, without one, to the flow route of the app at
+`Config.BaseURL`, which `Handler` serves, mounted at `worldkit.BasePath`.
 
 ```go
 registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, registry)
+world, err := localworld.Open(ctx, localworld.Config{Executor: registry, DataDir: ".workflows"})
 if err != nil {
 	return err
 }
 defer world.Close()
 
-if err := world.Prepare(ctx); err != nil {
-	return err
-}
-
 ctx = workflow.NewContext(ctx, world)
 ```
 
-`Prepare` opens the database, begins delivering queued work, and queues the
+`Open` opens the database, begins delivering queued work, and queues the
 active runs of the World's tag again, since a restart lost their queued
 messages. Several processes may share a data directory: the database
 serializes their writes.

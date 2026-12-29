@@ -78,24 +78,6 @@ func (w *World) recoverableRuns(ctx context.Context) ([]recoveryRun, error) {
 	})
 }
 
-// recoverOnce recovers the active runs unless Config.DisableRecoverActiveRuns or the
-// World already did.
-func (w *World) recoverOnce(ctx context.Context) error {
-	if w.disableRecoverActiveRuns {
-		return nil
-	}
-	w.recovery.Lock()
-	defer w.recovery.Unlock()
-	if w.recovered {
-		return nil
-	}
-	if err := w.recoverActiveRuns(ctx); err != nil {
-		return err
-	}
-	w.recovered = true
-	return nil
-}
-
 // recoveryRun is an active run startup recovery queues a flow for.
 type recoveryRun struct {
 	runID        worlds.RunID

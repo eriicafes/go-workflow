@@ -278,7 +278,7 @@ func TestQueueBatchSendsOneRequestPerDestination(t *testing.T) {
 		_ = json.NewEncoder(writer).Encode(map[string]any{"results": results})
 	}))
 	t.Cleanup(server.Close)
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", QueueURL: server.URL + "/api/v3", Topic: "workflow", DeploymentID: "dpl_1"})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", QueueURL: server.URL + "/api/v3", Topic: "workflow", DeploymentID: "dpl_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +499,7 @@ func TestSendRetryDelay(t *testing.T) {
 }
 
 func TestOIDCTokenEnv(t *testing.T) {
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", Topic: "workflow"})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", Topic: "workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +672,7 @@ func readRequestBody(request *http.Request) string {
 // newQueueWorld returns a World whose Vercel Queues requests go to server.
 func newQueueWorld(t *testing.T, server *recorder) *World {
 	t.Helper()
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", QueueURL: server.server.URL + "/api/v3", Topic: "workflow"})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", QueueURL: server.server.URL + "/api/v3", Topic: "workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -992,7 +992,7 @@ func batchInput(workflowName string, items ...worlds.QueueBatchItem) worlds.Queu
 }
 
 func TestWorldWithoutATopicPublishesToItsQueuesTopic(t *testing.T) {
-	world, err := New(Config{BaseURL: "https://app.example.com"})
+	world, err := New(Config{PublicURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -104,7 +104,7 @@ go tool workflow local ./internal/orders
 | Flag | Description |
 | --- | --- |
 | `-addr` | The address the World is served at. Defaults to `localhost:9100`. |
-| `-base-url` | The public URL that webhook URLs are made under. Defaults to `http://` and the address. |
+| `-public-url` | The public URL that webhook URLs are made under. Defaults to `http://` and the address. |
 | `-data-dir` | The World's data directory. Defaults to `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data`. |
 | `-tags` | The build tags to build the process with. |
 | `-o` | Writes the process's binary to a file, in place of running it. |
@@ -124,7 +124,7 @@ import (
 	"github.com/eriicafes/go-workflow"
 )
 
-world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, workflow.Registered())
+world, err := localworld.Open(ctx, localworld.Config{Executor: workflow.Registered(), DataDir: ".workflows"})
 ```
 
 The World entry points that execute deliveries refuse a registry that holds
@@ -163,7 +163,7 @@ linked workflow:
 registry := new(workflow.Registry)
 workflow.Register(registry, generateReport)
 workflow.RegisterStep(registry, render)
-world, err := localworld.Open(localworld.Config{DataDir: t.TempDir()}, registry)
+world, err := localworld.Open(ctx, localworld.Config{Executor: registry, DataDir: t.TempDir()})
 ```
 
 ## Checks

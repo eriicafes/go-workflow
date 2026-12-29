@@ -130,14 +130,11 @@ database in a local directory and delivers work in-process, so it needs no
 database server or worker.
 
 ```go
-world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, workflow.Registered())
+world, err := localworld.Open(ctx, localworld.Config{Executor: workflow.Registered(), DataDir: ".workflows"})
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
-if err := world.Prepare(ctx); err != nil {
-	log.Fatal(err)
-}
 
 ctx = workflow.NewContext(ctx, world)
 run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "workflows"})
@@ -155,8 +152,8 @@ handle reads and controls the run with `Value`, `Status`, `Cancel`, and
 
 | Package | Storage and delivery | Entry points |
 | --- | --- | --- |
-| [`worlds/local`](worlds/local) | SQLite, in-process delivery | `World.Prepare` |
-| [`worlds/postgres`](worlds/postgres) | PostgreSQL, Graphile Worker jobs | `World.Start` |
+| [`worlds/local`](worlds/local) | SQLite, in-memory queue | `localworld.Open` |
+| [`worlds/postgres`](worlds/postgres) | PostgreSQL, Graphile Worker jobs | `postgresworld.Open` |
 | [`worlds/vercel`](worlds/vercel) | Vercel workflow storage, Vercel Queues | `vercelworld.Flow` |
 | [`worlds/aws`](worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | `awsworld.Flow` |
 
@@ -168,25 +165,28 @@ SDK's `/.well-known/workflow/v1/webhook/{token}`, `worldkit.WebhookPath+"{token}
 `Flow` executes the deliveries of a World that delivers over HTTP or a queue.
 The local, Postgres and remote Worlds also export `Handler(world, executor)`,
 which serves both routes; mount it at `worldkit.BasePath`.
-`Config.BaseURL` is the app's public URL, such as `https://app.example.com`,
+`Config.PublicURL` is the app's public URL, such as `https://app.example.com`,
 which webhook URLs are made under. The local and Postgres Worlds default it to
-`http://localhost:$PORT`, or port 3000, the Vercel World to
+`https://$VERCEL_URL`, or `http://localhost:$PORT`, the Vercel World to
 `https://$VERCEL_URL`, and the AWS and remote Worlds require it.
 
 ### Postgres
 
-Any number of application and worker processes share one database. `Start`
-executes deliveries in the background until ctx ends or the World closes.
+Any number of application and worker processes share one database. A World
+with an `Executor` executes deliveries in the background until it closes, one with
+a `BaseURL` posts them to the app's flow route, and one with neither leaves them
+to other processes.
 
 ```go
-world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: "https://app.example.com", ConnectionString: os.Getenv("DATABASE_URL")}, workflow.Registered())
+world, err := postgresworld.Open(ctx, postgresworld.Config{
+	Executor:         workflow.Registered(),
+	PublicURL:        "https://app.example.com",
+	ConnectionString: os.Getenv("DATABASE_URL"),
+})
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
-if err := world.Start(ctx); err != nil {
-	log.Fatal(err)
-}
 
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", remoteworld.Serve(world))
@@ -230,7 +230,7 @@ the table, queues, scheduler group, and IAM policies, and
 `awsworld.CreateTable` creates the table for tests and DynamoDB Local.
 
 ```go
-world, err := awsworld.New(awsworld.Config{BaseURL: os.Getenv("WORKFLOW_BASE_URL"), TableName: os.Getenv("WORKFLOW_TABLE"), QueueURL: os.Getenv("WORKFLOW_QUEUE_URL")}, dynamodb.NewFromConfig(cfg), sqs.NewFromConfig(cfg))
+world, err := awsworld.New(awsworld.Config{PublicURL: os.Getenv("WORKFLOW_PUBLIC_URL"), TableName: os.Getenv("WORKFLOW_TABLE"), QueueURL: os.Getenv("WORKFLOW_QUEUE_URL")}, dynamodb.NewFromConfig(cfg), sqs.NewFromConfig(cfg))
 if err != nil {
 	log.Fatal(err)
 }

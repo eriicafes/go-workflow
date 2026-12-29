@@ -55,7 +55,7 @@ var greeter = func() *workflow.Registry {
 
 func TestAWorkflowRunsOnARemoteWorld(t *testing.T) {
 	app, served := serve(t, nil)
-	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{BaseURL: "https://app.example.com"})
+	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{PublicURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestTheWorldSendsItsHeader(t *testing.T) {
 
 func TestRunsRecordTheAppsDeployment(t *testing.T) {
 	app, served := serve(t, nil)
-	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{BaseURL: "https://app.example.com", DeploymentID: "dpl_a"})
+	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{PublicURL: "https://app.example.com", DeploymentID: "dpl_a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestWorldVectors(t *testing.T) {
 		served := testsupport.New(t, nil, testsupport.WithClock(now))
 		server := httptest.NewServer(remoteworld.Serve(served, remoteworld.WithoutToken()))
 		t.Cleanup(server.Close)
-		world, err := remoteworld.Connect(context.Background(), rpc.NewClient(server.URL+basePath), remoteworld.Config{BaseURL: "https://app.example.com"})
+		world, err := remoteworld.Connect(context.Background(), rpc.NewClient(server.URL+basePath), remoteworld.Config{PublicURL: "https://app.example.com"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -344,7 +344,7 @@ func startServer(t *testing.T, mode mode) *server {
 
 func (s *server) connect(t *testing.T) *remoteworld.World {
 	t.Helper()
-	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(s.url), remoteworld.Config{BaseURL: "https://app.example.com"})
+	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(s.url), remoteworld.Config{PublicURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}

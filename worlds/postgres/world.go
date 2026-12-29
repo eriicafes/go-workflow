@@ -1,8 +1,9 @@
 // Package postgresworld implements a World on PostgreSQL, for production
 // deployments where any number of application and worker processes share one
-// database. Deliveries are Graphile Worker jobs, which the processes that
-// call Start claim and execute in process with the executor Open is given,
-// or, without one, post to the app's flow route, which Flow serves.
+// database. Deliveries are Graphile Worker jobs, which the workers of a World
+// with a Config.Executor execute in process, and those of one with a
+// Config.BaseURL post to the app's flow route, which Flow serves. A World with
+// neither runs no workers, and leaves its deliveries to other processes.
 package postgresworld
 
 import (
@@ -10,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"strconv"
@@ -17,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/flowroute"
+	"github.com/eriicafes/go-workflow/internal/appurl"
 	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
@@ -49,18 +51,28 @@ var keyList = worlds.EncryptionKeyList{World: "Postgres", Env: "WORKFLOW_POSTGRE
 
 // Config configures the Postgres World.
 type Config struct {
-	// BaseURL is the app's absolute public URL, its origin and any base
-	// path, which webhook URLs are made under. Empty uses
-	// http://localhost:$PORT, or port 3000 when PORT is unset.
+	// Executor executes deliveries in this process, such as
+	// workflow.Registered().
+	Executor worlds.Executor
+	// BaseURL is the URL of the app that serves the flow route, its origin
+	// and any base path, which a World without an Executor posts deliveries
+	// to at worldkit.FlowPath. It need only be reachable from this process.
+	// Empty uses WORKFLOW_LOCAL_BASE_URL.
 	BaseURL string
-	// FlowURL is the absolute URL of the app's flow route, which a World
-	// opened without an executor posts deliveries to. Empty uses
-	// worldkit.FlowPath under WORKFLOW_LOCAL_BASE_URL, or under
-	// http://localhost:$PORT and BaseURL's path.
-	FlowURL string
-	// ConnectionString is the PostgreSQL connection string, used by Open and
-	// ignored by New. Empty uses WORKFLOW_POSTGRES_URL, or DATABASE_URL.
+	// PublicURL is the app's absolute public URL, its origin and any base
+	// path, which webhook URLs are made under. Empty uses
+	// https://$VERCEL_URL, or http://localhost:$PORT, with port 3000 when
+	// PORT is unset.
+	PublicURL string
+	// SkipWorkers runs no workers in this process, whatever Executor and
+	// BaseURL are. WORKFLOW_POSTGRES_SKIP_WORKERS=1 does too.
+	SkipWorkers bool
+	// ConnectionString is the PostgreSQL connection string. Empty uses
+	// WORKFLOW_POSTGRES_URL, or DATABASE_URL.
 	ConnectionString string
+	// Pool is a connection pool to use in place of ConnectionString's. The
+	// caller keeps owning it, so Close does not close it.
+	Pool *pgxpool.Pool
 	// Schema is the schema the World's tables live in, created when missing.
 	// Empty uses workflow.
 	Schema string
@@ -80,7 +92,7 @@ type Config struct {
 	// or 500ms.
 	PollInterval time.Duration
 	// QueueConcurrency is the most deliveries the World executes at once
-	// once started. Zero uses WORKFLOW_POSTGRES_WORKER_CONCURRENCY, or 50.
+	// Zero uses WORKFLOW_POSTGRES_WORKER_CONCURRENCY, or 50.
 	QueueConcurrency int
 	// JobLockStale is how long the lock of a delivery may go unrenewed
 	// before another process releases it for redelivery. A process renews the
@@ -94,14 +106,14 @@ type Config struct {
 	// chunks. The run's rows are kept and read as expired. Zero uses
 	// WORKFLOW_POSTGRES_DATA_RETENTION_DAYS, or keeps the data. A run created
 	// with $retention "0" loses its data as it finishes, whatever
-	// DataRetention is. Started Worlds enforce it, so every process sharing
+	// DataRetention is. Worlds with workers enforce it, so every process sharing
 	// the database should set the same value.
 	DataRetention time.Duration
 	// MetadataRetention is how long after a run finishes the run and every
 	// row of it are deleted. A run with a hook whose token is still retained
 	// is kept until that retention ends. Zero uses
-	// WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS, or keeps the runs. Started
-	// Worlds enforce it like DataRetention.
+	// WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS, or keeps the runs. Worlds
+	// with workers enforce it like DataRetention.
 	MetadataRetention time.Duration
 	// EncryptionKeys are the root keys run payloads are encrypted with, each
 	// from the run creation time its From names, so a key is rotated by
@@ -128,11 +140,11 @@ type Config struct {
 	// MaxRunEndRecords is the most lock calls closed, lock key states,
 	// hooks and tokens the transaction that ends a run releases; the World
 	// releases the rest in transactions of their own right after it, and a
-	// started World releases what a stopped process left. Zero releases
+	// World with workers releases what a stopped process left. Zero releases
 	// everything in the run's end.
 	MaxRunEndRecords int
 	// DisableRecoverActiveRuns leaves the active runs alone when the World
-	// starts, rather than queueing a flow for each of them again.
+	// opens, rather than queueing a flow for each of them again.
 	DisableRecoverActiveRuns bool
 	// DeploymentID pins each run to the deployment that started it: the
 	// World then executes only the deliveries of its own deployment's runs,
@@ -158,10 +170,11 @@ type Config struct {
 type World struct {
 	qualifier
 	pool     *pgxpool.Pool
-	jobs     *graphile.Queue
 	ownsPool bool
-	baseURL  string
-	flowURL  string
+	jobs     *graphile.Queue
+	// baseURL is Config.BaseURL, or "" when the World posts no deliveries.
+	baseURL   string
+	publicURL string
 	// execute executes a delivery with the World's executor, or posts it to
 	// the flow route.
 	execute func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
@@ -190,8 +203,6 @@ type World struct {
 	limits worlds.StoreLimits
 	// dataRetention is Config.DataRetention.
 	dataRetention time.Duration
-	// disableRecoverActiveRuns is Config.DisableRecoverActiveRuns.
-	disableRecoverActiveRuns bool
 	// deploymentID is Config.DeploymentID, or its default.
 	deploymentID string
 	// deploymentAffinity is Config.DeploymentAffinity, and pinned reports
@@ -200,35 +211,41 @@ type World struct {
 	pinned             bool
 	// clock is Config.Now.
 	clock func() time.Time
-	// recovery guards recovered, which is set once the World recovered the
-	// active runs.
-	recovery  sync.Mutex
-	recovered bool
-	// lifecycle guards started and stop: Start's cancel of the delivery
-	// loop, which workers waits for.
-	lifecycle sync.Mutex
-	started   bool
-	stop      context.CancelFunc
-	workers   sync.WaitGroup
+	// stop cancels the workers, which workers waits for.
+	stop    context.CancelFunc
+	workers sync.WaitGroup
 }
 
-// Open connects to config.ConnectionString, migrates the schema, and returns a World that
-// owns the connection pool and closes it on Close. Once started, the World
-// executes deliveries in process with executor, or posts them to
-// Config.FlowURL when executor is nil. It returns worlds.ErrNoFunctions for
-// an executor that holds no functions (see worlds.CheckExecutor).
-func Open(ctx context.Context, config Config, executor worlds.Executor) (*World, error) {
-	if config.ConnectionString == "" {
-		config.ConnectionString = cmp.Or(os.Getenv("WORKFLOW_POSTGRES_URL"), os.Getenv("DATABASE_URL"))
+// Open connects to the database, migrates its schema, and starts the World's
+// workers when it has any (see Config.Executor, Config.BaseURL and
+// Config.SkipWorkers). They queue a flow for every active run unless
+// Config.DisableRecoverActiveRuns, so a run whose process exited before it
+// queued the run's delivery resumes, then deliver until Close, and enforce
+// Config.DataRetention and Config.MetadataRetention. Runs parked on a hook or
+// a wait are left alone. Any number of Worlds in any number of processes may
+// share one database, and each delivery runs in one of them at a time.
+//
+// Workers that post to a server on this machine start once it accepts
+// connections, so the World may open before the app listens.
+//
+// ctx bounds only the opening. Open returns worlds.ErrNoFunctions for an
+// executor that holds no functions (see worlds.CheckExecutor).
+func Open(ctx context.Context, config Config) (*World, error) {
+	if err := worlds.CheckExecutor(config.Executor); err != nil {
+		return nil, err
 	}
-	if config.ConnectionString == "" {
-		return nil, errors.New("workflow/postgres: URL is required")
+	if config.Pool != nil {
+		return open(ctx, config.Pool, config)
 	}
-	pool, err := pgxpool.New(ctx, config.ConnectionString)
+	url := cmp.Or(config.ConnectionString, os.Getenv("WORKFLOW_POSTGRES_URL"), os.Getenv("DATABASE_URL"))
+	if url == "" {
+		return nil, errors.New("workflow/postgres: Config.ConnectionString or Config.Pool is required")
+	}
+	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		return nil, fmt.Errorf("workflow/postgres: open: %w", err)
 	}
-	world, err := New(ctx, pool, config, executor)
+	world, err := open(ctx, pool, config)
 	if err != nil {
 		pool.Close()
 		return nil, err
@@ -237,27 +254,16 @@ func Open(ctx context.Context, config Config, executor worlds.Executor) (*World,
 	return world, nil
 }
 
-// New migrates the schema in pool's database and returns a World that uses
-// pool, executing deliveries as Open's does. The caller keeps owning pool,
-// so Close does not close it.
-func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds.Executor) (*World, error) {
-	if pool == nil {
-		return nil, errors.New("workflow/postgres: pool is required")
-	}
-	if err := worlds.CheckExecutor(executor); err != nil {
-		return nil, err
-	}
+func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, error) {
 	encryptionKey, err := encryptionKeyFunc(config)
 	if err != nil {
 		return nil, err
 	}
-	baseURL := "http://localhost:" + cmp.Or(os.Getenv("PORT"), "3000")
-	if config.BaseURL != "" {
-		if baseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
-			return nil, err
-		}
+	publicURL, err := appurl.Public(config.PublicURL)
+	if err != nil {
+		return nil, err
 	}
-	flowURL, err := flowroute.LocalURL(config.FlowURL, baseURL)
+	baseURL, err := appurl.Base(config.BaseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -293,10 +299,10 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	// The native core compiles while the schema migrates.
 	nativecore.Preload()
 	schema := newQualifier(cmp.Or(config.Schema, defaultSchema), cmp.Or(config.GraphileSchema, os.Getenv("GRAPHILE_WORKER_SCHEMA"), graphile.DefaultSchema))
-	if err := migrate(ctx, pool, schema); err != nil {
+	if err := migrate(openCtx, pool, schema); err != nil {
 		return nil, err
 	}
-	queueKey, err := loadQueueKey(ctx, pool, schema)
+	queueKey, err := loadQueueKey(openCtx, pool, schema)
 	if err != nil {
 		return nil, err
 	}
@@ -305,75 +311,62 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 		clock = time.Now
 	}
 	world := &World{
-		qualifier:                schema,
-		limits:                   worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, MetadataRetention: metadataRetention},
-		dataRetention:            dataRetention,
-		pool:                     pool,
-		jobs:                     graphile.New(pool, schema.graphileName),
-		baseURL:                  baseURL,
-		flowURL:                  flowURL,
-		queueKey:                 queueKey,
-		encryptionKey:            encryptionKey,
-		interval:                 config.PollInterval,
-		concurrency:              config.QueueConcurrency,
-		jobLockStale:             config.JobLockStale,
-		appPrefix:                config.JobPrefix,
-		jobPrefix:                jobPrefix,
-		flowsTask:                jobPrefix + "flows",
-		delivered:                deliveredKeys{inflight: map[string]chan struct{}{}, completed: map[string]bool{}},
-		notifier:                 newNotifier(pool),
-		disableRecoverActiveRuns: config.DisableRecoverActiveRuns,
-		deploymentID:             cmp.Or(config.DeploymentID, DefaultDeploymentID),
-		deploymentAffinity:       config.DeploymentAffinity,
-		pinned:                   config.DeploymentID != "",
-		clock:                    clock,
+		qualifier:          schema,
+		limits:             worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, MetadataRetention: metadataRetention},
+		dataRetention:      dataRetention,
+		pool:               pool,
+		jobs:               graphile.New(pool, schema.graphileName),
+		baseURL:            baseURL,
+		publicURL:          publicURL,
+		queueKey:           queueKey,
+		encryptionKey:      encryptionKey,
+		interval:           config.PollInterval,
+		concurrency:        config.QueueConcurrency,
+		jobLockStale:       config.JobLockStale,
+		appPrefix:          config.JobPrefix,
+		jobPrefix:          jobPrefix,
+		flowsTask:          jobPrefix + "flows",
+		delivered:          deliveredKeys{inflight: map[string]chan struct{}{}, completed: map[string]bool{}},
+		notifier:           newNotifier(pool),
+		deploymentID:       cmp.Or(config.DeploymentID, DefaultDeploymentID),
+		deploymentAffinity: config.DeploymentAffinity,
+		pinned:             config.DeploymentID != "",
+		clock:              clock,
 	}
-	world.execute = worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.baseURL))}.Execute
-	if executor == nil {
+	var ctx context.Context
+	ctx, world.stop = context.WithCancel(context.WithoutCancel(openCtx))
+	switch {
+	case config.SkipWorkers || os.Getenv("WORKFLOW_POSTGRES_SKIP_WORKERS") == "1" || config.Executor == nil && baseURL == "":
+		slog.Info("workflow/postgres: this process runs no workers; its runs execute in processes that do", "jobPrefix", world.appPrefix, "deploymentId", world.deploymentID)
+		return world, nil
+	case config.Executor != nil:
+		world.execute = worlds.BoundExecutor{Executor: config.Executor, Runtime: worldkit.NewRuntime(world, worldkit.WithPublicURL(publicURL))}.Execute
+	default:
 		world.execute = world.post
+	}
+	if !config.DisableRecoverActiveRuns {
+		if err := world.recoverActiveRuns(openCtx); err != nil {
+			world.Close()
+			return nil, fmt.Errorf("workflow/postgres: recover active runs: %w", err)
+		}
+	}
+	world.workers.Go(func() {
+		if config.Executor != nil || waitForLoopback(ctx, baseURL) {
+			world.work(ctx)
+		}
+	})
+	world.workers.Go(func() { world.maintain(ctx) })
+	if world.dataRetention > 0 || world.limits.MetadataRetention > 0 {
+		world.workers.Go(func() { world.retentionLoop(ctx) })
 	}
 	return world, nil
 }
 
-// Start queues a flow for every active run unless Config.DisableRecoverActiveRuns, so a
-// run whose process exited before it queued the run's delivery resumes, then
-// executes deliveries in the background until ctx is cancelled or the World
-// closes. With Config.DataRetention or Config.MetadataRetention set, it also
-// enforces them. Any number of started Worlds in any number of processes may
-// share one database, and each delivery runs in one of them at a time. A
-// process that only starts and reads runs need not start its World.
-//
-// Runs parked on a hook or a wait are left alone, and a run's recovery flow
-// is queued once while it lives, however many processes start. Starting a
-// started World does nothing.
-func (w *World) Start(ctx context.Context) error {
-	w.lifecycle.Lock()
-	defer w.lifecycle.Unlock()
-	if w.started {
-		return nil
-	}
-	if err := w.recoverOnce(ctx); err != nil {
-		return fmt.Errorf("workflow/postgres: recover active runs: %w", err)
-	}
-	ctx, w.stop = context.WithCancel(ctx)
-	w.started = true
-	w.workers.Go(func() { w.work(ctx) })
-	w.workers.Go(func() { w.maintain(ctx) })
-	if w.dataRetention > 0 || w.limits.MetadataRetention > 0 {
-		w.workers.Go(func() { w.retentionLoop(ctx) })
-	}
-	return nil
-}
-
 // Close stops executing deliveries and waits for those in flight to return,
 // then releases the World's notification connection and closes the
-// connection pool when Open created it.
+// connection pool unless it is Config.Pool.
 func (w *World) Close() {
-	w.lifecycle.Lock()
-	if w.stop != nil {
-		w.stop()
-	}
-	w.lifecycle.Unlock()
+	w.stop()
 	w.workers.Wait()
 	w.announcing.Wait()
 	w.notifier.close()

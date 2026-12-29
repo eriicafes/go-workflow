@@ -93,7 +93,7 @@ holding the workflows and steps of every package the binary imports. Pass it
 to the World or worker that executes deliveries:
 
 ```go
-world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, workflow.Registered())
+world, err := localworld.Open(ctx, localworld.Config{Executor: workflow.Registered(), DataDir: ".workflows"})
 ```
 
 Without directives, register workflow functions by hand: `workflow.Register` registers a
@@ -150,7 +150,7 @@ meta := workflow.GetWorkflowMetadata(ctx)
 log.Printf("workflow %s, run %s, started %s", meta.Name, meta.RunID, meta.StartedAt)
 ```
 
-`URL` is the World's `BaseURL`, the app's public URL, under which the run's
+`URL` is the World's `PublicURL`, the app's public URL, under which the run's
 webhooks are served. `Features.Encryption` reports whether the run's
 payloads are [encrypted](/docs/data). Outside a run it returns the zero
 `WorkflowMetadata`.

@@ -17,7 +17,7 @@ credentials, retry policy, and endpoints.
 
 ```go
 world, err := awsworld.New(awsworld.Config{
-	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"), // required: https://api.example.com, where webhooks are served
+	PublicURL:   os.Getenv("WORKFLOW_PUBLIC_URL"), // required: https://api.example.com, where webhooks are served
 	TableName: os.Getenv("WORKFLOW_TABLE"),
 	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 	Scheduler: &awsworld.SchedulerConfig{ // optional, see below
@@ -322,10 +322,10 @@ conformance suites against it. SQS and Scheduler are faked.
 
 ## Webhooks
 
-Webhook URLs are `<BaseURL>/.well-known/workflow/v1/webhook/<token>`. The
-queue worker runs the workflows that create them, so it needs `BaseURL`: the
+Webhook URLs are `<PublicURL>/.well-known/workflow/v1/webhook/<token>`. The
+queue worker runs the workflows that create them, so it needs `PublicURL`: the
 public URL the route is served under, and `New` requires it. The Terraform
-module's `base_url` passes it to the worker as `WORKFLOW_BASE_URL`.
+module's `public_url` passes it to the worker as `WORKFLOW_PUBLIC_URL`.
 
 Serve the route from a function running `awsworld.Webhook(world)`, publicly
 and with no authorizer: the token in the URL is its authorization. On an API
@@ -355,7 +355,7 @@ resource "aws_lambda_permission" "webhook" {
 module "workflow" {
   source = "github.com/eriicafes/go-workflow//worlds/aws/terraform"
   # ...
-  base_url = "https://api.example.com" # the API's custom domain
+  public_url = "https://api.example.com" # the API's custom domain
 }
 ```
 
@@ -365,14 +365,14 @@ lambda.Start(lambdaurl.Wrap(awsworld.Webhook(world)))
 
 `lambdaurl.Wrap` reads payload format 2.0, which Function URLs and HTTP APIs
 share. A Function URL with auth `NONE` serves the route too, with its URL as
-`base_url`. That URL changes when the Function URL is created again, which
+`public_url`. That URL changes when the Function URL is created again, which
 breaks the webhook URLs of runs in flight, so prefer a custom domain in
 production.
 
 The function receives the path the client requested. Through an API's
 execute-api endpoint, a named stage is part of it, as in
 `/prod/.well-known/...`, and through a custom domain, an API mapping's path
-is, as in `/payments/.well-known/...`. Include that prefix in `base_url`.
+is, as in `/payments/.well-known/...`. Include that prefix in `public_url`.
 `Webhook(world)` reads the token after
 `/.well-known/workflow/v1/webhook/`, and
 `remoteworld.Serve(world)` the method after `/rpc/`, so both serve any prefix.

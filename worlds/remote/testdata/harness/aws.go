@@ -27,7 +27,7 @@ const awsPollers = 16
 // on their usual ports. Pollers hand the queue's messages to the World's
 // queue handler, as Lambda's SQS event source does, and delete the ones it
 // does not report as failed. Closing it deletes the table and the queue.
-func openAWS(ctx context.Context, baseURL string, executor worlds.Executor) (worlds.World, func(), error) {
+func openAWS(ctx context.Context, publicURL string, executor worlds.Executor) (worlds.World, func(), error) {
 	credentials := awsv2.CredentialsProviderFunc(func(context.Context) (awsv2.Credentials, error) {
 		return awsv2.Credentials{AccessKeyID: "test", SecretAccessKey: "test"}, nil
 	})
@@ -54,7 +54,7 @@ func openAWS(ctx context.Context, baseURL string, executor worlds.Executor) (wor
 		return nil, nil, err
 	}
 	queueURL := awsv2.ToString(created.QueueUrl)
-	world, err := awsworld.New(awsworld.Config{BaseURL: baseURL, TableName: name, QueueURL: queueURL}, dynamo, queues)
+	world, err := awsworld.New(awsworld.Config{PublicURL: publicURL, TableName: name, QueueURL: queueURL}, dynamo, queues)
 	if err != nil {
 		deleteQueue(queues, queueURL)
 		deleteTable(dynamo, name)

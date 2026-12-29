@@ -81,7 +81,7 @@ variable "api_role_name" {
   default     = null
 }
 
-variable "base_url" {
-  description = "The app's public URL, such as https://api.example.com, that webhook URLs are made under: where the app serves /.well-known/workflow/v1/webhook/{token}. The AWS World requires it as Config.BaseURL, and environment passes it as WORKFLOW_BASE_URL."
+variable "public_url" {
+  description = "The app's public URL, such as https://api.example.com, that webhook URLs are made under: where the app serves /.well-known/workflow/v1/webhook/{token}. The AWS World requires it as Config.PublicURL, and environment passes it as WORKFLOW_PUBLIC_URL."
   type        = string
 }

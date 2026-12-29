@@ -177,8 +177,8 @@ of requests.
 | Storage failure while waiting for a response | `500 Internal Server Error` |
 | Ownership changes during the request | Retryable `503 Service Unavailable`. The request is not forwarded to the new owner. |
 
-A webhook's URL is `<BaseURL>/.well-known/workflow/v1/webhook/<token>`,
-where `BaseURL` is the World's `Config.BaseURL`, the app's public URL. The
+A webhook's URL is `<PublicURL>/.well-known/workflow/v1/webhook/<token>`,
+where `PublicURL` is the World's `Config.PublicURL`, the app's public URL. The
 token is the only authorization. Serve a World's `Webhook(world)` publicly on
 its own if you need webhooks but want to keep the World private.
 
@@ -202,6 +202,6 @@ mux.Handle("/internal/workflow/", remoteworld.Serve(world))
 ```
 
 Give clients the URL up to `/rpc`, such as
-`https://app.example.com/internal/workflow`. Set the World's `Config.BaseURL` to
+`https://app.example.com/internal/workflow`. Set the World's `Config.PublicURL` to
 the app's public URL, such as `https://app.example.com`, so webhook URLs are
 correct.

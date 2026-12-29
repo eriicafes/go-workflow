@@ -20,7 +20,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -58,6 +57,10 @@ const MaxRedelivery = 15 * time.Minute
 // ErrUnauthorized is the error of a delivery the flow route refused with 401
 // Unauthorized.
 var ErrUnauthorized = errors.New("workflow: the flow route refused the delivery's credentials")
+
+// ErrNoResponse is the error of a delivery that got no complete response, as
+// when nothing listens at the flow route's URL.
+var ErrNoResponse = errors.New("workflow: the flow route did not respond")
 
 // maxDelivery is the largest delivery body Handler reads.
 const maxDelivery = 8 << 20
@@ -142,12 +145,12 @@ func Send(ctx context.Context, client *http.Client, url string, header http.Head
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return worlds.QueueHandlerResult{}, fmt.Errorf("workflow: deliver to %s: %w", url, err)
+		return worlds.QueueHandlerResult{}, fmt.Errorf("%w: %w", ErrNoResponse, err)
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return worlds.QueueHandlerResult{}, fmt.Errorf("workflow: read the delivery response from %s: %w", url, err)
+		return worlds.QueueHandlerResult{}, fmt.Errorf("%w: read the response from %s: %w", ErrNoResponse, url, err)
 	}
 	switch {
 	case response.StatusCode == http.StatusUnauthorized:
@@ -156,32 +159,6 @@ func Send(ctx context.Context, client *http.Client, url string, header http.Head
 		return worlds.QueueHandlerResult{}, fmt.Errorf("workflow: deliver to %s: %s: %s", url, response.Status, bytes.TrimSpace(data[:min(len(data), 512)]))
 	}
 	return outcome(data), nil
-}
-
-// LocalURL returns the flow route URL of an app on this machine:
-// configured, else Path under WORKFLOW_LOCAL_BASE_URL, else Path under
-// http://localhost:$PORT, port 3000 when PORT is unset, and the path of
-// baseURL, the app's public URL.
-func LocalURL(configured, baseURL string) (string, error) {
-	if configured != "" {
-		return worlds.NormalizeBaseURL(configured)
-	}
-	if local := os.Getenv("WORKFLOW_LOCAL_BASE_URL"); local != "" {
-		normalized, err := worlds.NormalizeBaseURL(local)
-		if err != nil {
-			return "", fmt.Errorf("workflow: WORKFLOW_LOCAL_BASE_URL: %w", err)
-		}
-		return normalized + Path, nil
-	}
-	var basePath string
-	if parsed, err := url.Parse(baseURL); err == nil && baseURL != "" {
-		basePath = strings.TrimRight(parsed.EscapedPath(), "/")
-	}
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "3000"
-	}
-	return "http://localhost:" + port + basePath + Path, nil
 }
 
 // NewKey returns a new random queue key: 32 random bytes, base64url without

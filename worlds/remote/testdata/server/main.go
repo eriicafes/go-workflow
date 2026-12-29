@@ -71,11 +71,8 @@ func main() {
 		_ = os.RemoveAll(dir)
 		os.Exit(0)
 	}()
-	world, err := localworld.Open(localworld.Config{DataDir: dir}, executor)
+	world, err := localworld.Open(ctx, localworld.Config{Executor: executor, DataDir: dir})
 	if err != nil {
-		log.Fatal(err)
-	}
-	if err := world.Prepare(ctx); err != nil {
 		log.Fatal(err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

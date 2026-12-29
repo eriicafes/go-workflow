@@ -19,7 +19,7 @@ func TestAWorldWithoutAnExecutorDeliversToTheFlowRoute(t *testing.T) {
 	dir := t.TempDir()
 	delivered := make(chan worlds.QueuePayload, 1)
 	app := httptest.NewUnstartedServer(nil)
-	world, err := Open(Config{DataDir: dir, FlowURL: "http://" + app.Listener.Addr().String() + worldkit.FlowPath}, nil)
+	world, err := Open(context.Background(), Config{DataDir: dir, BaseURL: "http://" + app.Listener.Addr().String()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,9 +34,6 @@ func TestAWorldWithoutAnExecutorDeliversToTheFlowRoute(t *testing.T) {
 	app.Config.Handler = mux
 	app.Start()
 	t.Cleanup(app.Close)
-	if err := world.Prepare(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() { _ = world.Close() })
 
 	ctx := workflow.NewContext(context.Background(), world)

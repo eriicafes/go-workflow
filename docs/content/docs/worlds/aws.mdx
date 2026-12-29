@@ -30,7 +30,7 @@ if err != nil {
 }
 
 world, err := awsworld.New(awsworld.Config{
-	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"), // required: https://api.example.com, where webhooks are served
+	PublicURL:   os.Getenv("WORKFLOW_PUBLIC_URL"), // required: https://api.example.com, where webhooks are served
 	TableName: os.Getenv("WORKFLOW_TABLE"),
 	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 	Scheduler: &awsworld.SchedulerConfig{ // optional
@@ -73,7 +73,7 @@ lambdaurl.Start(mux)
 
 | Field | Meaning |
 | --- | --- |
-| `BaseURL` | Required. The app's public URL, which webhook URLs are made under. See [webhooks](#webhooks). |
+| `PublicURL` | Required. The app's public URL, which webhook URLs are made under. See [webhooks](#webhooks). |
 | `EncryptionKeys` | Optional. Dated root keys that encrypt runs' payloads, read from `WORKFLOW_AWS_ENCRYPTION_KEYS` when unset. See [encryption](#encryption). |
 | `EncryptionKeyForRun` | Optional. Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `TableName` | Required. DynamoDB table, laid out as `CreateTable` creates it. |
@@ -103,7 +103,7 @@ entry, or under an entry with no key, are stored unencrypted.
 
 ```go
 world, err := awsworld.New(awsworld.Config{
-	BaseURL:   os.Getenv("WORKFLOW_BASE_URL"),
+	PublicURL:   os.Getenv("WORKFLOW_PUBLIC_URL"),
 	TableName: os.Getenv("WORKFLOW_TABLE"),
 	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 	EncryptionKeys: []worlds.EncryptionKeyEntry{
@@ -335,7 +335,7 @@ module "workflow" {
   source = "github.com/eriicafes/go-workflow//worlds/aws/terraform"
 
   name                 = "workflow"
-  base_url             = "https://api.example.com"
+  public_url             = "https://api.example.com"
   worker_function_name = aws_lambda_function.worker.function_name
   worker_role_name     = aws_iam_role.worker.name
   api_role_name        = aws_iam_role.api.name
@@ -354,14 +354,14 @@ resource "aws_lambda_function" "worker" {
 ```
 
 The `environment` output holds `WORKFLOW_TABLE`, `WORKFLOW_QUEUE_URL`,
-`WORKFLOW_BASE_URL`, and, with the scheduler enabled, `WORKFLOW_QUEUE_ARN`, `WORKFLOW_SCHEDULER_GROUP`, and
+`WORKFLOW_PUBLIC_URL`, and, with the scheduler enabled, `WORKFLOW_QUEUE_ARN`, `WORKFLOW_SCHEDULER_GROUP`, and
 `WORKFLOW_SCHEDULER_ROLE_ARN`.
 
 | Input | Default | Description |
 | --- | --- | --- |
 | `name` | `"workflow"` | Prefix for every resource name. |
 | `tags` | `{}` | Tags for every resource. |
-| `base_url` | required | The app's public URL that webhook URLs are made under, passed as `WORKFLOW_BASE_URL`. |
+| `public_url` | required | The app's public URL that webhook URLs are made under, passed as `WORKFLOW_PUBLIC_URL`. |
 | `point_in_time_recovery` | `true` | Table point-in-time recovery. |
 | `deletion_protection` | `true` | Table deletion protection. |
 | `visibility_timeout_seconds` | `360` | Keep above the worker Lambda timeout. |
@@ -423,10 +423,10 @@ The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
 
 ## Webhooks
 
-Webhook URLs are `<BaseURL>/.well-known/workflow/v1/webhook/<token>`. The
-queue worker runs the workflows that create them, so it needs `BaseURL`: the
+Webhook URLs are `<PublicURL>/.well-known/workflow/v1/webhook/<token>`. The
+queue worker runs the workflows that create them, so it needs `PublicURL`: the
 public URL the route is served under, and `New` requires it. The Terraform
-module's `base_url` passes it to the worker as `WORKFLOW_BASE_URL`.
+module's `public_url` passes it to the worker as `WORKFLOW_PUBLIC_URL`.
 
 Serve the route from a function running `awsworld.Webhook(world)`, publicly
 and with no authorizer: the token in the URL is its authorization. On an API
@@ -456,7 +456,7 @@ resource "aws_lambda_permission" "webhook" {
 module "workflow" {
   source = "github.com/eriicafes/go-workflow//worlds/aws/terraform"
   # ...
-  base_url = "https://api.example.com" # the API's custom domain
+  public_url = "https://api.example.com" # the API's custom domain
 }
 ```
 
@@ -466,14 +466,14 @@ lambda.Start(lambdaurl.Wrap(awsworld.Webhook(world)))
 
 `lambdaurl.Wrap` reads payload format 2.0, which Function URLs and HTTP APIs
 share. A Function URL with auth `NONE` serves the route too, with its URL as
-`base_url`. That URL changes when the Function URL is created again, which
+`public_url`. That URL changes when the Function URL is created again, which
 breaks the webhook URLs of runs in flight, so prefer a custom domain in
 production.
 
 The function receives the path the client requested. Through an API's
 execute-api endpoint, a named stage is part of it, as in
 `/prod/.well-known/...`, and through a custom domain, an API mapping's path
-is, as in `/payments/.well-known/...`. Include that prefix in `base_url`.
+is, as in `/payments/.well-known/...`. Include that prefix in `public_url`.
 `Webhook(world)` reads the token after
 `/.well-known/workflow/v1/webhook/`, and
 `remoteworld.Serve(world)` the method after `/rpc/`, so both serve any prefix.

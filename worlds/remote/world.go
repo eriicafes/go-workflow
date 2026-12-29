@@ -8,14 +8,14 @@
 // libraries reaches it through Connect:
 //
 //	client := rpc.NewClient("https://workflows.internal/v1/workflow")
-//	world, err := remoteworld.Connect(ctx, client, remoteworld.Config{BaseURL: "https://app.example.com"})
+//	world, err := remoteworld.Connect(ctx, client, remoteworld.Config{PublicURL: "https://app.example.com"})
 //	if err != nil {
 //		return err
 //	}
 //
 // An app that executes its own runs also serves the deliveries the server's
 // Executor posts to it, and its webhooks, whose URLs are made under
-// Config.BaseURL:
+// Config.PublicURL:
 //
 //	mux.Handle(worldkit.BasePath, remoteworld.Handler(world, workflow.Registered()))
 package remoteworld
@@ -34,11 +34,11 @@ import (
 // Config describes the app a World runs in. The rpc.Client given to Connect
 // holds how to reach the server.
 type Config struct {
-	// BaseURL is the app's absolute public URL, its origin and any base
+	// PublicURL is the app's absolute public URL, its origin and any base
 	// path, which webhook URLs are made under. Flow requires it, since the
 	// server can't infer it. An app that executes no deliveries can leave
 	// it empty.
-	BaseURL string
+	PublicURL string
 	// DeploymentID is the deployment this process runs, such as its image
 	// tag or commit, which the runs it starts record. It defaults to
 	// WORKFLOW_REMOTE_DEPLOYMENT_ID, and without either the World reports
@@ -50,7 +50,7 @@ type Config struct {
 // rpc.Client, and what the handshake reported of the server's World.
 type World struct {
 	*rpc.Client
-	baseURL      string
+	publicURL    string
 	spec         worlds.Spec
 	deploymentID string
 }
@@ -71,8 +71,8 @@ var (
 func Connect(ctx context.Context, client *rpc.Client, config Config) (*World, error) {
 	world := &World{Client: client, deploymentID: cmp.Or(config.DeploymentID, os.Getenv("WORKFLOW_REMOTE_DEPLOYMENT_ID"))}
 	var err error
-	if config.BaseURL != "" {
-		if world.baseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
+	if config.PublicURL != "" {
+		if world.publicURL, err = worlds.NormalizeBaseURL(config.PublicURL); err != nil {
 			return nil, err
 		}
 	}

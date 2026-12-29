@@ -112,11 +112,11 @@ var _ worlds.EncryptionKeys = (*World)(nil)
 
 // Config configures the Vercel World.
 type Config struct {
-	// BaseURL is the app's absolute public URL, its origin and any base
+	// PublicURL is the app's absolute public URL, its origin and any base
 	// path, which webhook URLs are made under. Empty uses
 	// https://$VERCEL_URL, the deployment's URL, which Vercel sets in every
 	// deployment, and New fails without either.
-	BaseURL string
+	PublicURL string
 	// QueueURL is a Vercel Queues API root including /api/v3 that every queue
 	// request goes to. Empty sends each message to
 	// https://<region>.vercel-queue.com/api/v3 for the region its run ID
@@ -198,18 +198,18 @@ type World struct {
 // New returns a World for config without contacting Vercel. It returns an
 // error when Token is set without ProjectID.
 func New(config Config) (*World, error) {
-	baseURL := config.BaseURL
-	if baseURL == "" && os.Getenv("VERCEL_URL") != "" {
-		baseURL = "https://" + os.Getenv("VERCEL_URL")
+	publicURL := config.PublicURL
+	if publicURL == "" && os.Getenv("VERCEL_URL") != "" {
+		publicURL = "https://" + os.Getenv("VERCEL_URL")
 	}
-	if baseURL == "" {
-		return nil, errors.New("workflow/vercel: base URL is required outside a deployment")
+	if publicURL == "" {
+		return nil, errors.New("workflow/vercel: public URL is required outside a deployment")
 	}
-	baseURL, err := worlds.NormalizeBaseURL(baseURL)
+	publicURL, err := worlds.NormalizeBaseURL(publicURL)
 	if err != nil {
 		return nil, err
 	}
-	config.BaseURL = baseURL
+	config.PublicURL = publicURL
 	if config.Token != "" && config.ProjectID == "" {
 		return nil, errors.New("workflow/vercel: a token needs a project ID")
 	}

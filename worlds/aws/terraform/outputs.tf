@@ -51,7 +51,7 @@ output "environment" {
     tomap({
       WORKFLOW_TABLE     = aws_dynamodb_table.workflows.name
       WORKFLOW_QUEUE_URL = aws_sqs_queue.tasks.id
-      WORKFLOW_BASE_URL  = var.base_url
+      WORKFLOW_PUBLIC_URL  = var.public_url
     }),
     var.enable_scheduler ? tomap({
       WORKFLOW_QUEUE_ARN          = aws_sqs_queue.tasks.arn

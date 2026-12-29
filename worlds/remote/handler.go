@@ -12,9 +12,9 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
-// ErrNoBaseURL is what Flow panics with for a World without a
-// Config.BaseURL.
-var ErrNoBaseURL = errors.New("workflow/remote: Config.BaseURL is required to execute workflows")
+// ErrNoPublicURL is what Flow panics with for a World without a
+// Config.PublicURL.
+var ErrNoPublicURL = errors.New("workflow/remote: Config.PublicURL is required to execute workflows")
 
 // FlowOption configures Flow.
 type FlowOption func(*flowOptions)
@@ -55,15 +55,15 @@ func WithFlowMiddleware(middleware ...func(http.Handler) http.Handler) FlowOptio
 // WithoutFlowToken change that.
 //
 // It panics with worlds.ErrNoFunctions when executor holds no functions, and
-// with ErrNoBaseURL when the World has no Config.BaseURL.
+// with ErrNoPublicURL when the World has no Config.PublicURL.
 func Flow(world *World, executor worlds.Executor, options ...FlowOption) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	if world.baseURL == "" {
-		panic(ErrNoBaseURL)
+	if world.publicURL == "" {
+		panic(ErrNoPublicURL)
 	}
-	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.baseURL))}
+	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithPublicURL(world.publicURL))}
 	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
 	token := world.Token()
 	o := flowOptions{token: &token}

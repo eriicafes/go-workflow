@@ -28,7 +28,7 @@ func localCommand(args []string) (int, error) {
 	flags := flag.NewFlagSet("local", flag.ContinueOnError)
 	output := flags.String("o", "", "the file to write the process's binary to, in place of running it")
 	addr := flags.String("addr", "localhost:9100", "the address the World is served at")
-	baseURL := flags.String("base-url", "", "the public URL that webhook URLs are made under; empty is http:// and the address")
+	publicURL := flags.String("public-url", "", "the public URL that webhook URLs are made under; empty is http:// and the address")
 	dataDir := flags.String("data-dir", "", "the World's data directory; empty is $WORKFLOW_LOCAL_DATA_DIR, else .workflow-data")
 	tags := flags.String("tags", "", "the build tags to build the process with")
 	if err := flags.Parse(args); err != nil {
@@ -38,18 +38,18 @@ func localCommand(args []string) (int, error) {
 	if err != nil {
 		return 2, fmt.Errorf("workflow: -addr: %w", err)
 	}
-	build := localBuild{Patterns: flags.Args(), Addr: *addr, BaseURL: *baseURL, DataDir: *dataDir, Loopback: isLoopback(host)}
+	build := localBuild{Patterns: flags.Args(), Addr: *addr, PublicURL: *publicURL, DataDir: *dataDir, Loopback: isLoopback(host)}
 	if len(build.Patterns) == 0 {
 		build.Patterns = []string{"./..."}
 	}
-	if build.BaseURL == "" {
+	if build.PublicURL == "" {
 		if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
 			host = "localhost"
 		}
-		build.BaseURL = "http://" + net.JoinHostPort(host, port)
+		build.PublicURL = "http://" + net.JoinHostPort(host, port)
 	}
-	if _, err := worlds.NormalizeBaseURL(build.BaseURL); err != nil {
-		return 2, fmt.Errorf("workflow: -base-url: %w", err)
+	if _, err := worlds.NormalizeBaseURL(build.PublicURL); err != nil {
+		return 2, fmt.Errorf("workflow: -public-url: %w", err)
 	}
 	if *tags != "" {
 		build.BuildFlags = []string{"-tags=" + *tags}
@@ -121,8 +121,8 @@ type localBuild struct {
 	BuildFlags []string
 	// Addr is the address the World is served at.
 	Addr string
-	// BaseURL is the World's localworld.Config.BaseURL.
-	BaseURL string
+	// PublicURL is the World's localworld.Config.PublicURL.
+	PublicURL string
 	// DataDir is the World's localworld.Config.DataDir.
 	DataDir string
 	// Loopback reports whether only this machine reaches Addr.
@@ -201,7 +201,7 @@ import (
 
 const (
 	addr     = %s
-	baseURL  = %s
+	publicURL  = %s
 	dataDir  = %s
 	loopback = %t
 )
@@ -220,16 +220,11 @@ func run() error {
 		return err
 	}
 	defer listener.Close()
-	registry := workflow.Registered()
-	world, err := localworld.Open(localworld.Config{DataDir: dataDir, BaseURL: baseURL}, registry)
+	world, err := localworld.Open(ctx, localworld.Config{Executor: workflow.Registered(), DataDir: dataDir, PublicURL: publicURL})
 	if err != nil {
 		return err
 	}
 	defer world.Close()
-	// Close stops the World, not ctx, so an interrupt ends it in one place.
-	if err := world.Prepare(context.Background()); err != nil {
-		return err
-	}
 
 	rpc := remoteworld.Serve(world)
 	if loopback && os.Getenv("WORKFLOW_REMOTE_TOKEN") == "" {
@@ -249,6 +244,6 @@ func run() error {
 	// Closed here to report its error; the deferred Close is for early returns.
 	return world.Close()
 }
-`, strconv.Quote(b.Addr), strconv.Quote(b.BaseURL), strconv.Quote(b.DataDir), b.Loopback)
+`, strconv.Quote(b.Addr), strconv.Quote(b.PublicURL), strconv.Quote(b.DataDir), b.Loopback)
 	return source.Bytes()
 }

@@ -18,8 +18,8 @@ symbols (`StorageEvents`, `QueueInput`, `QueuePayload`, `Streamer`, `Locks`, or
 
 `World` embeds `Storage`, `Queue`, and `Streamer` and exposes Analytics,
 Capabilities, Features, and DeploymentID. A World passes the app's public URL
-to its runtime with `worldkit.WithBaseURL`; run metadata reports it and webhook
-URLs are made under it, `<BaseURL>/.well-known/workflow/v1/webhook/<token>`.
+to its runtime with `worldkit.WithPublicURL`; run metadata reports it and webhook
+URLs are made under it, `<PublicURL>/.well-known/workflow/v1/webhook/<token>`.
 `Capabilities()` returns
 `worlds.Capabilities`, the Workflow SDK's WorldCapabilities, which the runtime
 adapts to; `Features()` returns `worlds.Features`, the optional members the

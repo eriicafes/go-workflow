@@ -607,14 +607,14 @@ func TestDeploymentsHaveTheirOwnTasks(t *testing.T) {
 			t.Errorf("%s claimed %d messages, want %d, err=%v", world.flowsTask, len(claimed), want, err)
 		}
 	}
-	if _, err := New(ctx, unpinned.pool, Config{DeploymentID: "a b"}, worlds.Functions{}); err == nil {
+	if _, err := Open(ctx, Config{Pool: unpinned.pool, DeploymentID: "a b"}); err == nil {
 		t.Error("a deployment ID with a space was accepted")
 	}
 }
 
 // TestReleasedJobsAreAnnounced checks an interrupted delivery's job is
-// released with the notification that wakes the other processes. It is not parallel: every test's World notifies
-// the database's one channel.
+// released with the notification that wakes the other processes. It is not
+// parallel: every test's World notifies the database's one channel.
 func TestReleasedJobsAreAnnounced(t *testing.T) {
 	world := newTestWorld(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

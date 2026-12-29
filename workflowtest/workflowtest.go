@@ -82,8 +82,8 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
-// BaseURL is the base URL a World of New makes webhook URLs under.
-const BaseURL = "http://localhost:3000"
+// PublicURL is the public URL a World of New makes webhook URLs under.
+const PublicURL = "http://localhost:3000"
 
 const (
 	// DefaultWaitTimeout is how long the wait helpers wait unless their
@@ -119,7 +119,7 @@ func WithExecutor(executor worlds.Executor) Option {
 }
 
 // New opens a World in t's temporary directory that executes deliveries
-// with the workflows and steps of workflow.Registered(), prepares it, and
+// with the workflows and steps of workflow.Registered(), and
 // closes it when the test ends. It fails the test when the World doesn't
 // open, as for an executor without workflow functions.
 func New(t testing.TB, options ...Option) *World {
@@ -128,16 +128,13 @@ func New(t testing.TB, options ...Option) *World {
 	for _, option := range options {
 		option(&s)
 	}
-	// Everything but the directory and base URL is the Local World's
+	// Everything but the directory and public URL is the Local World's
 	// default, read from the environment as it reads it.
-	world, err := localworld.Open(localworld.Config{DataDir: t.TempDir(), BaseURL: BaseURL}, s.executor)
+	world, err := localworld.Open(context.Background(), localworld.Config{Executor: s.executor, DataDir: t.TempDir(), PublicURL: PublicURL})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = world.Close() })
-	if err := world.Prepare(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	return &World{World: world}
 }
 

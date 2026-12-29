@@ -39,14 +39,12 @@ func main() {
 	defer stopTracing()
 
 	port := cmp.Or(os.Getenv("PORT"), "8080")
-	world, err := localworld.Open(localworld.Config{
-		DataDir: ".workflows",
-		BaseURL: cmp.Or(os.Getenv("WORKFLOW_BASE_URL"), "http://localhost:"+port),
-	}, workflow.Registered())
+	world, err := localworld.Open(context.Background(), localworld.Config{
+		Executor:  workflow.Registered(),
+		DataDir:   ".workflows",
+		PublicURL: cmp.Or(os.Getenv("WORKFLOW_PUBLIC_URL"), "http://localhost:"+port),
+	})
 	if err != nil {
-		log.Fatal(err)
-	}
-	if err := world.Prepare(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 

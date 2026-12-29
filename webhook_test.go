@@ -275,7 +275,7 @@ func TestWebhookDeclarationUsesPublicBaseURL(t *testing.T) {
 	}
 	registry2 := new(workflow.Registry)
 	workflow.Register(registry2, fn)
-	if err := execute(ctx, worlds.BoundExecutor{Executor: registry2, Runtime: runtime.New(world, runtime.WithBaseURL("https://webhooks.example.com"))}, queued[0]); err != nil {
+	if err := execute(ctx, worlds.BoundExecutor{Executor: registry2, Runtime: runtime.New(world, runtime.WithPublicURL("https://webhooks.example.com"))}, queued[0]); err != nil {
 		t.Fatal(err)
 	}
 	output, err := run.Value(ctx)

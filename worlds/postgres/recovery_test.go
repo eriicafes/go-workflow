@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -148,23 +149,37 @@ func TestRecoveryLeavesOtherAppsRuns(t *testing.T) {
 	}
 }
 
-// TestWorkerRecoversActiveRuns checks a Worker's recovery queues a flow for
-// each active run, and Config.DisableRecoverActiveRuns leaves them alone.
-func TestWorkerRecoversActiveRuns(t *testing.T) {
+// TestOpenRecoversActiveRuns checks a World with workers delivers a flow to
+// each active run as it opens, and Config.DisableRecoverActiveRuns leaves them alone.
+func TestOpenRecoversActiveRuns(t *testing.T) {
 	t.Parallel()
 	for _, skip := range []bool{false, true} {
 		url, schema := testSchema(t)
-		world := testWorld(t, testPool(t, url, schema), Config{DisableRecoverActiveRuns: skip})
+		pool := testPool(t, url, schema)
+		world := testWorld(t, pool, Config{})
 		ctx := context.Background()
 		id := worlds.NewRunID()
 		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, 'running', 'wf', '9', '')`, id); err != nil {
 			t.Fatal(err)
 		}
-		if err := world.recoverOnce(ctx); err != nil {
-			t.Fatal(err)
+		delivered := make(chan worlds.RunID, 1)
+		openWorld(t, pool, Config{DisableRecoverActiveRuns: skip, Executor: executorAdapter(func(_ context.Context, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+			delivered <- message.RunID()
+			return worlds.QueueHandlerResult{}, nil
+		})})
+		timeout := 10 * time.Second
+		if skip {
+			timeout = 300 * time.Millisecond
 		}
-		if flows := recoveryFlows(t, world); len(flows) != map[bool]int{false: 1, true: 0}[skip] {
-			t.Fatalf("skip %v: recovery flows = %#v", skip, flows)
+		select {
+		case recovered := <-delivered:
+			if skip || recovered != id {
+				t.Fatalf("skip %v: recovered %s", skip, recovered)
+			}
+		case <-time.After(timeout):
+			if !skip {
+				t.Fatal("the active run was not recovered")
+			}
 		}
 	}
 }

@@ -432,22 +432,21 @@ func TestRetentionSettings(t *testing.T) {
 	}
 }
 
-func TestStartedWorldExpiresRuns(t *testing.T) {
+func TestWorkersExpireRuns(t *testing.T) {
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{DataRetention: time.Millisecond})
+	pool := testPool(t, url, schema)
+	world := testWorld(t, pool, Config{})
 	done := retentionRun(t, world, "worker")
 	complete(t, world, done)
-	// Let the retention pass, since a started World checks once at start and
+	// Let the retention pass, since the workers check once at start and
 	// then every minute.
 	time.Sleep(20 * time.Millisecond)
 
-	if err := world.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	openWorld(t, pool, Config{Executor: worlds.Functions{}, DataRetention: time.Millisecond})
 	deadline := time.Now().Add(10 * time.Second)
 	for !purgedData(t, world, done) {
 		if time.Now().After(deadline) {
-			t.Fatal("the started World did not delete the finished run's data")
+			t.Fatal("the workers did not delete the finished run's data")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

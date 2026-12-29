@@ -21,7 +21,7 @@ import (
 )
 
 func TestRetentionRequiresScheduler(t *testing.T) {
-	config := Config{BaseURL: testBaseURL, TableName: "workflow", QueueURL: testQueueURL, DataRetention: time.Minute}
+	config := Config{PublicURL: testPublicURL, TableName: "workflow", QueueURL: testQueueURL, DataRetention: time.Minute}
 	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil || err.Error() != "workflow/aws: DataRetention requires Config.Scheduler" {
 		t.Fatalf("New without Scheduler and a retention: err = %v", err)
 	}
@@ -34,7 +34,7 @@ func TestRetentionRequiresScheduler(t *testing.T) {
 		t.Fatalf("New without Scheduler or retention: %v", err)
 	}
 	for _, negative := range []Config{{DataRetention: -time.Second}, {MetadataRetention: -time.Second}} {
-		negative.BaseURL, negative.TableName, negative.QueueURL = testBaseURL, "workflow", testQueueURL
+		negative.PublicURL, negative.TableName, negative.QueueURL = testPublicURL, "workflow", testQueueURL
 		if _, err := newWorld(negative, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
 			t.Fatal("New accepted a negative retention")
 		}
@@ -437,7 +437,7 @@ func retentionWorld(t *testing.T, config Config) (*World, *fakeScheduler) {
 	t.Helper()
 	client := dynamoClient(t)
 	schedules := newFakeScheduler()
-	config.BaseURL, config.TableName, config.QueueURL = testBaseURL, newTable(t, client), testQueueURL
+	config.PublicURL, config.TableName, config.QueueURL = testPublicURL, newTable(t, client), testQueueURL
 	config.Scheduler = &SchedulerConfig{TargetARN: "arn:aws:sqs:us-east-1:000000000000:workflow", RoleARN: "arn:aws:iam::000000000000:role/scheduler"}
 	world, err := newWorld(config, client, &fakeSQS{}, schedules)
 	if err != nil {

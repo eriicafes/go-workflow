@@ -3,7 +3,7 @@
 ## Application and worker
 
 Reuse the application's selected World. For a new local setup, open
-`worlds/local` with `workflow.Registered()`, call `Prepare(ctx)`, and close it
+`worlds/local` with `workflow.Registered()` as its `Executor`, and close it
 on shutdown. Persistent Worlds have their own worker/queue setup; opening storage
 alone does not necessarily execute deliveries.
 
@@ -25,9 +25,9 @@ Mount handlers when providing webhooks or serving the World to other processes:
 `Webhook(world)` at `worldkit.WebhookPath+"{token}"`
 (`/.well-known/workflow/v1/webhook/{token}`) and
 `remoteworld.Serve(world)` at `/v1/workflow/`, or another base path, which is
-the URL clients use. Set BaseURL to the app's absolute
-public URL. A World opened without an executor posts deliveries to the app's
-flow route. `Handler(world, workflow.Registered())` of the local, Postgres and
+the URL clients use. Set PublicURL to the app's absolute
+public URL. A local or Postgres World with a `BaseURL` and no `Executor`
+posts deliveries to the app's flow route. `Handler(world, workflow.Registered())` of the local, Postgres and
 remote Worlds serves it and the webhooks at `worldkit.BasePath`. Follow the selected adapter's setup for its worker. A served World
 requires `WORKFLOW_REMOTE_TOKEN`'s token and refuses every request when that is
 unset. To preserve the application's own access controls instead, pass

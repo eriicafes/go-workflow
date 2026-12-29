@@ -18,6 +18,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	_ "modernc.org/sqlite"
 )
@@ -32,16 +33,7 @@ func TestConformance(t *testing.T) {
 func TestConformanceDelivery(t *testing.T) {
 	t.Parallel()
 	testingworld.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
-		world, err := Open(Config{DataDir: t.TempDir(), DisableRecoverActiveRuns: true}, executor)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := world.Prepare(context.Background()); err != nil {
-			_ = world.Close()
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = world.Close() })
-		return world
+		return startWorld(t, Config{DataDir: t.TempDir(), DisableRecoverActiveRuns: true}, executor)
 	})
 }
 
@@ -62,60 +54,84 @@ func TestWorldVectors(t *testing.T) {
 	}, nil)
 }
 
-func TestRequiresPrepare(t *testing.T) {
+func TestClosedWorldRefusesCalls(t *testing.T) {
 	t.Parallel()
-	world, err := Open(Config{DataDir: t.TempDir()}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	world := startWorld(t, Config{DataDir: t.TempDir()}, nil)
 	ctx := context.Background()
-	if _, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runA}); !errors.Is(err, ErrNotPrepared) {
-		t.Fatalf("read before Prepare = %v", err)
-	}
-	if _, err := world.Queue(ctx, queued(runA, "wf", 0)); !errors.Is(err, ErrNotPrepared) {
-		t.Fatalf("queue before Prepare = %v", err)
-	}
-	if err := world.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := world.Prepare(ctx); !errors.Is(err, ErrClosed) {
-		t.Fatalf("Prepare after Close = %v", err)
+	for range 2 {
+		if err := world.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runA}); !errors.Is(err, ErrClosed) {
 		t.Fatalf("read after Close = %v", err)
 	}
+	if _, err := world.Queue(ctx, queued(runA, "wf", 0)); !errors.Is(err, ErrClosed) {
+		t.Fatalf("queue after Close = %v", err)
+	}
 }
 
-func TestBaseURLAndFlowURL(t *testing.T) {
-	t.Setenv("PORT", "8080")
-	t.Setenv("WORKFLOW_LOCAL_BASE_URL", "")
-	world, err := Open(Config{DataDir: t.TempDir()}, nil)
-	if err != nil {
-		t.Fatal(err)
+func TestOpenRefusesInvalidURLs(t *testing.T) {
+	t.Parallel()
+	for _, config := range []Config{{BaseURL: "localhost"}, {PublicURL: "localhost"}} {
+		config.DataDir = t.TempDir()
+		if _, err := Open(context.Background(), config); err == nil {
+			t.Errorf("Open with %+v succeeded", config)
+		}
 	}
-	defer world.Close()
-	if world.baseURL != "http://localhost:8080" || world.flowURL != "http://localhost:8080/.well-known/workflow/v1/flow" {
-		t.Fatalf("default URLs = %q, %q", world.baseURL, world.flowURL)
-	}
-	custom, err := Open(Config{DataDir: t.TempDir(), BaseURL: "https://example.com/wf/"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer custom.Close()
-	if custom.baseURL != "https://example.com/wf" || custom.flowURL != "http://localhost:8080/wf/.well-known/workflow/v1/flow" {
-		t.Fatalf("custom URLs = %q, %q", custom.baseURL, custom.flowURL)
-	}
-	t.Setenv("WORKFLOW_LOCAL_BASE_URL", "http://127.0.0.1:9000/app/")
-	local, err := Open(Config{DataDir: t.TempDir()}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer local.Close()
-	if local.flowURL != "http://127.0.0.1:9000/app/.well-known/workflow/v1/flow" {
-		t.Fatalf("flow URL under WORKFLOW_LOCAL_BASE_URL = %q", local.flowURL)
-	}
-	if _, err := Open(Config{DataDir: t.TempDir(), BaseURL: "localhost"}, nil); err == nil {
-		t.Fatal("invalid BaseURL accepted")
+}
+
+// TestWhatDeliversMessages checks a World's messages go to its executor, else
+// to the app at BaseURL, WORKFLOW_LOCAL_BASE_URL or localhost and PORT.
+func TestWhatDeliversMessages(t *testing.T) {
+	app := make(chan string, 100)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) { app <- request.URL.Path }))
+	defer server.Close()
+	_, port, _ := strings.Cut(strings.TrimPrefix(server.URL, "http://"), ":")
+	for _, test := range []struct {
+		name      string
+		baseURL   string
+		executor  bool
+		env, port string
+		want      string
+	}{
+		{name: "executor", executor: true, baseURL: server.URL, want: "executor"},
+		{name: "base URL", baseURL: server.URL + "/api", env: "http://127.0.0.1:1", want: "/api" + worldkit.FlowPath},
+		{name: "variable", env: server.URL, port: "1", want: worldkit.FlowPath},
+		{name: "port", port: port, want: worldkit.FlowPath},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("WORKFLOW_LOCAL_BASE_URL", test.env)
+			t.Setenv("PORT", test.port)
+			executed := make(chan string, 1)
+			config := Config{DataDir: t.TempDir(), BaseURL: test.baseURL}
+			if test.executor {
+				config.Executor = executorFunc(func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+					executed <- "executor"
+					return worlds.QueueHandlerResult{}, nil
+				})
+			}
+			// The context the World opens with bounds only the opening.
+			ctx, cancel := context.WithCancel(context.Background())
+			world, err := Open(ctx, config)
+			cancel()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer world.Close()
+			if _, err := world.Queue(context.Background(), queued(runA, "wf", 0)); err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			select {
+			case got = <-executed:
+			case got = <-app:
+			case <-time.After(10 * time.Second):
+			}
+			if got != test.want {
+				t.Fatalf("delivered to %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 
@@ -313,13 +329,8 @@ func TestRefusesANewerSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = db.Close()
-	newer, err := Open(Config{DataDir: dir}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer newer.Close()
-	if err := newer.Prepare(context.Background()); err == nil || !strings.Contains(err.Error(), "is newer than") {
-		t.Fatalf("Prepare = %v, want the newer schema refused", err)
+	if _, err := Open(context.Background(), Config{DataDir: dir}); err == nil || !strings.Contains(err.Error(), "is newer than") {
+		t.Fatalf("Open = %v, want the newer schema refused", err)
 	}
 }
 
@@ -504,15 +515,6 @@ func TestClear(t *testing.T) {
 	if err := world.Clear(ctx); !errors.Is(err, ErrClosed) {
 		t.Fatalf("Clear after Close = %v", err)
 	}
-
-	unprepared, err := Open(Config{DataDir: t.TempDir()}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unprepared.Close()
-	if err := unprepared.Clear(ctx); !errors.Is(err, ErrNotPrepared) {
-		t.Fatalf("Clear before Prepare = %v", err)
-	}
 }
 
 // pinnedRun is a workflow a remote app runs.
@@ -534,15 +536,7 @@ func TestDeploymentAffinityDeliversToTheRunsDeployment(t *testing.T) {
 	executor := remoteworld.Executor{FlowURL: remoteworld.FlowURLFunc(func(_ context.Context, deploymentID string) (string, error) {
 		return app.URL + "/" + deploymentID, nil
 	})}
-	world, err := Open(Config{DataDir: t.TempDir(), DeploymentAffinity: true}, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := world.Prepare(context.Background()); err != nil {
-		_ = world.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = world.Close() })
+	world := startWorld(t, Config{DataDir: t.TempDir(), DeploymentAffinity: true}, executor)
 	if !world.Capabilities().DeploymentAffinity {
 		t.Fatal("the World does not report DeploymentAffinity")
 	}
@@ -577,19 +571,16 @@ func TestHookRetentionIsCapped(t *testing.T) {
 	}
 }
 
-// startWorld returns a prepared World that executes deliveries with
+// startWorld returns a World that executes deliveries with
 // registry, nil failing each run as unregistered.
 func startWorld(t *testing.T, config Config, registry worlds.Executor) *World {
 	t.Helper()
 	if registry == nil {
 		registry = worlds.Functions{}
 	}
-	world, err := Open(config, registry)
+	config.Executor = registry
+	world, err := Open(context.Background(), config)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := world.Prepare(context.Background()); err != nil {
-		_ = world.Close()
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = world.Close() })

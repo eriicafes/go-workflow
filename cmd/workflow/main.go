@@ -23,14 +23,14 @@
 // resumes webhooks, at the Workflow SDK's routes. They are built for
 // linux/amd64 without cgo, from main packages the overlay adds, and with
 // copies of go.mod and go.sum, so nothing in the module changes. Both serve a
-// vercelworld.World with -base-url as its BaseURL, publishing to the
+// vercelworld.World with -public-url as its PublicURL, publishing to the
 // Workflow SDK's topics, through Vercel's Go bridge
 // (github.com/vercel/go-bridge), which the copied go.mod requires when the
 // module does not. It writes config.json when the app's build wrote none. The
 // project's config rewrites the webhook route,
 // /.well-known/workflow/v1/webhook/:token, to the webhook function:
 //
-//	workflow vercel [-project dir] [-output dir] [-max-duration seconds|max] [-base-url url] [-tags tags] [packages]
+//	workflow vercel [-project dir] [-output dir] [-max-duration seconds|max] [-public-url url] [-tags tags] [packages]
 //
 // The local command runs the workflows and steps marked in packages (./... by
 // default) and their dependencies on a Local World during development, for an
@@ -41,7 +41,7 @@
 // required of the app, and an -addr other machines reach serves only requests
 // with one. With -o it writes the process's binary and does not run it:
 //
-//	workflow local [-o file] [-addr host:port] [-base-url url] [-data-dir dir] [-tags tags] [packages]
+//	workflow local [-o file] [-addr host:port] [-public-url url] [-data-dir dir] [-tags tags] [packages]
 package main
 
 import (
@@ -112,8 +112,8 @@ func run(args []string) (int, error) {
 
 const usage = `usage: workflow <build|install|run|test|vet|list> [go arguments]
        workflow overlay [-o dir] [-test] [-tags tags] [packages]
-       workflow vercel [-project dir] [-output dir] [-max-duration seconds|max] [-base-url url] [-tags tags] [packages]
-       workflow local [-o file] [-addr host:port] [-base-url url] [-data-dir dir] [-tags tags] [packages]`
+       workflow vercel [-project dir] [-output dir] [-max-duration seconds|max] [-public-url url] [-tags tags] [packages]
+       workflow local [-o file] [-addr host:port] [-public-url url] [-data-dir dir] [-tags tags] [packages]`
 
 // goCommands are the go commands that take -overlay.
 var goCommands = map[string]bool{"build": true, "install": true, "run": true, "test": true, "vet": true, "list": true}

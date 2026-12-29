@@ -50,8 +50,8 @@ one, or dispose of the webhook when it is no longer needed.
 
 ## URLs and responses
 
-The URL is `<BaseURL>/.well-known/workflow/v1/webhook/<token>`, the Workflow
-SDK's webhook route. Set the World's `Config.BaseURL` to the app's public URL,
+The URL is `<PublicURL>/.well-known/workflow/v1/webhook/<token>`, the Workflow
+SDK's webhook route. Set the World's `Config.PublicURL` to the app's public URL,
 such as `https://app.example.com`, and serve its `Webhook(world)` at
 `worldkit.WebhookPath+"{token}"`. A webhook always
 gets a generated token: 21 characters of Nano ID's alphabet drawn from the

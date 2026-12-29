@@ -17,7 +17,7 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
-// The queue is in memory: a restart loses its messages, and Prepare queues
+// The queue is in memory: a restart loses its messages, and Open queues
 // the active runs again.
 const (
 	// defaultConcurrency is how many deliveries execute at once.
@@ -66,7 +66,7 @@ func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worl
 	if current := key.current(); current != "" {
 		header.Set(flowroute.AuthHeader, current)
 	}
-	result, err := flowroute.Send(ctx, nil, w.flowURL, header, message, meta)
+	result, err := flowroute.Send(ctx, nil, w.baseURL+flowroute.Path, header, message, meta)
 	if errors.Is(err, flowroute.ErrUnauthorized) {
 		key.refresh()
 	}
@@ -78,7 +78,7 @@ func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worl
 func (w *World) spawn(fn func(context.Context)) bool {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
-	if w.closed || !w.prepared {
+	if w.closed {
 		return false
 	}
 	workers, ctx := w.workers, w.ctx
@@ -243,8 +243,17 @@ func (q *queue) run(ctx context.Context, m *message) {
 			}
 			continue
 		}
-		failed++
 		release()
+		if errors.Is(err, flowroute.ErrNoResponse) {
+			// The app isn't serving, which isn't an attempt.
+			deliveries--
+			slog.Warn("workflow/local: message got no response", "messageId", m.id, "retryIn", linearRetryDelay, "error", err)
+			if !sleep(ctx, linearRetryDelay) {
+				return
+			}
+			continue
+		}
+		failed++
 		delay := worlds.DeliveryRetryDelay(err, q.retry(failed))
 		slog.Warn("workflow/local: message failed", "messageId", m.id, "attempt", meta.Attempt, "retryIn", delay, "error", err)
 		if !sleep(ctx, delay) {

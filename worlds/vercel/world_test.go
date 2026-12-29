@@ -235,7 +235,7 @@ func newWorlds(t *testing.T, count int, options ...testsupport.Option) ([]*World
 	result := make([]*World, count)
 	for index := range result {
 		world, err := New(Config{
-			BaseURL:    "http://localhost/v1/workflow",
+			PublicURL:  "http://localhost/v1/workflow",
 			QueueURL:   server.URL + "/api/v3",
 			Topic:      "workflow",
 			BackendURL: backend.server.URL,
@@ -293,17 +293,17 @@ func TestBaseURLDefaultsToTheDeploymentURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if world.config.BaseURL != "https://app-abc123.vercel.app" {
-		t.Fatalf("BaseURL = %q", world.config.BaseURL)
+	if world.config.PublicURL != "https://app-abc123.vercel.app" {
+		t.Fatalf("PublicURL = %q", world.config.PublicURL)
 	}
 }
 
 func TestNewValidatesConfig(t *testing.T) {
 	t.Setenv("VERCEL_URL", "")
-	valid := Config{BaseURL: "https://example.com", Topic: "workflow"}
+	valid := Config{PublicURL: "https://example.com", Topic: "workflow"}
 	for name, mutate := range map[string]func(*Config){
-		"missing base URL":      func(c *Config) { c.BaseURL = "" },
-		"relative base URL":     func(c *Config) { c.BaseURL = "/v1/workflow" },
+		"missing public URL":    func(c *Config) { c.PublicURL = "" },
+		"relative public URL":   func(c *Config) { c.PublicURL = "/v1/workflow" },
 		"token without project": func(c *Config) { c.Token = "token" },
 	} {
 		config := valid
@@ -319,14 +319,14 @@ func TestNewValidatesConfig(t *testing.T) {
 
 func TestNewDefaults(t *testing.T) {
 	t.Setenv("VERCEL_REGION", "sfo1")
-	world, err := New(Config{BaseURL: "https://example.com/v1/workflow", Topic: "workflow"})
+	world, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if queue, header := world.queueURL(envRegion()); queue != "https://sfo1.vercel-queue.com/api/v3" || header != nil || world.api.baseURL != DefaultBackendURL || world.api.proxy {
 		t.Fatalf("defaults = queue %q backend %q proxy %v", queue, world.api.baseURL, world.api.proxy)
 	}
-	proxied, err := New(Config{BaseURL: "https://example.com/v1/workflow", Topic: "workflow", Token: "token", ProjectID: "prj_1", TeamID: "team_1"})
+	proxied, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow", Token: "token", ProjectID: "prj_1", TeamID: "team_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestNewDefaults(t *testing.T) {
 func TestNewReadsTheBackendFromTheEnvironment(t *testing.T) {
 	t.Setenv("VERCEL_WORKFLOW_SERVER_URL", "https://backend.example.com/")
 	t.Setenv("WORKFLOW_VERCEL_BACKEND_URL", "https://proxy.example.com/v1/workflow")
-	config := Config{BaseURL: "https://example.com/v1/workflow", Topic: "workflow"}
+	config := Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow"}
 	direct, err := New(config)
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +374,7 @@ func TestNewReadsTheBackendFromTheEnvironment(t *testing.T) {
 func TestNewReadsTheStreamsTransport(t *testing.T) {
 	for value, overHTTP := range map[string]bool{"": false, "http": true, " HTTP ": true, "ws": false, "https": false} {
 		t.Setenv("WORKFLOW_STREAMS_TRANSPORT", value)
-		world, err := New(Config{BaseURL: "https://example.com/v1/workflow", Topic: "workflow"})
+		world, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow"})
 		if err != nil || world.streamsOverHTTP != overHTTP {
 			t.Errorf("WORKFLOW_STREAMS_TRANSPORT=%q: over HTTP %v, %v, want %v", value, world.streamsOverHTTP, err, overHTTP)
 		}
@@ -382,7 +382,7 @@ func TestNewReadsTheStreamsTransport(t *testing.T) {
 }
 
 func TestUserAgentNamesTheClientAndDeployment(t *testing.T) {
-	world, err := New(Config{BaseURL: "https://example.com/v1/workflow", Topic: "workflow", DeploymentID: "dpl_1"})
+	world, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow", DeploymentID: "dpl_1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestProxyCredentials(t *testing.T) {
 		writer.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(server.Close)
-	world, err := New(Config{BaseURL: "https://example.com/v1/workflow", Topic: "workflow", Token: "vercel-token", ProjectID: "prj_1", TeamID: "team_1", Environment: "preview", BackendURL: server.URL + "/v1/workflow"})
+	world, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow", Token: "vercel-token", ProjectID: "prj_1", TeamID: "team_1", Environment: "preview", BackendURL: server.URL + "/v1/workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -939,7 +939,7 @@ func liveConfig(t *testing.T) Config {
 		t.Fatal(err)
 	}
 	return Config{
-		BaseURL:      "http://localhost/v1/workflow",
+		PublicURL:    "http://localhost/v1/workflow",
 		Topic:        "workflow",
 		Token:        token,
 		ProjectID:    project,

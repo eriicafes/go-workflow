@@ -26,15 +26,11 @@ used, and it also works with Postgres.
 ```go
 registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, registry)
+world, err := localworld.Open(ctx, localworld.Config{Executor: registry, DataDir: ".workflows"})
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
-
-if err := world.Prepare(ctx); err != nil {
-	log.Fatal(err)
-}
 
 handler := workflow.Middleware(routes(), world)
 log.Fatal(http.ListenAndServe(":8080", handler))
@@ -50,16 +46,14 @@ every request.
 ```go
 // cmd/worker/main.go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL:          "https://app.example.com",
+	Executor:         workflow.Registered(),
+	PublicURL:        "https://app.example.com",
 	ConnectionString: os.Getenv("DATABASE_URL"),
-}, workflow.Registered())
+})
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
-if err := world.Start(ctx); err != nil {
-	log.Fatal(err)
-}
 
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", remoteworld.Serve(world))
@@ -100,9 +94,9 @@ need workflow functions: only the processes that execute deliveries do.
 ```go
 // cmd/app/main.go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL:          "https://app.example.com",
+	PublicURL:        "https://app.example.com",
 	ConnectionString: os.Getenv("DATABASE_URL"),
-}, nil)
+})
 if err != nil {
 	log.Fatal(err)
 }
@@ -116,9 +110,9 @@ mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, world)))
 ```
 
-The application never calls `Start`, so it executes nothing. The worker then
-only opens the World with the workflow functions and starts it, and doesn't
-need to serve HTTP at all. The served World requires `WORKFLOW_REMOTE_TOKEN`. See
+Without an `Executor`, the application executes nothing. When its environment sets
+`WORKFLOW_LOCAL_BASE_URL`, set `SkipWorkers` too. The worker then only opens the
+World with the workflow functions, and doesn't need to serve HTTP at all. The served World requires `WORKFLOW_REMOTE_TOKEN`. See
 [Protecting a served World](/docs/worlds#protecting-a-served-world).
 
 ## Serverless

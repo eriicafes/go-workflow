@@ -40,7 +40,7 @@ func main() {
 			dev.Cmd{
 				Run: workflowdev.Package("./cmd/worker/pg"),
 				Env: dev.OsEnv(
-					dev.Pair("WORKFLOW_BASE_URL", "http://localhost:8081"),
+					dev.Pair("WORKFLOW_PUBLIC_URL", "http://localhost:8081"),
 					dev.Pair("DATABASE_URL", dbURL),
 				),
 				Prepare: dev.Hooks(workflowdev.Check()),

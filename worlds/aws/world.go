@@ -45,9 +45,9 @@ var keyList = worlds.EncryptionKeyList{World: "AWS", Env: "WORKFLOW_AWS_ENCRYPTI
 
 // Config configures the AWS World.
 type Config struct {
-	// BaseURL is the app's absolute public URL, its origin and any base
+	// PublicURL is the app's absolute public URL, its origin and any base
 	// path, which webhook URLs are made under. It is required.
-	BaseURL string
+	PublicURL string
 	// TableName is the DynamoDB table, laid out as CreateTable creates it. It
 	// is required.
 	TableName string
@@ -225,14 +225,14 @@ func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, dep
 func (w *World) now() time.Time { return w.config.Now().UTC() }
 
 func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, schedulerClient schedulerAPI) (*World, error) {
-	if config.TableName == "" || config.QueueURL == "" || config.BaseURL == "" {
-		return nil, errors.New("workflow/aws: base URL, table name and queue URL are required")
+	if config.TableName == "" || config.QueueURL == "" || config.PublicURL == "" {
+		return nil, errors.New("workflow/aws: public URL, table name and queue URL are required")
 	}
 	encryptionKey, err := keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyForRun)
 	if err != nil {
 		return nil, err
 	}
-	if config.BaseURL, err = worlds.NormalizeBaseURL(config.BaseURL); err != nil {
+	if config.PublicURL, err = worlds.NormalizeBaseURL(config.PublicURL); err != nil {
 		return nil, err
 	}
 	if config.Scheduler != nil && (schedulerClient == nil || config.Scheduler.TargetARN == "" || config.Scheduler.RoleARN == "") {

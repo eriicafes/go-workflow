@@ -136,15 +136,11 @@ import (
 func main() {
 	ctx := context.Background()
 
-	world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, workflow.Registered())
+	world, err := localworld.Open(ctx, localworld.Config{Executor: workflow.Registered(), DataDir: ".workflows"})
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer world.Close()
-
-	if err := world.Prepare(ctx); err != nil {
-		log.Fatal(err)
-	}
 
 	ctx = workflow.NewContext(ctx, world)
 	run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "workflows"})

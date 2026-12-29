@@ -51,18 +51,10 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	bootedAt = time.Now()
 	defer func() { bootedAt = previous }()
 
-	reopened, err := Open(Config{DataDir: dir}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reopened.execute = testExecutor(func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+	reopened := openSDKWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		return worlds.QueueHandlerResult{}, nil
-	}).bind()
-	if err := reopened.Prepare(ctx); err != nil {
-		t.Fatal(err)
-	}
-	defer reopened.Close()
+	})
 	page, err := reopened.EventsList(ctx, worlds.EventsListInput{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
@@ -215,17 +207,16 @@ func openSDKWorld(t *testing.T, config Config, execute testExecutor) *World {
 // executor returns for it.
 func openSDKWorldWith(t *testing.T, config Config, executor func(*World) testExecutor) *World {
 	t.Helper()
-	world, err := Open(config, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	world.execute = executor(world).bind()
+	// The deliveries of recovered runs wait for the World.
+	ready := make(chan struct{})
+	var execute testExecutor
+	world := startWorld(t, config, executorFunc(func(ctx context.Context, _ worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		<-ready
+		return execute(ctx, delivery{QueueMeta: meta, Message: message})
+	}))
+	execute = executor(world)
 	world.queue.retry = func(int) time.Duration { return 10 * time.Millisecond }
-	if err := world.Prepare(context.Background()); err != nil {
-		_ = world.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = world.Close() })
+	close(ready)
 	return world
 }
 

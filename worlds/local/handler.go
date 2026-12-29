@@ -9,8 +9,8 @@ import (
 )
 
 // Flow returns the app's flow route, which executes deliveries with
-// executor. Mount it at worldkit.FlowPath, where a World opened without an
-// executor posts them. It serves only deliveries that carry the app's queue
+// executor. Mount it at worldkit.FlowPath, where a World without a
+// Config.Executor posts them. It serves only deliveries that carry the app's queue
 // key, which it writes to the file queue-auth-key in the data directory for
 // the app's other processes to send, as the Workflow SDK's Local World does;
 // WORKFLOW_QUEUE_AUTH=off serves every delivery. It answers a request with a

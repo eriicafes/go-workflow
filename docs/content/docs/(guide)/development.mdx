@@ -15,7 +15,7 @@ SDK web UI, the code generator, and the workflow analyzer to it.
 │                                             │
 │   /reports        workflow.Start            │
 │   /v1/workflow/*  remoteworld.Serve(world)  │
-│   background      world.Start(ctx)          │
+│   background      executes deliveries       │
 └──────────────────────▲──────────────────────┘
                        │ /v1/workflow/rpc
             ┌──────────┴──────────┐
@@ -44,7 +44,7 @@ npm install --save-dev workflow @eriicafes/workflow-world-remote
 
 ### Run the World in the application
 
-The application opens and starts the World, which executes deliveries in the
+The application opens the World, which executes deliveries in the
 background, and uses the World directly, with no network hop between them. The World runs every
 workflow the imported `workflows` package registers, from
 `workflow.Registered()`. `remoteworld.Serve` serves the World on the
@@ -60,16 +60,14 @@ func main() {
 	ctx := context.Background()
 
 	world, err := postgresworld.Open(ctx, postgresworld.Config{
-		BaseURL:          "http://localhost:8080",
+		Executor:         workflow.Registered(),
+		PublicURL:        "http://localhost:8080",
 		ConnectionString: os.Getenv("DATABASE_URL"),
-	}, workflow.Registered())
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer world.Close()
-	if err := world.Start(ctx); err != nil {
-		log.Fatal(err)
-	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /reports", createReport)
@@ -93,9 +91,8 @@ func createReport(w http.ResponseWriter, r *http.Request) {
 ```
 
 For a database-free loop, use the [local World](/docs/worlds/local) the same way:
-`localworld.Open`, `world.Prepare(ctx)`, and mount `remoteworld.Serve(world)`
-and `localworld.Handler(world, workflow.Registered())`. The local World delivers work in-process, so it
-needs no `Start`.
+`localworld.Open`, then mount `remoteworld.Serve(world)` and
+`localworld.Handler(world, workflow.registered())`.
 
 </Step>
 

@@ -20,7 +20,7 @@ func newBackendWorld(t *testing.T, handler http.HandlerFunc) *World {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", Topic: "workflow", BackendURL: server.URL})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", Topic: "workflow", BackendURL: server.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestStreamWritesRetryAFailedConnect(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}}}
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", Topic: "workflow", BackendURL: server.URL, HTTPClient: client})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", Topic: "workflow", BackendURL: server.URL, HTTPClient: client})
 	if err != nil {
 		t.Fatal(err)
 	}

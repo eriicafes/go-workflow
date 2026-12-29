@@ -83,7 +83,7 @@ func TestTheFlowRouteRefusesTheRefusedDeliveryVector(t *testing.T) {
 func TestTheFlowRouteOfATokenlessClientRefusesDeliveries(t *testing.T) {
 	t.Setenv("WORKFLOW_REMOTE_TOKEN", "")
 	_, served := serve(t, []remoteworld.ServeOption{remoteworld.WithoutToken()})
-	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served), remoteworld.Config{BaseURL: "https://app.example.com"})
+	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served), remoteworld.Config{PublicURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +113,8 @@ func TestFlowNeedsABaseURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err, _ := recover().(error); !errors.Is(err, remoteworld.ErrNoBaseURL) {
-			t.Fatalf("recovered %v, want ErrNoBaseURL", err)
+		if err, _ := recover().(error); !errors.Is(err, remoteworld.ErrNoPublicURL) {
+			t.Fatalf("recovered %v, want ErrNoPublicURL", err)
 		}
 	}()
 	remoteworld.Flow(world, greeter)
@@ -130,7 +130,7 @@ func (f executorFunc) Execute(ctx context.Context, runtime worlds.Runtime, messa
 func connect(t *testing.T) *remoteworld.World {
 	t.Helper()
 	_, served := serve(t, nil)
-	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{BaseURL: "https://app.example.com"})
+	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{PublicURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func jsonEqual(a, b any) bool {
 
 func TestTheFlowRouteServesOnlyTheServer(t *testing.T) {
 	_, served := serve(t, nil)
-	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{BaseURL: "https://app.example.com"})
+	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{PublicURL: "https://app.example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -34,10 +34,10 @@ func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
 	return runtime.New(world, options...)
 }
 
-// WithBaseURL sets the app's absolute public URL, its origin and any base
+// WithPublicURL sets the app's absolute public URL, its origin and any base
 // path, which runs make webhook URLs under and report in their metadata.
 // World packages pass their own.
-func WithBaseURL(baseURL string) RuntimeOption { return runtime.WithBaseURL(baseURL) }
+func WithPublicURL(publicURL string) RuntimeOption { return runtime.WithPublicURL(publicURL) }
 
 // WithConcurrency sets how many instances of the native core the Runtime's
 // deliveries run on at once, which it keeps for reuse. It defaults to twice
@@ -47,16 +47,16 @@ func WithBaseURL(baseURL string) RuntimeOption { return runtime.WithBaseURL(base
 // for another run.
 func WithConcurrency(n int) RuntimeOption { return runtime.WithConcurrency(n) }
 
-// BasePath is the path, under an app's base URL, that the Workflow SDK's
+// BasePath is the path, under an app's public URL, that the Workflow SDK's
 // routes are under. Mount a World's Handler there.
 const BasePath = flowroute.BasePath
 
-// FlowPath is the path, under an app's base URL, of the Workflow SDK's flow
+// FlowPath is the path, under an app's public URL, of the Workflow SDK's flow
 // route, where World packages that deliver over HTTP post deliveries by
 // default. Mount a World's Flow there.
 const FlowPath = flowroute.Path
 
-// WebhookPath is the path, under an app's base URL, that webhook URLs are
+// WebhookPath is the path, under an app's public URL, that webhook URLs are
 // made with: the Workflow SDK's /.well-known/workflow/v1/webhook/ followed by
 // the hook token. Mount Webhook at WebhookPath+"{token}".
 const WebhookPath = webhook.Path

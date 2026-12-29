@@ -23,9 +23,9 @@ Your workflow code is the same on every World. Choose one per environment.
 | --- | --- | --- | --- | --- |
 | [Vercel](/docs/worlds/vercel) | Vercel workflow storage, Vercel Queues | any number | `vercelworld.Flow` | Vercel Functions |
 | [AWS](/docs/worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | any number | `awsworld.Flow` | AWS Lambda |
-| [Postgres](/docs/worlds/postgres) | PostgreSQL, Graphile Worker jobs | any number | `World.Start` | servers and containers |
+| [Postgres](/docs/worlds/postgres) | PostgreSQL, Graphile Worker jobs | any number | `postgresworld.Open` | servers and containers |
 | [Remote](/docs/worlds/remote) | another process's World, over HTTP | any number | `remoteworld.Flow` | apps that can't hold the World's credentials |
-| [Local](/docs/worlds/local) | SQLite, in-process delivery | one per directory | `World.Prepare` | development, tests, single-process apps |
+| [Local](/docs/worlds/local) | SQLite, in-memory queue | one per directory | `localworld.Open` | development, tests, single-process apps |
 
 <Cards>
   <Card icon={<Triangle />} title="Vercel" href="/docs/worlds/vercel">
@@ -88,15 +88,19 @@ client := rpc.NewClient("http://workflow-worker:8081/v1/workflow")
 Only the processes that serve a World to others need it. See
 [HTTP Endpoints](/docs/reference/http) for its routes.
 
-### Base URL
+### Public URL
 
-`Config.BaseURL` is the app's absolute public URL, its origin and any base
+`Config.PublicURL` is the app's absolute public URL, its origin and any base
 path, for example `https://app.example.com`. Run
 metadata reports it as the run's `URL`, and webhook URLs are made under it as
-`<BaseURL>/.well-known/workflow/v1/webhook/<token>`. The local and Postgres
-Worlds default it to `http://localhost:$PORT`, or `http://localhost:3000`
-when `PORT` is unset, and the Vercel World to `https://$VERCEL_URL`. The AWS
+`<PublicURL>/.well-known/workflow/v1/webhook/<token>`. The local and Postgres
+Worlds default it to `https://$VERCEL_URL`, or `http://localhost:$PORT`, with port
+3000 when `PORT` is unset, and the Vercel World to `https://$VERCEL_URL`. The AWS
 and remote Worlds require it.
+
+The `Config.BaseURL` of the local and Postgres Worlds is another URL: where a
+World without an `Executor` posts deliveries, which only that process needs to
+reach.
 
 ## Retention
 

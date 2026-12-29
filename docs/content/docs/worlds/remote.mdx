@@ -58,14 +58,14 @@ The server holds only the World, and executes each delivery with a
 `remoteworld.Executor`, which posts it to the app's flow route:
 
 ```go
-world, err := localworld.Open(localworld.Config{DataDir: ".workflow-data"}, remoteworld.Executor{
-	FlowURL: remoteworld.FlowURLString("https://app.internal/.well-known/workflow/v1/flow"),
-	Token:   token,
+world, err := localworld.Open(ctx, localworld.Config{
+	DataDir: ".workflow-data",
+	Executor: remoteworld.Executor{
+		FlowURL: remoteworld.FlowURLString("https://app.internal/.well-known/workflow/v1/flow"),
+		Token:   token,
+	},
 })
 if err != nil {
-	log.Fatal(err)
-}
-if err := world.Prepare(ctx); err != nil {
 	log.Fatal(err)
 }
 mux := http.NewServeMux()
@@ -79,11 +79,11 @@ An app that refuses the token fails the delivery with
 
 The app runs the workflows. `remoteworld.Handler` serves its flow route, which
 runs each delivery with an executor, and its webhooks. Webhook URLs are made under the app's
-`Config.BaseURL`:
+`Config.PublicURL`:
 
 ```go
 client := rpc.NewClient("https://workflows.internal/v1/workflow", rpc.WithToken(token))
-world, err := remoteworld.Connect(ctx, client, remoteworld.Config{BaseURL: "https://app.internal"})
+world, err := remoteworld.Connect(ctx, client, remoteworld.Config{PublicURL: "https://app.internal"})
 if err != nil {
 	log.Fatal(err)
 }
@@ -112,7 +112,7 @@ app that speaks World Remote can take this one's place.
 
 | Field | Default | Description |
 | --- | --- | --- |
-| `BaseURL` | none | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. `Flow` requires it and panics with `ErrNoBaseURL` without it, since the server can't infer it. |
+| `PublicURL` | none | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. `Flow` requires it and panics with `ErrNoPublicURL` without it, since the server can't infer it. |
 | `DeploymentID` | `WORKFLOW_REMOTE_DEPLOYMENT_ID` | The deployment the runs the app starts record. Without one, the World reports the server's. |
 
 `Connect` makes the `world.spec` handshake before it returns, so it fails fast when

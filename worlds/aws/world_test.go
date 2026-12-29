@@ -30,29 +30,29 @@ import (
 var errUnsupported = errors.New("fake: unsupported operation")
 
 const (
-	testBaseURL  = "https://workflows.example.com"
-	testQueueURL = "https://sqs.us-east-1.amazonaws.com/000000000000/workflow"
+	testPublicURL = "https://workflows.example.com"
+	testQueueURL  = "https://sqs.us-east-1.amazonaws.com/000000000000/workflow"
 )
 
 func TestNew(t *testing.T) {
-	if _, err := New(Config{BaseURL: testBaseURL, TableName: "t", QueueURL: testQueueURL}, nil, nil); err == nil {
+	if _, err := New(Config{PublicURL: testPublicURL, TableName: "t", QueueURL: testQueueURL}, nil, nil); err == nil {
 		t.Fatal("New without clients succeeded")
 	}
-	if _, err := newWorld(Config{BaseURL: "not a url", TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
-		t.Fatal("invalid base URL accepted")
+	if _, err := newWorld(Config{PublicURL: "not a url", TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
+		t.Fatal("invalid public URL accepted")
 	}
-	if _, err := newWorld(Config{BaseURL: testBaseURL, QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
+	if _, err := newWorld(Config{PublicURL: testPublicURL, QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
 		t.Fatal("missing table accepted")
 	}
-	if _, err := newWorld(Config{BaseURL: testBaseURL, TableName: "t", QueueURL: testQueueURL, Scheduler: &SchedulerConfig{TargetARN: "arn"}}, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()); err == nil {
+	if _, err := newWorld(Config{PublicURL: testPublicURL, TableName: "t", QueueURL: testQueueURL, Scheduler: &SchedulerConfig{TargetARN: "arn"}}, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()); err == nil {
 		t.Fatal("incomplete scheduler config accepted")
 	}
 	if _, err := newWorld(Config{TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
-		t.Fatal("missing base URL accepted")
+		t.Fatal("missing public URL accepted")
 	}
 	world := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil)
-	if world.config.BaseURL != testBaseURL {
-		t.Fatalf("BaseURL = %q", world.config.BaseURL)
+	if world.config.PublicURL != testPublicURL {
+		t.Fatalf("PublicURL = %q", world.config.PublicURL)
 	}
 }
 
@@ -142,7 +142,7 @@ func TestConformanceShared(t *testing.T) {
 func TestWorldVectors(t *testing.T) {
 	client := dynamoClient(t)
 	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
-		world, err := newWorld(Config{BaseURL: testBaseURL, TableName: newTable(t, client), QueueURL: testQueueURL, Now: now}, client, &fakeSQS{}, nil)
+		world, err := newWorld(Config{PublicURL: testPublicURL, TableName: newTable(t, client), QueueURL: testQueueURL, Now: now}, client, &fakeSQS{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +155,7 @@ func TestNewResolvesRunKeysFromItsKeyList(t *testing.T) {
 	root := make([]byte, 32)
 	root[0] = 7
 	from := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	config := Config{BaseURL: testBaseURL, TableName: "workflow", QueueURL: testQueueURL, EncryptionKeys: []worlds.EncryptionKeyEntry{{ID: "k1", From: from, Key: root}}}
+	config := Config{PublicURL: testPublicURL, TableName: "workflow", QueueURL: testQueueURL, EncryptionKeys: []worlds.EncryptionKeyEntry{{ID: "k1", From: from, Key: root}}}
 	world, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -497,7 +497,7 @@ func (f *fakeScheduler) count() int {
 // unconfigured.
 func testWorld(t *testing.T, dynamo dynamoAPI, queue sqsAPI, schedules *fakeScheduler) *World {
 	t.Helper()
-	config := Config{BaseURL: testBaseURL + "/", TableName: "workflow", QueueURL: testQueueURL}
+	config := Config{PublicURL: testPublicURL + "/", TableName: "workflow", QueueURL: testQueueURL}
 	var schedulerClient schedulerAPI
 	if schedules != nil {
 		config.Scheduler = &SchedulerConfig{TargetARN: "arn:aws:sqs:us-east-1:000000000000:workflow", RoleARN: "arn:aws:iam::000000000000:role/scheduler"}
@@ -551,7 +551,7 @@ func newTable(t *testing.T, client *dynamodb.Client) string {
 func dynamoWorld(t *testing.T, client dynamoAPI, table string) *World {
 	t.Helper()
 	world, err := newWorld(Config{
-		BaseURL:   testBaseURL,
+		PublicURL: testPublicURL,
 		TableName: table,
 		QueueURL:  testQueueURL,
 		Scheduler: &SchedulerConfig{TargetARN: "arn:aws:sqs:us-east-1:000000000000:workflow", RoleARN: "arn:aws:iam::000000000000:role/scheduler"},

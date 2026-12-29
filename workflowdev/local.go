@@ -22,9 +22,9 @@ type LocalConfig struct {
 	Packages []string
 	// Addr is the address the World is served at. Empty is localhost:9100.
 	Addr string
-	// BaseURL is the public URL that webhook URLs are made under. Empty is
+	// PublicURL is the public URL that webhook URLs are made under. Empty is
 	// http:// and Addr.
-	BaseURL string
+	PublicURL string
 	// DataDir is the World's data directory, relative to Dir. Empty uses
 	// WORKFLOW_LOCAL_DATA_DIR, or .workflow-data.
 	DataDir string
@@ -75,7 +75,7 @@ func Local(config LocalConfig) dev.Cmd {
 		exclude = append(exclude, dataDir)
 	}
 	return dev.Cmd{
-		Run:          local{packages: packages, addr: config.Addr, baseURL: config.BaseURL, dataDir: config.DataDir},
+		Run:          local{packages: packages, addr: config.Addr, publicURL: config.PublicURL, dataDir: config.DataDir},
 		Dir:          config.Dir,
 		Watch:        slices.Concat(packageDirs(packages), config.Watch),
 		WatchExclude: slices.Concat(exclude, config.WatchExclude),
@@ -105,8 +105,8 @@ func packageDirs(patterns []string) []string {
 
 // local is the target of Local.
 type local struct {
-	packages               []string
-	addr, baseURL, dataDir string
+	packages                 []string
+	addr, publicURL, dataDir string
 }
 
 // Cmd builds the World's process and prepares its binary to run.
@@ -121,7 +121,7 @@ func (local local) Cmd(config dev.Cmd) (*exec.Cmd, func(), error) {
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	binary := filepath.Join(dir, "local")
-	args := []string{"local", "-o=" + binary, "-base-url=" + local.baseURL, "-data-dir=" + local.dataDir}
+	args := []string{"local", "-o=" + binary, "-public-url=" + local.publicURL, "-data-dir=" + local.dataDir}
 	if local.addr != "" {
 		args = append(args, "-addr="+local.addr)
 	}

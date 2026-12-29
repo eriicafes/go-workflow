@@ -10,6 +10,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -21,13 +23,14 @@ import (
 	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/worlds"
 	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oklog/ulid/v2"
 )
 
-const testBaseURL = "http://localhost/v1/workflow"
+const testPublicURL = "http://localhost/v1/workflow"
 
 var schemaSequence atomic.Int64
 
@@ -40,7 +43,7 @@ func TestConformanceDelivery(t *testing.T) {
 	t.Parallel()
 	testingworld.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
 		url, schema := testSchema(t)
-		return startedWorld(t, testPool(t, url, schema), Config{}, executor)
+		return openWorld(t, testPool(t, url, schema), Config{Executor: executor})
 	})
 }
 
@@ -65,28 +68,113 @@ func TestWorldVectors(t *testing.T) {
 func TestOpenRequiresAURL(t *testing.T) {
 	t.Setenv("WORKFLOW_POSTGRES_URL", "")
 	t.Setenv("DATABASE_URL", "")
-	if _, err := Open(context.Background(), Config{BaseURL: testBaseURL}, nil); err == nil {
+	if _, err := Open(context.Background(), Config{}); err == nil {
 		t.Fatal("Open without URL succeeded")
 	}
 }
 
 func TestConfigValidation(t *testing.T) {
-	if _, err := New(context.Background(), nil, Config{BaseURL: testBaseURL}, nil); err == nil {
-		t.Fatal("New without pool succeeded")
-	}
 	url, schema := testSchema(t)
 	pool := testPool(t, url, schema)
-	t.Setenv("PORT", "8080")
-	world, err := New(context.Background(), pool, Config{}, nil)
+	for _, config := range []Config{{BaseURL: "/relative"}, {PublicURL: "/relative"}} {
+		config.Pool, config.Schema, config.GraphileSchema = pool, schema, schema+"_jobs"
+		if _, err := Open(context.Background(), config); err == nil {
+			t.Errorf("Open with %+v succeeded", config)
+		}
+	}
+}
+
+// TestWhichWorldsRunWorkers checks what delivers a World's jobs: nothing with
+// SkipWorkers or its variable, else the executor, else the app at BaseURL or
+// WORKFLOW_LOCAL_BASE_URL, else nothing. A World without workers leaves the
+// jobs of the active runs to others.
+func TestWhichWorldsRunWorkers(t *testing.T) {
+	executor := worlds.Functions{}
+	app := make(chan string, 100)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) { app <- request.URL.Path }))
+	defer server.Close()
+	for _, test := range []struct {
+		name          string
+		config        Config
+		skip, baseURL string
+		// delivers is what delivers: the executor, the app, or nothing.
+		delivers string
+	}{
+		{name: "nothing set"},
+		{name: "executor", config: Config{Executor: executor}, delivers: "executor"},
+		{name: "base URL", config: Config{BaseURL: server.URL}, delivers: "app"},
+		{name: "base URL variable", baseURL: server.URL, delivers: "app"},
+		{name: "executor over base URL", config: Config{Executor: executor, BaseURL: server.URL}, delivers: "executor"},
+		{name: "skipped executor", config: Config{Executor: executor, SkipWorkers: true}},
+		{name: "skipped base URL", config: Config{BaseURL: server.URL, SkipWorkers: true}},
+		{name: "skip variable", config: Config{Executor: executor}, skip: "1"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("WORKFLOW_POSTGRES_SKIP_WORKERS", test.skip)
+			t.Setenv("WORKFLOW_LOCAL_BASE_URL", test.baseURL)
+			url, schema := testSchema(t)
+			pool := testPool(t, url, schema)
+			executed := make(chan struct{}, 100)
+			if test.config.Executor != nil {
+				test.config.Executor = executorAdapter(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+					executed <- struct{}{}
+					return worlds.QueueHandlerResult{}, nil
+				})
+			}
+			world := openWorld(t, pool, test.config)
+			if _, err := world.Queue(context.Background(), flowInput("wrun_worker", worlds.QueueOptions{})); err != nil {
+				t.Fatal(err)
+			}
+			timeout := 10 * time.Second
+			if test.delivers == "" {
+				timeout = 300 * time.Millisecond
+			}
+			got := ""
+			select {
+			case <-executed:
+				got = "executor"
+			case path := <-app:
+				got = "app"
+				if path != worldkit.FlowPath {
+					t.Errorf("posted to %s", path)
+				}
+			case <-time.After(timeout):
+			}
+			if got != test.delivers {
+				t.Fatalf("delivered by %q, want %q", got, test.delivers)
+			}
+			if got == "" {
+				if jobs := count(t, world, `SELECT count(*) FROM _private_jobs WHERE locked_at IS NULL AND attempts = 0`); jobs != 1 {
+					t.Fatalf("jobs left = %d", jobs)
+				}
+			}
+		})
+	}
+}
+
+// TestOpenContextBoundsOnlyTheOpening checks a World delivers after the
+// context it was opened with ends.
+func TestOpenContextBoundsOnlyTheOpening(t *testing.T) {
+	t.Parallel()
+	url, schema := testSchema(t)
+	executed := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	world, err := Open(ctx, Config{Pool: testPool(t, url, schema), Schema: schema, GraphileSchema: schema + "_jobs", Executor: executorAdapter(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		executed <- struct{}{}
+		return worlds.QueueHandlerResult{}, nil
+	})})
+	cancel()
 	if err != nil {
-		t.Fatalf("New without base URL: %v", err)
+		t.Fatal(err)
 	}
-	world.Close()
-	if world.baseURL != "http://localhost:8080" || world.flowURL != "http://localhost:8080/.well-known/workflow/v1/flow" {
-		t.Fatalf("default URLs = %q, %q", world.baseURL, world.flowURL)
+	defer world.Close()
+	if _, err := world.Queue(context.Background(), flowInput("wrun_later", worlds.QueueOptions{})); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := New(context.Background(), pool, Config{BaseURL: "/relative"}, nil); err == nil {
-		t.Fatal("New with relative base URL succeeded")
+	select {
+	case <-executed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no delivery after the opening context ended")
 	}
 }
 
@@ -97,7 +185,7 @@ func TestConfigDefaults(t *testing.T) {
 	pool := testPool(t, url, schema)
 	open := func() *World {
 		t.Helper()
-		world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema}, nil)
+		world, err := Open(context.Background(), Config{Pool: pool, Schema: schema})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,8 +260,8 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 		return countOutput{N: value}, err
 	})
 	workflow.RegisterStep(registry, executeOnceStep)
-	a := startedWorld(t, testPool(t, url, schema), Config{QueueConcurrency: 3}, registry)
-	b := startedWorld(t, testPool(t, url, schema), Config{QueueConcurrency: 3}, registry)
+	a := openWorld(t, testPool(t, url, schema), Config{Executor: registry, QueueConcurrency: 3})
+	b := openWorld(t, testPool(t, url, schema), Config{Executor: registry, QueueConcurrency: 3})
 
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), a), 30*time.Second)
 	defer cancel()
@@ -219,15 +307,13 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 	}
 }
 
-func TestStartBacksOffFailedDelivery(t *testing.T) {
+func TestWorkersBackOffFailedDelivery(t *testing.T) {
 	t.Parallel()
-	world := newTestWorld(t)
+	url, schema := testSchema(t)
+	world := openWorld(t, testPool(t, url, schema), Config{Executor: worlds.Functions{}})
 	ctx := context.Background()
 	queued, err := world.Queue(ctx, flowInput("wrun_missing", worlds.QueueOptions{}))
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := world.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(30 * time.Second)
@@ -386,27 +472,16 @@ func testPool(t testing.TB, url, schema string) *pgxpool.Pool {
 	return pool
 }
 
-// testWorld returns a World on pool that fails each run it executes as
-// unregistered, once started.
+// testWorld returns a World on pool that runs no workers.
 func testWorld(t testing.TB, pool *pgxpool.Pool, config Config) *World {
 	t.Helper()
-	return openWorld(t, pool, config, worlds.Functions{})
+	config.SkipWorkers = true
+	return openWorld(t, pool, config)
 }
 
-// startedWorld returns a started World on pool that executes deliveries
-// with executor.
-func startedWorld(t *testing.T, pool *pgxpool.Pool, config Config, executor worlds.Executor) *World {
+func openWorld(t testing.TB, pool *pgxpool.Pool, config Config) *World {
 	t.Helper()
-	world := openWorld(t, pool, config, executor)
-	if err := world.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	return world
-}
-
-func openWorld(t testing.TB, pool *pgxpool.Pool, config Config, executor worlds.Executor) *World {
-	t.Helper()
-	config.BaseURL = testBaseURL
+	config.Pool, config.PublicURL = pool, testPublicURL
 	if config.Schema == "" {
 		// The tests' tables live in the pool's test schemas.
 		config.Schema, config.GraphileSchema, _ = strings.Cut(pool.Config().ConnConfig.RuntimeParams["search_path"], ",")
@@ -414,7 +489,7 @@ func openWorld(t testing.TB, pool *pgxpool.Pool, config Config, executor worlds.
 	if config.PollInterval == 0 {
 		config.PollInterval = 50 * time.Millisecond
 	}
-	world, err := New(context.Background(), pool, config, executor)
+	world, err := Open(context.Background(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +527,7 @@ func TestSDKOpenReadsTheURLFromTheEnvironment(t *testing.T) {
 	url, schema := testSchema(t)
 	open := func() error {
 		t.Helper()
-		world, err := Open(context.Background(), Config{BaseURL: testBaseURL, Schema: schema, GraphileSchema: schema + "_jobs"}, nil)
+		world, err := Open(context.Background(), Config{Schema: schema, GraphileSchema: schema + "_jobs"})
 		if err == nil {
 			world.Close()
 		}
@@ -479,7 +554,7 @@ func TestSDKPollIntervalDefaultsAndOverride(t *testing.T) {
 	pool := testPool(t, url, schema)
 	t.Setenv("WORKFLOW_POSTGRES_POLL_INTERVAL_MS", "")
 	for configured, want := range map[time.Duration]time.Duration{0: 500 * time.Millisecond, 2 * time.Second: 2 * time.Second} {
-		world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema, GraphileSchema: schema + "_jobs", PollInterval: configured}, nil)
+		world, err := Open(context.Background(), Config{Pool: pool, Schema: schema, GraphileSchema: schema + "_jobs", PollInterval: configured})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -495,7 +570,7 @@ func TestSDKCloseLeavesACallerOwnedPoolOpen(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
 	pool := testPool(t, url, schema)
-	world, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema, GraphileSchema: schema + "_jobs"}, nil)
+	world, err := Open(context.Background(), Config{Pool: pool, Schema: schema, GraphileSchema: schema + "_jobs"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +615,7 @@ func TestNewResolvesRunKeysFromItsKeyList(t *testing.T) {
 	}
 
 	t.Setenv("WORKFLOW_POSTGRES_ENCRYPTION_KEYS", `[{"id":"k1"}]`)
-	if _, err := New(context.Background(), pool, Config{BaseURL: testBaseURL, Schema: schema, GraphileSchema: schema + "_jobs"}, nil); err == nil {
+	if _, err := Open(context.Background(), Config{Pool: pool, Schema: schema, GraphileSchema: schema + "_jobs"}); err == nil {
 		t.Fatal("New with a malformed key list succeeded")
 	}
 }

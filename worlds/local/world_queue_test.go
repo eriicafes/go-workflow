@@ -2,13 +2,16 @@ package localworld
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -25,13 +28,6 @@ func (d delivery) invoke() *worlds.WorkflowInvokePayload {
 
 // testExecutor executes deliveries in place of the runtime.
 type testExecutor func(context.Context, delivery) (worlds.QueueHandlerResult, error)
-
-// bind returns e as the World's execute.
-func (e testExecutor) bind() func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-	return func(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-		return e(ctx, delivery{QueueMeta: meta, Message: message})
-	}
-}
 
 // testQueue is the queue of the tests' workflow.
 var testQueue = worlds.WorkflowQueueName("wf")
@@ -53,7 +49,7 @@ func flowWith(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) wor
 	return input
 }
 
-// queueWorld returns a prepared World that hands each delivery to execute
+// queueWorld returns a World that hands each delivery to execute
 // instead of the runtime, and retries failed deliveries at once.
 func queueWorld(t *testing.T, config Config, execute testExecutor) *World {
 	t.Helper()
@@ -61,18 +57,7 @@ func queueWorld(t *testing.T, config Config, execute testExecutor) *World {
 		config.DataDir = t.TempDir()
 	}
 	config.DisableRecoverActiveRuns = true
-	world, err := Open(config, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	world.execute = execute.bind()
-	world.queue.retry = func(int) time.Duration { return 10 * time.Millisecond }
-	if err := world.Prepare(context.Background()); err != nil {
-		_ = world.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = world.Close() })
-	return world
+	return openSDKWorld(t, config, execute)
 }
 
 func receive(t *testing.T, deliveries <-chan delivery) delivery {
@@ -793,4 +778,33 @@ func TestSDKRetryDelayOutlastsAStepMessagesStallWindow(t *testing.T) {
 	if span <= minStepRedeliverySpan {
 		t.Fatalf("retries span %s, want more than %s", span, minStepRedeliverySpan)
 	}
+}
+
+// TestADeliveryWithoutAResponseIsNotAnAttempt checks a message whose app
+// isn't serving yet is delivered on its first attempt once it is.
+func TestADeliveryWithoutAResponseIsNotAnAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		attempts := make(chan int, 10)
+		calls := 0
+		world := queueWorld(t, Config{DataDir: t.TempDir()}, func(_ context.Context, d delivery) (worlds.QueueHandlerResult, error) {
+			attempts <- d.Attempt
+			if calls++; calls < 3 {
+				return worlds.QueueHandlerResult{}, fmt.Errorf("%w: connection refused", flowroute.ErrNoResponse)
+			}
+			return worlds.QueueHandlerResult{}, nil
+		})
+		defer world.Close()
+		started := time.Now()
+		if _, err := world.Queue(t.Context(), flow(worlds.WorkflowInvokePayload{RunID: runA})); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			if attempt := <-attempts; attempt != 1 {
+				t.Fatalf("attempt = %d", attempt)
+			}
+		}
+		if waited := time.Since(started); waited != 10*time.Second {
+			t.Fatalf("waited %s, want 5s between deliveries", waited)
+		}
+	})
 }

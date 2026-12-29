@@ -31,7 +31,7 @@ const (
 	// maxCompletedKeys is the most idempotency keys of delivered messages a
 	// World remembers.
 	maxCompletedKeys = 10_000
-	// orphanInterval is how often a started World recovers orphaned leases.
+	// orphanInterval is how often a World with workers recovers orphaned leases.
 	orphanInterval = time.Minute
 	// settleTimeout bounds the statements that settle a delivery, which run
 	// even as the World closes.
@@ -122,7 +122,7 @@ func (w *World) taskOf(deploymentID string) string {
 
 // post delivers message to the flow route with the app's queue key.
 func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-	return flowroute.Send(ctx, nil, w.flowURL, http.Header{flowroute.AuthHeader: {w.queueKey}}, message, meta)
+	return flowroute.Send(ctx, nil, w.baseURL+flowroute.Path, http.Header{flowroute.AuthHeader: {w.queueKey}}, message, meta)
 }
 
 // work is the delivery loop. It claims as many due jobs as there are free slots,

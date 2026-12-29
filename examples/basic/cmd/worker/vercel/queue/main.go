@@ -14,7 +14,7 @@ import (
 
 func main() {
 	world, err := vercelworld.New(vercelworld.Config{
-		BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
+		PublicURL: os.Getenv("WORKFLOW_PUBLIC_URL"),
 	})
 	if err != nil {
 		log.Fatal(err)

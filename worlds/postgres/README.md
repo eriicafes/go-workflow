@@ -7,16 +7,14 @@ many processes at once: API servers, workers, or both in one binary.
 
 ```go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL:          "https://app.example.com",
+	Executor:         workflow.Registered(),
+	PublicURL:        "https://app.example.com",
 	ConnectionString: os.Getenv("DATABASE_URL"),
-}, workflow.Registered())
+})
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
-if err := world.Start(ctx); err != nil {
-	log.Fatal(err)
-}
 
 mux := http.NewServeMux()
 mux.Handle("/v1/workflow/", remoteworld.Serve(world))
@@ -24,14 +22,14 @@ mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()
 log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
-`Open` creates and owns a `pgxpool`. `New(ctx, pool, config, executor)` uses an
-existing pool and leaves it open on `Close`. `Start` recovers the active runs,
-then executes deliveries in the background until ctx ends or `Close`. A
-process that only starts and reads runs need not call it.
-
-With a nil executor, the World posts each delivery to the app's flow route at
-`Config.FlowURL` (default `worldkit.FlowPath` under `http://localhost:$PORT`), which
-`Handler(world, workflow.Registered())` serves, mounted at `worldkit.BasePath`.
+`Open` creates and owns a `pgxpool`; with `Config.Pool`, it uses yours and leaves it
+open on `Close`. A World with an `Executor` recovers the active runs, then
+executes deliveries in the background until `Close`. Without one, it posts each
+delivery to the flow route of the app at `Config.BaseURL`, or
+`WORKFLOW_LOCAL_BASE_URL`, which `Handler(world, workflow.Registered())` serves,
+mounted at `worldkit.BasePath`. With neither, or with `Config.SkipWorkers` or
+`WORKFLOW_POSTGRES_SKIP_WORKERS=1`, it runs no workers, as in a process that only
+starts and reads runs.
 
 When the application and worker share a process, pass the World directly to
 `workflow.Middleware`. When they are separate, serve it from the worker with
@@ -71,7 +69,7 @@ version its own way.
 - **A step retried in place starts its `Attempt` over,** where world-postgres
   counts on, so that a step retried many times on one message is not failed by
   the runtime's limit of 48 deliveries.
-- **Retention runs in each started World, every minute,** rather than as a
+- **Retention runs in each World with workers, every minute,** rather than as a
   Graphile Worker cron task every 5 minutes.
 - **A purge removes the payloads from each event's data** and keeps the rest of
   it, where world-postgres clears the whole column.

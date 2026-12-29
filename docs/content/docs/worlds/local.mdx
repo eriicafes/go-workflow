@@ -23,15 +23,11 @@ which needs no cgo.
 ```go
 registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, registry)
+world, err := localworld.Open(ctx, localworld.Config{Executor: registry, DataDir: ".workflows"})
 if err != nil {
 	return err
 }
 defer world.Close()
-
-if err := world.Prepare(ctx); err != nil {
-	return err
-}
 
 ctx = workflow.NewContext(ctx, world)
 ```
@@ -44,12 +40,12 @@ mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 mux.Handle("/v1/workflow/", remoteworld.Serve(world)) // optional: other processes
 ```
 
-Opened with a nil executor, the World posts each delivery to the app's flow
+Without an `Executor`, the World posts each delivery to the app's flow
 route instead, as the Workflow SDK's local World does, and `Handler`
 executes it:
 
 ```go
-world, err := localworld.Open(localworld.Config{}, nil)
+world, err := localworld.Open(ctx, localworld.Config{})
 // ...
 mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 ```
@@ -60,31 +56,30 @@ mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 | --- | --- | --- |
 | `DataDir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | Data directory, created with `0700` permissions. It holds `world.db`. |
 | `Tag` | untagged | Scopes the runs, hooks, and streams this World writes, such as a test's. See [Tags](#tags). |
-| `BaseURL` | `http://localhost:$PORT`, or port 3000 | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
-| `FlowURL` | `worldkit.FlowPath` under `WORKFLOW_LOCAL_BASE_URL`, or under `http://localhost:$PORT` and `BaseURL`'s path | The absolute URL of the app's flow route, which a World opened without an executor posts deliveries to. |
+| `Executor` | none | Executes deliveries in this process, such as `workflow.Registered()`. |
+| `BaseURL` | `WORKFLOW_LOCAL_BASE_URL`, or `http://localhost:$PORT`, port 3000 by default | The URL of the app that serves the flow route, such as `http://web.internal:3000`, which a World without an `Executor` posts deliveries to at `worldkit.FlowPath`. |
+| `PublicURL` | `https://$VERCEL_URL`, or `http://localhost:$PORT`, port 3000 by default | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
 | `QueueConcurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `MaxLockWaiters` | 100,000 | The most calls that may wait on one lock key. A call that would wait beyond it fails with `lock_failed` reason `waitlist_full`. |
 | `MaxLockConcurrency` | no maximum | The most concurrency a lock call may ask for. A call asking for more fails with `lock_failed` reason `concurrency_too_high`. |
-| `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and `Prepare` releases what a stopped process left. |
-| `DisableRecoverActiveRuns` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
+| `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and `Open` releases what a stopped process left. |
+| `DisableRecoverActiveRuns` | false | Leaves the active runs alone when the World opens. See [Restart recovery](#restart-recovery). |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to `time.Now`. |
 
 ## Lifecycle
 
-- **`Open(config, executor)`** returns a World that executes deliveries in
-  process with `executor`, such as the application's `workflow.Registry`, or
-  posts them to `Config.FlowURL` when `executor` is nil. It reads no state.
-- **`Prepare(ctx)`** opens the database, creating its schema in a new
+- **`Open(ctx, config)`** opens the database, creating its schema in a new
   directory, begins delivering queued work, and queues the active runs of the
-  World's tag again. Cancelling `ctx` stops delivery.
-- **Methods that read or write data require a prepared World.**
-  They return `ErrNotPrepared` before `Prepare` and `ErrClosed` after `Close`.
+  World's tag again. It delivers in process with `Config.Executor`, or posts to
+  the app at `Config.BaseURL`. `ctx` bounds only the opening. A delivery that
+  gets no response, as before the app listens, is posted again after 5 seconds
+  and does not count as an attempt.
 - **`Close()`** stops delivery, waits for in-flight deliveries, and closes the
-  database. Queued messages are lost, and the next `Prepare` queues the
-  active runs again.
-- **`Clear(ctx)`** requires a prepared World. It cancels the deliveries in
+  database. Queued messages are lost, and the next `Open` queues the
+  active runs again. Later calls return `ErrClosed`.
+- **`Clear(ctx)`** cancels the deliveries in
   flight and deletes the World's data: a tagged World's runs, everything they
   own, and its hooks and streams; an untagged World's whole database. The World
   stays open.
@@ -145,7 +140,7 @@ creation with its start hook, and a forced hook claim with the disposal it
 records in the previous owner's run each commit at once, so there is nothing
 to repair after a crash.
 
-`PRAGMA user_version` holds the schema version, 1. `Prepare` refuses a
+`PRAGMA user_version` holds the schema version, 1. `Open` refuses a
 database written by a newer release. Development tools should use the client
 or RPC API rather than reading the database.
 
@@ -156,7 +151,7 @@ stream chunks it creates. Reading or writing one run is scoped by tag: a
 tagged World finds its own tag's runs and untagged ones, and an untagged World
 only untagged runs. Nothing else is: `RunsList` lists the runs of every tag,
 and steps, events, hooks, and streams are read by ID whatever their tag.
-`Prepare` recovers only the World's own tag's runs, and `Clear` deletes only
+`Open` recovers only the World's own tag's runs, and `Clear` deletes only
 its tag's data, so tests can share one directory with a tag each.
 
 ## Start hooks
@@ -235,7 +230,7 @@ waits hop every 23 hours, as the Workflow SDK's do, or at the hop
 ## Restart recovery
 
 The queue is in memory, so a restart loses every message a run had queued.
-`Prepare` queues every active run of the World's own tag again:
+`Open` queues every active run of the World's own tag again:
 
 1. Steps that a previous process was running inline are released with
    `step_retrying`, which records the step's name and the error "The process

@@ -110,8 +110,8 @@ func TestLocalRefusesBadArguments(t *testing.T) {
 	if code, err := run([]string{"local", "-addr", "9000", "./flows"}); code != 2 || err == nil {
 		t.Fatalf("local -addr 9000 = %d, %v", code, err)
 	}
-	if code, err := run([]string{"local", "-base-url", "app", "./flows"}); code != 2 || err == nil {
-		t.Fatalf("local -base-url app = %d, %v", code, err)
+	if code, err := run([]string{"local", "-public-url", "app", "./flows"}); code != 2 || err == nil {
+		t.Fatalf("local -public-url app = %d, %v", code, err)
 	}
 }
 

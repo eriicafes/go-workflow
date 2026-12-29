@@ -19,7 +19,7 @@ func Flow(world *World, executor worlds.Executor) func(context.Context, events.S
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.config.BaseURL))}
+	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithPublicURL(world.config.PublicURL))}
 	return func(ctx context.Context, event events.SQSEvent) (events.SQSEventResponse, error) {
 		return world.consume(ctx, bound, event), nil
 	}

@@ -16,23 +16,15 @@ import (
 )
 
 func main() {
-	ctx := context.Background()
-	world, err := postgresworld.Open(
-		ctx,
-		postgresworld.Config{
-			BaseURL:          os.Getenv("WORKFLOW_BASE_URL"),
-			ConnectionString: os.Getenv("DATABASE_URL"),
-		},
-		workflow.Registered(),
-	)
+	world, err := postgresworld.Open(context.Background(), postgresworld.Config{
+		Executor:         workflow.Registered(),
+		PublicURL:        os.Getenv("WORKFLOW_PUBLIC_URL"),
+		ConnectionString: os.Getenv("DATABASE_URL"),
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer world.Close()
-
-	if err := world.Start(ctx); err != nil {
-		log.Fatal(err)
-	}
 
 	address := cmp.Or(os.Getenv("WORKFLOW_ADDR"), ":8081")
 	log.Printf("workflow worker listening on %s", address)

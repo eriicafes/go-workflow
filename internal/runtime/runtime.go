@@ -27,7 +27,7 @@ import (
 // worlds.Runtime.
 type Runtime struct {
 	world     worlds.World
-	baseURL   string
+	publicURL string
 	instances *instancePool
 	// liveOrderDisabled records that the World answered a write that
 	// carried consumedThrough without it, as the SDK's
@@ -61,10 +61,10 @@ func WithConcurrency(n int) Option {
 	return func(r *Runtime) { r.instances = newInstancePool(max(n, 1)) }
 }
 
-// WithBaseURL sets the app's absolute public URL, its origin and any base
+// WithPublicURL sets the app's absolute public URL, its origin and any base
 // path, which runs make webhook URLs under and report in their metadata.
-func WithBaseURL(baseURL string) Option {
-	return func(r *Runtime) { r.baseURL = baseURL }
+func WithPublicURL(publicURL string) Option {
+	return func(r *Runtime) { r.publicURL = publicURL }
 }
 
 // New returns a Runtime that executes deliveries for runs recorded in
@@ -165,7 +165,7 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		Now:             r.now(),
 		Entropy:         make(protocol.Payload, 32),
 		DeploymentID:    r.world.DeploymentID(),
-		BaseURL:         r.baseURL,
+		BaseURL:         r.publicURL,
 		Codec:           worlds.CompressionCodec(),
 		Limits:          r.limits(ctx),
 		Optimizations:   optimizations(),

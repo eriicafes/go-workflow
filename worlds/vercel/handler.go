@@ -23,7 +23,7 @@ func Flow(world *World, executor worlds.Executor) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)
 	}
-	flow := &consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.config.BaseURL))}.Execute}
+	flow := &consumer{world: world, execute: worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithPublicURL(world.config.PublicURL))}.Execute}
 	handler := worldkit.WithHealthCheck(world, flow)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		world.UseRequest(r)

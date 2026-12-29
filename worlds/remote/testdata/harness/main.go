@@ -273,18 +273,15 @@ func dropSchema(schema string) {
 
 // open returns the World named kind, which executes deliveries with
 // executor, and a function that closes it.
-func open(ctx context.Context, kind, baseURL string, executor worlds.Executor) (worlds.World, func(), error) {
+func open(ctx context.Context, kind, publicURL string, executor worlds.Executor) (worlds.World, func(), error) {
 	switch kind {
 	case "", "local":
 		dir, err := os.MkdirTemp("", "harness-local-")
 		if err != nil {
 			return nil, nil, err
 		}
-		world, err := localworld.Open(localworld.Config{DataDir: dir, BaseURL: baseURL}, executor)
+		world, err := localworld.Open(ctx, localworld.Config{Executor: executor, DataDir: dir, PublicURL: publicURL})
 		if err != nil {
-			return nil, nil, err
-		}
-		if err := world.Prepare(ctx); err != nil {
 			return nil, nil, err
 		}
 		return world, func() {
@@ -293,12 +290,8 @@ func open(ctx context.Context, kind, baseURL string, executor worlds.Executor) (
 		}, nil
 	case "postgres":
 		schema := fmt.Sprintf("harness_%d_%d", os.Getpid(), time.Now().UnixNano())
-		world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: baseURL, Schema: schema, GraphileSchema: schema + "_jobs"}, executor)
+		world, err := postgresworld.Open(ctx, postgresworld.Config{Executor: executor, PublicURL: publicURL, Schema: schema, GraphileSchema: schema + "_jobs"})
 		if err != nil {
-			return nil, nil, err
-		}
-		if err := world.Start(ctx); err != nil {
-			world.Close()
 			return nil, nil, err
 		}
 		return world, func() {
@@ -306,9 +299,9 @@ func open(ctx context.Context, kind, baseURL string, executor worlds.Executor) (
 			dropSchema(schema)
 		}, nil
 	case "aws":
-		return openAWS(ctx, baseURL, executor)
+		return openAWS(ctx, publicURL, executor)
 	case "vercel":
-		return openVercel(ctx, baseURL, executor)
+		return openVercel(ctx, publicURL, executor)
 	default:
 		return nil, nil, fmt.Errorf("harness: unknown HARNESS_WORLD %q", kind)
 	}
