@@ -119,3 +119,22 @@ func TestRegisteredInterfacesDecodeWithTheirCallersContext(t *testing.T) {
 		t.Fatalf("holder without a context = %#v, %v", holder, err)
 	}
 }
+
+// A shared node decodes as one Go value where the type allows it, and
+// separate nodes as separate ones.
+func TestUnmarshalSharesValues(t *testing.T) {
+	var parts []*identityPart
+	if err := Unmarshal([]byte(`[[1,1,3],{"n":2},1,{"n":2}]`), &parts); err != nil {
+		t.Fatal(err)
+	}
+	if parts[0] != parts[1] || parts[0] == parts[2] {
+		t.Fatalf("parts = %p %p %p", parts[0], parts[1], parts[2])
+	}
+	var lists [][]int
+	if err := Unmarshal([]byte(`[[1,1],[2],1]`), &lists); err != nil {
+		t.Fatal(err)
+	}
+	if &lists[0][0] != &lists[1][0] {
+		t.Fatal("a shared array decodes as separate slices")
+	}
+}

@@ -5,56 +5,6 @@ import (
 	"testing"
 )
 
-type identityPart struct {
-	N int `json:"n"`
-}
-
-// Within one payload a pointer, map or slice is written once wherever it
-// recurs, as devalue writes an object, and separate equal ones apart.
-func TestMarshalWritesSharedValuesOnce(t *testing.T) {
-	part := &identityPart{N: 1}
-	items := []int{1}
-	byKey := map[string]int{"a": 1}
-	for _, test := range []struct {
-		value any
-		want  string
-	}{
-		{[]*identityPart{part, part}, `[[1,1],{"n":2},1]`},
-		{[]*identityPart{part, {N: 1}}, `[[1,3],{"n":2},1,{"n":2}]`},
-		{[][]int{items, items, items[:0]}, `[[1,1,3],[2],1,[]]`},
-		{[]map[string]int{byKey, byKey, {"a": 1}}, `[[1,1,3],{"a":2},1,{"a":2}]`},
-	} {
-		got, err := Marshal(test.value)
-		if err != nil || string(got) != test.want {
-			t.Errorf("Marshal(%#v) = %s err=%v, want %s", test.value, got, err, test.want)
-		}
-	}
-	cycle := &struct{ Next any }{}
-	cycle.Next = cycle
-	if _, err := Marshal(cycle); err == nil {
-		t.Error("a cycle encodes")
-	}
-}
-
-// A shared node decodes as one Go value where the type allows it, and
-// separate nodes as separate ones.
-func TestUnmarshalSharesValues(t *testing.T) {
-	var parts []*identityPart
-	if err := Unmarshal([]byte(`[[1,1,3],{"n":2},1,{"n":2}]`), &parts); err != nil {
-		t.Fatal(err)
-	}
-	if parts[0] != parts[1] || parts[0] == parts[2] {
-		t.Fatalf("parts = %p %p %p", parts[0], parts[1], parts[2])
-	}
-	var lists [][]int
-	if err := Unmarshal([]byte(`[[1,1],[2],1]`), &lists); err != nil {
-		t.Fatal(err)
-	}
-	if &lists[0][0] != &lists[1][0] {
-		t.Fatal("a shared array decodes as separate slices")
-	}
-}
-
 type identityFrozen struct {
 	token string
 	value identityPart

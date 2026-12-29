@@ -62,3 +62,34 @@ func TestMarshalUsesPayloadMarshalers(t *testing.T) {
 		t.Fatalf("Unmarshal = %+v err=%v", got, err)
 	}
 }
+
+type identityPart struct {
+	N int `json:"n"`
+}
+
+// Within one payload a pointer, map or slice is written once wherever it
+// recurs, as devalue writes an object, and separate equal ones apart.
+func TestMarshalWritesSharedValuesOnce(t *testing.T) {
+	part := &identityPart{N: 1}
+	items := []int{1}
+	byKey := map[string]int{"a": 1}
+	for _, test := range []struct {
+		value any
+		want  string
+	}{
+		{[]*identityPart{part, part}, `[[1,1],{"n":2},1]`},
+		{[]*identityPart{part, {N: 1}}, `[[1,3],{"n":2},1,{"n":2}]`},
+		{[][]int{items, items, items[:0]}, `[[1,1,3],[2],1,[]]`},
+		{[]map[string]int{byKey, byKey, {"a": 1}}, `[[1,1,3],{"a":2},1,{"a":2}]`},
+	} {
+		got, err := Marshal(test.value)
+		if err != nil || string(got) != test.want {
+			t.Errorf("Marshal(%#v) = %s err=%v, want %s", test.value, got, err, test.want)
+		}
+	}
+	cycle := &struct{ Next any }{}
+	cycle.Next = cycle
+	if _, err := Marshal(cycle); err == nil {
+		t.Error("a cycle encodes")
+	}
+}
