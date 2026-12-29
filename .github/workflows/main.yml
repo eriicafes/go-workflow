@@ -198,6 +198,43 @@ jobs:
       - name: Run the Workflow SDK's World test suite
         run: npm run test:world-testing
 
+  # World Remote between the Go, Rust and npm implementations. The other two
+  # come from workflow-sdk-native's main branch, whose protocol this one
+  # must match, rather than from the version in go.mod.
+  cross-client:
+    name: Cross Client
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NATIVE_DIR: ${{ github.workspace }}/workflow-sdk-native
+      SDK_DIR: ${{ github.workspace }}/sdk
+      SDK_COMMIT: &sdk-commit ae9b02952959278fa7a11fd0e5983bf066b80df7
+    steps:
+      - *checkout
+      - uses: actions/checkout@v7
+        with:
+          repository: eriicafes/workflow-sdk-native
+          ref: main
+          path: workflow-sdk-native
+      - uses: actions/checkout@v7
+        with:
+          repository: vercel/workflow
+          ref: ${{ env.SDK_COMMIT }}
+          path: sdk
+          sparse-checkout: packages/world
+      - *setup-go
+      - *setup-node
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: workflow-sdk-native/js/package.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: workflow-sdk-native
+      - run: pnpm --dir workflow-sdk-native/js install --frozen-lockfile
+      - name: Run the cross-client tests
+        run: go-workflow/worlds/remote/tests/cross-client.sh
+
   sdk-e2e:
     name: SDK E2E (${{ matrix.world }})
     runs-on: ubuntu-latest
@@ -239,7 +276,7 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
       SDK_DIR: ${{ github.workspace }}/sdk
       # The vercel/workflow commit whose e2e suite and workbench app run.
-      SDK_COMMIT: &sdk-commit ae9b02952959278fa7a11fd0e5983bf066b80df7
+      SDK_COMMIT: *sdk-commit
     steps:
       - *checkout
       - uses: actions/checkout@v7
@@ -352,7 +389,7 @@ jobs:
     name: Version Releases
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'push' }}
-    needs: [test, test-js, world-testing, sdk-e2e, sdk-drift]
+    needs: [test, test-js, world-testing, cross-client, sdk-e2e, sdk-drift]
     defaults:
       run:
         working-directory: go-workflow
