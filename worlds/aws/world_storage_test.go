@@ -2,6 +2,8 @@ package awsworld
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,5 +167,47 @@ func TestCompletedPayloadsSkippedWithoutData(t *testing.T) {
 	}
 	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_1"}); err != nil || string(run.Output) != `"out"` || run.Error != nil {
 		t.Fatalf("resolved run = %q %q err=%v", run.Output, run.Error, err)
+	}
+}
+
+func TestRunsGetManyReadsInBatches(t *testing.T) {
+	ctx := context.Background()
+	dynamo := newFakeDynamo()
+	world := testWorld(t, dynamo, &fakeSQS{}, nil)
+	now := time.Now().UTC()
+	var ids []worlds.RunID
+	for index := range 150 {
+		id := worlds.RunID(fmt.Sprintf("wrun_%d", index))
+		ids = append(ids, id)
+		input, _ := protocol.Marshal(protocol.RunCreatedData{WorkflowName: "flow", Input: fmt.Appendf(nil, "%d", index)})
+		event := eventItem(worlds.Event{RunID: id, EventID: worlds.EventIDForSlot(1), EventType: worlds.EventTypeRunCreated, Data: input, CreatedAt: now}, 1)
+		run := runItem(runView{Run: worlds.Run{RunID: id, WorkflowName: "flow", Status: worlds.StatusPending, CreatedAt: now, UpdatedAt: now}, eventCount: 1})
+		dynamo.items[itemID(event)], dynamo.items[itemID(run)] = event, run
+	}
+	ids = append(ids, "wrun_missing", ids[0])
+	runs, err := world.RunsGetMany(ctx, worlds.RunsGetManyInput{RunIDs: ids})
+	if err != nil || len(runs) != len(ids) {
+		t.Fatalf("runs = %d err=%v, want %d", len(runs), err, len(ids))
+	}
+	for index, id := range ids {
+		if id == "wrun_missing" {
+			if runs[index] != nil {
+				t.Fatalf("missing run = %+v", runs[index])
+			}
+			continue
+		}
+		if want := strings.TrimPrefix(string(id), "wrun_"); runs[index] == nil || runs[index].RunID != id || string(runs[index].Input) != want {
+			t.Fatalf("run %d = %+v, want %s with input %s", index, runs[index], id, want)
+		}
+	}
+	if runs[151] == runs[0] {
+		t.Fatal("a run asked for twice is one copy")
+	}
+	// Two batches of runs, then two of their events.
+	if dynamo.batchCalls != 4 {
+		t.Fatalf("batch reads = %d, want 4", dynamo.batchCalls)
+	}
+	if runs, err := world.RunsGetMany(ctx, worlds.RunsGetManyInput{RunIDs: ids[:2], ResolveData: worlds.ResolveDataNone}); err != nil || runs[1].Input != nil || dynamo.batchCalls != 5 {
+		t.Fatalf("unresolved runs = %+v err=%v batch reads = %d", runs, err, dynamo.batchCalls)
 	}
 }

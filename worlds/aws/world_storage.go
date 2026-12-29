@@ -57,6 +57,39 @@ func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.
 	return runs[0], nil
 }
 
+// RunsGetMany reads the runs, and then the events that hold their payloads, in
+// batches of consistent reads. The batches are not one snapshot.
+func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyInput) ([]*worlds.Run, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	keys := make([]map[string]ddb.AttributeValue, len(input.RunIDs))
+	for index, id := range input.RunIDs {
+		keys[index] = runKey(string(id))
+	}
+	items, err := w.items(ctx, keys...)
+	if err != nil {
+		return nil, err
+	}
+	var views []runView
+	var positions []int
+	for index, key := range keys {
+		if item, found := items[itemID(key)]; found {
+			views = append(views, runFromItem(item))
+			positions = append(positions, index)
+		}
+	}
+	found, err := w.resolveRuns(ctx, views, input.ResolveData)
+	if err != nil {
+		return nil, err
+	}
+	runs := make([]*worlds.Run, len(input.RunIDs))
+	for index, position := range positions {
+		runs[position] = &found[index]
+	}
+	return runs, nil
+}
+
 // RunsList reads a global secondary index, which is eventually consistent. A
 // run created a moment ago may be missing from the result. The runs it returns
 // are read consistently.

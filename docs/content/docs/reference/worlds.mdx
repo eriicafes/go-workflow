@@ -325,8 +325,8 @@ ticks go to the lock tick queue, `LockTickQueueName(queue)`.
 `RunCancelBatches` (`RunsCancelMany`: cancels up to `MaxCancelRunIDs` runs and
 returns each one's `CancelOutcome`). `GetRuns` and `CancelRuns` use them when
 the World has them and read or cancel one run at a time otherwise. The test,
-local and Postgres Worlds implement `RunReadBatches`, and the Vercel World
-`RunCancelBatches`.
+local, Postgres, AWS and Vercel Worlds implement `RunReadBatches`, and the
+Vercel World `RunCancelBatches`.
 
 **Snapshots.** A World may implement the experimental `Snapshots`
 (`SnapshotsSave`, `SnapshotsLoad`, `SnapshotsDelete`) to store the Workflow

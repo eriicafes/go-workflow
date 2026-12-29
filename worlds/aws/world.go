@@ -158,6 +158,7 @@ var (
 	_ worlds.Store                     = (*World)(nil)
 	_ worlds.EncryptionKeys            = (*World)(nil)
 	_ worlds.Locks                     = (*World)(nil)
+	_ worlds.RunReadBatches            = (*World)(nil)
 	_ worlds.StreamWriteSessionCreator = (*World)(nil)
 )
 
@@ -209,7 +210,7 @@ func (w *World) Capabilities() worlds.Capabilities {
 
 // Features reports the optional members the World implements.
 func (w *World) Features() worlds.Features {
-	features := worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true}
+	features := worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true}
 	if w.scheduler == nil {
 		// Without Scheduler a wait's timer hops within SQS's longest delay,
 		// and the queue refuses a delivery due more than maxSQSOnlyDelay
