@@ -293,7 +293,7 @@ func (w *World) Capabilities() worlds.Capabilities {
 // Features reports the optional members the World implements.
 func (w *World) Features() worlds.Features {
 	// Long waits hop as the Workflow SDK's do on every World.
-	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true}
+	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true, EventsFeed: true}
 }
 
 func (w *World) DeploymentID() string { return w.deploymentID }
