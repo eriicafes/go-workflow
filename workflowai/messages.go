@@ -72,23 +72,29 @@ type ContentPart struct {
 	Output     *ToolResultOutput `json:"output,omitempty"`
 	// Kind names the kind of a custom part.
 	Kind string `json:"kind,omitempty"`
-	// SourceType, SourceID, URL and Title describe a source part.
+	// SourceType is a source part's type.
 	SourceType string `json:"sourceType,omitempty"`
-	SourceID   string `json:"id,omitempty"`
-	URL        string `json:"url,omitempty"`
-	Title      string `json:"title,omitempty"`
+	// SourceID is a source part's ID.
+	SourceID string `json:"id,omitempty"`
+	// URL is a source part's URL.
+	URL string `json:"url,omitempty"`
+	// Title is a source part's title.
+	Title string `json:"title,omitempty"`
 	// Error is the message of a tool-error part.
 	Error            string `json:"error,omitempty"`
 	ProviderExecuted bool   `json:"providerExecuted,omitempty"`
 	ThoughtSignature string `json:"thoughtSignature,omitempty"`
 
 	// ApprovalID identifies tool-approval-request and tool-approval-response
-	// parts. Approved and Reason are set on responses. Automatic marks the
-	// request of a call the approval policy decided without the user.
+	// parts.
 	ApprovalID string `json:"approvalId,omitempty"`
-	Approved   bool   `json:"approved,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Automatic  bool   `json:"isAutomatic,omitempty"`
+	// Approved is set on tool-approval-response parts.
+	Approved bool `json:"approved,omitempty"`
+	// Reason is set on tool-approval-response parts.
+	Reason string `json:"reason,omitempty"`
+	// Automatic marks the request of a call the approval policy decided
+	// without the user.
+	Automatic bool `json:"isAutomatic,omitempty"`
 
 	ProviderOptions  map[string]any  `json:"providerOptions,omitempty"`
 	ProviderMetadata json.RawMessage `json:"providerMetadata,omitempty"`

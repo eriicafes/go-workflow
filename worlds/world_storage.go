@@ -189,16 +189,18 @@ type (
 		NotFound       int
 		Failed         int
 	}
-	// RunsDeleteDataResult is the outcome of deleting one run's data. Reason and
-	// Status are set for DeleteDataSkipped, and Code and Retryable for
-	// DeleteDataFailed.
+	// RunsDeleteDataResult is the outcome of deleting one run's data.
 	RunsDeleteDataResult struct {
-		RunID     RunID
-		Outcome   DeleteDataOutcome
-		Reason    string `cbor:",omitempty"`
-		Status    Status `cbor:",omitempty"`
-		Code      string `cbor:",omitempty"`
-		Retryable bool   `cbor:",omitempty"`
+		RunID   RunID
+		Outcome DeleteDataOutcome
+		// Reason is set for DeleteDataSkipped.
+		Reason string `cbor:",omitempty"`
+		// Status is set for DeleteDataSkipped.
+		Status Status `cbor:",omitempty"`
+		// Code is set for DeleteDataFailed.
+		Code string `cbor:",omitempty"`
+		// Retryable is set for DeleteDataFailed.
+		Retryable bool `cbor:",omitempty"`
 	}
 	// RunsSetAttributesParams holds the arguments to RunsSetAttributes.
 	RunsSetAttributesParams struct {
@@ -338,13 +340,14 @@ type (
 	HookClaimedFrom struct {
 		RunID  RunID  `json:"runId" cbor:"runId"`
 		HookID HookID `json:"hookId" cbor:"hookId"`
-		// WorkflowName, DeploymentID, and RunSpecVersion address the run a
-		// forced claim took its token from, so the claimant wakes it without
-		// reading it. A World sets them on a hook's ClaimedFrom when it has
-		// the run.
-		WorkflowName   string `json:"workflowName,omitempty" cbor:"workflowName,omitempty"`
-		DeploymentID   string `json:"deploymentId,omitempty" cbor:"deploymentId,omitempty"`
-		RunSpecVersion int    `json:"runSpecVersion,omitempty" cbor:"runSpecVersion,omitempty"`
+		// WorkflowName is the workflow of the run a forced claim took its
+		// token from, so the claimant wakes the run without reading it. A
+		// World sets it on a hook's ClaimedFrom when it has the run.
+		WorkflowName string `json:"workflowName,omitempty" cbor:"workflowName,omitempty"`
+		// DeploymentID is that run's deployment, set with WorkflowName.
+		DeploymentID string `json:"deploymentId,omitempty" cbor:"deploymentId,omitempty"`
+		// RunSpecVersion is that run's spec version, set with WorkflowName.
+		RunSpecVersion int `json:"runSpecVersion,omitempty" cbor:"runSpecVersion,omitempty"`
 	}
 )
 
@@ -359,12 +362,14 @@ type HookResumeContext struct {
 	EncryptionPublicKey string
 	// RunSpecVersion is the spec version of the hook's run.
 	RunSpecVersion int
-	// WorkflowCoreVersion and NodeVersion are the workflowCoreVersion and
-	// nodeVersion of the run's ExecutionContext, the versions of the
-	// runtime that started it, which tell a Workflow SDK resume the payload
-	// formats the run reads. Empty when the run did not record them.
+	// WorkflowCoreVersion is the workflowCoreVersion of the run's
+	// ExecutionContext, which tells a Workflow SDK resume the payload formats
+	// the run reads. Empty when the run did not record it.
 	WorkflowCoreVersion string
-	NodeVersion         string
+	// NodeVersion is the nodeVersion of the run's ExecutionContext, which
+	// tells a resume as WorkflowCoreVersion does. Empty when the run did not
+	// record it.
+	NodeVersion string
 	// TraceCarrier is the trace context the run was started in, from the
 	// traceCarrier of its ExecutionContext, which a resume's span links to.
 	// It is nil when the run was not started in a trace.
@@ -642,22 +647,24 @@ type (
 		SkipPreload bool
 		ResolveData EventsResolveData
 		// InBand makes the append an in-band write: one made by the run's
-		// orchestrator, which fences it with ExpectedSeqInBand, the run's
-		// in-band position as the orchestrator last saw it. The World appends
-		// only when the run's in-band position still equals it, and advances
-		// the position by the positions it allocates. Otherwise it returns an
-		// *InBandSupersededError and appends nothing, because another
-		// orchestrator has written since. An out-of-band write is never
-		// refused and leaves the position unchanged.
-		InBand            bool
+		// orchestrator, which fences it with ExpectedSeqInBand. The World
+		// appends only when the run's in-band position still equals it, and
+		// advances the position by the positions it allocates. Otherwise it
+		// returns an *InBandSupersededError and appends nothing, because
+		// another orchestrator has written since. An out-of-band write is
+		// never refused and leaves the position unchanged.
+		InBand bool
+		// ExpectedSeqInBand is the run's in-band position as the orchestrator
+		// last saw it. It is set with InBand.
 		ExpectedSeqInBand int
-		// ResumeID and ResumePayloadDigest deduplicate a hook_received on a
-		// World whose Capabilities report HookResumeDedup: ResumeID names one
-		// logical resume, and ResumePayloadDigest is the hex SHA-256 of its
-		// payload. A repeat of a resume with the same digest returns the
-		// event it committed and appends nothing. One with another digest
-		// returns ErrEventInvalid.
-		ResumeID            string
+		// ResumeID names one logical resume, which deduplicates a
+		// hook_received on a World whose Capabilities report HookResumeDedup.
+		// A repeat with the same ResumePayloadDigest returns the event it
+		// committed and appends nothing. One with another digest returns
+		// ErrEventInvalid.
+		ResumeID string
+		// ResumePayloadDigest is the hex SHA-256 of the resume's payload. It
+		// is set with ResumeID.
 		ResumePayloadDigest string
 		// AfterStepBody marks a step_failed that records the failure of a
 		// step function that ran. Losing such a write to a redelivery runs
@@ -673,20 +680,21 @@ type (
 		// store it in the event.
 		StepCreatedAt time.Time
 		// ReplayDivergenceCount is how many replays of the writer's delivery
-		// diverged before the replay that made this write got past them,
-		// and ReplayDivergenceEventIDs the events they diverged at, oldest
-		// first. They are telemetry: a World may log them, and never
-		// stores them.
-		ReplayDivergenceCount    int
+		// diverged before the replay that made this write got past them. It
+		// is telemetry: a World may log it, and never stores it.
+		ReplayDivergenceCount int
+		// ReplayDivergenceEventIDs are the events those replays diverged at,
+		// oldest first. They are telemetry too.
 		ReplayDivergenceEventIDs []EventID
 	}
 	// EventsCreateBatchParams holds the arguments to EventsCreateBatch.
 	EventsCreateBatchParams struct {
 		RunID RunID
-		// InBand and ExpectedSeqInBand fence the whole batch as one in-band
-		// write, as in EventsCreateParams.
-		InBand            bool `cbor:",omitempty"`
-		ExpectedSeqInBand int  `cbor:",omitempty"`
+		// InBand fences the whole batch as one in-band write, as in
+		// EventsCreateParams.
+		InBand bool `cbor:",omitempty"`
+		// ExpectedSeqInBand is the in-band position InBand fences with.
+		ExpectedSeqInBand int `cbor:",omitempty"`
 		// EventCount is the position the batch was decided from. For an
 		// in-band batch, EventBatchResult.Events is the skipped-slot report
 		// of the block, as for EventsCreateParams.EventCount.
@@ -737,10 +745,11 @@ type (
 	}
 	// EventResult is the result of appending one event.
 	EventResult struct {
-		// EventID and EventType identify the appended or previously admitted
-		// event, and CreatedAt is when it was appended.
-		EventID   EventID
+		// EventID identifies the appended or previously admitted event.
+		EventID EventID
+		// EventType is that event's type.
 		EventType EventType
+		// CreatedAt is when that event was appended.
 		CreatedAt time.Time
 		// Events holds the events selected by EventsCreateParams.
 		Events []Event
@@ -750,12 +759,12 @@ type (
 		// before it uses anything the write resolves.
 		HasMore bool
 		// Event is the appended event, set by a World whose write answers
-		// with it, and Run the run the answer holds. A World that sets Event
-		// answers with everything it has: Run and Step are nil when its
-		// answer holds none. Without Event, a caller reads the event and the
-		// entity it changed.
+		// with it. A World that sets it answers with everything it has: an
+		// entity its answer does not hold is nil. Without it, a caller reads
+		// the event and the entity it changed.
 		Event *Event
-		Run   *Run
+		// Run is the run the answer holds.
+		Run *Run
 		// Step is the step created by a step_created event.
 		Step *Step
 		Hook *Hook
@@ -786,9 +795,9 @@ type (
 		// Results holds one result per event, in order.
 		Results []EventBatchItemResult
 		// Events is the skipped-slot report of an in-band batch with
-		// EventCount, and HasMore reports that it is incomplete, as in
-		// EventResult.
-		Events  []Event
+		// EventCount, as in EventResult.
+		Events []Event
+		// HasMore reports that Events is incomplete.
 		HasMore bool
 		// Allocated is, for an in-band batch, the number of events it
 		// appended, and zero for an out-of-band one.
@@ -838,9 +847,7 @@ const (
 )
 
 // MintedSpecVersion returns the spec version of the runs a World with
-// capabilities creates, as the Workflow SDK's mintedSpecVersion picks it:
-// SpecVersionRateLimits once the World admits rate limits, SpecVersionLocks
-// once it also admits locks, and SpecVersion otherwise.
+// capabilities creates, as the Workflow SDK's mintedSpecVersion picks it.
 func MintedSpecVersion(capabilities Capabilities) int {
 	switch {
 	case capabilities.RateLimits && capabilities.Locks:
@@ -852,9 +859,7 @@ func MintedSpecVersion(capabilities Capabilities) int {
 }
 
 // DeclaredSpecVersion returns the spec version world declares, the version
-// of the runs it creates, as the Workflow SDK reads a World's specVersion:
-// the version its SpecVersion method reports, as a remote World reports its
-// server's, and else MintedSpecVersion of its capabilities.
+// of the runs it creates, as the Workflow SDK reads a World's specVersion.
 func DeclaredSpecVersion(world World) int {
 	if declared, ok := world.(interface{ SpecVersion() int }); ok {
 		return declared.SpecVersion()

@@ -39,9 +39,10 @@ type ModelCallStreamPart struct {
 	ApprovalID string `json:"approvalId,omitempty"`
 	Signature  string `json:"signature,omitempty"`
 
-	// MediaType and Data hold a file's media type and base64 data.
+	// MediaType is a file's media type.
 	MediaType string `json:"mediaType,omitempty"`
-	Data      string `json:"data,omitempty"`
+	// Data is a file's data in base64.
+	Data string `json:"data,omitempty"`
 
 	SourceType string `json:"sourceType,omitempty"`
 	URL        string `json:"url,omitempty"`
@@ -51,12 +52,13 @@ type ModelCallStreamPart struct {
 	FinishReason string       `json:"finishReason,omitempty"`
 	Usage        *types.Usage `json:"usage,omitempty"`
 
-	// Warnings, ModelID, Timestamp and Performance describe a model call in
-	// its model-call-start, model-call-response-metadata and model-call-end
-	// parts.
-	Warnings    []types.Warning  `json:"warnings,omitempty"`
-	ModelID     string           `json:"modelId,omitempty"`
-	Timestamp   string           `json:"timestamp,omitempty"`
+	// Warnings are set on model-call-start parts.
+	Warnings []types.Warning `json:"warnings,omitempty"`
+	// ModelID is set on model-call-response-metadata parts.
+	ModelID string `json:"modelId,omitempty"`
+	// Timestamp is set on model-call-response-metadata parts.
+	Timestamp string `json:"timestamp,omitempty"`
+	// Performance is set on model-call-end parts.
 	Performance *StepPerformance `json:"performance,omitempty"`
 
 	ProviderMetadata json.RawMessage `json:"providerMetadata,omitempty"`

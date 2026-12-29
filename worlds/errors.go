@@ -629,8 +629,9 @@ func (e *HookConflictError) Error() string {
 type HookForceClaimedError struct {
 	// Token is the hook token that was taken over.
 	Token string
-	// RunID and HookID are the run and hook that claimed it.
-	RunID  RunID
+	// RunID is the run that claimed it.
+	RunID RunID
+	// HookID is the hook that claimed it.
 	HookID HookID
 }
 

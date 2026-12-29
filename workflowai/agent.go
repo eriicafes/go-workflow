@@ -83,11 +83,12 @@ type WorkflowAgentOptions struct {
 	// workflow. Changing it invalidates pending approvals.
 	ToolApprovalSecret *ToolApprovalSecret
 	// ToolApproval decides the approval of every tool call, in place of
-	// ToolApprovals and the tools' NeedsApproval. ToolApprovals decides the
-	// approval of the calls of the tools it names, in place of their
-	// NeedsApproval. A call they approve runs without asking the user, and a
-	// call they deny is reported to the model as denied.
-	ToolApproval  ToolApprovalFunc
+	// ToolApprovals and the tools' NeedsApproval. A call it approves runs
+	// without asking the user, and a call it denies is reported to the model
+	// as denied.
+	ToolApproval ToolApprovalFunc
+	// ToolApprovals decides, as ToolApproval does, the approval of the calls
+	// of the tools it names, in place of their NeedsApproval.
 	ToolApprovals map[string]ToolApprovalFunc
 	// PrepareCall changes the settings of each Stream and Generate call
 	// before the loop starts.
@@ -119,13 +120,17 @@ type CallOptions struct {
 	Telemetry           *telemetry.Options
 	StopWhen            []StopCondition
 	ToolApprovalSecret  *ToolApprovalSecret
-	// ToolApproval and ToolApprovals replace the agent's when either is set.
-	ToolApproval  ToolApprovalFunc
+	// ToolApproval replaces the agent's ToolApproval and ToolApprovals when
+	// set.
+	ToolApproval ToolApprovalFunc
+	// ToolApprovals replaces the agent's ToolApproval and ToolApprovals when
+	// set.
 	ToolApprovals map[string]ToolApprovalFunc
-	// RuntimeContext and ToolsContext replace the agent's.
+	// RuntimeContext replaces the agent's.
 	RuntimeContext any
-	ToolsContext   map[string]any
-	PrepareStep    PrepareStepFunc
+	// ToolsContext replaces the agent's.
+	ToolsContext map[string]any
+	PrepareStep  PrepareStepFunc
 	Callbacks
 
 	// Transform rewrites the provider chunks of each streamed model call, in
@@ -205,22 +210,26 @@ type PrepareStepInfo struct {
 	Messages       []ModelMessage
 	Model          provider.LanguageModel
 	RuntimeContext any
-	// Instructions and InstructionMessages are the instructions in effect,
-	// and InitialInstructions and InitialMessages the call's instructions
-	// and messages before any step changed them.
-	Instructions        string
+	// Instructions are the instructions in effect.
+	Instructions string
+	// InstructionMessages are the instructions in effect, as messages.
 	InstructionMessages []ModelMessage
+	// InitialInstructions are the call's instructions before any step changed
+	// them.
 	InitialInstructions string
-	InitialMessages     []ModelMessage
+	// InitialMessages are the call's messages before any step changed them.
+	InitialMessages []ModelMessage
 }
 
 // PrepareStepResult holds the settings PrepareStep changes for one step.
 // Zero fields keep the current settings.
 type PrepareStepResult struct {
 	Model provider.LanguageModel
-	// Instructions or InstructionMessages, when either is set, replace the
-	// call's instructions for this and later steps, as in the Workflow SDK.
-	Instructions        string
+	// Instructions, when set, replace the call's instructions for this and
+	// later steps, as in the Workflow SDK.
+	Instructions string
+	// InstructionMessages, when set, replace the call's instructions as
+	// Instructions do.
 	InstructionMessages []ModelMessage
 	// Messages replaces the messages sent to the model in this step.
 	Messages    []ModelMessage
@@ -271,19 +280,20 @@ type StepResult struct {
 	Usage        types.Usage  `json:"usage"`
 	// Model is the model that made the step's call.
 	Model StepModel `json:"model"`
-	// Files and Sources are the files the model generated and the sources
-	// it cited, which Content also holds.
-	Files   []GeneratedFile `json:"files,omitempty"`
-	Sources []ContentPart   `json:"sources,omitempty"`
-	// ProviderMetadata is the provider's metadata of the response, and
-	// Warnings the warnings it reported.
-	ProviderMetadata map[string]any  `json:"providerMetadata,omitempty"`
-	Warnings         []types.Warning `json:"warnings,omitempty"`
+	// Files are the files the model generated, which Content also holds.
+	Files []GeneratedFile `json:"files,omitempty"`
+	// Sources are the sources the model cited, which Content also holds.
+	Sources []ContentPart `json:"sources,omitempty"`
+	// ProviderMetadata is the provider's metadata of the response.
+	ProviderMetadata map[string]any `json:"providerMetadata,omitempty"`
+	// Warnings are the warnings the provider reported.
+	Warnings []types.Warning `json:"warnings,omitempty"`
 	// Performance is how fast the model answered.
 	Performance *StepPerformance `json:"performance,omitempty"`
-	// RuntimeContext and ToolsContext are the contexts the step ran with.
-	RuntimeContext any            `json:"runtimeContext,omitempty"`
-	ToolsContext   map[string]any `json:"toolsContext,omitempty"`
+	// RuntimeContext is the runtime context the step ran with.
+	RuntimeContext any `json:"runtimeContext,omitempty"`
+	// ToolsContext is the tools context the step ran with.
+	ToolsContext map[string]any `json:"toolsContext,omitempty"`
 	// Request holds what CallOptions.Include asks to keep of the request.
 	Request  StepRequest `json:"request,omitzero"`
 	Response Response    `json:"response"`
@@ -518,8 +528,9 @@ type run struct {
 	// timeout limits the call's model calls, through modelCtx.
 	timeout  time.Duration
 	modelCtx context.Context
-	// output and responseFormat parse and shape the final answer.
-	output         Output
+	// output parses the final answer.
+	output Output
+	// responseFormat shapes the final answer.
 	responseFormat *provider.ResponseFormat
 	repair         ai.ToolCallRepairFunction
 	download       ai.DownloadFunction
@@ -540,9 +551,9 @@ type run struct {
 	activeTools []string
 	concurrency int
 	stopWhen    []StopCondition
-	// defaultLimit is set when stopWhen is Generate's default step limit,
-	// and defaultLimitStopped when the limit ended the loop.
-	defaultLimit        bool
+	// defaultLimit is set when stopWhen is Generate's default step limit.
+	defaultLimit bool
+	// defaultLimitStopped is set when the default step limit ended the loop.
 	defaultLimitStopped bool
 	// stepModel is the model of the last model call.
 	stepModel provider.LanguageModel
@@ -554,13 +565,14 @@ type run struct {
 	prepareStep    PrepareStepFunc
 	messages       []ModelMessage
 	steps          []StepResult
-	// initialInstructions and initialMessages are the call's instructions
-	// and messages before any step changed them.
+	// initialInstructions are the call's instructions before any step changed
+	// them.
 	initialInstructions string
-	initialMessages     []ModelMessage
-	// trace is what prepareWorkflowAgentTelemetry recorded, and events are
-	// the telemetry events the call reports when it ends.
-	trace     *agentTelemetry
+	// initialMessages are the call's messages before any step changed them.
+	initialMessages []ModelMessage
+	// trace is what prepareWorkflowAgentTelemetry recorded.
+	trace *agentTelemetry
+	// events are the telemetry events the call reports when it ends.
 	events    []telemetryEvent
 	startedAt time.Time
 	// pendingResults are the provider calls whose deferred results have not

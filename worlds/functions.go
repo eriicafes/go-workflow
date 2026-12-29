@@ -28,8 +28,7 @@ func (f WorkflowFunction) Call(ctx context.Context, input []byte) ([]byte, error
 	return f.call(ctx, input)
 }
 
-// StepFunction is a registered step function: its name, its retries and the
-// function that executes it.
+// StepFunction is a registered step function.
 type StepFunction struct {
 	name       string
 	maxRetries int

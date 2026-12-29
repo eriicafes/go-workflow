@@ -21,9 +21,9 @@ type liveWorkflow struct {
 	results chan liveResult
 	// resume carries the jobs of the next replay to a parked workflow.
 	resume chan []protocol.Job
-	// stop discards the workflow, and done is closed once its goroutine
-	// returned.
+	// stop discards the workflow.
 	stop chan struct{}
+	// done is closed once the workflow's goroutine returned.
 	done chan struct{}
 }
 

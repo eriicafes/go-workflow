@@ -18,15 +18,9 @@ import (
 const maxInlineStepsLimit = 16
 
 // limits returns the delivery's execution limits, as the Workflow SDK sets
-// them from the environment: the inline step limit, window and margin, the
-// replay timeout, the event ceiling, the longest hop and near-elapsed
-// threshold of waits, the poll intervals of an orchestrator's feed of its
-// run's log, the replay retry limits, the most deliveries of a message, the
-// deployment mismatch retries, the rate limit wait, the lingers, the read
-// deadline, the run-ahead depth, the speculative decisions setting and the
-// warning thresholds. The native core's defaults apply to the rest. Without
-// WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's deadline as the
-// SDK's follows the runtime deadline.
+// them from the environment. The native core's defaults apply to those left
+// unset. Without WORKFLOW_V2_TIMEOUT_MS, the inline window follows ctx's
+// deadline as the SDK's follows the runtime deadline.
 func limits(ctx context.Context) *protocol.Limits {
 	return &protocol.Limits{
 		MaxInlineSteps:           maxInlineSteps(),
@@ -77,10 +71,8 @@ func limits(ctx context.Context) *protocol.Limits {
 }
 
 // optimizations returns the runtime optimizations the environment turns on
-// or off, as the Workflow SDK reads them: WORKFLOW_TURBO is on unless 0 or
-// false, and WORKFLOW_OPTIMISTIC_INLINE_START and
-// WORKFLOW_OPTIMISTIC_BACKGROUND_START are set by 0, 1, false or true, in
-// any case. An empty or other value leaves a setting to the SDK's default.
+// or off, as the Workflow SDK reads them. An empty or unknown value leaves
+// a setting to the SDK's default.
 func optimizations() *protocol.Optimizations {
 	o := &protocol.Optimizations{
 		OptimisticInlineStart:     envFlag("WORKFLOW_OPTIMISTIC_INLINE_START"),
@@ -153,12 +145,9 @@ func maxInlineSteps() *uint32 {
 	return &steps
 }
 
-// maxInlineDuration returns how long after it starts a flow delivery may run
-// steps inline, as the Workflow SDK's getMaxInlineDurationMs works it out:
-// WORKFLOW_V2_TIMEOUT_MS when it is a positive number, else 10 minutes when
-// ctx's deadline is at least 25 minutes away and 5 minutes when it is at
-// least 10 minutes away, else nil for the native core's default of 2
-// minutes.
+// maxInlineDuration returns how long after it starts a flow delivery may
+// run steps inline, as the Workflow SDK's getMaxInlineDurationMs works it
+// out, or nil for the native core's default.
 func maxInlineDuration(ctx context.Context) *protocol.Millis {
 	if raw := os.Getenv("WORKFLOW_V2_TIMEOUT_MS"); raw != "" {
 		if ms, err := strconv.ParseFloat(raw, 64); err == nil && ms > 0 && ms <= math.MaxInt64 {

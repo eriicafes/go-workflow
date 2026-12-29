@@ -10,8 +10,7 @@ import (
 )
 
 // analytics adapts World to worlds.Analytics, whose RunsGet and RunsList
-// differ from the storage methods of the same names. Steps, events, and hooks
-// are read from the event log by worlds.LogAnalytics.
+// differ from the storage methods of the same names.
 type analytics struct {
 	worlds.LogAnalytics
 	world *World

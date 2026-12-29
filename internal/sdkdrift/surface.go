@@ -81,8 +81,9 @@ type Mapping struct {
 	// or interface method, where package is workflow, worlds or worldkit.
 	Go     string
 	Reason string
-	// File and Line are where the mapping is written.
+	// File is the file the mapping is written in.
 	File string
+	// Line is the line the mapping is written on.
 	Line int
 }
 

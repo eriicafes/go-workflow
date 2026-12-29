@@ -66,9 +66,10 @@ type modelCallInput struct {
 	// Deadline is when the call's Timeout passes, in milliseconds since the
 	// Unix epoch, or 0 without one. The model is not called after it.
 	Deadline int64 `json:"deadline,omitempty"`
-	// StepNumber and Streaming describe the call.
-	StepNumber int  `json:"stepNumber"`
-	Streaming  bool `json:"streaming,omitempty"`
+	// StepNumber is the number of the call's step.
+	StepNumber int `json:"stepNumber"`
+	// Streaming reports a call that streams.
+	Streaming bool `json:"streaming,omitempty"`
 	// IncludeRawChunks asks the provider for its raw chunks.
 	IncludeRawChunks bool `json:"includeRawChunks,omitempty"`
 	// Include keeps the request and response bodies of a generated call.
@@ -95,10 +96,10 @@ type modelCallResult struct {
 	// Error is the message of the first error part of the model stream. A
 	// stream error ends the turn.
 	Error string `json:"error,omitempty"`
-	// ProviderMetadata is the provider's metadata of the response, and
-	// Warnings the warnings it reported.
-	ProviderMetadata map[string]any  `json:"providerMetadata,omitempty"`
-	Warnings         []types.Warning `json:"warnings,omitempty"`
+	// ProviderMetadata is the provider's metadata of the response.
+	ProviderMetadata map[string]any `json:"providerMetadata,omitempty"`
+	// Warnings are the warnings the provider reported.
+	Warnings []types.Warning `json:"warnings,omitempty"`
 	// Performance is how fast the model answered.
 	Performance *StepPerformance `json:"performance,omitempty"`
 	// RequestBody is the request sent to the provider, kept when Include
@@ -426,10 +427,9 @@ type accumulator struct {
 	blocks              int
 	// performance measures the call when it finishes.
 	performance func(types.Usage) *StepPerformance
-	// toolChoice is the call's tool choice, which the response must
-	// satisfy. With tool choice none, tool parts are withheld, and withheld
-	// counts the tool calls among them.
-	toolChoice        *types.ToolChoice
+	// toolChoice is the call's tool choice, which the response must satisfy.
+	toolChoice *types.ToolChoice
+	// withheld counts the tool calls withheld with tool choice none.
 	withheld          int
 	provider, modelID string
 }
@@ -910,8 +910,7 @@ func (m modelCall) logWarnings(result modelCallResult) {
 }
 
 // StepPerformance is how fast a step's model call answered, as the Workflow
-// SDK measures it: its response time, its time to first output, and its
-// token rates.
+// SDK measures it.
 type StepPerformance struct {
 	ResponseTimeMs                 int64    `json:"responseTimeMs"`
 	EffectiveOutputTokensPerSecond float64  `json:"effectiveOutputTokensPerSecond"`

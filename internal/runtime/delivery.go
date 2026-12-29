@@ -12,10 +12,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// delivery carries out the native core's turns for one delivery: it makes
-// the World calls and Store transactions, replays the workflow, starts the
-// steps, arms the timers and subscribes to the push of the run's events the
-// core asks for, and feeds the core what each returns.
+// delivery carries out the native core's turns for one delivery: it does
+// what the core asks for and feeds the core the results.
 type delivery struct {
 	runtime   *Runtime
 	functions worlds.Functions

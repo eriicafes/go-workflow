@@ -363,10 +363,11 @@ type DataLockReleased struct {
 	FencingToken uint64 `json:"fencingToken" cbor:"fencingToken"`
 	// AcquiredSlot is the slot of the slot's lock_acquired.
 	AcquiredSlot *uint64 `json:"acquiredSlot,omitempty" cbor:"acquiredSlot,omitempty"`
-	// LeaseExpired and Released report whether the slot's lease had run out
-	// and whether it was still held. The World sets them.
+	// LeaseExpired reports whether the slot's lease had run out. The World
+	// sets it.
 	LeaseExpired *bool `json:"leaseExpired,omitempty" cbor:"leaseExpired,omitempty"`
-	Released     *bool `json:"released,omitempty" cbor:"released,omitempty"`
+	// Released reports whether the slot was still held. The World sets it.
+	Released *bool `json:"released,omitempty" cbor:"released,omitempty"`
 }
 
 // DataLockFailed is the Data of a lock_failed event.

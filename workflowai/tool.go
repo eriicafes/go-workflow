@@ -125,9 +125,9 @@ type ToolResult struct {
 	Input      json.RawMessage `json:"input"`
 	Output     json.RawMessage `json:"output"`
 	IsError    bool            `json:"isError,omitempty"`
-	// ProviderExecuted marks the result of a tool the provider executed, and
-	// ProviderMetadata holds the provider's metadata of the result.
-	ProviderExecuted bool           `json:"providerExecuted,omitempty"`
+	// ProviderExecuted marks the result of a tool the provider executed.
+	ProviderExecuted bool `json:"providerExecuted,omitempty"`
+	// ProviderMetadata is the provider's metadata of the result.
 	ProviderMetadata map[string]any `json:"providerMetadata,omitempty"`
 }
 

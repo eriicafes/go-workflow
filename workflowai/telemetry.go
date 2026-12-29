@@ -170,13 +170,15 @@ func (c *clock) end(span trace.SpanContext) (start, end time.Time, ok bool) {
 // agentTelemetry is what prepareWorkflowAgentTelemetry records for a call.
 type agentTelemetry struct {
 	CallID string `json:"callId"`
-	// Reserved is set when the root span's IDs are reserved: TraceID and
-	// RootSpanID, in hex. Parent is the span the root span is a child of.
-	Reserved   bool        `json:"reserved,omitempty"`
-	TraceID    string      `json:"traceId,omitempty"`
-	RootSpanID string      `json:"rootSpanId,omitempty"`
-	TraceFlags byte        `json:"traceFlags,omitempty"`
-	Parent     *spanParent `json:"parent,omitempty"`
+	// Reserved is set when the root span's IDs are reserved.
+	Reserved bool `json:"reserved,omitempty"`
+	// TraceID is the reserved trace ID, in hex.
+	TraceID string `json:"traceId,omitempty"`
+	// RootSpanID is the root span's reserved ID, in hex.
+	RootSpanID string `json:"rootSpanId,omitempty"`
+	TraceFlags byte   `json:"traceFlags,omitempty"`
+	// Parent is the span the root span is a child of.
+	Parent *spanParent `json:"parent,omitempty"`
 }
 
 // spanParent is the span context of a root span's parent.
@@ -263,10 +265,11 @@ type telemetryEvent struct {
 	RuntimeContext   map[string]any  `json:"runtimeContext,omitempty"`
 	ToolsContext     map[string]any  `json:"toolsContext,omitempty"`
 	ToolContext      map[string]any  `json:"toolContext,omitempty"`
-	// Messages are the messages the call or model call started with, and
-	// Content the model call's content, recorded when the telemetry
-	// settings record inputs and outputs.
-	Messages  []ModelMessage      `json:"messages,omitempty"`
+	// Messages are the messages the call or model call started with, recorded
+	// when the telemetry settings record inputs.
+	Messages []ModelMessage `json:"messages,omitempty"`
+	// Content is the model call's content, recorded when the telemetry
+	// settings record outputs.
 	Content   []ContentPart       `json:"content,omitempty"`
 	Tools     []toolDefinition    `json:"tools,omitempty"`
 	Settings  *GenerationSettings `json:"settings,omitempty"`

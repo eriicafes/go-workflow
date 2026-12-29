@@ -70,34 +70,37 @@ type Execution struct {
 	// live is the workflow the execution runs for, which parks it between
 	// replays; nil for a step attempt.
 	live *liveWorkflow
-	// jobs are the jobs of the latest replay, which follow the base
-	// jobs of the earlier ones. horizon counts the jobs applied.
-	jobs    []protocol.Job
-	base    int
+	// jobs are the jobs of the latest replay.
+	jobs []protocol.Job
+	// base is the number of jobs of the earlier replays.
+	base int
+	// horizon counts the jobs applied.
 	horizon int
 	// clock is the replay clock: the at of the last job applied.
 	clock time.Time
-	// settled maps the ID each applied job settles to its position, and
-	// results holds the results of steps.
+	// settled maps the ID each applied job settles to its position.
 	settled map[string]int
+	// results holds the results of steps.
 	results map[string]stepResult
-	// received holds each hook's payloads in order, conflicts the run that
-	// holds a conflicting hook's token, forceUnsupported the message of a
-	// conflict a World that cannot force answered, and claims the hook that
-	// took a hook's token.
-	received         map[string][][]byte
-	conflicts        map[string]worlds.RunID
+	// received holds each hook's payloads in order.
+	received map[string][][]byte
+	// conflicts holds the run that holds a conflicting hook's token.
+	conflicts map[string]worlds.RunID
+	// forceUnsupported holds the message of a conflict a World that cannot
+	// force answered.
 	forceUnsupported map[string]string
-	claims           map[string]protocol.HookForceClaim
+	// claims holds the hook that took a hook's token.
+	claims map[string]protocol.HookForceClaim
 	// aborts holds the reason of each abort controller's recorded abort,
 	// by hook, nil for an abort without one.
 	aborts map[string]protocol.EncodedValue
-	// rateFailures holds the rate limit calls that failed, with the slot
-	// that was too late when the World said; locks holds each lock call's
-	// jobs; and held the slots workflow code holds.
+	// rateFailures holds the rate limit calls that failed, with the slot that
+	// was too late when the World said.
 	rateFailures map[string]*protocol.Timestamp
-	locks        map[string]*lockJobs
-	held         []HeldSlot
+	// locks holds each lock call's jobs.
+	locks map[string]*lockJobs
+	// held holds the slots workflow code holds.
+	held []HeldSlot
 	// continuations react as jobs are applied.
 	continuations []func()
 	// exitCause is the cause of the first runtime exit, which stands even

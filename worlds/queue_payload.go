@@ -238,11 +238,13 @@ func (p *QueuePayload) UnmarshalCBOR(data []byte) error {
 type wirePayload struct {
 	HealthCheck bool `json:"__healthCheck,omitempty" cbor:"__healthCheck,omitempty"`
 	LockTick    bool `json:"__lockTick,omitempty" cbor:"__lockTick,omitempty"`
-	// CorrelationID and ProbeRunID belong to a health check.
+	// CorrelationID belongs to a health check.
 	CorrelationID string `json:"correlationId,omitempty" cbor:"correlationId,omitempty"`
-	ProbeRunID    string `json:"probeRunId,omitempty" cbor:"probeRunId,omitempty"`
-	// ID belongs to a lock tick, and DeploymentID to a lock tick.
-	ID           string `json:"id,omitempty" cbor:"id,omitempty"`
+	// ProbeRunID belongs to a health check.
+	ProbeRunID string `json:"probeRunId,omitempty" cbor:"probeRunId,omitempty"`
+	// ID belongs to a lock tick.
+	ID string `json:"id,omitempty" cbor:"id,omitempty"`
+	// DeploymentID belongs to a lock tick.
 	DeploymentID string `json:"deploymentId,omitempty" cbor:"deploymentId,omitempty"`
 
 	RunID                        string            `json:"runId,omitempty" cbor:"runId,omitempty"`

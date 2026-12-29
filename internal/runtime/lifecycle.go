@@ -12,8 +12,9 @@ type RunEnd struct {
 	RunID        worlds.RunID
 	WorkflowName string
 	Status       worlds.Status
-	// Error and ErrorCode are the run_failed's error payload and category.
-	Error     []byte
+	// Error is the run_failed's error payload.
+	Error []byte
+	// ErrorCode is the run_failed's error category.
 	ErrorCode string
 }
 

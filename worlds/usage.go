@@ -9,8 +9,7 @@ import (
 )
 
 // RunUsageAggregates are the counts a run's usage is built from, in the
-// Workflow SDK's RunUsageAggregates shape: its events by type, its steps'
-// events by step name, its hooks' events by hook and its streams' bytes.
+// Workflow SDK's RunUsageAggregates shape.
 type RunUsageAggregates struct {
 	RunID        RunID                `cbor:"runId"`
 	Status       Status               `cbor:"status"`

@@ -28,11 +28,9 @@ type Divergences map[string]map[int]string
 // newWorld, a fresh World per vector. Each call is made at the time its
 // entry names, which the World reads from now. A World passes a call when
 // its answer holds what the vector's does, where a field one leaves out
-// equals the other's default, leaving out what each World writes its own
-// way: error messages and HTTP statuses, page cursors, maxEvents, a hook_received's resumeId,
-// the lock ticks only some Worlds run, and a run_started's preload, which
-// a World may leave out. A call that pages with a cursor
-// of the vector's pages with the World's cursor from the same answer.
+// equals the other's default, leaving out what each World writes its own way
+// (see normalizeVectorValue). A call that pages with a cursor of the vector's
+// pages with the World's cursor from the same answer.
 //
 // A vector stops at its first call that diverges, as the Go Worlds all do
 // or as diverges lists for this World, and fails when the World answers
@@ -138,8 +136,7 @@ func mergedDivergences(diverges Divergences) Divergences {
 	return merged
 }
 
-// worldVector is a World or Store vector: calls in order, each with its
-// time in Unix milliseconds and its result, and a Store vector's limits.
+// worldVector is a World or Store vector.
 type worldVector struct {
 	Name   string         `json:"name"`
 	Kind   string         `json:"kind"`
@@ -284,14 +281,7 @@ func field(value any, name string) any {
 }
 
 // normalizeVectorValue returns value without what each World writes its own
-// way: error messages and HTTP statuses, page cursors, maxEvents, which some Worlds report on
-// more answers, allocated, which the reference World leaves its callers to
-// infer, a hook_received's resumeId, the lockTick a World that runs
-// lock ticks names, and an error's seq and seqInBand, which the SDK's
-// InBandSupersededError carries but the World vectors leave out, and its HTTP
-// status, which a World has only when it answers over HTTP. Wait IDs are written as the
-// reference World writes them, {runId}:{correlationId}, rather than
-// {runId}-{correlationId}.
+// way, and with wait IDs as the reference World writes them.
 func normalizeVectorValue(value any) any {
 	switch value := value.(type) {
 	case map[string]any:

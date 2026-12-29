@@ -80,12 +80,8 @@ func stripEventData(eventType EventType, data []byte, resolve EventsResolveData,
 	return stripped
 }
 
-// EventPayload returns the payload a run, step, or hook view exposes from the
-// event that recorded it, or nil for other events. A run's Input comes from
-// run_created, its Output from run_completed and its Error from run_failed. A
-// step's Input comes from step_created or an inline step's first
-// step_started, its Output from step_completed and its Error from step_failed
-// or step_retrying. A hook's Metadata comes from hook_created.
+// EventPayload returns the payload a run, step, or hook view exposes from
+// the event that recorded it, or nil for other events.
 func EventPayload(event Event) []byte {
 	var payload protocol.Payload
 	switch event.EventType {
@@ -153,10 +149,10 @@ type DataRunCreated struct {
 	WorkflowName string `json:"workflowName" cbor:"workflowName"`
 	// Input is the run's argument list, [input], as a payload.
 	Input []byte `json:"input" cbor:"input"`
-	// Attributes is left out when the run has none, and DeploymentID is
-	// always recorded.
-	Attributes   map[string]string `json:"attributes,omitempty" cbor:"attributes,omitempty"`
-	DeploymentID string            `json:"deploymentId" cbor:"deploymentId"`
+	// Attributes is left out when the run has none.
+	Attributes map[string]string `json:"attributes,omitempty" cbor:"attributes,omitempty"`
+	// DeploymentID is always recorded.
+	DeploymentID string `json:"deploymentId" cbor:"deploymentId"`
 	// EncryptionPublicKey is the run's X25519 public key in base64, which
 	// writers outside the run seal payloads to. It is set when the run's
 	// payloads are encrypted.
@@ -306,12 +302,14 @@ type DataStepStarted struct {
 	StepName string `json:"stepName,omitempty" cbor:"stepName,omitempty"`
 	// Attempt is the attempt the event starts, counting from 1.
 	Attempt int `json:"attempt,omitempty" cbor:"attempt,omitempty"`
-	// WorkflowName, Input, and Inline are set on the step_started that
-	// creates an inline step, which no step_created precedes. Input is the
-	// step's arguments, {args: [input]}, as a payload.
+	// WorkflowName is set with Inline.
 	WorkflowName string `json:"workflowName,omitempty" cbor:"workflowName,omitempty"`
-	Input        []byte `json:"input,omitempty" cbor:"input,omitempty"`
-	Inline       bool   `json:"inline,omitempty" cbor:"inline,omitempty"`
+	// Input is the step's arguments, {args: [input]}, as a payload. It is set
+	// with Inline.
+	Input []byte `json:"input,omitempty" cbor:"input,omitempty"`
+	// Inline is set on the step_started that creates an inline step, which no
+	// step_created precedes.
+	Inline bool `json:"inline,omitempty" cbor:"inline,omitempty"`
 }
 
 // StartCreatesStep reports whether a step_started event's data creates the
@@ -344,13 +342,15 @@ type DataStepResult struct {
 	// TTFS is the time from the run's creation to the start of the first
 	// step's function, when nothing but the runtime stood between them.
 	TTFS *int64 `json:"ttfs,omitempty" cbor:"ttfs,omitempty"`
-	// STSO is the time from the previous step's result to the start of
-	// this step's function, when the two ran back to back. StepCount is
-	// the number of finished steps and EventCount the number of events in
-	// the log when the step was scheduled, and are set with STSO.
-	STSO       *int64 `json:"stso,omitempty" cbor:"stso,omitempty"`
-	StepCount  int    `json:"stepCount,omitempty" cbor:"stepCount,omitempty"`
-	EventCount int    `json:"eventCount,omitempty" cbor:"eventCount,omitempty"`
+	// STSO is the time from the previous step's result to the start of this
+	// step's function, when the two ran back to back.
+	STSO *int64 `json:"stso,omitempty" cbor:"stso,omitempty"`
+	// StepCount is the number of finished steps when the step was scheduled.
+	// It is set with STSO.
+	StepCount int `json:"stepCount,omitempty" cbor:"stepCount,omitempty"`
+	// EventCount is the number of events in the log when the step was
+	// scheduled. It is set with STSO.
+	EventCount int `json:"eventCount,omitempty" cbor:"eventCount,omitempty"`
 	// RSFS is the time from the delivery's run_started to the write of
 	// the first step's start, set with TTFS.
 	RSFS *int64 `json:"rsfs,omitempty" cbor:"rsfs,omitempty"`
