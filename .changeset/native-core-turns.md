@@ -1,5 +1,0 @@
----
-"go-workflow": minor
----
-
-Read `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` and `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` as the Workflow SDK does.

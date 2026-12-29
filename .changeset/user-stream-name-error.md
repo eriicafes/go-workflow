@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-`worlds.UserStreamName` returns an error when the process has no native core instead of panicking; `worlds.MustUserStreamName` panics.
+`worlds.UserStreamName` returns an error.

@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Add `workflow.NewRequestContext`. It, `workflow.Middleware` and the Vercel World's handlers take the OIDC token Vercel sends with a request, and the World also reads `VERCEL_OIDC_TOKEN_FILE`.
+The Vercel World takes the OIDC token Vercel sends with a request, through its handlers, `workflow.Middleware` or the new `workflow.NewRequestContext`, or reads `VERCEL_OIDC_TOKEN_FILE`, in place of `Config.OIDCToken`, `OIDCTokenFromEnv` and `DefaultOIDCTokenEnv`.

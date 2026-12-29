@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-The Postgres and AWS Worlds take `DataRetention` and `MetadataRetention`, as the SDK's Postgres World does; Vercel's `Config.Retention` is removed.
+The Postgres and AWS Worlds take `DataRetention` and `MetadataRetention` in place of `Retention`, which the Vercel World no longer has.

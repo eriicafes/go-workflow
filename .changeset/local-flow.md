@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Add `localworld.Flow` and `Config.FlowURL`: a local World opened with a nil executor posts deliveries to the app's flow route, authenticated with the queue key in the data directory's `queue-auth-key`, as the Workflow SDK's Local World does.
+`localworld.Open` takes the executor in its `Config` and starts the World, replacing `Prepare`, and a World without one posts deliveries to the flow route of the app at `Config.BaseURL`, which `localworld.Flow` serves.

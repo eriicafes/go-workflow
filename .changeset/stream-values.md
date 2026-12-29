@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Pass stream readers and writers as values, encoded as the Workflow SDK's `ReadableStream` and `WritableStream`, including as `Start` arguments made with `ReaderFrom`.
+Pass stream readers and writers as workflow and step values, including as `Start` arguments made with `ReaderFrom`.

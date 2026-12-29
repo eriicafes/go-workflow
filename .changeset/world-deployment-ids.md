@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-The local, Postgres and AWS Worlds report a deployment ID, set with `Config.DeploymentID` and defaulting to `dpl_local`, `postgres` and `aws`.
+Set the deployment ID of the local, Postgres and AWS Worlds with `Config.DeploymentID`, which pins a Postgres World's runs to the workers of their deployment.

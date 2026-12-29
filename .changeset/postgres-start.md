@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-`postgresworld.Open` and `New` take the executor, `World.Start` replaces `Worker` and `WorkerOptions`, and `postgresworld.Flow` with `Config.FlowURL` delivers to the app's flow route.
+`postgresworld.Open` takes the executor and an optional pool in its `Config` and starts the World's workers, replacing `New`, `Worker` and `WorkerOptions`, and `Config.BaseURL` and `Config.SkipWorkers` choose whether they post to the app's flow route or don't run.

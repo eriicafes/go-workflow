@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-Add the experimental `Snapshots` World interface and snapshot envelopes, as the SDK's `experimental_snapshots`, to the local World.
+Add the experimental `worlds.Snapshots` interface, which the local World implements.
