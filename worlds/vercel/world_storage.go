@@ -34,11 +34,6 @@ var runWaitHeadroom = 10 * time.Second
 // runReadConcurrency is how many runs RunsGetMany reads at once.
 const runReadConcurrency = 20
 
-var (
-	_ worlds.RunReadBatches   = (*World)(nil)
-	_ worlds.RunCancelBatches = (*World)(nil)
-)
-
 // maxPartialReads is how often a read of a whole log continues an answer
 // that was cut off before its end frame.
 const maxPartialReads = 2

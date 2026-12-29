@@ -57,14 +57,16 @@ type World struct {
 }
 
 var (
-	_ worlds.World             = (*World)(nil)
-	_ worlds.EncryptionKeys    = (*World)(nil)
-	_ worlds.Environments      = (*World)(nil)
-	_ worlds.RegionalRunIDs    = (*World)(nil)
-	_ worlds.LatestDeployments = (*World)(nil)
-	_ worlds.RunReadBatches    = (*World)(nil)
-	_ worlds.RunCancelBatches  = (*World)(nil)
-	_ worlds.EventsSubscriber  = (*World)(nil)
+	_ worlds.World                     = (*World)(nil)
+	_ worlds.EncryptionKeys            = (*World)(nil)
+	_ worlds.Environments              = (*World)(nil)
+	_ worlds.RegionalRunIDs            = (*World)(nil)
+	_ worlds.LatestDeployments         = (*World)(nil)
+	_ worlds.EventsSubscriber          = (*World)(nil)
+	_ worlds.Locks                     = (*World)(nil)
+	_ worlds.RunReadBatches            = (*World)(nil)
+	_ worlds.RunCancelBatches          = (*World)(nil)
+	_ worlds.StreamWriteSessionCreator = (*World)(nil)
 )
 
 // Connect makes the handshake with the server client calls and returns its

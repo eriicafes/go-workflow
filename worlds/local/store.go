@@ -19,8 +19,6 @@ import (
 // applies its writes. Every read of a transaction is in its write
 // transaction, so nothing a commit was decided from changes before it.
 
-var _ worlds.Store = (*World)(nil)
-
 // maxSlot is the highest slot a read or write names.
 const maxSlot = 1<<53 - 1
 

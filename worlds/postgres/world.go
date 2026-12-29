@@ -216,6 +216,15 @@ type World struct {
 	workers sync.WaitGroup
 }
 
+var (
+	_ worlds.World                     = (*World)(nil)
+	_ worlds.Store                     = (*World)(nil)
+	_ worlds.EncryptionKeys            = (*World)(nil)
+	_ worlds.EventsSubscriber          = (*World)(nil)
+	_ worlds.RunReadBatches            = (*World)(nil)
+	_ worlds.StreamWriteSessionCreator = (*World)(nil)
+)
+
 // Open connects to the database, migrates its schema, and starts the World's
 // workers when it has any (see Config.Executor, Config.BaseURL and
 // Config.SkipWorkers). They queue a flow for every active run unless

@@ -11,8 +11,6 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-var _ worlds.Locks = (*World)(nil)
-
 // LocksTick runs a lock tick as the native core decides it (see
 // runtime.TickLock), keeping the tick's item for lockTickRetention more
 // while it names a next tick. It commits the key's new state conditioned on

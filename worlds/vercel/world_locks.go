@@ -10,8 +10,6 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-var _ worlds.Locks = (*World)(nil)
-
 // lockNotGrantedCode is the code of the 425 answering a lock_acquired whose
 // call still waits for a slot.
 const lockNotGrantedCode = "lock-not-granted"

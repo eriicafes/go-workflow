@@ -153,6 +153,14 @@ type World struct {
 	limits worlds.StoreLimits
 }
 
+var (
+	_ worlds.World                     = (*World)(nil)
+	_ worlds.Store                     = (*World)(nil)
+	_ worlds.EncryptionKeys            = (*World)(nil)
+	_ worlds.Locks                     = (*World)(nil)
+	_ worlds.StreamWriteSessionCreator = (*World)(nil)
+)
+
 // New returns a World that uses the supplied clients, which carry the region,
 // credentials, retry policy, and endpoints. It does not contact AWS.
 func New(config Config, dynamoClient *dynamodb.Client, sqsClient *sqs.Client) (*World, error) {

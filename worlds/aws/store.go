@@ -42,8 +42,6 @@ const (
 	hookRetentionDays = 100 * 365
 )
 
-var _ worlds.Store = (*World)(nil)
-
 // Rate limit and lock state lives beside the runs, in the same table:
 //
 //   - RATE#<key> / META holds a rate limit key's tat, in microseconds since

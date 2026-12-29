@@ -138,6 +138,15 @@ type World struct {
 	execute func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 }
 
+var (
+	_ worlds.World                     = (*World)(nil)
+	_ worlds.Store                     = (*World)(nil)
+	_ worlds.EventsSubscriber          = (*World)(nil)
+	_ worlds.RunReadBatches            = (*World)(nil)
+	_ worlds.Snapshots                 = (*World)(nil)
+	_ worlds.StreamWriteSessionCreator = (*World)(nil)
+)
+
 // Open opens the database in Config.DataDir, creating it when there is none,
 // begins delivering queued work in the background, and queues every active
 // run of the World's tag again unless Config.DisableRecoverActiveRuns: the

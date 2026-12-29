@@ -24,8 +24,6 @@ const cursorTime = "2006-01-02T15:04:05.000Z"
 // event of the page.
 const eventCursorPrefix = "key:"
 
-var _ worlds.RunReadBatches = (*World)(nil)
-
 func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
 	if err := checkID("run ID", string(input.RunID)); err != nil {
 		return worlds.Run{}, err

@@ -100,17 +100,6 @@ var regionIDs = map[worlds.Region]byte{
 	RegionICN1: 21, RegionKIX1: 22, RegionSYD1: 23,
 }
 
-var (
-	_ worlds.LatestDeployments         = (*World)(nil)
-	_ worlds.StreamWriteSessionCreator = (*World)(nil)
-)
-
-// Inside a Vercel Function, a run of this deployment derives its key from the
-// deployment's key, VERCEL_DEPLOYMENT_KEY. A run of another deployment, or
-// any run read from outside a function, asks Vercel's API for its key.
-
-var _ worlds.EncryptionKeys = (*World)(nil)
-
 // Config configures the Vercel World.
 type Config struct {
 	// PublicURL is the app's absolute public URL, its origin and any base
@@ -196,6 +185,21 @@ type World struct {
 	// apiURL is the root of Vercel's API, vercelAPIURL outside tests.
 	apiURL string
 }
+
+var (
+	_ worlds.World                     = (*World)(nil)
+	_ worlds.EncryptionKeys            = (*World)(nil)
+	_ worlds.Environments              = (*World)(nil)
+	_ worlds.RegionalRunIDs            = (*World)(nil)
+	_ worlds.RunRegions                = (*World)(nil)
+	_ worlds.LatestDeployments         = (*World)(nil)
+	_ worlds.StepExecutions            = (*World)(nil)
+	_ worlds.EventsSubscriber          = (*World)(nil)
+	_ worlds.Locks                     = (*World)(nil)
+	_ worlds.RunReadBatches            = (*World)(nil)
+	_ worlds.RunCancelBatches          = (*World)(nil)
+	_ worlds.StreamWriteSessionCreator = (*World)(nil)
+)
 
 // New returns a World for config without contacting Vercel. It returns an
 // error when Token is set without ProjectID.
@@ -388,6 +392,10 @@ func (w *World) RegionForRunID(id worlds.RunID) (worlds.Region, bool) {
 // the run's own: inside a function, this deployment's, and outside one, the
 // deployment the run is pinned to, or this World's for a run the backend
 // does not have yet.
+//
+// Inside a Vercel Function, a run of this deployment derives its key from the
+// deployment's key, VERCEL_DEPLOYMENT_KEY. A run of another deployment, or
+// any run read from outside a function, asks Vercel's API for its key.
 func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
 	projectID := w.config.ProjectID
 	if projectID == "" {

@@ -18,8 +18,6 @@ import (
 
 const txAttempts = 5
 
-var _ worlds.RunReadBatches = (*World)(nil)
-
 // eventColumns are the columns scanEvent reads. Data is always read, since
 // worlds.ResolveEventData keeps its metadata when payloads are omitted.
 const eventColumns = "run_id, id, type, coalesce(correlation_id, ''), payload_cbor, created_at, coalesce(spec_version, 0), coalesce(resume_id, ''), consumed_through"

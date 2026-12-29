@@ -44,8 +44,6 @@ const (
 	lockOfRateKey = 'q'
 )
 
-var _ worlds.Store = (*World)(nil)
-
 const (
 	// maxSlot is the highest slot a read names.
 	maxSlot = 1<<53 - 1

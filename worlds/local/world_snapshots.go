@@ -8,8 +8,6 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-var _ worlds.Snapshots = (*World)(nil)
-
 func (w *World) SnapshotsSave(ctx context.Context, input worlds.SnapshotsSaveInput) error {
 	if err := checkID("run ID", string(input.RunID)); err != nil {
 		return err
