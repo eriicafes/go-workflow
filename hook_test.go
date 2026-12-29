@@ -67,7 +67,7 @@ func TestHookGetConflictClaimsWithoutWaitingForPayload(t *testing.T) {
 	if err != nil || output.Value != "claim-on-conflict" {
 		t.Fatalf("output=%#v err=%v", output, err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestHookKeepsItsGeneratedTokenAfterAnInterruptedCommit(t *testing.T) {
 	if err := execute(ctx, bound, delivery); err != nil {
 		t.Fatal(err)
 	}
-	events, err := base.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+	events, err := base.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +447,7 @@ func TestHookGetConflictPreventsWorkBeforeOwnership(t *testing.T) {
 			} else if _, ok := errors.AsType[*workflow.HookConflictError](err); !ok {
 				t.Fatalf("payload wait error=%v", err)
 			}
-			events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(duplicate.ID())})
+			events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(duplicate.ID())})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -590,7 +590,7 @@ func TestHookGetConflictRecordsTheOwningRun(t *testing.T) {
 	if !secondValue.Conflicts || secondValue.RunID != first.ID() {
 		t.Fatalf("second hook conflict = %#v, first = %q", secondValue, first.ID())
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(second.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(second.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +619,7 @@ func TestGetHookAndResumeHookDeliverTheTypedValue(t *testing.T) {
 	}
 	var stored worlds.Hook
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		page, err := world.HooksList(ctx, worlds.HooksListParams{})
+		page, err := world.HooksList(ctx, worlds.HooksListInput{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -673,7 +673,7 @@ func TestResumeHookSpanLinksToTheTraceTheRunWasStartedIn(t *testing.T) {
 	}
 	var stored worlds.Hook
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline) && stored.Token == ""; time.Sleep(time.Millisecond) {
-		if stored, err = world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "traced-token"}); err != nil && !errors.As(err, new(*worlds.HookNotFoundError)) {
+		if stored, err = world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "traced-token"}); err != nil && !errors.As(err, new(*worlds.HookNotFoundError)) {
 			t.Fatal(err)
 		}
 	}
@@ -744,7 +744,7 @@ func TestHookRecordsItsMetadata(t *testing.T) {
 	}
 	var stored worlds.Hook
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline) && stored.Token == ""; time.Sleep(time.Millisecond) {
-		page, err := world.HooksList(ctx, worlds.HooksListParams{})
+		page, err := world.HooksList(ctx, worlds.HooksListInput{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -116,14 +116,14 @@ type resumeFirst struct {
 	once           sync.Once
 }
 
-func (w *resumeFirst) EventsCreate(ctx context.Context, params worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (w *resumeFirst) EventsCreate(ctx context.Context, params worlds.EventsCreateInput) (worlds.EventResult, error) {
 	if err := w.resume(ctx, params.Event.EventType); err != nil {
 		return worlds.EventResult{}, err
 	}
 	return w.World.EventsCreate(ctx, params)
 }
 
-func (w *resumeFirst) EventsCreateBatch(ctx context.Context, params worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func (w *resumeFirst) EventsCreateBatch(ctx context.Context, params worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	if err := w.resume(ctx, params.Events[0].EventType); err != nil {
 		return worlds.EventBatchResult{}, err
 	}
@@ -180,7 +180,7 @@ func (w hourQueue) Features() worlds.Features {
 	return features
 }
 
-func (w hourQueue) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
+func (w hourQueue) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	beyond := input.Message.Intermediate() && time.Until(*input.Message.WorkflowInvoke.WaitContinuation.ResumeAt) > time.Hour
 	if input.Opts.Delay > time.Hour || beyond {
 		return worlds.QueueResult{}, refusal
@@ -188,7 +188,7 @@ func (w hourQueue) Queue(ctx context.Context, input worlds.QueueParams) (worlds.
 	return w.AppendOnlyWorld.Queue(ctx, input)
 }
 
-func (w hourQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
+func (w hourQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
@@ -307,15 +307,15 @@ func (e *worldDown) Error() string { return "the World is down: " + e.call }
 // failingWorld fails the event reads and writes of the World it wraps.
 type failingWorld struct{ worlds.World }
 
-func (w failingWorld) EventsList(context.Context, worlds.EventsListParams) (worlds.EventsListResponse, error) {
+func (w failingWorld) EventsList(context.Context, worlds.EventsListInput) (worlds.EventsListResponse, error) {
 	return worlds.EventsListResponse{}, &worldDown{call: "events.list"}
 }
 
-func (w failingWorld) EventsCreate(context.Context, worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (w failingWorld) EventsCreate(context.Context, worlds.EventsCreateInput) (worlds.EventResult, error) {
 	return worlds.EventResult{}, &worldDown{call: "events.create"}
 }
 
-func (w failingWorld) EventsCreateBatch(context.Context, worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func (w failingWorld) EventsCreateBatch(context.Context, worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	return worlds.EventBatchResult{}, &worldDown{call: "events.createBatch"}
 }
 

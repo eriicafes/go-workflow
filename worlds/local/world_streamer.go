@@ -11,25 +11,25 @@ import (
 
 const streamRetryAfter = 50 * time.Millisecond
 
-func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
-	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
+func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
+	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
 
-func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
-	_, err := w.writeStream(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: input.RunID, Name: input.Name}, 0, input.Chunks)
+func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+	_, err := w.writeStream(ctx, worlds.StreamsCreateWriteSessionInput{RunID: input.RunID, Name: input.Name}, 0, input.Chunks)
 	return err
 }
 
 // StreamsCreateWriteSession returns a writer that is also a
 // worlds.StreamWriteDeduper.
-func (w *World) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
+func (w *World) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionInput) (worlds.StreamWriteSession, error) {
 	return &streamWriteSession{StreamWriteSession: worlds.NewDirectStreamWriteSession(w, input), world: w, input: input}, nil
 }
 
 type streamWriteSession struct {
 	worlds.StreamWriteSession
 	world *World
-	input worlds.StreamsCreateWriteSessionOptions
+	input worlds.StreamsCreateWriteSessionInput
 }
 
 func (s *streamWriteSession) WriteDedupe(ctx context.Context, chunkSeq int, chunks [][]byte) (bool, error) {
@@ -39,7 +39,7 @@ func (s *streamWriteSession) WriteDedupe(ctx context.Context, chunkSeq int, chun
 // writeStream appends the chunks the writer has not stored, and reports
 // whether it had stored them all. A write that names no writer has them all
 // to store.
-func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions, chunkSeq int, chunks [][]byte) (bool, error) {
+func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWriteSessionInput, chunkSeq int, chunks [][]byte) (bool, error) {
 	duplicate := false
 	err := w.write(ctx, func(s *store) error {
 		duplicate = false
@@ -90,7 +90,7 @@ func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWrite
 	return duplicate, err
 }
 
-func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
+func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
 	return w.write(ctx, func(s *store) error {
 		count, closed, err := s.streamState(input.Name)
 		if err != nil || closed {
@@ -107,7 +107,7 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParam
 	})
 }
 
-func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
 	// Sleep on this process's commits, polling for other processes', until a
 	// chunk past the cursor exists, the stream is done, or Wait elapses.
 	start := parseChunkCursor(input.Cursor)
@@ -145,7 +145,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 	}
 }
 
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfoResponse, error) {
 	var info worlds.StreamInfoResponse
 	err := w.read(ctx, func(s *store) error {
 		count, closed, err := s.streamState(input.Name)
@@ -155,7 +155,7 @@ func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoP
 	return info, err
 }
 
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
 	names := []string{}
 	err := w.read(ctx, func(s *store) error {
 		// A run's streams are listed whatever their tag.

@@ -211,7 +211,7 @@ func newPendingStreamWriter(ctx context.Context, runID worlds.RunID, name string
 
 // start opens the write session with world.
 func (w *streamWriter) start(world World, frame func(any) ([]byte, error)) error {
-	writer, err := worlds.CreateStreamWriteSession(w.ctx, world, worlds.StreamsCreateWriteSessionOptions{RunID: w.runID, Name: w.name, WriterID: worlds.NewWriterID()})
+	writer, err := worlds.CreateStreamWriteSession(w.ctx, world, worlds.StreamsCreateWriteSessionInput{RunID: w.runID, Name: w.name, WriterID: worlds.NewWriterID()})
 	if err != nil {
 		return err
 	}
@@ -685,7 +685,7 @@ func (r *streamReader) TailIndex() (int, error) {
 	if err := r.open(); err != nil {
 		return 0, err
 	}
-	info, err := r.world.StreamsGetInfo(r.ctx, worlds.StreamsGetInfoParams{RunID: r.runID, Name: r.name})
+	info, err := r.world.StreamsGetInfo(r.ctx, worlds.StreamsGetInfoInput{RunID: r.runID, Name: r.name})
 	if err != nil {
 		return 0, err
 	}
@@ -784,7 +784,7 @@ func (r *streamReader) fill() (bool, error) {
 	if r.readStart.IsZero() {
 		r.readStart = time.Now()
 	}
-	result, err := r.world.StreamsGetChunks(r.ctx, worlds.StreamsGetChunksOptions{RunID: r.runID, Name: r.name, Cursor: r.cursor, StartIndex: r.startIndex, Wait: worldWait})
+	result, err := r.world.StreamsGetChunks(r.ctx, worlds.StreamsGetChunksInput{RunID: r.runID, Name: r.name, Cursor: r.cursor, StartIndex: r.startIndex, Wait: worldWait})
 	if err != nil {
 		return false, err
 	}
@@ -921,7 +921,7 @@ func (r *streamReader) resolveKeys() error {
 func (r *streamReader) lookupKeys() (*worlds.RunKeys, error) {
 	deploymentID := r.deploymentID
 	if deploymentID == "" {
-		run, err := r.world.RunsGet(r.ctx, worlds.RunsGetParams{RunID: r.runID, ResolveData: worlds.ResolveDataNone})
+		run, err := r.world.RunsGet(r.ctx, worlds.RunsGetInput{RunID: r.runID, ResolveData: worlds.ResolveDataNone})
 		if err != nil {
 			return nil, err
 		}
@@ -935,7 +935,7 @@ func (r *streamReader) lookupKeys() (*worlds.RunKeys, error) {
 // published none, or plain when it has no key. A lookup that fails for good
 // returns an *EncryptionKeyLookupError.
 func outsideStreamFrame(ctx context.Context, world World, runID worlds.RunID) (func(any) ([]byte, error), error) {
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		return nil, keyLookupError(runID, err)
 	}

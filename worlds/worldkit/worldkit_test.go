@@ -25,7 +25,7 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 	ctx := context.Background()
-	_, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runWebhook, WorkflowName: "webhook"})
+	_, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runWebhook, WorkflowName: "webhook"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{
+		_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{
 			RunID: runWebhook,
 			Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: id, Data: data},
 		})
@@ -89,7 +89,7 @@ func TestWebhookOnlyResumesWebhooks(t *testing.T) {
 
 	// Each request resumed the hook with a Request, its body written to a
 	// byte stream of the run.
-	events, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runWebhook, CorrelationID: "hook_public"})
+	events, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runWebhook, CorrelationID: "hook_public"})
 	if err != nil {
 		t.Fatal(err)
 	}

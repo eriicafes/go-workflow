@@ -109,7 +109,7 @@ A Go World can also run the workflows of a JavaScript app. Give the World a
 serve it with the same token the app's World sends:
 
 ```go
-world, err := localworld.Open(localworld.Config{Dir: ".workflow-data"}, remoteworld.Executor{
+world, err := localworld.Open(localworld.Config{DataDir: ".workflow-data"}, remoteworld.Executor{
 	FlowURL: remoteworld.FlowURLString("https://app.example.com/.well-known/workflow/v1/flow"),
 	Token:   token,
 })
@@ -172,7 +172,7 @@ flowURL := remoteworld.FlowURLFunc(func(ctx context.Context, deploymentID string
 	}
 	return "https://" + deploymentID + ".app.example.com/.well-known/workflow/v1/flow", nil
 })
-world, err := localworld.Open(localworld.Config{Dir: ".workflow-data", DeploymentAffinity: true}, remoteworld.Executor{
+world, err := localworld.Open(localworld.Config{DataDir: ".workflow-data", DeploymentAffinity: true}, remoteworld.Executor{
 	FlowURL: flowURL,
 	Token:   token,
 })

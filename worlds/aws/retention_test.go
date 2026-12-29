@@ -48,11 +48,11 @@ func TestRetentionDynamo(t *testing.T) {
 	world, schedules := retentionWorld(t, Config{DataRetention: time.Hour, Now: clock.Now})
 	ctx := context.Background()
 	runID := retentionRun(t, world, `{"token":"token"}`)
-	if _, err := world.writeStream(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "out", WriterID: "wrtr_1"}, 0, [][]byte{[]byte("chunk")}); err != nil {
+	if _, err := world.writeStream(ctx, worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: "out", WriterID: "wrtr_1"}, 0, [][]byte{[]byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
 	completeRun(t, world, runID)
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 	if err != nil || run.ExpiredAt == nil || run.ExpiredAt.Sub(*run.CompletedAt) != time.Hour || run.Output == nil {
 		t.Fatalf("finished run = %+v, %v", run, err)
 	}
@@ -66,7 +66,7 @@ func TestRetentionDynamo(t *testing.T) {
 	if err := world.expireRun(ctx, expiryMessageID(runID), record); err != nil {
 		t.Fatal(err)
 	}
-	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || run.Output == nil {
+	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.Output == nil {
 		t.Fatalf("run before its expiry = %+v, %v", run, err)
 	}
 	if record := expiryRecord(t, world, runID); record.notBefore == nil || !record.notBefore.Equal(due) {
@@ -77,11 +77,11 @@ func TestRetentionDynamo(t *testing.T) {
 	if err := world.expireRun(ctx, expiryMessageID(runID), expiryRecord(t, world, runID)); err != nil {
 		t.Fatal(err)
 	}
-	run, err = world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+	run, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 	if err != nil || run.Status != worlds.StatusCompleted || run.Input != nil || run.Output != nil || !worlds.RunDataExpired(run, clock.Now()) {
 		t.Fatalf("expired run = %+v, %v", run, err)
 	}
-	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step"})
 	if err != nil || step.StepName != "step" || step.Input != nil {
 		t.Fatalf("expired run's step = %+v, %v", step, err)
 	}
@@ -118,7 +118,7 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 		if _, err := inBand(t, world, runID, worlds.EventTypeLockCreated, "lock", worlds.DataLockCreated{Key: "key_" + string(runID), Concurrency: 1, LeaseTTLMs: 60_000}); err != nil {
 			t.Fatal(err)
 		}
-		if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("chunk")}); err != nil {
+		if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("chunk")}); err != nil {
 			t.Fatal(err)
 		}
 		completeRun(t, world, runID)
@@ -128,7 +128,7 @@ func TestMetadataRetentionDynamo(t *testing.T) {
 	}
 	// Each run's end queues its first expiry for its deletion: its metadata
 	// retention's end, or its retained token's when that is later.
-	ended, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: plain})
+	ended, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: plain})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestRetainedHookExpiresWithoutRetention(t *testing.T) {
 			t.Errorf("item %v found = %v, %v, want it deleted at the retention end", k, found, err)
 		}
 	}
-	if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: kept}); err != nil || run.Status != worlds.StatusCompleted || run.Output == nil {
+	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: kept}); err != nil || run.Status != worlds.StatusCompleted || run.Output == nil {
 		t.Fatalf("run kept without retention = %+v, %v", run, err)
 	}
 	if _, found, err := world.queueRecord(ctx, expiryMessageID(kept)); err != nil || found {
@@ -293,7 +293,7 @@ func TestExpiryDelayFollowsNow(t *testing.T) {
 	if resent := len(world.sqs.(*fakeSQS).sent()) - sent; resent != 0 {
 		t.Fatalf("expiry sent again %d times once due by Config.Now", resent)
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 	if err != nil || run.Output != nil || !worlds.RunDataExpired(run, clock.Now()) {
 		t.Fatalf("run after its expiry = %+v, %v", run, err)
 	}
@@ -344,12 +344,12 @@ func TestDeleteDataDynamo(t *testing.T) {
 	world, _ := retentionWorld(t, Config{})
 	ctx := context.Background()
 	done, alive := retentionRun(t, world, `{"token":"done"}`), retentionRun(t, world, `{"token":"alive"}`)
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
 	completeRun(t, world, done)
 	missing := worlds.NewRunID()
-	result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{done, alive, missing, "wrun_a.b"}})
+	result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{done, alive, missing, "wrun_a.b"}})
 	want := []worlds.RunsDeleteDataResult{
 		{RunID: done, Outcome: worlds.DeleteDataDeleted},
 		{RunID: alive, Outcome: worlds.DeleteDataSkipped, Reason: worlds.DeleteDataRunNotTerminal, Status: worlds.StatusRunning},
@@ -359,7 +359,7 @@ func TestDeleteDataDynamo(t *testing.T) {
 	if err != nil || !slices.Equal(result.Results, want) || result.Summary != (worlds.DeleteDataSummary{Requested: 4, Deleted: 1, Skipped: 1, NotFound: 2}) {
 		t.Fatalf("deletion = %+v, %v", result, err)
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: done})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: done})
 	if err != nil || run.Input != nil || run.Output != nil || run.ExpiredAt == nil {
 		t.Fatalf("deleted run = %+v, %v", run, err)
 	}
@@ -372,16 +372,16 @@ func TestDeleteDataDynamo(t *testing.T) {
 			t.Errorf("%s dataPurged = %v, %v, want %v", runID, readBool(meta, "dataPurged"), err, purged)
 		}
 	}
-	again, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{done}})
+	again, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{done}})
 	if err != nil || again.Results[0].Outcome != worlds.DeleteDataAlreadyDeleted {
 		t.Fatalf("second deletion = %+v, %v", again, err)
 	}
-	if _, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
+	if _, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
 		t.Fatalf("deletion of no run: %v", err)
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := world.RunsDeleteDataMany(cancelled, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{alive}}); !errors.Is(err, context.Canceled) {
+	if _, err := world.RunsDeleteDataMany(cancelled, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{alive}}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled deletion: %v", err)
 	}
 }
@@ -451,7 +451,7 @@ func retentionRun(t *testing.T, world *World, hook string) worlds.RunID {
 	t.Helper()
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "retention", Input: []byte(`"input"`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "retention", Input: []byte(`"input"`)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, event := range []worlds.EventsCreateRequest{
@@ -459,7 +459,7 @@ func retentionRun(t *testing.T, world *World, hook string) worlds.RunID {
 		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step", Data: jsonData(worlds.EventTypeStepCreated, `{"stepName":"step","input":"aW5wdXQ="}`)},
 		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_" + string(runID), Data: jsonData(worlds.EventTypeHookCreated, hook)},
 	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("EventsCreate(%s): %v", event.EventType, err)
 		}
 	}
@@ -469,7 +469,7 @@ func retentionRun(t *testing.T, world *World, hook string) worlds.RunID {
 // completeRun completes runID.
 func completeRun(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
-	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"b2s="}`)}}); err != nil {
+	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":"b2s="}`)}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -525,7 +525,7 @@ func checkRunDeleted(t *testing.T, world *World, runID worlds.RunID, name string
 	if len(left) != 0 {
 		t.Errorf("%s: items naming the deleted run left: %v", name, left)
 	}
-	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); !errors.Is(err, worlds.ErrRunNotFound) {
+	if _, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Errorf("%s: deleted run read: %v", name, err)
 	}
 }
@@ -566,7 +566,7 @@ func TestHookRetentionBeyondAnHourRequiresScheduler(t *testing.T) {
 	if err := world.checkRequest("wrun_1", hook(world.now().Add(30*time.Minute))); err != nil {
 		t.Fatalf("hook retained 30m: %v", err)
 	}
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: "wrun_2", WorkflowName: "retention", StartHook: &worlds.StartHook{Token: "start", TokenRetentionUntil: new(world.now().Add(2 * time.Hour))}}); !errors.Is(err, errDueBeyondSQS) {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: "wrun_2", WorkflowName: "retention", StartHook: &worlds.StartHook{Token: "start", TokenRetentionUntil: new(world.now().Add(2 * time.Hour))}}); !errors.Is(err, errDueBeyondSQS) {
 		t.Fatalf("start hook retained 2h: err = %v, want the refusal", err)
 	}
 	scheduled := testWorld(t, newFakeDynamo(), &fakeSQS{}, newFakeScheduler())

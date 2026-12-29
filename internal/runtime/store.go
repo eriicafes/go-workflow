@@ -141,7 +141,7 @@ func storeAnswer(err error) protocol.StoreAnswer {
 // CreateRun creates the run input describes on w, with its run_created. A
 // run without a SpecVersion is created at the newest one the World's
 // capabilities allow, so its calls can use them.
-func CreateRun(ctx context.Context, w StoreWorld, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+func CreateRun(ctx context.Context, w StoreWorld, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
 	if input.StartHook != nil && input.StartHook.Token == "" {
 		return worlds.EventResult{}, fmt.Errorf("%w: a start hook needs a token", worlds.ErrEventInvalid)
 	}
@@ -157,7 +157,7 @@ func CreateRun(ctx context.Context, w StoreWorld, input worlds.EventRunCreatedRe
 // those the writer skipped, unless it gives EventCount. A run_started that
 // creates its run creates it at the newest spec version the World's
 // capabilities allow.
-func CreateEvent(ctx context.Context, w StoreWorld, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+func CreateEvent(ctx context.Context, w StoreWorld, input worlds.EventsCreateInput) (worlds.EventResult, error) {
 	if input.Event.EventType == worlds.EventTypeRunStarted && len(input.Event.Data) > 0 && input.Event.SpecVersion == 0 {
 		input.Event.SpecVersion = worlds.MintedSpecVersion(w.Capabilities())
 	}
@@ -192,7 +192,7 @@ func callEvent(ctx context.Context, store worlds.Store, call protocol.RulesCall,
 
 // CreateEventBatch appends input's events on w, in one transaction. A lock
 // event goes alone: its answer carries its handoffs and tick.
-func CreateEventBatch(ctx context.Context, w StoreWorld, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func CreateEventBatch(ctx context.Context, w StoreWorld, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	for _, event := range input.Events {
 		switch event.EventType {
 		case worlds.EventTypeLockCreated, worlds.EventTypeLockAcquired, worlds.EventTypeLockReleased, worlds.EventTypeLockFailed:
@@ -219,7 +219,7 @@ func CreateEventBatch(ctx context.Context, w StoreWorld, input worlds.EventsCrea
 // key's waiting calls, and names the next tick while the tick's deployment
 // still has calls waiting on the key. A tick the World does not know is
 // refused with worlds.ErrEventInvalid.
-func TickLock(ctx context.Context, store worlds.Store, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
+func TickLock(ctx context.Context, store worlds.Store, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
 	result, _, err := Call(ctx, store, RulesLocksTick(input))
 	if err != nil {
 		return worlds.LocksTickResult{}, err
@@ -277,19 +277,19 @@ func ExpireRun(ctx context.Context, store worlds.Store, runID worlds.RunID) (Run
 
 // SetRunAttributes appends input's changes to the run as one attr_set event
 // of world, as RunsSetAttributes does.
-func SetRunAttributes(ctx context.Context, world worlds.World, input worlds.RunsSetAttributesParams) (worlds.RunsSetAttributesResult, error) {
+func SetRunAttributes(ctx context.Context, world worlds.World, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
 	data, err := worlds.EncodeAttrSet(input)
 	if err != nil {
 		return worlds.RunsSetAttributesResult{}, err
 	}
-	created, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
+	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
 	if err != nil {
 		return worlds.RunsSetAttributesResult{}, err
 	}
 	if created.Run != nil {
 		return worlds.RunsSetAttributesResult{Attributes: created.Run.Attributes}, nil
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: worlds.ResolveDataNone})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: worlds.ResolveDataNone})
 	return worlds.RunsSetAttributesResult{Attributes: run.Attributes}, err
 }
 
@@ -299,7 +299,7 @@ func SetRunAttributes(ctx context.Context, world worlds.World, input worlds.Runs
 // outcomes. A run whose call fails is failed with internal_error,
 // retryable, and the others are deleted still. It returns ctx's error once
 // ctx is done.
-func DeleteRunsData(ctx context.Context, store worlds.Store, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
+func DeleteRunsData(ctx context.Context, store worlds.Store, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
 	if err := worlds.CheckDeleteDataInput(input); err != nil {
 		return worlds.RunsDeleteDataManyResult{}, err
 	}

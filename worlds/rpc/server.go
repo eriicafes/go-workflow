@@ -74,7 +74,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 	case "POST runs.list":
 		serve(w, r, s.world.RunsList)
 	case "POST runs.getMany":
-		serve(w, r, func(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+		serve(w, r, func(ctx context.Context, input worlds.RunsGetManyInput) ([]*worlds.Run, error) {
 			batches, ok := worlds.ReadBatches(s.world)
 			if !ok {
 				return nil, fmt.Errorf("%w: the World does not read runs in batches", errors.ErrUnsupported)
@@ -82,7 +82,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 			return batches.RunsGetMany(ctx, input)
 		})
 	case "POST runs.cancelMany":
-		serve(w, r, func(ctx context.Context, input worlds.RunsCancelManyRequest) (worlds.RunsCancelManyResult, error) {
+		serve(w, r, func(ctx context.Context, input worlds.RunsCancelManyInput) (worlds.RunsCancelManyResult, error) {
 			batches, ok := worlds.CancelBatches(s.world)
 			if !ok {
 				return worlds.RunsCancelManyResult{}, fmt.Errorf("%w: the World does not cancel runs in batches", errors.ErrUnsupported)
@@ -90,7 +90,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 			return batches.RunsCancelMany(ctx, input)
 		})
 	case "POST runs.waitForTerminalStatus":
-		serve(w, r, func(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
+		serve(w, r, func(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
 			input.Timeout = min(input.Timeout, maxRPCWait)
 			return s.world.RunsWaitForTerminalStatus(ctx, input)
 		})
@@ -133,7 +133,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 		serve(w, r, s.world.HooksList)
 
 	case "POST locks.tick":
-		serve(w, r, func(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
+		serve(w, r, func(ctx context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
 			locks, ok := s.world.(worlds.Locks)
 			if !ok {
 				return worlds.LocksTickResult{}, fmt.Errorf("%w: the World does not run lock ticks", errors.ErrUnsupported)
@@ -144,7 +144,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 	case "POST queue.queue":
 		serve(w, r, s.world.Queue)
 	case "POST queue.queueBatch":
-		serve(w, r, func(ctx context.Context, input worlds.QueueBatchParams) ([]queueBatchOutput, error) {
+		serve(w, r, func(ctx context.Context, input worlds.QueueBatchInput) ([]queueBatchOutput, error) {
 			queued, err := s.world.QueueBatch(ctx, input)
 			if err != nil {
 				return nil, err
@@ -164,7 +164,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 	case "POST streams.writeMulti":
 		serve(w, r, func(ctx context.Context, input streamsWriteInput) (streamsWriteOutput, error) {
 			if input.WriterID != "" && !s.plainSessions.Load() {
-				writer, err := worlds.CreateStreamWriteSession(ctx, s.world, worlds.StreamsCreateWriteSessionOptions{RunID: input.RunID, Name: input.Name, WriterID: input.WriterID})
+				writer, err := worlds.CreateStreamWriteSession(ctx, s.world, worlds.StreamsCreateWriteSessionInput{RunID: input.RunID, Name: input.Name, WriterID: input.WriterID})
 				if err != nil {
 					return streamsWriteOutput{}, err
 				}
@@ -175,12 +175,12 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 				}
 				s.plainSessions.Store(true)
 			}
-			return streamsWriteOutput{}, s.world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: input.Chunks})
+			return streamsWriteOutput{}, s.world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: input.Chunks})
 		})
 	case "POST streams.close":
 		serve(w, r, noOutput(s.world.StreamsClose))
 	case "POST streams.getChunks":
-		serve(w, r, func(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+		serve(w, r, func(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
 			input.Wait = min(input.Wait, maxRPCWait)
 			return s.world.StreamsGetChunks(ctx, input)
 		})
@@ -220,7 +220,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 	case "POST analytics.waits.list":
 		serve(w, r, analytics(s.world, worlds.Analytics.WaitsList))
 	case "POST analytics.usage.getRun":
-		serve(w, r, func(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.RunUsageAggregates, error) {
+		serve(w, r, func(ctx context.Context, input worlds.AnalyticsRunsGetInput) (worlds.RunUsageAggregates, error) {
 			usage, err := worlds.RunUsage(ctx, s.world, input.RunID)
 			if err != nil && !errors.Is(err, worlds.ErrRunNotFound) && !errors.Is(err, worlds.ErrUsageUnavailable) {
 				err = fmt.Errorf("%w: %w", worlds.ErrUsageReadFailed, err)

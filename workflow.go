@@ -143,7 +143,7 @@ var runStatus = newBuiltinStep("runStatus", func(ctx context.Context, runID worl
 	if err != nil {
 		return "", err
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return "", nil
 	}
@@ -160,7 +160,7 @@ var runExists = newBuiltinStep("runExists", func(ctx context.Context, runID worl
 	if err != nil {
 		return false, err
 	}
-	_, err = world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	_, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return false, nil
 	}
@@ -230,7 +230,7 @@ var runTimes = newBuiltinStep("runTimes", func(ctx context.Context, runID worlds
 	if err != nil {
 		return runTimesOutput{}, err
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return runTimesOutput{}, nil
 	}
@@ -242,7 +242,7 @@ var runWorkflowName = newBuiltinStep("runWorkflowName", func(ctx context.Context
 	if err != nil {
 		return "", err
 	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return "", nil
 	}
@@ -447,7 +447,7 @@ func waitForRun(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
 		return worlds.Run{}, err
 	}
 	for {
-		run, err := world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: runID, Timeout: worldWait})
+		run, err := world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: worldWait})
 		switch {
 		case errors.Is(err, worlds.ErrRunNotFound):
 			return worlds.Run{}, nil
@@ -547,7 +547,7 @@ func readFinishedRuns(ctx context.Context, runIDs []worlds.RunID) ([]worlds.RunI
 		wg.Go(func() {
 			limit <- struct{}{}
 			defer func() { <-limit }()
-			run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+			run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 			switch {
 			case errors.Is(err, worlds.ErrRunNotFound):
 				finished[i] = true
@@ -625,7 +625,7 @@ type CancelRunsResult = worlds.RunsCancelManyResult
 // already cancelled or not cancellable. If multiple options are passed, the
 // last one applies. It uses an inline step in workflow context.
 func CancelRuns(ctx context.Context, runIDs []string, options ...CancelRunOptions) (CancelRunsResult, error) {
-	input := worlds.RunsCancelManyRequest{RunIDs: make([]worlds.RunID, len(runIDs))}
+	input := worlds.RunsCancelManyInput{RunIDs: make([]worlds.RunID, len(runIDs))}
 	for index, id := range runIDs {
 		input.RunIDs[index] = worlds.RunID(id)
 	}
@@ -639,7 +639,7 @@ func CancelRuns(ctx context.Context, runIDs []string, options ...CancelRunOption
 }
 
 // runsCancel cancels the runs input names.
-var runsCancel = newBuiltinStep("runsCancel", func(ctx context.Context, input worlds.RunsCancelManyRequest) (CancelRunsResult, error) {
+var runsCancel = newBuiltinStep("runsCancel", func(ctx context.Context, input worlds.RunsCancelManyInput) (CancelRunsResult, error) {
 	world, err := worldFromContext(ctx)
 	if err != nil {
 		return CancelRunsResult{}, err
@@ -1110,12 +1110,12 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 
 // runCreateInputText returns the run_created input of a run whose argument
 // list is text, devalue text, encrypted with keys when they are set.
-func runCreateInputText(runID worlds.RunID, deploymentID, name string, text []byte, keys *worlds.RunKeys, settings startSettings) (worlds.EventRunCreatedRequest, error) {
+func runCreateInputText(runID worlds.RunID, deploymentID, name string, text []byte, keys *worlds.RunKeys, settings startSettings) (worlds.EventsCreateRunInput, error) {
 	encoded, err := worlds.EncodeDevaluePayload(text, worlds.PayloadOptions{Keys: keys, NoCompression: settings.NoCompression})
 	if err != nil {
-		return worlds.EventRunCreatedRequest{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
+		return worlds.EventsCreateRunInput{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
 	}
-	create := worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: name, Input: encoded, DeploymentID: deploymentID}
+	create := worlds.EventsCreateRunInput{RunID: runID, WorkflowName: name, Input: encoded, DeploymentID: deploymentID}
 	if keys != nil {
 		create.EncryptionPublicKey = worlds.EncodePublicKey(keys.PublicKey)
 	}
@@ -1270,7 +1270,7 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 	for index, id := range runIDs {
 		ids[index] = worlds.RunID(id)
 	}
-	if err := worlds.CheckDeleteDataInput(worlds.RunsDeleteDataManyRequest{RunIDs: ids}); err != nil {
+	if err := worlds.CheckDeleteDataInput(worlds.RunsDeleteDataManyInput{RunIDs: ids}); err != nil {
 		return DeleteRunsResult{}, fatal(err)
 	}
 	if !world.Features().DeleteData {
@@ -1331,7 +1331,7 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 // deleteRunData deletes the data of ids and checks the World answered each
 // one, in order.
 func deleteRunData(ctx context.Context, world World, ids []worlds.RunID) ([]worlds.RunsDeleteDataResult, error) {
-	result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: ids})
+	result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: ids})
 	if err != nil {
 		return nil, err
 	}

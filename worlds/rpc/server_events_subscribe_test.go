@@ -22,7 +22,7 @@ func TestTheEventFeedSendsARunsEvents(t *testing.T) {
 	world := testsupport.New(t, nil, testsupport.WithEventsFeed())
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "feed"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "feed"}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(NewServer(world))
@@ -32,7 +32,7 @@ func TestTheEventFeedSendsARunsEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
 		t.Fatal(err)
 	}
 	meta, err := readFramePart(response.Body)

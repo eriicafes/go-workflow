@@ -70,7 +70,7 @@ func RunStartHook(data []byte) *StartHook {
 
 // startHookOf returns the start hook of input as run_created records it,
 // with its ID.
-func startHookOf(input EventRunCreatedRequest) *StartHook {
+func startHookOf(input EventsCreateRunInput) *StartHook {
 	if input.StartHook == nil {
 		return nil
 	}
@@ -84,7 +84,7 @@ func startHookOf(input EventRunCreatedRequest) *StartHook {
 var startHookConfirmDelays = []time.Duration{100 * time.Millisecond, 300 * time.Millisecond, 900 * time.Millisecond}
 
 // startCandidate starts a run with a start hook, as StartRun says.
-func startCandidate(ctx context.Context, world World, input EventRunCreatedRequest) error {
+func startCandidate(ctx context.Context, world World, input EventsCreateRunInput) error {
 	wait := func(attempt int) bool {
 		if attempt >= len(startHookConfirmDelays) {
 			return false
@@ -98,7 +98,7 @@ func startCandidate(ctx context.Context, world World, input EventRunCreatedReque
 			return true
 		}
 	}
-	_, queueErr := QueueMessage(ctx, world, StartQueueParams(world, input))
+	_, queueErr := QueueMessage(ctx, world, StartQueueInput(world, input))
 	if queueErr != nil && !IsRetryableWorldError(queueErr) {
 		// Nothing was queued.
 		return queueErr
@@ -124,7 +124,7 @@ func startCandidate(ctx context.Context, world World, input EventRunCreatedReque
 	// The candidate is admitted. A delivery that may not have been queued is
 	// queued again, so the run starts.
 	for attempt := 0; queueErr != nil; attempt++ {
-		if _, queueErr = QueueMessage(ctx, world, StartQueueParams(world, input)); queueErr == nil {
+		if _, queueErr = QueueMessage(ctx, world, StartQueueInput(world, input)); queueErr == nil {
 			break
 		}
 		if !IsRetryableWorldError(queueErr) || !wait(attempt) {

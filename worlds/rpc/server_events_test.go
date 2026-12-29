@@ -17,7 +17,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 	handler := NewServer(testsupport.New(t, nil))
 
 	// A run created without an ID gets one, and the result carries the run.
-	created := createRunRPC(t, handler, worlds.EventRunCreatedRequest{WorkflowName: "rpc", Input: []byte(`"in"`)})
+	created := createRunRPC(t, handler, worlds.EventsCreateRunInput{WorkflowName: "rpc", Input: []byte(`"in"`)})
 	var run worlds.Run
 	if err := cbor.Unmarshal(created["run"], &run); err != nil || run.RunID == "" || run.WorkflowName != "rpc" {
 		t.Fatalf("run_created run = %#v err=%v", run, err)
@@ -29,7 +29,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 
 	// A step event carries the step it changed, and no run.
 	stepData, _ := json.Marshal(worlds.DataStepCreated{StepName: "pkg.step", Input: json.RawMessage(`1`)})
-	step := callRPC(t, handler, "events.create", worlds.EventsCreateParams{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}})
+	step := callRPC(t, handler, "events.create", worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}})
 	if _, ok := step["run"]; ok {
 		t.Fatalf("step event result has a run: %v", step)
 	}
@@ -46,7 +46,7 @@ func TestRPCEventWritesReturnWorkflowSDKResults(t *testing.T) {
 	// A batch reports each event's own outcome: a repeated run_started is
 	// refused, while the wait is committed.
 	waitData, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)})
-	batch := callRPC(t, handler, "events.createBatch", worlds.EventsCreateBatchParams{RunID: run.RunID, Events: []worlds.EventsCreateRequest{
+	batch := callRPC(t, handler, "events.createBatch", worlds.EventsCreateBatchInput{RunID: run.RunID, Events: []worlds.EventsCreateRequest{
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeRunStarted},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_rpc", Data: waitData},
@@ -75,13 +75,13 @@ func TestRPCBatchDoesNotReappendAfterAnInternalError(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
 	ctx := context.Background()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runBatch, WorkflowName: "rpc"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runBatch, WorkflowName: "rpc"}); err != nil {
 		t.Fatal(err)
 	}
 	handler := NewServer(failingBatchWorld{world})
-	input := worlds.EventsCreateBatchParams{RunID: runBatch, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeAttrSet, Data: []byte(`{"changes":[],"writer":{"type":"workflow"}}`)}}}
+	input := worlds.EventsCreateBatchInput{RunID: runBatch, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeAttrSet, Data: []byte(`{"changes":[],"writer":{"type":"workflow"}}`)}}}
 	assertRPCError(t, rpcResponseOf(t, handler, "events.createBatch", input), "internal")
-	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runBatch})
+	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runBatch})
 	if err != nil || len(page.Data) != 2 {
 		t.Fatalf("events = %d, err = %v, want run_created and one attr_set", len(page.Data), err)
 	}
@@ -89,13 +89,13 @@ func TestRPCBatchDoesNotReappendAfterAnInternalError(t *testing.T) {
 
 func TestRPCCreatedEventKeepsItsDataWithoutResolveData(t *testing.T) {
 	handler := NewServer(testsupport.New(t, nil))
-	created := createRunRPC(t, handler, worlds.EventRunCreatedRequest{WorkflowName: "rpc"})
+	created := createRunRPC(t, handler, worlds.EventsCreateRunInput{WorkflowName: "rpc"})
 	var run worlds.Run
 	if err := cbor.Unmarshal(created["run"], &run); err != nil {
 		t.Fatal(err)
 	}
 	stepData, _ := json.Marshal(worlds.DataStepCreated{StepName: "pkg.step", Input: json.RawMessage(`"in"`)})
-	step := callRPC(t, handler, "events.create", worlds.EventsCreateParams{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}, ResolveData: worlds.EventsResolveDataNone})
+	step := callRPC(t, handler, "events.create", worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_rpc", Data: stepData}, ResolveData: worlds.EventsResolveDataNone})
 	var event worlds.Event
 	var data worlds.DataStepCreated
 	if err := cbor.Unmarshal(step["event"], &event); err != nil || json.Unmarshal(event.Data, &data) != nil || data.StepName != "pkg.step" || string(data.Input) != `"in"` {
@@ -111,7 +111,7 @@ var runBatch = worlds.NewRunID()
 
 type failingBatchWorld struct{ *testsupport.AppendOnlyWorld }
 
-func (w failingBatchWorld) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func (w failingBatchWorld) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	if _, err := w.AppendOnlyWorld.EventsCreateBatch(ctx, input); err != nil {
 		return worlds.EventBatchResult{}, err
 	}

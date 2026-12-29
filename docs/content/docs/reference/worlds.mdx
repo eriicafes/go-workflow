@@ -204,7 +204,7 @@ type Capabilities struct {
 	// LockTicks: the World implements Locks, and may answer a waiting lock
 	// call with a tick instead of a retry time.
 	LockTicks bool
-	// HookResumeDedup: a hook_received with EventsCreateParams.ResumeID is
+	// HookResumeDedup: a hook_received with EventsCreateInput.ResumeID is
 	// appended once per run and resume ID. Hook.ResumeCapabilities attests
 	// it for one hook.
 	HookResumeDedup bool
@@ -291,7 +291,7 @@ environment: the run exists only where its creator wrote it, and running it
 here would create a second copy. The check is skipped when either side has no
 environment.
 
-Every message of a run goes to its workflow's queue, `QueueParams.QueueName`,
+Every message of a run goes to its workflow's queue, `QueueInput.QueueName`,
 named `WorkflowQueueName(workflow)` (`__wkf_workflow_<workflow>`) as the
 Workflow SDK names it, so a World can route deliveries by workflow;
 `QueueWorkflowName` reads the workflow back. `ResumeHook` takes the workflow
@@ -337,8 +337,8 @@ delete of a missing snapshot succeeds. `EncodeSnapshotEnvelope` and
 `DecodeSnapshotEnvelope` pack both into the SDK's envelope, so one write
 stores them. The test and local Worlds implement it.
 
-**In-band fence.** An append whose `EventsCreateParams.InBand` (or
-`EventsCreateBatchParams.InBand`) is set is an in-band write by the run's
+**In-band fence.** An append whose `EventsCreateInput.InBand` (or
+`EventsCreateBatchInput.InBand`) is set is an in-band write by the run's
 orchestrator. The World appends it only when the run's in-band position,
 which counts `run_created` too and which `Snapshot.SeqInBand` reports, still
 equals its `ExpectedSeqInBand`, advances the position by the positions it
@@ -349,7 +349,7 @@ write with `EventCount` returns the events between that count and its own
 position in `Events`, and is stored with its `OccurredAt` as `CreatedAt`. See
 [Concurrent flows](/docs/replay#concurrent-flows).
 
-`EventsCreateParams` also carries two hints from the runtime, which a World
+`EventsCreateInput` also carries two hints from the runtime, which a World
 may ignore. `AfterStepBody` marks a `step_failed` that records the failure of a
 step function that ran, as every `step_completed` and `step_retrying` does:
 losing the write to a redelivery runs the function again, so a World may keep
@@ -359,7 +359,7 @@ created by a `step_created`, for a World that reports the time from a step's
 creation to its start. It is not stored in the event.
 
 `ResumeHook(ctx, world, hook, payload, resumeID)` appends a hook's payload
-with `EventsCreateParams.ResumeID` and `ResumePayloadDigest`
+with `EventsCreateInput.ResumeID` and `ResumePayloadDigest`
 (`ResumeDigest(payload)`) when the World deduplicates resumes
 (`Capabilities().HookResumeDedup` or `Hook.ResumeDedup`), so a retried resume
 records the payload once. `workflow.ResumeHook` sends a new ULID from
@@ -457,7 +457,7 @@ type HookResumeContext struct {
 	TraceCarrier        map[string]string // the trace the run was started in, which a resume's span links to
 }
 
-// Run.HookResumeContext and EventRunCreatedRequest.HookResumeContext return the
+// Run.HookResumeContext and EventsCreateRunInput.HookResumeContext return the
 // resume context a hook copies from its run.
 
 // Wait is returned by a wait_created or wait_completed write.
@@ -490,11 +490,11 @@ Run attributes `$parentRunId` (`ParentRunIDAttribute`) and `$rootRunId`
 
 ```go
 type Queue interface {
-	Queue(context.Context, QueueParams) (QueueResult, error)
-	QueueBatch(context.Context, QueueBatchParams) ([]QueueBatchResult, error)
+	Queue(context.Context, QueueInput) (QueueResult, error)
+	QueueBatch(context.Context, QueueBatchInput) ([]QueueBatchResult, error)
 }
 
-type QueueParams struct {
+type QueueInput struct {
 	QueueName string // a workflow's queue, WorkflowQueueName, or the lock tick queue
 	Message   QueuePayload
 	Opts      QueueOptions
@@ -508,7 +508,7 @@ type QueueOptions struct {
 	SpecVersion    int           // the spec version of the message's run
 }
 
-type QueueBatchParams struct {
+type QueueBatchInput struct {
 	QueueName string
 	Items     []QueueBatchItem // each a Message and its Opts
 }
@@ -583,9 +583,9 @@ type QueueBatchResult struct {
 	Retryable bool  // with Err: sending the batch again may store it
 }
 
-func QueueMessage(ctx context.Context, queue Queue, input QueueParams) (QueueResult, error)
-func QueueAll(ctx context.Context, queue Queue, input QueueBatchParams) ([]QueueBatchResult, error)
-func QueueEach(ctx context.Context, queue func(context.Context, QueueParams) (QueueResult, error), input QueueBatchParams) []QueueBatchResult
+func QueueMessage(ctx context.Context, queue Queue, input QueueInput) (QueueResult, error)
+func QueueAll(ctx context.Context, queue Queue, input QueueBatchInput) ([]QueueBatchResult, error)
+func QueueEach(ctx context.Context, queue func(context.Context, QueueInput) (QueueResult, error), input QueueBatchInput) []QueueBatchResult
 ```
 
 `QueueBatch` returns one result per item, in order. An item the queue did not
@@ -661,10 +661,10 @@ World implements it, and otherwise through `StreamsWriteMulti` and
 
 ```go
 type StreamWriteSessionCreator interface {
-	StreamsCreateWriteSession(context.Context, StreamsCreateWriteSessionOptions) (StreamWriteSession, error)
+	StreamsCreateWriteSession(context.Context, StreamsCreateWriteSessionInput) (StreamWriteSession, error)
 }
 
-type StreamsCreateWriteSessionOptions struct {
+type StreamsCreateWriteSessionInput struct {
 	RunID    RunID
 	Name     string
 	WriterID string // from NewWriterID, "wrtr_" and a ULID

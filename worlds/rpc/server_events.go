@@ -21,7 +21,7 @@ func (s *Server) eventsCreate(ctx context.Context, wire eventsCreateInput) (even
 		// always returned with its data.
 		return s.eventResult(ctx, input.RunID, input.Event.CorrelationID, result)
 	}
-	run, err := worlds.NewEventRunCreatedRequest(input.RunID, input.Event)
+	run, err := worlds.NewEventsCreateRunInput(input.RunID, input.Event)
 	if err != nil {
 		return eventsCreateOutput{}, err
 	}
@@ -35,7 +35,7 @@ func (s *Server) eventsCreate(ctx context.Context, wire eventsCreateInput) (even
 	return s.eventResult(ctx, run.RunID, "", result)
 }
 
-func (s *Server) eventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (eventsCreateBatchOutput, error) {
+func (s *Server) eventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (eventsCreateBatchOutput, error) {
 	if !s.world.Features().CreateBatch {
 		return eventsCreateBatchOutput{}, fmt.Errorf("%w: the World does not write events in batches", errors.ErrUnsupported)
 	}
@@ -68,7 +68,7 @@ func (s *Server) eventResult(ctx context.Context, runID worlds.RunID, correlatio
 		// An event accepted without appending, such as a run_started of a
 		// running run, is answered with the run alone.
 		value := eventsCreateOutput{Allocated: &result.Allocated, LockHandoffs: result.LockHandoffs, LockTick: result.LockTick, MaxEvents: result.MaxEvents}
-		run, err := s.world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+		run, err := s.world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 		if err != nil {
 			return eventsCreateOutput{}, err
 		}
@@ -83,7 +83,7 @@ func (s *Server) eventResult(ctx context.Context, runID worlds.RunID, correlatio
 	if result.Event == nil {
 		// The World answered with the event's ID alone, so the event and the
 		// entity it changed are read.
-		event, err := s.world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: result.EventID})
+		event, err := s.world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: result.EventID})
 		if err != nil {
 			return eventsCreateOutput{}, err
 		}
@@ -103,7 +103,7 @@ func (s *Server) eventResult(ctx context.Context, runID worlds.RunID, correlatio
 func (s *Server) eventEntity(ctx context.Context, event worlds.Event, correlationID string, step *worlds.Step) (*worlds.Run, *worlds.Step, error) {
 	switch event.EventType {
 	case worlds.EventTypeRunCreated, worlds.EventTypeRunStarted, worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled, worlds.EventTypeAttrSet:
-		run, err := s.world.RunsGet(ctx, worlds.RunsGetParams{RunID: event.RunID})
+		run, err := s.world.RunsGet(ctx, worlds.RunsGetInput{RunID: event.RunID})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -112,7 +112,7 @@ func (s *Server) eventEntity(ctx context.Context, event worlds.Event, correlatio
 		if step != nil {
 			return nil, step, nil
 		}
-		value, err := s.world.StepsGet(ctx, worlds.StepsGetParams{RunID: event.RunID, StepID: worlds.StepID(correlationID)})
+		value, err := s.world.StepsGet(ctx, worlds.StepsGetInput{RunID: event.RunID, StepID: worlds.StepID(correlationID)})
 		if err != nil {
 			return nil, nil, err
 		}

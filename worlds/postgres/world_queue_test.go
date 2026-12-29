@@ -35,7 +35,7 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 	ctx := context.Background()
 	due := time.Now().Add(-time.Second).UTC().Round(time.Millisecond)
 	resumeAt, hopAt := due.Add(time.Hour), due
-	want := worlds.QueueParams{
+	want := worlds.QueueInput{
 		QueueName: worlds.WorkflowQueueName("wf"),
 		Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{
 			RunID: runA, StepID: "step_a", DeploymentMismatchRetryCount: 3,
@@ -165,13 +165,13 @@ type outcome struct {
 func redeliver(timeout time.Duration) outcome { return outcome{result: worlds.RedeliverAfter(timeout)} }
 
 // flowInput returns the input of a flow message of runID.
-func flowInput(runID worlds.RunID, opts worlds.QueueOptions) worlds.QueueParams {
+func flowInput(runID worlds.RunID, opts worlds.QueueOptions) worlds.QueueInput {
 	return invokeInput(worlds.WorkflowInvokePayload{RunID: runID}, opts)
 }
 
 // invokeInput returns the input of a run's message.
-func invokeInput(message worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueParams {
-	return worlds.QueueParams{QueueName: worlds.WorkflowQueueName("wf"), Message: worlds.QueuePayload{WorkflowInvoke: &message}, Opts: opts}
+func invokeInput(message worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueInput {
+	return worlds.QueueInput{QueueName: worlds.WorkflowQueueName("wf"), Message: worlds.QueuePayload{WorkflowInvoke: &message}, Opts: opts}
 }
 
 func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
@@ -225,7 +225,7 @@ func TestClaimHoldsAFlowWhileAnotherOfItsRunRuns(t *testing.T) {
 	ctx := context.Background()
 	resumeAt, hopAt := time.Now().Add(time.Hour), time.Now()
 	ids := map[string]string{}
-	for name, input := range map[string]worlds.QueueParams{
+	for name, input := range map[string]worlds.QueueInput{
 		"flowA1": flowInput(runA, worlds.QueueOptions{IdempotencyKey: "1"}),
 		"flowA2": flowInput(runA, worlds.QueueOptions{IdempotencyKey: "2"}),
 		"stepA":  invokeInput(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_a"}, worlds.QueueOptions{}),
@@ -339,7 +339,7 @@ func TestQueueDeliversOneMessageOfALockTickAtATime(t *testing.T) {
 	var ids []string
 	for _, point := range []time.Time{worlds.LockTickGridTime(time.Now()), worlds.LockTickGridTime(time.Now().Add(time.Minute)), worlds.LockTickGridTime(time.Now())} {
 		key, _ := worlds.LockTickMessageKeys(id, point)
-		queued, err := world.Queue(ctx, worlds.QueueParams{QueueName: queueName, Message: worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: id, DeploymentID: "dpl_1"}}, Opts: worlds.QueueOptions{IdempotencyKey: key}})
+		queued, err := world.Queue(ctx, worlds.QueueInput{QueueName: queueName, Message: worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: id, DeploymentID: "dpl_1"}}, Opts: worlds.QueueOptions{IdempotencyKey: key}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -412,7 +412,7 @@ func TestRedeliveryCountsAttemptsAsWorldPostgres(t *testing.T) {
 	resumeAt, hopAt := time.Now().Add(time.Hour), time.Now()
 	later, handoff, ack := redeliver(50*time.Millisecond), redeliver(0), outcome{}
 	for name, test := range map[string]struct {
-		input    worlds.QueueParams
+		input    worlds.QueueInput
 		results  []outcome
 		attempts []int
 	}{

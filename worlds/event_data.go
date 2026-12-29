@@ -197,7 +197,7 @@ const (
 )
 
 // RunCreatedData returns the Data of the run_created event of input.
-func RunCreatedData(input EventRunCreatedRequest) ([]byte, error) {
+func RunCreatedData(input EventsCreateRunInput) ([]byte, error) {
 	data := protocol.RunCreatedData{
 		WorkflowName:            input.WorkflowName,
 		Input:                   input.Input,
@@ -219,17 +219,17 @@ func RunCreatedData(input EventRunCreatedRequest) ([]byte, error) {
 	return protocol.Marshal(data)
 }
 
-// NewEventRunCreatedRequest returns the run creation of run runID that
+// NewEventsCreateRunInput returns the run creation of run runID that
 // event, a run_created, carries in its Data. It returns an error wrapping
 // ErrEventInvalid when the Data is not a run_created's.
-func NewEventRunCreatedRequest(runID RunID, event EventsCreateRequest) (EventRunCreatedRequest, error) {
+func NewEventsCreateRunInput(runID RunID, event EventsCreateRequest) (EventsCreateRunInput, error) {
 	var data protocol.RunCreatedData
 	if len(event.Data) > 0 {
 		if err := protocol.Unmarshal(event.Data, &data); err != nil {
-			return EventRunCreatedRequest{}, fmt.Errorf("%w: run_created: %w", ErrEventInvalid, err)
+			return EventsCreateRunInput{}, fmt.Errorf("%w: run_created: %w", ErrEventInvalid, err)
 		}
 	}
-	request := EventRunCreatedRequest{
+	request := EventsCreateRunInput{
 		RunID: runID, WorkflowName: data.WorkflowName, Input: data.Input, Attributes: data.Attributes,
 		DeploymentID: data.DeploymentID, EncryptionPublicKey: data.EncryptionPublicKey, ExecutionContext: data.ExecutionContext,
 		AllowReservedAttributes: data.AllowReservedAttributes, SpecVersion: event.SpecVersion,
@@ -498,7 +498,7 @@ type DataAttrSet struct {
 }
 
 // EncodeAttrSet returns the Data of the attr_set event that applies input.
-func EncodeAttrSet(input RunsSetAttributesParams) ([]byte, error) {
+func EncodeAttrSet(input RunsSetAttributesInput) ([]byte, error) {
 	data := protocol.AttrSetData{
 		Changes:                 make([]protocol.AttributeChange, len(input.Changes)),
 		Writer:                  protocol.AttributeWriter{Type: AttributeWriterWorkflow},

@@ -745,10 +745,10 @@ func TestByteStreamsAndBodiesReadAsBytes(t *testing.T) {
 		}
 		if name != "" {
 			runID := worlds.RunID(run.ID())
-			if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: name, Chunks: chunks}); err != nil {
+			if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: chunks}); err != nil {
 				t.Fatal(err)
 			}
-			if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: name}); err != nil {
+			if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: name}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -865,7 +865,7 @@ func stringsOf(parts [][]byte) []string {
 // stream name of run runID.
 func storedPrefix(t *testing.T, ctx context.Context, world workflow.World, runID, name string) worlds.PayloadPrefix {
 	t.Helper()
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(runID), Name: name})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(runID), Name: name})
 	if err != nil || len(chunks.Data) == 0 {
 		t.Fatalf("stream = %+v, %v", chunks, err)
 	}

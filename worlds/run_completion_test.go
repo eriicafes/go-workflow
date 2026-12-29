@@ -14,7 +14,7 @@ func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 	defer world.Close()
 	parent, child := worlds.NewRunID(), worlds.NewRunID()
 	for _, runID := range []worlds.RunID{parent, child} {
-		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "test"}); err != nil {
+		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "test"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -28,7 +28,7 @@ func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 	}
 
 	created, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: worlds.ChildRunCompletionToken(parent), IsSystem: true})
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: parent, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_completion", Data: created}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: parent, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_completion", Data: created}}); err != nil {
 		t.Fatal(err)
 	}
 	worlds.NotifyRunEnd(ctx, world, child, notifies, worlds.StatusFailed)
@@ -44,7 +44,7 @@ func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 // hookPayloads returns the completion payloads the run's hooks received.
 func hookPayloads(t *testing.T, ctx context.Context, world worlds.World, runID worlds.RunID) []worlds.ChildRunCompletion {
 	t.Helper()
-	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
+	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -200,7 +200,7 @@ func openDedupeWriter(t *testing.T, backend *dedupeBackend) worlds.StreamWriteSe
 	shorten(t, &streamResendBase, time.Millisecond)
 	backend.t, backend.applied = t, map[string]int{}
 	world := newBackendWorld(t, backend.ServeHTTP)
-	writer, err := world.StreamsCreateWriteSession(context.Background(), worlds.StreamsCreateWriteSessionOptions{RunID: "wrun_1", Name: "out"})
+	writer, err := world.StreamsCreateWriteSession(context.Background(), worlds.StreamsCreateWriteSessionInput{RunID: "wrun_1", Name: "out"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestStreamWriterNamesTheRangeOfEachHTTPRequest(t *testing.T) {
 	openDedupeWriter(t, backend)
 	backend.answer()
 	world := newBackendWorld(t, backend.ServeHTTP)
-	input := worlds.StreamsCreateWriteSessionOptions{RunID: "wrun_1", Name: "out", WriterID: worlds.NewWriterID()}
+	input := worlds.StreamsCreateWriteSessionInput{RunID: "wrun_1", Name: "out", WriterID: worlds.NewWriterID()}
 	writer := &streamWriter{world: world, input: input}
 	if err := writer.Write(context.Background(), 5, make([][]byte, streamChunksPerWrite+1)); err != nil {
 		t.Fatal(err)

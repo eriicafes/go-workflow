@@ -118,7 +118,7 @@ func TestStreamsPassInStartArguments(t *testing.T) {
 			}
 			// Chunks written from outside the run are sealed to its public
 			// key.
-			chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: argumentStream(t, ctx, world, run.ID())})
+			chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(run.ID()), Name: argumentStream(t, ctx, world, run.ID())})
 			if err != nil || len(chunks.Data) != 5 {
 				t.Fatalf("chunks = %+v, %v", chunks, err)
 			}
@@ -168,7 +168,7 @@ func TestByteStreamsPassInStartArguments(t *testing.T) {
 		t.Fatalf("joined = %q, %v", joined, err)
 	}
 	// Each read is one chunk, unencrypted, in the framed-v1 framing.
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: argumentStream(t, ctx, world, run.ID())})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(run.ID()), Name: argumentStream(t, ctx, world, run.ID())})
 	if err != nil || len(chunks.Data) != len("hello world") {
 		t.Fatalf("chunks = %+v, %v", chunks, err)
 	}
@@ -246,7 +246,7 @@ func TestAFailingSourceAbortsItsStream(t *testing.T) {
 	}
 	// What was written before the error is stored, and the stream stays
 	// open, as the Workflow SDK aborts it.
-	info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: worlds.RunID(run.ID()), Name: argumentStream(t, ctx, world, run.ID())})
+	info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: worlds.RunID(run.ID()), Name: argumentStream(t, ctx, world, run.ID())})
 	if err != nil || info.TailIndex != 1 || info.Done {
 		t.Fatalf("stream info = %+v, %v", info, err)
 	}
@@ -298,7 +298,7 @@ func TestSourceReadersEncodeOnlyInStartArguments(t *testing.T) {
 // not a user stream: the stream a Start argument was piped into.
 func argumentStream(t *testing.T, ctx context.Context, world workflow.World, runID string) string {
 	t.Helper()
-	names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(runID)})
+	names, err := world.StreamsList(ctx, worlds.StreamsListInput{RunID: worlds.RunID(runID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,11 +515,11 @@ func TestAnotherRunsReaderPassedToStartIsCopiedWhileItIsWritten(t *testing.T) {
 	}
 	// The copy waits for the rest of the stream.
 	waitFor(t, ctx, func() bool {
-		names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(run.ID())})
+		names, err := world.StreamsList(ctx, worlds.StreamsListInput{RunID: worlds.RunID(run.ID())})
 		if err != nil || len(names) != 1 {
 			return false
 		}
-		info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: worlds.RunID(run.ID()), Name: names[0]})
+		info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: worlds.RunID(run.ID()), Name: names[0]})
 		return err == nil && info.TailIndex == 1
 	})
 	short, cancelShort := context.WithTimeout(ctx, 50*time.Millisecond)
@@ -568,7 +568,7 @@ func TestCopiedStreamsCopyTheReadersTheyHold(t *testing.T) {
 		t.Fatalf("sums = %v, %v", sums, err)
 	}
 	// The group stream and each of its streams are copied into the run.
-	names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(run.ID())})
+	names, err := world.StreamsList(ctx, worlds.StreamsListInput{RunID: worlds.RunID(run.ID())})
 	if err != nil || len(names) != 3 {
 		t.Fatalf("copied streams = %q, %v", names, err)
 	}
@@ -595,7 +595,7 @@ func TestByteStreamsAreCopiedAsTheyAre(t *testing.T) {
 	}
 	chunks := func(runID string) [][]byte {
 		t.Helper()
-		result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(runID), Name: argumentStream(t, ctx, world, runID)})
+		result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(runID), Name: argumentStream(t, ctx, world, runID)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -670,7 +670,7 @@ func TestWritersPassedToChildRunsWriteTheirOwnStream(t *testing.T) {
 			t.Fatalf("unnamed %v: stream = %q, %v", unnamed, values, err)
 		}
 		// The child writes no stream of its own.
-		if names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(child)}); err != nil || len(names) != 0 {
+		if names, err := world.StreamsList(ctx, worlds.StreamsListInput{RunID: worlds.RunID(child)}); err != nil || len(names) != 0 {
 			t.Fatalf("unnamed %v: child streams = %q, %v", unnamed, names, err)
 		}
 	}
@@ -865,7 +865,7 @@ func writeNumbers(t *testing.T, ctx context.Context, run *workflow.Run[struct{}]
 // streams: the copies and pipes of streams passed to it.
 func copiesOf(t *testing.T, ctx context.Context, world workflow.World, runID string) []string {
 	t.Helper()
-	names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(runID)})
+	names, err := world.StreamsList(ctx, worlds.StreamsListInput{RunID: worlds.RunID(runID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -904,7 +904,7 @@ func TestAStepReturningAnotherRunsReaderCopiesTheStream(t *testing.T) {
 					// still being written.
 					waitFor(t, ctx, func() bool {
 						for _, copied := range copiesOf(t, ctx, world, run.ID()) {
-							info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: worlds.RunID(run.ID()), Name: copied})
+							info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: worlds.RunID(run.ID()), Name: copied})
 							if err == nil && info.TailIndex == 1 {
 								return true
 							}
@@ -1015,7 +1015,7 @@ func TestAStepReturningAnotherRunsByteStreamCopiesItAsItIs(t *testing.T) {
 			}
 			chunks := func(runID string) []string {
 				t.Helper()
-				result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(runID), Name: argumentStream(t, ctx, world, runID)})
+				result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(runID), Name: argumentStream(t, ctx, world, runID)})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1089,7 +1089,7 @@ func TestHookPayloadsCopyTheStreamsTheyHold(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The stream is piped and closed before the payload is sent.
-			info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: worlds.RunID(run.ID()), Name: argumentStream(t, ctx, world, run.ID())})
+			info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: worlds.RunID(run.ID()), Name: argumentStream(t, ctx, world, run.ID())})
 			if err != nil || !info.Done {
 				t.Fatalf("piped stream = %+v, %v", info, err)
 			}

@@ -50,7 +50,7 @@ func TestStreamsCloseRetriesTransientFailures(t *testing.T) {
 		t.Helper()
 		requests.Store(0)
 		answers = statuses
-		return world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: "wrun_1", Name: "out"})
+		return world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: "wrun_1", Name: "out"})
 	}
 
 	// A close is sent again after a 429, 500, 502, 503, or 504.
@@ -77,7 +77,7 @@ func TestStreamsCloseRetriesTransientFailures(t *testing.T) {
 	// A chunk write is not retried.
 	requests.Store(0)
 	answers = []int{http.StatusServiceUnavailable}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: "wrun_1", Name: "out", Chunk: []byte("x")}); err == nil || requests.Load() != 1 {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: "wrun_1", Name: "out", Chunk: []byte("x")}); err == nil || requests.Load() != 1 {
 		t.Fatalf("write = %v after %d requests, want an error after 1", err, requests.Load())
 	}
 }
@@ -106,23 +106,23 @@ func TestStreamWritesRetryAFailedConnect(t *testing.T) {
 	ctx := context.Background()
 	// A write whose connection was never made cannot have been stored, so it
 	// is sent again.
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: "wrun_1", Name: "out", Chunk: []byte("a")}); err != nil || dials.Load() != 3 || requests.Load() != 1 {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: "wrun_1", Name: "out", Chunk: []byte("a")}); err != nil || dials.Load() != 3 || requests.Load() != 1 {
 		t.Fatalf("write over a refused connection = %v after %d dials and %d requests, want one stored write", err, dials.Load(), requests.Load())
 	}
 	dials.Store(0)
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: "wrun_1", Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil || dials.Load() != 3 {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: "wrun_1", Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil || dials.Load() != 3 {
 		t.Fatalf("multi write over a refused connection = %v after %d dials", err, dials.Load())
 	}
 	// And no more than streamAppendMaxRetries times.
 	dials.Store(0)
 	refused = 100
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: "wrun_1", Name: "out", Chunk: []byte("a")}); err == nil || dials.Load() != streamAppendMaxRetries+1 {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: "wrun_1", Name: "out", Chunk: []byte("a")}); err == nil || dials.Load() != streamAppendMaxRetries+1 {
 		t.Fatalf("write that never connects = %v after %d dials, want %d", err, dials.Load(), streamAppendMaxRetries+1)
 	}
 	// A write that reached the backend may have been stored, and is not.
 	refused, status = 0, http.StatusBadGateway
 	requests.Store(0)
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: "wrun_1", Name: "out", Chunk: []byte("a")}); statusOf(err) != http.StatusBadGateway || requests.Load() != 1 {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: "wrun_1", Name: "out", Chunk: []byte("a")}); statusOf(err) != http.StatusBadGateway || requests.Load() != 1 {
 		t.Fatalf("write answered 502 = %v after %d requests, want one", err, requests.Load())
 	}
 }
@@ -142,7 +142,7 @@ func TestStreamWritesWaitOutARateLimit(t *testing.T) {
 	ctx := context.Background()
 	write := func() error {
 		requests.Store(0)
-		return world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: "wrun_1", Name: "out", Chunk: []byte("a")})
+		return world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: "wrun_1", Name: "out", Chunk: []byte("a")})
 	}
 	// A rate limit refuses the write before it is stored.
 	if err := write(); err != nil || requests.Load() != 3 {
@@ -176,7 +176,7 @@ func TestStreamWritesRetryARunNotFoundYet(t *testing.T) {
 	ctx := context.Background()
 	write := func() error {
 		requests.Store(0)
-		return world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: worlds.NewRunID(), Name: "out", Chunk: []byte("a")})
+		return world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: worlds.NewRunID(), Name: "out", Chunk: []byte("a")})
 	}
 	if err := write(); err != nil || requests.Load() != 3 {
 		t.Fatalf("write = %v after %d requests, want success on the third", err, requests.Load())
@@ -194,8 +194,8 @@ func TestStreamReadsReportExpiry(t *testing.T) {
 		writeError(writer, http.StatusGone, code, "expired")
 	})
 	runID := worlds.NewRunID()
-	_, chunksErr := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out", Cursor: "0"})
-	_, infoErr := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "out"})
+	_, chunksErr := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out", Cursor: "0"})
+	_, infoErr := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: "out"})
 	for _, err := range []error{chunksErr, infoErr} {
 		if _, ok := errors.AsType[*worlds.RunExpiredError](err); !ok {
 			t.Fatalf("read of an expired run = %v, want &RunExpiredError{}", err)
@@ -203,8 +203,8 @@ func TestStreamReadsReportExpiry(t *testing.T) {
 	}
 	// A stream that expired on its own is reported as a *StreamExpiredError.
 	code = "stream-expired"
-	_, chunksErr = world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out", Cursor: "0"})
-	_, infoErr = world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "out"})
+	_, chunksErr = world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out", Cursor: "0"})
+	_, infoErr = world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: "out"})
 	for _, err := range []error{chunksErr, infoErr} {
 		if is[*worlds.RunExpiredError](err) || !is[*worlds.StreamExpiredError](err) {
 			t.Fatalf("read of an expired stream = %v, want &StreamExpiredError{}", err)
@@ -221,7 +221,7 @@ func TestStreamReadsFromTheBeginningOnAnInvalidCursor(t *testing.T) {
 			"done":    true,
 		})
 	})
-	result, err := world.StreamsGetChunks(context.Background(), worlds.StreamsGetChunksOptions{RunID: worlds.NewRunID(), Name: "out", Cursor: "not-a-cursor"})
+	result, err := world.StreamsGetChunks(context.Background(), worlds.StreamsGetChunksInput{RunID: worlds.NewRunID(), Name: "out", Cursor: "not-a-cursor"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,10 +236,10 @@ func writeThroughWriter(t *testing.T, world *World) []string {
 	t.Helper()
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if err := worlds.StartRun(ctx, world, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
+	if err := worlds.StartRun(ctx, world, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
 		t.Fatal(err)
 	}
-	writer, err := world.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: worlds.MustUserStreamName(runID, "")})
+	writer, err := world.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: worlds.MustUserStreamName(runID, "")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +252,7 @@ func writeThroughWriter(t *testing.T, world *World) []string {
 	if err := writer.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: worlds.MustUserStreamName(runID, "")})
+	result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: worlds.MustUserStreamName(runID, "")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,20 +313,20 @@ func TestStreamsGetChunksReadsAHealthCheckStreamWhole(t *testing.T) {
 	ctx := context.Background()
 	id := strings.TrimPrefix(string(worlds.NewRunID()), "wrun_")
 	runID, name := worlds.RunID("wrun_hc_"+id), "__health_check__"+id
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: []byte(`{"healthy":`)}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: []byte(`{"healthy":`)}); err != nil {
 		t.Fatal(err)
 	}
-	open, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Wait: 50 * time.Millisecond})
+	open, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name, Wait: 50 * time.Millisecond})
 	if err != nil || len(open.Data) != 0 || open.Done {
 		t.Fatalf("open stream = %+v err=%v, want nothing yet", open, err)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: []byte(`true}`)}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: []byte(`true}`)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: name}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: name}); err != nil {
 		t.Fatal(err)
 	}
-	closed, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Wait: time.Second})
+	closed, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name, Wait: time.Second})
 	if err != nil || len(closed.Data) != 1 || string(closed.Data[0].Data) != `{"healthy":true}` || !closed.Done {
 		t.Fatalf("closed stream = %+v err=%v, want its bytes as one chunk, done", closed, err)
 	}

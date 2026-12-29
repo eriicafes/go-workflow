@@ -111,7 +111,7 @@ func runEnded(ctx context.Context, world worlds.World, end runtime.RunEnd) {
 // runEndCause returns the error a failed run recorded, decrypted with its
 // key.
 func runEndCause(ctx context.Context, world World, end runtime.RunEnd) error {
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: end.RunID, ResolveData: worlds.ResolveDataNone})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: end.RunID, ResolveData: worlds.ResolveDataNone})
 	if err != nil {
 		return fmt.Errorf("workflow: read error of run %s: %w", end.RunID, err)
 	}

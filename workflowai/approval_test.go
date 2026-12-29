@@ -1403,7 +1403,7 @@ func sdkApprovalListSteps(t *testing.T, world worlds.World, runID string) []worl
 	var steps []worlds.Step
 	var cursor worlds.PaginationOptions
 	for {
-		page, err := world.StepsList(t.Context(), worlds.StepsListParams{RunID: worlds.RunID(runID), Pagination: cursor})
+		page, err := world.StepsList(t.Context(), worlds.StepsListInput{RunID: worlds.RunID(runID), Pagination: cursor})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -35,7 +35,7 @@ const maxSafeInteger = 1<<53 - 1
 // ends the tick on this deployment until a waiting call's next lock answer
 // names it again. A tick ID the backend refuses is an error wrapping
 // worlds.ErrEventInvalid.
-func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
+func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.LocksTickResult{}, err
 	}

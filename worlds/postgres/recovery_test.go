@@ -79,14 +79,14 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 }
 
 // recoveryFlows returns the startup recovery flows queued, by run.
-func recoveryFlows(t *testing.T, world *World) map[worlds.RunID]worlds.QueueParams {
+func recoveryFlows(t *testing.T, world *World) map[worlds.RunID]worlds.QueueInput {
 	t.Helper()
 	rows, err := world.pool.Query(context.Background(), `SELECT payload FROM workflow_queue WHERE idempotency_key LIKE 'startup-recovery:%'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	flows := map[worlds.RunID]worlds.QueueParams{}
+	flows := map[worlds.RunID]worlds.QueueInput{}
 	for rows.Next() {
 		var payload []byte
 		var stored storedMessage
@@ -100,7 +100,7 @@ func recoveryFlows(t *testing.T, world *World) map[worlds.RunID]worlds.QueuePara
 		if _, ok := flows[runID]; ok {
 			t.Fatalf("run %s has two recovery flows", runID)
 		}
-		flows[runID] = worlds.QueueParams{QueueName: stored.QueueName, Message: stored.Message, Opts: stored.Opts}
+		flows[runID] = worlds.QueueInput{QueueName: stored.QueueName, Message: stored.Message, Opts: stored.Opts}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
@@ -141,12 +141,12 @@ func TestRecoverActiveRuns(t *testing.T) {
 }
 
 // TestWorkerRecoversActiveRuns checks a Worker's recovery queues a flow for
-// each active run, and Config.SkipRecovery leaves them alone.
+// each active run, and Config.DisableRecoverActiveRuns leaves them alone.
 func TestWorkerRecoversActiveRuns(t *testing.T) {
 	t.Parallel()
 	for _, skip := range []bool{false, true} {
 		url, schema := testSchema(t)
-		world := testWorld(t, testPool(t, url, schema), Config{SkipRecovery: skip})
+		world := testWorld(t, testPool(t, url, schema), Config{DisableRecoverActiveRuns: skip})
 		ctx := context.Background()
 		id := worlds.NewRunID()
 		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version) VALUES ($1, 'running', 'wf', 9)`, id); err != nil {

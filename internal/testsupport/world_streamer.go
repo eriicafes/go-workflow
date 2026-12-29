@@ -20,13 +20,13 @@ type stream struct {
 // streamRetryAfter is how soon a reader of an open stream reads again.
 const streamRetryAfter = 50 * time.Millisecond
 
-func (w *AppendOnlyWorld) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
-	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
+func (w *AppendOnlyWorld) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
+	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
 
 // StreamsWriteMulti appends the chunks, unless the stream is closed. A run
 // whose data was deleted takes no more: its new streams are closed.
-func (w *AppendOnlyWorld) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
+func (w *AppendOnlyWorld) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -45,7 +45,7 @@ func (w *AppendOnlyWorld) StreamsWriteMulti(ctx context.Context, input worlds.St
 	return nil
 }
 
-func (w *AppendOnlyWorld) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
+func (w *AppendOnlyWorld) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -58,7 +58,7 @@ func (w *AppendOnlyWorld) StreamsClose(ctx context.Context, input worlds.Streams
 
 // StreamsGetChunks returns the chunks after the cursor, waiting up to Wait
 // for one when there is none and the stream is open.
-func (w *AppendOnlyWorld) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+func (w *AppendOnlyWorld) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
 	// A cursor is the count of chunks before the next one; one that does
 	// not parse is the start of the stream.
 	start, _ := strconv.Atoi(input.Cursor)
@@ -103,7 +103,7 @@ func (w *AppendOnlyWorld) StreamsGetChunks(ctx context.Context, input worlds.Str
 	}
 }
 
-func (w *AppendOnlyWorld) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+func (w *AppendOnlyWorld) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfoResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.StreamInfoResponse{}, err
 	}
@@ -116,7 +116,7 @@ func (w *AppendOnlyWorld) StreamsGetInfo(ctx context.Context, input worlds.Strea
 	return worlds.StreamInfoResponse{TailIndex: len(value.chunks) - 1, Done: value.closed}, nil
 }
 
-func (w *AppendOnlyWorld) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
+func (w *AppendOnlyWorld) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

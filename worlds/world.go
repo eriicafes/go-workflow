@@ -347,7 +347,7 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 		return 0, err
 	}
 	if len(selected) == 0 {
-		run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
+		run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
 		if err != nil || run.Status.Terminal() {
 			return 0, err
 		}
@@ -362,13 +362,13 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 	return len(selected), nil
 }
 
-// StartQueueParams returns the QueueParams of the run input creates' first
+// StartQueueInput returns the QueueInput of the run input creates' first
 // delivery in world: pinned to its deployment, keyed by the run so a retried
 // start queues it once, and carrying the run's creation and the environment
 // world writes it in. The run's creation carries the spec version its
 // run_created does, input's or the one world mints, so whichever reaches
 // world first creates the same run.
-func StartQueueParams(world World, input EventRunCreatedRequest) QueueParams {
+func StartQueueInput(world World, input EventsCreateRunInput) QueueInput {
 	specVersion := cmp.Or(input.SpecVersion, MintedSpecVersion(world.Capabilities()))
 	run := &RunInput{
 		Input:                   input.Input,
@@ -384,7 +384,7 @@ func StartQueueParams(world World, input EventRunCreatedRequest) QueueParams {
 	if environments, ok := world.(Environments); ok {
 		run.Environment = environments.Environment()
 	}
-	return QueueParams{
+	return QueueInput{
 		QueueName: WorkflowQueueName(input.WorkflowName),
 		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: input.RunID, RunSpecVersion: specVersion, RunInput: run}},
 		Opts:      QueueOptions{IdempotencyKey: string(input.RunID), DeploymentID: input.DeploymentID, SpecVersion: specVersion},
@@ -402,7 +402,7 @@ func StartQueueParams(world World, input EventRunCreatedRequest) QueueParams {
 // ErrStartHookDisabled, is sent again after each of startHookConfirmDelays,
 // and so is the queueing of an admitted candidate that failed retryably. A
 // start that still has no answer returns a *StartError.
-func StartRun(ctx context.Context, world World, input EventRunCreatedRequest) error {
+func StartRun(ctx context.Context, world World, input EventsCreateRunInput) error {
 	if input.StartHook != nil {
 		return startCandidate(ctx, world, input)
 	}
@@ -411,7 +411,7 @@ func StartRun(ctx context.Context, world World, input EventRunCreatedRequest) er
 		_, err := world.EventsCreateRun(ctx, input)
 		created <- err
 	}()
-	_, queueErr := QueueMessage(ctx, world, StartQueueParams(world, input))
+	_, queueErr := QueueMessage(ctx, world, StartQueueInput(world, input))
 	createErr := <-created
 	if queueErr != nil {
 		return queueErr
@@ -430,7 +430,7 @@ func CancelRun(ctx context.Context, world World, runID RunID, reason string) err
 	if err != nil {
 		return err
 	}
-	if _, err := world.EventsCreate(ctx, EventsCreateParams{RunID: runID, Event: EventsCreateRequest{EventType: EventTypeRunCancelled, Data: data}}); err != nil {
+	if _, err := world.EventsCreate(ctx, EventsCreateInput{RunID: runID, Event: EventsCreateRequest{EventType: EventTypeRunCancelled, Data: data}}); err != nil {
 		return err
 	}
 	NotifyRunEnd(ctx, world, runID, nil, StatusCancelled)
@@ -458,7 +458,7 @@ func PendingWaits(ctx context.Context, world World, runID RunID) ([]string, erro
 	completed := make(map[string]struct{})
 	var cursor PaginationOptions
 	for {
-		page, err := world.EventsList(ctx, EventsListParams{
+		page, err := world.EventsList(ctx, EventsListInput{
 			RunID:      runID,
 			Pagination: cursor,
 		})
@@ -521,7 +521,7 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 	if err != nil {
 		return EventResult{}, err
 	}
-	input := EventsCreateParams{
+	input := EventsCreateInput{
 		RunID: hook.RunID,
 		Event: EventsCreateRequest{EventType: EventTypeHookReceived, CorrelationID: string(hook.HookID), Data: data},
 	}
@@ -558,7 +558,7 @@ func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, res
 	// already ending.
 	// The wake continues the run's trace rather than the resumer's, as the
 	// Workflow SDK sends the run's trace with a resume.
-	queue := QueueParams{
+	queue := QueueInput{
 		QueueName: WorkflowQueueName(hook.ResumeContext.WorkflowName),
 		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: hook.RunID, RunSpecVersion: hook.ResumeContext.RunSpecVersion, TraceCarrier: continuousTraceCarrier(hook.ResumeContext.TraceCarrier)}},
 		Opts:      QueueOptions{SpecVersion: max(hook.ResumeContext.RunSpecVersion, 1)},
@@ -631,12 +631,12 @@ func StartDeploymentID(ctx context.Context, world World, deployment Deployment) 
 // World reports DeploymentAffinity. In continuous trace mode it carries the
 // trace the run was started in, so the run's deliveries stay in its trace
 // when the sender is outside it. It reads the run.
-func RunDelivery(ctx context.Context, world World, runID RunID) (QueueParams, error) {
-	run, err := world.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
+func RunDelivery(ctx context.Context, world World, runID RunID) (QueueInput, error) {
+	run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
 	if err != nil {
-		return QueueParams{}, err
+		return QueueInput{}, err
 	}
-	input := QueueParams{
+	input := QueueInput{
 		QueueName: WorkflowQueueName(run.WorkflowName),
 		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: runID, RunSpecVersion: run.SpecVersion, TraceCarrier: continuousTraceCarrier(ExecutionTraceCarrier(run.ExecutionContext))}},
 		Opts:      QueueOptions{SpecVersion: run.SpecVersion},

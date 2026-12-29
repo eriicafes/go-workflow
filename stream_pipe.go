@@ -18,7 +18,7 @@ func pipeSource(ctx context.Context, world World, runID worlds.RunID, name strin
 	sealer := publicKey
 	skip := 0
 	if source.stream != nil && source.stream.resume {
-		info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: name})
+		info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: name})
 		if err != nil {
 			return err
 		}

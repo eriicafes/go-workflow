@@ -106,7 +106,7 @@ func TestRunsRecordTheAppsDeployment(t *testing.T) {
 	if _, err := run.Value(ctx); err != nil {
 		t.Fatal(err)
 	}
-	stored, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(run.ID())})
+	stored, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(run.ID())})
 	if err != nil || stored.DeploymentID != "dpl_a" {
 		t.Fatalf("deployment = %q, err = %v", stored.DeploymentID, err)
 	}
@@ -158,7 +158,7 @@ func TestListedBatchesGoInOneCallAndNotifyEachParentOnce(t *testing.T) {
 	missing := worlds.NewRunID()
 
 	server.take()
-	runs, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyParams{RunIDs: []worlds.RunID{child, missing}})
+	runs, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyInput{RunIDs: []worlds.RunID{child, missing}})
 	if err != nil || len(runs) != 2 || runs[0] == nil || runs[0].RunID != child || runs[1] != nil {
 		t.Fatalf("runs = %v, err = %v", runs, err)
 	}
@@ -166,7 +166,7 @@ func TestListedBatchesGoInOneCallAndNotifyEachParentOnce(t *testing.T) {
 		t.Fatalf("calls = %v", calls)
 	}
 
-	result, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{child, missing}})
+	result, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyInput{RunIDs: []worlds.RunID{child, missing}})
 	if err != nil || result.Results[0].Outcome != worlds.CancelCancelled || result.Results[1].Outcome != worlds.CancelNotFound {
 		t.Fatalf("result = %#v, err = %v", result, err)
 	}
@@ -191,7 +191,7 @@ func TestUnlistedBatchesFallBackWithoutTheirCalls(t *testing.T) {
 	two := server.createRun(t, world, "")
 
 	server.take()
-	runs, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyParams{RunIDs: []worlds.RunID{one, two}})
+	runs, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyInput{RunIDs: []worlds.RunID{one, two}})
 	if err != nil || len(runs) != 2 || runs[0] == nil || runs[1] == nil {
 		t.Fatalf("runs = %v, err = %v", runs, err)
 	}
@@ -199,7 +199,7 @@ func TestUnlistedBatchesFallBackWithoutTheirCalls(t *testing.T) {
 		t.Fatalf("calls = %v", calls)
 	}
 
-	result, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{one, two}})
+	result, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyInput{RunIDs: []worlds.RunID{one, two}})
 	if err != nil || result.Summary.Cancelled != 2 {
 		t.Fatalf("result = %#v, err = %v", result, err)
 	}
@@ -218,10 +218,10 @@ func TestAListedMemberTheServerRefusesFails(t *testing.T) {
 	run := server.createRun(t, world, "")
 
 	server.take()
-	if _, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyParams{RunIDs: []worlds.RunID{run}}); !errors.Is(err, errors.ErrUnsupported) {
+	if _, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyInput{RunIDs: []worlds.RunID{run}}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{run}}); !errors.Is(err, errors.ErrUnsupported) {
+	if _, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyInput{RunIDs: []worlds.RunID{run}}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("err = %v", err)
 	}
 	// Neither falls back.
@@ -243,7 +243,7 @@ func TestTheFeedPushesARunsEventsInSlotOrder(t *testing.T) {
 	failed := make(chan error, 1)
 	unsubscribe := world.EventsSubscribe(ctx, run, 1, func(event worlds.Event) { events <- event }, func(err error) { failed <- err })
 	for _, eventType := range []worlds.EventType{worlds.EventTypeRunStarted, worlds.EventTypeRunCancelled} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: run, Event: worlds.EventsCreateRequest{EventType: eventType}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: run, Event: worlds.EventsCreateRequest{EventType: eventType}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -353,7 +353,7 @@ func (s *server) connect(t *testing.T) *remoteworld.World {
 // createRun creates a run, started by parent when it is not empty.
 func (s *server) createRun(t *testing.T, world worlds.World, parent worlds.RunID) worlds.RunID {
 	t.Helper()
-	input := worlds.EventRunCreatedRequest{RunID: worlds.NewRunID(), WorkflowName: "wf"}
+	input := worlds.EventsCreateRunInput{RunID: worlds.NewRunID(), WorkflowName: "wf"}
 	if parent != "" {
 		input.ExecutionContext = map[string]any{worlds.ExecutionContextCompletionParentRunID: string(parent)}
 	}
@@ -404,7 +404,7 @@ func (w batchWorld) Features() worlds.Features {
 	return features
 }
 
-func (w batchWorld) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+func (w batchWorld) RunsGetMany(ctx context.Context, input worlds.RunsGetManyInput) ([]*worlds.Run, error) {
 	if w.refuses {
 		return nil, errors.ErrUnsupported
 	}
@@ -412,14 +412,14 @@ func (w batchWorld) RunsGetMany(ctx context.Context, input worlds.RunsGetManyPar
 }
 
 // RunsCancelMany writes each run's run_cancelled, and nothing else.
-func (w batchWorld) RunsCancelMany(ctx context.Context, input worlds.RunsCancelManyRequest) (worlds.RunsCancelManyResult, error) {
+func (w batchWorld) RunsCancelMany(ctx context.Context, input worlds.RunsCancelManyInput) (worlds.RunsCancelManyResult, error) {
 	if w.refuses {
 		return worlds.RunsCancelManyResult{}, errors.ErrUnsupported
 	}
 	results := make([]worlds.RunsCancelResult, len(input.RunIDs))
 	for i, id := range input.RunIDs {
 		results[i] = worlds.RunsCancelResult{RunID: id, Outcome: worlds.CancelCancelled}
-		_, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: id, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
+		_, err := w.World.EventsCreate(ctx, worlds.EventsCreateInput{RunID: id, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
 		if errors.Is(err, worlds.ErrRunNotFound) {
 			results[i].Outcome = worlds.CancelNotFound
 		} else if err != nil {
@@ -540,7 +540,7 @@ func TestARemoteWorldWritesStreamsOverTheSocket(t *testing.T) {
 	if err := writer.CloseStream(); err != nil {
 		t.Fatal(err)
 	}
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(run.ID()), Name: worlds.MustUserStreamName(worlds.RunID(run.ID()), "remote")})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(run.ID()), Name: worlds.MustUserStreamName(worlds.RunID(run.ID()), "remote")})
 	var last [][]byte
 	if err == nil && len(chunks.Data) == 3 {
 		last, err = worlds.DecodeStreamFrames(chunks.Data[2].Data, nil)
@@ -557,7 +557,7 @@ func TestARemoteWorldReturnsWorldErrors(t *testing.T) {
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
 	defer cancel()
 
-	if _, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: "wrun_missing"}); !errors.Is(err, worlds.ErrRunNotFound) {
+	if _, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_missing"}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Fatalf("RunsGet error = %v, want ErrRunNotFound", err)
 	}
 	// An error type crosses with its fields.
@@ -582,7 +582,7 @@ func TestARemoteWorldCarriesAnUnconfirmedStart(t *testing.T) {
 	manual := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer manual.Close()
 	runID := worlds.NewRunID()
-	err := worlds.StartRun(context.Background(), connectWorld(t, undecidedStartWorld{manual}), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token"}})
+	err := worlds.StartRun(context.Background(), connectWorld(t, undecidedStartWorld{manual}), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "flow", StartHook: &worlds.StartHook{Token: "token"}})
 	var unconfirmed *worlds.StartError
 	if !errors.As(err, &unconfirmed) || unconfirmed.RunID != runID || unconfirmed.Stage != worlds.StartStageAdmission {
 		t.Fatalf("start error = %v, want a *StartError for the run's admission", err)
@@ -597,7 +597,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 			defer base.Close()
 			world := &hookTakeoverWorld{World: base}
 			for _, id := range []worlds.RunID{runOld, runNew} {
-				if _, err := base.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: id, WorkflowName: "takeover"}); err != nil {
+				if _, err := base.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: id, WorkflowName: "takeover"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -605,7 +605,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 			if mode == "webhook" {
 				data = jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","isWebhook":true}`)
 			}
-			if _, err := base.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_oldrun", Data: data}}); err != nil {
+			if _, err := base.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_oldrun", Data: data}}); err != nil {
 				t.Fatal(err)
 			}
 			world.takeover.Store(true)
@@ -620,7 +620,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 				if mode == "HTTP resume" {
 					resumed = connectWorld(t, world)
 				}
-				hook, err := resumed.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "racing-token"})
+				hook, err := resumed.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "racing-token"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -629,7 +629,7 @@ func TestStaleTokenResumeReturnsTakeoverRaceWithoutRedirectingPayload(t *testing
 				}
 			}
 			for _, id := range []worlds.RunID{runOld, runNew} {
-				page, err := base.EventsList(ctx, worlds.EventsListParams{RunID: id})
+				page, err := base.EventsList(ctx, worlds.EventsListInput{RunID: id})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -653,12 +653,12 @@ type hookTakeoverWorld struct {
 	takeover atomic.Bool
 }
 
-func (w *hookTakeoverWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (w *hookTakeoverWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
 	if input.Event.EventType == worlds.EventTypeHookReceived && input.RunID == runOld && w.takeover.CompareAndSwap(true, false) {
-		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runNew, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","force":true}`)}}); err != nil {
+		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runNew, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_newrun", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"racing-token","force":true}`)}}); err != nil {
 			return worlds.EventResult{}, err
 		}
-		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted}}); err != nil {
+		if _, err := w.World.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runOld, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted}}); err != nil {
 			return worlds.EventResult{}, err
 		}
 	}
@@ -673,7 +673,7 @@ var runNew = worlds.NewRunID()
 
 type undecidedStartWorld struct{ *testsupport.AppendOnlyWorld }
 
-func (undecidedStartWorld) EventsCreateRun(context.Context, worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+func (undecidedStartWorld) EventsCreateRun(context.Context, worlds.EventsCreateRunInput) (worlds.EventResult, error) {
 	return worlds.EventResult{}, fmt.Errorf("%w: off", worlds.ErrStartHookDisabled)
 }
 

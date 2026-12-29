@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	// defaultDir is the data directory when neither Config.Dir nor
+	// defaultDir is the data directory when neither Config.DataDir nor
 	// WORKFLOW_LOCAL_DATA_DIR names one.
 	defaultDir = ".workflow-data"
 	// pollInterval is how often waiters check the database's data version
@@ -44,9 +44,9 @@ const DefaultDeploymentID = "dpl_local"
 
 // Config configures the local World.
 type Config struct {
-	// Dir is the data directory, which holds the database world.db. Empty
+	// DataDir is the data directory, which holds the database world.db. Empty
 	// uses WORKFLOW_LOCAL_DATA_DIR, or .workflow-data.
-	Dir string
+	DataDir string
 	// Tag scopes the runs, hooks, and streams this World writes, such as a
 	// test's. A tagged World reads and writes its tag's runs and untagged
 	// ones by ID, recovers only its tag's runs, and Clear deletes only its
@@ -62,9 +62,9 @@ type Config struct {
 	// worldkit.FlowPath under WORKFLOW_LOCAL_BASE_URL, or under
 	// http://localhost:$PORT and BaseURL's path.
 	FlowURL string
-	// Concurrency is how many deliveries execute at once. Zero uses
+	// QueueConcurrency is how many deliveries execute at once. Zero uses
 	// WORKFLOW_LOCAL_QUEUE_CONCURRENCY, or 1000.
-	Concurrency int
+	QueueConcurrency int
 	// HookRetentionLimit caps a hook's token retention. Zero uses
 	// WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS, or 30 days.
 	HookRetentionLimit time.Duration
@@ -82,9 +82,9 @@ type Config struct {
 	// Prepare releases what a stopped process left. Zero releases
 	// everything in the run's end.
 	MaxRunEndRecords int
-	// SkipRecovery leaves the active runs of the World's tag alone when it
-	// is prepared, rather than queueing each of them again.
-	SkipRecovery bool
+	// DisableRecoverActiveRuns leaves the active runs of the World's tag
+	// alone when it is prepared, rather than queueing each of them again.
+	DisableRecoverActiveRuns bool
 	// DeploymentID is the deployment the World reports: runs started without
 	// one record it, and with DeploymentAffinity their deliveries are
 	// addressed to it. Empty uses "dpl_local".
@@ -105,15 +105,15 @@ type Config struct {
 // queues deliveries in memory.
 type World struct {
 	// mu guards the lifecycle fields.
-	mu           sync.RWMutex
-	dir          string
-	tag          string
-	baseURL      string
-	flowURL      string
-	db           *database
-	prepared     bool
-	closed       bool
-	skipRecovery bool
+	mu                       sync.RWMutex
+	dir                      string
+	tag                      string
+	baseURL                  string
+	flowURL                  string
+	db                       *database
+	prepared                 bool
+	closed                   bool
+	disableRecoverActiveRuns bool
 	// limits are the World rules' limits: the hook retention limit and
 	// Config's lock and run end limits.
 	limits worlds.StoreLimits
@@ -142,7 +142,7 @@ type World struct {
 	execute func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error)
 }
 
-// Open returns a World on config.Dir that executes deliveries in process
+// Open returns a World on config.DataDir that executes deliveries in process
 // with executor, or posts them to Config.FlowURL when executor is nil. It
 // returns worlds.ErrNoFunctions for an executor that holds no functions (see
 // worlds.CheckExecutor). Open reads no state, so call Prepare before using
@@ -163,7 +163,7 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := config.Dir
+	dir := config.DataDir
 	if dir == "" {
 		dir = os.Getenv("WORKFLOW_LOCAL_DATA_DIR")
 	}
@@ -174,7 +174,7 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if err != nil {
 		return nil, err
 	}
-	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, limits: worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords}, skipRecovery: config.SkipRecovery, deploymentID: cmp.Or(config.DeploymentID, DefaultDeploymentID), deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
+	world := &World{workers: &sync.WaitGroup{}, dir: dir, tag: config.Tag, baseURL: baseURL, flowURL: flowURL, limits: worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords}, disableRecoverActiveRuns: config.DisableRecoverActiveRuns, deploymentID: cmp.Or(config.DeploymentID, DefaultDeploymentID), deploymentAffinity: config.DeploymentAffinity, now: config.Now, changes: make(chan struct{})}
 	if world.now == nil {
 		world.now = time.Now
 	}
@@ -183,13 +183,13 @@ func Open(config Config, executor worlds.Executor) (*World, error) {
 	if executor == nil {
 		world.execute = world.post
 	}
-	world.queue = newQueue(world, queueConcurrency(config.Concurrency))
+	world.queue = newQueue(world, queueConcurrency(config.QueueConcurrency))
 	return world, nil
 }
 
 // Prepare opens the database, creating its schema in a new directory,
 // begins delivering queued work in the background, and queues every active
-// run of the World's tag again unless Config.SkipRecovery: the queue is in
+// run of the World's tag again unless Config.DisableRecoverActiveRuns: the queue is in
 // memory, so a restart lost their messages. Cancelling ctx stops delivery.
 //
 // Every other World method returns ErrNotPrepared until Prepare succeeds.
@@ -217,7 +217,7 @@ func (w *World) Prepare(ctx context.Context) error {
 	w.parent = ctx
 	w.ctx, w.cancel = context.WithCancel(ctx)
 	w.mu.Unlock()
-	if w.skipRecovery {
+	if w.disableRecoverActiveRuns {
 		return nil
 	}
 	return w.recoverActiveRuns(ctx)

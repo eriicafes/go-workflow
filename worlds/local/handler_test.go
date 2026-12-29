@@ -19,7 +19,7 @@ func TestAWorldWithoutAnExecutorDeliversToTheFlowRoute(t *testing.T) {
 	dir := t.TempDir()
 	delivered := make(chan worlds.QueuePayload, 1)
 	app := httptest.NewUnstartedServer(nil)
-	world, err := Open(Config{Dir: dir, FlowURL: "http://" + app.Listener.Addr().String() + worldkit.FlowPath}, nil)
+	world, err := Open(Config{DataDir: dir, FlowURL: "http://" + app.Listener.Addr().String() + worldkit.FlowPath}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestAWorldWithoutAnExecutorDeliversToTheFlowRoute(t *testing.T) {
 }
 
 func TestTheFlowRouteRefusesADeliveryWithoutTheQueueKey(t *testing.T) {
-	world := startWorld(t, Config{Dir: t.TempDir()}, nil)
+	world := startWorld(t, Config{DataDir: t.TempDir()}, nil)
 	flow := Flow(world, executorFunc(func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		t.Fatal("executed a delivery without the queue key")
 		return worlds.QueueHandlerResult{}, nil
@@ -94,7 +94,7 @@ func TestTheFlowRouteRefusesADeliveryWithoutTheQueueKey(t *testing.T) {
 
 func TestTheFlowRouteAcceptsAKeyAnotherProcessWrote(t *testing.T) {
 	dir := t.TempDir()
-	world := startWorld(t, Config{Dir: dir}, nil)
+	world := startWorld(t, Config{DataDir: dir}, nil)
 	executed := false
 	flow := Flow(world, executorFunc(func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		executed = true
@@ -116,7 +116,7 @@ func TestTheFlowRouteAcceptsAKeyAnotherProcessWrote(t *testing.T) {
 
 func TestQueueAuthOffServesEveryDelivery(t *testing.T) {
 	t.Setenv("WORKFLOW_QUEUE_AUTH", "off")
-	world := startWorld(t, Config{Dir: t.TempDir()}, nil)
+	world := startWorld(t, Config{DataDir: t.TempDir()}, nil)
 	flow := Flow(world, executorFunc(func(context.Context, worlds.Runtime, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	}))

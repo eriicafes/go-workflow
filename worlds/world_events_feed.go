@@ -42,7 +42,7 @@ func FeedEvents(ctx context.Context, world World, runID RunID, afterSlot uint64,
 				cursor = string(EventIDForSlot(afterSlot))
 			}
 			for {
-				page, err := world.EventsList(ctx, EventsListParams{RunID: runID, Pagination: PaginationOptions{Cursor: cursor}})
+				page, err := world.EventsList(ctx, EventsListInput{RunID: runID, Pagination: PaginationOptions{Cursor: cursor}})
 				if err != nil {
 					release()
 					if ctx.Err() == nil {

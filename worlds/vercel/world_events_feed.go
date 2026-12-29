@@ -242,7 +242,7 @@ func (f *eventsFeed) fillGap(ctx context.Context, through uint64) {
 		if last > 0 {
 			pagination.Cursor = "eid:" + string(worlds.EventIDForSlot(last))
 		}
-		page, err := f.world.EventsList(ctx, worlds.EventsListParams{RunID: f.runID, Pagination: pagination})
+		page, err := f.world.EventsList(ctx, worlds.EventsListInput{RunID: f.runID, Pagination: pagination})
 		if err != nil {
 			f.fail(fmt.Errorf("workflow/vercel: read the events the feed of %s missed: %w", f.runID, err))
 			return

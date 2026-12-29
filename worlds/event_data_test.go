@@ -70,7 +70,7 @@ func TestEventDataEmpty(t *testing.T) {
 // Removing a run's data leaves its metadata, and the empty input the core
 // reads, which the JSON view leaves out.
 func TestScrubEventData(t *testing.T) {
-	data, err := worlds.RunCreatedData(worlds.EventRunCreatedRequest{RunID: "wrun_a", WorkflowName: "wf", Input: []byte("in"), DeploymentID: "dpl", StartHook: &worlds.StartHook{Token: "tok", Metadata: []byte("meta")}})
+	data, err := worlds.RunCreatedData(worlds.EventsCreateRunInput{RunID: "wrun_a", WorkflowName: "wf", Input: []byte("in"), DeploymentID: "dpl", StartHook: &worlds.StartHook{Token: "tok", Metadata: []byte("meta")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestScrubEventData(t *testing.T) {
 	if err != nil || string(text) != `{"deploymentId":"dpl","startHook":{"hookId":"hook_a","token":"tok"},"workflowName":"wf"}` {
 		t.Fatalf("scrubbed = %s, %v", text, err)
 	}
-	request, err := worlds.NewEventRunCreatedRequest("wrun_a", worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data})
+	request, err := worlds.NewEventsCreateRunInput("wrun_a", worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data})
 	if err != nil || request.WorkflowName != "wf" || string(request.Input) != "in" || request.StartHook == nil || request.StartHook.HookID != "hook_a" || string(request.StartHook.Metadata) != "meta" {
 		t.Fatalf("request = %+v, %v", request, err)
 	}

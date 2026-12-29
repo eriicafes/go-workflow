@@ -72,7 +72,7 @@ func TestQueueRefusesADeliveryBeyondAnHourWithoutScheduler(t *testing.T) {
 	}
 	// A wait's hop is refused when its wait is due beyond the hour, and
 	// accepted when it is due within it.
-	hop := func(resumeAt time.Time) worlds.QueueParams {
+	hop := func(resumeAt time.Time) worlds.QueueInput {
 		hopAt := time.Now().Add(maxSQSDelay)
 		return testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_hop", WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1", ResumeAt: &resumeAt, HopAt: &hopAt}}, worlds.QueueOptions{Delay: maxSQSDelay})
 	}
@@ -162,7 +162,7 @@ func TestQueueReleasesTheKeyWhenPublishingFails(t *testing.T) {
 }
 
 // fullInput sets every field of a run's message the queue carries.
-func fullInput() worlds.QueueParams {
+func fullInput() worlds.QueueInput {
 	resumeAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	hopAt := resumeAt.Add(-time.Hour)
 	return testInput("flow", worlds.WorkflowInvokePayload{

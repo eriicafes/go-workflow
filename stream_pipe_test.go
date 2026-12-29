@@ -31,13 +31,13 @@ func TestAResumedCopyContinuesTheStream(t *testing.T) {
 			}
 			chunks = append(chunks, frame)
 		}
-		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: name, Chunks: chunks}); err != nil {
+		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: chunks}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	source, target := worlds.RunID("wrun_source"), worlds.RunID("wrun_target")
 	write(source, "strm_source", 1, 2, 3)
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: source, Name: "strm_source"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: source, Name: "strm_source"}); err != nil {
 		t.Fatal(err)
 	}
 	// The earlier attempt copied the first chunk.

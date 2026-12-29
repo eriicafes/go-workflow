@@ -18,18 +18,18 @@ import (
 
 // RulesCreateRun returns the World rules call that creates the run input
 // describes with its run_created, at input's SpecVersion.
-func RulesCreateRun(input worlds.EventRunCreatedRequest) (protocol.RulesCall, error) {
+func RulesCreateRun(input worlds.EventsCreateRunInput) (protocol.RulesCall, error) {
 	data, err := worlds.RunCreatedData(input)
 	if err != nil {
 		return protocol.RulesCall{}, fmt.Errorf("%w: run_created: %w", worlds.ErrEventInvalid, err)
 	}
-	return RulesCreate(worlds.EventsCreateParams{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data, SpecVersion: input.SpecVersion}})
+	return RulesCreate(worlds.EventsCreateInput{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data, SpecVersion: input.SpecVersion}})
 }
 
 // RulesCreate returns the World rules call that appends input's event. The
 // events the writer skipped are those after EventCount; SinceCursor is the
 // World's to turn into a count.
-func RulesCreate(input worlds.EventsCreateParams) (protocol.RulesCall, error) {
+func RulesCreate(input worlds.EventsCreateInput) (protocol.RulesCall, error) {
 	event, err := fromNewEvent(input.Event)
 	if err != nil {
 		return protocol.RulesCall{}, err
@@ -52,7 +52,7 @@ func RulesCreate(input worlds.EventsCreateParams) (protocol.RulesCall, error) {
 
 // RulesCreateBatch returns the World rules call that appends input's
 // events.
-func RulesCreateBatch(input worlds.EventsCreateBatchParams) (protocol.RulesCall, error) {
+func RulesCreateBatch(input worlds.EventsCreateBatchInput) (protocol.RulesCall, error) {
 	batch := protocol.EventsCreateBatchInput{RunID: protocol.RunID(input.RunID), InBand: input.InBand, EventCount: optionalCount(input.EventCount), Events: make([]protocol.NewEvent, len(input.Events))}
 	if input.InBand {
 		batch.ExpectedSeqInBand = optionalCount(input.ExpectedSeqInBand)
@@ -69,7 +69,7 @@ func RulesCreateBatch(input worlds.EventsCreateBatchParams) (protocol.RulesCall,
 
 // RulesLocksTick returns the World rules call that runs the lock tick
 // input names.
-func RulesLocksTick(input worlds.LocksTickParams) protocol.RulesCall {
+func RulesLocksTick(input worlds.LocksTickInput) protocol.RulesCall {
 	return protocol.RulesCall{LocksTick: &protocol.RulesCallLocksTick{Input: protocol.LockTickParams{ID: input.ID, DeploymentID: input.DeploymentID}}}
 }
 
@@ -114,15 +114,15 @@ func ToDeleteRunDataResult(result protocol.DeleteRunDataResult) worlds.RunsDelet
 // slots to, one per run, for a World that hands slots on outside a call's
 // answer, such as in its recovery. A run whose workflow the World did not
 // name claims its slot at its backstop.
-func LockHandoffWakes(handoffs []worlds.LockHandoff) []worlds.QueueParams {
-	var wakes []worlds.QueueParams
+func LockHandoffWakes(handoffs []worlds.LockHandoff) []worlds.QueueInput {
+	var wakes []worlds.QueueInput
 	woken := map[worlds.RunID]bool{}
 	for _, handoff := range handoffs {
 		if handoff.WorkflowName == "" || woken[handoff.RunID] {
 			continue
 		}
 		woken[handoff.RunID] = true
-		wakes = append(wakes, worlds.QueueParams{
+		wakes = append(wakes, worlds.QueueInput{
 			QueueName: worlds.WorkflowQueueName(handoff.WorkflowName),
 			Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: handoff.RunID, RunSpecVersion: worlds.SpecVersionLocks}},
 			Opts:      worlds.QueueOptions{DeploymentID: handoff.DeploymentID, SpecVersion: worlds.SpecVersionLocks},

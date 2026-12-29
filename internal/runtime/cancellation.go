@@ -131,7 +131,7 @@ func recordAbort(ctx context.Context, execution *Execution, hookID worlds.HookID
 	if err != nil {
 		return err
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: string(hookID), Data: data}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: run.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: string(hookID), Data: data}}); err != nil {
 		return err
 	}
 	if record.Wake {
@@ -147,15 +147,15 @@ func recordAbort(ctx context.Context, execution *Execution, hookID worlds.HookID
 	if err != nil {
 		return err
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: run.RunID, Name: record.StreamName, Chunk: frame}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: run.RunID, Name: record.StreamName, Chunk: frame}); err != nil {
 		// A retry finds the stream closed by the attempt before it.
-		info, infoErr := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: run.RunID, Name: record.StreamName})
+		info, infoErr := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: run.RunID, Name: record.StreamName})
 		if infoErr != nil || !info.Done {
 			return err
 		}
 		return nil
 	}
-	return world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: run.RunID, Name: record.StreamName})
+	return world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: run.RunID, Name: record.StreamName})
 }
 
 // abortReason returns cause as an abort's reason: none for
@@ -266,7 +266,7 @@ func stepCancelContext(ctx context.Context, execution *Execution, refs []cancell
 	var wg sync.WaitGroup
 	for _, ref := range refs {
 		stream := ref.Stream
-		page, err := execution.World().StreamsGetChunks(readerCtx, worlds.StreamsGetChunksOptions{RunID: runID, Name: stream})
+		page, err := execution.World().StreamsGetChunks(readerCtx, worlds.StreamsGetChunksInput{RunID: runID, Name: stream})
 		if err != nil {
 			stop()
 			wg.Wait()
@@ -284,7 +284,7 @@ func stepCancelContext(ctx context.Context, execution *Execution, refs []cancell
 		cursor := page.Cursor
 		wg.Go(func() {
 			for readerCtx.Err() == nil {
-				page, err := execution.World().StreamsGetChunks(readerCtx, worlds.StreamsGetChunksOptions{RunID: runID, Name: stream, Cursor: cursor, Wait: time.Second})
+				page, err := execution.World().StreamsGetChunks(readerCtx, worlds.StreamsGetChunksInput{RunID: runID, Name: stream, Cursor: cursor, Wait: time.Second})
 				if err != nil {
 					if readerCtx.Err() != nil {
 						return

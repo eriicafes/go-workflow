@@ -119,7 +119,7 @@ func TestCancelledStepRecordsItsOwnResultAndAbortsWithoutRetry(t *testing.T) {
 		t.Fatalf("output=%#v err=%v", output, err)
 	}
 	// Only the step that returned its cause is retried.
-	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestDeadlineCancellationStopsWorkWithoutCancellingRun(t *testing.T) {
 				if err != nil || !output.Cancelled || output.Cause != wantCause.Error() {
 					t.Fatalf("output=%#v err=%v", output, err)
 				}
-				events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+				events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -410,7 +410,7 @@ func TestWorkflowAbortIsRecordedOnceOnItsControllerHook(t *testing.T) {
 	if err != nil || !output.Cancelled || output.Cause != "stop work" {
 		t.Fatalf("output=%#v err=%v", output, err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}

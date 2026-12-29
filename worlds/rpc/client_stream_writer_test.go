@@ -33,7 +33,7 @@ func newLossyWorld(t *testing.T) *lossyWorld {
 	return &lossyWorld{AppendOnlyWorld: world, stored: map[string]int{}}
 }
 
-func (w *lossyWorld) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
+func (w *lossyWorld) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionInput) (worlds.StreamWriteSession, error) {
 	return &lossySession{StreamWriteSession: worlds.NewDirectStreamWriteSession(w, input), world: w, writerID: input.WriterID}, nil
 }
 
@@ -90,7 +90,7 @@ func openLossyWriter(t *testing.T, world worlds.World, sockets bool, drop *atomi
 	}))
 	t.Cleanup(server.Close)
 	client := NewClient(server.URL)
-	writer, err := client.StreamsCreateWriteSession(context.Background(), worlds.StreamsCreateWriteSessionOptions{RunID: "wrun_lossy", Name: "out", WriterID: worlds.NewWriterID()})
+	writer, err := client.StreamsCreateWriteSession(context.Background(), worlds.StreamsCreateWriteSessionInput{RunID: "wrun_lossy", Name: "out", WriterID: worlds.NewWriterID()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func openLossyWriter(t *testing.T, world worlds.World, sockets bool, drop *atomi
 
 func expectStream(t *testing.T, world worlds.World, want string) {
 	t.Helper()
-	chunks, err := world.StreamsGetChunks(context.Background(), worlds.StreamsGetChunksOptions{RunID: "wrun_lossy", Name: "out"})
+	chunks, err := world.StreamsGetChunks(context.Background(), worlds.StreamsGetChunksInput{RunID: "wrun_lossy", Name: "out"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,12 +202,12 @@ func TestWritersOpenNoSocketForAWhileAfterOneIsDeclined(t *testing.T) {
 	defer server.Close()
 	client := NewClient(server.URL)
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(t.Context(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "declined"}); err != nil {
+	if _, err := world.EventsCreateRun(t.Context(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "declined"}); err != nil {
 		t.Fatal(err)
 	}
 	write := func() worlds.StreamWriteSession {
 		t.Helper()
-		writer, err := client.StreamsCreateWriteSession(t.Context(), worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()})
+		writer, err := client.StreamsCreateWriteSession(t.Context(), worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()})
 		if err != nil {
 			t.Fatal(err)
 		}

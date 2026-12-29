@@ -45,8 +45,8 @@ func conformQueue(t *testing.T, world worlds.World) {
 }
 
 // sdkBatch returns a batch of messages for one queue.
-func sdkBatch(inputs ...worlds.QueueParams) worlds.QueueBatchParams {
-	batch := worlds.QueueBatchParams{QueueName: inputs[0].QueueName}
+func sdkBatch(inputs ...worlds.QueueInput) worlds.QueueBatchInput {
+	batch := worlds.QueueBatchInput{QueueName: inputs[0].QueueName}
 	for _, input := range inputs {
 		batch.Items = append(batch.Items, worlds.QueueBatchItem{Message: input.Message, Opts: input.Opts})
 	}
@@ -153,7 +153,7 @@ func sdkExpectNoDelivery(t *testing.T, deliveries <-chan sdkDelivery, d time.Dur
 }
 
 // sdkQueue queues input and returns its message ID.
-func sdkQueue(t *testing.T, world worlds.World, input worlds.QueueParams) string {
+func sdkQueue(t *testing.T, world worlds.World, input worlds.QueueInput) string {
 	t.Helper()
 	result, err := world.Queue(context.Background(), input)
 	if err != nil {
@@ -164,18 +164,18 @@ func sdkQueue(t *testing.T, world worlds.World, input worlds.QueueParams) string
 
 // sdkFlow returns a flow of a spec 9 run, which a World delivers one at a
 // time.
-func sdkFlow(runID worlds.RunID) worlds.QueueParams {
+func sdkFlow(runID worlds.RunID) worlds.QueueInput {
 	return sdkMessage(worlds.WorkflowInvokePayload{RunID: runID}, worlds.QueueOptions{})
 }
 
 // sdkMessage returns a message of the conformance workflow's queue, of the
 // current spec version unless invoke names one.
-func sdkMessage(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueParams {
+func sdkMessage(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueInput {
 	if invoke.RunSpecVersion == 0 {
 		invoke.RunSpecVersion = worlds.SpecVersion
 	}
 	opts.SpecVersion = invoke.RunSpecVersion
-	return worlds.QueueParams{QueueName: worlds.WorkflowQueueName("conformance"), Message: worlds.QueuePayload{WorkflowInvoke: &invoke}, Opts: opts}
+	return worlds.QueueInput{QueueName: worlds.WorkflowQueueName("conformance"), Message: worlds.QueuePayload{WorkflowInvoke: &invoke}, Opts: opts}
 }
 
 // SDK: packages/world-local/src/queue.test.ts > queue timeout re-enqueue > queue retries when handler returns timeoutSeconds > 0
@@ -333,7 +333,7 @@ func conformSDKDeliveryWithoutDelay(t *testing.T, open sdkOpen) {
 	})
 	zero := sdkFlow(worlds.NewRunID())
 	zero.Opts.Delay = 0
-	for _, flow := range []worlds.QueueParams{zero, sdkFlow(worlds.NewRunID())} {
+	for _, flow := range []worlds.QueueInput{zero, sdkFlow(worlds.NewRunID())} {
 		started := time.Now()
 		sdkQueue(t, world, flow)
 		sdkReceive(t, deliveries, 10*time.Second)

@@ -75,7 +75,7 @@ lambdaurl.Start(mux)
 | --- | --- |
 | `BaseURL` | Required. The app's public URL, which webhook URLs are made under. See [webhooks](#webhooks). |
 | `EncryptionKeys` | Optional. Dated root keys that encrypt runs' payloads, read from `WORKFLOW_AWS_ENCRYPTION_KEYS` when unset. See [encryption](#encryption). |
-| `EncryptionKeyFunc` | Optional. Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
+| `EncryptionKeyForRun` | Optional. Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `TableName` | Required. DynamoDB table, laid out as `CreateTable` creates it. |
 | `QueueURL` | Required. SQS standard queue that carries the World's deliveries. |
 | `Scheduler` | Optional. Delivers work due more than 15 minutes ahead. Without it, work is due at most an hour ahead. |
@@ -112,7 +112,7 @@ world, err := awsworld.New(awsworld.Config{
 }, dynamodb.NewFromConfig(cfg), sqs.NewFromConfig(cfg))
 ```
 
-Without `EncryptionKeys` or `EncryptionKeyFunc`, the World reads the list from
+Without `EncryptionKeys` or `EncryptionKeyForRun`, the World reads the list from
 `WORKFLOW_AWS_ENCRYPTION_KEYS`, a JSON array of `{"id", "from", "key"}`
 entries: `from` is an ISO 8601 time with `Z` or an offset, a `YYYY-MM-DD` date,
 or epoch milliseconds, and `key` is base64 or `null`. A malformed list makes

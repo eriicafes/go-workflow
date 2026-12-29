@@ -17,8 +17,8 @@ type analytics struct {
 	world *AppendOnlyWorld
 }
 
-func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
-	run, err := a.world.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: worlds.ResolveDataNone})
+func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInput) (worlds.AnalyticsRun, error) {
+	run, err := a.world.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: worlds.ResolveDataNone})
 	return worlds.NewAnalyticsRun(run), err
 }
 
@@ -47,7 +47,7 @@ func (a analytics) matchingRuns(ctx context.Context, workflowName string, status
 	return runs, nil
 }
 
-func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListParams) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
+func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListInput) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
 	runs, err := a.matchingRuns(ctx, input.WorkflowName, input.Status, input.StartTime, input.EndTime, input.Attributes)
 	if err != nil {
 		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
@@ -57,7 +57,7 @@ func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListP
 	return keyPage(runs, pagination, func(run worlds.AnalyticsRun) string { return sortKey(run.CreatedAt, string(run.RunID)) })
 }
 
-func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListParams) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
+func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListInput) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
 	runs, err := a.matchingRuns(ctx, input.WorkflowName, nil, input.StartTime, input.EndTime, nil)
 	if err != nil {
 		return worlds.PaginatedResponse[worlds.AnalyticsAttribute]{}, err

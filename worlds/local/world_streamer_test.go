@@ -18,40 +18,40 @@ import (
 func TestStreamsAreKeyedByName(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	world := startWorld(t, Config{Dir: t.TempDir()}, nil)
+	world := startWorld(t, Config{DataDir: t.TempDir()}, nil)
 	other := worlds.NewRunID()
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runA, Name: "shared", Chunk: []byte("a")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runA, Name: "shared", Chunk: []byte("a")}); err != nil {
 		t.Fatal(err)
 	}
 	// A write naming another run appends to the same stream.
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: other, Name: "shared", Chunk: []byte("b")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: other, Name: "shared", Chunk: []byte("b")}); err != nil {
 		t.Fatal(err)
 	}
 	for _, runID := range []worlds.RunID{runA, other, worlds.NewRunID()} {
-		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "shared"})
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "shared"})
 		if err != nil || len(chunks.Data) != 2 || string(chunks.Data[0].Data) != "a" || string(chunks.Data[1].Data) != "b" || chunks.Data[1].Index != 1 {
 			t.Fatalf("chunks read with run %s = %#v err=%v", runID, chunks, err)
 		}
-		if info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "shared"}); err != nil || info.TailIndex != 1 || info.Done {
+		if info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: "shared"}); err != nil || info.TailIndex != 1 || info.Done {
 			t.Fatalf("info read with run %s = %#v err=%v", runID, info, err)
 		}
 	}
 	// Closing it under either run closes the one stream.
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: other, Name: "shared"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: other, Name: "shared"}); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runA, Name: "shared"}); err != nil || !info.Done || info.TailIndex != 1 {
+	if info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runA, Name: "shared"}); err != nil || !info.Done || info.TailIndex != 1 {
 		t.Fatalf("info after close = %#v err=%v", info, err)
 	}
 	// Listing still goes by the run each chunk was written under.
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runA, Name: "own", Chunk: []byte("c")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runA, Name: "own", Chunk: []byte("c")}); err != nil {
 		t.Fatal(err)
 	}
-	names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: runA})
+	names, err := world.StreamsList(ctx, worlds.StreamsListInput{RunID: runA})
 	if err != nil || !slices.Equal(names, []string{"own", "shared"}) {
 		t.Fatalf("streams of run A = %q err=%v", names, err)
 	}
-	names, err = world.StreamsList(ctx, worlds.StreamsListParams{RunID: other})
+	names, err = world.StreamsList(ctx, worlds.StreamsListInput{RunID: other})
 	if err != nil || !slices.Equal(names, []string{"shared"}) {
 		t.Fatalf("streams of the other run = %q err=%v", names, err)
 	}
@@ -64,44 +64,44 @@ func TestPurgedStreamsEndInRowZero(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	world := startWorld(t, Config{Dir: dir}, nil)
+	world := startWorld(t, Config{DataDir: dir}, nil)
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "streams"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "streams"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "before", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: "before", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}}); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runID}}); err != nil || result.Results[0].Outcome != worlds.DeleteDataDeleted {
+	if result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runID}}); err != nil || result.Results[0].Outcome != worlds.DeleteDataDeleted {
 		t.Fatalf("deletion = %#v err=%v", result, err)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "written", Chunk: []byte("c")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "written", Chunk: []byte("c")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: "closed"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: "closed"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"before", "written", "closed"} {
 		if rows := queryStrings(t, dir, "SELECT idx || ':' || eof FROM stream_chunks WHERE name = '"+name+"'"); !slices.Equal(rows, []string{"0:1"}) {
 			t.Fatalf("rows of stream %q = %q, want its end marker in row 0", name, rows)
 		}
-		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name})
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name})
 		if err != nil || len(chunks.Data) != 0 || !chunks.Done || chunks.HasMore {
 			t.Fatalf("stream %q = %#v err=%v", name, chunks, err)
 		}
-		if info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: name}); err != nil || info.TailIndex != -1 || !info.Done {
+		if info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: name}); err != nil || info.TailIndex != -1 || !info.Done {
 			t.Fatalf("info of stream %q = %#v err=%v", name, info, err)
 		}
 	}
 	// A stream closed while its run has its data ends after its last chunk.
 	live := worlds.NewRunID()
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: live, Name: "live", Chunk: []byte("x")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: live, Name: "live", Chunk: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: live, Name: "live"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: live, Name: "live"}); err != nil {
 		t.Fatal(err)
 	}
 	if rows := queryStrings(t, dir, "SELECT idx || ':' || eof FROM stream_chunks WHERE name = 'live' ORDER BY idx"); !slices.Equal(rows, []string{"1:0", "2:1"}) {
@@ -115,18 +115,18 @@ func TestPurgedStreamsEndInRowZero(t *testing.T) {
 func TestChunkCursors(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	world := startWorld(t, Config{Dir: t.TempDir()}, nil)
+	world := startWorld(t, Config{DataDir: t.TempDir()}, nil)
 	runID := worlds.NewRunID()
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}); err != nil {
 		t.Fatal(err)
 	}
-	first, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out", Limit: 2})
+	first, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out", Limit: 2})
 	// base64 of {"i":2}.
 	if err != nil || len(first.Data) != 2 || !first.HasMore || first.Cursor != "eyJpIjoyfQ==" {
 		t.Fatalf("first page = %#v err=%v", first, err)
 	}
 	for _, cursor := range []string{first.Cursor, "2"} {
-		rest, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out", Cursor: cursor})
+		rest, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out", Cursor: cursor})
 		// base64 of {"i":3}.
 		if err != nil || len(rest.Data) != 1 || rest.Data[0].Index != 2 || rest.HasMore || rest.Cursor != "eyJpIjozfQ==" {
 			t.Fatalf("page after %q = %#v err=%v", cursor, rest, err)
@@ -136,16 +136,16 @@ func TestChunkCursors(t *testing.T) {
 
 func TestStreamCursorsOutOfRangeDoNotPanic(t *testing.T) {
 	ctx := context.Background()
-	world := startWorld(t, Config{Dir: t.TempDir()}, nil)
+	world := startWorld(t, Config{DataDir: t.TempDir()}, nil)
 	runID := runCursors
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "s", Chunk: []byte("a")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "s", Chunk: []byte("a")}); err != nil {
 		t.Fatal(err)
 	}
 	for _, cursor := range []string{"-3", "5", "x"} {
-		if _, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "s", Cursor: cursor}); err != nil {
+		if _, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "s", Cursor: cursor}); err != nil {
 			t.Fatalf("cursor %q: %v", cursor, err)
 		}
 	}
@@ -164,7 +164,7 @@ func idleReaderCPU(t *testing.T, world *World, name string, chunks int) time.Dur
 		for i := range group {
 			group[i] = chunk
 		}
-		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: name, Chunks: group}); err != nil {
+		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: group}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -173,7 +173,7 @@ func idleReaderCPU(t *testing.T, world *World, name string, chunks int) time.Dur
 		readers.Go(func() {
 			cursor := fmt.Sprint(chunks)
 			for ctx.Err() == nil {
-				page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, Wait: time.Minute})
+				page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name, Cursor: cursor, Wait: time.Minute})
 				if err == nil && page.Cursor != "" {
 					cursor = page.Cursor
 				}
@@ -204,7 +204,7 @@ func cpuTime(t *testing.T) time.Duration {
 //
 // SDK: packages/world-local/src/stream-idle-readers.test.ts > an idle reader costs the same at the tail of a long stream as of a short one
 func TestSDKIdleStreamReaderCostsTheSameOnALongStream(t *testing.T) {
-	world := startWorld(t, Config{Dir: t.TempDir(), SkipRecovery: true}, nil)
+	world := startWorld(t, Config{DataDir: t.TempDir(), DisableRecoverActiveRuns: true}, nil)
 	short := idleReaderCPU(t, world, "short", 100)
 	long := idleReaderCPU(t, world, "long", 20_000)
 	// Against the same measurement on a short stream, so the bound does not
@@ -222,7 +222,7 @@ func TestSDKTaggedStreamersShareNames(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	config := Config{Dir: dir, Tag: "vitest-x", SkipRecovery: true}
+	config := Config{DataDir: dir, Tag: "vitest-x", DisableRecoverActiveRuns: true}
 	first, second := startWorld(t, config, nil), startWorld(t, config, nil)
 	for i := range 10 {
 		runID := worlds.NewRunID()
@@ -237,7 +237,7 @@ func TestSDKTaggedStreamersShareNames(t *testing.T) {
 				name := worlds.MustUserStreamName(runID, fmt.Sprintf("%s-%d-%d", streamer.prefix, i, j))
 				names = append(names, name)
 				writers.Go(func() {
-					errs <- streamer.world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: []byte(streamer.prefix)})
+					errs <- streamer.world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: []byte(streamer.prefix)})
 				})
 			}
 		}
@@ -248,7 +248,7 @@ func TestSDKTaggedStreamersShareNames(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		listed, err := first.StreamsList(ctx, worlds.StreamsListParams{RunID: runID})
+		listed, err := first.StreamsList(ctx, worlds.StreamsListInput{RunID: runID})
 		slices.Sort(names)
 		if err != nil || !slices.Equal(listed, names) {
 			t.Fatalf("streams = %q err=%v, want %q", listed, err, names)

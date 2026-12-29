@@ -124,7 +124,7 @@ import (
 	"github.com/eriicafes/go-workflow"
 )
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
+world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, workflow.Registered())
 ```
 
 The World entry points that execute deliveries refuse a registry that holds
@@ -163,7 +163,7 @@ linked workflow:
 registry := new(workflow.Registry)
 workflow.Register(registry, generateReport)
 workflow.RegisterStep(registry, render)
-world, err := localworld.Open(localworld.Config{Dir: t.TempDir()}, registry)
+world, err := localworld.Open(localworld.Config{DataDir: t.TempDir()}, registry)
 ```
 
 ## Checks

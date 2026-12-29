@@ -45,7 +45,7 @@ func (s *Server) streamsRead(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	readStream(r.Context(), w, s.world, worlds.StreamsGetChunksOptions{
+	readStream(r.Context(), w, s.world, worlds.StreamsGetChunksInput{
 		RunID:      runID,
 		Name:       query.Get("name"),
 		StartIndex: startIndex,
@@ -53,7 +53,7 @@ func (s *Server) streamsRead(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func readStream(ctx context.Context, w http.ResponseWriter, world worlds.World, input worlds.StreamsGetChunksOptions) {
+func readStream(ctx context.Context, w http.ResponseWriter, world worlds.World, input worlds.StreamsGetChunksInput) {
 	controller := http.NewResponseController(w)
 	lastSent := time.Now()
 	send := func(meta any, body []byte) bool {

@@ -48,21 +48,21 @@ type Streamer interface {
 	// StreamsWrite appends Chunk. A closed stream, and a stream of a
 	// run whose data was deleted, takes no more data: the write is dropped,
 	// or refused with ErrStreamClosed.
-	StreamsWrite(context.Context, StreamsWriteParams) error
+	StreamsWrite(context.Context, StreamsWriteInput) error
 	// StreamsWriteMulti appends Chunks in order, as StreamsWrite does.
-	StreamsWriteMulti(context.Context, StreamsWriteMultiParams) error
+	StreamsWriteMulti(context.Context, StreamsWriteMultiInput) error
 	// StreamsClose marks a stream done for every writer. Closing a closed
 	// stream succeeds.
-	StreamsClose(context.Context, StreamsCloseParams) error
+	StreamsClose(context.Context, StreamsCloseInput) error
 	// StreamsGetChunks returns chunks after Cursor, or from StartIndex when
 	// Cursor is empty. When no chunk is available and the stream is not
 	// done, it blocks for up to Wait or until ctx is done.
-	StreamsGetChunks(context.Context, StreamsGetChunksOptions) (StreamChunksResponse, error)
+	StreamsGetChunks(context.Context, StreamsGetChunksInput) (StreamChunksResponse, error)
 	// StreamsGetInfo returns the index of a stream's last chunk and whether the
 	// stream is done.
-	StreamsGetInfo(context.Context, StreamsGetInfoParams) (StreamInfoResponse, error)
+	StreamsGetInfo(context.Context, StreamsGetInfoInput) (StreamInfoResponse, error)
 	// StreamsList returns the names of streams created for a run.
-	StreamsList(context.Context, StreamsListParams) ([]string, error)
+	StreamsList(context.Context, StreamsListInput) ([]string, error)
 }
 
 // StreamWriteSessionCreator is implemented by a World with a faster transport for a
@@ -71,7 +71,7 @@ type Streamer interface {
 // writer no exclusive hold on the stream.
 type StreamWriteSessionCreator interface {
 	// StreamsCreateWriteSession returns a writer for the stream Name of run RunID.
-	StreamsCreateWriteSession(context.Context, StreamsCreateWriteSessionOptions) (StreamWriteSession, error)
+	StreamsCreateWriteSession(context.Context, StreamsCreateWriteSessionInput) (StreamWriteSession, error)
 }
 
 // StreamWriteSession appends to one stream on behalf of one writer, which other
@@ -107,7 +107,7 @@ type StreamWriteDeduper interface {
 // CreateStreamWriteSession returns a writer for a stream: streamer's own when it
 // implements StreamWriteSessionCreator, and otherwise
 // NewDirectStreamWriteSession's.
-func CreateStreamWriteSession(ctx context.Context, streamer Streamer, input StreamsCreateWriteSessionOptions) (StreamWriteSession, error) {
+func CreateStreamWriteSession(ctx context.Context, streamer Streamer, input StreamsCreateWriteSessionInput) (StreamWriteSession, error) {
 	if writers, ok := streamer.(StreamWriteSessionCreator); ok {
 		return writers.StreamsCreateWriteSession(ctx, input)
 	}
@@ -116,13 +116,13 @@ func CreateStreamWriteSession(ctx context.Context, streamer Streamer, input Stre
 
 // StreamAppender is the part of a Streamer a direct write session uses.
 type StreamAppender interface {
-	StreamsWriteMulti(context.Context, StreamsWriteMultiParams) error
-	StreamsClose(context.Context, StreamsCloseParams) error
+	StreamsWriteMulti(context.Context, StreamsWriteMultiInput) error
+	StreamsClose(context.Context, StreamsCloseInput) error
 }
 
 // NewDirectStreamWriteSession returns a writer for a stream that writes
 // through streamer's StreamsWriteMulti and StreamsClose.
-func NewDirectStreamWriteSession(streamer StreamAppender, input StreamsCreateWriteSessionOptions) StreamWriteSession {
+func NewDirectStreamWriteSession(streamer StreamAppender, input StreamsCreateWriteSessionInput) StreamWriteSession {
 	return &directStreamWriter{streamer: streamer, runID: input.RunID, name: input.Name}
 }
 
@@ -144,7 +144,7 @@ func (w *directStreamWriter) Write(ctx context.Context, _ int, chunks [][]byte) 
 	if len(chunks) == 0 {
 		return nil
 	}
-	return w.streamer.StreamsWriteMulti(ctx, StreamsWriteMultiParams{RunID: w.runID, Name: w.name, Chunks: chunks})
+	return w.streamer.StreamsWriteMulti(ctx, StreamsWriteMultiInput{RunID: w.runID, Name: w.name, Chunks: chunks})
 }
 
 func (w *directStreamWriter) Release(context.Context) error { return nil }
@@ -159,7 +159,7 @@ func (w *directStreamWriter) Dispose(context.Context) error {
 func (w *directStreamWriter) Close(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if err := w.streamer.StreamsClose(ctx, StreamsCloseParams{RunID: w.runID, Name: w.name}); err != nil {
+	if err := w.streamer.StreamsClose(ctx, StreamsCloseInput{RunID: w.runID, Name: w.name}); err != nil {
 		return err
 	}
 	w.done = true
@@ -171,33 +171,33 @@ func (w *directStreamWriter) Close(ctx context.Context) error {
 var ErrStreamWriterDone = errors.New("workflow: stream writer is done")
 
 type (
-	// StreamsCreateWriteSessionOptions holds the arguments to StreamsCreateWriteSession.
-	StreamsCreateWriteSessionOptions struct {
+	// StreamsCreateWriteSessionInput holds the arguments to StreamsCreateWriteSession.
+	StreamsCreateWriteSessionInput struct {
 		RunID RunID
 		Name  string
 		// WriterID identifies the writer, for observability and to
 		// deduplicate a write sent again. NewWriterID makes one.
 		WriterID string
 	}
-	// StreamsWriteParams holds the arguments to StreamsWrite.
-	StreamsWriteParams struct {
+	// StreamsWriteInput holds the arguments to StreamsWrite.
+	StreamsWriteInput struct {
 		RunID RunID
 		Name  string
 		Chunk []byte
 	}
-	// StreamsWriteMultiParams holds the arguments to StreamsWriteMulti.
-	StreamsWriteMultiParams struct {
+	// StreamsWriteMultiInput holds the arguments to StreamsWriteMulti.
+	StreamsWriteMultiInput struct {
 		RunID  RunID
 		Name   string
 		Chunks [][]byte
 	}
-	// StreamsCloseParams holds the arguments to StreamsClose.
-	StreamsCloseParams struct {
+	// StreamsCloseInput holds the arguments to StreamsClose.
+	StreamsCloseInput struct {
 		RunID RunID
 		Name  string
 	}
-	// StreamsGetChunksOptions holds the arguments to StreamsGetChunks.
-	StreamsGetChunksOptions struct {
+	// StreamsGetChunksInput holds the arguments to StreamsGetChunks.
+	StreamsGetChunksInput struct {
 		RunID RunID
 		Name  string
 		// Cursor is the Cursor of the previous result. Empty starts at
@@ -215,20 +215,20 @@ type (
 		// without waiting.
 		Wait time.Duration
 	}
-	// StreamsGetInfoParams holds the arguments to StreamsGetInfo.
-	StreamsGetInfoParams struct {
+	// StreamsGetInfoInput holds the arguments to StreamsGetInfo.
+	StreamsGetInfoInput struct {
 		RunID RunID
 		Name  string
 	}
-	// StreamsListParams holds the arguments to StreamsList.
-	StreamsListParams struct {
+	// StreamsListInput holds the arguments to StreamsList.
+	StreamsListInput struct {
 		RunID RunID
 	}
 	// StreamChunksResponse is the result of StreamsGetChunks.
 	StreamChunksResponse struct {
 		Data []StreamChunk
 		// Cursor continues reading after Data when passed back in
-		// StreamsGetChunksOptions.
+		// StreamsGetChunksInput.
 		Cursor string
 		// HasMore reports whether chunks are already available after Data.
 		HasMore bool
@@ -260,11 +260,11 @@ type StreamInfoResponse struct {
 // negative StartIndex counts back from the end of the stream, which streamer
 // reports through StreamsGetInfo. It does not read the stream when
 // input.Cursor is set, since the cursor takes precedence.
-func StreamsStartIndex(ctx context.Context, streamer Streamer, input StreamsGetChunksOptions) (int, error) {
+func StreamsStartIndex(ctx context.Context, streamer Streamer, input StreamsGetChunksInput) (int, error) {
 	if input.StartIndex >= 0 || input.Cursor != "" {
 		return input.StartIndex, nil
 	}
-	info, err := streamer.StreamsGetInfo(ctx, StreamsGetInfoParams{RunID: input.RunID, Name: input.Name})
+	info, err := streamer.StreamsGetInfo(ctx, StreamsGetInfoInput{RunID: input.RunID, Name: input.Name})
 	if err != nil {
 		return 0, err
 	}

@@ -27,25 +27,25 @@ const (
 // stream's other chunks. Writers of one stream take its advisory lock, so each
 // new id follows the stream's last.
 
-func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
-	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
+func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
+	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
 
-func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
-	_, err := w.writeStream(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: input.RunID, Name: input.Name}, 0, input.Chunks)
+func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+	_, err := w.writeStream(ctx, worlds.StreamsCreateWriteSessionInput{RunID: input.RunID, Name: input.Name}, 0, input.Chunks)
 	return err
 }
 
 // StreamsCreateWriteSession returns a writer that is also a
 // worlds.StreamWriteDeduper.
-func (w *World) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
+func (w *World) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionInput) (worlds.StreamWriteSession, error) {
 	return &streamWriteSession{StreamWriteSession: worlds.NewDirectStreamWriteSession(w, input), world: w, input: input}, nil
 }
 
 type streamWriteSession struct {
 	worlds.StreamWriteSession
 	world *World
-	input worlds.StreamsCreateWriteSessionOptions
+	input worlds.StreamsCreateWriteSessionInput
 }
 
 func (s *streamWriteSession) WriteDedupe(ctx context.Context, chunkSeq int, chunks [][]byte) (bool, error) {
@@ -55,7 +55,7 @@ func (s *streamWriteSession) WriteDedupe(ctx context.Context, chunkSeq int, chun
 // writeStream appends the chunks the writer has not stored, and reports
 // whether it had stored them all. A write that names no writer has them all
 // to store.
-func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions, chunkSeq int, chunks [][]byte) (bool, error) {
+func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWriteSessionInput, chunkSeq int, chunks [][]byte) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -137,7 +137,7 @@ func (w *World) storedBy(ctx context.Context, tx pgx.Tx, name, writerID string) 
 	return stored, err
 }
 
-func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
+func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -157,7 +157,7 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParam
 	})
 }
 
-func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
 	start, err := worlds.StreamsStartIndex(ctx, w, input)
 	if err != nil {
 		return worlds.StreamChunksResponse{}, err
@@ -191,7 +191,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 	}
 }
 
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfoResponse, error) {
 	var info worlds.StreamInfoResponse
 	var count int64
 	err := w.pool.QueryRow(ctx, w.q(`SELECT count(*) FILTER (WHERE NOT eof), coalesce(bool_or(eof), false) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), input.Name).Scan(&count, &info.Done)
@@ -202,7 +202,7 @@ func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoP
 	return info, nil
 }
 
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
 	rows, err := w.pool.Query(ctx, w.q(`SELECT DISTINCT stream_id COLLATE "C" FROM workflow.workflow_stream_chunks WHERE run_id = $1 ORDER BY 1`), input.RunID)
 	if err != nil {
 		return nil, err

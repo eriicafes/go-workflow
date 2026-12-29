@@ -26,7 +26,7 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 		return err
 	}
 	for _, run := range runs {
-		flow := worlds.QueueParams{
+		flow := worlds.QueueInput{
 			QueueName: worlds.WorkflowQueueName(run.workflowName),
 			Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.runID, RunSpecVersion: run.specVersion}},
 			Opts:      worlds.QueueOptions{DeploymentID: run.deploymentID, IdempotencyKey: "startup-recovery:" + string(run.runID), SpecVersion: run.specVersion},
@@ -78,10 +78,10 @@ func (w *World) recoverableRuns(ctx context.Context) ([]recoveryRun, error) {
 	})
 }
 
-// recoverOnce recovers the active runs unless Config.SkipRecovery or the
+// recoverOnce recovers the active runs unless Config.DisableRecoverActiveRuns or the
 // World already did.
 func (w *World) recoverOnce(ctx context.Context) error {
-	if w.skipRecovery {
+	if w.disableRecoverActiveRuns {
 		return nil
 	}
 	w.recovery.Lock()

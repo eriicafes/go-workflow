@@ -20,7 +20,7 @@ func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
 		if _, err := writeInBand(t, world, holder, lockCreated(t, fmt.Sprintf("lock_%d", index), fmt.Sprintf("key_%d", index), time.Hour)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := claimToken(world, holder, fmt.Sprintf("hook_%d", index), fmt.Sprintf("token_%d", index), worlds.DataHookCreated{}, worlds.EventsCreateParams{}); err != nil {
+		if _, err := claimToken(world, holder, fmt.Sprintf("hook_%d", index), fmt.Sprintf("token_%d", index), worlds.DataHookCreated{}, worlds.EventsCreateInput{}); err != nil {
 			t.Fatal(err)
 		}
 	}

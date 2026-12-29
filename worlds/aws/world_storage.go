@@ -39,7 +39,7 @@ const (
 // runInputEventID is the run_created event, which holds a run's input.
 var runInputEventID = worlds.EventIDForSlot(1)
 
-func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
+func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Run{}, err
 	}
@@ -60,7 +60,7 @@ func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds
 // RunsList reads a global secondary index, which is eventually consistent. A
 // run created a moment ago may be missing from the result. The runs it returns
 // are read consistently.
-func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
+func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (worlds.PaginatedResponse[worlds.Run], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 200)
 	// An empty, non-nil status filter matches no runs. A nil one matches
 	// every status.
@@ -85,12 +85,12 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worl
 	return worlds.PaginatedResponse[worlds.Run]{Data: runs, Cursor: cursor, HasMore: more}, nil
 }
 
-func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
+func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
 	// Poll the run with backoff from 50ms to 500ms.
 	deadline := time.Now().Add(input.Timeout)
 	delay := terminalPollMin
 	for {
-		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: input.ResolveData})
+		run, err := w.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: input.ResolveData})
 		if err != nil || run.Status.Terminal() || input.Timeout <= 0 {
 			return run, err
 		}
@@ -105,18 +105,18 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
-func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) (worlds.RunsSetAttributesResult, error) {
+func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
 	return runtime.SetRunAttributes(ctx, w, input)
 }
 
 // RunsDeleteDataMany deletes the data of each run as the native core decides
 // it, in a transaction per run, so a failure leaves the other runs of the
 // request deleted.
-func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
+func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
 	return runtime.DeleteRunsData(ctx, w, input)
 }
 
-func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
+func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Step{}, err
 	}
@@ -134,7 +134,7 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worl
 	return steps[0], nil
 }
 
-func (w *World) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
+func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.PaginatedResponse[worlds.Step], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	// Read the run's STEP# items, order them by creation time, and read the
 	// payloads of the requested page only.
@@ -169,7 +169,7 @@ func (w *World) StepsList(ctx context.Context, input worlds.StepsListParams) (wo
 // EventsCreateRun creates the run input describes, as the native core
 // decides it. A run without a SpecVersion is created at the newest one the
 // World's capabilities allow, so its calls can use them.
-func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
 	if input.StartHook != nil && input.StartHook.Token != "" {
 		if err := w.checkRetention(input.StartHook.TokenRetentionUntil); err != nil {
 			return worlds.EventResult{}, err
@@ -181,7 +181,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 // EventsCreate appends input's event as the native core decides it. The
 // events after SinceCursor are those the writer skipped, unless it gives
 // EventCount.
-func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
 	if err := w.checkRequest(input.RunID, input.Event); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -190,7 +190,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 
 // EventsCreateBatch appends input's events as the native core decides
 // them, in one transaction.
-func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	for _, event := range input.Events {
 		if err := w.checkRequest(input.RunID, event); err != nil {
 			return worlds.EventBatchResult{}, err
@@ -199,7 +199,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	return runtime.CreateEventBatch(ctx, w, input)
 }
 
-func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
+func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetInput) (worlds.Event, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Event{}, err
 	}
@@ -222,7 +222,7 @@ func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetParams) (wo
 
 // EventsList reads the run's META item with a consistent read before the
 // page, so its snapshot counts no position the page's query cannot see.
-func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
+func (w *World) EventsList(ctx context.Context, input worlds.EventsListInput) (worlds.EventsListResponse, error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.DefaultMaxEventsPerRun)
 	if err := ctx.Err(); err != nil {
 		return worlds.EventsListResponse{}, err
@@ -243,12 +243,12 @@ func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (
 	return worlds.EventsListResponse{PaginatedResponse: page, Snapshot: worlds.EventLogSnapshot{Seq: view.eventCount, SeqInBand: view.seqInBand}, MaxEvents: new(worlds.MaxEventsPerRun())}, nil
 }
 
-func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
+func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDInput) (worlds.PaginatedResponse[worlds.Event], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 20)
 	return w.eventsPage(ctx, input.RunID, input.CorrelationID, input.Pagination, input.ResolveData)
 }
 
-func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
+func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Hook{}, err
 	}
@@ -273,7 +273,7 @@ func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worl
 	return hooks[0], nil
 }
 
-func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
+func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenInput) (worlds.Hook, error) {
 	// A token whose hook's retention lapsed after its run ended is
 	// unclaimed, though the World may not have deleted its item yet.
 	if err := ctx.Err(); err != nil {
@@ -310,7 +310,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 // HooksList reads a global secondary index, which is eventually consistent. A
 // hook created a moment ago may be missing from the result. The hooks it
 // returns are read consistently.
-func (w *World) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
+func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.PaginatedResponse[worlds.Hook], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 20)
 	if err := ctx.Err(); err != nil {
 		return worlds.PaginatedResponse[worlds.Hook]{}, err

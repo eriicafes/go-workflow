@@ -12,7 +12,7 @@ streams. Implement the atomic admission and replay contracts described below.
 ## Inspect the contract
 
 Use `go doc github.com/eriicafes/go-workflow/worlds.World` and the relevant
-symbols (`StorageEvents`, `QueueParams`, `QueuePayload`, `Streamer`, `Locks`, or
+symbols (`StorageEvents`, `QueueInput`, `QueuePayload`, `Streamer`, `Locks`, or
 `Runtime`) to inspect the installed contract.
 `go doc github.com/eriicafes/go-workflow/worlds/testing` (package `testingworld`) describes the public conformance test entry points.
 

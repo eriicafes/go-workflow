@@ -61,7 +61,7 @@ func openWorld(mux *http.ServeMux, baseURL string) (workflow.World, func() error
 	registry := workflow.Registered()
 
 	world, err := localworld.Open(localworld.Config{
-		Dir:     ".workflows",
+		DataDir: ".workflows",
 		BaseURL: cmp.Or(os.Getenv("WORKFLOWS_LOCAL_BASE_URL"), baseURL),
 	}, registry)
 	if err != nil {

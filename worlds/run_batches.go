@@ -13,7 +13,7 @@ import (
 type RunReadBatches interface {
 	// RunsGetMany reads the runs input names, in the order asked, with nil
 	// for a run that does not exist.
-	RunsGetMany(context.Context, RunsGetManyParams) ([]*Run, error)
+	RunsGetMany(context.Context, RunsGetManyInput) ([]*Run, error)
 }
 
 // RunCancelBatches is an optional World interface of a World that cancels
@@ -22,19 +22,19 @@ type RunReadBatches interface {
 type RunCancelBatches interface {
 	// RunsCancelMany cancels the runs input names and reports each one's
 	// outcome, in the order asked.
-	RunsCancelMany(context.Context, RunsCancelManyRequest) (RunsCancelManyResult, error)
+	RunsCancelMany(context.Context, RunsCancelManyInput) (RunsCancelManyResult, error)
 }
 
 type (
-	// RunsGetManyParams holds the arguments to RunsGetMany.
-	RunsGetManyParams struct {
+	// RunsGetManyInput holds the arguments to RunsGetMany.
+	RunsGetManyInput struct {
 		RunIDs      []RunID `cbor:"runIds"`
 		ResolveData ResolveData
 	}
-	// RunsCancelManyRequest holds the arguments to RunsCancelMany: one to
+	// RunsCancelManyInput holds the arguments to RunsCancelMany: one to
 	// MaxCancelRunIDs unique run IDs, and the reason recorded on each
 	// run_cancelled.
-	RunsCancelManyRequest struct {
+	RunsCancelManyInput struct {
 		RunIDs       []RunID `cbor:"runIds"`
 		CancelReason string  `cbor:"cancelReason,omitempty"`
 	}
@@ -98,7 +98,7 @@ const cancelConcurrency = 20
 
 // CheckCancelInput returns an error wrapping ErrCancelInvalid when input
 // cannot be sent to RunsCancelMany.
-func CheckCancelInput(input RunsCancelManyRequest) error {
+func CheckCancelInput(input RunsCancelManyInput) error {
 	if len(input.RunIDs) == 0 || len(input.RunIDs) > MaxCancelRunIDs {
 		return fmt.Errorf("%w: %d run IDs, want 1 to %d", ErrCancelInvalid, len(input.RunIDs), MaxCancelRunIDs)
 	}
@@ -155,7 +155,7 @@ func CancelBatches(world World) (RunCancelBatches, bool) {
 // GetRuns reads the runs input names, in the order asked, with nil for a
 // run that does not exist: in one operation when ReadBatches reports the
 // World reads them so, and with GetRunsEach otherwise.
-func GetRuns(ctx context.Context, world World, input RunsGetManyParams) ([]*Run, error) {
+func GetRuns(ctx context.Context, world World, input RunsGetManyInput) ([]*Run, error) {
 	if batch, ok := ReadBatches(world); ok {
 		return batch.RunsGetMany(ctx, input)
 	}
@@ -164,10 +164,10 @@ func GetRuns(ctx context.Context, world World, input RunsGetManyParams) ([]*Run,
 
 // GetRunsEach reads the runs input names one at a time with RunsGet, in the
 // order asked, with nil for a run that does not exist.
-func GetRunsEach(ctx context.Context, world StorageRuns, input RunsGetManyParams) ([]*Run, error) {
+func GetRunsEach(ctx context.Context, world StorageRuns, input RunsGetManyInput) ([]*Run, error) {
 	runs := make([]*Run, len(input.RunIDs))
 	for index, id := range input.RunIDs {
-		run, err := world.RunsGet(ctx, RunsGetParams{RunID: id, ResolveData: input.ResolveData})
+		run, err := world.RunsGet(ctx, RunsGetInput{RunID: id, ResolveData: input.ResolveData})
 		if errors.Is(err, ErrRunNotFound) {
 			continue
 		}
@@ -186,7 +186,7 @@ func GetRunsEach(ctx context.Context, world StorageRuns, input RunsGetManyParams
 // cancels at most 20 at a time: an already cancelled run is reported as
 // CancelCancelled, as cancelling it again succeeds, and a run it fails to
 // cancel as CancelFailed, retryable.
-func CancelRuns(ctx context.Context, world World, input RunsCancelManyRequest) (RunsCancelManyResult, error) {
+func CancelRuns(ctx context.Context, world World, input RunsCancelManyInput) (RunsCancelManyResult, error) {
 	if err := CheckCancelInput(input); err != nil {
 		return RunsCancelManyResult{}, err
 	}

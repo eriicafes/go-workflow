@@ -18,7 +18,7 @@ import (
 func TestCallCommitsThePayloadsOfTheCall(t *testing.T) {
 	t.Parallel()
 	input := []byte(`"` + strings.Repeat("i", 4096) + `"`)
-	call, err := runtime.RulesCreateRun(worlds.EventRunCreatedRequest{RunID: worlds.NewRunID(), WorkflowName: "references", Input: input})
+	call, err := runtime.RulesCreateRun(worlds.EventsCreateRunInput{RunID: worlds.NewRunID(), WorkflowName: "references", Input: input})
 	if err != nil {
 		t.Fatal(err)
 	}

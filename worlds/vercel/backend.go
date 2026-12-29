@@ -633,7 +633,7 @@ func retryEventWrite[T any](ctx context.Context, eligible, stepOutcome bool, wri
 // it runs the function again. A step_completed and a step_retrying always
 // do. A step_failed does when its writer says so, since one is also written
 // for a step that never ran.
-func recordsStepOutcome(eventType worlds.EventType, params worlds.EventsCreateParams) bool {
+func recordsStepOutcome(eventType worlds.EventType, params worlds.EventsCreateInput) bool {
 	switch eventType {
 	case worlds.EventTypeStepCompleted, worlds.EventTypeStepRetrying:
 		return true

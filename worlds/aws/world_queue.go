@@ -24,7 +24,7 @@ const maxKeyAttempts = 5
 // message with an IdempotencyKey is stored once while it lives, for
 // worlds.MinDeduplicationWindow from its first send, and a repeat returns the
 // first message's ID.
-func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
+func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	// Store a QUEUE# record, claim the idempotency key for it, and publish its
 	// ID. When publishing fails the record and the claim are removed.
 	if err := ctx.Err(); err != nil {
@@ -101,7 +101,7 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueParams) (worlds.Que
 
 // QueueBatch queues the items one after another, and reports an item that
 // failed in its result.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
@@ -261,7 +261,7 @@ type queueRecord struct {
 
 // queueItem returns the QUEUE# record of message id, created at now, holding
 // the queue it was sent to, the message as its JSON and its options.
-func queueItem(id string, input worlds.QueueParams, now time.Time) (map[string]ddb.AttributeValue, error) {
+func queueItem(id string, input worlds.QueueInput, now time.Time) (map[string]ddb.AttributeValue, error) {
 	message, err := json.Marshal(input.Message)
 	if err != nil {
 		return nil, err

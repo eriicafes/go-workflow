@@ -26,25 +26,25 @@ const (
 
 var streamNames = map[string]string{"#name": "name", "#count": "count", "#closed": "closed"}
 
-func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
-	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
+func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
+	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
 
-func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
-	_, err := w.writeStream(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: input.RunID, Name: input.Name}, 0, input.Chunks)
+func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+	_, err := w.writeStream(ctx, worlds.StreamsCreateWriteSessionInput{RunID: input.RunID, Name: input.Name}, 0, input.Chunks)
 	return err
 }
 
 // StreamsCreateWriteSession returns a writer that is also a
 // worlds.StreamWriteDeduper.
-func (w *World) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
+func (w *World) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionInput) (worlds.StreamWriteSession, error) {
 	return &streamWriteSession{StreamWriteSession: worlds.NewDirectStreamWriteSession(w, input), world: w, input: input}, nil
 }
 
 type streamWriteSession struct {
 	worlds.StreamWriteSession
 	world *World
-	input worlds.StreamsCreateWriteSessionOptions
+	input worlds.StreamsCreateWriteSessionInput
 }
 
 func (s *streamWriteSession) WriteDedupe(ctx context.Context, chunkSeq int, chunks [][]byte) (bool, error) {
@@ -55,7 +55,7 @@ func (s *streamWriteSession) WriteDedupe(ctx context.Context, chunkSeq int, chun
 // whether it had stored them all. A write that names no writer has them all to
 // store. A write that fails part way leaves the chunks before the failure
 // stored.
-func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions, chunkSeq int, chunks [][]byte) (bool, error) {
+func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWriteSessionInput, chunkSeq int, chunks [][]byte) (bool, error) {
 	// No chunks write nothing, not even the stream.
 	if len(chunks) == 0 {
 		return false, ctx.Err()
@@ -73,7 +73,7 @@ func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWrite
 }
 
 // writeChunks is writeStream for at most maxChunksPerWrite chunks.
-func (w *World) writeChunks(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions, chunkSeq int, chunks [][]byte) (bool, error) {
+func (w *World) writeChunks(ctx context.Context, input worlds.StreamsCreateWriteSessionInput, chunkSeq int, chunks [][]byte) (bool, error) {
 	// Concurrent writers race on count and retry. The write's transaction
 	// also requires the run's data not to be deleted, so a deleted run's
 	// streams, including new ones, take no more data: a new one is closed.
@@ -111,7 +111,7 @@ func (w *World) writeChunks(ctx context.Context, input worlds.StreamsCreateWrite
 		if item, found, err := w.item(ctx, runKey(string(input.RunID))); err != nil {
 			return false, err
 		} else if found && worlds.RunDataExpired(runFromItem(item).Run, w.now()) {
-			return false, w.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: input.RunID, Name: input.Name})
+			return false, w.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: input.RunID, Name: input.Name})
 		}
 		if attempt+1 >= maxAppendAttempts {
 			return false, fmt.Errorf("workflow/aws: stream write still contended after %d attempts: %w", maxAppendAttempts, err)
@@ -122,7 +122,7 @@ func (w *World) writeChunks(ctx context.Context, input worlds.StreamsCreateWrite
 	}
 }
 
-func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
+func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -130,7 +130,7 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParam
 	return err
 }
 
-func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
 	// Poll the stream with backoff from 50ms to 500ms while waiting for chunks
 	// past the cursor.
 	start, err := worlds.StreamsStartIndex(ctx, w, input)
@@ -169,7 +169,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 	}
 }
 
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfoResponse, error) {
 	meta, err := w.streamMeta(ctx, input.RunID, input.Name)
 	if err != nil {
 		return worlds.StreamInfoResponse{}, err
@@ -177,7 +177,7 @@ func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoP
 	return worlds.StreamInfoResponse{TailIndex: meta.count - 1, Done: meta.closed}, nil
 }
 
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
 	names := []string{}
 	err := w.query(ctx, &dynamodb.QueryInput{
 		KeyConditionExpression:    awsv2.String("pk = :pk AND begins_with(sk, :prefix)"),
@@ -230,7 +230,7 @@ func (w *World) updateStream(ctx context.Context, runID worlds.RunID, name, upda
 // appendChunks writes chunks at count, and advances count and the
 // chunks its writer has stored, in one transaction. Every write of a stream
 // changes count, so condition also fences the writer's item.
-func (w *World) appendChunks(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions, chunkSeq int, chunks [][]byte, count int, condition string) error {
+func (w *World) appendChunks(ctx context.Context, input worlds.StreamsCreateWriteSessionInput, chunkSeq int, chunks [][]byte, count int, condition string) error {
 	runID, name := input.RunID, input.Name
 	values := map[string]ddb.AttributeValue{
 		":seen":  avn(int64(count)),

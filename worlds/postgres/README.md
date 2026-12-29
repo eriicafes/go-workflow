@@ -7,8 +7,8 @@ many processes at once: API servers, workers, or both in one binary.
 
 ```go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: "https://app.example.com",
-	URL:     os.Getenv("DATABASE_URL"),
+	BaseURL:          "https://app.example.com",
+	ConnectionString: os.Getenv("DATABASE_URL"),
 }, workflow.Registered())
 if err != nil {
 	log.Fatal(err)

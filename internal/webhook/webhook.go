@@ -195,14 +195,14 @@ func WriteResponse(ctx context.Context, world worlds.World, runID worlds.RunID, 
 		return err
 	}
 	name := request.ResponseWritable.Name
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: frame}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: frame}); err != nil {
 		if errors.Is(err, worlds.ErrStreamClosed) {
 			// An earlier attempt responded.
 			return nil
 		}
 		return err
 	}
-	return world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: name})
+	return world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: name})
 }
 
 // ReadResponse waits for the first response written to a manual
@@ -210,7 +210,7 @@ func WriteResponse(ctx context.Context, world worlds.World, runID worlds.RunID, 
 func ReadResponse(ctx context.Context, world worlds.World, runID worlds.RunID, name string, keys *worlds.RunKeys) (Response, error) {
 	cursor := ""
 	for {
-		page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, Wait: streamPollWait})
+		page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name, Cursor: cursor, Wait: streamPollWait})
 		if err != nil {
 			return Response{}, err
 		}

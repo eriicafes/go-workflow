@@ -150,7 +150,7 @@ func HealthCheck(ctx context.Context, world worlds.World, options HealthCheckOpt
 	if probe == nil {
 		return HealthCheckResult{}, fmt.Errorf("%w: native core made no health check probe", worlds.ErrInternal)
 	}
-	params, err := runtime.QueueParams(probe.Queue)
+	params, err := runtime.QueueInput(probe.Queue)
 	if err != nil {
 		return HealthCheckResult{}, fmt.Errorf("workflow: health check: %w", err)
 	}
@@ -189,7 +189,7 @@ func readHealthCheckAnswer(ctx context.Context, world worlds.World, runID worlds
 		// A page without a cursor ends at the chunks stored so far, so the
 		// next read starts after the last chunk read.
 		readCtx, cancel := context.WithTimeout(ctx, healthCheckReadTimeout)
-		page, err := world.StreamsGetChunks(readCtx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, StartIndex: next, Wait: healthCheckReadTimeout})
+		page, err := world.StreamsGetChunks(readCtx, worlds.StreamsGetChunksInput{RunID: runID, Name: name, Cursor: cursor, StartIndex: next, Wait: healthCheckReadTimeout})
 		cancel()
 		if err != nil {
 			return nil, false

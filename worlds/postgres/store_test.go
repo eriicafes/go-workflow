@@ -50,19 +50,19 @@ func TestDisposalIsItsHookDisposed(t *testing.T) {
 			data.TokenRetentionUntil = new(time.Now().Add(retention).UTC())
 		}
 		encoded, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, data)
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hookID, Data: encoded}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hookID, Data: encoded}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	receive := func(runID worlds.RunID, hookID, token string) error {
 		data, _ := worlds.MarshalEventData(worlds.EventTypeHookReceived, worlds.DataHookReceived{Payload: []byte(`"x"`), Token: token})
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: hookID, Data: data}})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: hookID, Data: data}})
 		return err
 	}
 	newRun := func() worlds.RunID {
 		t.Helper()
 		runID := worlds.NewRunID()
-		if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "w", Input: []byte(`"in"`)}); err != nil {
+		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w", Input: []byte(`"in"`)}); err != nil {
 			t.Fatal(err)
 		}
 		return runID
@@ -78,7 +78,7 @@ func TestDisposalIsItsHookDisposed(t *testing.T) {
 	finished, taker := newRun(), newRun()
 	create(finished, "hook_finished", "token-finished", false, time.Hour)
 	completed, _ := worlds.MarshalEventData(worlds.EventTypeRunCompleted, worlds.DataRunCompleted{})
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: finished, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: completed}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: finished, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: completed}}); err != nil {
 		t.Fatal(err)
 	}
 	create(taker, "hook_taker", "token-finished", true, 0)
@@ -113,7 +113,7 @@ func createLocksAndHooks(t *testing.T, world *World, runID worlds.RunID, n int) 
 func endAlone(t *testing.T, world *World, runID worlds.RunID) {
 	t.Helper()
 	stopped := &stopsAfterCommit{World: world}
-	if _, err := runtime.CreateEvent(context.Background(), stopped, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID))}); err != nil || stopped.reclaim == nil {
+	if _, err := runtime.CreateEvent(context.Background(), stopped, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID))}); err != nil || stopped.reclaim == nil {
 		t.Fatalf("end err = %v reclaim = %v, want a reclaim left", err, stopped.reclaim)
 	}
 }

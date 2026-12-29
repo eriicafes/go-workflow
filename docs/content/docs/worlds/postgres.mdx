@@ -16,8 +16,8 @@ many processes at once: API servers, workers, or both in one binary.
 
 ```go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: "https://app.example.com",
-	URL:     os.Getenv("DATABASE_URL"),
+	BaseURL:          "https://app.example.com",
+	ConnectionString: os.Getenv("DATABASE_URL"),
 }, workflow.Registered())
 if err != nil {
 	log.Fatal(err)
@@ -43,19 +43,19 @@ existing pool and leaves it open on `Close`.
 | `BaseURL` | `http://localhost:$PORT`, or port 3000 | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
 | `FlowURL` | `worldkit.FlowPath` under `WORKFLOW_LOCAL_BASE_URL`, or under `http://localhost:$PORT` and `BaseURL`'s path | The absolute URL of the app's flow route, which a World opened without an executor posts deliveries to. |
 | `EncryptionKeys` | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, or none | Dated root keys that encrypt runs' payloads. See [encryption](#encryption). |
-| `EncryptionKeyFunc` | none | Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
-| `URL` | `WORKFLOW_POSTGRES_URL`, or `DATABASE_URL` | Connection string, used by `Open`. |
+| `EncryptionKeyForRun` | none | Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
+| `ConnectionString` | `WORKFLOW_POSTGRES_URL`, or `DATABASE_URL` | Connection string, used by `Open`. |
 | `Schema` | `workflow` | The schema the World's tables live in, created when missing. |
 | `HookRetentionLimit` | `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `PollInterval` | `WORKFLOW_POSTGRES_POLL_INTERVAL_MS`, or 500 ms | Longest sleep of the delivery loop and waiters when no notification arrives. |
-| `Concurrency` | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`, or 50 | Deliveries a started World executes at once. A step that waits for a child run holds its delivery meanwhile, so a low limit starves workflows that fan out. |
+| `QueueConcurrency` | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`, or 50 | Deliveries a started World executes at once. A step that waits for a child run holds its delivery meanwhile, so a low limit starves workflows that fan out. |
 | `LeaseDuration` | 1 min | How long a claimed delivery is hidden from other processes. The process renews it while executing, so it only bounds how quickly a crashed process's delivery is retried. |
 | `DataRetention` | `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS`, or keep | How long after a run finishes its data is deleted. See [retention](#retention). |
 | `MetadataRetention` | `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS`, or keep | How long after a run finishes the run and every row of it are deleted. See [retention](#retention). |
 | `MaxLockWaiters` | 100,000 | The most calls that may wait on one lock key. A call that would wait beyond it fails with `lock_failed` reason `waitlist_full`. |
 | `MaxLockConcurrency` | no maximum | The most concurrency a lock call may ask for. A call asking for more fails with `lock_failed` reason `concurrency_too_high`. |
 | `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and a started World releases what a stopped process left, once a minute. |
-| `SkipRecovery` | false | Leaves active runs alone when the World starts. See [recovery](#recovery). |
+| `DisableRecoverActiveRuns` | false | Leaves active runs alone when the World starts. See [recovery](#recovery). |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to the database's clock and `time.Now`. |
 
@@ -79,7 +79,7 @@ world, err := postgresworld.Open(ctx, postgresworld.Config{
 }, workflow.Registered())
 ```
 
-Without `EncryptionKeys` or `EncryptionKeyFunc`, the World reads the list from
+Without `EncryptionKeys` or `EncryptionKeyForRun`, the World reads the list from
 `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, a JSON array of `{"id", "from", "key"}`
 entries: `from` is an ISO 8601 time with `Z` or an offset, a `YYYY-MM-DD` date,
 or epoch milliseconds, and `key` is base64 or `null`. A malformed list makes
@@ -92,7 +92,7 @@ encrypted.
   a World that, once started, executes deliveries in process with
   `executor`, such as the application's `workflow.Registry`, or posts them to
   `Config.FlowURL` when `executor` is nil.
-- **`world.Start(ctx)`**: recovers active runs unless `Config.SkipRecovery`
+- **`world.Start(ctx)`**: recovers active runs unless `Config.DisableRecoverActiveRuns`
   (see [recovery](#recovery)), returning an error when it cannot list them,
   then executes deliveries in the background and enforces retention until
   `ctx` is cancelled or the World closes. `Close` stops it and waits for
@@ -260,7 +260,7 @@ make duplicate deliveries inert.
 `Start` queues a flow for every pending or running run before the World claims
 anything, so a run whose process exited before it queued the run's delivery
 resumes. A process that does not start its World recovers nothing, and
-`Config.SkipRecovery` turns recovery off.
+`Config.DisableRecoverActiveRuns` turns recovery off.
 
 Recovery leaves out a running run that is parked: one of spec 2 or later with a
 hook or an open wait, no pending or running step, no open wait that is due, and
@@ -349,8 +349,8 @@ the World at Postgres directly or use session pooling.
 ## Scaling
 
 Start the World in as many processes as needed. `SKIP LOCKED`
-gives each row to one process at a time. Size `Concurrency` to the work your
-workflow functions do, and the pool to roughly `Concurrency` plus your API traffic. Each
+gives each row to one process at a time. Size `QueueConcurrency` to the work your
+workflow functions do, and the pool to roughly `QueueConcurrency` plus your API traffic. Each
 World uses one extra connection for `LISTEN`.
 
 ## Security

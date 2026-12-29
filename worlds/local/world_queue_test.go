@@ -41,13 +41,13 @@ func payload(invoke worlds.WorkflowInvokePayload) worlds.QueuePayload {
 	return worlds.QueuePayload{WorkflowInvoke: &invoke}
 }
 
-// flow returns the QueueParams of invoke on the tests' workflow queue.
-func flow(invoke worlds.WorkflowInvokePayload) worlds.QueueParams {
-	return worlds.QueueParams{QueueName: testQueue, Message: payload(invoke)}
+// flow returns the QueueInput of invoke on the tests' workflow queue.
+func flow(invoke worlds.WorkflowInvokePayload) worlds.QueueInput {
+	return worlds.QueueInput{QueueName: testQueue, Message: payload(invoke)}
 }
 
-// flowWith returns the QueueParams of invoke with opts.
-func flowWith(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueParams {
+// flowWith returns the QueueInput of invoke with opts.
+func flowWith(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueInput {
 	input := flow(invoke)
 	input.Opts = opts
 	return input
@@ -57,10 +57,10 @@ func flowWith(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) wor
 // instead of the runtime, and retries failed deliveries at once.
 func queueWorld(t *testing.T, config Config, execute testExecutor) *World {
 	t.Helper()
-	if config.Dir == "" {
-		config.Dir = t.TempDir()
+	if config.DataDir == "" {
+		config.DataDir = t.TempDir()
 	}
-	config.SkipRecovery = true
+	config.DisableRecoverActiveRuns = true
 	world, err := Open(config, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +184,7 @@ func TestQueueLosesMessagesOnClose(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	deliveries := make(chan delivery, 10)
-	world := queueWorld(t, Config{Dir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+	world := queueWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		return worlds.QueueHandlerResult{}, nil
 	})
@@ -196,7 +196,7 @@ func TestQueueLosesMessagesOnClose(t *testing.T) {
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
-	queueWorld(t, Config{Dir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+	queueWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		return worlds.QueueHandlerResult{}, nil
 	})
@@ -267,7 +267,7 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_a"})},
 		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_b"})},
 	}
-	results, err := world.QueueBatch(context.Background(), worlds.QueueBatchParams{QueueName: testQueue, Items: items})
+	results, err := world.QueueBatch(context.Background(), worlds.QueueBatchInput{QueueName: testQueue, Items: items})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestQueueHandoffKeepsTheGateAndCoversWaitingFlows(t *testing.T) {
 func TestQueueSleepsDelaysWithoutASlot(t *testing.T) {
 	t.Parallel()
 	deliveries := make(chan delivery, 10)
-	world := queueWorld(t, Config{Concurrency: 1}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+	world := queueWorld(t, Config{QueueConcurrency: 1}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		return worlds.QueueHandlerResult{}, nil
 	})

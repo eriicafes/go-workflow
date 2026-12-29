@@ -53,7 +53,7 @@ func TestAWriterFallsBackWhenItsSocketFails(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	input := worlds.StreamsCreateWriteSessionOptions{RunID: "wrun_failed", Name: "failed", WriterID: worlds.NewWriterID()}
+	input := worlds.StreamsCreateWriteSessionInput{RunID: "wrun_failed", Name: "failed", WriterID: worlds.NewWriterID()}
 	direct, _ := worlds.CreateStreamWriteSession(ctx, world, input)
 	fallback := &countingWriter{StreamWriteSession: direct}
 	target, err := URL(server.URL)
@@ -77,7 +77,7 @@ func TestAWriterFallsBackWhenItsSocketFails(t *testing.T) {
 	if fallback.writes.Load() != before+1 {
 		t.Fatal("write on a failed socket did not reach the fallback")
 	}
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: input.RunID, Name: input.Name})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: input.RunID, Name: input.Name})
 	if err != nil || len(chunks.Data) == 0 || string(chunks.Data[len(chunks.Data)-1].Data) != "after" {
 		t.Fatalf("stream after a failed socket = %#v err=%v", chunks, err)
 	}
@@ -155,7 +155,7 @@ func TestAWriterWaitsOutARateLimit(t *testing.T) {
 		if err := writer.Close(ctx); err != nil || fallback.closes.Load() != 1 {
 			t.Fatalf("close = %v with %d fallback closes, want it through the fallback", err, fallback.closes.Load())
 		}
-		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: "wrun_budget", Name: "out"})
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: "wrun_budget", Name: "out"})
 		if err != nil || !chunks.Done || len(chunks.Data) < 2 || string(chunks.Data[len(chunks.Data)-2].Data) != "kept" || string(chunks.Data[len(chunks.Data)-1].Data) != "after" {
 			t.Fatalf("stream = %#v err=%v, want both writes stored once, in order", chunks, err)
 		}
@@ -317,7 +317,7 @@ func (s *scriptedSocket) open(t *testing.T, world worlds.World, runID worlds.Run
 		}
 	}))
 	t.Cleanup(server.Close)
-	input := worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()}
+	input := worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()}
 	direct, err := worlds.CreateStreamWriteSession(ctx, world, input)
 	if err != nil {
 		t.Fatal(err)

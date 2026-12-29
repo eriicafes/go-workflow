@@ -19,26 +19,26 @@ import (
 // one blob, so one write stores them together.
 type Snapshots interface {
 	// SnapshotsSave stores a run's snapshot, replacing the one it had.
-	SnapshotsSave(context.Context, SnapshotsSaveParams) error
+	SnapshotsSave(context.Context, SnapshotsSaveInput) error
 	// SnapshotsLoad returns a run's snapshot, or nil when it has none.
-	SnapshotsLoad(context.Context, SnapshotsLoadParams) (*Snapshot, error)
+	SnapshotsLoad(context.Context, SnapshotsLoadInput) (*Snapshot, error)
 	// SnapshotsDelete deletes a run's snapshot. Deleting a snapshot that
 	// does not exist succeeds.
-	SnapshotsDelete(context.Context, SnapshotsDeleteParams) error
+	SnapshotsDelete(context.Context, SnapshotsDeleteInput) error
 }
 
 type (
-	// SnapshotsSaveParams holds the arguments to SnapshotsSave.
-	SnapshotsSaveParams struct {
+	// SnapshotsSaveInput holds the arguments to SnapshotsSave.
+	SnapshotsSaveInput struct {
 		RunID RunID
 		Snapshot
 	}
-	// SnapshotsLoadParams holds the arguments to SnapshotsLoad.
-	SnapshotsLoadParams struct {
+	// SnapshotsLoadInput holds the arguments to SnapshotsLoad.
+	SnapshotsLoadInput struct {
 		RunID RunID
 	}
-	// SnapshotsDeleteParams holds the arguments to SnapshotsDelete.
-	SnapshotsDeleteParams struct {
+	// SnapshotsDeleteInput holds the arguments to SnapshotsDelete.
+	SnapshotsDeleteInput struct {
 		RunID RunID
 	}
 	// Snapshot is a run's virtual machine snapshot: its opaque data and its

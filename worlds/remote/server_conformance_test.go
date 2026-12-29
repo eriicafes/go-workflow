@@ -89,7 +89,7 @@ func TestServerRunsAWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	runID := worlds.RunID(run.ID())
-	attributes, err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesParams{RunID: runID, Changes: []worlds.AttributeChange{{Key: "owner", Value: new("ada")}}})
+	attributes, err := world.RunsSetAttributes(ctx, worlds.RunsSetAttributesInput{RunID: runID, Changes: []worlds.AttributeChange{{Key: "owner", Value: new("ada")}}})
 	if err != nil || attributes.Attributes["owner"] != "ada" {
 		t.Fatalf("attributes = %v, err = %v", attributes, err)
 	}
@@ -107,19 +107,19 @@ func TestServerRunsAWorkflow(t *testing.T) {
 	}
 
 	missing := worlds.NewRunID()
-	runs, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyParams{RunIDs: []worlds.RunID{missing, runID}})
+	runs, err := worlds.GetRuns(ctx, world, worlds.RunsGetManyInput{RunIDs: []worlds.RunID{missing, runID}})
 	if err != nil || len(runs) != 2 || runs[0] != nil || runs[1] == nil || runs[1].RunID != runID {
 		t.Fatalf("runs = %v, err = %v", runs, err)
 	}
-	none, err := world.RunsList(ctx, worlds.RunsListParams{Status: []worlds.Status{}})
+	none, err := world.RunsList(ctx, worlds.RunsListInput{Status: []worlds.Status{}})
 	if err != nil || len(none.Data) != 0 {
 		t.Fatalf("runs of no status = %v, err = %v", none.Data, err)
 	}
-	listed, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{WorkflowName: runs[1].WorkflowName, Status: []worlds.Status{worlds.StatusCompleted}})
+	listed, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListInput{WorkflowName: runs[1].WorkflowName, Status: []worlds.Status{worlds.StatusCompleted}})
 	if err != nil || !slices.ContainsFunc(listed.Data, func(run worlds.AnalyticsRun) bool { return run.RunID == runID }) {
 		t.Fatalf("completed runs = %v, err = %v", listed.Data, err)
 	}
-	cancelled, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyRequest{RunIDs: []worlds.RunID{missing, runID}})
+	cancelled, err := worlds.CancelRuns(ctx, world, worlds.RunsCancelManyInput{RunIDs: []worlds.RunID{missing, runID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestServerStreams(t *testing.T) {
 	name := "strm_" + string(runID)
 	written := make(chan error, 1)
 	go func() {
-		session, err := world.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: name, WriterID: worlds.NewWriterID()})
+		session, err := world.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: name, WriterID: worlds.NewWriterID()})
 		for index := 0; index < 5 && err == nil; index++ {
 			err = session.Write(ctx, index, [][]byte{fmt.Append(nil, index)})
 			time.Sleep(10 * time.Millisecond)
@@ -172,7 +172,7 @@ func TestServerStreams(t *testing.T) {
 		for index := start; index < 5; index++ {
 			want = append(want, fmt.Sprint(index))
 		}
-		input := worlds.StreamsGetChunksOptions{RunID: runID, Name: name, StartIndex: start, Wait: time.Second}
+		input := worlds.StreamsGetChunksInput{RunID: runID, Name: name, StartIndex: start, Wait: time.Second}
 		for {
 			page, err := world.StreamsGetChunks(ctx, input)
 			if err != nil {
@@ -198,21 +198,21 @@ func TestServerStreams(t *testing.T) {
 func TestServerNamesItsErrors(t *testing.T) {
 	world := connectServer(t)
 	ctx := t.Context()
-	if _, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.NewRunID()}); !errors.Is(err, worlds.ErrRunNotFound) {
+	if _, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.NewRunID()}); !errors.Is(err, worlds.ErrRunNotFound) {
 		t.Errorf("a missing run: %v", err)
 	}
 	runID := worlds.NewRunID()
-	create := worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "errors", Input: []byte("[]")}
+	create := worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "errors", Input: []byte("[]")}
 	if _, err := world.EventsCreateRun(ctx, create); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_missing"}); !errors.Is(err, worlds.ErrStepNotFound) {
+	if _, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_missing"}); !errors.Is(err, worlds.ErrStepNotFound) {
 		t.Errorf("a missing step: %v", err)
 	}
-	if _, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: worlds.EventIDForSlot(99)}); !errors.Is(err, worlds.ErrEventNotFound) {
+	if _, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: worlds.EventIDForSlot(99)}); !errors.Is(err, worlds.ErrEventNotFound) {
 		t.Errorf("a missing event: %v", err)
 	}
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: "wrun_not_a_ulid", WorkflowName: "errors"}); !errors.Is(err, worlds.ErrEventInvalid) {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: "wrun_not_a_ulid", WorkflowName: "errors"}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Errorf("an invalid run ID: %v", err)
 	}
 	if _, err := world.EventsCreateRun(ctx, create); !errors.Is(err, worlds.ErrRunAlreadyExists) {
@@ -225,12 +225,12 @@ func TestServerNamesItsErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: data}})
+	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_a", Data: data}})
 	expired, ok := errors.AsType[*worlds.RunExpiredError](err)
 	if !ok || !errors.Is(err, worlds.ErrEntityConflict) || expired.RunID != runID || expired.RunStatus != worlds.StatusCancelled {
 		t.Errorf("a step of a finished run: %v (%+v)", err, expired)
 	}
-	if _, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
+	if _, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
 		t.Errorf("no runs to delete the data of: %v", err)
 	}
 }

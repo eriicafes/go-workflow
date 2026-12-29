@@ -407,7 +407,7 @@ func TestProxyCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	useOIDCToken(world, "test-oidc")
-	_, _ = world.StepsGet(context.Background(), worlds.StepsGetParams{RunID: "wrun_1", StepID: "step_1"})
+	_, _ = world.StepsGet(context.Background(), worlds.StepsGetInput{RunID: "wrun_1", StepID: "step_1"})
 	if header.Get("Authorization") != "Bearer vercel-token" || header.Get("X-Vercel-Project-Id") != "prj_1" || header.Get("X-Vercel-Team-Id") != "team_1" || header.Get("X-Vercel-Environment") != "preview" || header.Get("X-Vercel-Trusted-Oidc-Idp-Token") != "" {
 		t.Fatalf("proxy headers = %v", header)
 	}
@@ -450,10 +450,10 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	world := all[0]
 	ctx := context.WithValue(context.Background(), requestIDKey{}, "iad1::abc-123")
 	runID := worlds.NewRunID()
-	if err := worlds.StartRun(ctx, world, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
+	if err := worlds.StartRun(ctx, world, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
 		t.Fatal(err)
 	}
 	payload, err := worlds.EncodeErrorPayload(worlds.ErrMaxEventsExceeded, worlds.PayloadOptions{})
@@ -464,10 +464,10 @@ func TestRunFailedKeepsItsErrorCodeAndRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunFailed, Data: data}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunFailed, Data: data}}); err != nil {
 		t.Fatal(err)
 	}
-	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
+	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +494,7 @@ func TestRunsCreatedInARegionAreRoutedThere(t *testing.T) {
 	if region, ok := world.RegionForRunID(runID); !ok || region != RegionSYD1 {
 		t.Fatalf("run %s region = %s, %t", runID, region, ok)
 	}
-	if err := worlds.StartRun(ctx, world, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
+	if err := worlds.StartRun(ctx, world, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
 		t.Fatal(err)
 	}
 	if region := messageRegion(runID); region != RegionSYD1 {
@@ -513,14 +513,14 @@ func TestRunFilterRefusals(t *testing.T) {
 	worldsList, _, _ := newWorlds(t, 1)
 	world, ctx := worldsList[0], context.Background()
 	statuses := []worlds.Status{worlds.StatusRunning, worlds.StatusCompleted}
-	if _, err := world.RunsList(ctx, worlds.RunsListParams{Status: statuses}); !errors.Is(err, worlds.ErrInvalidArgument) {
+	if _, err := world.RunsList(ctx, worlds.RunsListInput{Status: statuses}); !errors.Is(err, worlds.ErrInvalidArgument) {
 		t.Fatalf("RunsList by two statuses: %v", err)
 	}
-	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{Status: statuses}); !errors.Is(err, worlds.ErrInvalidArgument) {
+	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListInput{Status: statuses}); !errors.Is(err, worlds.ErrInvalidArgument) {
 		t.Fatalf("analytics RunsList by two statuses: %v", err)
 	}
 	start := time.Now()
-	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListParams{StartTime: &start}); !errors.Is(err, worlds.ErrInvalidArgument) {
+	if _, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListInput{StartTime: &start}); !errors.Is(err, worlds.ErrInvalidArgument) {
 		t.Fatalf("analytics RunsList with one bound: %v", err)
 	}
 }
@@ -614,7 +614,7 @@ func TestWorkflowsRunEndToEndEncrypted(t *testing.T) {
 	t.Setenv("VERCEL_PROJECT_ID", "prj_e2e")
 	all, queue, backend := newWorlds(t, 1)
 	runEndToEnd(t, all[0], queue, 20*time.Second)
-	runs, err := backend.store.RunsList(context.Background(), worlds.RunsListParams{})
+	runs, err := backend.store.RunsList(context.Background(), worlds.RunsListInput{})
 	if err != nil || len(runs.Data) != 1 {
 		t.Fatalf("runs = %#v err=%v", runs, err)
 	}
@@ -700,13 +700,13 @@ func TestStreamsRunEndToEndEncrypted(t *testing.T) {
 	// encrypted, written by its step.
 	checkStreams := func(runID string) {
 		t.Helper()
-		names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: worlds.RunID(runID)})
+		names, err := world.StreamsList(ctx, worlds.StreamsListInput{RunID: worlds.RunID(runID)})
 		if err != nil || len(names) != 2 {
 			t.Fatalf("streams = %q, %v", names, err)
 		}
 		prefixes := map[worlds.PayloadPrefix]bool{}
 		for _, name := range names {
-			chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: worlds.RunID(runID), Name: name})
+			chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: worlds.RunID(runID), Name: name})
 			if err != nil || len(chunks.Data) == 0 {
 				t.Fatalf("%s = %+v, %v", name, chunks, err)
 			}
@@ -778,7 +778,7 @@ func TestRunInputSurvivesReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	for {
-		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: "mailbox:948721655"}); err == nil {
+		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "mailbox:948721655"}); err == nil {
 			break
 		}
 		if ctx.Err() != nil {
@@ -791,7 +791,7 @@ func TestRunInputSurvivesReplay(t *testing.T) {
 	}
 	output, err := run.Value(ctx)
 	if err != nil || output != "hello" {
-		events, _ := world.EventsList(context.Background(), worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+		events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 		for _, event := range events.Data {
 			t.Logf("%s %s %s %s", event.EventID, event.EventType, event.CorrelationID, event.Data)
 		}
@@ -849,11 +849,11 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 	}
 	token := "e2e-" + run.ID()
 	for {
-		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token}); err == nil {
+		if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token}); err == nil {
 			break
 		}
 		if ctx.Err() != nil {
-			events, _ := world.EventsList(context.Background(), worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+			events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 			for _, event := range events.Data {
 				t.Logf("%s %s %s %s", event.EventID, event.EventType, event.CorrelationID, event.Data)
 			}
@@ -866,7 +866,7 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 	}
 	output, err := run.Value(ctx)
 	if err != nil {
-		events, _ := world.EventsList(context.Background(), worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+		events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 		for _, event := range events.Data {
 			t.Logf("%s %s %s %s", event.EventID, event.EventType, event.CorrelationID, event.Data)
 		}
@@ -905,7 +905,7 @@ func runEndToEnd(t *testing.T, world *World, queue *fakeVQS, timeout time.Durati
 	}
 
 	// The backend kept the wait's resume time only.
-	events, err := world.EventsList(ctx, worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1027,7 +1027,7 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 	waited := false
 	for _, run := range runs {
 		output, err := run.Value(ctx)
-		events, _ := world.EventsList(context.Background(), worlds.EventsListParams{RunID: worlds.RunID(run.ID())})
+		events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
 		if err != nil || !output.Released || output.FencingToken == 0 {
 			for _, event := range events.Data {
 				t.Logf("%s %s %s %s", event.EventID, event.EventType, event.CorrelationID, event.Data)
@@ -1210,7 +1210,7 @@ func TestEncryptionKeysMatchWorldVercel(t *testing.T) {
 	// the deployment the run is pinned to.
 	t.Setenv("VERCEL", "")
 	pinned := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: pinned, WorkflowName: "flow", Input: []byte(`[1]`), DeploymentID: "dpl_other"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: pinned, WorkflowName: "flow", Input: []byte(`[1]`), DeploymentID: "dpl_other"}); err != nil {
 		t.Fatal(err)
 	}
 	calls = 1

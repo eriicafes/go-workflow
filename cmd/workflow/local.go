@@ -123,7 +123,7 @@ type localBuild struct {
 	Addr string
 	// BaseURL is the World's localworld.Config.BaseURL.
 	BaseURL string
-	// DataDir is the World's localworld.Config.Dir.
+	// DataDir is the World's localworld.Config.DataDir.
 	DataDir string
 	// Loopback reports whether only this machine reaches Addr.
 	Loopback bool
@@ -221,7 +221,7 @@ func run() error {
 	}
 	defer listener.Close()
 	registry := workflow.Registered()
-	world, err := localworld.Open(localworld.Config{Dir: dataDir, BaseURL: baseURL}, registry)
+	world, err := localworld.Open(localworld.Config{DataDir: dataDir, BaseURL: baseURL}, registry)
 	if err != nil {
 		return err
 	}

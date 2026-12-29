@@ -58,7 +58,7 @@ The server holds only the World, and executes each delivery with a
 `remoteworld.Executor`, which posts it to the app's flow route:
 
 ```go
-world, err := localworld.Open(localworld.Config{Dir: ".workflow-data"}, remoteworld.Executor{
+world, err := localworld.Open(localworld.Config{DataDir: ".workflow-data"}, remoteworld.Executor{
 	FlowURL: remoteworld.FlowURLString("https://app.internal/.well-known/workflow/v1/flow"),
 	Token:   token,
 })

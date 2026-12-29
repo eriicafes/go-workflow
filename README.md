@@ -130,7 +130,7 @@ database in a local directory and delivers work in-process, so it needs no
 database server or worker.
 
 ```go
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
+world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, workflow.Registered())
 if err != nil {
 	log.Fatal(err)
 }
@@ -179,7 +179,7 @@ Any number of application and worker processes share one database. `Start`
 executes deliveries in the background until ctx ends or the World closes.
 
 ```go
-world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: "https://app.example.com", URL: os.Getenv("DATABASE_URL")}, workflow.Registered())
+world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: "https://app.example.com", ConnectionString: os.Getenv("DATABASE_URL")}, workflow.Registered())
 if err != nil {
 	log.Fatal(err)
 }

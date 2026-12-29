@@ -49,7 +49,7 @@ func TestALargeStreamWriteTakesSeveralTransactions(t *testing.T) {
 	ctx := context.Background()
 	table := &streamTable{items: map[string]map[string]ddb.AttributeValue{}, failing: true, allow: 3}
 	world := dynamoWorld(t, table, "workflow")
-	input := worlds.StreamsCreateWriteSessionOptions{RunID: runLimits, Name: "out", WriterID: "wrtr_1"}
+	input := worlds.StreamsCreateWriteSessionInput{RunID: runLimits, Name: "out", WriterID: "wrtr_1"}
 	var chunks [][]byte
 	for index := range 1000 {
 		chunks = append(chunks, fmt.Append(nil, index))

@@ -40,7 +40,7 @@ func main() {
 
 	port := cmp.Or(os.Getenv("PORT"), "8080")
 	world, err := localworld.Open(localworld.Config{
-		Dir:     ".workflows",
+		DataDir: ".workflows",
 		BaseURL: cmp.Or(os.Getenv("WORKFLOW_BASE_URL"), "http://localhost:"+port),
 	}, workflow.Registered())
 	if err != nil {

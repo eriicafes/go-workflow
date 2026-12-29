@@ -24,7 +24,7 @@ var streamResendBase = 500 * time.Millisecond
 type streamWriter struct {
 	worlds.StreamWriteSession
 	client  *Client
-	input   worlds.StreamsCreateWriteSessionOptions
+	input   worlds.StreamsCreateWriteSessionInput
 	dedupes bool
 }
 

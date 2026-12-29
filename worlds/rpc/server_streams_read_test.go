@@ -20,10 +20,10 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "stream"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "stream"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("a"), []byte("b")}}); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(NewServer(world))
@@ -40,13 +40,13 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 	if frame := <-frames; frame.meta["type"] != "chunks" || frame.meta["index"] != uint64(1) || !reflect.DeepEqual(frame.chunks, [][]byte{[]byte("b")}) {
 		t.Fatalf("first frame = %#v", frame)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("c")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("c")}); err != nil {
 		t.Fatal(err)
 	}
 	if frame := <-frames; frame.meta["type"] != "chunks" || frame.meta["index"] != uint64(2) || !reflect.DeepEqual(frame.chunks, [][]byte{[]byte("c")}) {
 		t.Fatalf("live frame = %#v", frame)
 	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: "out"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: "out"}); err != nil {
 		t.Fatal(err)
 	}
 	select {

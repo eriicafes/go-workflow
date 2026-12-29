@@ -263,7 +263,7 @@ func GetHook[T any](ctx context.Context, token string) (*Hook[T], bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
+	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
 	if err != nil {
 		if _, ok := errors.AsType[*worlds.HookNotFoundError](err); ok {
 			return nil, false, nil
@@ -304,7 +304,7 @@ func resumeHook[T any](ctx context.Context, token string, value T, resumeID stri
 	ctx, span := runtime.StartHookResumeSpan(ctx, token)
 	defer func() { runtime.EndHookResumeSpan(span, err) }()
 	span.SetAttributes(attribute.String("workflow.hook.resume_id", resumeID))
-	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
+	hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
 	if err != nil {
 		return err
 	}

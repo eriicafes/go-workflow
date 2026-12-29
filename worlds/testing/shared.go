@@ -26,7 +26,7 @@ func conformConcurrentAppends(t *testing.T, a, b worlds.World) {
 		group.Go(func() {
 			for i := range perWriter {
 				correlation := fmt.Sprintf("wait_%d_%d", writer, i)
-				if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: correlation, Data: conformWaitData}}); err != nil {
+				if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: correlation, Data: conformWaitData}}); err != nil {
 					errs <- err
 				}
 			}
@@ -53,7 +53,7 @@ func conformConcurrentAppends(t *testing.T, a, b worlds.World) {
 			seen[event.CorrelationID] = true
 		}
 	}
-	run, err := b.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+	run, err := b.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 	if err != nil || run.RunID != runID {
 		t.Fatalf("run from second instance = %#v err=%v", run, err)
 	}
@@ -89,7 +89,7 @@ func conformConcurrentHookClaims(t *testing.T, a, b worlds.World) {
 	if winners != 1 {
 		t.Fatalf("winners = %d, want 1", winners)
 	}
-	hook, err := b.HooksGetByToken(context.Background(), worlds.HooksGetByTokenParams{Token: token})
+	hook, err := b.HooksGetByToken(context.Background(), worlds.HooksGetByTokenInput{Token: token})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func conformConcurrentHookClaims(t *testing.T, a, b worlds.World) {
 func conformSharedStreams(t *testing.T, a, b worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, a, "shared_stream")
-	input := worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()}
+	input := worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: "out", WriterID: worlds.NewWriterID()}
 	first, err := worlds.CreateStreamWriteSession(ctx, a, input)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func conformSharedStreams(t *testing.T, a, b worlds.World) {
 		time.Sleep(100 * time.Millisecond)
 		_ = second.Write(context.Background(), 0, [][]byte{[]byte("y")})
 	}()
-	chunks, err := a.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out", Cursor: "1", Wait: 10 * time.Second})
+	chunks, err := a.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out", Cursor: "1", Wait: 10 * time.Second})
 	if err != nil || len(chunks.Data) != 1 || string(chunks.Data[0].Data) != "y" {
 		t.Fatalf("chunks of the second instance's writer = %#v err=%v", chunks, err)
 	}
@@ -138,7 +138,7 @@ func conformSharedStreams(t *testing.T, a, b worlds.World) {
 		t.Fatal(err)
 	}
 	conformExpectDropped(t, second.Write(ctx, 1, [][]byte{[]byte("z")}), "write after another instance closed the stream")
-	info, err := b.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "out"})
+	info, err := b.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: "out"})
 	if err != nil || !info.Done || info.TailIndex != 1 {
 		t.Fatalf("stream info from second instance = %#v err=%v", info, err)
 	}
@@ -155,7 +155,7 @@ func conformSDKSharedDeleteData(t *testing.T, a, b worlds.World) {
 			runID := sdkRetentionRun(t, a, nil, nil)
 			correlated := func(t *testing.T) []worlds.Event {
 				t.Helper()
-				page, err := a.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runID, CorrelationID: "step_001"})
+				page, err := a.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "step_001"})
 				if err != nil || len(page.Data) != 2 {
 					t.Fatalf("step events = %+v err = %v", page.Data, err)
 				}
@@ -170,7 +170,7 @@ func conformSDKSharedDeleteData(t *testing.T, a, b worlds.World) {
 				data = worlds.DataRunCompleted{Output: sdkRunOutput}
 			}
 			conformAppend(t, b, runID, end, "", data)
-			deleted, err := b.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runID}})
+			deleted, err := b.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runID}})
 			if err != nil || deleted.Results[0].Outcome != worlds.DeleteDataDeleted {
 				t.Fatalf("deletion = %+v err = %v", deleted, err)
 			}
@@ -214,7 +214,7 @@ func conformSDKSharedResumes(t *testing.T, a, b worlds.World) {
 	payload := []byte(`[1,2,3]`)
 	resume := func(world worlds.World, runID worlds.RunID) (worlds.EventResult, error) {
 		data, _ := worlds.EncodeHookReceived(payload, "test-workflow")
-		return world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: sdkHookID("hook_1", runID), Data: data}, ResumeID: "resume_1", ResumePayloadDigest: worlds.ResumeDigest(payload)})
+		return world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookReceived, CorrelationID: sdkHookID("hook_1", runID), Data: data}, ResumeID: "resume_1", ResumePayloadDigest: worlds.ResumeDigest(payload)})
 	}
 	t.Run("the resume's own position", func(t *testing.T) {
 		runID := setup(t)
@@ -222,7 +222,7 @@ func conformSDKSharedResumes(t *testing.T, a, b worlds.World) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		event, err := b.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: result.EventID})
+		event, err := b.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: result.EventID})
 		if err != nil || result.EventType != worlds.EventTypeHookReceived || event.EventType != worlds.EventTypeHookReceived || event.ResumeID != "resume_1" {
 			t.Fatalf("resume = %+v, stored %+v err = %v", result, event, err)
 		}
@@ -253,7 +253,7 @@ func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 	ctx := context.Background()
 	attrSet := func(world worlds.World, runID worlds.RunID, value string, count int) error {
 		data, _ := worlds.MarshalEventData(worlds.EventTypeAttrSet, worlds.DataAttrSet{Changes: []worlds.AttributeChange{{Key: "k", Value: &value}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterWorkflow}})
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}, InBand: true, ExpectedSeqInBand: new(count)})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}, InBand: true, ExpectedSeqInBand: new(count)})
 		return err
 	}
 	superseded := func(t *testing.T, err error, count int) {
@@ -268,7 +268,7 @@ func conformSDKSharedInBandFence(t *testing.T, a, b worlds.World) {
 		if err := attrSet(a, runID, "one", 1); err != nil {
 			t.Fatal(err)
 		}
-		if page, err := b.EventsList(ctx, worlds.EventsListParams{RunID: runID}); err != nil || page.Snapshot.SeqInBand != 2 {
+		if page, err := b.EventsList(ctx, worlds.EventsListInput{RunID: runID}); err != nil || page.Snapshot.SeqInBand != 2 {
 			t.Fatalf("snapshot from the other instance = %+v err = %v", page.Snapshot, err)
 		}
 		superseded(t, attrSet(b, runID, "stale", 1), 2)

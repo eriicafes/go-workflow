@@ -15,12 +15,12 @@ import (
 )
 
 func TestRPCClassifiesMissingWorldRecordsAsNotFound(t *testing.T) {
-	assertRPCError(t, rpcResponseOf(t, NewServer(testsupport.New(t, nil)), "runs.get", worlds.RunsGetParams{RunID: "wrun_missing"}), "not_found")
+	assertRPCError(t, rpcResponseOf(t, NewServer(testsupport.New(t, nil)), "runs.get", worlds.RunsGetInput{RunID: "wrun_missing"}), "not_found")
 }
 
 func TestRPCCarriesThrottling(t *testing.T) {
 	client := newInMemoryClient(throttledWorld{testsupport.New(t, nil, testsupport.HoldQueue())})
-	_, err := client.RunsDeleteDataMany(context.Background(), worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{"wrun_1"}})
+	_, err := client.RunsDeleteDataMany(context.Background(), worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{"wrun_1"}})
 	var throttle *worlds.ThrottleError
 	if !errors.As(err, &throttle) || throttle.After != 3*time.Second {
 		t.Fatalf("throttled error = %v", err)
@@ -31,7 +31,7 @@ func TestRPCFailuresCarryEveryErrorOfTheirChain(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
 	cancel := func(refusal error) error {
-		_, err := newInMemoryClient(refusingWorld{World: world, err: refusal}).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_x", Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
+		_, err := newInMemoryClient(refusingWorld{World: world, err: refusal}).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_x", Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
 		return err
 	}
 
@@ -83,7 +83,7 @@ func TestRPCBatchItemsCarryTheirFailure(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
 	refused := refusingBatchWorld{world, &worlds.RunExpiredError{RunStatus: worlds.StatusCompleted}}
-	input := worlds.EventsCreateBatchParams{RunID: "wrun_1", Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeRunCancelled}}}
+	input := worlds.EventsCreateBatchInput{RunID: "wrun_1", Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeRunCancelled}}}
 	var output eventsCreateBatchOutput
 	if err := cbor.Unmarshal(rpcOutput(t, NewServer(refused), "events.createBatch", input), &output); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ type refusingBatchWorld struct {
 	err error
 }
 
-func (w refusingBatchWorld) EventsCreateBatch(context.Context, worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func (w refusingBatchWorld) EventsCreateBatch(context.Context, worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	return worlds.EventBatchResult{Results: []worlds.EventBatchItemResult{{Err: w.err}}}, nil
 }
 
@@ -115,7 +115,7 @@ func (w refusingBatchWorld) EventsCreateBatch(context.Context, worlds.EventsCrea
 
 type throttledWorld struct{ *testsupport.AppendOnlyWorld }
 
-func (throttledWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
+func (throttledWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
 	return worlds.RunsDeleteDataManyResult{}, &worlds.ThrottleError{Cause: errors.New("busy"), After: 3 * time.Second}
 }
 
@@ -126,6 +126,6 @@ type refusingWorld struct {
 	err error
 }
 
-func (w refusingWorld) EventsCreate(context.Context, worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (w refusingWorld) EventsCreate(context.Context, worlds.EventsCreateInput) (worlds.EventResult, error) {
 	return worlds.EventResult{}, w.err
 }

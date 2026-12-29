@@ -216,7 +216,7 @@ func conformRunID(string) worlds.RunID {
 func conformCreateRun(t *testing.T, world worlds.World, prefix string) worlds.RunID {
 	t.Helper()
 	runID := conformRunID(prefix)
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "conformance", Input: []byte(`"input"`)}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "conformance", Input: []byte(`"input"`)}); err != nil {
 		t.Fatalf("EventsCreateRun: %v", err)
 	}
 	return runID
@@ -224,7 +224,7 @@ func conformCreateRun(t *testing.T, world worlds.World, prefix string) worlds.Ru
 
 func conformAppend(t *testing.T, world worlds.World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) worlds.EventResult {
 	t.Helper()
-	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, eventType, correlationID, data)})
+	result, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, eventType, correlationID, data)})
 	if err != nil {
 		t.Fatalf("EventsCreate(%s %s): %v", eventType, correlationID, err)
 	}
@@ -247,7 +247,7 @@ func conformCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, c
 func conformTryCompleteWait(t *testing.T, world worlds.World, runID worlds.RunID, correlationID string, data any) (worlds.EventResult, error) {
 	t.Helper()
 	seqInBand := conformSnapshot(t, world, runID).SeqInBand
-	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCompleted, correlationID, data), InBand: true, ExpectedSeqInBand: new(seqInBand)})
+	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeWaitCompleted, correlationID, data), InBand: true, ExpectedSeqInBand: new(seqInBand)})
 }
 
 // conformReceived returns hook_received Data carrying value as its payload.
@@ -312,7 +312,7 @@ func conformAllEvents(t *testing.T, world worlds.World, runID worlds.RunID) []wo
 	var events []worlds.Event
 	var cursor worlds.PaginationOptions
 	for {
-		page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID, Pagination: cursor})
+		page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID, Pagination: cursor})
 		if err != nil {
 			t.Fatalf("EventsList: %v", err)
 		}
@@ -335,7 +335,7 @@ func conformHookData(token string, webhook bool, retention time.Duration) worlds
 
 func conformClaim(world worlds.World, runID worlds.RunID, hookID worlds.HookID, token string, force bool) (worlds.EventResult, error) {
 	data, _ := worlds.MarshalEventData(worlds.EventTypeHookCreated, worlds.DataHookCreated{Token: token, Force: force, Metadata: []byte("meta")})
-	return world.EventsCreate(context.Background(), worlds.EventsCreateParams{
+	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{
 		RunID: runID,
 		Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: string(hookID), Data: data},
 	})

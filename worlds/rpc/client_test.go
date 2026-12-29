@@ -45,14 +45,14 @@ func TestHTTPClientCachesItsSpec(t *testing.T) {
 func TestHTTPClientReadsStreamsFromAChunkIndex(t *testing.T) {
 	world := testsupport.New(t, nil)
 	ctx := context.Background()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runStream, WorkflowName: "stream"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runStream, WorkflowName: "stream"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runStream, Name: "s", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runStream, Name: "s", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c")}}); err != nil {
 		t.Fatal(err)
 	}
 	client := newInMemoryClient(world)
-	chunks, err := client.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runStream, Name: "s", StartIndex: -2})
+	chunks, err := client.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runStream, Name: "s", StartIndex: -2})
 	if err != nil || len(chunks.Data) != 2 || chunks.Data[0].Index != 1 || string(chunks.Data[1].Data) != "c" {
 		t.Fatalf("last two chunks over HTTP = %#v err=%v", chunks, err)
 	}
@@ -67,7 +67,7 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 	defer server.Close()
 	client := NewClient(server.URL + httpPrefix)
 
-	result, err := client.LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a", DeploymentID: "dpl_a"})
+	result, err := client.LocksTick(ctx, worlds.LocksTickInput{ID: "tick_a", DeploymentID: "dpl_a"})
 	want := worlds.LocksTickResult{
 		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_a", CorrelationID: "lock_1", FencingToken: 3, WorkflowName: "w", DeploymentID: "dpl_a"}},
 		Next:         &worlds.LockTickRef{ID: "tick_a", At: next},
@@ -80,7 +80,7 @@ func TestHTTPClientRunsTheServersLockTicks(t *testing.T) {
 	defer plain.Close()
 	unsupported := httptest.NewServer(NewServer(untickedWorld{plain}))
 	defer unsupported.Close()
-	if _, err := NewClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickParams{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
+	if _, err := NewClient(unsupported.URL+httpPrefix).LocksTick(ctx, worlds.LocksTickInput{ID: "tick_a"}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("LocksTick of a World without ticks = %v, want errors.ErrUnsupported", err)
 	}
 }
@@ -98,7 +98,7 @@ func TestHTTPClientReturnsALockClaimsTooEarlyDetails(t *testing.T) {
 	server := httptest.NewServer(NewServer(world))
 	defer server.Close()
 
-	_, err := NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
+	_, err := NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_a"})
 	got, ok := errors.AsType[*worlds.TooEarlyError](err)
 	if !ok || !reflect.DeepEqual(got, early) {
 		t.Fatalf("EventsCreate = %#v, want %#v", err, early)
@@ -112,7 +112,7 @@ func TestHTTPClientReturnsALockRefusalByItsCode(t *testing.T) {
 	server := httptest.NewServer(NewServer(world))
 	defer server.Close()
 
-	_, err := NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
+	_, err := NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_a"})
 	got, ok := errors.AsType[*worlds.LockRefusedError](err)
 	if !ok || *got != *refused || !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("EventsCreate = %#v, want %#v matching ErrEventInvalid", err, refused)
@@ -127,7 +127,7 @@ func TestSDKTooEarlyCarriesTheLockTickOfAWaitingCall(t *testing.T) {
 	} {
 		world := earlyWorld{AppendOnlyWorld: testsupport.New(t, nil), err: early}
 		server := httptest.NewServer(NewServer(world))
-		_, err := NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: "wrun_a"})
+		_, err := NewClient(server.URL+httpPrefix).EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: "wrun_a"})
 		server.Close()
 		world.Close()
 		got, ok := errors.AsType[*worlds.TooEarlyError](err)
@@ -208,7 +208,7 @@ type tickingWorld struct {
 	next time.Time
 }
 
-func (w tickingWorld) LocksTick(_ context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
+func (w tickingWorld) LocksTick(_ context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
 	return worlds.LocksTickResult{
 		LockHandoffs: []worlds.LockHandoff{{RunID: "wrun_a", CorrelationID: "lock_1", FencingToken: 3, WorkflowName: "w", DeploymentID: input.DeploymentID}},
 		Next:         &worlds.LockTickRef{ID: input.ID, At: w.next},
@@ -234,7 +234,7 @@ type earlyWorld struct {
 	err error
 }
 
-func (w earlyWorld) EventsCreate(context.Context, worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (w earlyWorld) EventsCreate(context.Context, worlds.EventsCreateInput) (worlds.EventResult, error) {
 	return worlds.EventResult{}, w.err
 }
 

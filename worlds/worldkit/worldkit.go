@@ -91,7 +91,7 @@ func webhookHandler(world worlds.World) http.Handler {
 		ctx, span := runtime.StartHookResumeSpan(r.Context(), token)
 		var err error
 		defer func() { runtime.EndHookResumeSpan(span, err) }()
-		hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
+		hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
 		if errors.As(err, new(*worlds.HookNotFoundError)) || err == nil && !hook.IsWebhook {
 			err = &worlds.HookNotFoundError{Token: token}
 			http.Error(w, (&worlds.HookNotFoundError{}).Error(), http.StatusNotFound)
@@ -155,7 +155,7 @@ func webhookHandler(world worlds.World) http.Handler {
 				// Another run that took the token over is served by its own
 				// requests, so this one is refused rather than redirected.
 				status, err = http.StatusNotFound, &worlds.HookNotFoundError{Token: token}
-				owner, lookupErr := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: token})
+				owner, lookupErr := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: token})
 				switch {
 				case lookupErr == nil && owner.HookID != hook.HookID:
 					status, err = http.StatusServiceUnavailable, &worlds.HookForceClaimedError{Token: token, RunID: owner.RunID, HookID: owner.HookID}

@@ -19,7 +19,7 @@ type analytics struct {
 	world *World
 }
 
-func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
+func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInput) (worlds.AnalyticsRun, error) {
 	run, err := scanAnalyticsRun(a.world.pool.QueryRow(ctx, a.world.q(`SELECT `+analyticsRunColumns+` FROM workflow.workflow_runs WHERE id = $1`), input.RunID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.AnalyticsRun{}, &worlds.RunNotFoundError{RunID: input.RunID}
@@ -27,7 +27,7 @@ func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetPar
 	return run, err
 }
 
-func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListParams) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
+func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListInput) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
 	var q query
 	if err := runFilter(&q, input.WorkflowName, input.Status, input.StartTime, input.EndTime, input.Attributes); err != nil {
 		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
@@ -44,7 +44,7 @@ func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListP
 	return keysetPage(runs, input.Pagination.Limit, func(run worlds.AnalyticsRun) string { return string(run.RunID) }), nil
 }
 
-func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListParams) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
+func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListInput) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
 	// Matching runs are grouped by attribute key. The cursor is the last
 	// returned key.
 	var q query

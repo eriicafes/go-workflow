@@ -115,20 +115,20 @@ func (c *Client) Spec(ctx context.Context) (worlds.Spec, error) {
 	return output, nil
 }
 
-func (c *Client) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
+func (c *Client) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
 	var output worlds.Run
 	err := c.call(ctx, "runs.get", input, &output)
 	return output, err
 }
 
-func (c *Client) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
+func (c *Client) RunsList(ctx context.Context, input worlds.RunsListInput) (worlds.PaginatedResponse[worlds.Run], error) {
 	var output worlds.PaginatedResponse[worlds.Run]
 	err := c.call(ctx, "runs.list", input, &output)
 	return output, err
 }
 
 // RunsGetMany reads the runs one at a time when the server lacks runs.getMany.
-func (c *Client) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+func (c *Client) RunsGetMany(ctx context.Context, input worlds.RunsGetManyInput) ([]*worlds.Run, error) {
 	spec, err := c.Spec(ctx)
 	if err != nil {
 		return nil, err
@@ -143,7 +143,7 @@ func (c *Client) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams
 
 // RunsCancelMany returns an error wrapping errors.ErrUnsupported when the server
 // lacks runs.cancelMany.
-func (c *Client) RunsCancelMany(ctx context.Context, input worlds.RunsCancelManyRequest) (worlds.RunsCancelManyResult, error) {
+func (c *Client) RunsCancelMany(ctx context.Context, input worlds.RunsCancelManyInput) (worlds.RunsCancelManyResult, error) {
 	spec, err := c.Spec(ctx)
 	if err != nil {
 		return worlds.RunsCancelManyResult{}, err
@@ -156,38 +156,38 @@ func (c *Client) RunsCancelMany(ctx context.Context, input worlds.RunsCancelMany
 	return output, err
 }
 
-func (c *Client) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
+func (c *Client) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
 	input.Timeout = min(input.Timeout, maxHTTPWait)
 	var output worlds.Run
 	err := c.call(ctx, "runs.waitForTerminalStatus", input, &output)
 	return output, err
 }
 
-func (c *Client) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) (worlds.RunsSetAttributesResult, error) {
+func (c *Client) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
 	var output worlds.RunsSetAttributesResult
 	err := c.call(ctx, "runs.setAttributes", input, &output)
 	return output, err
 }
 
-func (c *Client) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
+func (c *Client) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
 	var output worlds.RunsDeleteDataManyResult
 	err := c.call(ctx, "runs.deleteDataMany", input, &output)
 	return output, err
 }
 
-func (c *Client) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
+func (c *Client) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
 	var output worlds.Step
 	err := c.call(ctx, "steps.get", input, &output)
 	return output, err
 }
 
-func (c *Client) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
+func (c *Client) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.PaginatedResponse[worlds.Step], error) {
 	var output worlds.PaginatedResponse[worlds.Step]
 	err := c.call(ctx, "steps.list", input, &output)
 	return output, err
 }
 
-func (c *Client) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+func (c *Client) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
 	created := worlds.DataRunCreated{
 		WorkflowName: input.WorkflowName, Input: input.Input, Attributes: input.Attributes, DeploymentID: input.DeploymentID,
 		EncryptionPublicKey: input.EncryptionPublicKey, ExecutionContext: input.ExecutionContext, StartHook: input.StartHook,
@@ -204,11 +204,11 @@ func (c *Client) EventsCreateRun(ctx context.Context, input worlds.EventRunCreat
 	}
 	event := worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCreated, Data: data, SpecVersion: input.SpecVersion}
 	var result eventsCreateOutput
-	err = c.call(ctx, "events.create", newEventsCreateInput(worlds.EventsCreateParams{RunID: input.RunID, Event: event}), &result)
+	err = c.call(ctx, "events.create", newEventsCreateInput(worlds.EventsCreateInput{RunID: input.RunID, Event: event}), &result)
 	return result.EventResult(), err
 }
 
-func (c *Client) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (c *Client) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
 	wire := newEventsCreateInput(input)
 	if err := eventDataToJSON(&wire); err != nil {
 		return worlds.EventResult{}, err
@@ -218,7 +218,7 @@ func (c *Client) EventsCreate(ctx context.Context, input worlds.EventsCreatePara
 	return result.EventResult(), err
 }
 
-func (c *Client) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func (c *Client) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	if err := eventDataToJSON(&input); err != nil {
 		return worlds.EventBatchResult{}, err
 	}
@@ -227,49 +227,49 @@ func (c *Client) EventsCreateBatch(ctx context.Context, input worlds.EventsCreat
 	return result.EventBatchResult(), err
 }
 
-func (c *Client) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
+func (c *Client) EventsGet(ctx context.Context, input worlds.EventsGetInput) (worlds.Event, error) {
 	var event worlds.Event
 	err := c.call(ctx, "events.get", input, &event)
 	return event, err
 }
 
-func (c *Client) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
+func (c *Client) EventsList(ctx context.Context, input worlds.EventsListInput) (worlds.EventsListResponse, error) {
 	var page worlds.EventsListResponse
 	err := c.call(ctx, "events.list", input, &page)
 	return page, err
 }
 
-func (c *Client) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
+func (c *Client) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDInput) (worlds.PaginatedResponse[worlds.Event], error) {
 	var page worlds.PaginatedResponse[worlds.Event]
 	err := c.call(ctx, "events.listByCorrelationId", input, &page)
 	return page, err
 }
 
-func (c *Client) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
+func (c *Client) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
 	var hook worlds.Hook
 	err := c.call(ctx, "hooks.get", input, &hook)
 	return hook, err
 }
 
-func (c *Client) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
+func (c *Client) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenInput) (worlds.Hook, error) {
 	var output worlds.Hook
 	err := c.call(ctx, "hooks.getByToken", input, &output)
 	return output, err
 }
 
-func (c *Client) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
+func (c *Client) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.PaginatedResponse[worlds.Hook], error) {
 	var page worlds.PaginatedResponse[worlds.Hook]
 	err := c.call(ctx, "hooks.list", input, &page)
 	return page, err
 }
 
-func (c *Client) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
+func (c *Client) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	var result worlds.QueueResult
 	err := c.call(ctx, "queue.queue", input, &result)
 	return result, err
 }
 
-func (c *Client) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
+func (c *Client) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
 	var answers []queueBatchOutput
 	if err := c.call(ctx, "queue.queueBatch", input, &answers); err != nil {
 		return nil, err
@@ -287,32 +287,32 @@ func (c *Client) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) 
 	return results, nil
 }
 
-func (c *Client) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
+func (c *Client) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
 	return c.call(ctx, "streams.write", input, nil)
 }
 
-func (c *Client) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
+func (c *Client) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
 	return c.call(ctx, "streams.writeMulti", input, nil)
 }
 
-func (c *Client) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
+func (c *Client) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
 	return c.call(ctx, "streams.close", input, nil)
 }
 
-func (c *Client) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+func (c *Client) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
 	input.Wait = min(input.Wait, maxHTTPWait)
 	var output worlds.StreamChunksResponse
 	err := c.call(ctx, "streams.getChunks", input, &output)
 	return output, err
 }
 
-func (c *Client) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+func (c *Client) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfoResponse, error) {
 	var output worlds.StreamInfoResponse
 	err := c.call(ctx, "streams.getInfo", input, &output)
 	return output, err
 }
 
-func (c *Client) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
+func (c *Client) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
 	var output []string
 	err := c.call(ctx, "streams.list", input, &output)
 	return output, err
@@ -320,7 +320,7 @@ func (c *Client) StreamsList(ctx context.Context, input worlds.StreamsListParams
 
 // StreamsCreateWriteSession returns a writer that uses a socket, and RPC when
 // the server declines it.
-func (c *Client) StreamsCreateWriteSession(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
+func (c *Client) StreamsCreateWriteSession(ctx context.Context, input worlds.StreamsCreateWriteSessionInput) (worlds.StreamWriteSession, error) {
 	direct := worlds.NewDirectStreamWriteSession(c, input)
 	if input.WriterID == "" {
 		return direct, nil
@@ -347,7 +347,7 @@ func (c *Client) StreamsCreateWriteSession(ctx context.Context, input worlds.Str
 
 func (c *Client) Analytics() worlds.Analytics { return httpAnalytics{client: c} }
 
-func (c *Client) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
+func (c *Client) LocksTick(ctx context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
 	var result worlds.LocksTickResult
 	err := c.call(ctx, "locks.tick", input, &result)
 	return result, err
@@ -431,79 +431,79 @@ func (c *Client) methodURL(method string, query url.Values) string {
 
 type httpAnalytics struct{ client *Client }
 
-func (a httpAnalytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
+func (a httpAnalytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInput) (worlds.AnalyticsRun, error) {
 	var output worlds.AnalyticsRun
 	err := a.client.call(ctx, "analytics.runs.get", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListParams) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
+func (a httpAnalytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListInput) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
 	var output worlds.PaginatedResponse[worlds.AnalyticsRun]
 	err := a.client.call(ctx, "analytics.runs.list", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListParams) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
+func (a httpAnalytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListInput) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
 	var output worlds.PaginatedResponse[worlds.AnalyticsAttribute]
 	err := a.client.call(ctx, "analytics.attributes.list", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) StepsGet(ctx context.Context, input worlds.AnalyticsStepsGetParams) (worlds.AnalyticsStep, error) {
+func (a httpAnalytics) StepsGet(ctx context.Context, input worlds.AnalyticsStepsGetInput) (worlds.AnalyticsStep, error) {
 	var output worlds.AnalyticsStep
 	err := a.client.call(ctx, "analytics.steps.get", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) StepsList(ctx context.Context, input worlds.AnalyticsStepsListParams) (worlds.PaginatedResponse[worlds.AnalyticsStep], error) {
+func (a httpAnalytics) StepsList(ctx context.Context, input worlds.AnalyticsStepsListInput) (worlds.PaginatedResponse[worlds.AnalyticsStep], error) {
 	var output worlds.PaginatedResponse[worlds.AnalyticsStep]
 	err := a.client.call(ctx, "analytics.steps.list", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) EventsGet(ctx context.Context, input worlds.AnalyticsEventsGetParams) (worlds.AnalyticsEvent, error) {
+func (a httpAnalytics) EventsGet(ctx context.Context, input worlds.AnalyticsEventsGetInput) (worlds.AnalyticsEvent, error) {
 	var output worlds.AnalyticsEvent
 	err := a.client.call(ctx, "analytics.events.get", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) EventsGetMany(ctx context.Context, input worlds.AnalyticsEventsGetManyParams) ([]worlds.AnalyticsEvent, error) {
+func (a httpAnalytics) EventsGetMany(ctx context.Context, input worlds.AnalyticsEventsGetManyInput) ([]worlds.AnalyticsEvent, error) {
 	var output []worlds.AnalyticsEvent
 	err := a.client.call(ctx, "analytics.events.getMany", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) EventsList(ctx context.Context, input worlds.AnalyticsEventsListParams) (worlds.PaginatedResponse[worlds.AnalyticsEvent], error) {
+func (a httpAnalytics) EventsList(ctx context.Context, input worlds.AnalyticsEventsListInput) (worlds.PaginatedResponse[worlds.AnalyticsEvent], error) {
 	var output worlds.PaginatedResponse[worlds.AnalyticsEvent]
 	err := a.client.call(ctx, "analytics.events.list", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) EventsListByCorrelationID(ctx context.Context, input worlds.AnalyticsEventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.AnalyticsEvent], error) {
+func (a httpAnalytics) EventsListByCorrelationID(ctx context.Context, input worlds.AnalyticsEventsListByCorrelationIDInput) (worlds.PaginatedResponse[worlds.AnalyticsEvent], error) {
 	var output worlds.PaginatedResponse[worlds.AnalyticsEvent]
 	err := a.client.call(ctx, "analytics.events.listByCorrelationId", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) HooksGet(ctx context.Context, input worlds.AnalyticsHooksGetParams) (worlds.AnalyticsHook, error) {
+func (a httpAnalytics) HooksGet(ctx context.Context, input worlds.AnalyticsHooksGetInput) (worlds.AnalyticsHook, error) {
 	var output worlds.AnalyticsHook
 	err := a.client.call(ctx, "analytics.hooks.get", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) HooksList(ctx context.Context, input worlds.AnalyticsHooksListParams) (worlds.PaginatedResponse[worlds.AnalyticsHook], error) {
+func (a httpAnalytics) HooksList(ctx context.Context, input worlds.AnalyticsHooksListInput) (worlds.PaginatedResponse[worlds.AnalyticsHook], error) {
 	var output worlds.PaginatedResponse[worlds.AnalyticsHook]
 	err := a.client.call(ctx, "analytics.hooks.list", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) WaitsGet(ctx context.Context, input worlds.AnalyticsWaitsGetParams) (worlds.AnalyticsWait, error) {
+func (a httpAnalytics) WaitsGet(ctx context.Context, input worlds.AnalyticsWaitsGetInput) (worlds.AnalyticsWait, error) {
 	var output worlds.AnalyticsWait
 	err := a.client.call(ctx, "analytics.waits.get", input, &output)
 	return output, err
 }
 
-func (a httpAnalytics) WaitsList(ctx context.Context, input worlds.AnalyticsWaitsListParams) (worlds.PaginatedResponse[worlds.AnalyticsWait], error) {
+func (a httpAnalytics) WaitsList(ctx context.Context, input worlds.AnalyticsWaitsListInput) (worlds.PaginatedResponse[worlds.AnalyticsWait], error) {
 	var output worlds.PaginatedResponse[worlds.AnalyticsWait]
 	err := a.client.call(ctx, "analytics.waits.list", input, &output)
 	return output, err

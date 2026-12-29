@@ -389,7 +389,7 @@ func TestWebhookJSONRejectsMalformedPayload(t *testing.T) {
 func waitForWebhook(t *testing.T, ctx context.Context, world worlds.World) worlds.Hook {
 	t.Helper()
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-		page, err := world.HooksList(ctx, worlds.HooksListParams{})
+		page, err := world.HooksList(ctx, worlds.HooksListInput{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -10,7 +10,7 @@ which `Handler` serves, mounted at `worldkit.BasePath`.
 ```go
 registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, registry)
+world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, registry)
 if err != nil {
 	return err
 }

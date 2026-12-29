@@ -63,7 +63,7 @@ func TestTheServerRefusesOtherRequests(t *testing.T) {
 
 func TestACallWritesAnEvent(t *testing.T) {
 	handler := NewServer(testsupport.New(t, nil))
-	data, err := runCreatedJSON(worlds.EventRunCreatedRequest{RunID: runRpc, WorkflowName: "rpc"})
+	data, err := runCreatedJSON(worlds.EventsCreateRunInput{RunID: runRpc, WorkflowName: "rpc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,12 +189,12 @@ func TestMethodsTheWorldLacksAreUnsupported(t *testing.T) {
 func TestRPCCapsWaits(t *testing.T) {
 	world := &recordingWaitWorld{AppendOnlyWorld: testsupport.New(t, nil)}
 	defer world.Close()
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runWait, WorkflowName: "rpc"}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runWait, WorkflowName: "rpc"}); err != nil {
 		t.Fatal(err)
 	}
 	handler := NewServer(world)
-	callRPC(t, handler, "runs.waitForTerminalStatus", worlds.RunsWaitForTerminalStatusParams{RunID: runWait, Timeout: time.Hour})
-	callRPC(t, handler, "streams.getChunks", worlds.StreamsGetChunksOptions{RunID: runWait, Name: "s", Wait: time.Hour})
+	callRPC(t, handler, "runs.waitForTerminalStatus", worlds.RunsWaitForTerminalStatusInput{RunID: runWait, Timeout: time.Hour})
+	callRPC(t, handler, "streams.getChunks", worlds.StreamsGetChunksInput{RunID: runWait, Name: "s", Wait: time.Hour})
 	if world.timeout != 30*time.Second || world.wait != 30*time.Second {
 		t.Fatalf("timeout = %s, wait = %s, want 30s each", world.timeout, world.wait)
 	}
@@ -204,15 +204,15 @@ func TestRPCDeletesRunData(t *testing.T) {
 	ctx := context.Background()
 	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	client := newInMemoryClient(world)
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runDelete, WorkflowName: "wf", Input: []byte(`"input"`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runDelete, WorkflowName: "wf", Input: []byte(`"input"`)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, eventType := range []worlds.EventType{worlds.EventTypeRunStarted, worlds.EventTypeRunCancelled} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runDelete, Event: worlds.EventsCreateRequest{EventType: eventType}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runDelete, Event: worlds.EventsCreateRequest{EventType: eventType}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	result, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runDelete, "wrun_missing"}})
+	result, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runDelete, "wrun_missing"}})
 	want := worlds.RunsDeleteDataManyResult{
 		Summary: worlds.DeleteDataSummary{Requested: 2, Deleted: 1, NotFound: 1},
 		Results: []worlds.RunsDeleteDataResult{{RunID: runDelete, Outcome: worlds.DeleteDataDeleted}, {RunID: "wrun_missing", Outcome: worlds.DeleteDataNotFound}},
@@ -220,15 +220,15 @@ func TestRPCDeletesRunData(t *testing.T) {
 	if err != nil || result.Summary != want.Summary || len(result.Results) != 2 || result.Results[0] != want.Results[0] || result.Results[1] != want.Results[1] {
 		t.Fatalf("delete = %+v, %v", result, err)
 	}
-	run, err := client.RunsGet(ctx, worlds.RunsGetParams{RunID: runDelete})
+	run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runDelete})
 	if err != nil || run.ExpiredAt == nil || run.Input != nil {
 		t.Fatalf("deleted run = %+v, %v", run, err)
 	}
-	if _, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
+	if _, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{}); !errors.Is(err, worlds.ErrDeleteDataInvalid) {
 		t.Fatalf("empty delete error = %v", err)
 	}
 	unsupported := newInMemoryClient(noDeleteWorld{world})
-	if _, err := unsupported.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runDelete}}); !errors.Is(err, errors.ErrUnsupported) {
+	if _, err := unsupported.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runDelete}}); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatalf("unsupported delete error = %v", err)
 	}
 }
@@ -237,7 +237,7 @@ func TestRPCQueueBatchCarriesEachItemsOutcome(t *testing.T) {
 	manual := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer manual.Close()
 	handler := NewServer(refusingQueue{AppendOnlyWorld: manual, refuse: "wrun_b", cause: &worlds.ThrottleError{}})
-	output := rpcOutput(t, handler, "queue.queueBatch", worlds.QueueBatchParams{QueueName: worlds.WorkflowQueueName("w"), Items: []worlds.QueueBatchItem{
+	output := rpcOutput(t, handler, "queue.queueBatch", worlds.QueueBatchInput{QueueName: worlds.WorkflowQueueName("w"), Items: []worlds.QueueBatchItem{
 		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_a"}}},
 		{Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: "wrun_b"}}},
 	}})
@@ -255,7 +255,7 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
 	ctx := context.Background()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runRpcInterfaces, WorkflowName: "test"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runRpcInterfaces, WorkflowName: "test"}); err != nil {
 		t.Fatal(err)
 	}
 	dueAt := time.Now().Add(time.Minute).UTC()
@@ -263,7 +263,7 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runRpcInterfaces, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_rpc", Data: payload}})
+	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runRpcInterfaces, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_rpc", Data: payload}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,12 +277,12 @@ func TestRPCUsesEventsGetAndAnalyticsWaitInterfaces(t *testing.T) {
 	}
 
 	var event worlds.Event
-	call("events.get", worlds.EventsGetParams{RunID: runRpcInterfaces, EventID: created.EventID}, &event)
+	call("events.get", worlds.EventsGetInput{RunID: runRpcInterfaces, EventID: created.EventID}, &event)
 	if event.EventID != created.EventID {
 		t.Fatalf("event = %#v", event)
 	}
 	var waits worlds.PaginatedResponse[worlds.AnalyticsWait]
-	call("analytics.waits.list", worlds.AnalyticsWaitsListParams{RunID: runRpcInterfaces}, &waits)
+	call("analytics.waits.list", worlds.AnalyticsWaitsListInput{RunID: runRpcInterfaces}, &waits)
 	if len(waits.Data) != 1 || waits.Data[0].WaitID != "wait_rpc" {
 		t.Fatalf("waits = %#v", waits)
 	}
@@ -293,7 +293,7 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "usage", Input: []byte(`"AQID"`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "usage", Input: []byte(`"AQID"`)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, event := range []worlds.EventsCreateRequest{
@@ -306,16 +306,16 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 		{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_a", Data: jsonData(worlds.EventTypeHookCreated, `{"token":"tok"}`)},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"2030-01-01T00:00:00Z"}`)},
 	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
 		}
 	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("abc"), []byte("de")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: "out", Chunks: [][]byte{[]byte("abc"), []byte("de")}}); err != nil {
 		t.Fatal(err)
 	}
 
 	var usage worlds.RunUsageAggregates
-	if err := cbor.Unmarshal(rpcOutput(t, NewServer(world), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: runID}), &usage); err != nil {
+	if err := cbor.Unmarshal(rpcOutput(t, NewServer(world), "analytics.usage.getRun", worlds.AnalyticsRunsGetInput{RunID: runID}), &usage); err != nil {
 		t.Fatal(err)
 	}
 	if usage.RunID != runID || usage.WorkflowName != "usage" || usage.StreamBytes != 5 || usage.Calls.Wait != 1 {
@@ -339,7 +339,7 @@ func TestRunUsageCountsEventsByTypeStepAndHook(t *testing.T) {
 }
 
 func TestRunUsageOfAMissingRunIsNotFound(t *testing.T) {
-	response := rpcResponseOf(t, NewServer(testsupport.New(t, nil)), "analytics.usage.getRun", worlds.AnalyticsRunsGetParams{RunID: worlds.NewRunID()})
+	response := rpcResponseOf(t, NewServer(testsupport.New(t, nil)), "analytics.usage.getRun", worlds.AnalyticsRunsGetInput{RunID: worlds.NewRunID()})
 	assertRPCError(t, response, "not_found")
 }
 
@@ -464,7 +464,7 @@ func callRPC(t *testing.T, handler http.Handler, method string, input any) map[s
 
 // createRunRPC creates the run input describes with an events.create RPC
 // call of its run_created.
-func createRunRPC(t *testing.T, handler http.Handler, input worlds.EventRunCreatedRequest) map[string]cbor.RawMessage {
+func createRunRPC(t *testing.T, handler http.Handler, input worlds.EventsCreateRunInput) map[string]cbor.RawMessage {
 	t.Helper()
 	data, err := runCreatedJSON(input)
 	if err != nil {
@@ -485,7 +485,7 @@ func jsonData(eventType worlds.EventType, text string) []byte {
 
 // runCreatedJSON returns the Data of the run_created of input as JSON text,
 // as RPC calls carry it.
-func runCreatedJSON(input worlds.EventRunCreatedRequest) ([]byte, error) {
+func runCreatedJSON(input worlds.EventsCreateRunInput) ([]byte, error) {
 	data, err := worlds.RunCreatedData(input)
 	if err != nil {
 		return nil, err
@@ -706,12 +706,12 @@ type recordingWaitWorld struct {
 	timeout, wait time.Duration
 }
 
-func (w *recordingWaitWorld) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
+func (w *recordingWaitWorld) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
 	w.timeout = input.Timeout
-	return w.AppendOnlyWorld.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID})
+	return w.AppendOnlyWorld.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID})
 }
 
-func (w *recordingWaitWorld) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+func (w *recordingWaitWorld) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
 	w.wait = input.Wait
 	input.Wait = 0
 	return w.AppendOnlyWorld.StreamsGetChunks(ctx, input)
@@ -740,7 +740,7 @@ func (bareWorld) Analytics() worlds.Analytics { return nil }
 
 type noDeleteWorld struct{ *testsupport.AppendOnlyWorld }
 
-func (noDeleteWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
+func (noDeleteWorld) RunsDeleteDataMany(context.Context, worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
 	return worlds.RunsDeleteDataManyResult{}, errors.ErrUnsupported
 }
 
@@ -750,13 +750,13 @@ type refusingQueue struct {
 	cause  error
 }
 
-func (q refusingQueue) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
+func (q refusingQueue) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	if input.Message.RunID() == q.refuse {
 		return worlds.QueueResult{}, q.cause
 	}
 	return q.AppendOnlyWorld.Queue(ctx, input)
 }
 
-func (q refusingQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
+func (q refusingQueue) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
 	return worlds.QueueEach(ctx, q.Queue, input), nil
 }

@@ -51,11 +51,11 @@ func (flagsOnly) Analytics() worlds.Analytics         { return nil }
 // batches is a flagsOnly with the optional members' methods.
 type batches struct{ flagsOnly }
 
-func (batches) RunsGetMany(context.Context, worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+func (batches) RunsGetMany(context.Context, worlds.RunsGetManyInput) ([]*worlds.Run, error) {
 	return nil, nil
 }
 
-func (batches) RunsCancelMany(context.Context, worlds.RunsCancelManyRequest) (worlds.RunsCancelManyResult, error) {
+func (batches) RunsCancelMany(context.Context, worlds.RunsCancelManyInput) (worlds.RunsCancelManyResult, error) {
 	return worlds.RunsCancelManyResult{}, nil
 }
 

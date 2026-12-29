@@ -30,7 +30,7 @@ const (
 	// defaultPollIntervalMS is Config.PollInterval's default, in
 	// milliseconds.
 	defaultPollIntervalMS = 500
-	// defaultConcurrency is Config.Concurrency's default. A step that waits
+	// defaultConcurrency is Config.QueueConcurrency's default. A step that waits
 	// for a child run holds its delivery meanwhile, so a low limit starves
 	// workflows that fan out.
 	defaultConcurrency = 50
@@ -51,9 +51,9 @@ type Config struct {
 	// worldkit.FlowPath under WORKFLOW_LOCAL_BASE_URL, or under
 	// http://localhost:$PORT and BaseURL's path.
 	FlowURL string
-	// URL is the PostgreSQL connection string, used by Open and ignored by
-	// New. Empty uses WORKFLOW_POSTGRES_URL, or DATABASE_URL.
-	URL string
+	// ConnectionString is the PostgreSQL connection string, used by Open and
+	// ignored by New. Empty uses WORKFLOW_POSTGRES_URL, or DATABASE_URL.
+	ConnectionString string
 	// Schema is the schema the World's tables live in, created when missing.
 	// Empty uses workflow.
 	Schema string
@@ -64,9 +64,9 @@ type Config struct {
 	// no notification arrives. Zero uses WORKFLOW_POSTGRES_POLL_INTERVAL_MS,
 	// or 500ms.
 	PollInterval time.Duration
-	// Concurrency is the most deliveries the World executes at once once
-	// started. Zero uses WORKFLOW_POSTGRES_WORKER_CONCURRENCY, or 50.
-	Concurrency int
+	// QueueConcurrency is the most deliveries the World executes at once
+	// once started. Zero uses WORKFLOW_POSTGRES_WORKER_CONCURRENCY, or 50.
+	QueueConcurrency int
 	// LeaseDuration is how long a claimed delivery stays hidden from other
 	// processes. The process renews it while executing, so it only bounds how
 	// soon a crashed process's delivery is retried. Zero uses 1 minute.
@@ -94,11 +94,11 @@ type Config struct {
 	// {"id", "from", "key"} entries, or leaves payloads unencrypted. Removing
 	// an entry, or changing one, leaves its runs' payloads unreadable.
 	EncryptionKeys []worlds.EncryptionKeyEntry
-	// EncryptionKeyFunc resolves each run's key, for key schemes
+	// EncryptionKeyForRun resolves each run's key, for key schemes
 	// EncryptionKeys doesn't cover. Every process must return the same key
 	// for a run. It can't be combined with EncryptionKeys or
 	// WORKFLOW_POSTGRES_ENCRYPTION_KEYS.
-	EncryptionKeyFunc worlds.EncryptionKeyFunc
+	EncryptionKeyForRun worlds.EncryptionKeyFunc
 	// MaxLockWaiters is the most calls that may wait on one lock key; a
 	// call that would wait beyond it fails with lock_failed reason
 	// waitlist_full. Zero allows the Workflow SDK's 100,000.
@@ -113,9 +113,9 @@ type Config struct {
 	// started World releases what a stopped process left. Zero releases
 	// everything in the run's end.
 	MaxRunEndRecords int
-	// SkipRecovery leaves the active runs alone when the World starts,
-	// rather than queueing a flow for each of them again.
-	SkipRecovery bool
+	// DisableRecoverActiveRuns leaves the active runs alone when the World
+	// starts, rather than queueing a flow for each of them again.
+	DisableRecoverActiveRuns bool
 	// DeploymentID is the deployment the World reports: runs started without
 	// one record it, and with DeploymentAffinity their deliveries are
 	// addressed to it. Empty uses "postgres".
@@ -160,8 +160,8 @@ type World struct {
 	// limits are the World rules' limits: Config.HookRetentionLimit, and
 	// Config's lock and run end limits.
 	limits worlds.StoreLimits
-	// skipRecovery is Config.SkipRecovery.
-	skipRecovery bool
+	// disableRecoverActiveRuns is Config.DisableRecoverActiveRuns.
+	disableRecoverActiveRuns bool
 	// deploymentID is Config.DeploymentID, or its default.
 	deploymentID string
 	// deploymentAffinity is Config.DeploymentAffinity.
@@ -180,19 +180,19 @@ type World struct {
 	workers   sync.WaitGroup
 }
 
-// Open connects to config.URL, migrates the schema, and returns a World that
+// Open connects to config.ConnectionString, migrates the schema, and returns a World that
 // owns the connection pool and closes it on Close. Once started, the World
 // executes deliveries in process with executor, or posts them to
 // Config.FlowURL when executor is nil. It returns worlds.ErrNoFunctions for
 // an executor that holds no functions (see worlds.CheckExecutor).
 func Open(ctx context.Context, config Config, executor worlds.Executor) (*World, error) {
-	if config.URL == "" {
-		config.URL = cmp.Or(os.Getenv("WORKFLOW_POSTGRES_URL"), os.Getenv("DATABASE_URL"))
+	if config.ConnectionString == "" {
+		config.ConnectionString = cmp.Or(os.Getenv("WORKFLOW_POSTGRES_URL"), os.Getenv("DATABASE_URL"))
 	}
-	if config.URL == "" {
+	if config.ConnectionString == "" {
 		return nil, errors.New("workflow/postgres: URL is required")
 	}
-	pool, err := pgxpool.New(ctx, config.URL)
+	pool, err := pgxpool.New(ctx, config.ConnectionString)
 	if err != nil {
 		return nil, fmt.Errorf("workflow/postgres: open: %w", err)
 	}
@@ -232,8 +232,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	if config.PollInterval <= 0 {
 		config.PollInterval = time.Duration(cmp.Or(positiveIntEnv("WORKFLOW_POSTGRES_POLL_INTERVAL_MS"), defaultPollIntervalMS)) * time.Millisecond
 	}
-	if config.Concurrency <= 0 {
-		config.Concurrency = cmp.Or(positiveIntEnv("WORKFLOW_POSTGRES_WORKER_CONCURRENCY"), defaultConcurrency)
+	if config.QueueConcurrency <= 0 {
+		config.QueueConcurrency = cmp.Or(positiveIntEnv("WORKFLOW_POSTGRES_WORKER_CONCURRENCY"), defaultConcurrency)
 	}
 	if config.LeaseDuration <= 0 {
 		config.LeaseDuration = time.Minute
@@ -265,21 +265,21 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 		clock = time.Now
 	}
 	world := &World{
-		qualifier:          schema,
-		limits:             worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: dataRetention, MetadataRetention: metadataRetention},
-		pool:               pool,
-		baseURL:            baseURL,
-		flowURL:            flowURL,
-		queueKey:           queueKey,
-		encryptionKey:      encryptionKey,
-		interval:           config.PollInterval,
-		concurrency:        config.Concurrency,
-		lease:              config.LeaseDuration,
-		notifier:           newNotifier(pool),
-		skipRecovery:       config.SkipRecovery,
-		deploymentID:       cmp.Or(config.DeploymentID, DefaultDeploymentID),
-		deploymentAffinity: config.DeploymentAffinity,
-		clock:              clock,
+		qualifier:                schema,
+		limits:                   worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, DataRetention: dataRetention, MetadataRetention: metadataRetention},
+		pool:                     pool,
+		baseURL:                  baseURL,
+		flowURL:                  flowURL,
+		queueKey:                 queueKey,
+		encryptionKey:            encryptionKey,
+		interval:                 config.PollInterval,
+		concurrency:              config.QueueConcurrency,
+		lease:                    config.LeaseDuration,
+		notifier:                 newNotifier(pool),
+		disableRecoverActiveRuns: config.DisableRecoverActiveRuns,
+		deploymentID:             cmp.Or(config.DeploymentID, DefaultDeploymentID),
+		deploymentAffinity:       config.DeploymentAffinity,
+		clock:                    clock,
 	}
 	world.execute = worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithBaseURL(world.baseURL))}.Execute
 	if executor == nil {
@@ -288,7 +288,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, config Config, executor worlds
 	return world, nil
 }
 
-// Start queues a flow for every active run unless Config.SkipRecovery, so a
+// Start queues a flow for every active run unless Config.DisableRecoverActiveRuns, so a
 // run whose process exited before it queued the run's delivery resumes, then
 // executes deliveries in the background until ctx is cancelled or the World
 // closes. With Config.DataRetention or Config.MetadataRetention set, it also
@@ -377,7 +377,7 @@ func (w *World) Features() worlds.Features {
 func (w *World) DeploymentID() string { return w.deploymentID }
 
 // EncryptionKeyForRun returns the key of a run's payloads, as
-// Config.EncryptionKeys or Config.EncryptionKeyFunc resolve it, or nil when
+// Config.EncryptionKeys or Config.EncryptionKeyForRun resolve it, or nil when
 // the run is stored unencrypted.
 func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
 	if w.encryptionKey == nil {
@@ -413,8 +413,8 @@ func hookRetentionLimit(configured time.Duration) (time.Duration, error) {
 }
 
 // encryptionKeyFunc returns the World's key function: config's
-// EncryptionKeyFunc, a resolver of Config.EncryptionKeys, or else of the
+// EncryptionKeyForRun, a resolver of Config.EncryptionKeys, or else of the
 // list in WORKFLOW_POSTGRES_ENCRYPTION_KEYS, or nil when none is set.
 func encryptionKeyFunc(config Config) (worlds.EncryptionKeyFunc, error) {
-	return keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyFunc)
+	return keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyForRun)
 }

@@ -47,7 +47,7 @@ func callWorld(ctx context.Context, world worlds.World, request protocol.WorldCa
 func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCall) (protocol.WorldResult, error) {
 	switch {
 	case request.RunsGet != nil:
-		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(request.RunsGet.Input.RunID), ResolveData: worlds.ResolveData(request.RunsGet.Input.ResolveData)})
+		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(request.RunsGet.Input.RunID), ResolveData: worlds.ResolveData(request.RunsGet.Input.ResolveData)})
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
@@ -56,7 +56,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		return protocol.WorldResult{Run: &converted}, nil
 	case request.EventsList != nil:
 		input := request.EventsList.Input
-		list := worlds.EventsListParams{RunID: worlds.RunID(input.RunID), ResolveData: worlds.EventsResolveData(input.ResolveData)}
+		list := worlds.EventsListInput{RunID: worlds.RunID(input.RunID), ResolveData: worlds.EventsResolveData(input.ResolveData)}
 		if pagination := input.Pagination; pagination != nil {
 			if pagination.Cursor != nil {
 				list.Pagination.Cursor = *pagination.Cursor
@@ -88,7 +88,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		return protocol.WorldResult{Events: &result}, nil
 	case request.EventsGet != nil:
 		input := request.EventsGet.Input
-		event, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: worlds.RunID(input.RunID), EventID: worlds.EventID(input.EventID), ResolveData: worlds.EventsResolveDataAll})
+		event, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: worlds.RunID(input.RunID), EventID: worlds.EventID(input.EventID), ResolveData: worlds.EventsResolveDataAll})
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
@@ -115,14 +115,14 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
-		queued, err := queue(ctx, world, worlds.QueueParams{QueueName: input.QueueName, Message: message, Opts: toQueueOptions(input.Opts)})
+		queued, err := queue(ctx, world, worlds.QueueInput{QueueName: input.QueueName, Message: message, Opts: toQueueOptions(input.Opts)})
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Queued: &protocol.QueueResult{MessageID: queued.MessageID}}, nil
 	case request.QueueQueueBatch != nil:
 		input := request.QueueQueueBatch.Input
-		batch := worlds.QueueBatchParams{QueueName: input.QueueName, Items: make([]worlds.QueueBatchItem, len(input.Items))}
+		batch := worlds.QueueBatchInput{QueueName: input.QueueName, Items: make([]worlds.QueueBatchItem, len(input.Items))}
 		for i, item := range input.Items {
 			message, err := toQueuePayload(item.Message)
 			if err != nil {
@@ -155,19 +155,19 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		for i, chunk := range input.Chunks {
 			chunks[i] = chunk
 		}
-		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: worlds.RunID(input.RunID), Name: input.Name, Chunks: chunks}); err != nil {
+		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: worlds.RunID(input.RunID), Name: input.Name, Chunks: chunks}); err != nil {
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Done: true}, nil
 	case request.StreamsClose != nil:
 		input := request.StreamsClose.Input
-		if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: worlds.RunID(input.RunID), Name: input.Name}); err != nil {
+		if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: worlds.RunID(input.RunID), Name: input.Name}); err != nil {
 			return protocol.WorldResult{}, err
 		}
 		return protocol.WorldResult{Done: true}, nil
 	case request.HooksGetByToken != nil:
 		input := request.HooksGetByToken.Input
-		hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenParams{Token: input.Token, ResolveData: worlds.ResolveData(input.ResolveData)})
+		hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: input.Token, ResolveData: worlds.ResolveData(input.ResolveData)})
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
@@ -199,7 +199,7 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 		return createRunEvent(ctx, world, worlds.RunID(input.RunID), event)
 	}
 	runID := worlds.RunID(input.RunID)
-	params := worlds.EventsCreateParams{RunID: runID, Event: event, ResolveData: worlds.EventsResolveDataAll}
+	params := worlds.EventsCreateInput{RunID: runID, Event: event, ResolveData: worlds.EventsResolveDataAll}
 	if given := input.Options; given != nil {
 		params.EventCount = optionalInt(given.EventCount)
 		params.InBand = given.InBand
@@ -236,7 +236,7 @@ func createEvent(ctx context.Context, world worlds.World, input protocol.EventsC
 
 // createRunEvent creates run runID from a run_created event.
 func createRunEvent(ctx context.Context, world worlds.World, runID worlds.RunID, event worlds.EventsCreateRequest) (protocol.EventResult, error) {
-	run, err := worlds.NewEventRunCreatedRequest(runID, event)
+	run, err := worlds.NewEventsCreateRunInput(runID, event)
 	if err != nil {
 		return protocol.EventResult{}, err
 	}
@@ -270,7 +270,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 		if result.Run != nil {
 			return nil
 		}
-		run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: worlds.RunID(event.RunID), ResolveData: worlds.ResolveDataAll})
+		run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(event.RunID), ResolveData: worlds.ResolveDataAll})
 		if err != nil {
 			return err
 		}
@@ -280,7 +280,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 		if result.Step != nil {
 			return nil
 		}
-		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: worlds.RunID(event.RunID), StepID: worlds.StepID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
+		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: worlds.RunID(event.RunID), StepID: worlds.StepID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
 		if err != nil {
 			return err
 		}
@@ -290,7 +290,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 		if result.Hook != nil {
 			return nil
 		}
-		hook, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: worlds.HookID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
+		hook, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: worlds.HookID(event.CorrelationID), ResolveData: worlds.ResolveDataAll})
 		if err != nil {
 			return err
 		}
@@ -304,7 +304,7 @@ func ReadEventEntity(ctx context.Context, world worlds.World, result *protocol.E
 // refusal, in order.
 func createEventBatch(ctx context.Context, world worlds.World, input protocol.EventsCreateBatchInput) (protocol.EventBatchResult, error) {
 	runID := worlds.RunID(input.RunID)
-	batch := worlds.EventsCreateBatchParams{RunID: runID, EventCount: optionalInt(input.EventCount)}
+	batch := worlds.EventsCreateBatchInput{RunID: runID, EventCount: optionalInt(input.EventCount)}
 	batch.InBand = input.InBand
 	batch.ExpectedSeqInBand = optionalInt(input.ExpectedSeqInBand)
 	for _, given := range input.Events {
@@ -633,7 +633,7 @@ func FromEvent(event worlds.Event) (protocol.Event, error) {
 // queue queues input in a queue.publish span. In continuous trace mode the
 // message carries the trace context of the delivery that sends it, so the
 // run's deliveries chain into one trace, as the Workflow SDK sends them.
-func queue(ctx context.Context, world worlds.World, input worlds.QueueParams) (worlds.QueueResult, error) {
+func queue(ctx context.Context, world worlds.World, input worlds.QueueInput) (worlds.QueueResult, error) {
 	if invoke := input.Message.WorkflowInvoke; invoke != nil && continuousTrace(ctx) {
 		invoke.TraceCarrier = nil
 	}
@@ -642,7 +642,7 @@ func queue(ctx context.Context, world worlds.World, input worlds.QueueParams) (w
 
 // queueBatch queues input with one QueueBatch in a queue.publish span, with
 // each message's trace context as queue sets it.
-func queueBatch(ctx context.Context, world worlds.World, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
+func queueBatch(ctx context.Context, world worlds.World, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
 	for _, item := range input.Items {
 		if invoke := item.Message.WorkflowInvoke; invoke != nil && continuousTrace(ctx) {
 			invoke.TraceCarrier = nil
@@ -661,14 +661,14 @@ func continuousTrace(ctx context.Context) bool {
 	return TraceModeFromEnv() == TraceContinuous && trace.SpanContextFromContext(ctx).IsValid()
 }
 
-// QueueParams returns the World's form of input, a message the core made
+// QueueInput returns the World's form of input, a message the core made
 // outside a delivery, such as a health check's probe.
-func QueueParams(input protocol.QueueInput) (worlds.QueueParams, error) {
+func QueueInput(input protocol.QueueInput) (worlds.QueueInput, error) {
 	message, err := toQueuePayload(input.Message)
 	if err != nil {
-		return worlds.QueueParams{}, err
+		return worlds.QueueInput{}, err
 	}
-	return worlds.QueueParams{QueueName: input.QueueName, Message: message, Opts: toQueueOptions(input.Opts)}, nil
+	return worlds.QueueInput{QueueName: input.QueueName, Message: message, Opts: toQueueOptions(input.Opts)}, nil
 }
 
 // toQueuePayload returns the World's form of a message the core sent, which
@@ -831,7 +831,7 @@ func lockTick(ctx context.Context, world worlds.World, input protocol.LockTickPa
 	if !ok {
 		return protocol.LockTickResult{}, fmt.Errorf("%w: the World does not run lock ticks", errors.ErrUnsupported)
 	}
-	tick, err := locks.LocksTick(ctx, worlds.LocksTickParams{ID: input.ID, DeploymentID: input.DeploymentID})
+	tick, err := locks.LocksTick(ctx, worlds.LocksTickInput{ID: input.ID, DeploymentID: input.DeploymentID})
 	if err != nil {
 		return protocol.LockTickResult{}, err
 	}

@@ -54,12 +54,12 @@ var streamCloseMinBackoff = 500 * time.Millisecond
 // backend declines a stream socket.
 const streamSocketRetryAfter = 5 * time.Minute
 
-func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParams) error {
+func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
 	_, err := w.putStream(ctx, input.RunID, input.Name, input.Chunk, nil)
 	return err
 }
 
-func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
+func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
 	for start := 0; start < len(input.Chunks); start += streamChunksPerWrite {
 		chunks := input.Chunks[start:min(start+streamChunksPerWrite, len(input.Chunks))]
 		if _, err := w.putChunks(ctx, input.RunID, input.Name, chunks, http.Header{}); err != nil {
@@ -72,14 +72,14 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 // StreamsClose closes a stream, sending the close again after a transient
 // failure: a close is idempotent, and the backend answers a 503 while it
 // reconciles a closing stream, expecting the writer to close it again.
-func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
+func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
 	header := http.Header{}
 	header.Set("X-Stream-Done", "true")
 	_, err := w.putStreamRetrying(ctx, input.RunID, input.Name, nil, header, streamCloseMaxRetries)
 	return err
 }
 
-func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error) {
+func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
 	start, err := worlds.StreamsStartIndex(ctx, w, input)
 	if err != nil {
 		return worlds.StreamChunksResponse{}, err
@@ -115,7 +115,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 	}
 }
 
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoParams) (worlds.StreamInfoResponse, error) {
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfoResponse, error) {
 	var info struct {
 		TailIndex *int `cbor:"tailIndex" json:"tailIndex"`
 		Done      bool `cbor:"done" json:"done"`
@@ -134,7 +134,7 @@ func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoP
 	return result, nil
 }
 
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams) ([]string, error) {
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
 	header := http.Header{}
 	header.Set("Accept", "application/json")
 	response, err := w.api.request(ctx, streamRequest, http.MethodGet, "/v2/runs/"+pathEscape(string(input.RunID))+"/streams", nil, nil, header)
@@ -174,7 +174,7 @@ func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams)
 // without a writer ID is given one. Unless writes go through HTTP only, the
 // writer names itself in each write and sends one whose outcome it lost
 // again, as streamWriter does.
-func (w *World) StreamsCreateWriteSession(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
+func (w *World) StreamsCreateWriteSession(ctx context.Context, input worlds.StreamsCreateWriteSessionInput) (worlds.StreamWriteSession, error) {
 	if input.WriterID == "" {
 		input.WriterID = worlds.NewWriterID()
 	}

@@ -16,7 +16,7 @@ func TestStartRunConfirmsAStartHookCandidatesAdmission(t *testing.T) {
 	start := func(create, queue []error) (*scriptedStartWorld, RunID, error) {
 		world := &scriptedStartWorld{create: create, queue: queue}
 		runID := NewRunID()
-		return world, runID, StartRun(ctx, world, EventRunCreatedRequest{RunID: runID, WorkflowName: "flow", StartHook: &StartHook{Token: "token"}})
+		return world, runID, StartRun(ctx, world, EventsCreateRunInput{RunID: runID, WorkflowName: "flow", StartHook: &StartHook{Token: "token"}})
 	}
 	// An admission that is switched off, or fails retryably, is asked for
 	// again: the World answers every copy of a candidate the same.
@@ -75,7 +75,7 @@ type scriptedStartWorld struct {
 
 func (w *scriptedStartWorld) Capabilities() Capabilities { return Capabilities{} }
 
-func (w *scriptedStartWorld) EventsCreateRun(context.Context, EventRunCreatedRequest) (EventResult, error) {
+func (w *scriptedStartWorld) EventsCreateRun(context.Context, EventsCreateRunInput) (EventResult, error) {
 	w.creates++
 	if w.creates <= len(w.create) && w.create[w.creates-1] != nil {
 		return EventResult{}, w.create[w.creates-1]
@@ -84,7 +84,7 @@ func (w *scriptedStartWorld) EventsCreateRun(context.Context, EventRunCreatedReq
 	return EventResult{}, nil
 }
 
-func (w *scriptedStartWorld) Queue(_ context.Context, input QueueParams) (QueueResult, error) {
+func (w *scriptedStartWorld) Queue(_ context.Context, input QueueInput) (QueueResult, error) {
 	w.queues++
 	if w.queues <= len(w.queue) && w.queue[w.queues-1] != nil {
 		return QueueResult{}, w.queue[w.queues-1]

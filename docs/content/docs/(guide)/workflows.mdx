@@ -93,7 +93,7 @@ holding the workflows and steps of every package the binary imports. Pass it
 to the World or worker that executes deliveries:
 
 ```go
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
+world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, workflow.Registered())
 ```
 
 Without directives, register workflow functions by hand: `workflow.Register` registers a

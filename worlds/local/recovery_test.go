@@ -22,11 +22,11 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	deliveries := make(chan delivery, 10)
-	world := queueWorld(t, Config{Dir: dir}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+	world := queueWorld(t, Config{DataDir: dir}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "orphans"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "orphans"}); err != nil {
 		t.Fatal(err)
 	}
 	resumeAt := time.Now().Add(200 * time.Millisecond).UTC().Truncate(time.Millisecond)
@@ -40,7 +40,7 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_queued"},
 		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: jsonData(worlds.EventTypeWaitCreated, `{"resumeAt":"`+resumeAt.Format(time.RFC3339Nano)+`"}`)},
 	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: event}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
 			t.Fatalf("%s: %v", event.EventType, err)
 		}
 	}
@@ -52,7 +52,7 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	bootedAt = time.Now()
 	defer func() { bootedAt = previous }()
 
-	reopened, err := Open(Config{Dir: dir}, nil)
+	reopened, err := Open(Config{DataDir: dir}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	page, err := reopened.EventsList(ctx, worlds.EventsListParams{RunID: runID})
+	page, err := reopened.EventsList(ctx, worlds.EventsListInput{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
 	if decoded := worlds.DecodeErrorPayload(result.Error, nil); decoded == nil || decoded.Message != orphanedStepMessage {
 		t.Fatalf("decoded release error = %#v", decoded)
 	}
-	step, err := reopened.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"})
+	step, err := reopened.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"})
 	if err != nil || step.Status != worlds.StatusPending || len(step.Error) == 0 || step.RetryAfter != nil {
 		t.Fatalf("released step = %#v err=%v", step, err)
 	}
@@ -123,16 +123,16 @@ func TestRecoveryReleasesWhatAnEndedRunHolds(t *testing.T) {
 		commitCall(t, world, holder, newLockCall(fmt.Sprintf("key_%d", index), 1, time.Hour))
 	}
 	waiting := commitCall(t, world, waiter, newLockCall("key_2", 1, time.Hour))
-	if _, err := claimToken(world, holder, "hook_a", "token_a", worlds.DataHookCreated{}, worlds.EventsCreateParams{}); err != nil {
+	if _, err := claimToken(world, holder, "hook_a", "token_a", worlds.DataHookCreated{}, worlds.EventsCreateInput{}); err != nil {
 		t.Fatal(err)
 	}
 	// The end commits alone, as if its process stopped right after.
-	page, err := world.EventsList(ctx, worlds.EventsListParams{RunID: holder})
+	page, err := world.EventsList(ctx, worlds.EventsListInput{RunID: holder})
 	if err != nil {
 		t.Fatal(err)
 	}
 	stopped := &stopsAfterCommit{World: world}
-	if _, err := runtime.CreateEvent(ctx, stopped, worlds.EventsCreateParams{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: new(page.Snapshot.SeqInBand)}); err != nil {
+	if _, err := runtime.CreateEvent(ctx, stopped, worlds.EventsCreateInput{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: jsonData(worlds.EventTypeRunCompleted, `{"output":null}`)}, InBand: true, ExpectedSeqInBand: new(page.Snapshot.SeqInBand)}); err != nil {
 		t.Fatal(err)
 	}
 	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open == 0 {
@@ -233,7 +233,7 @@ func openSDKWorldWith(t *testing.T, config Config, executor func(*World) testExe
 // writer opens a World on dir for writing runs, which delivers nothing.
 func writer(t *testing.T, dir, tag string) *World {
 	t.Helper()
-	return openSDKWorld(t, Config{Dir: dir, Tag: tag, SkipRecovery: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+	return openSDKWorld(t, Config{DataDir: dir, Tag: tag, DisableRecoverActiveRuns: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 }
@@ -258,7 +258,7 @@ func restartWith(t *testing.T, config Config, executor func(*World) testExecutor
 func sdkAppend(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) {
 	t.Helper()
 	encoded := eventData(t, eventType, data)
-	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}}); err != nil {
+	if _, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}}); err != nil {
 		t.Fatalf("%s %s: %v", eventType, correlationID, err)
 	}
 }
@@ -267,7 +267,7 @@ func sdkAppend(t *testing.T, world *World, runID worlds.RunID, eventType worlds.
 func createRun(t *testing.T, world *World, workflowName string) worlds.RunID {
 	t.Helper()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(context.Background(), worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: workflowName, DeploymentID: "dpl_1", Input: []byte{1}}); err != nil {
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: workflowName, DeploymentID: "dpl_1", Input: []byte{1}}); err != nil {
 		t.Fatal(err)
 	}
 	return runID
@@ -303,7 +303,7 @@ func stepEvents(t *testing.T, world *World, runID worlds.RunID, stepID string) [
 	var events []worlds.Event
 	var cursor worlds.PaginationOptions
 	for {
-		page, err := world.EventsList(context.Background(), worlds.EventsListParams{RunID: runID, Pagination: cursor})
+		page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID, Pagination: cursor})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +339,7 @@ func TestSDKRecoveryReleasesAnInlineStepBeforeQueueingItsRun(t *testing.T) {
 
 	atDelivery := make(chan []worlds.EventType, 1)
 	var once sync.Once
-	world := restartWith(t, Config{Dir: dir}, func(world *World) testExecutor {
+	world := restartWith(t, Config{DataDir: dir}, func(world *World) testExecutor {
 		return func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 			if input.Message.RunID() == runID {
 				once.Do(func() { atDelivery <- stepEventTypes(t, world, runID, "step_inline") })
@@ -358,7 +358,7 @@ func TestSDKRecoveryReleasesAnInlineStepBeforeQueueingItsRun(t *testing.T) {
 	if err := worlds.UnmarshalEventData(events[len(events)-1].EventType, events[len(events)-1].Data, &retrying); err != nil || retrying.StepName != "myStep" {
 		t.Fatalf("step_retrying data = %s err=%v", events[len(events)-1].Data, err)
 	}
-	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"})
 	// The dead attempt counts: the next start makes it attempt 2.
 	if err != nil || step.Status != worlds.StatusPending || step.Attempt != 1 {
 		t.Fatalf("released step = %#v err=%v", step, err)
@@ -390,7 +390,7 @@ func TestSDKRecoveryLeavesQueuedAndFinishedStepsAlone(t *testing.T) {
 	}
 
 	var deliveries recoveryDeliveries
-	world := restart(t, Config{Dir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+	world := restart(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries.record(input.Message.RunID())
 		return worlds.QueueHandlerResult{}, nil
 	})
@@ -414,7 +414,7 @@ func TestSDKRecoveryReleasesOnlyItsOwnTag(t *testing.T) {
 		}
 	}
 	var deliveries recoveryDeliveries
-	world := restart(t, Config{Dir: dir, Tag: "vitest-0"}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+	world := restart(t, Config{DataDir: dir, Tag: "vitest-0"}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries.record(input.Message.RunID())
 		return worlds.QueueHandlerResult{}, nil
 	})
@@ -436,7 +436,7 @@ func TestSDKReleaseOrphanedStepsWithoutRecovery(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	world := restart(t, Config{Dir: dir, SkipRecovery: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+	world := restart(t, Config{DataDir: dir, DisableRecoverActiveRuns: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	expectTypes(t, "step before the release", stepEventTypes(t, world, runID, "step_inline"), worlds.EventTypeStepStarted)
@@ -459,7 +459,7 @@ func TestSDKRecoveryLeavesAStepStartedSinceBootAlone(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	world := restart(t, Config{Dir: dir, SkipRecovery: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+	world := restart(t, Config{DataDir: dir, DisableRecoverActiveRuns: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	// A delivery in this process starts another inline step before the run
@@ -483,14 +483,14 @@ func TestSDKRecoveryLeavesTheStepsOfAFinishedRunAlone(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	world := restart(t, Config{Dir: dir, SkipRecovery: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+	world := restart(t, Config{DataDir: dir, DisableRecoverActiveRuns: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	if err := world.releaseOrphanedSteps(ctx, runID); err != nil {
 		t.Fatal(err)
 	}
 	expectTypes(t, "step", stepEventTypes(t, world, runID, "step_inline"), worlds.EventTypeStepStarted)
-	if step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"}); err != nil || step.Status != worlds.StatusRunning {
+	if step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"}); err != nil || step.Status != worlds.StatusRunning {
 		t.Fatalf("step = %#v err=%v", step, err)
 	}
 }
@@ -514,7 +514,7 @@ func TestSDKRecoveryQueuesARunWhoseStepsCouldNotBeReleased(t *testing.T) {
 		t.Fatal(err)
 	}
 	var deliveries recoveryDeliveries
-	world := restart(t, Config{Dir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+	world := restart(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries.record(input.Message.RunID())
 		return worlds.QueueHandlerResult{}, nil
 	})
@@ -562,7 +562,7 @@ func TestSDKRecoveryQueuesPendingAndRunningRuns(t *testing.T) {
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := recoveredRuns(t, Config{Dir: dir}, 2), sortedRuns(pending, running); !slices.Equal(got, want) {
+	if got, want := recoveredRuns(t, Config{DataDir: dir}, 2), sortedRuns(pending, running); !slices.Equal(got, want) {
 		t.Fatalf("recovered %v, want %v", got, want)
 	}
 }
@@ -576,7 +576,7 @@ func TestSDKRecoveryQueuesNothingWithoutActiveRuns(t *testing.T) {
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := recoveredRuns(t, Config{Dir: dir}, 0); len(got) != 0 {
+	if got := recoveredRuns(t, Config{DataDir: dir}, 0); len(got) != 0 {
 		t.Fatalf("recovered %v", got)
 	}
 }
@@ -589,7 +589,7 @@ func TestSDKRecoveryQueuesOnlyItsTagsRuns(t *testing.T) {
 	other := writer(t, dir, "vitest-1")
 	createRun(t, other, "taggedWorkflow1")
 	_, _ = own.Close(), other.Close()
-	if got := recoveredRuns(t, Config{Dir: dir, Tag: "vitest-0"}, 1); !slices.Equal(got, []worlds.RunID{run0}) {
+	if got := recoveredRuns(t, Config{DataDir: dir, Tag: "vitest-0"}, 1); !slices.Equal(got, []worlds.RunID{run0}) {
 		t.Fatalf("recovered %v, want %v", got, run0)
 	}
 }
@@ -602,7 +602,7 @@ func TestSDKUntaggedRecoverySkipsTaggedRuns(t *testing.T) {
 	untagged := writer(t, dir, "")
 	untaggedRun := createRun(t, untagged, "untaggedWorkflow")
 	_, _ = tagged.Close(), untagged.Close()
-	if got := recoveredRuns(t, Config{Dir: dir}, 1); !slices.Equal(got, []worlds.RunID{untaggedRun}) {
+	if got := recoveredRuns(t, Config{DataDir: dir}, 1); !slices.Equal(got, []worlds.RunID{untaggedRun}) {
 		t.Fatalf("recovered %v, want %v", got, untaggedRun)
 	}
 }
@@ -620,27 +620,27 @@ func TestSDKRecoveryKeepsItsTagAcrossManyRuns(t *testing.T) {
 		createRun(t, untagged, "untaggedWorkflow")
 	}
 	_, _, _ = own.Close(), other.Close(), untagged.Close()
-	if got := recoveredRuns(t, Config{Dir: dir, Tag: "vitest-0"}, 25); !slices.Equal(got, sortedRuns(want...)) {
+	if got := recoveredRuns(t, Config{DataDir: dir, Tag: "vitest-0"}, 25); !slices.Equal(got, sortedRuns(want...)) {
 		t.Fatalf("recovered %v, want %v", got, sortedRuns(want...))
 	}
 }
 
 // SDK: packages/world-local/src/reenqueue.test.ts > re-enqueue active runs on start > skips startup recovery when recoverActiveRuns is false
-func TestSDKSkipRecoveryQueuesNothing(t *testing.T) {
+func TestSDKDisableRecoverActiveRunsQueuesNothing(t *testing.T) {
 	dir := t.TempDir()
 	world := writer(t, dir, "")
 	createRun(t, world, "myWorkflow")
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := recoveredRuns(t, Config{Dir: dir, SkipRecovery: true}, 0); len(got) != 0 {
+	if got := recoveredRuns(t, Config{DataDir: dir, DisableRecoverActiveRuns: true}, 0); len(got) != 0 {
 		t.Fatalf("recovered %v", got)
 	}
 }
 
 // SDK: packages/world-local/src/reenqueue.test.ts > re-enqueue active runs on start > does nothing on first start with empty data dir
 func TestSDKRecoveryOnAnEmptyDirectory(t *testing.T) {
-	if got := recoveredRuns(t, Config{Dir: filepath.Join(t.TempDir(), "new")}, 0); len(got) != 0 {
+	if got := recoveredRuns(t, Config{DataDir: filepath.Join(t.TempDir(), "new")}, 0); len(got) != 0 {
 		t.Fatalf("recovered %v", got)
 	}
 }

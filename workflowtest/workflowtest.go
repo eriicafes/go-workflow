@@ -130,7 +130,7 @@ func New(t testing.TB, options ...Option) *World {
 	}
 	// Everything but the directory and base URL is the Local World's
 	// default, read from the environment as it reads it.
-	world, err := localworld.Open(localworld.Config{Dir: t.TempDir(), BaseURL: BaseURL}, s.executor)
+	world, err := localworld.Open(localworld.Config{DataDir: t.TempDir(), BaseURL: BaseURL}, s.executor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func (w *World) events(ctx context.Context, runID worlds.RunID, resolve worlds.E
 	var events []worlds.Event
 	pagination := worlds.PaginationOptions{Limit: 1000, SortOrder: worlds.SortOrderAscending}
 	for {
-		page, err := w.EventsList(ctx, worlds.EventsListParams{RunID: runID, Pagination: pagination, ResolveData: resolve})
+		page, err := w.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: pagination, ResolveData: resolve})
 		if err != nil {
 			return nil, err
 		}
@@ -313,7 +313,7 @@ func (w *World) hooks(ctx context.Context, runID worlds.RunID) ([]worlds.Hook, e
 	var hooks []worlds.Hook
 	pagination := worlds.PaginationOptions{}
 	for {
-		page, err := w.HooksList(ctx, worlds.HooksListParams{RunID: runID, Pagination: pagination, ResolveData: worlds.ResolveDataNone})
+		page, err := w.HooksList(ctx, worlds.HooksListInput{RunID: runID, Pagination: pagination, ResolveData: worlds.ResolveDataNone})
 		if err != nil {
 			return nil, err
 		}

@@ -34,7 +34,7 @@ func (s *Server) streamsWriteSession(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadLimit(streamSocketReadLimit)
 	ctx := r.Context()
-	input := worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: query.Get("name"), WriterID: writerID}
+	input := worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: query.Get("name"), WriterID: writerID}
 	writer, err := worlds.CreateStreamWriteSession(ctx, s.world, input)
 	if err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "open stream writer")

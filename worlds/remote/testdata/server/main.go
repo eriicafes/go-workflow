@@ -71,7 +71,7 @@ func main() {
 		_ = os.RemoveAll(dir)
 		os.Exit(0)
 	}()
-	world, err := localworld.Open(localworld.Config{Dir: dir}, executor)
+	world, err := localworld.Open(localworld.Config{DataDir: dir}, executor)
 	if err != nil {
 		log.Fatal(err)
 	}

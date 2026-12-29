@@ -2,4 +2,4 @@
 "go-workflow": minor
 ---
 
-`StartQueueParams` takes the World.
+Rename `StartQueueParams` to `StartQueueInput`, which takes the World.

@@ -86,7 +86,7 @@ func (w *World) queueReclaim(ctx context.Context, runID worlds.RunID, workflowNa
 // on each early arrival until it is due, and one due more than
 // maxSQSOnlyDelay ahead is refused.
 func (w *World) queueRunTask(ctx context.Context, id, kind string, runID worlds.RunID, workflowName string, due time.Time) error {
-	input := worlds.QueueParams{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}
+	input := worlds.QueueInput{QueueName: worlds.WorkflowQueueName(workflowName), Message: worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: runID}}}
 	queue := w.target()
 	delay := max(due.Sub(w.now()), 0)
 	if w.scheduler == nil {

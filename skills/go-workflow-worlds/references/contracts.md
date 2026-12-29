@@ -41,7 +41,7 @@ session and other writes in a call session (`runtime.Call` and the helpers in
 and `hook_received` need a hook of the same run (`*HookNotFoundError`), so a repeated disposal is refused.
 
 Preserve event order, correlation IDs, timestamps, pagination, ResolveData,
-and catch-up results. `EventsCreateParams.EventCount` takes precedence over
+and catch-up results. `EventsCreateInput.EventCount` takes precedence over
 SinceCursor. Its returned catch-up events exclude the primary returned event;
 see the interface for force-claim disposal inclusion.
 
@@ -137,7 +137,7 @@ failure.
 ## Queue delivery
 
 The queue carries the Workflow SDK's message. `Queue` takes a
-`worlds.QueueParams`: the `QueueName`, the `worlds.QueuePayload` (a run's
+`worlds.QueueInput`: the `QueueName`, the `worlds.QueuePayload` (a run's
 `WorkflowInvoke`, a `HealthCheck` or a `LockTick`), and the `QueueOptions`
 kept outside it (`DeploymentID`, `IdempotencyKey`, `Delay`, `Retention`,
 `SpecVersion`). Store the payload and options unchanged, including recovery
@@ -170,7 +170,7 @@ it has a limit, which caps the hops a wait's timer takes: 23 hours, as the
 Workflow SDK hops on every World, or what
 `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets. Every World copies
 the run's resume context onto the hooks it creates (Hook.ResumeContext, built
-with Run.HookResumeContext, or EventRunCreatedRequest.HookResumeContext for a
+with Run.HookResumeContext, or EventsCreateRunInput.HookResumeContext for a
 start hook), which ResumeHook uses instead of reading the run. A Workflow SDK
 resume reads the runtime versions in it to choose the payload formats it
 writes, so a World stores every field.

@@ -10,7 +10,7 @@ import (
 
 var _ worlds.Snapshots = (*World)(nil)
 
-func (w *World) SnapshotsSave(ctx context.Context, input worlds.SnapshotsSaveParams) error {
+func (w *World) SnapshotsSave(ctx context.Context, input worlds.SnapshotsSaveInput) error {
 	if err := checkID("run ID", string(input.RunID)); err != nil {
 		return err
 	}
@@ -20,7 +20,7 @@ func (w *World) SnapshotsSave(ctx context.Context, input worlds.SnapshotsSavePar
 	})
 }
 
-func (w *World) SnapshotsLoad(ctx context.Context, input worlds.SnapshotsLoadParams) (*worlds.Snapshot, error) {
+func (w *World) SnapshotsLoad(ctx context.Context, input worlds.SnapshotsLoadInput) (*worlds.Snapshot, error) {
 	if err := checkID("run ID", string(input.RunID)); err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func (w *World) SnapshotsLoad(ctx context.Context, input worlds.SnapshotsLoadPar
 	return worlds.DecodeSnapshotEnvelope(envelope), nil
 }
 
-func (w *World) SnapshotsDelete(ctx context.Context, input worlds.SnapshotsDeleteParams) error {
+func (w *World) SnapshotsDelete(ctx context.Context, input worlds.SnapshotsDeleteInput) error {
 	if err := checkID("run ID", string(input.RunID)); err != nil {
 		return err
 	}

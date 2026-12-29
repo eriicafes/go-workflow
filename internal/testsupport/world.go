@@ -170,12 +170,12 @@ func (w *AppendOnlyWorld) Changed() (<-chan struct{}, func()) {
 
 // EventsCreateRun creates the run input describes, as the native core
 // decides it.
-func (w *AppendOnlyWorld) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+func (w *AppendOnlyWorld) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
 	return runtime.CreateRun(ctx, w, input)
 }
 
 // EventsCreate appends input's event as the native core decides it.
-func (w *AppendOnlyWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (w *AppendOnlyWorld) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
 	if err := checkRequest(input.Event); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -189,7 +189,7 @@ func (w *AppendOnlyWorld) EventsCreate(ctx context.Context, input worlds.EventsC
 
 // EventsCreateBatch appends input's events as the native core decides
 // them, in one transaction.
-func (w *AppendOnlyWorld) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func (w *AppendOnlyWorld) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	for _, event := range input.Events {
 		if err := checkRequest(event); err != nil {
 			return worlds.EventBatchResult{}, err
@@ -200,22 +200,22 @@ func (w *AppendOnlyWorld) EventsCreateBatch(ctx context.Context, input worlds.Ev
 
 // LocksTick runs a lock tick the World named, as the native core decides
 // it.
-func (w *AppendOnlyWorld) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
+func (w *AppendOnlyWorld) LocksTick(ctx context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
 	return runtime.TickLock(ctx, w, input)
 }
 
 // RunsDeleteDataMany deletes the data of each run as the native core
 // decides it.
-func (w *AppendOnlyWorld) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
+func (w *AppendOnlyWorld) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
 	return runtime.DeleteRunsData(ctx, w, input)
 }
 
 // RunsSetAttributes appends the changes as one attr_set event.
-func (w *AppendOnlyWorld) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) (worlds.RunsSetAttributesResult, error) {
+func (w *AppendOnlyWorld) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
 	return runtime.SetRunAttributes(ctx, w, input)
 }
 
-func (w *AppendOnlyWorld) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
+func (w *AppendOnlyWorld) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Run{}, err
 	}
@@ -230,7 +230,7 @@ func (w *AppendOnlyWorld) RunsGet(ctx context.Context, input worlds.RunsGetParam
 
 var _ worlds.RunReadBatches = (*AppendOnlyWorld)(nil)
 
-func (w *AppendOnlyWorld) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+func (w *AppendOnlyWorld) RunsGetMany(ctx context.Context, input worlds.RunsGetManyInput) ([]*worlds.Run, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func (w *AppendOnlyWorld) RunsGetMany(ctx context.Context, input worlds.RunsGetM
 	return runs, nil
 }
 
-func (w *AppendOnlyWorld) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
+func (w *AppendOnlyWorld) RunsList(ctx context.Context, input worlds.RunsListInput) (worlds.PaginatedResponse[worlds.Run], error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.PaginatedResponse[worlds.Run]{}, err
 	}
@@ -262,12 +262,12 @@ func (w *AppendOnlyWorld) RunsList(ctx context.Context, input worlds.RunsListPar
 	return entityPage(runs, input.Pagination, func(run worlds.Run) (time.Time, string) { return run.CreatedAt, string(run.RunID) }), nil
 }
 
-func (w *AppendOnlyWorld) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
+func (w *AppendOnlyWorld) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
 	timer := time.NewTimer(input.Timeout)
 	defer timer.Stop()
 	for {
 		changed, _ := w.Changed()
-		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: input.ResolveData})
+		run, err := w.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: input.ResolveData})
 		if err != nil || run.Status.Terminal() {
 			return run, err
 		}
@@ -281,7 +281,7 @@ func (w *AppendOnlyWorld) RunsWaitForTerminalStatus(ctx context.Context, input w
 	}
 }
 
-func (w *AppendOnlyWorld) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
+func (w *AppendOnlyWorld) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Step{}, err
 	}
@@ -294,7 +294,7 @@ func (w *AppendOnlyWorld) StepsGet(ctx context.Context, input worlds.StepsGetPar
 	return w.records.stepView(record, input.ResolveData), nil
 }
 
-func (w *AppendOnlyWorld) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
+func (w *AppendOnlyWorld) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.PaginatedResponse[worlds.Step], error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
@@ -310,7 +310,7 @@ func (w *AppendOnlyWorld) StepsList(ctx context.Context, input worlds.StepsListP
 	return entityPage(steps, input.Pagination, func(step worlds.Step) (time.Time, string) { return step.CreatedAt, string(step.StepID) }), nil
 }
 
-func (w *AppendOnlyWorld) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
+func (w *AppendOnlyWorld) EventsGet(ctx context.Context, input worlds.EventsGetInput) (worlds.Event, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Event{}, err
 	}
@@ -330,7 +330,7 @@ func (w *AppendOnlyWorld) EventsGet(ctx context.Context, input worlds.EventsGetP
 	return worlds.ResolveEvents([]worlds.Event{event}, input.ResolveData)[0], nil
 }
 
-func (w *AppendOnlyWorld) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
+func (w *AppendOnlyWorld) EventsList(ctx context.Context, input worlds.EventsListInput) (worlds.EventsListResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.EventsListResponse{}, err
 	}
@@ -349,7 +349,7 @@ func (w *AppendOnlyWorld) EventsList(ctx context.Context, input worlds.EventsLis
 	}, nil
 }
 
-func (w *AppendOnlyWorld) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
+func (w *AppendOnlyWorld) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDInput) (worlds.PaginatedResponse[worlds.Event], error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.PaginatedResponse[worlds.Event]{}, err
 	}
@@ -360,7 +360,7 @@ func (w *AppendOnlyWorld) EventsListByCorrelationID(ctx context.Context, input w
 	return eventsPage(worlds.ResolveEvents(events, input.ResolveData), hasMore), nil
 }
 
-func (w *AppendOnlyWorld) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
+func (w *AppendOnlyWorld) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Hook{}, err
 	}
@@ -373,7 +373,7 @@ func (w *AppendOnlyWorld) HooksGet(ctx context.Context, input worlds.HooksGetPar
 	return w.records.hookView(record, input.ResolveData), nil
 }
 
-func (w *AppendOnlyWorld) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
+func (w *AppendOnlyWorld) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenInput) (worlds.Hook, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.Hook{}, err
 	}
@@ -390,7 +390,7 @@ func (w *AppendOnlyWorld) HooksGetByToken(ctx context.Context, input worlds.Hook
 	return w.records.hookView(record, input.ResolveData), nil
 }
 
-func (w *AppendOnlyWorld) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
+func (w *AppendOnlyWorld) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.PaginatedResponse[worlds.Hook], error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.PaginatedResponse[worlds.Hook]{}, err
 	}

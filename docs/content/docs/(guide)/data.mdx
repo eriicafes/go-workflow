@@ -91,7 +91,7 @@ Worlds store payloads as opaque bytes and never open them.
 
 The [Postgres](/docs/worlds/postgres#encryption) and
 [AWS](/docs/worlds/aws#encryption) Worlds take a list of dated root keys, as the
-SDK's Postgres World does, so keys can be rotated, or an `EncryptionKeyFunc`
+SDK's Postgres World does, so keys can be rotated, or an `EncryptionKeyForRun` callback
 that resolves each run's key. The local World stores payloads
 unencrypted, as the SDK's local World does.
 

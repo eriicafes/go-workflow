@@ -154,8 +154,8 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 		return countOutput{N: value}, err
 	})
 	workflow.RegisterStep(registry, executeOnceStep)
-	a := startedWorld(t, testPool(t, url, schema), Config{Concurrency: 3}, registry)
-	b := startedWorld(t, testPool(t, url, schema), Config{Concurrency: 3}, registry)
+	a := startedWorld(t, testPool(t, url, schema), Config{QueueConcurrency: 3}, registry)
+	b := startedWorld(t, testPool(t, url, schema), Config{QueueConcurrency: 3}, registry)
 
 	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), a), 30*time.Second)
 	defer cancel()
@@ -241,15 +241,15 @@ func TestRunsWaitUsesNotifications(t *testing.T) {
 	writer := testWorld(t, testPool(t, url, schema), Config{})
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if _, err := writer.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "notify"}); err != nil {
+	if _, err := writer.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "notify"}); err != nil {
 		t.Fatal(err)
 	}
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		_, _ = writer.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted}})
+		_, _ = writer.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted}})
 	}()
 	started := time.Now()
-	run, err := waiter.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusParams{RunID: runID, Timeout: 30 * time.Second})
+	run, err := waiter.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: 30 * time.Second})
 	if err != nil || run.Status != worlds.StatusCompleted {
 		t.Fatalf("run = %#v err=%v", run, err)
 	}
@@ -259,10 +259,10 @@ func TestRunsWaitUsesNotifications(t *testing.T) {
 
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		_ = writer.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "out", Chunk: []byte("x")})
+		_ = writer.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("x")})
 	}()
 	started = time.Now()
-	chunks, err := waiter.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "out", Wait: 30 * time.Second})
+	chunks, err := waiter.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out", Wait: 30 * time.Second})
 	if err != nil || len(chunks.Data) != 1 {
 		t.Fatalf("chunks = %#v err=%v", chunks, err)
 	}
@@ -284,7 +284,7 @@ func TestConcurrentForcedClaims(t *testing.T) {
 	runs := make([]worlds.RunID, claimants)
 	for i := range runs {
 		runs[i] = worlds.NewRunID()
-		if _, err := a.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runs[i], WorkflowName: "force"}); err != nil {
+		if _, err := a.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runs[i], WorkflowName: "force"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -296,7 +296,7 @@ func TestConcurrentForcedClaims(t *testing.T) {
 			world = b
 		}
 		group.Go(func() {
-			_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{
+			_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{
 				RunID: runID,
 				Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: fmt.Sprintf("hook_%d", i), Data: jsonData(worlds.EventTypeHookCreated, `{"token":"forced","force":true}`)},
 			})
@@ -682,7 +682,7 @@ func TestSDKEncryptionKeysRejectInvalidJSONAndNonArrays(t *testing.T) {
 func TestSDKEncryptionKeyFuncReceivesTheRunIDAndDeploymentID(t *testing.T) {
 	t.Setenv("WORKFLOW_POSTGRES_ENCRYPTION_KEYS", "")
 	var calls []string
-	resolve, err := encryptionKeyFunc(Config{EncryptionKeyFunc: func(_ context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
+	resolve, err := encryptionKeyFunc(Config{EncryptionKeyForRun: func(_ context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
 		calls = append(calls, string(runID)+" "+deploymentID)
 		return make([]byte, 32), nil
 	}})
@@ -728,7 +728,7 @@ func TestSDKEncryptionKeysReadTheEnvironment(t *testing.T) {
 func TestSDKEncryptionKeysUseAnEncryptionKeyFunc(t *testing.T) {
 	t.Setenv("WORKFLOW_POSTGRES_ENCRYPTION_KEYS", "")
 	want := bytes.Repeat([]byte{7}, 32)
-	resolve, err := encryptionKeyFunc(Config{EncryptionKeyFunc: func(context.Context, worlds.RunID, string) ([]byte, error) { return want, nil }})
+	resolve, err := encryptionKeyFunc(Config{EncryptionKeyForRun: func(context.Context, worlds.RunID, string) ([]byte, error) { return want, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -745,8 +745,8 @@ func TestSDKEncryptionKeysRefuseAMalformedListOrAFuncAndKeys(t *testing.T) {
 	}
 	t.Setenv("WORKFLOW_POSTGRES_ENCRYPTION_KEYS", "")
 	_, err := encryptionKeyFunc(Config{
-		EncryptionKeys:    testKeyList(),
-		EncryptionKeyFunc: func(context.Context, worlds.RunID, string) ([]byte, error) { return nil, nil },
+		EncryptionKeys:      testKeyList(),
+		EncryptionKeyForRun: func(context.Context, worlds.RunID, string) ([]byte, error) { return nil, nil },
 	})
 	if err == nil || !strings.Contains(err.Error(), "not both") {
 		t.Fatalf("err = %v, want not both", err)

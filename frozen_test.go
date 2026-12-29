@@ -126,7 +126,7 @@ func TestFrozenStepValuesAreStoredAsStateReferences(t *testing.T) {
 		if err != nil || !slices.Equal(cart.Items, items) {
 			t.Fatalf("freeze %v: cart = %+v, %v", freeze, cart, err)
 		}
-		steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
+		steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: worlds.RunID(run.ID())})
 		if err != nil || len(steps.Data) != len(items) {
 			t.Fatalf("freeze %v: steps = %d, %v", freeze, len(steps.Data), err)
 		}
@@ -172,7 +172,7 @@ func TestFrozenValuesAreKnownByIdentity(t *testing.T) {
 		if cart, err := run.Value(ctx); err != nil || !slices.Equal(cart.Items, items) {
 			t.Fatalf("refreeze %v: cart = %+v, %v", refreeze, cart, err)
 		}
-		steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: worlds.RunID(run.ID())})
+		steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: worlds.RunID(run.ID())})
 		if err != nil {
 			t.Fatal(err)
 		}

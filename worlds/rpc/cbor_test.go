@@ -84,15 +84,15 @@ func TestMarshalRPCRenamesFieldsAndKeepsMapKeys(t *testing.T) {
 func TestRPCEncodesTimesAsTaggedRFC3339(t *testing.T) {
 	ctx := context.Background()
 	world := testsupport.New(t, nil)
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runTime, WorkflowName: "time"}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runTime, WorkflowName: "time"}); err != nil {
 		t.Fatal(err)
 	}
-	want, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runTime})
+	want, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runTime})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	encoded := rpcOutput(t, NewServer(world), "runs.get", worlds.RunsGetParams{RunID: runTime})
+	encoded := rpcOutput(t, NewServer(world), "runs.get", worlds.RunsGetInput{RunID: runTime})
 
 	// The SDK's clients decode tag 0 as a Date, unlike untagged unix seconds.
 	var fields map[string]cbor.RawMessage

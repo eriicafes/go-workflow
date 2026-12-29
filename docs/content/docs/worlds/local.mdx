@@ -23,7 +23,7 @@ which needs no cgo.
 ```go
 registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, registry)
+world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, registry)
 if err != nil {
 	return err
 }
@@ -58,16 +58,16 @@ mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `Dir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | Data directory, created with `0700` permissions. It holds `world.db`. |
+| `DataDir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | Data directory, created with `0700` permissions. It holds `world.db`. |
 | `Tag` | untagged | Scopes the runs, hooks, and streams this World writes, such as a test's. See [Tags](#tags). |
 | `BaseURL` | `http://localhost:$PORT`, or port 3000 | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
 | `FlowURL` | `worldkit.FlowPath` under `WORKFLOW_LOCAL_BASE_URL`, or under `http://localhost:$PORT` and `BaseURL`'s path | The absolute URL of the app's flow route, which a World opened without an executor posts deliveries to. |
-| `Concurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
+| `QueueConcurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `MaxLockWaiters` | 100,000 | The most calls that may wait on one lock key. A call that would wait beyond it fails with `lock_failed` reason `waitlist_full`. |
 | `MaxLockConcurrency` | no maximum | The most concurrency a lock call may ask for. A call asking for more fails with `lock_failed` reason `concurrency_too_high`. |
 | `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and `Prepare` releases what a stopped process left. |
-| `SkipRecovery` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
+| `DisableRecoverActiveRuns` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to `time.Now`. |
 
@@ -246,7 +246,7 @@ The queue is in memory, so a restart loses every message a run had queued.
 3. Each of its open waits due within about 24.8 days gets a backstop wake,
    keyed `recovery-wait:<run>:<wait>:<resumeAt ms>`.
 
-Set `SkipRecovery` for a process, such as a script, that should not take over
+Set `DisableRecoverActiveRuns` for a process, such as a script, that should not take over
 runs.
 
 ## Waiting

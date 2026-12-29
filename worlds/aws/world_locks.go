@@ -19,7 +19,7 @@ var _ worlds.Locks = (*World)(nil)
 // the version it read, deciding again while another writer changed it. A
 // tick the World never named, or whose item expired, is refused with
 // worlds.ErrEventInvalid.
-func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickParams) (worlds.LocksTickResult, error) {
+func (w *World) LocksTick(ctx context.Context, input worlds.LocksTickInput) (worlds.LocksTickResult, error) {
 	result, err := runtime.TickLock(ctx, w, input)
 	if err != nil {
 		return worlds.LocksTickResult{}, err

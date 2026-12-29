@@ -87,7 +87,7 @@ func (l EncryptionKeyList) KeyFunc(entries []EncryptionKeyEntry, keyFunc Encrypt
 	}
 	if keyFunc != nil {
 		if entries != nil {
-			return nil, fmt.Errorf("workflow: pass either EncryptionKeyFunc or encryption keys (EncryptionKeys or %s) to the %s World, not both", l.Env, l.World)
+			return nil, fmt.Errorf("workflow: pass either EncryptionKeyForRun or encryption keys (EncryptionKeys or %s) to the %s World, not both", l.Env, l.World)
 		}
 		return keyFunc, nil
 	}

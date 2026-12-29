@@ -35,7 +35,7 @@ type HeldMessage struct {
 	Message worlds.QueuePayload
 	Meta    worlds.QueueMeta
 	// Input is what the delivery was queued with.
-	Input worlds.QueueParams
+	Input worlds.QueueInput
 }
 
 // ErrMessageNotFound is returned for a delivery the World doesn't hold.
@@ -53,7 +53,7 @@ func retryDelay(failed int) time.Duration {
 
 // Queue holds or delivers the message. While a message with the same
 // IdempotencyKey lives, it returns that message's ID instead.
-func (w *AppendOnlyWorld) Queue(ctx context.Context, input worlds.QueueParams) (worlds.QueueResult, error) {
+func (w *AppendOnlyWorld) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
@@ -88,7 +88,7 @@ func (w *AppendOnlyWorld) Queue(ctx context.Context, input worlds.QueueParams) (
 
 // QueueBatch queues the items one after another, and reports an item that
 // failed in its result.
-func (w *AppendOnlyWorld) QueueBatch(ctx context.Context, input worlds.QueueBatchParams) ([]worlds.QueueBatchResult, error) {
+func (w *AppendOnlyWorld) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
 	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
 
@@ -102,9 +102,9 @@ func (w *AppendOnlyWorld) Held() []HeldMessage {
 
 // Queued returns the inputs of the deliveries the World holds, in the order
 // they were queued.
-func (w *AppendOnlyWorld) Queued() []worlds.QueueParams {
+func (w *AppendOnlyWorld) Queued() []worlds.QueueInput {
 	held := w.Held()
-	values := make([]worlds.QueueParams, len(held))
+	values := make([]worlds.QueueInput, len(held))
 	for index, message := range held {
 		values[index] = message.Input
 	}

@@ -37,27 +37,27 @@ type Analytics interface {
 type AnalyticsRuns interface {
 	// RunsGet returns the summary of the run identified by RunID. It returns
 	// ErrRunNotFound when the run does not exist.
-	RunsGet(context.Context, AnalyticsRunsGetParams) (AnalyticsRun, error)
+	RunsGet(context.Context, AnalyticsRunsGetInput) (AnalyticsRun, error)
 	// RunsList returns the summaries of runs that match the input filters. It
 	// applies Pagination to the result.
-	RunsList(context.Context, AnalyticsRunsListParams) (PaginatedResponse[AnalyticsRun], error)
+	RunsList(context.Context, AnalyticsRunsListInput) (PaginatedResponse[AnalyticsRun], error)
 }
 
 // AnalyticsAttributes aggregates run attributes.
 type AnalyticsAttributes interface {
 	// AttributesList returns one aggregate per attribute key across the runs
 	// that match the input filters. It applies Pagination to the result.
-	AttributesList(context.Context, AnalyticsAttributesListParams) (PaginatedResponse[AnalyticsAttribute], error)
+	AttributesList(context.Context, AnalyticsAttributesListInput) (PaginatedResponse[AnalyticsAttribute], error)
 }
 
 type (
-	// AnalyticsRunsGetParams holds the arguments to AnalyticsRuns.RunsGet.
-	AnalyticsRunsGetParams struct {
+	// AnalyticsRunsGetInput holds the arguments to AnalyticsRuns.RunsGet.
+	AnalyticsRunsGetInput struct {
 		RunID RunID
 	}
-	// AnalyticsRunsListParams holds the arguments to AnalyticsRuns.RunsList.
+	// AnalyticsRunsListInput holds the arguments to AnalyticsRuns.RunsList.
 	// Unset filters match every run.
-	AnalyticsRunsListParams struct {
+	AnalyticsRunsListInput struct {
 		WorkflowName string
 		// Status selects runs in any of the listed statuses.
 		Status []Status
@@ -70,9 +70,9 @@ type (
 		Attributes map[string]string
 		Pagination PaginationOptions
 	}
-	// AnalyticsAttributesListParams holds the arguments to AttributesList.
+	// AnalyticsAttributesListInput holds the arguments to AttributesList.
 	// Unset filters match every run.
-	AnalyticsAttributesListParams struct {
+	AnalyticsAttributesListInput struct {
 		WorkflowName string
 		// StartTime is the earliest run creation time, inclusive.
 		StartTime *time.Time
@@ -80,14 +80,14 @@ type (
 		EndTime    *time.Time
 		Pagination PaginationOptions
 	}
-	// AnalyticsWaitsGetParams holds the arguments to WaitsGet.
-	AnalyticsWaitsGetParams struct {
+	// AnalyticsWaitsGetInput holds the arguments to WaitsGet.
+	AnalyticsWaitsGetInput struct {
 		RunID  RunID
 		WaitID WaitID
 	}
-	// AnalyticsWaitsListParams holds the arguments to WaitsList. An empty
+	// AnalyticsWaitsListInput holds the arguments to WaitsList. An empty
 	// Status matches every wait.
-	AnalyticsWaitsListParams struct {
+	AnalyticsWaitsListInput struct {
 		RunID      RunID
 		Status     WaitStatus
 		Pagination PaginationOptions
@@ -140,91 +140,91 @@ type AnalyticsWait struct {
 type AnalyticsSteps interface {
 	// StepsGet returns the step identified by RunID and StepID. It returns
 	// ErrStepNotFound when the step does not exist.
-	StepsGet(context.Context, AnalyticsStepsGetParams) (AnalyticsStep, error)
+	StepsGet(context.Context, AnalyticsStepsGetInput) (AnalyticsStep, error)
 	// StepsList returns the steps of a run. It applies Pagination to the
 	// result.
-	StepsList(context.Context, AnalyticsStepsListParams) (PaginatedResponse[AnalyticsStep], error)
+	StepsList(context.Context, AnalyticsStepsListInput) (PaginatedResponse[AnalyticsStep], error)
 }
 
 // AnalyticsEvents reads the events of a run without their payloads.
 type AnalyticsEvents interface {
 	// EventsGet returns the event identified by RunID and EventID. It returns
 	// ErrEventNotFound when the event does not exist.
-	EventsGet(context.Context, AnalyticsEventsGetParams) (AnalyticsEvent, error)
+	EventsGet(context.Context, AnalyticsEventsGetInput) (AnalyticsEvent, error)
 	// EventsGetMany returns the events of a run named by EventIDs, leaving
 	// out the IDs no event has.
-	EventsGetMany(context.Context, AnalyticsEventsGetManyParams) ([]AnalyticsEvent, error)
+	EventsGetMany(context.Context, AnalyticsEventsGetManyInput) ([]AnalyticsEvent, error)
 	// EventsList returns the events of a run that match the input filters.
 	// It applies Pagination to the result.
-	EventsList(context.Context, AnalyticsEventsListParams) (PaginatedResponse[AnalyticsEvent], error)
+	EventsList(context.Context, AnalyticsEventsListInput) (PaginatedResponse[AnalyticsEvent], error)
 	// EventsListByCorrelationID returns the events of a run's step, hook, or
 	// wait. It applies Pagination to the result.
-	EventsListByCorrelationID(context.Context, AnalyticsEventsListByCorrelationIDParams) (PaginatedResponse[AnalyticsEvent], error)
+	EventsListByCorrelationID(context.Context, AnalyticsEventsListByCorrelationIDInput) (PaginatedResponse[AnalyticsEvent], error)
 }
 
 // AnalyticsHooks reads the hooks of a run, disposed ones included.
 type AnalyticsHooks interface {
 	// HooksGet returns the hook identified by HookID. It returns
 	// a *HookNotFoundError when the run has no such hook.
-	HooksGet(context.Context, AnalyticsHooksGetParams) (AnalyticsHook, error)
+	HooksGet(context.Context, AnalyticsHooksGetInput) (AnalyticsHook, error)
 	// HooksList returns the hooks of a run. It applies Pagination to the
 	// result.
-	HooksList(context.Context, AnalyticsHooksListParams) (PaginatedResponse[AnalyticsHook], error)
+	HooksList(context.Context, AnalyticsHooksListInput) (PaginatedResponse[AnalyticsHook], error)
 }
 
 // AnalyticsWaits reads the waits of a run.
 type AnalyticsWaits interface {
 	// WaitsGet returns the wait identified by RunID and WaitID. It returns
 	// ErrEventNotFound when the wait does not exist.
-	WaitsGet(context.Context, AnalyticsWaitsGetParams) (AnalyticsWait, error)
+	WaitsGet(context.Context, AnalyticsWaitsGetInput) (AnalyticsWait, error)
 	// WaitsList returns the waits in a run. It applies Pagination to the result.
-	WaitsList(context.Context, AnalyticsWaitsListParams) (PaginatedResponse[AnalyticsWait], error)
+	WaitsList(context.Context, AnalyticsWaitsListInput) (PaginatedResponse[AnalyticsWait], error)
 }
 
 type (
-	// AnalyticsStepsGetParams holds the arguments to AnalyticsSteps.StepsGet.
-	AnalyticsStepsGetParams struct {
+	// AnalyticsStepsGetInput holds the arguments to AnalyticsSteps.StepsGet.
+	AnalyticsStepsGetInput struct {
 		RunID  RunID
 		StepID StepID
 	}
-	// AnalyticsStepsListParams holds the arguments to AnalyticsSteps.StepsList.
-	AnalyticsStepsListParams struct {
+	// AnalyticsStepsListInput holds the arguments to AnalyticsSteps.StepsList.
+	AnalyticsStepsListInput struct {
 		RunID      RunID
 		Pagination PaginationOptions
 	}
-	// AnalyticsEventsGetParams holds the arguments to AnalyticsEvents.EventsGet.
-	AnalyticsEventsGetParams struct {
+	// AnalyticsEventsGetInput holds the arguments to AnalyticsEvents.EventsGet.
+	AnalyticsEventsGetInput struct {
 		RunID   RunID
 		EventID EventID
 	}
-	// AnalyticsEventsGetManyParams holds the arguments to EventsGetMany.
-	AnalyticsEventsGetManyParams struct {
+	// AnalyticsEventsGetManyInput holds the arguments to EventsGetMany.
+	AnalyticsEventsGetManyInput struct {
 		RunID    RunID
 		EventIDs []EventID
 	}
-	// AnalyticsEventsListParams holds the arguments to
+	// AnalyticsEventsListInput holds the arguments to
 	// AnalyticsEvents.EventsList. Unset filters match every event.
-	AnalyticsEventsListParams struct {
+	AnalyticsEventsListInput struct {
 		RunID         RunID
 		EventType     EventType
 		CorrelationID string
 		Pagination    PaginationOptions
 	}
-	// AnalyticsEventsListByCorrelationIDParams holds the arguments to
+	// AnalyticsEventsListByCorrelationIDInput holds the arguments to
 	// AnalyticsEvents.EventsListByCorrelationID.
-	AnalyticsEventsListByCorrelationIDParams struct {
+	AnalyticsEventsListByCorrelationIDInput struct {
 		RunID         RunID
 		CorrelationID string
 		Pagination    PaginationOptions
 	}
-	// AnalyticsHooksGetParams holds the arguments to AnalyticsHooks.HooksGet.
+	// AnalyticsHooksGetInput holds the arguments to AnalyticsHooks.HooksGet.
 	// RunID is needed to find a disposed hook, whose view is gone.
-	AnalyticsHooksGetParams struct {
+	AnalyticsHooksGetInput struct {
 		HookID HookID
 		RunID  RunID
 	}
-	// AnalyticsHooksListParams holds the arguments to AnalyticsHooks.HooksList.
-	AnalyticsHooksListParams struct {
+	// AnalyticsHooksListInput holds the arguments to AnalyticsHooks.HooksList.
+	AnalyticsHooksListInput struct {
 		RunID      RunID
 		Pagination PaginationOptions
 	}
@@ -299,13 +299,13 @@ func NewAnalyticsRun(run Run) AnalyticsRun {
 // World embeds it in its Analytics.
 type LogAnalytics struct{ World World }
 
-func (a LogAnalytics) StepsGet(ctx context.Context, input AnalyticsStepsGetParams) (AnalyticsStep, error) {
-	step, err := a.World.StepsGet(ctx, StepsGetParams{RunID: input.RunID, StepID: input.StepID, ResolveData: ResolveDataNone})
+func (a LogAnalytics) StepsGet(ctx context.Context, input AnalyticsStepsGetInput) (AnalyticsStep, error) {
+	step, err := a.World.StepsGet(ctx, StepsGetInput{RunID: input.RunID, StepID: input.StepID, ResolveData: ResolveDataNone})
 	return analyticsStep(step), err
 }
 
-func (a LogAnalytics) StepsList(ctx context.Context, input AnalyticsStepsListParams) (PaginatedResponse[AnalyticsStep], error) {
-	steps, err := a.World.StepsList(ctx, StepsListParams{RunID: input.RunID, Pagination: input.Pagination, ResolveData: ResolveDataNone})
+func (a LogAnalytics) StepsList(ctx context.Context, input AnalyticsStepsListInput) (PaginatedResponse[AnalyticsStep], error) {
+	steps, err := a.World.StepsList(ctx, StepsListInput{RunID: input.RunID, Pagination: input.Pagination, ResolveData: ResolveDataNone})
 	if err != nil {
 		return PaginatedResponse[AnalyticsStep]{}, err
 	}
@@ -316,8 +316,8 @@ func (a LogAnalytics) StepsList(ctx context.Context, input AnalyticsStepsListPar
 	return page, nil
 }
 
-func (a LogAnalytics) EventsGet(ctx context.Context, input AnalyticsEventsGetParams) (AnalyticsEvent, error) {
-	event, err := a.World.EventsGet(ctx, EventsGetParams{RunID: input.RunID, EventID: input.EventID, ResolveData: EventsResolveDataNone})
+func (a LogAnalytics) EventsGet(ctx context.Context, input AnalyticsEventsGetInput) (AnalyticsEvent, error) {
+	event, err := a.World.EventsGet(ctx, EventsGetInput{RunID: input.RunID, EventID: input.EventID, ResolveData: EventsResolveDataNone})
 	if err != nil {
 		return AnalyticsEvent{}, err
 	}
@@ -328,14 +328,14 @@ func (a LogAnalytics) EventsGet(ctx context.Context, input AnalyticsEventsGetPar
 	return analyticsEvent(run, event), nil
 }
 
-func (a LogAnalytics) EventsGetMany(ctx context.Context, input AnalyticsEventsGetManyParams) ([]AnalyticsEvent, error) {
+func (a LogAnalytics) EventsGetMany(ctx context.Context, input AnalyticsEventsGetManyInput) ([]AnalyticsEvent, error) {
 	run, err := a.run(ctx, input.RunID)
 	if err != nil {
 		return nil, err
 	}
 	events := make([]AnalyticsEvent, 0, len(input.EventIDs))
 	for _, id := range input.EventIDs {
-		event, err := a.World.EventsGet(ctx, EventsGetParams{RunID: input.RunID, EventID: id, ResolveData: EventsResolveDataNone})
+		event, err := a.World.EventsGet(ctx, EventsGetInput{RunID: input.RunID, EventID: id, ResolveData: EventsResolveDataNone})
 		if errors.Is(err, ErrEventNotFound) {
 			continue
 		}
@@ -347,16 +347,16 @@ func (a LogAnalytics) EventsGetMany(ctx context.Context, input AnalyticsEventsGe
 	return events, nil
 }
 
-func (a LogAnalytics) EventsList(ctx context.Context, input AnalyticsEventsListParams) (PaginatedResponse[AnalyticsEvent], error) {
+func (a LogAnalytics) EventsList(ctx context.Context, input AnalyticsEventsListInput) (PaginatedResponse[AnalyticsEvent], error) {
 	if input.CorrelationID != "" {
-		events, err := a.World.EventsListByCorrelationID(ctx, EventsListByCorrelationIDParams{RunID: input.RunID, CorrelationID: input.CorrelationID, ResolveData: EventsResolveDataNone})
+		events, err := a.World.EventsListByCorrelationID(ctx, EventsListByCorrelationIDInput{RunID: input.RunID, CorrelationID: input.CorrelationID, ResolveData: EventsResolveDataNone})
 		if err != nil {
 			return PaginatedResponse[AnalyticsEvent]{}, err
 		}
 		return a.eventPage(ctx, input.RunID, allEvents(ctx, a.World, input.RunID, input.CorrelationID, events), input.EventType, input.Pagination)
 	}
 	if input.EventType == "" {
-		events, err := a.World.EventsList(ctx, EventsListParams{RunID: input.RunID, Pagination: input.Pagination, ResolveData: EventsResolveDataNone})
+		events, err := a.World.EventsList(ctx, EventsListInput{RunID: input.RunID, Pagination: input.Pagination, ResolveData: EventsResolveDataNone})
 		if err != nil {
 			return PaginatedResponse[AnalyticsEvent]{}, err
 		}
@@ -369,24 +369,24 @@ func (a LogAnalytics) EventsList(ctx context.Context, input AnalyticsEventsListP
 	return a.eventPage(ctx, input.RunID, func() ([]Event, error) { return events, nil }, input.EventType, input.Pagination)
 }
 
-func (a LogAnalytics) EventsListByCorrelationID(ctx context.Context, input AnalyticsEventsListByCorrelationIDParams) (PaginatedResponse[AnalyticsEvent], error) {
-	events, err := a.World.EventsListByCorrelationID(ctx, EventsListByCorrelationIDParams{RunID: input.RunID, CorrelationID: input.CorrelationID, Pagination: input.Pagination, ResolveData: EventsResolveDataNone})
+func (a LogAnalytics) EventsListByCorrelationID(ctx context.Context, input AnalyticsEventsListByCorrelationIDInput) (PaginatedResponse[AnalyticsEvent], error) {
+	events, err := a.World.EventsListByCorrelationID(ctx, EventsListByCorrelationIDInput{RunID: input.RunID, CorrelationID: input.CorrelationID, Pagination: input.Pagination, ResolveData: EventsResolveDataNone})
 	if err != nil {
 		return PaginatedResponse[AnalyticsEvent]{}, err
 	}
 	return a.mapPage(ctx, input.RunID, events)
 }
 
-func (a LogAnalytics) HooksGet(ctx context.Context, input AnalyticsHooksGetParams) (AnalyticsHook, error) {
+func (a LogAnalytics) HooksGet(ctx context.Context, input AnalyticsHooksGetInput) (AnalyticsHook, error) {
 	runID := input.RunID
 	if runID == "" {
-		hook, err := a.World.HooksGet(ctx, HooksGetParams{HookID: input.HookID, ResolveData: ResolveDataNone})
+		hook, err := a.World.HooksGet(ctx, HooksGetInput{HookID: input.HookID, ResolveData: ResolveDataNone})
 		if err != nil {
 			return AnalyticsHook{}, err
 		}
 		runID = hook.RunID
 	}
-	first, err := a.World.EventsListByCorrelationID(ctx, EventsListByCorrelationIDParams{RunID: runID, CorrelationID: string(input.HookID), ResolveData: EventsResolveDataNone})
+	first, err := a.World.EventsListByCorrelationID(ctx, EventsListByCorrelationIDInput{RunID: runID, CorrelationID: string(input.HookID), ResolveData: EventsResolveDataNone})
 	if err != nil {
 		return AnalyticsHook{}, err
 	}
@@ -401,7 +401,7 @@ func (a LogAnalytics) HooksGet(ctx context.Context, input AnalyticsHooksGetParam
 	return hooks[0], nil
 }
 
-func (a LogAnalytics) HooksList(ctx context.Context, input AnalyticsHooksListParams) (PaginatedResponse[AnalyticsHook], error) {
+func (a LogAnalytics) HooksList(ctx context.Context, input AnalyticsHooksListInput) (PaginatedResponse[AnalyticsHook], error) {
 	events, err := a.log(ctx, input.RunID)
 	if err != nil {
 		return PaginatedResponse[AnalyticsHook]{}, err
@@ -412,7 +412,7 @@ func (a LogAnalytics) HooksList(ctx context.Context, input AnalyticsHooksListPar
 	})
 }
 
-func (a LogAnalytics) WaitsGet(ctx context.Context, input AnalyticsWaitsGetParams) (AnalyticsWait, error) {
+func (a LogAnalytics) WaitsGet(ctx context.Context, input AnalyticsWaitsGetInput) (AnalyticsWait, error) {
 	waits, err := a.waits(ctx, input.RunID)
 	if err != nil {
 		return AnalyticsWait{}, err
@@ -425,7 +425,7 @@ func (a LogAnalytics) WaitsGet(ctx context.Context, input AnalyticsWaitsGetParam
 	return AnalyticsWait{}, ErrEventNotFound
 }
 
-func (a LogAnalytics) WaitsList(ctx context.Context, input AnalyticsWaitsListParams) (PaginatedResponse[AnalyticsWait], error) {
+func (a LogAnalytics) WaitsList(ctx context.Context, input AnalyticsWaitsListInput) (PaginatedResponse[AnalyticsWait], error) {
 	waits, err := a.waits(ctx, input.RunID)
 	if err != nil {
 		return PaginatedResponse[AnalyticsWait]{}, err
@@ -471,7 +471,7 @@ func (a LogAnalytics) mapPage(ctx context.Context, runID RunID, events Paginated
 }
 
 func (a LogAnalytics) run(ctx context.Context, runID RunID) (Run, error) {
-	return a.World.RunsGet(ctx, RunsGetParams{RunID: runID, ResolveData: ResolveDataNone})
+	return a.World.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
 }
 
 // log returns every event of a run, in order, without payloads.
@@ -483,7 +483,7 @@ func (a LogAnalytics) log(ctx context.Context, runID RunID) ([]Event, error) {
 	var events []Event
 	pagination := PaginationOptions{}
 	for {
-		page, err := a.World.EventsList(ctx, EventsListParams{RunID: runID, Pagination: pagination, ResolveData: EventsResolveDataNone})
+		page, err := a.World.EventsList(ctx, EventsListInput{RunID: runID, Pagination: pagination, ResolveData: EventsResolveDataNone})
 		if err != nil {
 			return nil, err
 		}
@@ -534,7 +534,7 @@ func allEvents(ctx context.Context, world World, runID RunID, correlationID stri
 		events := first.Data
 		for page := first; page.HasMore; {
 			var err error
-			page, err = world.EventsListByCorrelationID(ctx, EventsListByCorrelationIDParams{RunID: runID, CorrelationID: correlationID, Pagination: PaginationOptions{Cursor: page.Cursor}, ResolveData: EventsResolveDataNone})
+			page, err = world.EventsListByCorrelationID(ctx, EventsListByCorrelationIDInput{RunID: runID, CorrelationID: correlationID, Pagination: PaginationOptions{Cursor: page.Cursor}, ResolveData: EventsResolveDataNone})
 			if err != nil {
 				return nil, err
 			}

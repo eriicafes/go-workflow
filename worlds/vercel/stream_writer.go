@@ -31,7 +31,7 @@ var (
 type streamWriter struct {
 	worlds.StreamWriteSession
 	world *World
-	input worlds.StreamsCreateWriteSessionOptions
+	input worlds.StreamsCreateWriteSessionInput
 	// dedupes is set once the backend has shown that it deduplicates the
 	// writer's writes.
 	dedupes bool

@@ -140,7 +140,7 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 		HookInput:          &worlds.HookResumeInput{ResumeID: "r", HookID: "hook_1", Token: "tok", Payload: []byte("payload"), PayloadDigest: "d", DeploymentID: "dpl_run"},
 		RunContext:         &worlds.RunDispatchContext{DeploymentID: "dpl_run", SpecVersion: worlds.SpecVersion, RootRunID: "wrun_0", StartedAt: now},
 	}}
-	sent := worlds.QueueParams{
+	sent := worlds.QueueInput{
 		QueueName: worlds.WorkflowQueueName("wf"),
 		Message:   message,
 		Opts:      worlds.QueueOptions{IdempotencyKey: "key", DeploymentID: "dpl_run", Delay: time.Hour, Retention: worlds.StepRetention, SpecVersion: worlds.SpecVersion},
@@ -197,7 +197,7 @@ func TestQueueKeysOrchestratorMessagesByTheirRun(t *testing.T) {
 	ctx := context.Background()
 	resumeAt, hopAt := time.Now().Add(48*time.Hour), time.Now().Add(time.Hour)
 	spec := worlds.SpecVersion
-	for _, input := range []worlds.QueueParams{
+	for _, input := range []worlds.QueueInput{
 		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: spec}),
 		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: spec, StepID: "step_1"}),
 		flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1", RunSpecVersion: spec, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1", ResumeAt: &resumeAt, HopAt: &hopAt}}),
@@ -636,7 +636,7 @@ func TestQueueConsumerExecutes(t *testing.T) {
 	world, queue, _ := newWorlds(t, 1)
 	ctx := context.Background()
 	consumerID := worlds.NewRunID()
-	if _, err := world[0].EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: consumerID, WorkflowName: "missing", Input: []byte(`devl[[1],null]`)}); err != nil {
+	if _, err := world[0].EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: consumerID, WorkflowName: "missing", Input: []byte(`devl[[1],null]`)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := world[0].Queue(ctx, flowInput("missing", worlds.WorkflowInvokePayload{RunID: consumerID, RunSpecVersion: worlds.SpecVersion})); err != nil {
@@ -651,7 +651,7 @@ func TestQueueConsumerExecutes(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d %s", response.Code, response.Body)
 	}
-	run, err := world[0].RunsGet(ctx, worlds.RunsGetParams{RunID: consumerID})
+	run, err := world[0].RunsGet(ctx, worlds.RunsGetInput{RunID: consumerID})
 	if err != nil || run.Status != worlds.StatusFailed {
 		t.Fatalf("run = %+v err=%v", run, err)
 	}
@@ -987,8 +987,8 @@ func flowPayload(message worlds.WorkflowInvokePayload) worlds.QueuePayload {
 
 // batchInput returns the input that queues items to the queue of
 // workflowName.
-func batchInput(workflowName string, items ...worlds.QueueBatchItem) worlds.QueueBatchParams {
-	return worlds.QueueBatchParams{QueueName: worlds.WorkflowQueueName(workflowName), Items: items}
+func batchInput(workflowName string, items ...worlds.QueueBatchItem) worlds.QueueBatchInput {
+	return worlds.QueueBatchInput{QueueName: worlds.WorkflowQueueName(workflowName), Items: items}
 }
 
 func TestWorldWithoutATopicPublishesToItsQueuesTopic(t *testing.T) {

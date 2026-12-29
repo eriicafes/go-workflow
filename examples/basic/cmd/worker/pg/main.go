@@ -20,8 +20,8 @@ func main() {
 	world, err := postgresworld.Open(
 		ctx,
 		postgresworld.Config{
-			BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-			URL:     os.Getenv("DATABASE_URL"),
+			BaseURL:          os.Getenv("WORKFLOW_BASE_URL"),
+			ConnectionString: os.Getenv("DATABASE_URL"),
 		},
 		workflow.Registered(),
 	)

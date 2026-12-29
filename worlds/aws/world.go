@@ -82,11 +82,11 @@ type Config struct {
 	// {"id", "from", "key"} entries, or leaves payloads unencrypted. Removing
 	// an entry, or changing one, leaves its runs' payloads unreadable.
 	EncryptionKeys []worlds.EncryptionKeyEntry
-	// EncryptionKeyFunc resolves each run's key, for key schemes
+	// EncryptionKeyForRun resolves each run's key, for key schemes
 	// EncryptionKeys doesn't cover. Every process must return the same key
 	// for a run. It can't be combined with EncryptionKeys or
 	// WORKFLOW_AWS_ENCRYPTION_KEYS.
-	EncryptionKeyFunc worlds.EncryptionKeyFunc
+	EncryptionKeyForRun worlds.EncryptionKeyFunc
 	// MaxLockWaiters is the most calls that may wait on one lock key, so
 	// the key's state fits its item; a call that would wait beyond it fails
 	// with lock_failed reason waitlist_full. Zero uses
@@ -212,7 +212,7 @@ func (w *World) Features() worlds.Features {
 func (w *World) DeploymentID() string { return w.config.DeploymentID }
 
 // EncryptionKeyForRun returns the key of a run's payloads, as
-// Config.EncryptionKeys or Config.EncryptionKeyFunc resolve it, or nil when
+// Config.EncryptionKeys or Config.EncryptionKeyForRun resolve it, or nil when
 // the run is stored unencrypted.
 func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
 	if w.encryptionKey == nil {
@@ -228,7 +228,7 @@ func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, scheduler
 	if config.TableName == "" || config.QueueURL == "" || config.BaseURL == "" {
 		return nil, errors.New("workflow/aws: base URL, table name and queue URL are required")
 	}
-	encryptionKey, err := keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyFunc)
+	encryptionKey, err := keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyForRun)
 	if err != nil {
 		return nil, err
 	}

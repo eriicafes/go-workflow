@@ -117,17 +117,17 @@ func ParseRef(value any, typ string) (*Ref, error) {
 // chunk, and closes it.
 func WriteBytes(ctx context.Context, world worlds.World, runID worlds.RunID, name string, data []byte) error {
 	frame := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(data)), uint32(len(data)))
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: append(frame, data...)}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: append(frame, data...)}); err != nil {
 		return err
 	}
-	return world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: name})
+	return world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: name})
 }
 
 // ReadBytes returns the whole of a byte stream of runID once it is
 // closed, unframing a framed one, or the body of a ReadableStream made from
 // one in memory.
 func ReadBytes(ctx context.Context, reader interface {
-	StreamsGetChunks(context.Context, worlds.StreamsGetChunksOptions) (worlds.StreamChunksResponse, error)
+	StreamsGetChunks(context.Context, worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error)
 }, runID worlds.RunID, ref Ref) ([]byte, error) {
 	if ref.Name == "" {
 		return bytes.Clone(ref.BodyInit), nil
@@ -135,7 +135,7 @@ func ReadBytes(ctx context.Context, reader interface {
 	var out []byte
 	cursor := ""
 	for {
-		page, err := reader.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: ref.Name, Cursor: cursor, Wait: pollWait})
+		page, err := reader.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: ref.Name, Cursor: cursor, Wait: pollWait})
 		if err != nil {
 			return nil, err
 		}

@@ -27,18 +27,18 @@ func conformSteps(t *testing.T, world worlds.World) {
 		t.Fatalf("non-step result has step: %#v", plain)
 	}
 	started := conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_a", worlds.DataStepStarted{StepName: "fetch", Attempt: 1})
-	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"})
 	if err != nil || step.Status != worlds.StatusRunning || step.Attempt != 1 || step.StartedAt == nil {
 		t.Fatalf("running step = %#v err=%v", step, err)
 	}
 	// The runtime reads an attempt's number and start time back from its
 	// step_started.
-	startedEvent, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: started.EventID})
+	startedEvent, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: started.EventID})
 	var startedData worlds.DataStepStarted
 	if err != nil || worlds.UnmarshalEventData(startedEvent.EventType, startedEvent.Data, &startedData) != nil || startedData.Attempt != 1 || startedData.StepName != "fetch" || startedEvent.CreatedAt.IsZero() {
 		t.Fatalf("step_started = %#v err=%v", startedEvent, err)
 	}
-	listed, err := world.EventsList(ctx, worlds.EventsListParams{RunID: runID})
+	listed, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,23 +50,23 @@ func conformSteps(t *testing.T, world worlds.World) {
 	firstStartedAt := *step.StartedAt
 	// Starting a running step records a new attempt, so a delivery can take
 	// over a step whose previous attempt's delivery died.
-	restarted, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_a", worlds.DataStepStarted{StepName: "fetch", Attempt: 2})})
+	restarted, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_a", worlds.DataStepStarted{StepName: "fetch", Attempt: 2})})
 	if err != nil || restarted.EventID == started.EventID || restarted.Allocated != 0 {
 		t.Fatalf("restarted step = %#v err=%v", restarted, err)
 	}
-	step, err = world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
+	step, err = world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"})
 	if err != nil || step.Status != worlds.StatusRunning || step.Attempt != 2 || step.StartedAt == nil || !step.StartedAt.Equal(firstStartedAt) {
 		t.Fatalf("restarted step = %#v err=%v", step, err)
 	}
 	retryAt := time.Now().Add(time.Minute).UTC().Truncate(time.Millisecond)
 	conformAppend(t, world, runID, worlds.EventTypeStepRetrying, "step_a", worlds.DataStepResult{Error: json.RawMessage(`{"message":"transient"}`), RetryAfter: &retryAt})
-	step, err = world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
+	step, err = world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"})
 	if err != nil || step.Status != worlds.StatusPending || step.RetryAfter == nil || !step.RetryAfter.Equal(retryAt) || string(step.Error) != `{"message":"transient"}` {
 		t.Fatalf("retrying step = %#v err=%v", step, err)
 	}
 	// A step is not started before its retry is due: it is refused with a
 	// TooEarlyError, which says how long to wait.
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_a", nil)})
+	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_a", nil)})
 	var early *worlds.TooEarlyError
 	if !errors.As(err, &early) || early.RetryAfter <= 0 || early.RetryAfter > time.Minute {
 		t.Fatalf("step started before its retry = %v, want a *TooEarlyError", err)
@@ -76,15 +76,15 @@ func conformSteps(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeStepRetrying, "step_a", worlds.DataStepResult{Error: json.RawMessage(`{"message":"transient"}`), RetryAfter: &due})
 	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_a", nil)
 	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_a", worlds.DataStepResult{Result: json.RawMessage(`"step-out"`)})
-	step, err = world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
+	step, err = world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"})
 	if err != nil || step.Status != worlds.StatusCompleted || step.Attempt != 3 || string(step.Output) != `"step-out"` || step.CompletedAt == nil {
 		t.Fatalf("completed step = %#v err=%v", step, err)
 	}
-	stripped, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a", ResolveData: worlds.ResolveDataNone})
+	stripped, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a", ResolveData: worlds.ResolveDataNone})
 	if err != nil || stripped.Input != nil || stripped.Output != nil {
 		t.Fatalf("ResolveDataNone step = %#v err=%v", stripped, err)
 	}
-	_, err = world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_missing"})
+	_, err = world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_missing"})
 	conformExpect(t, err, worlds.ErrStepNotFound, "missing step")
 
 	time.Sleep(2 * time.Millisecond)
@@ -96,7 +96,7 @@ func conformSteps(t *testing.T, world worlds.World) {
 	}
 	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_b", nil)
 	conformAppend(t, world, runID, worlds.EventTypeStepFailed, "step_b", worlds.DataStepResult{Error: encoded})
-	step, err = world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_b"})
+	step, err = world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_b"})
 	if err != nil || step.Status != worlds.StatusFailed || string(step.Error) != string(encoded) || step.CompletedAt == nil {
 		t.Fatalf("failed step = %#v err=%v", step, err)
 	}
@@ -106,17 +106,17 @@ func conformSteps(t *testing.T, world worlds.World) {
 		t.Fatalf("stored step error lost its cause or fatal marker: %s", step.Error)
 	}
 	// Steps list newest first unless asked otherwise.
-	steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID})
+	steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID})
 	if err != nil || len(steps.Data) != 2 || steps.Data[0].StepID != "step_b" || steps.Data[1].StepID != "step_a" {
 		t.Fatalf("steps in the default order = %#v err=%v", steps, err)
 	}
 	ascending := worlds.PaginationOptions{SortOrder: worlds.SortOrderAscending, Limit: 1}
-	paged, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID, Pagination: ascending})
+	paged, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID, Pagination: ascending})
 	if err != nil || len(paged.Data) != 1 || paged.Data[0].StepID != "step_a" || !paged.HasMore || paged.Cursor == "" {
 		t.Fatalf("first step page = %#v err=%v", paged, err)
 	}
 	ascending.Cursor = paged.Cursor
-	next, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID, Pagination: ascending})
+	next, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID, Pagination: ascending})
 	if err != nil || len(next.Data) != 1 || next.Data[0].StepID != "step_b" || next.HasMore {
 		t.Fatalf("second step page = %#v err=%v", next, err)
 	}
@@ -145,21 +145,21 @@ func conformTerminalSteps(t *testing.T, world worlds.World) {
 		conformEvent(t, worlds.EventTypeWaitCreated, "wait_b", worlds.DataWaitCreated{ResumeAt: time.Now()}),
 		conformEvent(t, worlds.EventTypeRunCompleted, "", nil),
 	} {
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conflict})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conflict})
 		conformExpect(t, err, worlds.ErrEntityConflict, string(conflict.EventType)+" after the run finished")
 		conformExpectType[*worlds.RunExpiredError](t, err, string(conflict.EventType)+" after the run finished")
 	}
 	// A missing or finished step is refused as on a running run, before the
 	// run's end is checked.
-	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_missing", worlds.DataStepStarted{StepName: "m", Attempt: 1})})
+	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_missing", worlds.DataStepStarted{StepName: "m", Attempt: 1})})
 	conformExpect(t, err, worlds.ErrStepNotFound, "step_started of a missing step after the run finished")
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeHookReceived, "hook_missing", conformReceived(t, "x"))})
+	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeHookReceived, "hook_missing", conformReceived(t, "x"))})
 	conformExpectType[*worlds.HookNotFoundError](t, err, "hook_received of a missing hook after the run finished")
 	for _, expired := range []worlds.EventsCreateRequest{
 		conformEvent(t, worlds.EventTypeStepStarted, "step_b", worlds.DataStepStarted{StepName: "b", Attempt: 1}),
 		conformEvent(t, worlds.EventTypeStepFailed, "step_b", worlds.DataStepResult{StepName: "b", Error: []byte(`{"message":"x"}`)}),
 	} {
-		_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: expired})
+		_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: expired})
 		conformExpectType[*worlds.RunExpiredError](t, err, string(expired.EventType)+" after the run finished")
 		if errors.Is(err, worlds.ErrEntityConflict) {
 			t.Fatalf("%s after the run finished: error = %v, want no conflict", expired.EventType, err)
@@ -174,7 +174,7 @@ func conformTerminalSteps(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeStepRetrying, "step_c", worlds.DataStepResult{StepName: "c", Attempt: 1, Error: []byte(`{"message":"x"}`)})
 	conformAppend(t, world, runID, worlds.EventTypeStepFailed, "step_f", worlds.DataStepResult{StepName: "f", Attempt: 1, Error: []byte(`{"message":"x"}`)})
 	for id, want := range map[worlds.StepID]worlds.Status{"step_a": worlds.StatusCompleted, "step_b": worlds.StatusCompleted, "step_c": worlds.StatusPending, "step_f": worlds.StatusFailed} {
-		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: id})
+		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: id})
 		if err != nil || step.Status != want {
 			t.Fatalf("late result of %s = %#v, %v", id, step, err)
 		}
@@ -191,22 +191,22 @@ func conformStepAdmission(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "first", Input: json.RawMessage(`"in"`)})
 
 	// A repeated step_created is refused and keeps the step.
-	_, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "second"})})
+	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepCreated, "step_a", worlds.DataStepCreated{StepName: "second"})})
 	conformExpect(t, err, worlds.ErrEntityConflict, "repeated step_created")
-	if step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"}); err != nil || step.StepName != "first" {
+	if step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"}); err != nil || step.StepName != "first" {
 		t.Fatalf("step after a repeated step_created = %#v err=%v", step, err)
 	}
 
 	// A step that ran out of attempts fails without starting, and a step
 	// whose input could not be encoded fails right after its creation.
 	conformAppend(t, world, runID, worlds.EventTypeStepFailed, "step_a", worlds.DataStepResult{StepName: "first", Attempt: 1, Error: json.RawMessage(`{"message":"x"}`)})
-	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"})
 	if err != nil || step.StepName != "first" || step.Status != worlds.StatusFailed || step.CompletedAt == nil {
 		t.Fatalf("step = %#v err=%v", step, err)
 	}
 	conformAppend(t, world, runID, worlds.EventTypeStepCreated, "step_b", worlds.DataStepCreated{StepName: "second"})
 	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_b", worlds.DataStepResult{StepName: "second", Result: json.RawMessage(`"out"`)})
-	step, err = world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_b"})
+	step, err = world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_b"})
 	if err != nil || step.Status != worlds.StatusCompleted || string(step.Output) != `"out"` {
 		t.Fatalf("step = %#v err=%v", step, err)
 	}
@@ -218,11 +218,11 @@ func conformStepAdmission(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeStepRetrying, "step_c", worlds.DataStepResult{StepName: "third", Attempt: 1, Error: json.RawMessage(`{"message":"retry"}`)})
 	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_c", worlds.DataStepStarted{StepName: "third", Attempt: 2})
 	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_c", worlds.DataStepResult{StepName: "third", Attempt: 2, Result: json.RawMessage(`"done"`)})
-	step, err = world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_c"})
+	step, err = world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_c"})
 	if err != nil || step.Status != worlds.StatusCompleted || string(step.Output) != `"done"` || string(step.Error) != `{"message":"retry"}` {
 		t.Fatalf("step completed after a retry = %#v err=%v, want its output and the retry's error", step, err)
 	}
-	if step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_c", ResolveData: worlds.ResolveDataNone}); err != nil || step.Output != nil || string(step.Error) != `{"message":"retry"}` {
+	if step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_c", ResolveData: worlds.ResolveDataNone}); err != nil || step.Output != nil || string(step.Error) != `{"message":"retry"}` {
 		t.Fatalf("unresolved step completed after a retry = %#v err=%v, want only its error", step, err)
 	}
 }
@@ -238,7 +238,7 @@ func conformInlineSteps(t *testing.T, world worlds.World) {
 	if started.Allocated != 0 {
 		t.Fatalf("creating step_started = %#v", started)
 	}
-	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"})
 	if err != nil || step.StepName != "inline" || step.Status != worlds.StatusRunning || step.Attempt != 1 || string(step.Input) != `"inline-in"` || step.StartedAt == nil {
 		t.Fatalf("inline step = %#v err=%v", step, err)
 	}
@@ -254,13 +254,13 @@ func conformInlineSteps(t *testing.T, world worlds.World) {
 		t.Fatalf("stored creating step_started = %#v", stored)
 	}
 	// Its input is a payload: listing without data removes it.
-	stripped, err := world.EventsGet(ctx, worlds.EventsGetParams{RunID: runID, EventID: started.EventID, ResolveData: worlds.EventsResolveDataNone})
+	stripped, err := world.EventsGet(ctx, worlds.EventsGetInput{RunID: runID, EventID: started.EventID, ResolveData: worlds.EventsResolveDataNone})
 	data = worlds.DataStepStarted{}
 	if err != nil || worlds.UnmarshalEventData(stripped.EventType, stripped.Data, &data) != nil || data.Input != nil || data.StepName != "inline" {
 		t.Fatalf("creating step_started without data = %#v err=%v", stripped, err)
 	}
 	// An inline step is created once.
-	_, err = world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_inline", creation)})
+	_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeStepStarted, "step_inline", creation)})
 	conformExpect(t, err, worlds.ErrEntityConflict, "repeated creating step_started")
 
 	// A failed inline attempt retries as a step delivery, which starts and
@@ -269,7 +269,7 @@ func conformInlineSteps(t *testing.T, world worlds.World) {
 	conformAppend(t, world, runID, worlds.EventTypeStepRetrying, "step_inline", worlds.DataStepResult{StepName: "inline", Attempt: 1, Error: json.RawMessage(`{"message":"x"}`), RetryAfter: &retryAt, CreatorMessageID: "msg_flow"})
 	conformAppend(t, world, runID, worlds.EventTypeStepStarted, "step_inline", worlds.DataStepStarted{StepName: "inline", Attempt: 2})
 	conformAppend(t, world, runID, worlds.EventTypeStepCompleted, "step_inline", worlds.DataStepResult{StepName: "inline", WorkflowName: "conformance", Result: json.RawMessage(`"inline-out"`)})
-	step, err = world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_inline"})
+	step, err = world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"})
 	if err != nil || step.Status != worlds.StatusCompleted || step.Attempt != 2 || string(step.Input) != `"inline-in"` || string(step.Output) != `"inline-out"` {
 		t.Fatalf("completed inline step = %#v err=%v", step, err)
 	}
@@ -285,7 +285,7 @@ func conformLargePayloads(t *testing.T, world worlds.World) {
 	}
 	input, output := payload("i"), payload("o")
 	runID := conformRunID("payloads")
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "payloads", Input: input}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "payloads", Input: input}); err != nil {
 		t.Fatal(err)
 	}
 	conformAppend(t, world, runID, worlds.EventTypeRunStarted, "", nil)
@@ -298,24 +298,24 @@ func conformLargePayloads(t *testing.T, world worlds.World) {
 	}
 	conformAppend(t, world, runID, worlds.EventTypeRunFailed, "", worlds.DataRunFailed{Error: encoded})
 
-	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"})
 	if err != nil || string(step.Input) != string(input) || string(step.Output) != string(output) {
 		t.Fatalf("step input %d bytes, output %d bytes, err=%v", len(step.Input), len(step.Output), err)
 	}
-	steps, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID})
+	steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID})
 	if err != nil || len(steps.Data) != 1 || string(steps.Data[0].Output) != string(output) {
 		t.Fatalf("listed steps = %d, err=%v", len(steps.Data), err)
 	}
-	stripped, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a", ResolveData: worlds.ResolveDataNone})
+	stripped, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a", ResolveData: worlds.ResolveDataNone})
 	if err != nil || stripped.Input != nil || stripped.Output != nil || stripped.Status != worlds.StatusCompleted {
 		t.Fatalf("ResolveDataNone step = %d/%d bytes, status %s, err=%v", len(stripped.Input), len(stripped.Output), stripped.Status, err)
 	}
 
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 	if err != nil || string(run.Input) != string(input) || string(run.Error) != string(encoded) {
 		t.Fatalf("run input %d bytes, error %s, err=%v", len(run.Input), run.Error, err)
 	}
-	strippedRun, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	strippedRun, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if err != nil || strippedRun.Input != nil || string(strippedRun.Error) != string(encoded) {
 		t.Fatalf("ResolveDataNone run = input %d bytes, error %s, err=%v", len(strippedRun.Input), strippedRun.Error, err)
 	}
@@ -355,7 +355,7 @@ func conformPayloadsOverAKilobyte(t *testing.T, world worlds.World) {
 	}
 
 	runID := conformRunID("references")
-	created, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "references", Input: input})
+	created, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "references", Input: input})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,7 @@ func conformPayloadsOverAKilobyte(t *testing.T, world worlds.World) {
 		same("step_completed step input", step.Input, stepInput)
 		same("step_completed step output", step.Output, output)
 	}
-	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchParams{RunID: runID, Events: []worlds.EventsCreateRequest{
+	batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateRequest{
 		conformEvent(t, worlds.EventTypeStepCreated, "step_b", worlds.DataStepCreated{StepName: "b", Input: stepInput}),
 		conformEvent(t, worlds.EventTypeStepCreated, "step_c", worlds.DataStepCreated{StepName: "c", Input: output}),
 	}})
@@ -398,13 +398,13 @@ func conformPayloadsOverAKilobyte(t *testing.T, world worlds.World) {
 		same("run_completed run output", ended.Run.Output, runOutput)
 	}
 
-	run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	same("read run input", run.Input, input)
 	same("read run output", run.Output, runOutput)
-	step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "step_a"})
+	step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ func conformSDKSteps(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	get := func(t *testing.T, runID worlds.RunID, stepID worlds.StepID) worlds.Step {
 		t.Helper()
-		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: stepID})
+		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: stepID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -471,7 +471,7 @@ func conformSDKSteps(t *testing.T, world worlds.World) {
 	}
 	t.Run("missing step", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
-		_, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: "nonexistent_step"})
+		_, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "nonexistent_step"})
 		conformExpect(t, err, worlds.ErrStepNotFound, "missing step")
 	})
 	t.Run("step_started", func(t *testing.T) {
@@ -510,7 +510,7 @@ func conformSDKStepsList(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	list := func(t *testing.T, runID worlds.RunID, pagination worlds.PaginationOptions) worlds.PaginatedResponse[worlds.Step] {
 		t.Helper()
-		page, err := world.StepsList(ctx, worlds.StepsListParams{RunID: runID, Pagination: pagination})
+		page, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID, Pagination: pagination})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -632,7 +632,7 @@ func conformSDKLazySteps(t *testing.T, world worlds.World) {
 	}
 	get := func(t *testing.T, runID worlds.RunID, stepID worlds.StepID) worlds.Step {
 		t.Helper()
-		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: stepID})
+		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: stepID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -653,7 +653,7 @@ func conformSDKLazySteps(t *testing.T, world worlds.World) {
 		if _, err := lazy(runID, "lazy_step_2", []byte(`[1]`)); err != nil {
 			t.Fatal(err)
 		}
-		page, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDParams{RunID: runID, CorrelationID: "lazy_step_2", ResolveData: worlds.EventsResolveDataAll})
+		page, err := world.EventsListByCorrelationID(ctx, worlds.EventsListByCorrelationIDInput{RunID: runID, CorrelationID: "lazy_step_2", ResolveData: worlds.EventsResolveDataAll})
 		if err != nil || !slices.Equal(sdkTypes(page.Data), []worlds.EventType{worlds.EventTypeStepStarted}) {
 			t.Fatalf("events = %+v err = %v", page.Data, err)
 		}
@@ -756,7 +756,7 @@ func conformSDKStepOrdering(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	get := func(t *testing.T, runID worlds.RunID, stepID worlds.StepID) worlds.Step {
 		t.Helper()
-		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: stepID})
+		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: stepID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -876,7 +876,7 @@ func conformSDKRaces(t *testing.T, world worlds.World) {
 		// between two of its in-band writes: one is fenced out.
 		count := conformSnapshot(t, world, runID).SeqInBand
 		complete := func() error {
-			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_race_1"}, InBand: true, ExpectedSeqInBand: new(count)})
+			_, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCompleted, CorrelationID: "wait_race_1"}, InBand: true, ExpectedSeqInBand: new(count)})
 			return err
 		}
 		err := loser(t, race(complete, complete))
@@ -948,7 +948,7 @@ func conformSDKFinishedRunSteps(t *testing.T, world worlds.World) {
 	endings := []worlds.EventType{worlds.EventTypeRunCompleted, worlds.EventTypeRunFailed, worlds.EventTypeRunCancelled}
 	getStep := func(t *testing.T, runID worlds.RunID, stepID worlds.StepID) worlds.Step {
 		t.Helper()
-		step, err := world.StepsGet(ctx, worlds.StepsGetParams{RunID: runID, StepID: stepID})
+		step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: stepID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -972,7 +972,7 @@ func conformSDKFinishedRunSteps(t *testing.T, world worlds.World) {
 					t.Fatalf("started step = %+v", started)
 				}
 				conformAppend(t, world, runID, end, "", ends[end])
-				ended, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID})
+				ended, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -989,7 +989,7 @@ func conformSDKFinishedRunSteps(t *testing.T, world worlds.World) {
 				if step := getStep(t, runID, "step_in_progress"); step.Status != settle.status || step.Attempt != started.Attempt {
 					t.Fatalf("settled step = %+v", step)
 				}
-				if run, err := world.RunsGet(ctx, worlds.RunsGetParams{RunID: runID}); err != nil || run.Status != ended.Status || !run.UpdatedAt.Equal(ended.UpdatedAt) {
+				if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.Status != ended.Status || !run.UpdatedAt.Equal(ended.UpdatedAt) {
 					t.Fatalf("run after the step settled = %+v, want %+v (err %v)", run, ended, err)
 				}
 				after := conformAllEvents(t, world, runID)
@@ -1021,11 +1021,11 @@ func conformSDKFinishedRunSteps(t *testing.T, world worlds.World) {
 	t.Run("hooks end with the run", func(t *testing.T) {
 		runID := sdkRun(t, world, "test-workflow", []byte(`[]`))
 		conformAppend(t, world, runID, worlds.EventTypeHookCreated, "hook_auto_delete", worlds.DataHookCreated{Token: "test-token-auto-delete:" + string(runID)})
-		if _, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_auto_delete"}); err != nil {
+		if _, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_auto_delete"}); err != nil {
 			t.Fatal(err)
 		}
 		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", ends[worlds.EventTypeRunCompleted])
-		_, err := world.HooksGet(ctx, worlds.HooksGetParams{HookID: "hook_auto_delete"})
+		_, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: "hook_auto_delete"})
 		conformExpectType[*worlds.HookNotFoundError](t, err, "hook of a completed run")
 	})
 	for _, end := range endings {

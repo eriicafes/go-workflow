@@ -42,7 +42,7 @@ func TestALoneWorldCallThatPanicsEndsTheProcess(t *testing.T) {
 // panickingWorld panics when a run is read.
 type panickingWorld struct{ worlds.World }
 
-func (panickingWorld) RunsGet(context.Context, worlds.RunsGetParams) (worlds.Run, error) {
+func (panickingWorld) RunsGet(context.Context, worlds.RunsGetInput) (worlds.Run, error) {
 	panic("the World panicked")
 }
 

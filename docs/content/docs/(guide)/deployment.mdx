@@ -26,7 +26,7 @@ used, and it also works with Postgres.
 ```go
 registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, registry)
+world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, registry)
 if err != nil {
 	log.Fatal(err)
 }
@@ -50,8 +50,8 @@ every request.
 ```go
 // cmd/worker/main.go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: "https://app.example.com",
-	URL:     os.Getenv("DATABASE_URL"),
+	BaseURL:          "https://app.example.com",
+	ConnectionString: os.Getenv("DATABASE_URL"),
 }, workflow.Registered())
 if err != nil {
 	log.Fatal(err)
@@ -100,8 +100,8 @@ need workflow functions: only the processes that execute deliveries do.
 ```go
 // cmd/app/main.go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: "https://app.example.com",
-	URL:     os.Getenv("DATABASE_URL"),
+	BaseURL:          "https://app.example.com",
+	ConnectionString: os.Getenv("DATABASE_URL"),
 }, nil)
 if err != nil {
 	log.Fatal(err)

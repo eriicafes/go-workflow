@@ -22,7 +22,7 @@ func conformStreamsWriteDedupe(t *testing.T, world worlds.World) {
 	// Each write opens its own session, as a server does for one sent again.
 	open := func(name, writerID string) worlds.StreamWriteDeduper {
 		t.Helper()
-		writer, err := worlds.CreateStreamWriteSession(ctx, world, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: name, WriterID: writerID})
+		writer, err := worlds.CreateStreamWriteSession(ctx, world, worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: name, WriterID: writerID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func conformStreamsWriteDedupe(t *testing.T, world worlds.World) {
 		t.Fatalf("applied = %d, want 1", applied.Load())
 	}
 	for name, want := range map[string]string{"once": "abcdef", "other": "x"} {
-		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name})
+		chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,7 +91,7 @@ func conformStreams(t *testing.T, world worlds.World) {
 	runID := conformCreateRun(t, world, "streams")
 	open := func() worlds.StreamWriteSession {
 		t.Helper()
-		writer, err := worlds.CreateStreamWriteSession(ctx, world, worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "output", WriterID: worlds.NewWriterID()})
+		writer, err := worlds.CreateStreamWriteSession(ctx, world, worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: "output", WriterID: worlds.NewWriterID()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,13 +124,13 @@ func conformStreams(t *testing.T, world worlds.World) {
 		t.Fatal(err)
 	}
 	conformExpectDropped(t, open().Write(ctx, 0, [][]byte{[]byte("late")}), "writer of a closed stream")
-	err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "output", Chunk: []byte("closed")})
+	err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "output", Chunk: []byte("closed")})
 	conformExpectDropped(t, err, "direct write on closed stream")
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: "output"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: "output"}); err != nil {
 		t.Fatalf("closing a closed stream: %v", err)
 	}
 
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "output", Limit: 3})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "output", Limit: 3})
 	if err != nil || len(chunks.Data) != 3 || !chunks.HasMore || !chunks.Done || chunks.Cursor == "" {
 		t.Fatalf("first chunk page = %#v err=%v", chunks, err)
 	}
@@ -139,23 +139,23 @@ func conformStreams(t *testing.T, world worlds.World) {
 			t.Fatalf("chunk %d = %#v", i, chunks.Data[i])
 		}
 	}
-	rest, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "output", Cursor: chunks.Cursor})
+	rest, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "output", Cursor: chunks.Cursor})
 	if err != nil || len(rest.Data) != 2 || rest.Data[0].Index != 3 || string(rest.Data[0].Data) != "released" || string(rest.Data[1].Data) != "d" || rest.HasMore || !rest.Done {
 		t.Fatalf("second chunk page = %#v err=%v", rest, err)
 	}
-	tail, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "output", Cursor: rest.Cursor, Wait: time.Second})
+	tail, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "output", Cursor: rest.Cursor, Wait: time.Second})
 	if err != nil || len(tail.Data) != 0 || !tail.Done || tail.Cursor != rest.Cursor {
 		t.Fatalf("tail of closed stream = %#v err=%v", tail, err)
 	}
-	info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "output"})
+	info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: "output"})
 	if err != nil || info.TailIndex != 4 || !info.Done {
 		t.Fatalf("stream info = %#v err=%v", info, err)
 	}
-	missing, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoParams{RunID: runID, Name: "missing"})
+	missing, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runID, Name: "missing"})
 	if err != nil || missing.TailIndex != -1 || missing.Done {
 		t.Fatalf("missing stream info = %#v err=%v", missing, err)
 	}
-	empty, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "missing"})
+	empty, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "missing"})
 	if err != nil || len(empty.Data) != 0 || empty.Done {
 		t.Fatalf("missing stream chunks = %#v err=%v", empty, err)
 	}
@@ -168,27 +168,27 @@ func conformStreams(t *testing.T, world worlds.World) {
 func conformStreamsDirect(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "streams_direct")
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "b", Chunk: []byte("one")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "b", Chunk: []byte("one")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "b", Chunks: [][]byte{[]byte("two"), []byte("three")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: "b", Chunks: [][]byte{[]byte("two"), []byte("three")}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: "a", Chunk: []byte("x")}); err != nil {
+	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "a", Chunk: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: "b"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: "b"}); err != nil {
 		t.Fatal(err)
 	}
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "b"})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "b"})
 	if err != nil || len(chunks.Data) != 3 || string(chunks.Data[2].Data) != "three" || !chunks.Done || chunks.HasMore {
 		t.Fatalf("direct chunks = %#v err=%v", chunks, err)
 	}
-	names, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: runID})
+	names, err := world.StreamsList(ctx, worlds.StreamsListInput{RunID: runID})
 	if err != nil || len(names) != 2 || names[0] != "a" || names[1] != "b" {
 		t.Fatalf("stream names = %v err=%v", names, err)
 	}
-	other, err := world.StreamsList(ctx, worlds.StreamsListParams{RunID: conformCreateRun(t, world, "streams_none")})
+	other, err := world.StreamsList(ctx, worlds.StreamsListInput{RunID: conformCreateRun(t, world, "streams_none")})
 	if err != nil || len(other) != 0 {
 		t.Fatalf("stream names of run without streams = %v err=%v", other, err)
 	}
@@ -197,13 +197,13 @@ func conformStreamsDirect(t *testing.T, world worlds.World) {
 func conformStreamsStartIndex(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "streams_start")
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: "s", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c"), []byte("d")}}); err != nil {
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: "s", Chunks: [][]byte{[]byte("a"), []byte("b"), []byte("c"), []byte("d")}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: runID, Name: "s"}); err != nil {
+	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: "s"}); err != nil {
 		t.Fatal(err)
 	}
-	read := func(input worlds.StreamsGetChunksOptions) string {
+	read := func(input worlds.StreamsGetChunksInput) string {
 		t.Helper()
 		input.RunID, input.Name = runID, "s"
 		chunks, err := world.StreamsGetChunks(ctx, input)
@@ -219,20 +219,20 @@ func conformStreamsStartIndex(t *testing.T, world worlds.World) {
 	}
 	for _, test := range []struct {
 		name  string
-		input worlds.StreamsGetChunksOptions
+		input worlds.StreamsGetChunksInput
 		want  string
 	}{
-		{"start", worlds.StreamsGetChunksOptions{StartIndex: 2}, "cd@23"},
-		{"last chunks", worlds.StreamsGetChunksOptions{StartIndex: -3}, "bcd@123"},
-		{"before the first chunk", worlds.StreamsGetChunksOptions{StartIndex: -10}, "abcd@0123"},
-		{"past the end", worlds.StreamsGetChunksOptions{StartIndex: 10}, "@"},
-		{"cursor wins", worlds.StreamsGetChunksOptions{StartIndex: -1, Cursor: "1"}, "bcd@123"},
+		{"start", worlds.StreamsGetChunksInput{StartIndex: 2}, "cd@23"},
+		{"last chunks", worlds.StreamsGetChunksInput{StartIndex: -3}, "bcd@123"},
+		{"before the first chunk", worlds.StreamsGetChunksInput{StartIndex: -10}, "abcd@0123"},
+		{"past the end", worlds.StreamsGetChunksInput{StartIndex: 10}, "@"},
+		{"cursor wins", worlds.StreamsGetChunksInput{StartIndex: -1, Cursor: "1"}, "bcd@123"},
 	} {
 		if got := read(test.input); got != test.want {
 			t.Fatalf("%s: chunks = %q, want %q", test.name, got, test.want)
 		}
 	}
-	empty, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "missing", StartIndex: -2})
+	empty, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "missing", StartIndex: -2})
 	if err != nil || len(empty.Data) != 0 {
 		t.Fatalf("last chunks of a missing stream = %#v err=%v", empty, err)
 	}
@@ -242,7 +242,7 @@ func conformStreamsWait(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "streams_wait")
 	started := time.Now()
-	empty, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "live", Wait: 100 * time.Millisecond})
+	empty, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "live", Wait: 100 * time.Millisecond})
 	if err != nil || len(empty.Data) != 0 || empty.Done {
 		t.Fatalf("empty wait = %#v err=%v", empty, err)
 	}
@@ -251,17 +251,17 @@ func conformStreamsWait(t *testing.T, world worlds.World) {
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		_ = world.StreamsWrite(context.Background(), worlds.StreamsWriteParams{RunID: runID, Name: "live", Chunk: []byte("late")})
+		_ = world.StreamsWrite(context.Background(), worlds.StreamsWriteInput{RunID: runID, Name: "live", Chunk: []byte("late")})
 	}()
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "live", Wait: 10 * time.Second})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "live", Wait: 10 * time.Second})
 	if err != nil || len(chunks.Data) != 1 || string(chunks.Data[0].Data) != "late" {
 		t.Fatalf("waited chunks = %#v err=%v", chunks, err)
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
-		_ = world.StreamsClose(context.Background(), worlds.StreamsCloseParams{RunID: runID, Name: "live"})
+		_ = world.StreamsClose(context.Background(), worlds.StreamsCloseInput{RunID: runID, Name: "live"})
 	}()
-	done, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: "live", Cursor: chunks.Cursor, Wait: 10 * time.Second})
+	done, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "live", Cursor: chunks.Cursor, Wait: 10 * time.Second})
 	if err != nil || len(done.Data) != 0 || !done.Done {
 		t.Fatalf("wait for close = %#v err=%v", done, err)
 	}
@@ -289,9 +289,9 @@ func sdkWriteBytes(t *testing.T, world worlds.World, runID worlds.RunID, name st
 	t.Helper()
 	var err error
 	if len(chunks) == 1 {
-		err = world.StreamsWrite(context.Background(), worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: chunks[0]})
+		err = world.StreamsWrite(context.Background(), worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: chunks[0]})
 	} else {
-		err = world.StreamsWriteMulti(context.Background(), worlds.StreamsWriteMultiParams{RunID: runID, Name: name, Chunks: chunks})
+		err = world.StreamsWriteMulti(context.Background(), worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: chunks})
 	}
 	if err != nil {
 		t.Fatalf("write %s: %v", name, err)
@@ -300,14 +300,14 @@ func sdkWriteBytes(t *testing.T, world worlds.World, runID worlds.RunID, name st
 
 func sdkClose(t *testing.T, world worlds.World, runID worlds.RunID, name string) {
 	t.Helper()
-	if err := world.StreamsClose(context.Background(), worlds.StreamsCloseParams{RunID: runID, Name: name}); err != nil {
+	if err := world.StreamsClose(context.Background(), worlds.StreamsCloseInput{RunID: runID, Name: name}); err != nil {
 		t.Fatalf("close %s: %v", name, err)
 	}
 }
 
 func sdkInfo(t *testing.T, world worlds.World, runID worlds.RunID, name string, tailIndex int, done bool) {
 	t.Helper()
-	info, err := world.StreamsGetInfo(context.Background(), worlds.StreamsGetInfoParams{RunID: runID, Name: name})
+	info, err := world.StreamsGetInfo(context.Background(), worlds.StreamsGetInfoInput{RunID: runID, Name: name})
 	if err != nil || info.TailIndex != tailIndex || info.Done != done {
 		t.Fatalf("info of %s = %+v err=%v, want tail %d done %v", name, info, err, tailIndex, done)
 	}
@@ -315,7 +315,7 @@ func sdkInfo(t *testing.T, world worlds.World, runID worlds.RunID, name string, 
 
 func sdkList(t *testing.T, world worlds.World, runID worlds.RunID, want ...string) {
 	t.Helper()
-	names, err := world.StreamsList(context.Background(), worlds.StreamsListParams{RunID: runID})
+	names, err := world.StreamsList(context.Background(), worlds.StreamsListInput{RunID: runID})
 	slices.Sort(names)
 	want = slices.Clone(want)
 	slices.Sort(want)
@@ -332,7 +332,7 @@ func sdkReadChunks(ctx context.Context, world worlds.World, runID worlds.RunID, 
 	cursor := ""
 	deadline := time.Now().Add(2 * sdkStreamWait)
 	for time.Now().Before(deadline) {
-		page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, StartIndex: startIndex, Wait: sdkStreamWait})
+		page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name, Cursor: cursor, StartIndex: startIndex, Wait: sdkStreamWait})
 		if err != nil {
 			return chunks, err
 		}
@@ -384,7 +384,7 @@ func sdkCollect(world worlds.World, runID worlds.RunID, name string, startIndex 
 		defer close(reader.done)
 		cursor := ""
 		for {
-			page, err := world.StreamsGetChunks(context.Background(), worlds.StreamsGetChunksOptions{RunID: runID, Name: name, Cursor: cursor, StartIndex: startIndex, Wait: sdkStreamWait})
+			page, err := world.StreamsGetChunks(context.Background(), worlds.StreamsGetChunksInput{RunID: runID, Name: name, Cursor: cursor, StartIndex: startIndex, Wait: sdkStreamWait})
 			reader.mu.Lock()
 			if err != nil {
 				reader.err = err
@@ -528,7 +528,7 @@ func conformSDKStreamsWriteMulti(t *testing.T, world worlds.World) {
 
 	empty := conformCreateRun(t, world, "sdk_streams_write_multi_empty")
 	name := sdkStream(empty, "empty-multi-stream")
-	if err := world.StreamsWriteMulti(context.Background(), worlds.StreamsWriteMultiParams{RunID: empty, Name: name, Chunks: [][]byte{}}); err != nil {
+	if err := world.StreamsWriteMulti(context.Background(), worlds.StreamsWriteMultiInput{RunID: empty, Name: name, Chunks: [][]byte{}}); err != nil {
 		t.Fatal(err)
 	}
 	sdkInfo(t, world, empty, name, -1, false)
@@ -551,7 +551,7 @@ func conformSDKStreamsGroupForAReaderOpeningMidWrite(t *testing.T, world worlds.
 	// The reader opens while the group is being written.
 	written := make(chan error, 1)
 	go func() {
-		written <- world.StreamsWriteMulti(context.Background(), worlds.StreamsWriteMultiParams{RunID: runID, Name: name, Chunks: [][]byte{[]byte("first\n"), []byte("second\n"), []byte("third\n")}})
+		written <- world.StreamsWriteMulti(context.Background(), worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: [][]byte{[]byte("first\n"), []byte("second\n"), []byte("third\n")}})
 	}()
 	reader := sdkCollect(world, runID, name, 0)
 	if err := <-written; err != nil {
@@ -571,7 +571,7 @@ func conformSDKStreamsClose(t *testing.T, world worlds.World) {
 	sdkClose(t, world, runID, empty)
 	sdkExpectTexts(t, "closed empty stream", sdkReadText(t, world, runID, empty, 0))
 	sdkInfo(t, world, runID, empty, -1, true)
-	page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: empty})
+	page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: empty})
 	if err != nil || len(page.Data) != 0 || !page.Done {
 		t.Fatalf("page of a closed empty stream = %#v err=%v", page, err)
 	}
@@ -666,12 +666,12 @@ func conformSDKStreamsOrder(t *testing.T, world worlds.World) {
 		written := make(chan error, 1)
 		go func() {
 			for i := 2; i < 10; i++ {
-				if err := world.StreamsWrite(context.Background(), worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: fmt.Appendf(nil, "%d\n", i)}); err != nil {
+				if err := world.StreamsWrite(context.Background(), worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: fmt.Appendf(nil, "%d\n", i)}); err != nil {
 					written <- err
 					return
 				}
 			}
-			written <- world.StreamsClose(context.Background(), worlds.StreamsCloseParams{RunID: runID, Name: name})
+			written <- world.StreamsClose(context.Background(), worlds.StreamsCloseInput{RunID: runID, Name: name})
 		}()
 		got := sdkReadText(t, world, runID, name, 0)
 		if err := <-written; err != nil {
@@ -713,7 +713,7 @@ func conformSDKStreamsBacklog(t *testing.T, world worlds.World) {
 	sdkClose(t, world, runID, name)
 	// A read without a limit returns a bounded page, and the reader asks for
 	// the rest.
-	page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name})
+	page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name})
 	if err != nil || len(page.Data) == 0 || len(page.Data) >= 2000 || !page.HasMore {
 		t.Fatalf("first page of the backlog has %d chunks, more %v err=%v", len(page.Data), page.HasMore, err)
 	}
@@ -732,7 +732,7 @@ func conformSDKStreamsBacklog(t *testing.T, world worlds.World) {
 		sdkWrite(t, world, runID, noise, group...)
 	}
 	sdkInfo(t, world, runID, target, 0, false)
-	only, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: target})
+	only, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: target})
 	if err != nil || len(only.Data) != 1 || string(only.Data[0].Data) != "hi" {
 		t.Fatalf("target chunks = %#v err=%v", only, err)
 	}
@@ -794,7 +794,7 @@ func conformSDKStreamsListConcurrentFirstWrites(t *testing.T, world worlds.World
 		name := sdkStream(runID, fmt.Sprintf("stream-%d", i))
 		names = append(names, name)
 		group.Go(func() {
-			errs <- world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: []byte("data")})
+			errs <- world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: []byte("data")})
 		})
 	}
 	group.Wait()
@@ -810,22 +810,22 @@ func conformSDKStreamsListConcurrentFirstWrites(t *testing.T, world worlds.World
 	name := func(value string) string { return sdkStream(mixed, value) }
 	writes := []func() error{
 		func() error {
-			return world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: mixed, Name: name("written-0"), Chunk: []byte("a")})
+			return world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: mixed, Name: name("written-0"), Chunk: []byte("a")})
 		},
 		func() error {
-			return world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: mixed, Name: name("multi-0"), Chunks: [][]byte{[]byte("a"), []byte("b")}})
+			return world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: mixed, Name: name("multi-0"), Chunks: [][]byte{[]byte("a"), []byte("b")}})
 		},
 		func() error {
-			return world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: mixed, Name: name("closed-0")})
+			return world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: mixed, Name: name("closed-0")})
 		},
 		func() error {
-			return world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: mixed, Name: name("written-1"), Chunk: []byte("a")})
+			return world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: mixed, Name: name("written-1"), Chunk: []byte("a")})
 		},
 		func() error {
-			return world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: mixed, Name: name("multi-1"), Chunks: [][]byte{[]byte("a"), []byte("b")}})
+			return world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: mixed, Name: name("multi-1"), Chunks: [][]byte{[]byte("a"), []byte("b")}})
 		},
 		func() error {
-			return world.StreamsClose(ctx, worlds.StreamsCloseParams{RunID: mixed, Name: name("closed-1")})
+			return world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: mixed, Name: name("closed-1")})
 		},
 	}
 	errs = make(chan error, len(writes))
@@ -856,7 +856,7 @@ func conformSDKStreamsListConcurrentFirstWrites(t *testing.T, world worlds.World
 func conformSDKStreamsGetChunks(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "sdk_streams_get_chunks")
-	get := func(input worlds.StreamsGetChunksOptions) worlds.StreamChunksResponse {
+	get := func(input worlds.StreamsGetChunksInput) worlds.StreamChunksResponse {
 		t.Helper()
 		input.RunID = runID
 		page, err := world.StreamsGetChunks(ctx, input)
@@ -879,34 +879,34 @@ func conformSDKStreamsGetChunks(t *testing.T, world worlds.World) {
 		sdkWrite(t, world, runID, paginated, chunk)
 	}
 	sdkClose(t, world, runID, paginated)
-	first := get(worlds.StreamsGetChunksOptions{Name: paginated, Limit: 2})
+	first := get(worlds.StreamsGetChunksInput{Name: paginated, Limit: 2})
 	if index, data := indexes(first); index != "01" || data != "ab" || !first.HasMore || first.Cursor == "" {
 		t.Fatalf("first page = %#v", first)
 	}
-	second := get(worlds.StreamsGetChunksOptions{Name: paginated, Limit: 2, Cursor: first.Cursor})
+	second := get(worlds.StreamsGetChunksInput{Name: paginated, Limit: 2, Cursor: first.Cursor})
 	if index, data := indexes(second); index != "2" || data != "c" || second.HasMore || !second.Done {
 		t.Fatalf("second page = %#v", second)
 	}
-	if after := get(worlds.StreamsGetChunksOptions{Name: paginated, Cursor: second.Cursor}); len(after.Data) != 0 || !after.Done {
+	if after := get(worlds.StreamsGetChunksInput{Name: paginated, Cursor: second.Cursor}); len(after.Data) != 0 || !after.Done {
 		t.Fatalf("page after the last = %#v", after)
 	}
 
 	exact := sdkStream(runID, "exact-page")
 	sdkWrite(t, world, runID, exact, "a", "b")
 	sdkClose(t, world, runID, exact)
-	if page := get(worlds.StreamsGetChunksOptions{Name: exact, Limit: 2}); len(page.Data) != 2 || page.HasMore || !page.Done {
+	if page := get(worlds.StreamsGetChunksInput{Name: exact, Limit: 2}); len(page.Data) != 2 || page.HasMore || !page.Done {
 		t.Fatalf("page ending at the end = %#v", page)
 	}
 
 	growing := sdkStream(runID, "growing")
 	sdkWrite(t, world, runID, growing, "a", "b")
-	head := get(worlds.StreamsGetChunksOptions{Name: growing, Limit: 1})
+	head := get(worlds.StreamsGetChunksInput{Name: growing, Limit: 1})
 	if !head.HasMore {
 		t.Fatalf("first page of a growing stream = %#v", head)
 	}
 	sdkWrite(t, world, runID, growing, "c")
 	sdkClose(t, world, runID, growing)
-	if rest := get(worlds.StreamsGetChunksOptions{Name: growing, Cursor: head.Cursor}); !rest.Done {
+	if rest := get(worlds.StreamsGetChunksInput{Name: growing, Cursor: head.Cursor}); !rest.Done {
 		t.Fatalf("rest of a growing stream = %#v", rest)
 	} else if index, data := indexes(rest); index != "12" || data != "bc" {
 		t.Fatalf("rest of a growing stream = %#v", rest)
@@ -914,18 +914,18 @@ func conformSDKStreamsGetChunks(t *testing.T, world worlds.World) {
 
 	progress := sdkStream(runID, "in-progress")
 	sdkWrite(t, world, runID, progress, "data")
-	if page := get(worlds.StreamsGetChunksOptions{Name: progress}); len(page.Data) != 1 || page.HasMore || page.Done {
+	if page := get(worlds.StreamsGetChunksInput{Name: progress}); len(page.Data) != 1 || page.HasMore || page.Done {
 		t.Fatalf("page of an open stream = %#v", page)
 	}
 
-	if page := get(worlds.StreamsGetChunksOptions{Name: sdkStream(runID, "nonexistent")}); len(page.Data) != 0 || page.HasMore || page.Done {
+	if page := get(worlds.StreamsGetChunksInput{Name: sdkStream(runID, "nonexistent")}); len(page.Data) != 0 || page.HasMore || page.Done {
 		t.Fatalf("page of a missing stream = %#v", page)
 	}
 
 	bad := sdkStream(runID, "bad-cursor")
 	sdkWrite(t, world, runID, bad, "data")
 	sdkClose(t, world, runID, bad)
-	if page := get(worlds.StreamsGetChunksOptions{Name: bad, Cursor: "not-valid-base64-json"}); len(page.Data) != 1 || page.Data[0].Index != 0 {
+	if page := get(worlds.StreamsGetChunksInput{Name: bad, Cursor: "not-valid-base64-json"}); len(page.Data) != 1 || page.Data[0].Index != 0 {
 		t.Fatalf("page at an invalid cursor = %#v", page)
 	}
 }
@@ -970,7 +970,7 @@ func conformSDKStreamsDropWritesAfterClose(t *testing.T, world worlds.World) {
 		sdkWrite(t, world, runID, name, text+"\n")
 	}
 	sdkClose(t, world, runID, name)
-	conformExpectDropped(t, world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: []byte("e\n")}), "write after the close")
+	conformExpectDropped(t, world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: []byte("e\n")}), "write after the close")
 	sdkClose(t, world, runID, name)
 
 	sdkExpectTexts(t, "from 0", sdkReadText(t, world, runID, name, 0), "a\n", "b\n", "c\n", "d\n", "e\n")
@@ -995,7 +995,7 @@ func conformSDKSharedStreamsReadFromEveryInstance(t *testing.T, a, b worlds.Worl
 	sdkExpectTexts(t, "live reader", live.wait(t), "a", "b", "c")
 
 	sdkExpectTexts(t, "read", sdkReadText(t, b, runID, name, 0), "a", "b", "c")
-	page, err := b.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name})
+	page, err := b.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name})
 	if err != nil || len(page.Data) != 3 || string(page.Data[2].Data) != "c" || !page.Done {
 		t.Fatalf("page = %#v err=%v", page, err)
 	}
@@ -1013,7 +1013,7 @@ func conformSDKSharedStreamsCloseTwice(t *testing.T, a, b worlds.World) {
 	sdkClose(t, a, runID, name)
 	sdkClose(t, b, runID, name)
 	sdkInfo(t, a, runID, name, 0, true)
-	page, err := a.StreamsGetChunks(ctx, worlds.StreamsGetChunksOptions{RunID: runID, Name: name})
+	page, err := a.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name})
 	if err != nil || len(page.Data) != 1 || string(page.Data[0].Data) != "data" || !page.Done {
 		t.Fatalf("page = %#v err=%v", page, err)
 	}
@@ -1035,13 +1035,13 @@ func conformSDKSharedStreamsGroupsStayWhole(t *testing.T, a, b worlds.World) {
 	// second at the same time.
 	writers.Go(func() {
 		for _, prefix := range []string{"a", "c"} {
-			if err := a.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: name, Chunks: group(prefix)}); err != nil {
+			if err := a.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: group(prefix)}); err != nil {
 				errs <- err
 			}
 		}
 	})
 	writers.Go(func() {
-		if err := b.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiParams{RunID: runID, Name: name, Chunks: group("b")}); err != nil {
+		if err := b.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: group("b")}); err != nil {
 			errs <- err
 		}
 	})
@@ -1102,7 +1102,7 @@ func conformSDKSharedStreamsListNames(t *testing.T, a, b worlds.World) {
 				name := sdkStream(runID, fmt.Sprintf("%s-%d", writer.prefix, j))
 				names = append(names, name)
 				writers.Go(func() {
-					errs <- writer.world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: []byte(writer.prefix)})
+					errs <- writer.world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: []byte(writer.prefix)})
 				})
 			}
 		}
@@ -1167,7 +1167,7 @@ func conformSDKStreamsConcurrentWriters(t *testing.T, world worlds.World) {
 	for _, writer := range []string{"a", "b"} {
 		writers.Go(func() {
 			for i := range perWriter {
-				if err := world.StreamsWrite(context.Background(), worlds.StreamsWriteParams{RunID: runID, Name: name, Chunk: fmt.Appendf(nil, "%s%d", writer, i)}); err != nil {
+				if err := world.StreamsWrite(context.Background(), worlds.StreamsWriteInput{RunID: runID, Name: name, Chunk: fmt.Appendf(nil, "%s%d", writer, i)}); err != nil {
 					errs <- err
 					return
 				}

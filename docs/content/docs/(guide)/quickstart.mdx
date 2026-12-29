@@ -136,7 +136,7 @@ import (
 func main() {
 	ctx := context.Background()
 
-	world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, workflow.Registered())
+	world, err := localworld.Open(localworld.Config{DataDir: ".workflows"}, workflow.Registered())
 	if err != nil {
 		log.Fatal(err)
 	}

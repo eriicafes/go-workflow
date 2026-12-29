@@ -28,7 +28,7 @@ type eventsCreateOptions struct {
 	ReplayDivergenceEventIDs []worlds.EventID `cbor:",omitempty"`
 }
 
-func newEventsCreateInput(params worlds.EventsCreateParams) eventsCreateInput {
+func newEventsCreateInput(params worlds.EventsCreateInput) eventsCreateInput {
 	return eventsCreateInput{RunID: params.RunID, Event: params.Event, Options: eventsCreateOptions{
 		EventCount: params.EventCount, SinceCursor: params.SinceCursor, ResolveData: params.ResolveData,
 		InBand: params.InBand, ExpectedSeqInBand: params.ExpectedSeqInBand, ResumeID: params.ResumeID, ResumePayloadDigest: params.ResumePayloadDigest,
@@ -37,8 +37,8 @@ func newEventsCreateInput(params worlds.EventsCreateParams) eventsCreateInput {
 	}}
 }
 
-func (w eventsCreateInput) params() worlds.EventsCreateParams {
-	return worlds.EventsCreateParams{
+func (w eventsCreateInput) params() worlds.EventsCreateInput {
+	return worlds.EventsCreateInput{
 		RunID: w.RunID, Event: w.Event,
 		EventCount: w.Options.EventCount, SinceCursor: w.Options.SinceCursor, ResolveData: w.Options.ResolveData,
 		InBand: w.Options.InBand, ExpectedSeqInBand: w.Options.ExpectedSeqInBand, ResumeID: w.Options.ResumeID, ResumePayloadDigest: w.Options.ResumePayloadDigest,
@@ -59,7 +59,7 @@ type eventsCreateOutput struct {
 	// Allocated is the number of positions the write allocated in the log.
 	// A server that leaves it out lets the caller infer it.
 	Allocated *int `cbor:",omitempty"`
-	// Events holds the events EventsCreateParams selected.
+	// Events holds the events EventsCreateInput selected.
 	Events []worlds.Event `cbor:",omitempty"`
 	// HasMore is set with Events, and reports whether more follow.
 	HasMore      *bool                `cbor:",omitempty"`
@@ -180,7 +180,7 @@ func convertEvents(value any, convert func(worlds.EventType, []byte) ([]byte, er
 		events(&value.Events)
 	case *eventsCreateInput:
 		data(value.Event.EventType, &value.Event.Data)
-	case *worlds.EventsCreateBatchParams:
+	case *worlds.EventsCreateBatchInput:
 		value.Events = slices.Clone(value.Events)
 		for i := range value.Events {
 			data(value.Events[i].EventType, &value.Events[i].Data)

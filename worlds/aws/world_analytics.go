@@ -16,7 +16,7 @@ type analytics struct {
 	world *World
 }
 
-func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetParams) (worlds.AnalyticsRun, error) {
+func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInput) (worlds.AnalyticsRun, error) {
 	// An analytics run has no payloads, so its events are not read.
 	if err := ctx.Err(); err != nil {
 		return worlds.AnalyticsRun{}, err
@@ -34,7 +34,7 @@ func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetPar
 // RunsList reads a global secondary index, which is eventually consistent. A
 // run created a moment ago may be missing from the result. The runs it returns
 // are read consistently.
-func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListParams) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
+func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListInput) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
 	}
@@ -59,7 +59,7 @@ func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListP
 	return worlds.PaginatedResponse[worlds.AnalyticsRun]{Data: runs, Cursor: cursor, HasMore: more}, nil
 }
 
-func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListParams) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
+func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListInput) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
 	if err := ctx.Err(); err != nil {
 		return worlds.PaginatedResponse[worlds.AnalyticsAttribute]{}, err
 	}

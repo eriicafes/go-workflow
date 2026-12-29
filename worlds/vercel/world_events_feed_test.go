@@ -43,7 +43,7 @@ func TestEventsFeedFillsAGapAHeartbeatReveals(t *testing.T) {
 	backend.heartbeat = 20 * time.Millisecond
 	ctx := context.Background()
 	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventRunCreatedRequest{RunID: runID, WorkflowName: "feed", Input: []byte(`"x"`)}); err != nil {
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "feed", Input: []byte(`"x"`)}); err != nil {
 		t.Fatal(err)
 	}
 	// Two events land before the subscription, which starts after the
@@ -52,7 +52,7 @@ func TestEventsFeedFillsAGapAHeartbeatReveals(t *testing.T) {
 	backend.dropPush = 3
 	for _, id := range []string{"wait_a", "wait_b"} {
 		data, _ := worlds.MarshalEventData(worlds.EventTypeWaitCreated, worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateParams{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: id, Data: data}}); err != nil {
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: id, Data: data}}); err != nil {
 			t.Fatal(err)
 		}
 	}

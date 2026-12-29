@@ -25,7 +25,7 @@ var _ worlds.RunReadBatches = (*World)(nil)
 // worlds.ResolveEventData keeps its metadata when payloads are omitted.
 const eventColumns = "run_id, id, type, coalesce(correlation_id, ''), payload_cbor, created_at, coalesce(spec_version, 0), coalesce(resume_id, ''), consumed_through"
 
-func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
+func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
 	run, err := scanRun(w.pool.QueryRow(ctx, w.q(runSelect(input.ResolveData, "$2")+` WHERE r.id = $1`), input.RunID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Run{}, &worlds.RunNotFoundError{RunID: input.RunID}
@@ -33,7 +33,7 @@ func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds
 	return run, err
 }
 
-func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyInput) ([]*worlds.Run, error) {
 	ids := make([]string, len(input.RunIDs))
 	for index, id := range input.RunIDs {
 		ids[index] = string(id)
@@ -60,7 +60,7 @@ func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams)
 	return runs, nil
 }
 
-func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {
+func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (worlds.PaginatedResponse[worlds.Run], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	// An empty, non-nil status filter matches no runs. A nil one matches
 	// every status.
@@ -88,13 +88,13 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worl
 	return keysetPage(runs, input.Pagination.Limit, func(run worlds.Run) string { return string(run.RunID) }), nil
 }
 
-func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusParams) (worlds.Run, error) {
+func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
 	// Re-read the run on every workflow_run_status notification for it and at
 	// least every PollInterval.
 	deadline := time.Now().Add(input.Timeout)
 	for {
 		wake, release := w.notifier.wait(channelRuns, string(input.RunID))
-		run, err := w.RunsGet(ctx, worlds.RunsGetParams{RunID: input.RunID, ResolveData: input.ResolveData})
+		run, err := w.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: input.ResolveData})
 		remaining := time.Until(deadline)
 		if err != nil || run.Status.Terminal() || input.Timeout <= 0 || remaining <= 0 {
 			release()
@@ -112,18 +112,18 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
-func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesParams) (worlds.RunsSetAttributesResult, error) {
+func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
 	return runtime.SetRunAttributes(ctx, w, input)
 }
 
 // RunsDeleteDataMany deletes the data of each run as the native core
 // decides it, in a transaction per run, so a failure leaves the other runs of the
 // request deleted.
-func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyRequest) (worlds.RunsDeleteDataManyResult, error) {
+func (w *World) RunsDeleteDataMany(ctx context.Context, input worlds.RunsDeleteDataManyInput) (worlds.RunsDeleteDataManyResult, error) {
 	return runtime.DeleteRunsData(ctx, w, input)
 }
 
-func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worlds.Step, error) {
+func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (worlds.Step, error) {
 	step, err := scanStep(w.pool.QueryRow(ctx, w.q(stepSelect(input.ResolveData, "$3")+` WHERE s.run_id = $1 AND s.step_id = $2`), input.RunID, input.StepID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Step{}, worlds.ErrStepNotFound
@@ -131,7 +131,7 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetParams) (worl
 	return step, err
 }
 
-func (w *World) StepsList(ctx context.Context, input worlds.StepsListParams) (worlds.PaginatedResponse[worlds.Step], error) {
+func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (worlds.PaginatedResponse[worlds.Step], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	var q query
 	at := q.arg(w.now())
@@ -154,7 +154,7 @@ func (w *World) StepsList(ctx context.Context, input worlds.StepsListParams) (wo
 // World's capabilities allow, so its calls can use them. A run
 // Config.MetadataRetention deleted is not created again: it is deleted only
 // once run creation refuses its ID as too old.
-func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreatedRequest) (worlds.EventResult, error) {
+func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventsCreateRunInput) (worlds.EventResult, error) {
 	if input.RunID == "" {
 		return worlds.EventResult{}, fmt.Errorf("%w: a run needs an ID", worlds.ErrEventInvalid)
 	}
@@ -167,7 +167,7 @@ func (w *World) EventsCreateRun(ctx context.Context, input worlds.EventRunCreate
 // it, as world-postgres records it, so a repeat of the resume with another
 // payload is refused. A write to a run Config.MetadataRetention deleted, a
 // resilient start included, is refused as one to a finished run.
-func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParams) (worlds.EventResult, error) {
+func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput) (worlds.EventResult, error) {
 	if err := checkRequest(input.RunID, input.Event); err != nil {
 		return worlds.EventResult{}, err
 	}
@@ -180,7 +180,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateParam
 // EventsCreateBatch appends input's events as the native core decides
 // them, in one transaction. A batch to a run Config.MetadataRetention
 // deleted is refused as its first event alone would be.
-func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchParams) (worlds.EventBatchResult, error) {
+func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreateBatchInput) (worlds.EventBatchResult, error) {
 	for _, event := range input.Events {
 		if err := checkRequest(input.RunID, event); err != nil {
 			return worlds.EventBatchResult{}, err
@@ -189,7 +189,7 @@ func (w *World) EventsCreateBatch(ctx context.Context, input worlds.EventsCreate
 	return runtime.CreateEventBatch(ctx, w, input)
 }
 
-func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetParams) (worlds.Event, error) {
+func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetInput) (worlds.Event, error) {
 	if _, err := worlds.EventSlot(input.EventID); err == nil {
 		event, err := scanEvent(w.pool.QueryRow(ctx, w.q(`SELECT `+eventColumns+` FROM workflow.workflow_events WHERE run_id = $1 AND id = $2`), input.RunID, input.EventID))
 		if err == nil {
@@ -214,7 +214,7 @@ func (w *World) EventsGet(ctx context.Context, input worlds.EventsGetParams) (wo
 
 // EventsList reads the run's counters before its page, so the page covers
 // every position the snapshot counts.
-func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (worlds.EventsListResponse, error) {
+func (w *World) EventsList(ctx context.Context, input worlds.EventsListInput) (worlds.EventsListResponse, error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, worlds.DefaultMaxEventsPerRun)
 	var inBandCount int64
 	var last *string
@@ -234,12 +234,12 @@ func (w *World) EventsList(ctx context.Context, input worlds.EventsListParams) (
 	return worlds.EventsListResponse{PaginatedResponse: page, Snapshot: worlds.EventLogSnapshot{Seq: int(slotOf(last)), SeqInBand: int(inBandCount)}}, nil
 }
 
-func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDParams) (worlds.PaginatedResponse[worlds.Event], error) {
+func (w *World) EventsListByCorrelationID(ctx context.Context, input worlds.EventsListByCorrelationIDInput) (worlds.PaginatedResponse[worlds.Event], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 100)
 	return w.listEvents(ctx, input.RunID, &input.CorrelationID, input.Pagination, input.ResolveData)
 }
 
-func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worlds.Hook, error) {
+func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (worlds.Hook, error) {
 	hook, err := scanHook(w.pool.QueryRow(ctx, w.q(`SELECT `+hookColumns(input.ResolveData)+` FROM workflow.workflow_hooks h`+hookJoin(input.ResolveData, "$2")+` WHERE h.hook_id = $1 AND `+hookAvailable("$2")), input.HookID, w.now()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return worlds.Hook{}, &worlds.HookNotFoundError{Token: string(input.HookID)}
@@ -247,7 +247,7 @@ func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetParams) (worl
 	return hook, err
 }
 
-func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenParams) (worlds.Hook, error) {
+func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByTokenInput) (worlds.Hook, error) {
 	// The hook that claims the token answers while it is readable. An
 	// expired retention counts as released without writing: the hook's row
 	// goes with the next claim of its token.
@@ -258,7 +258,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 	return hook, err
 }
 
-func (w *World) HooksList(ctx context.Context, input worlds.HooksListParams) (worlds.PaginatedResponse[worlds.Hook], error) {
+func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.PaginatedResponse[worlds.Hook], error) {
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 100)
 	var q query
 	at := q.arg(w.now())
