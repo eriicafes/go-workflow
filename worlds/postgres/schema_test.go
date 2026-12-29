@@ -66,7 +66,7 @@ func TestSchemaQualifiesEveryTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tables int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 16 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 17 {
 		t.Fatalf("tables in %s = %d err=%v", schema, tables, err)
 	}
 }
@@ -107,6 +107,7 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 		"workflow_start_hook_admissions_created_at_index",
 		"workflow_steps_status_index",
 		"workflow_stream_chunks_run_id_index",
+		"workflow_stream_writers_run_id_index",
 		"workflow_waits_run_id_index",
 	}
 	if !slices.Equal(got, want) {

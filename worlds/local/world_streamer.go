@@ -16,7 +16,36 @@ func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParam
 }
 
 func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
-	return w.write(ctx, func(s *store) error {
+	_, err := w.writeStream(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: input.RunID, Name: input.Name}, 0, input.Chunks)
+	return err
+}
+
+// StreamsCreateWriteSession returns a writer that is also a
+// worlds.StreamWriteDeduper.
+func (w *World) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
+	return &streamWriteSession{StreamWriteSession: worlds.NewDirectStreamWriteSession(w, input), world: w, input: input}, nil
+}
+
+type streamWriteSession struct {
+	worlds.StreamWriteSession
+	world *World
+	input worlds.StreamsCreateWriteSessionOptions
+}
+
+func (s *streamWriteSession) WriteDedupe(ctx context.Context, chunkSeq int, chunks [][]byte) (bool, error) {
+	return s.world.writeStream(ctx, s.input, chunkSeq, chunks)
+}
+
+// writeStream appends the chunks the writer has not stored, and reports
+// whether it had stored them all. A write that names no writer has them all
+// to store.
+func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions, chunkSeq int, chunks [][]byte) (bool, error) {
+	duplicate := false
+	err := w.write(ctx, func(s *store) error {
+		duplicate = false
+		if len(chunks) == 0 {
+			return nil
+		}
 		count, closed, err := s.streamState(input.Name)
 		if err != nil {
 			return err
@@ -32,7 +61,23 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 				return err
 			}
 		}
-		for index, chunk := range input.Chunks {
+		fresh := chunks
+		if input.WriterID != "" {
+			stored, err := s.storedBy(input.Name, input.WriterID)
+			if err != nil {
+				return err
+			}
+			skip := max(stored-chunkSeq, 0)
+			if skip >= len(chunks) {
+				duplicate = true
+				return nil
+			}
+			fresh = chunks[skip:]
+			if err := s.exec("INSERT INTO stream_writers (name, writer_id, run_id, tag, stored) VALUES (?, ?, ?, ?, ?) ON CONFLICT (name, writer_id) DO UPDATE SET stored = excluded.stored", input.Name, input.WriterID, string(input.RunID), s.tagValue(), chunkSeq+len(chunks)); err != nil {
+				return err
+			}
+		}
+		for index, chunk := range fresh {
 			if chunk == nil {
 				chunk = []byte{}
 			}
@@ -42,6 +87,7 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 		}
 		return nil
 	})
+	return duplicate, err
 }
 
 func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
@@ -134,6 +180,16 @@ func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListParams)
 // end marker row follows the last chunk once the stream is closed, and
 // nothing is appended after it. A run whose data was deleted keeps only its
 // streams' end markers.
+
+// storedBy returns how many chunks a writer of a stream has stored.
+func (s *store) storedBy(name, writerID string) (int, error) {
+	var stored int
+	err := s.q.QueryRowContext(s.ctx, "SELECT stored FROM stream_writers WHERE name = ? AND writer_id = ?", name, writerID).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return stored, err
+}
 
 // streamState returns how many chunks a stream has and whether it is closed.
 // A stream is keyed by its name alone: the run ID is stored with each chunk,

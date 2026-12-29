@@ -32,10 +32,39 @@ func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteParam
 }
 
 func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiParams) error {
+	_, err := w.writeStream(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: input.RunID, Name: input.Name}, 0, input.Chunks)
+	return err
+}
+
+// StreamsCreateWriteSession returns a writer that is also a
+// worlds.StreamWriteDeduper.
+func (w *World) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionOptions) (worlds.StreamWriteSession, error) {
+	return &streamWriteSession{StreamWriteSession: worlds.NewDirectStreamWriteSession(w, input), world: w, input: input}, nil
+}
+
+type streamWriteSession struct {
+	worlds.StreamWriteSession
+	world *World
+	input worlds.StreamsCreateWriteSessionOptions
+}
+
+func (s *streamWriteSession) WriteDedupe(ctx context.Context, chunkSeq int, chunks [][]byte) (bool, error) {
+	return s.world.writeStream(ctx, s.input, chunkSeq, chunks)
+}
+
+// writeStream appends the chunks the writer has not stored, and reports
+// whether it had stored them all. A write that names no writer has them all
+// to store.
+func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWriteSessionOptions, chunkSeq int, chunks [][]byte) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
-	return w.inTx(ctx, func(tx pgx.Tx) error {
+	if len(chunks) == 0 {
+		return false, nil
+	}
+	duplicate := false
+	err := w.inTx(ctx, func(tx pgx.Tx) error {
+		duplicate = false
 		// The run's row lock orders the write against a purge of its data,
 		// and a deleted run's streams take no more data.
 		expired, swept, err := w.streamRun(ctx, tx, input.RunID)
@@ -58,12 +87,26 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 			}
 			return notifyChunk(tx, input.Name, id)
 		}
-		if len(input.Chunks) == 0 {
-			return nil
+		fresh := chunks
+		if input.WriterID != "" {
+			stored, err := w.storedBy(ctx, tx, input.Name, input.WriterID)
+			if err != nil {
+				return err
+			}
+			skip := max(stored-chunkSeq, 0)
+			if skip >= len(chunks) {
+				duplicate = true
+				return nil
+			}
+			fresh = chunks[skip:]
+			if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_stream_writers (stream_id, writer_id, run_id, stored) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (stream_id, writer_id) DO UPDATE SET stored = excluded.stored`), input.Name, input.WriterID, input.RunID, chunkSeq+len(chunks)); err != nil {
+				return err
+			}
 		}
-		ids := chunkIDs(last, len(input.Chunks))
-		values := make([][]byte, len(input.Chunks))
-		for i, chunk := range input.Chunks {
+		ids := chunkIDs(last, len(fresh))
+		values := make([][]byte, len(fresh))
+		for i, chunk := range fresh {
 			values[i] = chunk
 			if values[i] == nil {
 				values[i] = []byte{}
@@ -81,6 +124,17 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 		}
 		return nil
 	})
+	return duplicate, err
+}
+
+// storedBy returns how many chunks a writer of a stream has stored.
+func (w *World) storedBy(ctx context.Context, tx pgx.Tx, name, writerID string) (int, error) {
+	var stored int
+	err := tx.QueryRow(ctx, w.q(`SELECT stored FROM workflow.workflow_stream_writers WHERE stream_id = $1 AND writer_id = $2`), name, writerID).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return stored, err
 }
 
 func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseParams) error {
@@ -249,8 +303,10 @@ func (w *World) purgeStreams(ctx context.Context, tx pgx.Tx, runID worlds.RunID)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, w.q(`DELETE FROM workflow.workflow_stream_chunks WHERE run_id = $1`), runID); err != nil {
-		return err
+	for _, table := range []string{"workflow_stream_chunks", "workflow_stream_writers"} {
+		if _, err := tx.Exec(ctx, w.q(`DELETE FROM workflow.`+table+` WHERE run_id = $1`), runID); err != nil {
+			return err
+		}
 	}
 	for _, name := range names {
 		if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES ($1, $2, $3, '', true)`), chunkIDs("", 1)[0], name, runID); err != nil {

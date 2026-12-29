@@ -13,7 +13,7 @@ import (
 )
 
 // retentionTables are the tables that hold rows of a run.
-var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_queue", "workflow_stream_chunks", "workflow_lock_calls", "workflow_start_hook_admissions"}
+var retentionTables = []string{"workflow_runs", "workflow_events", "workflow_event_slots", "workflow_steps", "workflow_hooks", "workflow_waits", "workflow_queue", "workflow_stream_chunks", "workflow_stream_writers", "workflow_lock_calls", "workflow_start_hook_admissions"}
 
 // TestExpireRuns checks a finished run's data is deleted once
 // Config.DataRetention has passed since it ended, and not before, while its
@@ -28,7 +28,7 @@ func TestExpireRuns(t *testing.T) {
 	// The hook's retained token keeps its row past the run's end.
 	retained := clock.Now().Add(2 * time.Hour)
 	writeEvent(t, world, done, worlds.EventTypeHookCreated, "hook_done", worlds.DataHookCreated{Token: "token_done", Metadata: []byte(`"metadata"`), TokenRetentionUntil: &retained})
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
+	if _, err := world.writeStream(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: done, Name: "out", WriterID: "wrtr_1"}, 0, [][]byte{[]byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
 	complete(t, world, done)
@@ -75,6 +75,9 @@ func TestExpireRuns(t *testing.T) {
 	if chunks := count(t, world, `SELECT count(*) FROM workflow_stream_chunks WHERE run_id = $1 AND NOT eof`, done); chunks != 0 {
 		t.Errorf("stream chunks of the expired run = %d", chunks)
 	}
+	if counts["workflow_stream_writers"] != 0 {
+		t.Errorf("stream writers of the expired run = %d", counts["workflow_stream_writers"])
+	}
 	for _, event := range storedEvents(t, world, done) {
 		if payload := worlds.EventPayload(event); payload != nil {
 			t.Fatalf("%s of the expired run holds payload %s", event.EventType, payload)
@@ -114,7 +117,7 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	}
 	writeEvent(t, world, done, worlds.EventTypeHookCreated, "hook_swept", worlds.DataHookCreated{Token: "token_swept"})
 	writeEvent(t, world, done, worlds.EventTypeHookDisposed, "hook_swept", nil)
-	if err := world.StreamsWrite(ctx, worlds.StreamsWriteParams{RunID: done, Name: "out", Chunk: []byte("chunk")}); err != nil {
+	if _, err := world.writeStream(ctx, worlds.StreamsCreateWriteSessionOptions{RunID: done, Name: "out", WriterID: "wrtr_1"}, 0, [][]byte{[]byte("chunk")}); err != nil {
 		t.Fatal(err)
 	}
 	complete(t, world, done)

@@ -142,9 +142,16 @@ func TestDeleteDataDeletesAgain(t *testing.T) {
 	runID := startedRun(t, world)
 	appendEvent(t, world, runID, worlds.EventTypeStepCreated, "step_a", []byte(`{"stepName":"a","input":"aW5wdXQ="}`))
 	appendEvent(t, world, runID, worlds.EventTypeRunCancelled, "", nil)
+	writer := worlds.StreamsCreateWriteSessionOptions{RunID: runID, Name: "written", WriterID: worlds.NewWriterID()}
+	if duplicate, err := world.writeStream(ctx, writer, 0, [][]byte{[]byte("a")}); err != nil || duplicate {
+		t.Fatalf("write: duplicate = %v err=%v", duplicate, err)
+	}
 	first, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyRequest{RunIDs: []worlds.RunID{runID, "wrun_a.b"}})
 	if err != nil || first.Results[0].Outcome != worlds.DeleteDataDeleted {
 		t.Fatalf("first deletion = %#v err=%v", first, err)
+	}
+	if writers := scalar[int](t, world, "SELECT count(*) FROM stream_writers"); writers != 0 {
+		t.Fatalf("stream writers after the deletion = %d", writers)
 	}
 	// No run is stored under an unsafe ID.
 	if first.Results[1].Outcome != worlds.DeleteDataNotFound {
