@@ -11,6 +11,8 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
@@ -28,7 +30,13 @@ const tagUint8Array = 64
 // answer rather than as a timeout.
 var runWaitHeadroom = 10 * time.Second
 
-var _ worlds.RunCancelBatches = (*World)(nil)
+// runReadConcurrency is how many runs RunsGetMany reads at once.
+const runReadConcurrency = 20
+
+var (
+	_ worlds.RunReadBatches   = (*World)(nil)
+	_ worlds.RunCancelBatches = (*World)(nil)
+)
 
 // maxPartialReads is how often a read of a whole log continues an answer
 // that was cut off before its end frame.
@@ -44,6 +52,50 @@ const skipStepInputs = "skip-step-inputs"
 
 func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetParams) (worlds.Run, error) {
 	return w.getRun(ctx, input.RunID, input.ResolveData, "", 0)
+}
+
+// RunsGetMany reads each distinct run once, a few at a time, as the backend
+// has no batch read.
+func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyParams) ([]*worlds.Run, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	found := make(map[worlds.RunID]*worlds.Run, len(input.RunIDs))
+	for _, id := range input.RunIDs {
+		found[id] = nil
+	}
+	ids := slices.Collect(maps.Keys(found))
+	var mu sync.Mutex
+	var group sync.WaitGroup
+	limit := make(chan struct{}, runReadConcurrency)
+	for _, id := range ids {
+		limit <- struct{}{}
+		group.Go(func() {
+			defer func() { <-limit }()
+			run, err := w.getRun(ctx, id, input.ResolveData, "", 0)
+			if errors.Is(err, worlds.ErrRunNotFound) {
+				return
+			}
+			if err != nil {
+				cancel(err)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			found[id] = &run
+		})
+	}
+	group.Wait()
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
+	}
+	runs := make([]*worlds.Run, len(input.RunIDs))
+	for index, id := range input.RunIDs {
+		// A run asked for twice gets its own copy each time.
+		if run := found[id]; run != nil {
+			runs[index] = new(*run)
+		}
+	}
+	return runs, nil
 }
 
 func (w *World) RunsList(ctx context.Context, input worlds.RunsListParams) (worlds.PaginatedResponse[worlds.Run], error) {

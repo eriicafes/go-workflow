@@ -8,11 +8,11 @@ import (
 )
 
 // RunReadBatches is an optional World interface of a World that reads
-// several runs in one operation. A World that implements it reports
+// several runs in one call. A World that implements it reports
 // Features.GetMany.
 type RunReadBatches interface {
-	// RunsGetMany reads the runs input names as one snapshot, in the order
-	// asked, with nil for a run that does not exist.
+	// RunsGetMany reads the runs input names, in the order asked, with nil
+	// for a run that does not exist.
 	RunsGetMany(context.Context, RunsGetManyParams) ([]*Run, error)
 }
 

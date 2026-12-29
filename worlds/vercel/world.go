@@ -318,7 +318,7 @@ func (w *World) Capabilities() worlds.Capabilities {
 
 // Features reports the optional members the World implements.
 func (w *World) Features() worlds.Features {
-	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, RegionalRunIDs: true, CreateBatch: true, MaxQueueDelay: maxQueueDelay(), CancelMany: true, EventsFeed: true}
+	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, RegionalRunIDs: true, CreateBatch: true, MaxQueueDelay: maxQueueDelay(), GetMany: true, CancelMany: true, EventsFeed: true}
 }
 
 func (w *World) DeploymentID() string { return w.config.DeploymentID }

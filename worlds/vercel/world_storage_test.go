@@ -27,6 +27,31 @@ func TestStepsListReturnsANotFound(t *testing.T) {
 	}
 }
 
+func TestRunsGetManyReadsEachRunOnce(t *testing.T) {
+	var reads atomic.Int32
+	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
+		reads.Add(1)
+		switch id := request.URL.Path[strings.LastIndex(request.URL.Path, "/")+1:]; id {
+		case "wrun_missing":
+			writeError(writer, http.StatusNotFound, "run-not-found", "run not found")
+		case "wrun_refused":
+			writeError(writer, http.StatusForbidden, "forbidden", "forbidden")
+		default:
+			writeCBOR(writer, map[string]any{"runId": id, "status": "completed"})
+		}
+	})
+	runs, err := worlds.GetRuns(context.Background(), world, worlds.RunsGetManyParams{RunIDs: []worlds.RunID{"wrun_b", "wrun_missing", "wrun_a", "wrun_b"}})
+	if err != nil || len(runs) != 4 || runs[0].RunID != "wrun_b" || runs[1] != nil || runs[2].RunID != "wrun_a" || runs[3].RunID != "wrun_b" || runs[3] == runs[0] {
+		t.Fatalf("runs = %+v err=%v", runs, err)
+	}
+	if reads.Load() != 3 {
+		t.Fatalf("reads = %d, want 3", reads.Load())
+	}
+	if _, err := world.RunsGetMany(context.Background(), worlds.RunsGetManyParams{RunIDs: []worlds.RunID{"wrun_a", "wrun_refused"}}); statusOf(err) != http.StatusForbidden {
+		t.Fatalf("a refused read = %v, want the backend's 403", err)
+	}
+}
+
 func TestListsKeepTheCursorOnTheLastPage(t *testing.T) {
 	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
 		writeCBOR(writer, map[string]any{"data": []map[string]any{}, "cursor": "resume", "hasMore": false})
