@@ -134,13 +134,13 @@ func TestRecoveryReleasesWhatAnEndedRunHolds(t *testing.T) {
 	if _, err := runtime.CreateEvent(ctx, stopped, worlds.EventsCreateInput{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: marshalData(protocol.RunCompletedData{})}, InBand: true, ExpectedSeqInBand: new(page.Snapshot.SeqInBand)}); err != nil {
 		t.Fatal(err)
 	}
-	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open == 0 {
+	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed_reason IS NULL", string(holder)); open == 0 {
 		t.Fatal("the end released every call, want some left to recovery")
 	}
 	if err := world.recoverReclaims(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open != 0 {
+	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed_reason IS NULL", string(holder)); open != 0 {
 		t.Fatalf("%d calls of the ended run left open", open)
 	}
 	if hooks := scalar[int](t, world, "SELECT count(*) FROM hooks WHERE run_id = ?", string(holder)); hooks != 0 {

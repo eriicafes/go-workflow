@@ -2,7 +2,6 @@ package localworld
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -19,139 +18,9 @@ import (
 	"github.com/fxamacker/cbor/v2"
 )
 
-// TestLocksTickHandsOnASlotWhoseLeaseRanOut checks a tick closes a lease
-// that ran out, hands the slot to the waiting call and names the next tick
-// while that call has yet to claim it, and that the call then holds it.
-func TestLocksTickHandsOnASlotWhoseLeaseRanOut(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	world := storageWorld(t, Config{})
-	holder, waiter := startedRun(t, world), startedRun(t, world)
-	if _, err := writeInBand(t, world, holder, lockCreated(t, "lock_a", "key", time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	queued, err := writeInBand(t, world, waiter, lockCreated(t, "lock_b", "key", time.Hour))
-	if err != nil || queued.LockTick == nil {
-		t.Fatalf("waiter = %+v err=%v, want a tick", queued, err)
-	}
-	tick := worlds.LocksTickInput{ID: queued.LockTick.ID}
-	if early, err := world.LocksTick(ctx, tick); err != nil || len(early.LockHandoffs) != 0 || early.Next == nil {
-		t.Fatalf("tick before the lease runs out = %+v err=%v, want no handoff and a next tick", early, err)
-	}
-	// The holder's lease ran out a second ago.
-	if err := world.write(ctx, func(s *store) error {
-		state, err := s.getLockState("key", "")
-		if err != nil {
-			return err
-		}
-		state.Entries[0].LeaseExpiresAt = s.clock().Add(-time.Second)
-		return s.setLockState("key", "", state)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	result, err := world.LocksTick(ctx, tick)
-	if err != nil || len(result.LockHandoffs) != 1 || result.LockHandoffs[0].RunID != waiter || result.LockHandoffs[0].CorrelationID != "lock_b" {
-		t.Fatalf("tick = %+v err=%v, want lock_b handed the slot", result, err)
-	}
-	if result.Next == nil || result.Next.ID != tick.ID {
-		t.Fatalf("next tick = %+v, want the tick again while lock_b has not claimed", result.Next)
-	}
-	slot, _ := worlds.EventSlot(queued.EventID)
-	claimed, err := writeInBand(t, world, waiter, callEvent(t, worlds.EventTypeLockAcquired, "lock_b", protocol.LockAcquiredData{CreatedSlot: &slot}))
-	if err != nil || claimed.EventType != worlds.EventTypeLockAcquired {
-		t.Fatalf("claim = %+v err=%v", claimed, err)
-	}
-	if last, err := world.LocksTick(ctx, tick); err != nil || len(last.LockHandoffs) != 0 || last.Next != nil {
-		t.Fatalf("tick with nothing waiting = %+v err=%v, want it to end", last, err)
-	}
-}
-
-// TestLocksTickOfAnUnknownOrMalformedID checks a tick the World never named
-// and a malformed ID are refused.
-func TestLocksTickOfAnUnknownOrMalformedID(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	world := storageWorld(t, Config{})
-	if _, err := world.LocksTick(ctx, worlds.LocksTickInput{ID: "lt_unknown"}); !errors.Is(err, worlds.ErrEventInvalid) {
-		t.Fatalf("unknown tick = %v, want ErrEventInvalid", err)
-	}
-	if _, err := world.LocksTick(ctx, worlds.LocksTickInput{ID: "lt/../x"}); !errors.Is(err, worlds.ErrEventInvalid) {
-		t.Fatalf("malformed tick = %v, want ErrEventInvalid", err)
-	}
-}
-
-// TestLockTickDeliveriesRunOneAtATime checks the queue runs one delivery of
-// a tick at a time, while another tick's run beside it.
-func TestLockTickDeliveriesRunOneAtATime(t *testing.T) {
-	t.Parallel()
-	release, done := make(chan struct{}), make(chan struct{})
-	deliveries := make(chan delivery, 10)
-	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
-		deliveries <- input
-		if input.Message.LockTick.ID == "lt_a" {
-			select {
-			case <-release:
-			case <-done:
-			}
-		}
-		return worlds.QueueHandlerResult{}, nil
-	})
-	// Cleanups run last first, so this frees a blocked delivery before the
-	// World closes.
-	t.Cleanup(func() { close(done) })
-	ctx := context.Background()
-	for _, id := range []string{"lt_a", "lt_a", "lt_b"} {
-		if _, err := world.Queue(ctx, tickInput(id)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	delivered := map[string]int{}
-	for range 2 {
-		delivered[receive(t, deliveries).Message.LockTick.ID]++
-	}
-	if delivered["lt_a"] != 1 || delivered["lt_b"] != 1 {
-		t.Fatalf("delivered %v, want one lt_a beside lt_b", delivered)
-	}
-	waitWaiters(t, world, worlds.RunID(worlds.LockTickConcurrencyKey("lt_a")), 1)
-	expectNone(t, deliveries)
-	release <- struct{}{}
-	if second := receive(t, deliveries); second.Message.LockTick.ID != "lt_a" {
-		t.Fatalf("delivered %+v, want the second lt_a", second)
-	}
-}
-
-// tickInput returns the message of tick id on the lock tick queue.
-func tickInput(id string) worlds.QueueInput {
-	return worlds.QueueInput{
-		QueueName: worlds.LockTickQueueName(testQueue),
-		Message:   worlds.QueuePayload{LockTick: &worlds.LockTickPayload{ID: id, DeploymentID: "dpl_1"}},
-	}
-}
-
-// TestLocksTickServesOneDeployment checks calls of two deployments waiting on
-// one key are each named a tick of their own deployment.
-func TestLocksTickServesOneDeployment(t *testing.T) {
-	w := callWorld(t)
-	a := newCallRun(t, w)
-	b := worlds.NewRunID()
-	if _, err := w.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: b, WorkflowName: "lockWorkflow", DeploymentID: "dpl_other", Input: []byte(`[]`)}); err != nil {
-		t.Fatal(err)
-	}
-	commitCall(t, w, b, worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted})
-	commitCall(t, w, a, newLockCall("db", 1, time.Hour))
-	other, err := writeCall(w, b, newLockCall("db", 1, time.Hour))
-	if err != nil || other.LockTick == nil {
-		t.Fatalf("waiting call = %+v, %v", other, err)
-	}
-	waiting, err := writeCall(w, a, newLockCall("db", 1, time.Hour))
-	if err != nil || waiting.LockTick == nil || waiting.LockTick.ID == other.LockTick.ID {
-		t.Fatalf("waiting call of another deployment = %+v, %v, want a tick of its own", waiting, err)
-	}
-}
-
 // TestLockCallsHoldQueueAndHandOff checks a lock_created commits
 // lock_acquired while the key has a free slot and lock_created with RetryAt
-// and the key's tick once it has none, that a claim before the slot is
+// once it has none, that a claim before the slot is
 // refused too early, and that a release hands the slot to the waiting call,
 // whose claim then holds it under the next fencing token.
 func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
@@ -159,27 +28,27 @@ func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
 	world := storageWorld(t, Config{})
 	holder, waiter := startedRun(t, world), startedRun(t, world)
 	held, err := writeInBand(t, world, holder, lockCreated(t, "lock_a", "key", time.Hour))
-	if err != nil || held.EventType != worlds.EventTypeLockAcquired || held.LockTick != nil {
-		t.Fatalf("holder = %+v err=%v, want lock_acquired and no tick", held, err)
+	if err != nil || held.EventType != worlds.EventTypeLockAcquired {
+		t.Fatalf("holder = %+v err=%v, want lock_acquired", held, err)
 	}
 	var holding protocol.LockAcquiredData
 	if err := protocol.Unmarshal(held.Data, &holding); err != nil || holding.FencingToken == nil || *holding.FencingToken != 1 {
 		t.Fatalf("holder data = %s err=%v", held.Data, err)
 	}
 	queued, err := writeInBand(t, world, waiter, lockCreated(t, "lock_b", "key", time.Hour))
-	if err != nil || queued.EventType != worlds.EventTypeLockCreated || queued.LockTick == nil || !worlds.IsLockTickID(queued.LockTick.ID) {
-		t.Fatalf("waiter = %+v err=%v, want lock_created with a tick", queued, err)
+	if err != nil || queued.EventType != worlds.EventTypeLockCreated || queued.LockTick != nil {
+		t.Fatalf("waiter = %+v err=%v, want lock_created and no tick", queued, err)
 	}
 	var waiting protocol.LockCreatedData
 	if err := protocol.Unmarshal(queued.Data, &waiting); err != nil || waiting.RetryAt == nil || waiting.CreatorMessageID != "msg" {
 		t.Fatalf("waiter data = %s err=%v", queued.Data, err)
 	}
 	slot, _ := worlds.EventSlot(queued.EventID)
-	claim := callEvent(t, worlds.EventTypeLockAcquired, "lock_b", protocol.LockAcquiredData{CreatedSlot: &slot, LockTicks: true})
+	claim := callEvent(t, worlds.EventTypeLockAcquired, "lock_b", protocol.LockAcquiredData{CreatedSlot: &slot})
 	_, err = writeInBand(t, world, waiter, claim)
 	early, ok := errors.AsType[*worlds.TooEarlyError](err)
-	if !ok || early.RetryAfter < time.Second || early.RetryAt == nil || early.LockTick == nil || early.LockTick.ID != queued.LockTick.ID {
-		t.Fatalf("early claim = %v, want too early with the tick", err)
+	if !ok || early.RetryAfter < time.Second || early.RetryAt == nil || early.LockTick != nil {
+		t.Fatalf("early claim = %v, want too early and no tick", err)
 	}
 	released, err := writeInBand(t, world, holder, callEvent(t, worlds.EventTypeLockReleased, "lock_a", protocol.LockReleasedData{FencingToken: 1}))
 	if err != nil || len(released.LockHandoffs) != 1 {
@@ -293,7 +162,7 @@ func TestRunEndReclaimsItsLocks(t *testing.T) {
 	if len(state.Entries) != 1 || state.Entries[0].RunID != waiter || state.Entries[0].Status != worlds.LockEntryGranted {
 		t.Fatalf("key state = %+v, want lock_c granted", state)
 	}
-	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open != 0 {
+	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed_reason IS NULL", string(holder)); open != 0 {
 		t.Fatalf("%d calls of the ended run left open", open)
 	}
 	if _, err := writeInBand(t, world, holder, lockCreated(t, "lock_d", "key", time.Hour)); !errors.Is(err, worlds.ErrEntityConflict) {
@@ -303,7 +172,7 @@ func TestRunEndReclaimsItsLocks(t *testing.T) {
 
 // lockRequest returns a call of one slot on key leased for lease.
 func lockRequest(key string, lease time.Duration) protocol.LockCreatedData {
-	return protocol.LockCreatedData{Key: key, Concurrency: 1, LeaseTtlMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg", LockTicks: true}
+	return protocol.LockCreatedData{Key: key, Concurrency: 1, LeaseTtlMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg"}
 }
 
 // lockCreated returns the lock_created of lockRequest.
@@ -324,31 +193,6 @@ func lockState(t *testing.T, world *World, key string) worlds.LockKeyState {
 		t.Fatal(err)
 	}
 	return state
-}
-
-func TestLockWritesNameTheTickOfTheirKey(t *testing.T) {
-	w := callWorld(t)
-	a, b := newCallRun(t, w), newCallRun(t, w)
-	call := newLockCall("db", 1, time.Hour)
-	held, err := writeCall(w, a, call)
-	if err != nil || held.LockTick != nil {
-		t.Fatalf("a call held at once = %+v, %v, want no tick", held, err)
-	}
-	waiting, err := writeCall(w, b, newLockCall("db", 1, time.Hour))
-	if err != nil || waiting.LockTick == nil || !worlds.IsLockTickID(waiting.LockTick.ID) || waiting.LockTick.At.Before(time.Now().Add(-time.Second)) {
-		t.Fatalf("a waiting call = %+v, %v, want a tick", waiting, err)
-	}
-	// Only the lock writes that ask for ticks name them: a release hands
-	// its slot on and names none.
-	released, err := writeCall(w, a, lockReleased(call.CorrelationID, tokenOf(t, held)))
-	if err != nil || len(released.LockHandoffs) != 1 || released.LockTick != nil {
-		t.Fatalf("release = %+v, %v, want a handoff and no tick", released, err)
-	}
-	// Once it claims the slot, nothing waits.
-	claimed, err := writeCall(w, b, lockAcquired(t, w, b, waiting))
-	if err != nil || claimed.EventType != worlds.EventTypeLockAcquired || claimed.LockTick != nil {
-		t.Fatalf("claim = %+v, %v, want lock_acquired and no tick", claimed, err)
-	}
 }
 
 // newCallRun creates a running run that may make rate limit and lock calls.
@@ -398,7 +242,7 @@ func nextCall(prefix string) string {
 
 // lockCreated returns a new lock call's lock_created request.
 func newLockCall(key string, concurrency uint64, lease time.Duration) worlds.EventsCreateRequest {
-	data, _ := protocol.Marshal(protocol.LockCreatedData{Key: key, Concurrency: concurrency, LeaseTtlMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1", LockTicks: true})
+	data, _ := protocol.Marshal(protocol.LockCreatedData{Key: key, Concurrency: concurrency, LeaseTtlMs: uint64(lease.Milliseconds()), CreatorMessageID: "msg_1"})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: nextCall("lock"), Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
@@ -406,7 +250,7 @@ func newLockCall(key string, concurrency uint64, lease time.Duration) worlds.Eve
 func lockAcquired(t *testing.T, w *World, runID worlds.RunID, waiting worlds.EventResult) worlds.EventsCreateRequest {
 	t.Helper()
 	slot := slotOf(t, waiting)
-	data, _ := protocol.Marshal(protocol.LockAcquiredData{CreatedSlot: &slot, LockTicks: true})
+	data, _ := protocol.Marshal(protocol.LockAcquiredData{CreatedSlot: &slot})
 	return worlds.EventsCreateRequest{EventType: worlds.EventTypeLockAcquired, CorrelationID: correlationOf(t, w, runID, waiting), Data: data, SpecVersion: worlds.SpecVersionLocks}
 }
 
@@ -518,9 +362,9 @@ func setLockState(t *testing.T, w *World, key string, state worlds.LockKeyState)
 }
 
 // lockCallOf returns the run's lock call as the World recorded it, or nil.
-func lockCallOf(t *testing.T, w *World, runID worlds.RunID, correlationID string) *lockCall {
+func lockCallOf(t *testing.T, w *World, runID worlds.RunID, correlationID string) *protocol.LockCallRecord {
 	t.Helper()
-	var call *lockCall
+	var call *protocol.LockCallRecord
 	if err := w.read(context.Background(), func(s *store) error {
 		var err error
 		call, err = s.getLockCall(runID, correlationID)
@@ -534,12 +378,8 @@ func lockCallOf(t *testing.T, w *World, runID worlds.RunID, correlationID string
 // closeLockCall records that a lock call ended as closed says.
 func closeLockCall(t *testing.T, w *World, closed worlds.LockClosedCall) {
 	t.Helper()
-	doc, err := json.Marshal(closed)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := w.write(context.Background(), func(s *store) error {
-		return s.exec("UPDATE lock_calls SET closed = ? WHERE run_id = ? AND correlation_id = ?", string(doc), string(closed.RunID), closed.CorrelationID)
+		return s.exec("UPDATE lock_calls SET closed_reason = ?, closed_at_ms = ? WHERE run_id = ? AND correlation_id = ?", string(closed.Reason), millis(closed.ClosedAt), string(closed.RunID), closed.CorrelationID)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -721,10 +561,6 @@ func TestSDKLockAcquiredWhileWaitingIsTooEarly(t *testing.T) {
 		if want := max(time.Second, ceilSeconds(early.RetryAt.Sub(time.Now()))); early.RetryAfter != want {
 			t.Fatalf("retryAfter = %s, want %s", early.RetryAfter, want)
 		}
-		// The waiting call is named the tick that serves its key.
-		if early.LockTick == nil || !worlds.IsLockTickID(early.LockTick.ID) {
-			t.Fatalf("lock tick = %+v", early.LockTick)
-		}
 		// Nothing was committed: the call is still the lock_created.
 		if last := lastEvent(t, w, runID); last.EventID != waiting.EventID {
 			t.Fatalf("log ends with %s", last.EventType)
@@ -856,7 +692,7 @@ func TestSDKLockCreatedRecordsTheCallWithItsRun(t *testing.T) {
 	call := newLockCall("db", 1, time.Hour)
 	commitCall(t, w, runID, call)
 	recorded := lockCallOf(t, w, runID, call.CorrelationID)
-	if recorded == nil || recorded.call != (worlds.LockCall{Key: "db", Concurrency: 1, LeaseTTL: time.Hour}) {
+	if recorded == nil || *recorded != (protocol.LockCallRecord{RunID: protocol.RunID(runID), CorrelationID: call.CorrelationID, Key: "db", Concurrency: 1, LeaseTtlMs: 3_600_000}) {
 		t.Fatalf("recorded = %+v", recorded)
 	}
 }
@@ -902,10 +738,10 @@ func TestSDKLockCreatedFailsWhenTheWaitlistIsFull(t *testing.T) {
 	// It took no place in the queue; when its run ends, it is closed anyway,
 	// so nothing it asked for later takes a slot.
 	complete(t, w, runID)
-	if closed := lockCallOf(t, w, runID, failedCall.CorrelationID).closed; closed == nil || closed.Reason != worlds.LockClosedReclaimed {
+	if closed := lockCallOf(t, w, runID, failedCall.CorrelationID).Closed; closed == nil || closed.Reason != protocol.LockClosedReasonReclaimed {
 		t.Fatalf("failed call closed = %+v", closed)
 	}
-	if closed := lockCallOf(t, w, runID, heldCall.CorrelationID).closed; closed == nil || closed.Reason != worlds.LockClosedReclaimed || closed.FencingToken != 1 {
+	if closed := lockCallOf(t, w, runID, heldCall.CorrelationID).Closed; closed == nil || closed.Reason != protocol.LockClosedReasonReclaimed || *closed.FencingToken != 1 {
 		t.Fatalf("held call closed = %+v", closed)
 	}
 	for _, correlationID := range []string{failedCall.CorrelationID, heldCall.CorrelationID} {
@@ -953,7 +789,7 @@ func TestSDKLockCallsAreReclaimedWhenTheirRunEnds(t *testing.T) {
 		t.Fatalf("handoffs = %+v, want %+v", ended.LockHandoffs, want)
 	}
 	for _, correlationID := range []string{heldCall.CorrelationID, correlationOf(t, w, a, queuedOnOther)} {
-		if closed := lockCallOf(t, w, a, correlationID).closed; closed == nil || closed.Reason != worlds.LockClosedReclaimed {
+		if closed := lockCallOf(t, w, a, correlationID).Closed; closed == nil || closed.Reason != protocol.LockClosedReasonReclaimed {
 			t.Fatalf("call %s closed = %+v", correlationID, closed)
 		}
 	}

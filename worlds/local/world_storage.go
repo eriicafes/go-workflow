@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,8 +36,8 @@ func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.
 		if err != nil {
 			return err
 		}
-		run, err = runView(record, s.committed(record.RunID), input.ResolveData)
-		return err
+		run = runView(record.Run, input.ResolveData)
+		return nil
 	})
 	return run, err
 }
@@ -58,10 +57,7 @@ func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyInput) 
 			if err != nil {
 				return err
 			}
-			run, err := runView(record, s.committed(record.RunID), input.ResolveData)
-			if err != nil {
-				return err
-			}
+			run := runView(record.Run, input.ResolveData)
 			runs[index] = &run
 		}
 		return nil
@@ -88,10 +84,7 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (world
 		}
 		runs := make([]worlds.Run, 0, len(records))
 		for _, record := range records {
-			run, err := runView(record, s.committed(record.RunID), input.ResolveData)
-			if err != nil {
-				return err
-			}
+			run := runView(record.Run, input.ResolveData)
 			runs = append(runs, run)
 		}
 		page = entityPage(runs, input.Pagination, func(run worlds.Run) (time.Time, string) { return run.CreatedAt, string(run.RunID) })
@@ -148,8 +141,8 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (world
 		if record == nil {
 			return worlds.ErrStepNotFound
 		}
-		step, err = stepView(*record, s.committed(input.RunID), input.ResolveData)
-		return err
+		step = stepView(*record, input.ResolveData)
+		return nil
 	})
 	return step, err
 }
@@ -161,17 +154,12 @@ func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (wor
 	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
 	var page worlds.PaginatedResponse[worlds.Step]
 	err := w.read(ctx, func(s *store) error {
-		records, err := s.listSteps(input.RunID)
+		steps, err := s.listSteps(input.RunID)
 		if err != nil {
 			return err
 		}
-		steps := make([]worlds.Step, 0, len(records))
-		for _, record := range records {
-			step, err := stepView(record, s.committed(input.RunID), input.ResolveData)
-			if err != nil {
-				return err
-			}
-			steps = append(steps, step)
+		for index, step := range steps {
+			steps[index] = stepView(step, input.ResolveData)
 		}
 		page = entityPage(steps, input.Pagination, func(step worlds.Step) (time.Time, string) { return step.CreatedAt, string(step.StepID) })
 		return nil
@@ -308,7 +296,7 @@ func (w *World) HooksGet(ctx context.Context, input worlds.HooksGetInput) (world
 			}
 			return err
 		}
-		hook, err = hookView(*record, s.committed(record.RunID), input.ResolveData)
+		hook, err = s.hookView(*record, input.ResolveData)
 		return err
 	})
 	return hook, err
@@ -339,7 +327,7 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 		} else if !available {
 			return &worlds.HookNotFoundError{Token: input.Token}
 		}
-		hook, err = hookView(*record, s.committed(record.RunID), input.ResolveData)
+		hook, err = s.hookView(*record, input.ResolveData)
 		return err
 	})
 	return hook, err
@@ -361,7 +349,7 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 			} else if !available {
 				continue
 			}
-			hook, err := hookView(record, s.committed(record.RunID), input.ResolveData)
+			hook, err := s.hookView(record, input.ResolveData)
 			if err != nil {
 				return err
 			}
@@ -380,40 +368,11 @@ func (w *World) maintain(ctx context.Context) {
 	}
 }
 
-// The run, step, and hook views hold no payloads. The event log is their only
-// copy: a view records the slot of each event holding one, and reads load it
-// with worlds.EventPayload. A slot of 0 means no such event.
-
-// runRecord is the materialized run. Its view is its row's doc, the CBOR of
-// the protocol's run, and EventCount, SeqInBand and its slots are columns of
-// the row. The run's input is always in slot 1, its run_created event.
+// runRecord is a run with the counters its row keeps beside its document.
 type runRecord struct {
 	worlds.Run
 	EventCount int
 	SeqInBand  int
-	// OutputSlot is the run_completed event.
-	OutputSlot int
-	// ErrorSlot is the run_failed event.
-	ErrorSlot int
-}
-
-// stepRecord is the materialized step. Its view is its row's doc, the CBOR
-// of the protocol's step, and its slots are columns of the row. InputSlot is
-// its step_created event, or the step_started that created an inline step.
-// OutputSlot is its step_completed, and ErrorSlot its latest step_failed or
-// step_retrying, which a step_completed keeps.
-type stepRecord struct {
-	worlds.Step
-	InputSlot  int
-	OutputSlot int
-	ErrorSlot  int
-}
-
-// hookRecord is the materialized hook. MetadataSlot is its hook_created event
-// in the hook's own run.
-type hookRecord struct {
-	worlds.Hook
-	MetadataSlot int `json:"metadataSlot,omitempty"`
 }
 
 // disposalRecord is a disposed hook's run, and the hook that took its token
@@ -430,27 +389,10 @@ type tokenRecord struct {
 	TokenRetentionUntil *time.Time
 }
 
-// eventLoader returns the event in a run's slot, or false for slot 0.
-type eventLoader func(slot int) (worlds.Event, bool, error)
-
-// payload returns the payload of the event in slot, or nil for slot 0.
-func (load eventLoader) payload(slot int) ([]byte, error) {
-	event, ok, err := load(slot)
-	if !ok || err != nil {
-		return nil, err
-	}
-	return worlds.EventPayload(event), nil
-}
-
-// committed loads a run's committed events.
-func (s *store) committed(runID worlds.RunID) eventLoader {
-	return func(slot int) (worlds.Event, bool, error) { return s.readEvent(runID, slot) }
-}
-
 // hookAvailable reports whether a hook's row is readable at now: one that
 // is not disposed, while its run is unfinished or its token retention
 // lasts.
-func (s *store) hookAvailable(record hookRecord, now time.Time) (bool, error) {
+func (s *store) hookAvailable(record worlds.Hook, now time.Time) (bool, error) {
 	if disposal, err := s.getDisposal(record.HookID); err != nil || disposal != nil {
 		return false, err
 	}
@@ -464,71 +406,39 @@ func (s *store) hookAvailable(record hookRecord, now time.Time) (bool, error) {
 	return err == nil && !run.Status.Terminal(), err
 }
 
-// runView returns the run with its payloads loaded from its events.
-// ResolveDataNone leaves out the input and output.
-func runView(record runRecord, load eventLoader, resolve worlds.ResolveData) (worlds.Run, error) {
-	value := record.Run
-	value.Input, value.Output, value.Error = nil, nil, nil
-	value.Attributes = maps.Clone(value.Attributes)
-	if value.Attributes == nil {
-		value.Attributes = map[string]string{}
+// runView returns the run as a read with resolve does: ResolveDataNone
+// leaves out the input and output, and no read has the start hook's metadata.
+func runView(run worlds.Run, resolve worlds.ResolveData) worlds.Run {
+	if run.StartHook != nil {
+		run.StartHook.Metadata = nil
 	}
-	var err error
-	if resolve != worlds.ResolveDataNone {
-		if value.Input, err = load.payload(1); err != nil {
-			return worlds.Run{}, err
-		}
-		if value.Output, err = load.payload(record.OutputSlot); err != nil {
-			return worlds.Run{}, err
-		}
-	}
-	if value.Error, err = load.payload(record.ErrorSlot); err != nil {
-		return worlds.Run{}, err
-	}
-	return value, nil
-}
-
-// stepView returns the step with its payloads loaded from its events.
-// ResolveDataNone leaves out the input and output.
-func stepView(record stepRecord, load eventLoader, resolve worlds.ResolveData) (worlds.Step, error) {
-	value := record.Step
-	value.Input, value.Output, value.Error = nil, nil, nil
-	var err error
-	if resolve != worlds.ResolveDataNone {
-		if value.Input, err = load.payload(record.InputSlot); err != nil {
-			return worlds.Step{}, err
-		}
-		if value.Output, err = load.payload(record.OutputSlot); err != nil {
-			return worlds.Step{}, err
-		}
-	}
-	if value.Error, err = load.payload(record.ErrorSlot); err != nil {
-		return worlds.Step{}, err
-	}
-	return value, nil
-}
-
-// hookView returns the hook with its metadata loaded from hook_created.
-// ResolveDataNone leaves out the metadata.
-func hookView(record hookRecord, load eventLoader, resolve worlds.ResolveData) (worlds.Hook, error) {
-	value := record.Hook
-	value.Metadata = nil
 	if resolve == worlds.ResolveDataNone {
-		return value, nil
+		run.Input, run.Output = nil, nil
 	}
-	if value.HookID == worlds.StartHookID(value.RunID) {
-		// A start hook's metadata is in its run's run_created.
-		event, ok, err := load(1)
-		if ok && err == nil {
-			if start := worlds.RunStartHook(event.Data); start != nil {
-				value.Metadata = start.Metadata
-			}
-		}
-		return value, err
+	return run
+}
+
+// stepView returns the step as a read with resolve does: ResolveDataNone
+// leaves out the input and output.
+func stepView(step worlds.Step, resolve worlds.ResolveData) worlds.Step {
+	if resolve == worlds.ResolveDataNone {
+		step.Input, step.Output = nil, nil
 	}
-	var err error
-	value.Metadata, err = load.payload(record.MetadataSlot)
-	return value, err
+	return step
+}
+
+// hookView returns the hook with its run's resume context. ResolveDataNone
+// leaves out the metadata.
+func (s *store) hookView(hook worlds.Hook, resolve worlds.ResolveData) (worlds.Hook, error) {
+	if resolve == worlds.ResolveDataNone {
+		hook.Metadata = nil
+	}
+	run, err := s.getRunAnyTag(hook.RunID)
+	if errors.Is(err, worlds.ErrRunNotFound) {
+		return hook, nil
+	}
+	hook.ResumeContext = run.HookResumeContext()
+	return hook, err
 }
 
 // entityCursor is the cursor of a run, step, or hook page: the creation time

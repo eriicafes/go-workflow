@@ -32,7 +32,7 @@ func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
 	if len(ended.LockHandoffs) != 1 || ended.LockHandoffs[0].RunID != waiter || ended.LockHandoffs[0].CorrelationID != "lock_w" {
 		t.Fatalf("run end handoffs = %+v, want lock_w alone", ended.LockHandoffs)
 	}
-	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed IS NULL", string(holder)); open != 0 {
+	if open := scalar[int](t, world, "SELECT count(*) FROM lock_calls WHERE run_id = ? AND closed_reason IS NULL", string(holder)); open != 0 {
 		t.Fatalf("%d calls of the ended run left open", open)
 	}
 	if hooks := scalar[int](t, world, "SELECT count(*) FROM hooks WHERE run_id = ?", string(holder)); hooks != 0 {

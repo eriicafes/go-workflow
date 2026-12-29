@@ -9,26 +9,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // runColumns are the columns of a run that scanRun reads.
-const runColumns = "seq, seq_in_band, output_slot, error_slot, doc"
+const runColumns = "seq, seq_in_band, doc"
 
-// Events.
-
-// eventColumns are the columns of an event that scanEvent reads.
-const eventColumns = "seq, event_type, coalesce(correlation_id, ''), data, created_at, spec_version, coalesce(resume_id, ''), consumed_through"
-
-// maxEventPageBytes is the most bytes of Data one page of a run's events
+// maxEventPageBytes is the most bytes of documents one page of a run's events
 // holds before it ends early with more to read. A page always holds one
 // event.
 var maxEventPageBytes = 8 << 20
-
-// stepColumns are the columns of a step that scanStep reads.
-const stepColumns = "input_slot, output_slot, error_slot, doc"
 
 // clock returns the current time as the World records it.
 func (w *World) clock() time.Time { return recorded(w.now()) }
@@ -80,8 +70,7 @@ func (s *store) clock() time.Time { return recorded(s.now()) }
 
 // Runs.
 
-// getRun returns the run, with its counters and slots from their columns,
-// or ErrRunNotFound when the store's tag cannot see it.
+// getRun returns the run, with its counters from their columns, or ErrRunNotFound when the store's tag cannot see it.
 func (s *store) getRun(runID worlds.RunID) (runRecord, error) {
 	condition, args := s.tagged("tag")
 	return s.scanRun(runID, s.q.QueryRowContext(s.ctx, "SELECT "+runColumns+" FROM runs WHERE run_id = ? AND "+condition, append([]any{string(runID)}, args...)...))
@@ -93,35 +82,31 @@ func (s *store) getRunAnyTag(runID worlds.RunID) (runRecord, error) {
 	return s.scanRun(runID, s.q.QueryRowContext(s.ctx, "SELECT "+runColumns+" FROM runs WHERE run_id = ?", string(runID)))
 }
 
-// scanRun reads run runID from the runColumns of row: its view from the CBOR
-// of its doc, and its counters and slots from their columns.
+// scanRun reads run runID from the runColumns of row.
 func (s *store) scanRun(runID worlds.RunID, row interface{ Scan(...any) error }) (runRecord, error) {
 	var record runRecord
 	var doc []byte
-	if err := row.Scan(&record.EventCount, &record.SeqInBand, &record.OutputSlot, &record.ErrorSlot, &doc); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return runRecord{}, &worlds.RunNotFoundError{RunID: runID}
-		}
+	err := row.Scan(&record.EventCount, &record.SeqInBand, &doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return runRecord{}, &worlds.RunNotFoundError{RunID: runID}
+	}
+	if err != nil {
 		return runRecord{}, err
 	}
-	var run protocol.Run
-	if err := run.UnmarshalCBOR(doc); err != nil {
-		return runRecord{}, fmt.Errorf("workflow/local: decode run: %w", err)
-	}
-	record.Run = runtime.ToRun(run)
-	return record, nil
+	record.Run, err = decodeRun(doc)
+	return record, err
 }
 
-// putRun inserts or updates the run, its view as CBOR in its doc. An update
-// keeps the run's tag.
+// putRun inserts or updates the run. An update keeps the run's tag, and its
+// event count when its log is longer.
 func (s *store) putRun(record runRecord) error {
-	doc, err := runtime.FromRun(record.Run).MarshalCBOR()
+	doc, err := encodeRun(record.Run)
 	if err != nil {
 		return fmt.Errorf("workflow/local: encode run: %w", err)
 	}
-	return s.exec(`INSERT INTO runs (run_id, tag, workflow_name, status, created_at, seq, seq_in_band, output_slot, error_slot, doc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (run_id) DO UPDATE SET status = excluded.status, seq = excluded.seq, seq_in_band = excluded.seq_in_band, output_slot = excluded.output_slot, error_slot = excluded.error_slot, doc = excluded.doc`,
-		string(record.RunID), s.tagValue(), record.WorkflowName, string(record.Status), millis(record.CreatedAt), record.EventCount, record.SeqInBand, record.OutputSlot, record.ErrorSlot, doc)
+	return s.exec(`INSERT INTO runs (run_id, tag, workflow_name, status, created_at, seq, seq_in_band, doc) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (run_id) DO UPDATE SET status = excluded.status, seq = max(seq, excluded.seq), seq_in_band = excluded.seq_in_band, doc = excluded.doc`,
+		string(record.RunID), s.tagValue(), record.WorkflowName, string(record.Status), millis(record.CreatedAt), record.EventCount, record.SeqInBand, string(doc))
 }
 
 // listRuns returns the runs of every tag, oldest first: a list is not scoped
@@ -165,16 +150,23 @@ func (s *store) listRuns(filter runFilter) ([]runRecord, error) {
 	return records, rows.Err()
 }
 
-// insertEvent stores an event, its Data as the core wrote it and its
-// creation time in Unix nanoseconds.
+// insertEvent stores an event.
 func (s *store) insertEvent(event worlds.Event) error {
-	return s.exec("INSERT INTO events (run_id, seq, event_type, correlation_id, data, created_at, spec_version, resume_id, consumed_through) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		string(event.RunID), eventSlot(event), string(event.EventType), nullable(event.CorrelationID), nullableBytes(event.Data), event.CreatedAt.UnixNano(), event.SpecVersion, nullable(event.ResumeID), event.ConsumedThrough)
+	doc, err := encodeEvent(event)
+	if err != nil {
+		return fmt.Errorf("workflow/local: encode event: %w", err)
+	}
+	return s.exec("INSERT INTO events (run_id, seq, event_type, correlation_id, doc) VALUES (?, ?, ?, ?, ?)",
+		string(event.RunID), eventSlot(event), string(event.EventType), nullable(event.CorrelationID), string(doc))
 }
 
-// updateEventData replaces the Data of the event in slot.
-func (s *store) updateEventData(event worlds.Event) error {
-	return s.exec("UPDATE events SET data = ? WHERE run_id = ? AND seq = ?", nullableBytes(event.Data), string(event.RunID), eventSlot(event))
+// updateEvent replaces the document of an event.
+func (s *store) updateEvent(event worlds.Event) error {
+	doc, err := encodeEvent(event)
+	if err != nil {
+		return fmt.Errorf("workflow/local: encode event: %w", err)
+	}
+	return s.exec("UPDATE events SET doc = ? WHERE run_id = ? AND seq = ?", string(doc), string(event.RunID), eventSlot(event))
 }
 
 // readEvents returns the run's events in slots from..to inclusive, in order.
@@ -183,7 +175,7 @@ func (s *store) readEvents(runID worlds.RunID, from, to int) ([]worlds.Event, er
 	if to < from {
 		return []worlds.Event{}, nil
 	}
-	return s.queryEvents("SELECT "+eventColumns+" FROM events WHERE run_id = ? AND seq BETWEEN ? AND ? ORDER BY seq", runID, string(runID), from, to)
+	return s.queryEvents("SELECT doc FROM events WHERE run_id = ? AND seq BETWEEN ? AND ? ORDER BY seq", string(runID), from, to)
 }
 
 // readEvent returns the event in slot, or false for slot 0 or a missing one.
@@ -205,7 +197,7 @@ func (s *store) listEvents(query eventQuery) ([]worlds.Event, bool, error) {
 		// Without the hint SQLite scans the run by its primary key.
 		source = "events INDEXED BY events_by_correlation"
 	}
-	statement := "SELECT " + eventColumns + " FROM " + source + " WHERE run_id = ?"
+	statement := "SELECT doc FROM " + source + " WHERE run_id = ?"
 	args := []any{string(query.runID)}
 	if query.correlationID != "" {
 		statement += " AND correlation_id = ?"
@@ -235,14 +227,18 @@ func (s *store) listEvents(query eventQuery) ([]worlds.Event, bool, error) {
 	events := []worlds.Event{}
 	size := 0
 	for rows.Next() {
-		event, err := scanEvent(rows, query.runID)
+		var doc []byte
+		if err := rows.Scan(&doc); err != nil {
+			return nil, false, err
+		}
+		if query.limit > 0 && len(events) == query.limit || query.capped && len(events) > 0 && size+len(doc) > maxEventPageBytes {
+			return events, true, nil
+		}
+		event, err := decodeEvent(doc)
 		if err != nil {
 			return nil, false, err
 		}
-		if query.limit > 0 && len(events) == query.limit || query.capped && len(events) > 0 && size+len(event.Data) > maxEventPageBytes {
-			return events, true, nil
-		}
-		size += len(event.Data)
+		size += len(doc)
 		events = append(events, event)
 	}
 	return events, false, rows.Err()
@@ -257,7 +253,7 @@ func (s *store) correlated(runID worlds.RunID, correlationID string) ([]worlds.E
 	return events, err
 }
 
-func (s *store) queryEvents(query string, runID worlds.RunID, args ...any) ([]worlds.Event, error) {
+func (s *store) queryEvents(query string, args ...any) ([]worlds.Event, error) {
 	rows, err := s.q.QueryContext(s.ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -265,7 +261,11 @@ func (s *store) queryEvents(query string, runID worlds.RunID, args ...any) ([]wo
 	defer rows.Close()
 	events := []worlds.Event{}
 	for rows.Next() {
-		event, err := scanEvent(rows, runID)
+		var doc []byte
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		event, err := decodeEvent(doc)
 		if err != nil {
 			return nil, err
 		}
@@ -277,44 +277,49 @@ func (s *store) queryEvents(query string, runID worlds.RunID, args ...any) ([]wo
 // Steps.
 
 // getStep returns the step, or nil when the run has none of stepID.
-func (s *store) getStep(runID worlds.RunID, stepID worlds.StepID) (*stepRecord, error) {
-	record, err := scanStep(s.q.QueryRowContext(s.ctx, "SELECT "+stepColumns+" FROM steps WHERE run_id = ? AND step_id = ?", string(runID), string(stepID)))
+func (s *store) getStep(runID worlds.RunID, stepID worlds.StepID) (*worlds.Step, error) {
+	var doc []byte
+	err := s.q.QueryRowContext(s.ctx, "SELECT doc FROM steps WHERE run_id = ? AND step_id = ?", string(runID), string(stepID)).Scan(&doc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &record, nil
+	step, err := decodeStep(doc)
+	return &step, err
 }
 
-// putStep inserts or updates the step, its view as CBOR in its doc.
-func (s *store) putStep(record *stepRecord) error {
-	doc, err := runtime.FromStep(record.Step).MarshalCBOR()
+// putStep inserts or updates the step.
+func (s *store) putStep(step worlds.Step) error {
+	doc, err := encodeStep(step)
 	if err != nil {
 		return fmt.Errorf("workflow/local: encode step: %w", err)
 	}
-	return s.exec(`INSERT INTO steps (run_id, step_id, created_at, input_slot, output_slot, error_slot, doc) VALUES (?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (run_id, step_id) DO UPDATE SET input_slot = excluded.input_slot, output_slot = excluded.output_slot, error_slot = excluded.error_slot, doc = excluded.doc`,
-		string(record.RunID), string(record.StepID), millis(record.CreatedAt), record.InputSlot, record.OutputSlot, record.ErrorSlot, doc)
+	return s.exec("INSERT INTO steps (run_id, step_id, created_at, doc) VALUES (?, ?, ?, ?) ON CONFLICT (run_id, step_id) DO UPDATE SET doc = excluded.doc",
+		string(step.RunID), string(step.StepID), millis(step.CreatedAt), string(doc))
 }
 
 // listSteps returns the run's steps, oldest first.
-func (s *store) listSteps(runID worlds.RunID) ([]stepRecord, error) {
-	rows, err := s.q.QueryContext(s.ctx, "SELECT "+stepColumns+" FROM steps WHERE run_id = ? ORDER BY created_at, step_id", string(runID))
+func (s *store) listSteps(runID worlds.RunID) ([]worlds.Step, error) {
+	rows, err := s.q.QueryContext(s.ctx, "SELECT doc FROM steps WHERE run_id = ? ORDER BY created_at, step_id", string(runID))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var records []stepRecord
+	var steps []worlds.Step
 	for rows.Next() {
-		record, err := scanStep(rows)
+		var doc []byte
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		step, err := decodeStep(doc)
 		if err != nil {
 			return nil, err
 		}
-		records = append(records, record)
+		steps = append(steps, step)
 	}
-	return records, rows.Err()
+	return steps, rows.Err()
 }
 
 // Waits.
@@ -322,9 +327,9 @@ func (s *store) listSteps(runID worlds.RunID) ([]stepRecord, error) {
 // putWait inserts or updates the wait of correlationID, which keys its row:
 // the wait's own WaitID, which also names its run, is in its doc.
 func (s *store) putWait(correlationID string, wait worlds.Wait) error {
-	doc, err := json.Marshal(wait)
+	doc, err := encodeWait(wait)
 	if err != nil {
-		return err
+		return fmt.Errorf("workflow/local: encode wait: %w", err)
 	}
 	return s.exec("INSERT INTO waits (run_id, wait_id, doc) VALUES (?, ?, ?) ON CONFLICT (run_id, wait_id) DO UPDATE SET doc = excluded.doc", string(wait.RunID), correlationID, string(doc))
 }
@@ -343,13 +348,13 @@ func (s *store) openWaits(runID worlds.RunID) ([]worlds.Wait, error) {
 	defer rows.Close()
 	var waits []worlds.Wait
 	for rows.Next() {
-		var doc string
+		var doc []byte
 		if err := rows.Scan(&doc); err != nil {
 			return nil, err
 		}
-		var wait worlds.Wait
-		if err := json.Unmarshal([]byte(doc), &wait); err != nil {
-			return nil, fmt.Errorf("workflow/local: decode wait: %w", err)
+		wait, err := decodeWait(doc)
+		if err != nil {
+			return nil, err
 		}
 		if wait.Status != worlds.WaitStatusCompleted {
 			waits = append(waits, wait)
@@ -361,59 +366,59 @@ func (s *store) openWaits(runID worlds.RunID) ([]worlds.Wait, error) {
 // Hooks.
 
 // getHook returns the hook, whatever its tag, or nil: only runs are scoped
-// by tag.
-func (s *store) getHook(hookID worlds.HookID) (*hookRecord, error) {
-	return s.scanHook(s.q.QueryRowContext(s.ctx, "SELECT doc FROM hooks WHERE hook_id = ?", string(hookID)))
-}
-
-func (s *store) scanHook(row interface{ Scan(...any) error }) (*hookRecord, error) {
-	var doc string
-	err := row.Scan(&doc)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
+// by tag. A stored hook has no resume context: hookView adds its run's.
+func (s *store) getHook(hookID worlds.HookID) (*worlds.Hook, error) {
+	hooks, err := s.queryHooks("SELECT doc FROM hooks WHERE hook_id = ?", string(hookID))
+	if err != nil || len(hooks) == 0 {
 		return nil, err
 	}
-	var record hookRecord
-	if err := json.Unmarshal([]byte(doc), &record); err != nil {
-		return nil, fmt.Errorf("workflow/local: decode hook: %w", err)
-	}
-	return &record, nil
-}
-
-// putHook inserts or updates the hook. An update keeps the hook's tag.
-func (s *store) putHook(record *hookRecord) error {
-	doc, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return s.exec("INSERT INTO hooks (hook_id, run_id, token, tag, created_at, doc) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hook_id) DO UPDATE SET token = excluded.token, doc = excluded.doc",
-		string(record.HookID), string(record.RunID), record.Token, s.tagValue(), millis(record.CreatedAt), string(doc))
+	return &hooks[0], nil
 }
 
 // listHooks returns the hooks, whatever their tag, of runID when it is set,
 // oldest first.
-func (s *store) listHooks(runID worlds.RunID) ([]hookRecord, error) {
-	query, args := "SELECT doc FROM hooks WHERE 1 = 1", []any{}
-	if runID != "" {
-		query += " AND run_id = ?"
-		args = append(args, string(runID))
+func (s *store) listHooks(runID worlds.RunID) ([]worlds.Hook, error) {
+	if runID == "" {
+		return s.queryHooks("SELECT doc FROM hooks ORDER BY created_at, hook_id")
 	}
-	rows, err := s.q.QueryContext(s.ctx, query+" ORDER BY created_at, hook_id", args...)
+	return s.queryHooks("SELECT doc FROM hooks WHERE run_id = ? ORDER BY created_at, hook_id", string(runID))
+}
+
+// runHooks returns the run's hooks, whatever their tag, by ID.
+func (s *store) runHooks(runID worlds.RunID) ([]worlds.Hook, error) {
+	return s.queryHooks("SELECT doc FROM hooks WHERE run_id = ? ORDER BY hook_id", string(runID))
+}
+
+func (s *store) queryHooks(query string, args ...any) ([]worlds.Hook, error) {
+	rows, err := s.q.QueryContext(s.ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var records []hookRecord
+	var hooks []worlds.Hook
 	for rows.Next() {
-		record, err := s.scanHook(rows)
+		var doc []byte
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		hook, err := decodeHook(doc)
 		if err != nil {
 			return nil, err
 		}
-		records = append(records, *record)
+		hooks = append(hooks, hook)
 	}
-	return records, rows.Err()
+	return hooks, rows.Err()
+}
+
+// putHook inserts or updates the hook.
+func (s *store) putHook(hook worlds.Hook) error {
+	doc, err := encodeHook(hook)
+	if err != nil {
+		return fmt.Errorf("workflow/local: encode hook: %w", err)
+	}
+	return s.exec(`INSERT INTO hooks (hook_id, run_id, token, tag, created_at, doc) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT (hook_id) DO UPDATE SET run_id = excluded.run_id, token = excluded.token, tag = excluded.tag, created_at = excluded.created_at, doc = excluded.doc`,
+		string(hook.HookID), string(hook.RunID), hook.Token, s.tagValue(), millis(hook.CreatedAt), string(doc))
 }
 
 // deleteHook deletes the hook.
@@ -447,7 +452,7 @@ func (s *store) getDisposal(hookID worlds.HookID) (*disposalRecord, error) {
 func (s *store) putDisposal(hookID worlds.HookID, record *disposalRecord) error {
 	var claimedBy any
 	if record.ForceClaimedBy != nil {
-		data, err := json.Marshal(record.ForceClaimedBy)
+		data, err := json.Marshal(worlds.HookClaimedFrom{RunID: record.ForceClaimedBy.RunID, HookID: record.ForceClaimedBy.HookID})
 		if err != nil {
 			return err
 		}
@@ -530,24 +535,6 @@ func (s *store) putRejection(runID worlds.RunID, decision worlds.StartHookDecisi
 	return s.exec("INSERT INTO start_hook_rejections (run_id, tag, token, conflicting_run_id) VALUES (?, ?, ?, ?) ON CONFLICT (run_id) DO NOTHING", string(runID), s.tagValue(), decision.Token, string(decision.ConflictingRunID))
 }
 
-// runHooks returns the run's hooks, whatever their tag, by ID.
-func (s *store) runHooks(runID worlds.RunID) ([]hookRecord, error) {
-	rows, err := s.q.QueryContext(s.ctx, "SELECT doc FROM hooks WHERE run_id = ? ORDER BY hook_id", string(runID))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var records []hookRecord
-	for rows.Next() {
-		record, err := s.scanHook(rows)
-		if err != nil {
-			return nil, err
-		}
-		records = append(records, *record)
-	}
-	return records, rows.Err()
-}
-
 // runFilter selects runs.
 type runFilter struct {
 	workflowName string
@@ -587,50 +574,8 @@ func nullable(value string) any {
 	return value
 }
 
-// nullableBytes returns value, or NULL for empty bytes.
-func nullableBytes(value []byte) any {
-	if len(value) == 0 {
-		return nil
-	}
-	return value
-}
-
-// scanEvent reads an event of run runID from the eventColumns of row.
-func scanEvent(row interface{ Scan(...any) error }, runID worlds.RunID) (worlds.Event, error) {
-	var slot, createdAt, specVersion int64
-	var eventType, correlationID, resumeID string
-	var consumedThrough sql.NullInt64
-	event := worlds.Event{RunID: runID}
-	if err := row.Scan(&slot, &eventType, &correlationID, &event.Data, &createdAt, &specVersion, &resumeID, &consumedThrough); err != nil {
-		return worlds.Event{}, err
-	}
-	event.EventID = worlds.EventIDForSlot(uint64(slot))
-	event.EventType, event.CorrelationID, event.ResumeID = worlds.EventType(eventType), correlationID, resumeID
-	event.CreatedAt, event.SpecVersion = time.Unix(0, createdAt).UTC(), int(specVersion)
-	if consumedThrough.Valid {
-		event.ConsumedThrough = new(uint64(consumedThrough.Int64))
-	}
-	return event, nil
-}
-
 // eventSlot returns the slot of an event this World allocated.
 func eventSlot(event worlds.Event) int {
 	slot, _ := worlds.EventSlot(event.EventID)
 	return int(slot)
-}
-
-// scanStep reads a step from the stepColumns of row: its view from the CBOR
-// of its doc, and its slots from their columns.
-func scanStep(row interface{ Scan(...any) error }) (stepRecord, error) {
-	var record stepRecord
-	var doc []byte
-	if err := row.Scan(&record.InputSlot, &record.OutputSlot, &record.ErrorSlot, &doc); err != nil {
-		return stepRecord{}, err
-	}
-	var step protocol.Step
-	if err := step.UnmarshalCBOR(doc); err != nil {
-		return stepRecord{}, fmt.Errorf("workflow/local: decode step: %w", err)
-	}
-	record.Step = runtime.ToStep(step)
-	return record, nil
 }

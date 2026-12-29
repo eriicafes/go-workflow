@@ -78,7 +78,11 @@ func WorldVectors(t *testing.T, newWorld func(t *testing.T, now func() time.Time
 				want, got := normalizeVectorValue(entry.Result), normalizeVectorValue(answer)
 				want = withoutLeftOutPreload(entry.Call, want, got)
 				path, differs := vectorDiff(want, got, "")
-				if reason, ok := diverges[vector.Name][index]; ok {
+				reason, ok := diverges[vector.Name][index]
+				if !ok && world.Capabilities().LockTicks {
+					reason, ok = lockTickDivergences[vector.Name][index]
+				}
+				if ok {
 					if !differs {
 						t.Errorf("[%d] is listed as diverging (%s) but answers as the vector does", index, reason)
 					}
@@ -112,11 +116,16 @@ var goWorldDivergences = Divergences{
 	"before single orchestrators, a lazy step_started also records a step_created": {
 		2: "a step_started that creates its step on a run of spec version 8 records only the step_started, as on a newer run",
 	},
+}
+
+// lockTickDivergences lists the calls a Go World that runs lock ticks answers
+// otherwise than the World vectors.
+var lockTickDivergences = Divergences{
 	"calls the reference World does not serve": {
 		0: "locks.tick is served, ticking a lock's waiters, rather than being refused as unimplemented",
 	},
 	"world-local runs no lock ticks: a waiting call names no tick and locks.tick is not served": {
-		4: "the Go Worlds run lock ticks, so they serve locks.tick and a waiting lock_created names its tick",
+		4: "the World runs lock ticks, so it serves locks.tick",
 	},
 }
 
@@ -297,8 +306,11 @@ func normalizeVectorValue(value any) any {
 			delete(normalized, "seq")
 			delete(normalized, "seqInBand")
 		}
-		if _, refusal := normalized["code"]; refusal {
+		if code, refusal := normalized["code"]; refusal {
 			delete(normalized, "status")
+			if code == "unimplemented" {
+				delete(normalized, "sentinel")
+			}
 		}
 		waitID, _ := normalized["waitId"].(string)
 		runID, _ := normalized["runId"].(string)

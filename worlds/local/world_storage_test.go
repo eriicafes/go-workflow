@@ -192,15 +192,15 @@ func TestSDKDeleteDataFailureIsRetryable(t *testing.T) {
 	appendEvent(t, world, runID, worlds.EventTypeStepCompleted, "step_001", protocol.StepResultData{Result: []byte("888")})
 	appendEvent(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte("456")})
 	slot, _ := worlds.EventSlot(created.EventID)
-	createdAt := scalar[int64](t, world, "SELECT created_at FROM events WHERE run_id = ? AND seq = ?", string(runID), slot)
-	setCreatedAt := func(value any) {
+	doc := scalar[string](t, world, "SELECT doc FROM events WHERE run_id = ? AND seq = ?", string(runID), slot)
+	setDoc := func(value string) {
 		t.Helper()
-		if _, err := world.db.write.ExecContext(ctx, "UPDATE events SET created_at = ? WHERE run_id = ? AND seq = ?", value, string(runID), slot); err != nil {
+		if _, err := world.db.write.ExecContext(ctx, "UPDATE events SET doc = ? WHERE run_id = ? AND seq = ?", value, string(runID), slot); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// An event the deletion cannot read fails it.
-	setCreatedAt("unreadable")
+	setDoc("unreadable")
 	first, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runID}})
 	if err != nil || len(first.Results) != 1 || first.Results[0] != (worlds.RunsDeleteDataResult{RunID: runID, Outcome: worlds.DeleteDataFailed, Code: "internal_error", Retryable: true}) || first.Summary.Failed != 1 {
 		t.Fatalf("first deletion = %+v err = %v", first, err)
@@ -209,7 +209,7 @@ func TestSDKDeleteDataFailureIsRetryable(t *testing.T) {
 	if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.ExpiredAt != nil || string(run.Output) != "456" {
 		t.Fatalf("run after the failure = %+v err = %v", run, err)
 	}
-	setCreatedAt(createdAt)
+	setDoc(doc)
 	retry, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{runID}})
 	if err != nil || len(retry.Results) != 1 || retry.Results[0] != (worlds.RunsDeleteDataResult{RunID: runID, Outcome: worlds.DeleteDataDeleted}) {
 		t.Fatalf("retry = %+v err = %v", retry, err)
@@ -1344,7 +1344,7 @@ func rewriteEvent(t *testing.T, world *World, runID worlds.RunID, eventID worlds
 			return errors.Join(err, worlds.ErrEventNotFound)
 		}
 		event.Data = marshalData(value)
-		return s.updateEventData(event)
+		return s.updateEvent(event)
 	}); err != nil {
 		t.Fatal(err)
 	}

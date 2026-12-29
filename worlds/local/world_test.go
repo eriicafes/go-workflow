@@ -222,22 +222,20 @@ func TestViewsHoldNoPayloadsAndEventsHoldCBOR(t *testing.T) {
 			t.Fatalf("%s: %v", event.EventType, err)
 		}
 	}
-	b64 := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
-	payloads := []string{"run-input-bytes", "run-output-bytes", "step-input-bytes", "step-error-bytes", "step-output-bytes", "hook-metadata-bytes"}
-	for _, query := range []string{"SELECT doc FROM runs", "SELECT doc FROM steps", "SELECT doc FROM hooks"} {
-		for _, doc := range queryStrings(t, dir, query) {
-			for _, payload := range payloads {
-				if strings.Contains(doc, payload) || strings.Contains(doc, b64(`"`+payload+`"`)) {
-					t.Fatalf("%s holds payload %s: %s", query, payload, doc)
-				}
-			}
-		}
+	tagged := func(payload string) string {
+		return `{"__type":"Uint8Array","data":"` + base64.StdEncoding.EncodeToString([]byte(`"`+payload+`"`)) + `"}`
 	}
-	// Events hold their payloads as raw bytes, not base64.
-	docs := strings.Join(queryStrings(t, dir, "SELECT data FROM events"), "")
-	for _, payload := range payloads {
-		if !strings.Contains(docs, payload) || strings.Contains(docs, b64(`"`+payload+`"`)) {
-			t.Fatalf("events do not hold %s as raw bytes", payload)
+	for query, payloads := range map[string][]string{
+		"SELECT doc FROM runs":   {"run-input-bytes", "run-output-bytes"},
+		"SELECT doc FROM steps":  {"step-input-bytes", "step-error-bytes", "step-output-bytes"},
+		"SELECT doc FROM hooks":  {"hook-metadata-bytes"},
+		"SELECT doc FROM events": {"run-input-bytes", "run-output-bytes", "step-input-bytes", "step-error-bytes", "step-output-bytes", "hook-metadata-bytes"},
+	} {
+		docs := strings.Join(queryStrings(t, dir, query), "")
+		for _, payload := range payloads {
+			if !strings.Contains(docs, tagged(payload)) {
+				t.Fatalf("%s does not hold payload %s: %s", query, payload, docs)
+			}
 		}
 	}
 	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID})
@@ -275,8 +273,8 @@ func TestZeroRetentionPurgesWithTheRunsEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	docs := strings.Join(queryStrings(t, dir, "SELECT data FROM events"), "")
-	if strings.Contains(docs, "run-input-bytes") {
+	docs := strings.Join(append(queryStrings(t, dir, "SELECT doc FROM events"), queryStrings(t, dir, "SELECT doc FROM runs")...), "")
+	if strings.Contains(docs, "Uint8Array") {
 		t.Fatal("run_created kept its input")
 	}
 	if count := queryInt(t, dir, "SELECT count(*) FROM stream_chunks WHERE eof = 0"); count != 0 {
@@ -329,11 +327,8 @@ func TestCapabilitiesReportLocksAndRateLimits(t *testing.T) {
 	t.Parallel()
 	world := startWorld(t, Config{DataDir: t.TempDir()}, nil)
 	capabilities := world.Capabilities()
-	if !capabilities.RateLimits || !capabilities.RateEventsInBatch || !capabilities.Locks || !capabilities.LockTicks || !capabilities.ConsumedThrough || !capabilities.BatchOutcomeBarrier {
+	if !capabilities.RateLimits || !capabilities.RateEventsInBatch || !capabilities.Locks || capabilities.LockTicks || !capabilities.ConsumedThrough || !capabilities.BatchOutcomeBarrier {
 		t.Fatalf("capabilities = %+v", capabilities)
-	}
-	if _, ok := any(world).(worlds.Locks); !ok {
-		t.Fatal("World does not implement worlds.Locks")
 	}
 	if version := worlds.MintedSpecVersion(capabilities); version != 11 {
 		t.Fatalf("runs are minted at spec %d, want 11", version)

@@ -281,9 +281,8 @@ func (w *World) Capabilities() worlds.Capabilities {
 		RateEventsInBatch: true,
 		// A lock key's holders and queue are a row, decided on in the
 		// transaction of the lock write, and a run's calls are reclaimed in
-		// the transaction that ends it. Lock answers name ticks.
+		// the transaction that ends it.
 		Locks:              true,
-		LockTicks:          true,
 		HookResumeDedup:    true,
 		HookForceClaim:     true,
 		DeploymentAffinity: w.deploymentAffinity,

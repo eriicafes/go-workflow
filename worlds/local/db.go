@@ -364,7 +364,7 @@ func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
 		return err
 	}
 	if tag == "" {
-		for _, table := range []string{"events", "steps", "waits", "hooks", "hook_disposals", "hook_tokens", "hook_resumes", "start_hook_rejections", "stream_chunks", "stream_writers", "snapshots", "lock_calls", "rate_limits", "locks", "lock_ticks", "runs"} {
+		for _, table := range []string{"events", "steps", "waits", "hooks", "hook_disposals", "hook_tokens", "hook_resumes", "start_hook_rejections", "stream_chunks", "stream_writers", "snapshots", "lock_calls", "rate_limits", "locks", "run_usage_purged", "runs"} {
 			if err := exec("DELETE FROM " + table); err != nil {
 				return err
 			}
@@ -372,7 +372,7 @@ func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
 		return nil
 	}
 	const runs = "SELECT run_id FROM runs WHERE tag = ?"
-	for _, table := range []string{"events", "steps", "waits", "hook_disposals", "hook_resumes", "snapshots", "lock_calls"} {
+	for _, table := range []string{"events", "steps", "waits", "hook_disposals", "hook_resumes", "snapshots", "lock_calls", "run_usage_purged"} {
 		if err := exec("DELETE FROM "+table+" WHERE run_id IN ("+runs+")", tag); err != nil {
 			return err
 		}
@@ -385,7 +385,6 @@ func clearTag(ctx context.Context, tx *sqlTx, tag string) error {
 		"DELETE FROM stream_writers WHERE tag = ?",
 		"DELETE FROM rate_limits WHERE tag = ?",
 		"DELETE FROM locks WHERE tag = ?",
-		"DELETE FROM lock_ticks WHERE tag = ?",
 		"DELETE FROM runs WHERE tag = ?",
 	} {
 		args := []any{tag}

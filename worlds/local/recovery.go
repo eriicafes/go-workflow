@@ -96,7 +96,7 @@ func (w *World) recoverReclaims(ctx context.Context) error {
 		}
 		args = append(args, millis(s.clock()))
 		rows, err := s.q.QueryContext(s.ctx, `SELECT run_id FROM runs WHERE `+tag+` AND status IN ('completed', 'failed', 'cancelled') AND run_id IN (
-  SELECT run_id FROM lock_calls WHERE closed IS NULL
+  SELECT run_id FROM lock_calls WHERE closed_reason IS NULL
   UNION
   SELECT h.run_id FROM hooks h LEFT JOIN hook_tokens t ON t.token = h.token AND t.hook_id = h.hook_id WHERE t.retention_until IS NULL OR t.retention_until <= ?
 )`, args...)
