@@ -39,7 +39,7 @@ func vercelCommand(args []string) (int, error) {
 	output := flags.String("output", "", "the Build Output API directory, relative to the project; empty is .next/output when Next.js wrote one, else .vercel/output")
 	maxDuration := flags.String("max-duration", "max", "the flow function's maxDuration, in seconds or max")
 	tags := flags.String("tags", "", "the build tags to build the functions with")
-	publicURL := flags.String("public-url", "", "the app's public URL that webhook URLs are made under; empty is https://$VERCEL_URL, the deployment's URL")
+	publicURL := flags.String("public-url", "", "the app's public URL that webhook URLs are made under; empty is the functions' $WORKFLOW_PUBLIC_URL, else https://$VERCEL_URL, the deployment's URL")
 	if err := flags.Parse(args); err != nil {
 		return 2, nil
 	}

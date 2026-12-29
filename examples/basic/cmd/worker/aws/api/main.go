@@ -25,7 +25,6 @@ func main() {
 
 	world, err := awsworld.New(
 		awsworld.Config{
-			PublicURL: os.Getenv("WORKFLOW_PUBLIC_URL"),
 			TableName: os.Getenv("WORKFLOW_TABLE"),
 			QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 		},

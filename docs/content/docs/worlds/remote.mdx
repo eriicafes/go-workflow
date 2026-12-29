@@ -112,7 +112,7 @@ app that speaks World Remote can take this one's place.
 
 | Field | Default | Description |
 | --- | --- | --- |
-| `PublicURL` | none | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. `Flow` requires it and panics with `ErrNoPublicURL` without it, since the server can't infer it. |
+| `PublicURL` | `WORKFLOW_PUBLIC_URL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. `Flow` requires one of them and panics with `ErrNoPublicURL` without either, since the server can't infer it. |
 | `DeploymentID` | `WORKFLOW_REMOTE_DEPLOYMENT_ID` | The deployment the runs the app starts record. Without one, the World reports the server's. |
 
 `Connect` makes the `world.spec` handshake before it returns, so it fails fast when

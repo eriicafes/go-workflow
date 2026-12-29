@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/eriicafes/go-workflow/internal/appurl"
 	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/rpc"
@@ -35,9 +36,9 @@ import (
 // holds how to reach the server.
 type Config struct {
 	// PublicURL is the app's absolute public URL, its origin and any base
-	// path, which webhook URLs are made under. Flow requires it, since the
-	// server can't infer it. An app that executes no deliveries can leave
-	// it empty.
+	// path, which webhook URLs are made under. Empty uses
+	// WORKFLOW_PUBLIC_URL. Flow requires one of them, since the server can't
+	// infer the URL. An app that executes no deliveries needs neither.
 	PublicURL string
 	// DeploymentID is the deployment this process runs, such as its image
 	// tag or commit, which the runs it starts record. It defaults to
@@ -69,13 +70,11 @@ var (
 // Connect makes the handshake with the server client calls and returns its
 // World. It fails when the server does not answer.
 func Connect(ctx context.Context, client *rpc.Client, config Config) (*World, error) {
-	world := &World{Client: client, deploymentID: cmp.Or(config.DeploymentID, os.Getenv("WORKFLOW_REMOTE_DEPLOYMENT_ID"))}
-	var err error
-	if config.PublicURL != "" {
-		if world.publicURL, err = worlds.NormalizeBaseURL(config.PublicURL); err != nil {
-			return nil, err
-		}
+	publicURL, err := appurl.ConfiguredPublic(config.PublicURL)
+	if err != nil {
+		return nil, err
 	}
+	world := &World{Client: client, publicURL: publicURL, deploymentID: cmp.Or(config.DeploymentID, os.Getenv("WORKFLOW_REMOTE_DEPLOYMENT_ID"))}
 	// The native core compiles while the server answers.
 	nativecore.Preload()
 	if world.spec, err = client.Spec(ctx); err != nil {

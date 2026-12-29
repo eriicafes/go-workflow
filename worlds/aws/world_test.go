@@ -47,8 +47,13 @@ func TestNew(t *testing.T) {
 	if _, err := newWorld(Config{PublicURL: testPublicURL, TableName: "t", QueueURL: testQueueURL, Scheduler: &SchedulerConfig{TargetARN: "arn"}}, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()); err == nil {
 		t.Fatal("incomplete scheduler config accepted")
 	}
+	t.Setenv("WORKFLOW_PUBLIC_URL", "")
 	if _, err := newWorld(Config{TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
 		t.Fatal("missing public URL accepted")
+	}
+	t.Setenv("WORKFLOW_PUBLIC_URL", testPublicURL)
+	if _, err := newWorld(Config{TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err != nil {
+		t.Fatal(err)
 	}
 	world := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil)
 	if world.config.PublicURL != testPublicURL {

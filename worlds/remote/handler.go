@@ -12,9 +12,9 @@ import (
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
-// ErrNoPublicURL is what Flow panics with for a World without a
-// Config.PublicURL.
-var ErrNoPublicURL = errors.New("workflow/remote: Config.PublicURL is required to execute workflows")
+// ErrNoPublicURL is what Flow panics with for a World with neither
+// Config.PublicURL nor WORKFLOW_PUBLIC_URL.
+var ErrNoPublicURL = errors.New("workflow/remote: Config.PublicURL or WORKFLOW_PUBLIC_URL is required to execute workflows")
 
 // FlowOption configures Flow.
 type FlowOption func(*flowOptions)
@@ -55,7 +55,7 @@ func WithFlowMiddleware(middleware ...func(http.Handler) http.Handler) FlowOptio
 // WithoutFlowToken change that.
 //
 // It panics with worlds.ErrNoFunctions when executor holds no functions, and
-// with ErrNoPublicURL when the World has no Config.PublicURL.
+// with ErrNoPublicURL when the World has no public URL.
 func Flow(world *World, executor worlds.Executor, options ...FlowOption) http.Handler {
 	if err := worlds.CheckExecutor(executor); err != nil {
 		panic(err)

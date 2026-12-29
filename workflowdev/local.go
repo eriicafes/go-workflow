@@ -23,7 +23,7 @@ type LocalConfig struct {
 	// Addr is the address the World is served at. Empty is localhost:9100.
 	Addr string
 	// PublicURL is the public URL that webhook URLs are made under. Empty is
-	// http:// and Addr.
+	// WORKFLOW_PUBLIC_URL, or http:// and Addr.
 	PublicURL string
 	// DataDir is the World's data directory, relative to Dir. Empty uses
 	// WORKFLOW_LOCAL_DATA_DIR, or .workflow-data.

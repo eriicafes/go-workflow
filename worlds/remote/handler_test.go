@@ -106,9 +106,17 @@ func TestTheFlowRouteOfATokenlessClientRefusesDeliveries(t *testing.T) {
 	}
 }
 
-func TestFlowNeedsABaseURL(t *testing.T) {
+func TestFlowNeedsAPublicURL(t *testing.T) {
 	_, served := serve(t, nil)
+	t.Setenv("WORKFLOW_PUBLIC_URL", "https://app.example.com")
 	world, err := remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteworld.Flow(world, greeter)
+
+	t.Setenv("WORKFLOW_PUBLIC_URL", "")
+	world, err = remoteworld.Connect(context.Background(), rpc.NewClient(served, rpc.WithToken(token)), remoteworld.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

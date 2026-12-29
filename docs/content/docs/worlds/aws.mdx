@@ -30,7 +30,7 @@ if err != nil {
 }
 
 world, err := awsworld.New(awsworld.Config{
-	PublicURL:   os.Getenv("WORKFLOW_PUBLIC_URL"), // required: https://api.example.com, where webhooks are served
+	PublicURL: "https://api.example.com", // where webhooks are served; empty uses WORKFLOW_PUBLIC_URL
 	TableName: os.Getenv("WORKFLOW_TABLE"),
 	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 	Scheduler: &awsworld.SchedulerConfig{ // optional
@@ -73,7 +73,7 @@ lambdaurl.Start(mux)
 
 | Field | Meaning |
 | --- | --- |
-| `PublicURL` | Required. The app's public URL, which webhook URLs are made under. See [webhooks](#webhooks). |
+| `PublicURL` | Required here or in `WORKFLOW_PUBLIC_URL`. The app's public URL, which webhook URLs are made under. See [webhooks](#webhooks). |
 | `EncryptionKeys` | Optional. Dated root keys that encrypt runs' payloads, read from `WORKFLOW_AWS_ENCRYPTION_KEYS` when unset. See [encryption](#encryption). |
 | `EncryptionKeyForRun` | Optional. Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `TableName` | Required. DynamoDB table, laid out as `CreateTable` creates it. |
@@ -103,7 +103,7 @@ entry, or under an entry with no key, are stored unencrypted.
 
 ```go
 world, err := awsworld.New(awsworld.Config{
-	PublicURL:   os.Getenv("WORKFLOW_PUBLIC_URL"),
+	PublicURL: "https://api.example.com",
 	TableName: os.Getenv("WORKFLOW_TABLE"),
 	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 	EncryptionKeys: []worlds.EncryptionKeyEntry{

@@ -10,30 +10,44 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// Public returns the app's public URL: configured, else https://$VERCEL_URL,
-// else Localhost.
+// Public returns the app's public URL: ConfiguredPublic's, else
+// https://$VERCEL_URL, else Localhost.
 func Public(configured string) (string, error) {
-	if configured == "" && os.Getenv("VERCEL_URL") != "" {
-		configured = "https://" + os.Getenv("VERCEL_URL")
+	public, err := ConfiguredPublic(configured)
+	if public != "" || err != nil {
+		return public, err
 	}
-	return worlds.NormalizeBaseURL(cmp.Or(configured, Localhost()))
+	if host := os.Getenv("VERCEL_URL"); host != "" {
+		return worlds.NormalizeBaseURL("https://" + host)
+	}
+	return Localhost(), nil
+}
+
+// ConfiguredPublic returns the app's public URL as it is configured: in
+// configured, else in WORKFLOW_PUBLIC_URL, else "".
+func ConfiguredPublic(configured string) (string, error) {
+	return configuredURL(configured, "WORKFLOW_PUBLIC_URL")
 }
 
 // Base returns the URL of the app that serves the flow route: configured,
 // else WORKFLOW_LOCAL_BASE_URL, else "".
 func Base(configured string) (string, error) {
+	return configuredURL(configured, "WORKFLOW_LOCAL_BASE_URL")
+}
+
+func configuredURL(configured, variable string) (string, error) {
 	if configured != "" {
 		return worlds.NormalizeBaseURL(configured)
 	}
-	env := os.Getenv("WORKFLOW_LOCAL_BASE_URL")
+	env := os.Getenv(variable)
 	if env == "" {
 		return "", nil
 	}
-	base, err := worlds.NormalizeBaseURL(env)
+	url, err := worlds.NormalizeBaseURL(env)
 	if err != nil {
-		return "", fmt.Errorf("workflow: WORKFLOW_LOCAL_BASE_URL: %w", err)
+		return "", fmt.Errorf("workflow: %s: %w", variable, err)
 	}
-	return base, nil
+	return url, nil
 }
 
 // Localhost returns http://localhost:$PORT, with port 3000 when PORT is unset.

@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	"github.com/eriicafes/go-workflow/internal/appurl"
 	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -46,7 +47,8 @@ var keyList = worlds.EncryptionKeyList{World: "AWS", Env: "WORKFLOW_AWS_ENCRYPTI
 // Config configures the AWS World.
 type Config struct {
 	// PublicURL is the app's absolute public URL, its origin and any base
-	// path, which webhook URLs are made under. It is required.
+	// path, which webhook URLs are made under. Empty uses
+	// WORKFLOW_PUBLIC_URL, and New fails without either.
 	PublicURL string
 	// TableName is the DynamoDB table, laid out as CreateTable creates it. It
 	// is required.
@@ -225,14 +227,16 @@ func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, dep
 func (w *World) now() time.Time { return w.config.Now().UTC() }
 
 func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, schedulerClient schedulerAPI) (*World, error) {
+	publicURL, err := appurl.ConfiguredPublic(config.PublicURL)
+	if err != nil {
+		return nil, err
+	}
+	config.PublicURL = publicURL
 	if config.TableName == "" || config.QueueURL == "" || config.PublicURL == "" {
 		return nil, errors.New("workflow/aws: public URL, table name and queue URL are required")
 	}
 	encryptionKey, err := keyList.KeyFunc(config.EncryptionKeys, config.EncryptionKeyForRun)
 	if err != nil {
-		return nil, err
-	}
-	if config.PublicURL, err = worlds.NormalizeBaseURL(config.PublicURL); err != nil {
 		return nil, err
 	}
 	if config.Scheduler != nil && (schedulerClient == nil || config.Scheduler.TargetARN == "" || config.Scheduler.RoleARN == "") {

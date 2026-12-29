@@ -81,7 +81,7 @@ world, err := remoteworld.Connect(ctx, client, remoteworld.Config{})
 | --- | --- | --- |
 | `Packages` | `./...` | The packages whose marked functions the World executes. A change in their directories reloads the World. |
 | `Addr` | `localhost:9100` | The address the World is served at. |
-| `PublicURL` | `http://` and `Addr` | The public URL that webhook URLs are made under. |
+| `PublicURL` | `WORKFLOW_PUBLIC_URL`, or `http://` and `Addr` | The public URL that webhook URLs are made under. |
 | `DataDir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | The World's data directory. |
 | `Watch` | none | Other paths that reload the World, such as a package that `Packages` import. |
 

@@ -17,7 +17,7 @@ credentials, retry policy, and endpoints.
 
 ```go
 world, err := awsworld.New(awsworld.Config{
-	PublicURL:   os.Getenv("WORKFLOW_PUBLIC_URL"), // required: https://api.example.com, where webhooks are served
+	PublicURL: "https://api.example.com", // where webhooks are served; empty uses WORKFLOW_PUBLIC_URL
 	TableName: os.Getenv("WORKFLOW_TABLE"),
 	QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 	Scheduler: &awsworld.SchedulerConfig{ // optional, see below

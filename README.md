@@ -166,9 +166,9 @@ SDK's `/.well-known/workflow/v1/webhook/{token}`, `worldkit.WebhookPath+"{token}
 The local, Postgres and remote Worlds also export `Handler(world, executor)`,
 which serves both routes; mount it at `worldkit.BasePath`.
 `Config.PublicURL` is the app's public URL, such as `https://app.example.com`,
-which webhook URLs are made under. The local and Postgres Worlds default it to
-`https://$VERCEL_URL`, or `http://localhost:$PORT`, the Vercel World to
-`https://$VERCEL_URL`, and the AWS and remote Worlds require it.
+which webhook URLs are made under. Empty uses
+`WORKFLOW_PUBLIC_URL`, else `https://$VERCEL_URL` or `http://localhost:$PORT`,
+except that the AWS and remote Worlds require one of the first two.
 
 ### Postgres
 
@@ -230,7 +230,7 @@ the table, queues, scheduler group, and IAM policies, and
 `awsworld.CreateTable` creates the table for tests and DynamoDB Local.
 
 ```go
-world, err := awsworld.New(awsworld.Config{PublicURL: os.Getenv("WORKFLOW_PUBLIC_URL"), TableName: os.Getenv("WORKFLOW_TABLE"), QueueURL: os.Getenv("WORKFLOW_QUEUE_URL")}, dynamodb.NewFromConfig(cfg), sqs.NewFromConfig(cfg))
+world, err := awsworld.New(awsworld.Config{PublicURL: "https://app.example.com", TableName: os.Getenv("WORKFLOW_TABLE"), QueueURL: os.Getenv("WORKFLOW_QUEUE_URL")}, dynamodb.NewFromConfig(cfg), sqs.NewFromConfig(cfg))
 if err != nil {
 	log.Fatal(err)
 }

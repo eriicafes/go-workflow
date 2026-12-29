@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/appurl"
 	"github.com/eriicafes/go-workflow/internal/nativecore"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/oklog/ulid/v2"
@@ -114,8 +115,9 @@ var _ worlds.EncryptionKeys = (*World)(nil)
 type Config struct {
 	// PublicURL is the app's absolute public URL, its origin and any base
 	// path, which webhook URLs are made under. Empty uses
-	// https://$VERCEL_URL, the deployment's URL, which Vercel sets in every
-	// deployment, and New fails without either.
+	// WORKFLOW_PUBLIC_URL, https://$VERCEL_URL, the deployment's URL, which
+	// Vercel sets in every deployment, or http://localhost:$PORT, with port
+	// 3000 when PORT is unset.
 	PublicURL string
 	// QueueURL is a Vercel Queues API root including /api/v3 that every queue
 	// request goes to. Empty sends each message to
@@ -198,14 +200,7 @@ type World struct {
 // New returns a World for config without contacting Vercel. It returns an
 // error when Token is set without ProjectID.
 func New(config Config) (*World, error) {
-	publicURL := config.PublicURL
-	if publicURL == "" && os.Getenv("VERCEL_URL") != "" {
-		publicURL = "https://" + os.Getenv("VERCEL_URL")
-	}
-	if publicURL == "" {
-		return nil, errors.New("workflow/vercel: public URL is required outside a deployment")
-	}
-	publicURL, err := worlds.NormalizeBaseURL(publicURL)
+	publicURL, err := appurl.Public(config.PublicURL)
 	if err != nil {
 		return nil, err
 	}

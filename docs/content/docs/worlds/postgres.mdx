@@ -40,7 +40,7 @@ it open on `Close`.
 | --- | --- | --- |
 | `Executor` | none | Executes deliveries in this process, such as `workflow.Registered()`. |
 | `BaseURL` | `WORKFLOW_LOCAL_BASE_URL` | The URL of the app that serves the flow route, such as `http://web.internal:3000`, which a World without an `Executor` posts deliveries to at `worldkit.FlowPath`. |
-| `PublicURL` | `https://$VERCEL_URL`, or `http://localhost:$PORT`, port 3000 by default | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
+| `PublicURL` | `WORKFLOW_PUBLIC_URL`, `https://$VERCEL_URL`, or `http://localhost:$PORT`, port 3000 by default | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
 | `SkipWorkers` | `WORKFLOW_POSTGRES_SKIP_WORKERS=1` | Runs no workers in this process, whatever `Executor` and `BaseURL` are. |
 | `Pool` | none | A connection pool to use in place of `ConnectionString`'s, which `Close` leaves open. |
 | `EncryptionKeys` | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, or none | Dated root keys that encrypt runs' payloads. See [encryption](#encryption). |

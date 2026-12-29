@@ -15,7 +15,7 @@ deployment's OIDC token authenticates every request.
 
 ```go
 world, err := vercelworld.New(vercelworld.Config{
-	PublicURL: "https://app.example.com", // empty uses https://$VERCEL_URL
+	PublicURL: "https://app.example.com", // empty uses WORKFLOW_PUBLIC_URL, or https://$VERCEL_URL
 })
 if err != nil {
 	log.Fatal(err)
@@ -82,7 +82,7 @@ rewrites: [
 | `-project` | The directory of the Vercel project, when the Go module is in another. Default `.`. |
 | `-output` | The Build Output API directory, relative to the project. Default `.next/output` when the Next.js adapter wrote one, else `.vercel/output`. |
 | `-max-duration` | The flow function's `maxDuration`, in seconds or `max`, the default. |
-| `-public-url` | The app's public URL, the functions' `Config.PublicURL`. Default `https://$VERCEL_URL`, the deployment's URL. |
+| `-public-url` | The app's public URL, the functions' `Config.PublicURL`. Default `WORKFLOW_PUBLIC_URL`, or `https://$VERCEL_URL`, the deployment's URL. |
 | `-tags` | Build tags of the functions. |
 
 ### Deploying the functions yourself
@@ -113,7 +113,7 @@ marked functions. `Webhook(world)` serves webhooks, and
 
 | Field | Meaning |
 | --- | --- |
-| `PublicURL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. Default `https://$VERCEL_URL`, the deployment's URL; required outside a deployment. |
+| `PublicURL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. Default `WORKFLOW_PUBLIC_URL`, or `https://$VERCEL_URL`, the deployment's URL, or `http://localhost:$PORT` outside a deployment. |
 | `Topic` | Topic deliveries are published to. Empty publishes each to its queue's topic, as the Workflow SDK does, such as `__wkf_workflow_<workflow>`, which a trigger on `TriggerTopic` (`__wkf_workflow_*`) consumes. |
 | `QueueURL` | A Vercel Queues API root including `/api/v3` that every queue request goes to. Empty routes each message to its region's `https://<region>.vercel-queue.com/api/v3`, or with `Token` to the API proxy at `<BackendURL>/queues-proxy/api/v3`, naming the region in `x-vercel-queue-region`. See [regions](#regions). |
 | `Token`, `ProjectID`, `TeamID`, `Environment` | A Vercel access token and the project it acts in, for using the storage from outside a deployment. See [outside a deployment](#outside-a-deployment). |

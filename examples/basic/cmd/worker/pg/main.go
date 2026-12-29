@@ -18,7 +18,6 @@ import (
 func main() {
 	world, err := postgresworld.Open(context.Background(), postgresworld.Config{
 		Executor:         workflow.Registered(),
-		PublicURL:        os.Getenv("WORKFLOW_PUBLIC_URL"),
 		ConnectionString: os.Getenv("DATABASE_URL"),
 	})
 	if err != nil {

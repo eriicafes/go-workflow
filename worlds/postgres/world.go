@@ -61,8 +61,8 @@ type Config struct {
 	BaseURL string
 	// PublicURL is the app's absolute public URL, its origin and any base
 	// path, which webhook URLs are made under. Empty uses
-	// https://$VERCEL_URL, or http://localhost:$PORT, with port 3000 when
-	// PORT is unset.
+	// WORKFLOW_PUBLIC_URL, https://$VERCEL_URL, or http://localhost:$PORT,
+	// with port 3000 when PORT is unset.
 	PublicURL string
 	// SkipWorkers runs no workers in this process, whatever Executor and
 	// BaseURL are. WORKFLOW_POSTGRES_SKIP_WORKERS=1 does too.

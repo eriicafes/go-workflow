@@ -93,10 +93,10 @@ Only the processes that serve a World to others need it. See
 `Config.PublicURL` is the app's absolute public URL, its origin and any base
 path, for example `https://app.example.com`. Run
 metadata reports it as the run's `URL`, and webhook URLs are made under it as
-`<PublicURL>/.well-known/workflow/v1/webhook/<token>`. The local and Postgres
-Worlds default it to `https://$VERCEL_URL`, or `http://localhost:$PORT`, with port
-3000 when `PORT` is unset, and the Vercel World to `https://$VERCEL_URL`. The AWS
-and remote Worlds require it.
+`<PublicURL>/.well-known/workflow/v1/webhook/<token>`. When
+it is empty, each World uses `WORKFLOW_PUBLIC_URL`, else `https://$VERCEL_URL`,
+or `http://localhost:$PORT`, with port 3000 when `PORT` is unset. The AWS and
+remote Worlds require `Config.PublicURL` or `WORKFLOW_PUBLIC_URL`.
 
 The `Config.BaseURL` of the local and Postgres Worlds is another URL: where a
 World without an `Executor` posts deliveries, which only that process needs to

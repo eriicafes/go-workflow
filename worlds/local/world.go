@@ -49,8 +49,8 @@ type Config struct {
 	BaseURL string
 	// PublicURL is the app's absolute public URL, its origin and any base
 	// path, which webhook URLs are made under. Empty uses
-	// https://$VERCEL_URL, or http://localhost:$PORT, with port 3000 when
-	// PORT is unset.
+	// WORKFLOW_PUBLIC_URL, https://$VERCEL_URL, or http://localhost:$PORT,
+	// with port 3000 when PORT is unset.
 	PublicURL string
 	// DataDir is the data directory, which holds the database world.db. Empty
 	// uses WORKFLOW_LOCAL_DATA_DIR, or .workflow-data.

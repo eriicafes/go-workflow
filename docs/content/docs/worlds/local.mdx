@@ -58,7 +58,7 @@ mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 | `Tag` | untagged | Scopes the runs, hooks, and streams this World writes, such as a test's. See [Tags](#tags). |
 | `Executor` | none | Executes deliveries in this process, such as `workflow.Registered()`. |
 | `BaseURL` | `WORKFLOW_LOCAL_BASE_URL`, or `http://localhost:$PORT`, port 3000 by default | The URL of the app that serves the flow route, such as `http://web.internal:3000`, which a World without an `Executor` posts deliveries to at `worldkit.FlowPath`. |
-| `PublicURL` | `https://$VERCEL_URL`, or `http://localhost:$PORT`, port 3000 by default | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
+| `PublicURL` | `WORKFLOW_PUBLIC_URL`, `https://$VERCEL_URL`, or `http://localhost:$PORT`, port 3000 by default | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
 | `QueueConcurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `MaxLockWaiters` | 100,000 | The most calls that may wait on one lock key. A call that would wait beyond it fails with `lock_failed` reason `waitlist_full`. |

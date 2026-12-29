@@ -287,14 +287,21 @@ func TestConformanceShared(t *testing.T) {
 	})
 }
 
-func TestBaseURLDefaultsToTheDeploymentURL(t *testing.T) {
-	t.Setenv("VERCEL_URL", "app-abc123.vercel.app")
-	world, err := New(Config{Topic: "workflow"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if world.config.PublicURL != "https://app-abc123.vercel.app" {
-		t.Fatalf("PublicURL = %q", world.config.PublicURL)
+func TestPublicURLDefaultsToTheDeploymentURL(t *testing.T) {
+	t.Setenv("PORT", "4000")
+	t.Setenv("WORKFLOW_PUBLIC_URL", "")
+	for deployment, want := range map[string]string{
+		"app-abc123.vercel.app": "https://app-abc123.vercel.app",
+		"":                      "http://localhost:4000",
+	} {
+		t.Setenv("VERCEL_URL", deployment)
+		world, err := New(Config{Topic: "workflow"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if world.config.PublicURL != want {
+			t.Errorf("PublicURL with VERCEL_URL=%q = %q, want %q", deployment, world.config.PublicURL, want)
+		}
 	}
 }
 
@@ -302,7 +309,6 @@ func TestNewValidatesConfig(t *testing.T) {
 	t.Setenv("VERCEL_URL", "")
 	valid := Config{PublicURL: "https://example.com", Topic: "workflow"}
 	for name, mutate := range map[string]func(*Config){
-		"missing public URL":    func(c *Config) { c.PublicURL = "" },
 		"relative public URL":   func(c *Config) { c.PublicURL = "/v1/workflow" },
 		"token without project": func(c *Config) { c.Token = "token" },
 	} {
