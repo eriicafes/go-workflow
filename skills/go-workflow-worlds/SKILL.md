@@ -32,13 +32,16 @@ with `workflow.LatestDeployment` start on its newest deployment, and
 A World that declares `LockTicks` implements `worlds.Locks`. Unsupported
 attribute writes are successful no-ops; unsupported analytics returns nil.
 
-`rpc.Handler(world, prefix, options...)` serves a World's RPC and stream
-routes under a prefix, and `rpc.NewClient` returns a `*rpc.Client` that calls
-it; its `Spec` returns the World's `worlds.Spec`: spec version, capabilities
-and features. `worlds/remote` (`remoteworld`) is a World over that RPC. Each
-World package exports `RPC(world, options...)`, its `rpc.Handler` under
-`Config.HTTPPrefix`, `Webhook(world)`, which is `worldkit.Webhook` mounted at
-`worldkit.WebhookPath+"{token}"`, and `Flow`, which executes its deliveries.
+`remoteworld.Serve(world, options...)` (`worlds/remote`) serves any World to
+other processes at a base path the app chooses, behind the token
+`WORKFLOW_REMOTE_TOKEN` holds, and `remoteworld.Connect(ctx,
+rpc.NewClient(url), config)` is that World in another process. They are built on
+`rpc.NewServer` and `rpc.NewClient`, whose `Spec` returns the World's
+`worlds.Spec`: spec version, environment, capabilities and features. Each World
+package exports `Webhook(world)`, which is `worldkit.Webhook` mounted at
+`worldkit.WebhookPath+"{token}"`, and `Flow`, which executes its deliveries. One that
+serves both over HTTP also exports `Handler(world, executor)`, mounted at
+`worldkit.BasePath`.
 
 Read [backend contracts](references/contracts.md) for the transaction,
 ownership, delivery, lock, rate limit, stream, and retention invariants. Reuse

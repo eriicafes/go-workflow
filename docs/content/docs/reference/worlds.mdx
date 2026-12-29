@@ -1,6 +1,6 @@
 ---
 title: "Package worlds"
-description: "The World contract, runtime, and client."
+description: "The World contract, and what Worlds share."
 icon: Package
 sidebarTitle: "worlds"
 ---
@@ -10,9 +10,9 @@ import "github.com/eriicafes/go-workflow/worlds"
 ```
 
 Package `worlds` defines the World contract that runs are recorded in, the
-workflow and step functions a World executes, and the Client. Package
-[`worlds/rpc`](/docs/reference/rpc) serves a World's RPC over HTTP and calls
-one, and package [`worlds/worldkit`](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds/worldkit) is what World packages are built with: the runtime that executes deliveries against a
+workflow and step functions a World executes, and the operations that start,
+wake, cancel and resume its runs. Package [`worlds/rpc`](/docs/reference/rpc)
+serves a World over HTTP and calls one, and package [`worlds/worldkit`](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds/worldkit) is what World packages are built with: the runtime that executes deliveries against a
 World through the Workflow SDK's native core, and the handlers of an app's
 webhook and flow routes. Full
 godoc is on
@@ -41,7 +41,6 @@ type Functions struct {
 
 func (f Functions) Len() int
 func (f Functions) Execute(ctx context.Context, runtime Runtime, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
-func (f Functions) Manifest() Manifest
 
 type Runtime interface {
 	Execute(ctx context.Context, functions Functions, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
@@ -59,6 +58,7 @@ type BoundExecutor struct {
 func (b BoundExecutor) Execute(ctx context.Context, message QueuePayload, meta QueueMeta) (QueueHandlerResult, error)
 
 // package worldkit
+const BasePath = "/.well-known/workflow/v1/"
 const FlowPath = "/.well-known/workflow/v1/flow"
 const WebhookPath = "/.well-known/workflow/v1/webhook/"
 
@@ -115,8 +115,8 @@ step queues the flow that consumes its result instead of running the step.
 The `QueueHandlerResult` is the delivery's outcome: one without a `Timeout`
 acknowledges the message, one with a `Timeout` asks for it again after it,
 and an error makes the World retry it as its queue retries failures.
-`Execute` removes any Client put in the context with `NewClientContext`, so a
-run never uses a Client it inherited.
+`Execute` removes any World put in the context with `NewContext`, so a run never
+uses a World it inherited.
 
 A health check message (`QueuePayload.HealthCheck`), the probe of the SDK's
 `healthCheck` and `workflow health`, belongs to no run: `Execute` answers it
@@ -226,12 +226,9 @@ type Features struct {
 	Analytics      bool          // Analytics returns the World's analytics rather than nil
 	SetAttributes  bool          // attribute writes are stored rather than no-ops
 	DeleteData     bool          // the World implements RunsDeleteDataMany
-	RegionalRunIDs bool          // the World implements RegionalRunIDs, and clients ask it for new run IDs
+	RegionalRunIDs bool          // the World implements RegionalRunIDs
 	CreateBatch    bool          // the World implements EventsCreateBatch
 	MaxQueueDelay  time.Duration // the furthest ahead the queue accepts a message; zero is no limit
-	Manifest       bool          // the server serves client.manifest
-	StreamRead     bool          // the server serves stream reads
-	Usage          bool          // the server serves analytics.usage.getRun
 }
 ```
 
@@ -239,8 +236,11 @@ A capability or feature being off does not remove a method. Without
 `Features().SetAttributes`, attribute writes are successful no-ops, and
 without `Features().Analytics`, `Analytics` returns nil. Without
 `CreateBatch`, the runtime writes events one at a time with `EventsCreate`.
-`Manifest`, `StreamRead`, and `Usage` describe what `rpc.Handler` serves, and
-`Client.Spec` reports them.
+
+A World whose run IDs carry a region implements `RegionalRunIDs`, whose
+`CreateRunID(ctx, id, region)` tags a new run's ID, and one that can read the
+region back implements `RunRegions`, whose `RegionForRunID(id)` returns it. The
+[remote World](/docs/worlds/remote) has only the first.
 
 The capabilities a World declares choose the spec version of the runs it
 creates, as the Workflow SDK's `mintedSpecVersion` picks it
@@ -260,13 +260,13 @@ gives the core its tag and limits, and `Transact` runs one transaction, in
 which the core reads the World's records (`StoreReader`) and returns the
 commit the World applies, or `ErrStoreConflict` when what it read changed
 before the commit, which the core decides again. A delivery's writes are
-decided in the delivery's own session, and a client's, such as
+decided in the delivery's own session, and other writes, such as
 `EventsCreate`, in a call session. The local, Postgres and AWS Worlds are
 Stores; the Vercel and Remote Worlds send their writes to a backend that
 decides them.
 
 `DeploymentID` returns the deployment whose code the World's deliveries
-execute, or `""`. Runs created through the World's Client record it on
+execute, or `""`. Runs `workflow.Start` creates in the World record it on
 `Run.DeploymentID`. With `DeploymentAffinity`, the Runtime also enforces it:
 deliveries are addressed to the run's deployment through
 `QueueOptions.DeploymentID`, which the World reports as
@@ -279,9 +279,7 @@ A World with affinity can also implement `LatestDeployments`, whose
 `ResolveLatestDeploymentID(ctx)` returns its newest deployment, or `""` when it knows
 none. `workflow.Start` resolves its `StartOptions.Deployment` through
 `StartDeploymentID(ctx, world, deployment)`, which pins a run started with
-`LatestDeployment` to it: child runs directly, and other runs through the
-Client's `RunsStartDeployment`, resolved on the World's side of a local or
-HTTP Client.
+`LatestDeployment` to it. A remote World asks its server for it.
 
 A World whose writes are attributed to one of several environments, as
 Vercel's are to production, preview or a custom environment, implements
@@ -673,7 +671,7 @@ type StreamsCreateWriteSessionOptions struct {
 }
 
 type StreamWriteSession interface {
-	Write(ctx context.Context, chunks [][]byte) error
+	Write(ctx context.Context, chunkSeq int, chunks [][]byte) error // chunkSeq counts the writer's chunks before these
 	Release(ctx context.Context) error     // ends this writer once its writes are stored, leaving the stream open
 	Dispose(ctx context.Context) error     // ends this writer after a failed write, leaving the stream open
 	Close(ctx context.Context) error       // closes the stream for every writer
@@ -685,6 +683,19 @@ lifetime. `NewDirectStreamWriteSession` returns a writer through a World's
 `StreamsWriteMulti` and `StreamsClose`, which `CreateStreamWriteSession` uses
 for a World that holds no connection. Package rpc serves and writes the
 Workflow SDK's [stream socket](/docs/reference/rpc#stream-socket).
+
+A session that also implements the optional `StreamWriteDeduper` records how many
+chunks its writer has stored, so a remote client can send a write again when its
+answer is lost. Only `rpc.Server` calls it:
+
+```go
+type StreamWriteDeduper interface {
+	WriteDedupe(ctx context.Context, chunkSeq int, chunks [][]byte) (duplicate bool, err error)
+}
+```
+
+`WriteDedupe` appends the chunks the writer has not stored yet, in one
+transaction with its new count, and reports whether it had stored them all.
 
 ## Analytics
 
@@ -705,58 +716,41 @@ A World returns it only when `Features().Analytics` is true.
 World's storage reads, for a World to embed. A time window takes both
 `StartTime` and `EndTime` or neither.
 
-## Client
+## Operations
 
-`Client` is the API outside a run. `workflow.Client` is an alias. Its first
-methods are shared with the World:
+These functions act on a run of any World. The `workflow` package's `Start`,
+`ResumeHook` and `Run` methods are built on them:
 
-| Method | Description |
+| Function | Description |
 | --- | --- |
-| `RunsGet`, `RunsList`, `RunsWaitForTerminalStatus`, `RunsSetAttributes`, `RunsDeleteDataMany` | Read runs, change their attributes, and delete their data. |
-| `StepsGet`, `StepsList` | Read steps. |
-| `StreamsGetChunks`, `StreamsGetInfo`, `StreamsList` | Read streams. |
-| `StreamsCreateWriteSession` | Open a stream writer. |
-| `HooksGet`, `HooksGetByToken` | Look up hook metadata by ID, or by the token of an active or retained hook. |
-| `Analytics` | As on World. |
-
-The rest are the Client's own:
-
-| Method | Description |
-| --- | --- |
-| `RunsCreate` | Starts a run and queues its first delivery. Returns the run ID. |
-| `RunsCancel` | Cancels a run. Returns a `*RunExpiredError` if finished. |
-| `RunsWake` | Settles pending waits early. |
-| `StreamsWrite`, `StreamsWriteMulti`, `StreamsClose` | Write streams one call at a time. |
-| `HooksResume` | Resolves the token owner once, records a payload, and queues the run. Ownership races reach the caller. |
-| `Spec` | The World's `Spec`, as `world.spec` answers it. |
-| `RunKeys` | The keys of a run's payloads, or nil when they are not encrypted. |
-| `RunsNewID` | The ID of a new run in a region, tagged with it by a World that implements `RegionalRunIDs`. |
-| `RunsStartDeployment` | The deployment a new run starts on, so its input is encrypted for it. |
+| `StartRun` | Creates a run and queues its first delivery. |
+| `CancelRun`, `CancelRuns` | Cancel one run, returning a `*RunExpiredError` if it finished, or up to `MaxCancelRunIDs` with an outcome each. |
+| `WakeRun` | Settles pending waits early. |
+| `ResumeHook` | Records a payload for a hook and queues its run. Ownership races reach the caller. |
+| `CreateRunID` | The ID of a new run in a region, tagged with it by a World with `Features().RegionalRunIDs`. |
+| `StartDeploymentID` | The deployment a new run starts on, so its input is encrypted for it. |
+| `RunKeysFor` | The keys of a run's payloads, or nil when they are not encrypted. |
+| `CreateStreamWriteSession` | Opens a stream writer. |
+| `GetRuns` | Reads several runs. |
 
 ```go
+func NewContext(ctx context.Context, world World) context.Context
+func FromContext(ctx context.Context) (World, bool)
+func SpecOf(world World) Spec
+
 type Spec struct {
 	RPCVersion   int    // the server's RPC protocol version
 	SpecVersion  int    // the spec version of the runs the World creates
 	DeploymentID string // the World's deployment when it answered
+	Environment  string // the World's environment, empty when it has none
 	Capabilities Capabilities
 	Features     Features // the optional members the World and its server serve
 }
 ```
 
-`Spec` takes a context and returns an error, because the HTTP client asks the
-World for it over RPC. The HTTP client caches a successful result.
-
-```go
-func NewClient(world World) Client
-func NewClientContext(ctx context.Context, client Client) context.Context
-func ClientFromContext(ctx context.Context) (Client, bool)
-func SpecOf(world World) Spec
-```
-
-`NewClient` is the Client of a World in the same process, and
-[`rpc.NewClient`](/docs/reference/rpc#client) the Client of a World
-served over HTTP. `SpecOf` is the `Spec` of a World as a server of no manifest
-and no stream reads reports it.
+`NewContext` puts the World in a context for the `workflow` functions, as
+`workflow.NewContext` does. `SpecOf` is what a World reports of itself, which a
+server answers `world.spec` with, together with the routes it serves.
 
 ## Base URL and health checks
 

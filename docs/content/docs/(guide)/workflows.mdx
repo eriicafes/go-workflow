@@ -114,11 +114,11 @@ A run that names a workflow with no registered workflow function fails with
 `worlds.ErrWorkflowNotRegistered`, and a step with no registered step function
 fails as fatal.
 
-## Clients
+## Starting runs elsewhere
 
 Code that starts and reads runs imports the workflow's package for its types,
 like any other package. A binary that never executes deliveries, such as an
-API that [starts runs](/docs/runs) on a [Client](/docs/runs#clients), is
+API that [starts runs](/docs/runs) on a [World](/docs/runs#using-a-world), is
 built with plain `go build`, and the linker leaves the workflow functions and the code
 only they call out of it.
 
@@ -138,7 +138,7 @@ only they call out of it.
 
 `workflows` holds the workflow types, their workflows and steps, and the
 generated registration. `cmd/worker` opens a World with `workflow.Registered()`, and
-`cmd/app` starts runs with a Client.
+`cmd/app` starts runs.
 
 ## Workflow metadata
 

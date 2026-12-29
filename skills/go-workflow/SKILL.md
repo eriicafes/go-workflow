@@ -151,5 +151,5 @@ the remote World has those of the World it calls.
   [concurrency and cancellation](references/concurrency.md).
 - For token ownership, repeated signals, webhook responses, or cleanup, read
   [hooks and compensation](references/hooks.md).
-- For client/worker setup, streams, deterministic tests, or analyzer checks,
+- For application/worker setup, streams, deterministic tests, or analyzer checks,
   read [integration and testing](references/testing.md).

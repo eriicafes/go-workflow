@@ -50,12 +50,10 @@ Your workflow code is the same on every World. Choose one per environment.
 
 ## HTTP handlers
 
-Every World package exports the same entry points, except that the remote
-World has no `RPC`, since the process that serves its World serves that:
+Every World package exports the same entry points:
 
 | Function | Serves |
 | --- | --- |
-| `RPC(world, options...)` | the RPC and stream endpoints under `Config.HTTPPrefix` (default `/v1/workflow`), used by `workflow.NewHTTPClient` and the [web UI](/docs/tooling/web-ui) |
 | `Webhook(world)` | [webhook](/docs/webhooks) requests, mounted at `/.well-known/workflow/v1/webhook/{token}` (`worldkit.WebhookPath+"{token}"`) |
 | `Flow(world, executor)` | the World's deliveries: the app's flow route at `/.well-known/workflow/v1/flow` (`worldkit.FlowPath`) for the local, Postgres and remote Worlds, the Vercel Queues consumer, and the SQS Lambda handler |
 
@@ -65,28 +63,40 @@ World's spec version. `worldkit.HealthCheck` checks a deployment as the SDK's
 `healthCheck` does, with a probe through the World's queue that its flow
 route answers on a stream.
 
-The webhook route is outside the prefix, at the Workflow SDK's path. An app
-mounts each handler on its own mux:
+The local, Postgres and remote Worlds also export `Handler(world, executor)`,
+which serves both routes. An app mounts it at `/.well-known/workflow/v1/`
+(`worldkit.BasePath`):
 
 ```go
-mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()))
 ```
 
-See [HTTP Endpoints](/docs/reference/http) for details.
+### Serving a World
+
+`remoteworld.Serve(world, options...)` serves any World to other processes over
+World Remote. Mount it at a base path you choose, which is the URL its
+clients use:
+
+```go
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+```
+
+```go
+client := rpc.NewClient("http://workflow-worker:8081/v1/workflow")
+```
+
+Only the processes that serve a World to others need it. See
+[HTTP Endpoints](/docs/reference/http) for its routes.
 
 ### Base URL
 
 `Config.BaseURL` is the app's absolute public URL, its origin and any base
-path, **without** `/v1/workflow`, for example `https://app.example.com`. Run
+path, for example `https://app.example.com`. Run
 metadata reports it as the run's `URL`, and webhook URLs are made under it as
 `<BaseURL>/.well-known/workflow/v1/webhook/<token>`. The local and Postgres
 Worlds default it to `http://localhost:$PORT`, or `http://localhost:3000`
 when `PORT` is unset, and the Vercel World to `https://$VERCEL_URL`. The AWS
 and remote Worlds require it.
-
-`workflow.NewHTTPClient` takes the client endpoint's URL: the server's address
-followed by the prefix, such as `http://workflow-worker:8081/v1/workflow`.
 
 ## Retention
 
@@ -137,12 +147,9 @@ failing its run or step.
 
 ## Security
 
-The RPC and webhook handlers don't authenticate requests.
-
-- **Client endpoints** (RPC and the stream socket) can start runs and read
-  every run's input, output, and events. Keep them on a private network, or
-  [protect them](#protecting-the-client-endpoints) with
-  `rpc.WithClientToken`.
+- **A served World** lets its callers start runs and read every run's input,
+  output, and events. It [requires a token](#protecting-a-served-world); keep it on
+  a private network too.
 - **Webhooks** are authorized only by the token in the URL. Treat webhook URLs
   as bearer capabilities and verify provider signatures in the workflow.
 - **Flow handlers** of the Vercel and AWS Worlds must only be reachable by the
@@ -150,42 +157,26 @@ The RPC and webhook handlers don't authenticate requests.
   deliveries that carry the app's queue key, and the remote World's those that
   carry its token.
 
-### Protecting the client endpoints
+### Protecting a served World
 
-Pass `rpc.WithClientToken` to `RPC(world)` to require a bearer token on the
-client endpoints, RPC and the stream socket. `Webhook(world)` stays open,
-since webhook callers can't send your credentials:
+`remoteworld.Serve` requires the token `WORKFLOW_REMOTE_TOKEN` holds as a bearer
+token on every request, and World Remote clients send the same variable's, so set
+it for both processes. While it is unset, every request is refused with 401. `Webhook(world)`
+stays open, since webhook callers can't send your credentials.
+
+| Option of `Serve` | Effect |
+| --- | --- |
+| none | Requires `WORKFLOW_REMOTE_TOKEN`'s token. When it is unset, every request is refused. |
+| `remoteworld.WithToken(token)` | Requires `token` instead. An empty one refuses every request. |
+| `remoteworld.WithMiddleware(middleware...)` | Wraps the routes in your own check, such as a session or an IP allowlist, inside the token check. For it to decide alone, add `WithoutToken()`. |
+| `remoteworld.WithoutToken()` | Requires no token, leaving the check to your middleware or the network. Without either, the World is open to every caller. |
 
 ```go
 mux := http.NewServeMux()
-mux.Handle("/v1/workflow/", postgresworld.RPC(world, rpc.WithClientToken(os.Getenv("WORKFLOW_REMOTE_TOKEN"))))
+mux.Handle("/v1/workflow/", remoteworld.Serve(world, remoteworld.WithToken(os.Getenv("WORKFLOW_SECRET"))))
 mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
-An empty token refuses every client request, so an unset secret never leaves
-them open. For other checks, such as a session or an IP allowlist,
-`rpc.WithClientMiddleware(middleware)` wraps only the client endpoints in
-your own middleware.
-
-The [world-remote](/docs/tooling/world-remote), and so the
-[web UI](/docs/tooling/web-ui), sends `WORKFLOW_REMOTE_TOKEN` as the bearer token.
-Go clients send it through their `*http.Client`:
-
-```go
-type bearer struct{ token string }
-
-func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Bearer "+b.token)
-	return http.DefaultTransport.RoundTrip(r)
-}
-
-client := workflow.NewHTTPClient(
-	"http://workflow-worker:8081/v1/workflow",
-	&http.Client{Transport: bearer{os.Getenv("WORKFLOW_REMOTE_TOKEN")}},
-)
-```
-
-Alternatively, serve `RPC(world)` and `Webhook(world)` on separate listeners,
-and expose only the webhook route publicly.
+Alternatively, serve the World and its webhooks on separate listeners, and
+expose only the webhook route publicly.

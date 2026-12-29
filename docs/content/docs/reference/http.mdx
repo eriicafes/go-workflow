@@ -4,29 +4,31 @@ description: "The stream socket, RPC methods, and webhook routes."
 icon: Network
 ---
 
-`rpc.Handler(world, prefix, options...)`, which every World package wraps as
-`RPC(world, options...)` with `Config.HTTPPrefix`, serves three client endpoints
-under a prefix (default `/v1/workflow`). `worldkit.Webhook(world)`, which every
-World package wraps as `Webhook(world)`, serves the webhook endpoint at the
-Workflow SDK's `/.well-known/workflow/v1/webhook/{token}`
-(`worldkit.WebhookPath+"{token}"`), outside the prefix. Neither executes
-deliveries. Together they are the world-remote protocol, which
-[`@eriicafes/workflow-world-remote`](/docs/tooling/world-remote) speaks.
+`remoteworld.Serve(world, options...)` serves a World to other processes, at a
+base path you choose. `worldkit.Webhook(world)`, which every World
+package wraps as `Webhook(world)`, serves the webhook endpoint at the Workflow
+SDK's `/.well-known/workflow/v1/webhook/{token}`
+(`worldkit.WebhookPath+"{token}"`). Neither executes deliveries. Together they
+are the World Remote protocol.
 
 | Route | Handler | Purpose |
 | --- | --- | --- |
-| `POST <prefix>/rpc` | `RPC(world)` | CBOR RPC for clients and tools |
-| `GET <prefix>/runs/{runId}/streams/{name}` | `RPC(world)` | streaming stream reads |
-| `GET <prefix>/websockets/v1/runs/{runId}/streams/{name}` | `RPC(world)` | stream writes over a WebSocket |
+| `POST <base>/rpc/{method}` | `Serve(world)` | a CBOR RPC call |
+| `GET <base>/rpc/streams.read` | `Serve(world)` | streaming stream reads |
+| `GET <base>/rpc/streams.writeSession` | `Serve(world)` | stream writes over a WebSocket |
+| `GET <base>/rpc/events.subscribe` | `Serve(world)` | a run's events as they are recorded |
 | `/.well-known/workflow/v1/webhook/{token}` | `Webhook(world)` | webhook requests |
 
-A World can register routes specific to it on the mux `rpc.Handler` returns.
+The three `GET` routes take their input as query parameters, and answer 400
+without a `runId`. An unknown method is an `invalid_argument` RPC error, and a
+path outside `/rpc/` a 404.
 
 ## Stream socket
 
-The stream socket carries one writer's writes to a stream, in the Workflow
-SDK's v1 stream socket protocol, behind the same protection as RPC. The
-`writerId` query parameter (`wrtr_` and a ULID) is required. Every message is a
+`GET <base>/rpc/streams.writeSession?runId=&name=&writerId=` carries one writer's
+writes to a stream, in the messages of the Workflow SDK's v1 stream socket
+protocol, behind the same protection as RPC. The `writerId` (`wrtr_` and a ULID)
+is required. Every message is a
 frame: a big-endian u32 meta length, CBOR meta, a u32 body length, and the
 body.
 
@@ -36,18 +38,20 @@ body.
 | close | `{ type: "close", reqId }` | empty; closes the stream for every writer |
 
 The server answers each with `{ type: "write_ack" | "close_ack", reqId }` or
-`{ type: "error", reqId, status, message, retryAfter }`. A backend that
-deduplicates writes adds `dedupe` (`applied` or `duplicate`) to a `write_ack`,
-which `Handler` does not. In an error, `409` means the stream is closed. A
+`{ type: "error", reqId, status, message, retryAfter }`. When the
+World records its writers and the write names its `writerId`, a `write_ack` adds
+`dedupe`: `applied`, or `duplicate` for a write stored before.
+`streams.writeMulti` takes the same optional `writerId` and `chunkSeq`, the count
+of the writer's chunks before the write, and returns the same `dedupe`. In an error, `409` means the stream is closed. A
 `429` is the World's rate limit (`*worlds.ThrottleError`): the request did not apply, and `retryAfter` names the seconds to wait. A
 writer sends it again under a new `reqId` after that wait, at least a second,
-and leaves the socket for RPC once one request's waits pass 30 seconds. `workflow.NewHTTPClient` and world-remote open the socket
+and leaves the socket for RPC once one request's waits pass 30 seconds. The remote World and world-remote open the socket
 for each writer and write through RPC while it opens and when it is declined or
 fails, so a server that does not serve it still works.
 
 ## Stream read
 
-`GET <prefix>/runs/{runId}/streams/{name}?startIndex=N` reads a stream as its
+`GET <base>/rpc/streams.read?runId=&name=&startIndex=N` reads a stream as its
 chunks arrive, behind the same protection as RPC. `startIndex` defaults to 0
 and is negative to count back from the stream's end. The body is a sequence of
 frames in the stream socket's framing:
@@ -62,17 +66,28 @@ frames in the stream socket's framing:
 A body that ends without `end` or `error` was cut off, and a reader reads again
 from one past the last chunk it received.
 
+## Event feed
+
+`GET <base>/rpc/events.subscribe?runId=&afterSlot=N` sends a run's events after
+slot `N` in slot order as they are recorded, behind the same protection as RPC.
+A server lists `eventsFeed` in its features when its World has a feed. The body
+is a sequence of frames in the stream socket's framing:
+
+| Meta | Body | Meaning |
+| --- | --- | --- |
+| `{ type: "events" }` | a CBOR list of events | the next events |
+| `{ type: "end" }` | empty | the World's feed ended |
+| `{ type: "error", error }` | empty | the feed failed, with an RPC error |
+| `{ type: "ping" }` | empty | sent while no event arrives |
+
 ## RPC
 
-The RPC endpoint exposes the World and Client APIs. `workflow.NewHTTPClient`
-and [world-remote](/docs/tooling/world-remote) use it.
+A call is a `POST` to the method's own path, such as
+`POST <base>/rpc/runs.get`.
 
-- **Request:** `POST` with `Content-Type: application/cbor` (other types get
-  `415`), a body of at most 8 MiB:
-
-  ```
-  { method: string, input: <cbor>, rpcVersion?: int }
-  ```
+- **Request:** `Content-Type: application/cbor` (other types get `415`), and the
+  method's input as CBOR, at most 8 MiB. A method without input takes an empty
+  body.
 
 - **Response:** `200` with `Content-Type: application/cbor`, including when the
   method fails:
@@ -88,7 +103,7 @@ and [world-remote](/docs/tooling/world-remote) use it.
   `internal`.
   `sentinel` names the `worlds` error the failure matches, such as
   `run_not_found`, with an error type's fields in `details`. `also` names the
-  other `worlds` errors in the failure's chain, so `workflow.NewHTTPClient`
+  other `worlds` errors in the failure's chain, so the remote World
   returns errors that match `errors.Is` and `errors.As` as they would in
   process. A `hook_conflict` failure names the run
   holding the token in `conflictingRunId`, and a `throttled` failure, a World's
@@ -98,13 +113,13 @@ and [world-remote](/docs/tooling/world-remote) use it.
 - **Waits:** `runs.waitForTerminalStatus` and `streams.getChunks` wait at most
   30 seconds per request. Clients repeat the request to wait longer.
 
-- **RPC version:** when `rpcVersion` is set and differs from the server's
-  (`worlds.RPCVersion`, currently `1`), the request fails with
-  `invalid_argument`. Clients call `world.spec` first, which returns
-  `{ rpcVersion, specVersion, deploymentId, capabilities, features }`:
+- **RPC version:** clients send the version they speak in the
+  `X-Workflow-RPC-Version` header. When it differs from the server's
+  (`worlds.RPCVersion`, currently `1`), the call fails with `invalid_argument`.
+  Clients call `world.spec` first, which returns
+  `{ rpcVersion, specVersion, deploymentId, environment, capabilities, features }`:
   the World's capabilities in the Workflow SDK's names, and the optional
-  features the server has, such as `analytics`, `usage`, `manifest` and
-  `streamRead`.
+  features it has, such as `analytics` and `eventsFeed`.
 
 - **Encoding:** inputs and outputs are maps with lowerCamel keys, such as
   `runId` and `createdAt`. Keys of data maps, such as attributes, are kept as
@@ -114,8 +129,8 @@ and [world-remote](/docs/tooling/world-remote) use it.
 
 | Group | Methods |
 | --- | --- |
-| World | `world.spec`, `world.getDeploymentId` |
-| Runs | `runs.get`, `runs.list`, `runs.waitForTerminalStatus`, `runs.setAttributes`, `runs.deleteDataMany` |
+| World | `world.spec`, `world.getDeploymentId`, `world.resolveLatestDeploymentId`, `world.createRunId` |
+| Runs | `runs.get`, `runs.list`, `runs.waitForTerminalStatus`, `runs.setAttributes`, `runs.deleteDataMany`, `runs.getMany`, `runs.cancelMany` |
 | Steps | `steps.get`, `steps.list` |
 | Events | `events.create`, `events.createBatch`, `events.get`, `events.list`, `events.listByCorrelationId` |
 | Hooks | `hooks.get`, `hooks.getByToken`, `hooks.list` |
@@ -123,12 +138,12 @@ and [world-remote](/docs/tooling/world-remote) use it.
 | Streams | `streams.write`, `streams.writeMulti`, `streams.close`, `streams.getChunks`, `streams.getInfo`, `streams.list` |
 | Analytics | `analytics.runs.get`, `analytics.runs.list`, `analytics.attributes.list`, `analytics.steps.get`, `analytics.steps.list`, `analytics.events.get`, `analytics.events.getMany`, `analytics.events.list`, `analytics.events.listByCorrelationId`, `analytics.hooks.get`, `analytics.hooks.list`, `analytics.waits.get`, `analytics.waits.list`, `analytics.usage.getRun` |
 | Keys | `runs.getEncryptionKey` |
-| Client | `client.manifest`, `client.runs.newId`, `client.runs.create`, `client.runs.startDeployment`, `client.runs.cancel`, `client.runs.wake`, `client.streams.write`, `client.streams.writeMulti`, `client.streams.close`, `client.hooks.resume` |
 
 Most methods return the World's Go types. `analytics.usage.getRun` returns a
-run's usage, which `worlds.RunUsage` counts from its events and streams, and
-`client.manifest` the manifest given with `rpc.WithManifest`. The event writes return the Workflow
-SDK's result shapes instead: `events.create` returns
+run's usage, which `worlds.RunUsage` counts from its events and streams.
+`runs.getMany`, `runs.cancelMany`, `queue.queueBatch` and `events.createBatch` are
+batches; a server lists the first two in its features when its World has them.
+The event writes return the Workflow SDK's result shapes instead: `events.create` returns
 the committed event and the run, step, hook, or wait it changed, and
 `events.createBatch` returns one outcome per event, each with its own status:
 the committed event, or the status and error code a single `events.create`
@@ -137,10 +152,10 @@ the request's error. An `events.create` of a `run_created` creates the run
 its data describes, as the Workflow SDK's does, under a new ID when it names
 none.
 
-<Callout type="error" title="Unauthenticated">
-The client endpoints can start runs, append events, and read every payload.
-Never expose them publicly unless `rpc.WithClientToken` or
-`rpc.WithClientMiddleware` [protects them](/docs/worlds#protecting-the-client-endpoints).
+<Callout type="error" title="Keep the token secret">
+A caller of these routes can start runs, append events, and read every payload.
+They require [a token](/docs/worlds#protecting-a-served-world). Never expose them
+publicly with `WithoutToken()` and no check of your own.
 </Callout>
 
 ## Webhooks
@@ -162,31 +177,31 @@ of requests.
 | Storage failure while waiting for a response | `500 Internal Server Error` |
 | Ownership changes during the request | Retryable `503 Service Unavailable`. The request is not forwarded to the new owner. |
 
-A webhook's URL is `<BaseURL>/.well-known/workflow/v1/webhook/<token>`, which
+A webhook's URL is `<BaseURL>/.well-known/workflow/v1/webhook/<token>`,
 where `BaseURL` is the World's `Config.BaseURL`, the app's public URL. The
 token is the only authorization. Serve a World's `Webhook(world)` publicly on
-its own if you need webhooks but want to keep RPC private.
+its own if you need webhooks but want to keep the World private.
 
-## Mounting under another path
+## Mounting
 
-Mount `RPC` under its prefix and `Webhook` at `worldkit.WebhookPath+"{token}"`:
+Mount `Serve` at a base path, and `Webhook` at
+`worldkit.WebhookPath+"{token}"`:
 
 ```go
 mux := http.NewServeMux()
-mux.Handle("/v1/workflow/", postgresworld.RPC(world))
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
 mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 mux.Handle("/", app)
 ```
 
-For a custom prefix, set the World's `Config.HTTPPrefix` (or pass the prefix
-to `rpc.Handler` for your own World):
+There is no default base path. `Serve` reads the method from the end of the
+path, so another one needs no option and no `http.StripPrefix`:
 
 ```go
-world, err := postgresworld.Open(ctx, postgresworld.Config{HTTPPrefix: "/internal/workflow"}, workflow.Registered())
-// ...
-mux.Handle("/internal/workflow/", postgresworld.RPC(world))
+mux.Handle("/internal/workflow/", remoteworld.Serve(world))
 ```
 
-Set the World's `Config.BaseURL` to the app's public URL, such as
-`https://app.example.com`, so webhook URLs are correct. Pass the server's URL followed by the prefix, such as
-`https://app.example.com/v1/workflow`, to `workflow.NewHTTPClient`.
+Give clients the URL up to `/rpc`, such as
+`https://app.example.com/internal/workflow`. Set the World's `Config.BaseURL` to
+the app's public URL, such as `https://app.example.com`, so webhook URLs are
+correct.

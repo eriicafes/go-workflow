@@ -9,65 +9,59 @@ sidebarTitle: "rpc"
 import "github.com/eriicafes/go-workflow/worlds/rpc"
 ```
 
-Package `rpc` carries a [World](/docs/reference/worlds)'s RPC over HTTP, as
-the Workflow SDK's Worlds do. `Handler` serves a World's RPC and stream routes,
-`Client` calls a World served that way, and the stream socket's writer writes
-a stream over a WebSocket. Every World package's `RPC` serves the World with
-it. Full godoc is on
+Package `rpc` carries a [World](/docs/reference/worlds) over HTTP with the World
+Remote protocol. `Server` serves a World's RPC, stream and event feed routes,
+and `Client` calls a World served that way. Most apps use them through the
+[remote World](/docs/worlds/remote): `remoteworld.Serve` is a `Server` behind a
+token check, and `remoteworld.Connect` makes a `Client` a World. Full godoc is on
 [pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds/rpc).
 
-## Handler
+## Server
 
 ```go
-func Handler(world worlds.World, prefix string, options ...Option) *http.ServeMux // empty prefix is /v1/workflow
-func WithClientToken(token string) Option
-func WithClientMiddleware(middleware func(http.Handler) http.Handler) Option
-func WithManifest(manifest worlds.Manifest) Option
+func NewServer(world worlds.World) *Server
 ```
 
-`Handler` serves the client endpoints under `prefix`: the RPC at
-`POST <prefix>/rpc`, stream reads, and the stream socket. It does not serve
+`Server` is an `http.Handler`. It reads the method after the last `/rpc/` of a
+request's path, so it works mounted under any base path. It does not serve
 webhooks, which [`worldkit.Webhook`](/docs/reference/worlds#functions-and-runtime) and each World's
 `Webhook` serve, or execute deliveries.
 
-The client endpoints are unauthenticated unless an option protects them:
-`WithClientToken` answers 401 to a request without the token as a bearer
-token, and refuses every client request when the token is empty, and
-`WithClientMiddleware` wraps them in middleware. `WithManifest` serves the
-app's workflows and steps, which `worlds.Functions.Manifest` builds, at
-`client.manifest` for the web UI. A World can register its own routes on the
-returned mux.
+It does no authorization: serve it with
+[`remoteworld.Serve`](/docs/worlds#serving-a-world), or behind your own check.
 
 See [HTTP Endpoints](/docs/reference/http).
 
 ## Client
 
 ```go
-func NewClient(endpoint string, clients ...*http.Client) *Client
+func NewClient(baseURL string, options ...ClientOption) *Client
+func WithToken(token string) ClientOption
+func WithHeader(header http.Header) ClientOption
+func WithHTTPClient(client *http.Client) ClientOption
 ```
 
-`*Client` is a [`worlds.Client`](/docs/reference/worlds#client) of a World
-served by `Handler`. `endpoint` is the server's absolute URL followed by the
-handler's prefix, such as `http://worker:8081/v1/workflow`. It also calls the
-served World's storage, queue, and stream methods, so the
-[remote World](/docs/worlds/remote) is a `Client` with what the World
-reports of itself. It asks for the World's `Spec` once and caches it.
-`workflow.NewHTTPClient` returns one as a `workflow.Client`.
+`baseURL` is the server's absolute URL and the base path it is mounted under,
+without `/rpc`, such as `http://worker:8081/v1/workflow`. An empty one uses
+`WORKFLOW_REMOTE_URL`, and the token defaults to `WORKFLOW_REMOTE_TOKEN`. A
+client with an invalid URL returns an error from every call.
+
+`*Client` has the storage, queue and stream methods of a World, and
+`remoteworld.Connect` adds what the served World reports of itself. To build a
+World of your own on the protocol, embed a `*Client`. `Spec` asks for the
+World's `Spec` once and caches it.
 
 ## Stream socket
 
-```go
-func StreamSocketURL(base string, runID worlds.RunID, name, writerID string) (string, error)
-func OpenStreamSocketWriter(ctx context.Context, options StreamSocketOptions) worlds.StreamWriteSession
-```
+`Server` serves the Workflow SDK's stream socket protocol at
+`GET <base>/rpc/streams.writeSession`, and `Client` writes over it, falling back
+to RPC writes while it opens and when it is declined or fails.
 
-`Handler` serves the Workflow SDK's stream socket protocol at
-`<prefix>/websockets/v1/runs/{runId}/streams/{name}?writerId=`, behind the same
-protection as RPC, and `Client` writes over it, falling back to RPC writes
-while it opens and when it is declined or fails. `OpenStreamSocketWriter` is
-the writing end, for a World whose backend speaks the protocol, as Vercel's
-does. A write whose socket fails before the server acknowledges it is sent
-again through `StreamSocketOptions.Fallback`, so a chunk may be stored twice
-but is never lost. With a `Fallback` that is a `ResendingFallback`, for a
-backend that deduplicates a writer's writes, the fallback settles the write
-instead, and the writer fails when it can't.
+Every write names its writer and its position among the writer's chunks. When
+the served World's sessions are
+[`StreamWriteDeduper`](/docs/reference/worlds#streamer)s, as the AWS World's
+are, the server stores a repeated write once and says so in its answers. Once a
+writer has seen such an answer, a write whose answer is lost is sent again, up
+to 4 times within 15 seconds. Otherwise it may be stored already, so it fails
+with `*worlds.StreamWriteOutcomeUnknownError`. A retried step writes as a new
+writer, so its chunks are stored again.

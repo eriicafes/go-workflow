@@ -1,47 +1,44 @@
 ---
 title: "Starting and Reading Runs"
-description: "Clients, run handles, statuses, and cancellation from outside a run."
+description: "Worlds, run handles, statuses, and cancellation from outside a run."
 icon: Play
 ---
 
-## Clients
+## Using a World
 
-Code outside a run uses a **Client** to start, read, cancel, and resume runs.
-The `workflow` package functions find the Client in the context.
+Code outside a run uses a **World** to start, read, cancel, and resume runs.
+The `workflow` package functions find the World in the context.
 
-| Constructor | Use when |
+| World | Use when |
 | --- | --- |
-| `workflow.NewClient(world)` | The World is open in the same process. |
-| `workflow.NewHTTPClient(endpoint)` | The World is served by its [RPC handler](/docs/worlds#http-handlers) in another process. |
+| The one you opened, such as with `localworld.Open` | The process holds the World. |
+| `remoteworld.Connect(ctx, client, config)` | Another process [serves the World](/docs/worlds#serving-a-world). |
 
-Put a Client in a context with `workflow.NewContext`, or in every request
+Put a World in a context with `workflow.NewContext`, or in every request
 context of an HTTP server with `workflow.Middleware`:
 
 ```go
-ctx = workflow.NewContext(ctx, workflow.NewClient(world))
+ctx = workflow.NewContext(ctx, world)
 ```
 
 ```go
-client := workflow.NewHTTPClient("http://workflow-worker:8081/v1/workflow")
-log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, client)))
+client := rpc.NewClient("http://workflow-worker:8081/v1/workflow")
+world, err := remoteworld.Connect(ctx, client, remoteworld.Config{})
+if err != nil {
+	log.Fatal(err)
+}
+log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, world)))
 ```
 
 A route handler outside the middleware, such as a Next.js `route.go`, makes its
-context with `workflow.NewRequestContext(r, client)`. Both also give the request
+context with `workflow.NewRequestContext(r, world)`. Both also give the request
 to the World, which on Vercel takes its OIDC token from it.
 
-`NewHTTPClient` takes an absolute URL and panics on anything else. It uses
-`http.DefaultClient` unless you pass your own `*http.Client`, for example one
-that adds authentication:
-
-```go
-client := workflow.NewHTTPClient(endpoint, &http.Client{Transport: authTransport})
-```
-
-The endpoint is the URL prefix the World's handler serves, including
-`/v1/workflow`. The client posts to `<endpoint>/rpc`, so for a worker serving
-`RPC(world)` on port 8081, the endpoint is
-`http://workflow-worker:8081/v1/workflow`.
+`rpc.NewClient` takes the URL the server is mounted under, without `/rpc`. It
+sends `WORKFLOW_REMOTE_TOKEN` as a bearer token, and takes options for another
+token, extra headers, or your own `*http.Client`. `Connect` calls the server
+before it returns, so it fails when the server is unreachable. See
+[Remote World](/docs/worlds/remote).
 
 ## Starting a run
 
@@ -57,7 +54,7 @@ if err != nil {
 fmt.Println(run.ID())
 ```
 
-It returns `workflow.ErrNoClient` when the context has no Client and does not
+It returns `workflow.ErrNoWorld` when the context has no World and does not
 belong to a run. In workflow context, `Start` starts a
 [child run](/docs/composition).
 
@@ -232,15 +229,14 @@ record. `params.Run` reads the World only when its methods are called.
 ## Resuming hooks
 
 `workflow.ResumeHook`, `ResumeHookWithRetries`, and `GetHook` also use the
-Client in the context. See [Hooks](/docs/hooks).
+World in the context. See [Hooks](/docs/hooks).
 
 ## Lower-level access
 
-`workflow.Client` is an alias of `worlds.Client`, which exposes the full API:
-listing runs and steps, setting attributes, reading streams by cursor, and
-analytics. See the [`worlds` reference](/docs/reference/worlds#client).
+A World's own methods list runs and steps, set attributes, read streams by
+cursor, and return analytics. See the
+[`worlds` reference](/docs/reference/worlds).
 
 ```go
-client := workflow.NewClient(world)
-page, err := client.RunsList(ctx, worlds.RunsListParams{})
+page, err := world.RunsList(ctx, worlds.RunsListParams{})
 ```

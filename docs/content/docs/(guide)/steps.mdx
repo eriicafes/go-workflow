@@ -164,9 +164,9 @@ values.
 ## Step context
 
 A step can use ordinary Go I/O, `time.Now`, and randomness. It can also access
-[streams](/docs/streams) and use [Client operations](/docs/runs), such as
+[streams](/docs/streams) and use the [run operations](/docs/runs), such as
 starting a run or [resuming a hook](/docs/hooks). These operations use the
-World recording the run unless `workflow.NewContext` supplies another Client.
+World recording the run unless `workflow.NewContext` supplies another.
 
 Pass the step's context to I/O so work can stop cooperatively. See
 [Cancellation](/docs/cancellation) for cancelling steps and how that differs

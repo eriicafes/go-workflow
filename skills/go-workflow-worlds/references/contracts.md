@@ -36,7 +36,7 @@ Postgres and AWS Worlds do. The local, Postgres and AWS Worlds are
 `worlds.Store`s: the native core decides all of this with the Workflow SDK's
 World rules in a session that reads the World's records and returns the
 commit inside one `Store.Transact`, a delivery's writes in the delivery's
-session and a client's in a call session (`runtime.Call` and the helpers in
+session and other writes in a call session (`runtime.Call` and the helpers in
 `internal/runtime/store.go`). `hook_disposed`
 and `hook_received` need a hook of the same run (`*HookNotFoundError`), so a repeated disposal is refused.
 
@@ -244,7 +244,10 @@ for hooks and events, with each World's own default page size. Refuse
 events on a run of a spec version newer than `worlds.SpecVersionLocks` with a
 `*RunNotSupportedError`. A `StreamWriteSession` from `StreamsCreateWriteSession` keeps its
 writes in order; Release ends the writer without closing the stream, Dispose
-does so after a failed write, and Close closes it for every writer.
+does so after a failed write, and Close closes it for every writer. To store
+a write a remote client sends again once, make the session a
+`worlds.StreamWriteDeduper`, which keeps each writer's stored chunk count in the
+transaction that appends.
 
 For a reader draining data, stop only after processing the returned chunks
 and observing `Done && !HasMore`: a closed stream may still have unread

@@ -38,8 +38,7 @@ recorded results instead of running again. The run resumes where it left off.
 | **Workflow** | A function that takes a context and the workflow input, returns the output and an error, and executes the workflow. You register it with `workflow.Register`, or mark it `//use:workflow` for the `workflow` command to register. |
 | **Step** | A function with the same shape as a workflow that does the real work and side effects. It runs at least once and retries on error. |
 | **Run** | One execution of a workflow, recorded as an append-only event log. |
-| **World** | The backend that stores runs, queues deliveries, and holds streams: Vercel, AWS, Postgres, a local SQLite file, or your own. |
-| **Client** | The API that code outside a run uses to start, read, cancel, and resume runs. |
+| **World** | The backend that stores runs, queues deliveries, and holds streams: Vercel, AWS, Postgres, a local SQLite file, or your own. Code outside a run uses it to start, read, cancel, and resume runs. |
 
 ## Two contexts
 
@@ -84,7 +83,7 @@ break these rules. [How Replay Works](/docs/replay) explains the model in detail
 | Package | Purpose |
 | --- | --- |
 | [`workflow`](/docs/reference/workflow) | The API workflow functions, steps, and applications use. |
-| [`worlds`](/docs/reference/worlds) | The World contract, the runtime, the client, and the HTTP server. |
+| [`worlds`](/docs/reference/worlds) | The World contract, and what Worlds share. |
 | [`worlds/vercel`](/docs/worlds/vercel) | Vercel workflow storage, Vercel Queues. |
 | [`worlds/aws`](/docs/worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler. |
 | [`worlds/postgres`](/docs/worlds/postgres) | PostgreSQL with LISTEN/NOTIFY workers. |

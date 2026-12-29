@@ -7,9 +7,10 @@ Reuse the application's selected World. For a new local setup, open
 on shutdown. Persistent Worlds have their own worker/queue setup; opening storage
 alone does not necessarily execute deliveries.
 
-Give external callers a client with `workflow.NewContext(ctx, client)` or wrap
-HTTP routes in `workflow.Middleware(handler, client)`. Use `NewClient(world)`
-for direct access or `NewHTTPClient(endpoint)` for a remote worker. A request
+Give external callers the World with `workflow.NewContext(ctx, world)` or wrap
+HTTP routes in `workflow.Middleware(handler, world)`. In a process that does not
+hold the World, use the one `remoteworld.Connect(ctx, rpc.NewClient(url),
+remoteworld.Config{})` returns for a worker's. A request
 handler imports the workflows package to `Start` its types; a binary that
 never reads `workflow.Registered()` does not link the workflow functions' code.
 
@@ -20,15 +21,17 @@ callers read a run's result and streams after it finishes, and longer for
 workflows whose finished runs are inspected or read later. Check the selected
 World's documentation for whether it supports retention and what it needs.
 
-Mount the World's handlers when providing webhooks or remote RPC:
+Mount handlers when providing webhooks or serving the World to other processes:
 `Webhook(world)` at `worldkit.WebhookPath+"{token}"`
-(`/.well-known/workflow/v1/webhook/{token}`) and `RPC(world)` under
-`/v1/workflow` (or `Config.HTTPPrefix`). Set BaseURL to the app's absolute
+(`/.well-known/workflow/v1/webhook/{token}`) and
+`remoteworld.Serve(world)` at `/v1/workflow/`, or another base path, which is
+the URL clients use. Set BaseURL to the app's absolute
 public URL. A World opened without an executor posts deliveries to the app's
-flow route, which `Flow(world, workflow.Registered())` serves at
-`worldkit.FlowPath`. Follow the selected adapter's setup for its worker. The RPC handler has no built-in
-application authorization, so preserve the application's access controls when
-mounting it.
+flow route. `Handler(world, workflow.Registered())` of the local, Postgres and
+remote Worlds serves it and the webhooks at `worldkit.BasePath`. Follow the selected adapter's setup for its worker. A served World
+requires `WORKFLOW_REMOTE_TOKEN`'s token and refuses every request when that is
+unset. To preserve the application's own access controls instead, pass
+`remoteworld.WithoutToken()` with `remoteworld.WithMiddleware`.
 
 ## Streams
 

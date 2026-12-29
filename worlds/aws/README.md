@@ -37,7 +37,7 @@ Entrypoints:
 | Function | Purpose |
 |---|---|
 | `awsworld.Flow(world, registry)` | SQS Lambda handler that executes workflows |
-| `awsworld.RPC(world)` | CBOR RPC and stream endpoints under `Config.HTTPPrefix` (default `/v1/workflow`) |
+| `remoteworld.Serve(world)` | the World, to other processes (package `worlds/remote`) |
 | `awsworld.Webhook(world)` | webhook endpoint; mount it at `worldkit.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`) |
 
 ```go
@@ -47,8 +47,8 @@ lambda.Start(awsworld.Flow(world, registry))
 
 // App-facing API: needs no workflow implementations.
 mux := http.NewServeMux()
-mux.Handle("/v1/workflow/", awsworld.RPC(world))
 mux.Handle(worldkit.WebhookPath+"{token}", awsworld.Webhook(world))
+mux.Handle("/v1/workflow/", remoteworld.Serve(world)) // optional: other processes
 lambda.Start(lambdaurl.Wrap(mux))
 ```
 
@@ -148,6 +148,7 @@ that project only keys and `status`:
 | lock call | `RUN#<runID>` | `LOCKCALL#<correlationID>` |
 | stream state | `RUN#<runID>` | `STREAM#<base64url(name)>` |
 | stream chunk | `RUN#<runID>` | `CHUNK#<base64url(name)>#<index, 10 digits>` |
+| chunks a stream writer has stored | `RUN#<runID>` | `WRITER#<base64url(name)>#<writerID>` |
 | hook | `HOOK#<hookID>` | `META` |
 | hook disposal | `HOOK#<hookID>` | `DISPOSAL` |
 | token owner | `TOKEN#<token>` | `META` |
@@ -207,8 +208,8 @@ and tests). `CreateTable` does not enable TTL.
 
 The World rules decide retention, and the World deletes what they decide.
 When a run's data is deleted, the run's items stay,
-the payloads in its `EVENT#` items are removed, and its chunk items are
-deleted, leaving each `STREAM#` item empty and closed. `expiredAt` is set
+the payloads in its `EVENT#` items are removed, and its chunk and
+writer items are deleted, leaving each `STREAM#` item empty and closed. `expiredAt` is set
 first and `dataPurged` last. `$retention: "0"` deletes the data right after the
 commit that finishes the run, `RunsDeleteDataMany` deletes it on demand, a
 transaction per run, and `Config.DataRetention` sets `expiredAt` when the run
@@ -292,8 +293,9 @@ and `GetQueueAttributes` (for the event source mapping), and, with
   `Config.MaxLockConcurrency` (default 500) and at most
   `Config.MaxLockWaiters` (default 150) calls wait on a key; past them a call
   fails with `lock_failed` reason `concurrency_too_high` or `waitlist_full`.
-  At both defaults the state stays under 300 KB. A stream write holds at most
-  99 chunks.
+  At both defaults the state stays under 300 KB. A stream write of more
+  than 97 chunks takes several transactions, so readers may see part of it
+  first.
 - **15-minute SQS delay.** Without `Scheduler`, a delivery is due at most an
   hour ahead, reached in 15-minute hops; a run whose timer is due later fails,
   `DataRetention` and `MetadataRetention` are refused by `New`, and a hook
@@ -372,9 +374,8 @@ execute-api endpoint, a named stage is part of it, as in
 `/prod/.well-known/...`, and through a custom domain, an API mapping's path
 is, as in `/payments/.well-known/...`. Include that prefix in `base_url`.
 `Webhook(world)` reads the token after
-`/.well-known/workflow/v1/webhook/`, so it serves any prefix. `RPC(world)`
-routes by path, so serve it with
-`http.StripPrefix("/payments", awsworld.RPC(world))`.
+`/.well-known/workflow/v1/webhook/`, and
+`remoteworld.Serve(world)` the method after `/rpc/`, so both serve any prefix.
 
 ## Security
 
@@ -382,8 +383,8 @@ routes by path, so serve it with
 it only through an event source mapping; AWS polls the queue and invokes the
 Lambda.
 
-`awsworld.RPC` and `Webhook` do not authenticate requests or authorize
-workflow starts, run reads, or event reads. Prefer an internal Function URL
+A World served with `remoteworld.Serve` requires `WORKFLOW_REMOTE_TOKEN`'s
+token, or what its options say, and does not authorize single workflows or runs. Prefer an internal Function URL
 with `AWS_IAM` auth or an API Gateway route with an IAM or JWT authorizer, and
 enforce workflow and run ownership in that layer.
 

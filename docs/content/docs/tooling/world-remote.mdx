@@ -5,12 +5,12 @@ icon: Plug
 sidebarTitle: "world-remote"
 ---
 
-`@eriicafes/workflow-world-remote` exposes a World served by `rpc.Handler`, such as a
-World package's `RPC`, or
-any server of the world-remote protocol, as a
+`@eriicafes/workflow-world-remote` exposes a World served by
+[`remoteworld.Serve`](/docs/worlds#serving-a-world), or any server of the World
+Remote protocol, as a
 [Workflow SDK](https://workflow-sdk.dev) `World` in JavaScript. It sends its
-operations to the handler's CBOR [RPC endpoint](/docs/reference/http#rpc),
-reads streams from its stream route, and writes streams over its
+operations to the server's CBOR [RPC endpoint](/docs/reference/http#rpc),
+reads streams and events from its `GET` routes, and writes streams over its
 [stream socket](/docs/reference/http#stream-socket), falling back to RPC writes.
 Go runs' payloads are in the Workflow SDK's format, so it passes them through as
 they are stored, and its `getEncryptionKeyForRun` reads a run's key with the
@@ -30,7 +30,8 @@ npm install @eriicafes/workflow-world-remote
 
 ## Usage
 
-Create the World with the URL of the Go handler, including `/v1/workflow`:
+Create the World with the URL and base path the Go World is served under, without
+`/rpc`:
 
 ```ts
 import { createWorld } from "@eriicafes/workflow-world-remote";
@@ -62,7 +63,7 @@ const finished = await world.runs.waitForTerminalStatus(run.runId, { timeoutMs: 
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `url` | `WORKFLOW_REMOTE_URL` | The handler's URL, including `/v1/workflow`. |
+| `url` | `WORKFLOW_REMOTE_URL` | The server's URL and base path, without `/rpc`. |
 | `token` | `WORKFLOW_REMOTE_TOKEN` | Sent as `Authorization: Bearer <token>`. An `Authorization` header in `headers` wins. |
 | `headers` | none | Headers sent with every RPC request, such as `Authorization`. |
 | `authorizeDelivery` | the token | Decides which deliveries the flow route serves, in place of the token. |
@@ -70,16 +71,15 @@ const finished = await world.runs.waitForTerminalStatus(run.runId, { timeoutMs: 
 
 `createWorld` calls the `world.spec` RPC once before it returns, to read the
 World's protocol version, capabilities and features, so it fails fast when the
-handler is unreachable. The World has `analytics` only when the Go World has
-analytics, and `getManifest` only when the handler was given one with
-`rpc.WithManifest`. A run's usage is read with
+server is unreachable. The World has `analytics` only when the Go World has
+analytics. A run's usage is read with
 `world.analytics.usage.getRun`, or `world.experimental_usage.getRun` without
 analytics. `world.getDeploymentId()` returns the `deploymentId` option, or
 `WORKFLOW_REMOTE_DEPLOYMENT_ID`, and without either asks the Go World for its
 deployment on every call, so it stays correct across redeploys.
 
-If you [protect the client endpoints](/docs/worlds#protecting-the-client-endpoints) with
-`rpc.WithClientToken`, set `WORKFLOW_REMOTE_TOKEN` or pass the token:
+The server [requires a token](/docs/worlds#protecting-a-served-world) unless it
+turns that off. Set `WORKFLOW_REMOTE_TOKEN` to the same one or pass it:
 
 ```ts
 const world = await createWorld({
@@ -95,7 +95,7 @@ The Workflow SDK CLI and runtime load a World by module name. Set:
 ```sh
 export WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote
 export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
-export WORKFLOW_REMOTE_TOKEN=... # when the RPC path is protected
+export WORKFLOW_REMOTE_TOKEN=... # the server's token
 ```
 
 Loaded this way, the World is created without options and reads
@@ -119,7 +119,9 @@ if err != nil {
 if err := world.Prepare(ctx); err != nil {
 	log.Fatal(err)
 }
-log.Fatal(http.ListenAndServe(":8080", localworld.RPC(world, rpc.WithClientToken(token))))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", remoteworld.Serve(world, remoteworld.WithToken(token)))
+log.Fatal(http.ListenAndServe(":8080", mux))
 ```
 
 In the app, set `WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote` with
@@ -178,7 +180,7 @@ world, err := localworld.Open(localworld.Config{Dir: ".workflow-data", Deploymen
 
 The World then declares `deploymentAffinity` to the app, which replays a run
 only on its own deployment and sends hook resumes and wakes there. A delivery
-with no deployment, such as one for a run started by a Go client of the World,
+with no deployment, such as one for a run started by another Go process,
 asks `FlowURL` for `""`, which should be the latest deployment. Keep each
 deployment's app running until its runs have finished.
 
@@ -196,8 +198,7 @@ it takes the run ID the SDK mints, so on a World with regional run IDs it is
 placed as an untagged ID is, not in a region you name.
 
 <Callout type="warn">
-The RPC endpoint is unauthenticated unless you protect it. Point world-remote
-only at Worlds on a trusted network, or
-[protect the client endpoints](/docs/worlds#protecting-the-client-endpoints) and set
-`WORKFLOW_REMOTE_TOKEN`.
+A World served with `remoteworld.WithoutToken()` and no check of its own is open
+to every caller. Point world-remote at one only on a trusted network. See
+[Protecting a served World](/docs/worlds#protecting-a-served-world).
 </Callout>

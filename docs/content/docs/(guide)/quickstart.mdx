@@ -146,7 +146,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	ctx = workflow.NewContext(ctx, workflow.NewClient(world))
+	ctx = workflow.NewContext(ctx, world)
 	run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "workflows"})
 	if err != nil {
 		log.Fatal(err)
@@ -161,7 +161,7 @@ func main() {
 }
 ```
 
-`workflow.Start` needs only the workflow type and a Client in the context. It
+`workflow.Start` needs only the workflow type and a World in the context. It
 returns a [`Run`](/docs/runs) handle without waiting, and `Value` blocks until
 the run finishes.
 

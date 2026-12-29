@@ -86,7 +86,7 @@ the `bodyInit` of a body in memory, and a `StreamWriter` as its
 ## Encryption
 
 A World encrypts a run's payloads with a key it resolves for the run, through
-the optional `worlds.EncryptionKeys` interface. The runtime and the client encrypt and decrypt;
+the optional `worlds.EncryptionKeys` interface. The runtime and the `workflow` functions encrypt and decrypt;
 Worlds store payloads as opaque bytes and never open them.
 
 The [Postgres](/docs/worlds/postgres#encryption) and
@@ -110,8 +110,9 @@ attributes, and statuses stay plaintext.
 
 ### Reading encrypted runs
 
-`workflow.NewClient` reads a run's key from its World. `workflow.NewHTTPClient`
-and the [world-remote](/docs/tooling/world-remote) read it over the
+Reading a run's output, streams or errors asks its World for the run's key. The
+[remote World](/docs/worlds/remote) and
+[world-remote](/docs/tooling/world-remote) read it over the
 `runs.getEncryptionKey` RPC method, behind the
-[client endpoints' protection](/docs/worlds#protecting-the-client-endpoints), so
+[served World's protection](/docs/worlds#protecting-a-served-world), so
 the [Workflow web UI](/docs/tooling/web-ui) decrypts Go runs as it does JS runs.

@@ -52,9 +52,8 @@ func TestGenerateReport(t *testing.T) {
 }
 ```
 
-`w.Context` carries the World's client, which `workflow.Start`,
-`workflow.ResumeHook` and a run's methods read; `w.Client()` returns it. The
-World embeds the `*localworld.World`, so its methods read the runs directly.
+`w.Context` carries the World, which `workflow.Start`,
+`workflow.ResumeHook` and a run's methods read. It embeds the `*localworld.World`, so its methods read the runs directly.
 
 To test workflow functions in isolation, register them in a registry of their
 own, whose zero value is ready to use, and execute deliveries with it with
@@ -252,13 +251,13 @@ progress, err := io.ReadAll(reader) // returns once the stream is closed
 
 ## Testing HTTP handlers
 
-Wrap your handlers with `workflow.Middleware` and the World's client:
+Wrap your handlers with `workflow.Middleware` and the World:
 
 ```go
 synctest.Test(t, func(t *testing.T) {
 	w := workflowtest.New(t)
 
-	handler := workflow.Middleware(routes(), w.Client())
+	handler := workflow.Middleware(routes(), w)
 	request := httptest.NewRequest(http.MethodPost, "/reports", strings.NewReader(`{"topic":"go"}`))
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)

@@ -22,30 +22,35 @@ client ── starts a run ──▶ World ── queues a delivery ──▶ ex
 ```
 
 Usually all three run in one process. The remote World splits them: a server
-holds the World and serves it with its `RPC` handler, and the app reaches
-it over HTTP. Use it when the app can't hold the World's credentials or
-libraries, such as a service that may start runs but not reach the database.
+holds the World and serves it with `remoteworld.Serve`, and the app reaches
+it with `remoteworld.Connect`. Use it when the app can't hold the World's
+credentials or libraries, such as a service that may start runs but not reach
+the database.
 
 ## Client only
 
-The server holds the World and executes the deliveries with its workflow functions. The
-app only starts and reads runs:
+The server holds the World and executes the deliveries with its workflow
+functions. It serves the World under a base path you choose:
 
 ```go
-world, err := remoteworld.Connect(ctx, remoteworld.Config{
-	URL:     "https://workflows.internal/v1/workflow",
-	BaseURL: "https://app.example.com",
-	Token:   os.Getenv("WORKFLOW_REMOTE_TOKEN"),
-})
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+```
+
+The app only starts and reads runs. It connects with an
+[`rpc.Client`](/docs/reference/rpc#client) of the server's URL and base path:
+
+```go
+client := rpc.NewClient("https://workflows.internal/v1/workflow")
+world, err := remoteworld.Connect(ctx, client, remoteworld.Config{})
 if err != nil {
 	log.Fatal(err)
 }
-ctx = workflow.NewContext(ctx, workflow.NewClient(world))
+ctx = workflow.NewContext(ctx, world)
 run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "go"})
 ```
 
-`workflow.NewHTTPClient` is a lighter client of the same server, without the
-handshake.
+Both processes read their token from `WORKFLOW_REMOTE_TOKEN`. Without one, the
+server refuses every request.
 
 ## Client and executor
 
@@ -63,65 +68,72 @@ if err != nil {
 if err := world.Prepare(ctx); err != nil {
 	log.Fatal(err)
 }
-log.Fatal(http.ListenAndServe(":8080", localworld.RPC(world, rpc.WithClientToken(token))))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", remoteworld.Serve(world, remoteworld.WithToken(token)))
+log.Fatal(http.ListenAndServe(":8080", mux))
 ```
 
 An app that refuses the token fails the delivery with
 `remoteworld.ErrUnauthorized`, and a redelivery the app asks for is capped at
 `remoteworld.MaxRedelivery`.
 
-The app runs the workflows. `remoteworld.Flow` returns its flow route, which
-runs each delivery with an executor. Webhook URLs are made under the app's
-`Config.BaseURL`, so the app serves its own webhooks:
+The app runs the workflows. `remoteworld.Handler` serves its flow route, which
+runs each delivery with an executor, and its webhooks. Webhook URLs are made under the app's
+`Config.BaseURL`:
 
 ```go
-world, err := remoteworld.Connect(ctx, remoteworld.Config{
-	URL:     "https://workflows.internal/v1/workflow",
-	BaseURL: "https://app.internal",
-	Token:   token,
-})
+client := rpc.NewClient("https://workflows.internal/v1/workflow", rpc.WithToken(token))
+world, err := remoteworld.Connect(ctx, client, remoteworld.Config{BaseURL: "https://app.internal"})
 if err != nil {
 	log.Fatal(err)
 }
 mux := http.NewServeMux()
-mux.Handle(worldkit.FlowPath, remoteworld.Flow(world, workflow.Registered()))
-mux.Handle(worldkit.WebhookPath+"{token}", remoteworld.Webhook(world))
+mux.Handle(worldkit.BasePath, remoteworld.Handler(world, workflow.Registered()))
 ```
 
-The runs and messages the app's runtime writes go through the World's RPC. A
-JavaScript app does the same with [world-remote](/docs/tooling/world-remote),
-and a Rust app with the Rust SDK's `remote` feature.
+`Handler` takes the options of `Flow`. `remoteworld.Flow` and
+`remoteworld.Webhook` serve one route each.
+
+The runs and messages the app's runtime writes go through the World's RPC. Any
+app that speaks World Remote can take this one's place.
 
 ## Config
 
+`rpc.NewClient(url, options...)` holds how to reach the server:
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `url` | `WORKFLOW_REMOTE_URL`, when empty | The server's URL and the base path it is mounted under, without `/rpc`. |
+| `rpc.WithToken(token)` | `WORKFLOW_REMOTE_TOKEN` | Sent as `Authorization: Bearer <token>`, and required on deliveries to the flow route. |
+| `rpc.WithHeader(header)` | none | Sent with every request, such as a session cookie or a signature. |
+| `rpc.WithHTTPClient(client)` | `http.DefaultClient` | Sends the requests, such as one with a client certificate. |
+
+`remoteworld.Config` describes the app:
+
 | Field | Default | Description |
 | --- | --- | --- |
-| `URL` | `WORKFLOW_REMOTE_URL` | The server's URL, including the handler's prefix. |
-| `BaseURL` | required | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. The server can't infer it, since the app runs elsewhere. |
-| `Token` | `WORKFLOW_REMOTE_TOKEN` | Sent as `Authorization: Bearer <token>`, and required on deliveries to the flow route. |
-| `Header` | none | Sent with every request, such as a session cookie or a signature. |
-| `Client` | `http.DefaultClient` | Sends the requests, such as one with a client certificate. |
+| `BaseURL` | none | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. `Flow` requires it and panics with `ErrNoBaseURL` without it, since the server can't infer it. |
 | `DeploymentID` | `WORKFLOW_REMOTE_DEPLOYMENT_ID` | The deployment the runs the app starts record. Without one, the World reports the server's. |
 
 `Connect` makes the `world.spec` handshake before it returns, so it fails fast when
-the server is unreachable or refuses the app. The World's capabilities are the
-server's.
+the server is unreachable or refuses the app. The World's capabilities, features
+and environment are the server's.
 
 ## Authentication
 
-The server protects its client endpoints with `rpc.WithClientToken`,
-`rpc.WithClientMiddleware`, or both, as
-[Protecting the client endpoints](/docs/worlds#protecting-the-client-endpoints)
-describes. The app sends the token, its `Header`, and whatever its `Client`
-adds.
+The server requires `WORKFLOW_REMOTE_TOKEN`'s token, or what the options of
+`Serve` say, as [Protecting a served World](/docs/worlds#protecting-a-served-world)
+describes. The app sends its client's token and headers, and whatever its
+`*http.Client` adds.
 
-The flow route serves only deliveries that carry the World's token, or every
-delivery when the World has none, and refuses the rest with 401. Middleware
-given to `Flow` decides in its place, such as by a signature or the caller's
-address:
+The flow route serves only deliveries that carry the client's token and refuses
+the rest with 401. When the client has no token, it refuses every delivery.
+`WithFlowToken(token)` requires another token, and `WithFlowMiddleware` adds your
+own check after the token's. To let your check decide alone, such as of a
+signature, turn the token off with `WithoutFlowToken()`:
 
 ```go
-flow := remoteworld.Flow(world, workflow.Registered(), func(next http.Handler) http.Handler {
+handler := remoteworld.Handler(world, workflow.Registered(), remoteworld.WithoutFlowToken(), remoteworld.WithFlowMiddleware(func(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !verifySignature(r) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -129,7 +141,7 @@ flow := remoteworld.Flow(world, workflow.Registered(), func(next http.Handler) h
 		}
 		next.ServeHTTP(w, r)
 	})
-})
+}))
 ```
 
 ## Deployments
@@ -141,5 +153,5 @@ each run's deliveries reach the deployment that started it. See
 
 ## Limits
 
-The remote World serves no analytics, and has no `RPC` of its own: serve the
-World from the server that holds it.
+A remote World can tag a new run's ID with a region, but can't read the region
+back from an ID.

@@ -5,7 +5,7 @@
 waits, hooks, and stream chunks in a SQLite database, `world.db` in its data
 directory, and delivers queued work from an in-memory queue: in process with
 the executor `Open` is given, or, with a nil executor, to the app's flow route,
-which `Flow` serves at `worldkit.FlowPath`.
+which `Handler` serves, mounted at `worldkit.BasePath`.
 
 ```go
 registry := workflow.Registered()
@@ -20,7 +20,7 @@ if err := world.Prepare(ctx); err != nil {
 	return err
 }
 
-client := workflow.NewClient(world)
+ctx = workflow.NewContext(ctx, world)
 ```
 
 `Prepare` opens the database, begins delivering queued work, and queues the

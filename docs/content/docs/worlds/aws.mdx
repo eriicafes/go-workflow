@@ -54,10 +54,10 @@ lambda.Start(awsworld.Flow(world, registry))
 ```
 
 ```go
-// Client-facing API: Function URL, needs no workflow functions.
+// App-facing API: Function URL, needs no workflow functions.
 mux := http.NewServeMux()
-mux.Handle("/v1/workflow/", awsworld.RPC(world))
 mux.Handle(worldkit.WebhookPath+"{token}", awsworld.Webhook(world))
+mux.Handle("/v1/workflow/", remoteworld.Serve(world)) // optional: other processes
 lambdaurl.Start(mux)
 ```
 
@@ -66,7 +66,6 @@ lambdaurl.Start(mux)
 | Function | Purpose |
 | --- | --- |
 | `Flow(world, executor)` | SQS Lambda handler that executes deliveries with `executor`, such as a `workflow.Registry` |
-| `RPC(world, options...)` | the RPC and stream endpoints under `Config.HTTPPrefix` |
 | `Webhook(world)` | the webhook endpoint; mount it at `worldkit.WebhookPath+"{token}"` (`/.well-known/workflow/v1/webhook/{token}`) |
 | `CreateTable(ctx, client, name)` | creates the table and waits until it is active |
 
@@ -74,8 +73,7 @@ lambdaurl.Start(mux)
 
 | Field | Meaning |
 | --- | --- |
-| `BaseURL` | Required. The app's public URL, without `/v1/workflow`, which webhook URLs are made under. See [webhooks](#webhooks). |
-| `HTTPPrefix` | Optional. Path `RPC(world)` serves the client endpoints under. Defaults to `/v1/workflow`; `/` is the root. |
+| `BaseURL` | Required. The app's public URL, which webhook URLs are made under. See [webhooks](#webhooks). |
 | `EncryptionKeys` | Optional. Dated root keys that encrypt runs' payloads, read from `WORKFLOW_AWS_ENCRYPTION_KEYS` when unset. See [encryption](#encryption). |
 | `EncryptionKeyFunc` | Optional. Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `TableName` | Required. DynamoDB table, laid out as `CreateTable` creates it. |
@@ -228,7 +226,7 @@ its `STARTHOOK` item records the refusal, and it returns a
 
 When a run's data is deleted, the run, step, event, hook and token items stay
 with their IDs, statuses, timestamps and attributes, the payloads in the run's
-`EVENT#` items are removed, and its streams' chunk items are deleted, leaving
+`EVENT#` items are removed, and its streams' chunk and writer items are deleted, leaving
 each `STREAM#` item empty and closed. The run's `expiredAt` is set first, so its
 payloads read as gone before they are deleted, and `dataPurged` is set last.
 
@@ -279,6 +277,7 @@ project only keys and `status`:
 | lock call | `RUN#<runID>` | `LOCKCALL#<correlationID>` |
 | stream state | `RUN#<runID>` | `STREAM#<base64url(name)>` |
 | stream chunk | `RUN#<runID>` | `CHUNK#<base64url(name)>#<index, 10 digits>` |
+| chunks a stream writer has stored | `RUN#<runID>` | `WRITER#<base64url(name)>#<writerID>` |
 | hook | `HOOK#<hookID>` | `META` |
 | hook disposal | `HOOK#<hookID>` | `DISPOSAL` |
 | token owner | `TOKEN#<token>` | `META` |
@@ -412,7 +411,8 @@ The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
   `Config.MaxLockConcurrency` (default 500) and at most `Config.MaxLockWaiters`
   (default 150) calls wait on a key; past them a call fails with `lock_failed`
   reason `concurrency_too_high` or `waitlist_full`. At both defaults the state
-  stays under 300 KB. A stream write holds at most 99 chunks.
+  stays under 300 KB. A stream write of more than 97
+  chunks takes several transactions, so readers may see part of it first.
 - **15-minute SQS delay.** Without `Scheduler`, a delivery is due at most an
   hour ahead, reached in 15-minute hops; a run whose timer is due later fails,
   and a longer redelivery waits in 15-minute hops.
@@ -475,16 +475,16 @@ execute-api endpoint, a named stage is part of it, as in
 `/prod/.well-known/...`, and through a custom domain, an API mapping's path
 is, as in `/payments/.well-known/...`. Include that prefix in `base_url`.
 `Webhook(world)` reads the token after
-`/.well-known/workflow/v1/webhook/`, so it serves any prefix. `RPC(world)`
-routes by path, so serve it with
-`http.StripPrefix("/payments", awsworld.RPC(world))`.
+`/.well-known/workflow/v1/webhook/`, and
+`remoteworld.Serve(world)` the method after `/rpc/`, so both serve any prefix.
 
 ## Security
 
 - `Flow` is an SQS event-source handler, not an HTTP handler. Attach it only
   through an event source mapping.
-- `RPC` and `Webhook` do not authenticate requests unless options such as
-  `rpc.WithClientToken` protect the client endpoints. Prefer an internal
+- A World served with `remoteworld.Serve` requires
+  [a token](/docs/worlds#protecting-a-served-world), but does not authorize single
+  workflows or runs. Prefer an internal
   Function URL with `AWS_IAM` auth or an API Gateway route with an IAM or JWT
   authorizer, and enforce workflow and run ownership there.
 - Webhooks at `/.well-known/workflow/v1/webhook/{token}` are authorized only by the token.

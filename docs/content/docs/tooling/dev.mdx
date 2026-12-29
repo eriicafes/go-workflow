@@ -17,7 +17,8 @@ import "github.com/eriicafes/go-workflow/workflowdev"
 
 `workflowdev.Web(baseURL)` returns a go-dev command that runs the
 [Workflow SDK web UI](/docs/tooling/web-ui) through `npx`, connected to the World
-served by `RPC(world)` at `baseURL`.
+served by `remoteworld.Serve(world)` at `baseURL`. It passes on
+`WORKFLOW_REMOTE_TOKEN`, which must be the token the World is served with.
 
 ```go
 workflowdev.Web("http://localhost:8080/v1/workflow")
@@ -64,7 +65,7 @@ dev.Cmd{
 ## Full example
 
 This runs an application on `:8080` that opens the World, runs the worker, and
-mounts `RPC(world)` under `/v1/workflow/`, along with the web UI connected to
+serves it under `/v1/workflow`, along with the web UI connected to
 it. It builds the app with the registration of marked workflow functions, checks them,
 and reloads on changes to `cmd` and `workflows`:
 

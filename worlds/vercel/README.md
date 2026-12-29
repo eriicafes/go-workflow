@@ -106,15 +106,14 @@ bridge.Start(vercelworld.Flow(world, workflow.Registered()))
 ```
 
 Build it with the `workflow` command, so `workflow.Registered()` holds the
-marked functions. `Webhook(world)` serves webhooks, and `RPC(world)` clients
-in other processes.
+marked functions. `Webhook(world)` serves webhooks, and
+`remoteworld.Serve(world)` serves the World to other processes.
 
 ## Configuration
 
 | Field | Meaning |
 | --- | --- |
 | `BaseURL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. Default `https://$VERCEL_URL`, the deployment's URL; required outside a deployment. |
-| `HTTPPrefix` | Path `RPC(world)` serves the client endpoints under. Default `/v1/workflow`; `/` is the root. |
 | `Topic` | Topic deliveries are published to. Empty publishes each to its queue's topic, as the Workflow SDK does, such as `__wkf_workflow_<workflow>`, which a trigger on `TriggerTopic` (`__wkf_workflow_*`) consumes. |
 | `QueueURL` | A Vercel Queues API root including `/api/v3` that every queue request goes to. Empty routes each message to its region's `https://<region>.vercel-queue.com/api/v3`, or with `Token` to the API proxy at `<BackendURL>/queues-proxy/api/v3`, naming the region in `x-vercel-queue-region`. See [regions](#regions). |
 | `Token`, `ProjectID`, `TeamID`, `Environment` | A Vercel access token and the project it acts in, for using the storage from outside a deployment. See [outside a deployment](#outside-a-deployment). |
@@ -132,7 +131,7 @@ such as a Next.js `route.go`, makes its context with
 `workflow.NewRequestContext`:
 
 ```go
-run, err := workflow.Start(workflow.NewRequestContext(r, client), input)
+run, err := workflow.Start(workflow.NewRequestContext(r, world), input)
 ```
 
 Without a request that brought a token, the World reads the file
@@ -172,8 +171,6 @@ over HTTP.
 
 - **`Flow(world, registry)`**: the Vercel Queues push consumer. It executes
   workflows and steps, and answers `?__health` as `worldkit.WithHealthCheck` does.
-- **`RPC(world, options...)`**: the RPC and stream endpoints under
-  `Config.HTTPPrefix`. Options such as `rpc.WithClientToken` protect them.
 - **`Webhook(world)`**: the token webhooks. Mount it at
   `/.well-known/workflow/v1/webhook/{token}` (`worldkit.WebhookPath+"{token}"`).
 
@@ -419,10 +416,8 @@ Where it differs, it is for one of these reasons:
 - **`Flow`** must be deployed only as a queue-triggered function. Vercel does
   not expose such functions publicly, so the handler does not authenticate
   deliveries.
-- **The client endpoints** (RPC and the stream socket) are unauthenticated
-  unless `RPC` is given `rpc.WithClientToken` or
-  `rpc.WithClientMiddleware`. Without them, keep them internal or put your
-  own authentication in front of them.
+- **A World served with `remoteworld.Serve`** requires
+  `WORKFLOW_REMOTE_TOKEN`'s token, or what its options say.
 - **Webhooks** are authorized only by the token in the URL.
 - **Storage** is reachable only with the deployment's OIDC token or a Vercel
   access token for the project.

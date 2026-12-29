@@ -71,7 +71,7 @@ reader, err := workflow.Reader(ctx, workflow.ReaderOptions{Name: "progress"})
 
 ## Reading outside a run
 
-A `Run` handle reads its run's streams from anywhere a Client is available:
+A `Run` handle reads its run's streams from anywhere a World is available:
 
 ```go
 run, err := workflow.GetRun[workflows.GenerateReportResult](ctx, runID)
@@ -340,8 +340,8 @@ the run it came from.
 Streams are stored as ordered chunks, with no exclusive writers. A writer
 stores its buffered chunks through the World's
 [`StreamWriteSession`](/docs/reference/worlds#streamer): over a socket held for the
-writer's lifetime where the World offers one, as the HTTP client and the Vercel
-World do, and otherwise one request per batch of chunks.
+writer's lifetime where the World offers one, as the remote and Vercel
+Worlds do, and otherwise one request per batch of chunks.
 
 Streams are stored under the Workflow SDK's names: a run's default stream is
 `strm_<ULID>_user`, from its `wrun_<ULID>` run ID, and a named stream adds `_`

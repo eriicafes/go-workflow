@@ -139,7 +139,7 @@ if err := world.Prepare(ctx); err != nil {
 	log.Fatal(err)
 }
 
-ctx = workflow.NewContext(ctx, workflow.NewClient(world))
+ctx = workflow.NewContext(ctx, world)
 run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "workflows"})
 if err != nil {
 	log.Fatal(err)
@@ -147,7 +147,7 @@ if err != nil {
 result, err := run.Value(ctx)
 ```
 
-`workflow.Start` needs only the workflow type and a Client in ctx. A `Run`
+`workflow.Start` needs only the workflow type and a World in ctx. A `Run`
 handle reads and controls the run with `Value`, `Status`, `Cancel`, and
 `WakeUp`, and `workflow.GetRun` returns the handle of an existing run by ID.
 
@@ -160,11 +160,14 @@ handle reads and controls the run with `Value`, `Status`, `Cancel`, and
 | [`worlds/vercel`](worlds/vercel) | Vercel workflow storage, Vercel Queues | `vercelworld.Flow` |
 | [`worlds/aws`](worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | `awsworld.Flow` |
 
-Every World package also exports `RPC(world)`, which serves the RPC endpoint
-that clients and the web UI use under `/v1/workflow`, or `Config.HTTPPrefix`,
-and `Webhook(world)`, which serves webhook requests; mount it at the Workflow
+`remoteworld.Serve(world)`, in [`worlds/remote`](worlds/remote), serves any
+World to other processes, behind the token `WORKFLOW_REMOTE_TOKEN` holds. Every
+World package also exports
+`Webhook(world)`, which serves webhook requests; mount it at the Workflow
 SDK's `/.well-known/workflow/v1/webhook/{token}`, `worldkit.WebhookPath+"{token}"`.
 `Flow` executes the deliveries of a World that delivers over HTTP or a queue.
+The local, Postgres and remote Worlds also export `Handler(world, executor)`,
+which serves both routes; mount it at `worldkit.BasePath`.
 `Config.BaseURL` is the app's public URL, such as `https://app.example.com`,
 which webhook URLs are made under. The local and Postgres Worlds default it to
 `http://localhost:$PORT`, or port 3000, the Vercel World to
@@ -186,8 +189,8 @@ if err := world.Start(ctx); err != nil {
 }
 
 mux := http.NewServeMux()
-mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()))
 log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
@@ -195,7 +198,7 @@ log.Fatal(http.ListenAndServe(":8081", mux))
 
 Runs are stored in Vercel's managed workflow storage and delivered through
 Vercel Queues, to the Workflow SDK's topics. Code that starts workflows passes
-the World to `workflow.NewClient`:
+the World to `workflow.NewContext` or `workflow.Middleware`:
 
 ```go
 world, err := vercelworld.New(vercelworld.Config{})
@@ -221,8 +224,8 @@ timers due later in hops of up to 23 hours.
 
 ### AWS
 
-Install `Flow` as the SQS handler of one Lambda function, and `RPC` and
-`Webhook` behind a Function URL of another. The [Terraform module](worlds/aws/terraform) creates
+Install `Flow` as the SQS handler of one Lambda function, and
+`remoteworld.Serve` and `Webhook` behind a Function URL of another. The [Terraform module](worlds/aws/terraform) creates
 the table, queues, scheduler group, and IAM policies, and
 `awsworld.CreateTable` creates the table for tests and DynamoDB Local.
 
@@ -235,9 +238,9 @@ if err != nil {
 // The queue consumer function.
 lambda.Start(awsworld.Flow(world, workflow.Registered()))
 
-// The client-facing function.
+// The app-facing function.
 mux := http.NewServeMux()
-mux.Handle("/v1/workflow/", awsworld.RPC(world))
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
 mux.Handle(worldkit.WebhookPath+"{token}", awsworld.Webhook(world))
 lambdaurl.Start(mux)
 ```
@@ -268,12 +271,17 @@ finishes. Each World's README describes how and when it deletes.
 ## Application and worker
 
 An application that only starts and reads runs needs the workflow types and a
-Client, not the workflow functions. `NewHTTPClient` talks to a World served by `RPC`, at
-the server's URL followed by the handler's prefix, and `Middleware` puts the
-client in every request context.
+World, not the workflow functions. `remoteworld.Connect` returns the World that
+`remoteworld.Serve` serves in the worker, at the URL it is mounted under without
+`/rpc`, and `Middleware` puts it in every request context. Both read their token
+from `WORKFLOW_REMOTE_TOKEN`; without one, a served World refuses every request.
 
 ```go
-client := workflow.NewHTTPClient("http://workflow-worker:8081/v1/workflow")
+client := rpc.NewClient("http://workflow-worker:8081/v1/workflow")
+world, err := remoteworld.Connect(ctx, client, remoteworld.Config{})
+if err != nil {
+	log.Fatal(err)
+}
 
 mux := http.NewServeMux()
 mux.HandleFunc("POST /reports", func(w http.ResponseWriter, r *http.Request) {
@@ -285,7 +293,7 @@ mux.HandleFunc("POST /reports", func(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	w.Write([]byte(run.ID()))
 })
-log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, client)))
+log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, world)))
 ```
 
 [`examples/basic`](examples/basic) has the full application with a worker for
@@ -613,7 +621,8 @@ The [`workflowdev`](workflowdev) package integrates with
 [go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Package` builds a
 process with the registration, `workflowdev.Check` runs the analyzer before
 every start or reload, and `workflowdev.Web` runs the Workflow
-SDK web UI against a World served by `RPC`. The web UI needs the Workflow SDK
+SDK web UI against a World served by `remoteworld.Serve`, sending the
+`WORKFLOW_REMOTE_TOKEN` of its environment. The web UI needs the Workflow SDK
 CLI and `@eriicafes/workflow-world-remote`, installed in the directory go-dev runs from.
 
 ```sh

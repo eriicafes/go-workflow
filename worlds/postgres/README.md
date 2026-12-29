@@ -19,8 +19,8 @@ if err := world.Start(ctx); err != nil {
 }
 
 mux := http.NewServeMux()
-mux.Handle("/v1/workflow/", postgresworld.RPC(world))
-mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()))
 log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
@@ -31,11 +31,11 @@ process that only starts and reads runs need not call it.
 
 With a nil executor, the World posts each delivery to the app's flow route at
 `Config.FlowURL` (default `worldkit.FlowPath` under `http://localhost:$PORT`), which
-`Flow(world, workflow.Registered())` serves at `worldkit.FlowPath`.
+`Handler(world, workflow.Registered())` serves, mounted at `worldkit.BasePath`.
 
-When the application and worker share a process, pass the world directly to
-`workflow.NewClient`. When they are separate, serve `RPC(world)` from the
-worker and use `workflow.NewHTTPClient(workerURL)` in the application, or
+When the application and worker share a process, pass the World directly to
+`workflow.Middleware`. When they are separate, serve it from the worker with
+`remoteworld.Serve(world)` and use `remoteworld.Connect` in the application, or
 open the same database from both.
 
 The tables are world-postgres's, in `Config.Schema` (default `workflow`).
