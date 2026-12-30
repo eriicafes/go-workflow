@@ -47,7 +47,8 @@ const (
 
 // EventsSubscribe pushes the run's events after afterSlot over the backend's
 // events socket. The socket is reachable with a deployment's OIDC token only,
-// so through the API proxy the feed reports itself down at once.
+// so through the API proxy, or with WORKFLOW_EVENTS_TRANSPORT=http, the feed
+// reports itself down at once.
 func (w *World) EventsSubscribe(ctx context.Context, runID worlds.RunID, afterSlot uint64, onEvent func(worlds.Event), onError func(error)) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	feed := &eventsFeed{world: w, runID: runID, lastSlot: afterSlot, onEvent: onEvent, onError: onError, cancel: cancel}
@@ -103,6 +104,10 @@ func (f *eventsFeed) run(ctx context.Context, afterSlot uint64) {
 	w := f.world
 	if w.api.proxy {
 		f.fail(errors.New("workflow/vercel: the events socket needs a deployment's OIDC token"))
+		return
+	}
+	if w.noEventsSocket {
+		f.fail(errors.New("workflow/vercel: WORKFLOW_EVENTS_TRANSPORT=http turns the events socket off"))
 		return
 	}
 	target, err := eventsSocketURL(w.api.baseURL, f.runID)

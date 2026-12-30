@@ -2,6 +2,7 @@ package vercelworld
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -86,5 +87,29 @@ func TestEventsFeedReportsAnUnavailableSocket(t *testing.T) {
 	case <-recorder.failed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the feed did not report the declined socket")
+	}
+}
+
+func TestEventsTransportTurnsTheFeedOff(t *testing.T) {
+	for value, off := range map[string]bool{"": false, "ws": false, "http": true, " HTTP ": true} {
+		t.Setenv("WORKFLOW_EVENTS_TRANSPORT", value)
+		all, _, _ := newWorlds(t, 1)
+		if all[0].noEventsSocket != off {
+			t.Errorf("WORKFLOW_EVENTS_TRANSPORT=%q: off %v, want %v", value, !off, off)
+		}
+		if !off {
+			continue
+		}
+		recorder := newFeedRecorder()
+		unsubscribe := all[0].EventsSubscribe(context.Background(), worlds.NewRunID(), 0, recorder.onEvent, recorder.onError)
+		select {
+		case <-recorder.failed:
+			if !strings.Contains(recorder.err.Error(), "WORKFLOW_EVENTS_TRANSPORT") {
+				t.Errorf("feed failed with %v", recorder.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("the feed did not report itself off")
+		}
+		unsubscribe()
 	}
 }

@@ -182,6 +182,9 @@ type World struct {
 	// streamsOverHTTP keeps stream writes on HTTP, set by
 	// WORKFLOW_STREAMS_TRANSPORT=http.
 	streamsOverHTTP bool
+	// noEventsSocket turns the events feed off, set by
+	// WORKFLOW_EVENTS_TRANSPORT=http.
+	noEventsSocket bool
 	// apiURL is the root of Vercel's API, vercelAPIURL outside tests.
 	apiURL string
 }
@@ -260,6 +263,7 @@ func New(config Config) (*World, error) {
 			userAgent: userAgent,
 		},
 		streamsOverHTTP: strings.EqualFold(strings.TrimSpace(os.Getenv("WORKFLOW_STREAMS_TRANSPORT")), "http"),
+		noEventsSocket:  strings.EqualFold(strings.TrimSpace(os.Getenv("WORKFLOW_EVENTS_TRANSPORT")), "http"),
 	}
 	world.api.oidc = world.oidcToken
 	if world.api.proxy {
