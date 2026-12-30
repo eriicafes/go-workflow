@@ -1,5 +1,11 @@
 # go-workflow
 
+## 0.14.1
+
+### Patch Changes
+
+- c143015: The Local World keeps its read connections open, so concurrent runs are faster.
+
 ## 0.14.0
 
 ### Minor Changes
