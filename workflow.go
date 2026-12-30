@@ -764,9 +764,10 @@ type StartOptions struct {
 	// AllowReservedAttributes permits keys in Attributes that start with "$",
 	// which are reserved for framework and library code.
 	AllowReservedAttributes bool
-	// NoArgumentCompression stores the run's input uncompressed, for input
-	// that does not compress, such as media or encrypted bytes.
-	NoArgumentCompression bool
+	// CompressArguments is whether the run's input is stored compressed. Set
+	// it to false for input that does not compress, such as media or encrypted
+	// bytes. Nil is true.
+	CompressArguments *bool
 	// Region is the region the run's data lives in and its deliveries are
 	// routed to, one of the World's regions. Only a World that implements
 	// worlds.RegionalRunIDs uses it, and others ignore it.
@@ -890,7 +891,7 @@ func (options StartOptions) settings() (startSettings, error) {
 		HookRetention:           hookRetention,
 		HookMetadata:            hookMetadata,
 		Attributes:              options.Attributes,
-		NoCompression:           options.NoArgumentCompression,
+		NoCompression:           options.CompressArguments != nil && !*options.CompressArguments,
 		AllowReservedAttributes: options.AllowReservedAttributes,
 		SpecVersion:             options.SpecVersion,
 		SpeculativeDecisions:    options.AllowSpeculativeDecisions,

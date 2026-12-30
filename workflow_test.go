@@ -863,7 +863,7 @@ func TestStartOptions(t *testing.T) {
 		Retention:               workflow.RetainNone,
 		Attributes:              map[string]string{"tier": "gold", worlds.RetentionAttribute: "default"},
 		AllowReservedAttributes: true,
-		NoArgumentCompression:   true,
+		CompressArguments:       new(false),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -79,7 +79,7 @@ run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "workflows"}, wo
 | `Region` | The region the run's data lives in and its deliveries go to, one of the World's regions. Only a World that implements `worlds.RegionalRunIDs` uses it; others ignore it. |
 | `Namespace` | The [queue namespace](/docs/worlds#queue-namespaces) of the deployment the run starts on. Empty uses `WORKFLOW_QUEUE_NAMESPACE`. The run records it, so its later messages travel on it. |
 | `ReplayedFromRunID` | The run this run replays, `wrun_` and a ULID. It is recorded in the run's `ExecutionContext`, so the Workflow web UI links the replay to its source. Otherwise `Start` returns `workflow.ErrStartOptionsInvalid`. |
-| `NoArgumentCompression` | Stores the run's input uncompressed, for input that does not compress, such as media or encrypted bytes. |
+| `CompressArguments` | Whether the run's input is stored compressed, true by default. Set it to false for input that does not compress, such as media or encrypted bytes. |
 
 A child run takes its options beside the attributes that link it to its
 parent.

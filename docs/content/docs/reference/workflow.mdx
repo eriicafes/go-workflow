@@ -286,7 +286,7 @@ type StartOptions struct {
 	Retention               Retention         // RetainDefault or RetainNone
 	Attributes              map[string]string // the run's initial attributes
 	AllowReservedAttributes bool              // allow $ keys in Attributes
-	NoArgumentCompression   bool              // store the input uncompressed
+	CompressArguments       *bool             // false stores the input uncompressed
 	Region                  Region            // used by a World that implements RegionalRunIDs
 	Hook                    *StartHook        // a hook created with the run
 	Namespace               string            // the queue namespace the run's messages travel on
