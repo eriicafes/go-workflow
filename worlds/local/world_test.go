@@ -33,7 +33,7 @@ func TestConformance(t *testing.T) {
 func TestConformanceDelivery(t *testing.T) {
 	t.Parallel()
 	testingworld.ConformanceDelivery(t, func(t *testing.T, executor worlds.Executor) worlds.World {
-		return startWorld(t, Config{DataDir: t.TempDir(), DisableRecoverActiveRuns: true}, executor)
+		return startWorld(t, Config{DataDir: t.TempDir(), RecoverActiveRuns: new(false)}, executor)
 	})
 }
 
@@ -50,7 +50,7 @@ func TestConformanceShared(t *testing.T) {
 func TestWorldVectors(t *testing.T) {
 	t.Parallel()
 	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
-		return startWorld(t, Config{DataDir: t.TempDir(), DisableRecoverActiveRuns: true, Now: now}, nil)
+		return startWorld(t, Config{DataDir: t.TempDir(), RecoverActiveRuns: new(false), Now: now}, nil)
 	}, nil)
 }
 
@@ -176,7 +176,7 @@ func TestPersistsAcrossReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reopened := startWorld(t, Config{DataDir: dir, DisableRecoverActiveRuns: true}, nil)
+	reopened := startWorld(t, Config{DataDir: dir, RecoverActiveRuns: new(false)}, nil)
 	run, err := reopened.RunsGet(ctx, worlds.RunsGetInput{RunID: runPersist})
 	if err != nil || run.Status != worlds.StatusRunning || string(run.Input) != `"in"` || run.Attributes["k"] != "v" {
 		t.Fatalf("run = %#v err=%v", run, err)
@@ -459,7 +459,7 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	if _, err := world.Queue(ctx, queued(runID, worlds.WorkflowName[doubleInput](), time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	other := startWorld(t, Config{DataDir: dir, Tag: "theirs", DisableRecoverActiveRuns: true}, nil)
+	other := startWorld(t, Config{DataDir: dir, Tag: "theirs", RecoverActiveRuns: new(false)}, nil)
 	otherID := worlds.NewRunID()
 	if _, err := other.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: otherID, WorkflowName: worlds.WorkflowName[doubleInput](), Input: input}); err != nil {
 		t.Fatal(err)

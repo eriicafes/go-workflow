@@ -64,7 +64,7 @@ mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 | `MaxLockWaiters` | 100,000 | The most calls that may wait on one lock key. A call that would wait beyond it fails with `lock_failed` reason `waitlist_full`. |
 | `MaxLockConcurrency` | no maximum | The most concurrency a lock call may ask for. A call asking for more fails with `lock_failed` reason `concurrency_too_high`. |
 | `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and `Open` releases what a stopped process left. |
-| `DisableRecoverActiveRuns` | false | Leaves the active runs alone when the World opens. See [Restart recovery](#restart-recovery). |
+| `RecoverActiveRuns` | `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS`, or true | Whether opening the World queues its active runs again. See [Restart recovery](#restart-recovery). |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to `time.Now`. |
 
@@ -241,8 +241,9 @@ The queue is in memory, so a restart loses every message a run had queued.
 3. Each of its open waits due within about 24.8 days gets a backstop wake,
    keyed `recovery-wait:<run>:<wait>:<resumeAt ms>`.
 
-Set `DisableRecoverActiveRuns` for a process, such as a script, that should not take over
-runs.
+Set `RecoverActiveRuns` to `new(false)`, or `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS=0`,
+in a process that opens the directory beside the one running its workflows.
+Recovery there would release steps that are still running.
 
 ## Waiting
 

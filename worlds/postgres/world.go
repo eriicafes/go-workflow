@@ -143,9 +143,6 @@ type Config struct {
 	// World with workers releases what a stopped process left. Zero releases
 	// everything in the run's end.
 	MaxRunEndRecords int
-	// DisableRecoverActiveRuns leaves the active runs alone when the World
-	// opens, rather than queueing a flow for each of them again.
-	DisableRecoverActiveRuns bool
 	// DeploymentID pins each run to the deployment that started it: the
 	// World then executes only the deliveries of its own deployment's runs,
 	// and leaves those of others to their Worlds. It holds letters, digits, ".",
@@ -227,12 +224,12 @@ var (
 
 // Open connects to the database, migrates its schema, and starts the World's
 // workers when it has any (see Config.Executor, Config.BaseURL and
-// Config.SkipWorkers). They queue a flow for every active run unless
-// Config.DisableRecoverActiveRuns, so a run whose process exited before it
-// queued the run's delivery resumes, then deliver until Close, and enforce
-// Config.DataRetention and Config.MetadataRetention. Runs parked on a hook or
-// a wait are left alone. Any number of Worlds in any number of processes may
-// share one database, and each delivery runs in one of them at a time.
+// Config.SkipWorkers). They queue a flow for every active run, so a run whose
+// process exited before it queued the run's delivery resumes, then deliver
+// until Close, and enforce Config.DataRetention and Config.MetadataRetention.
+// Runs parked on a hook or a wait are left alone. Any number of Worlds in any
+// number of processes may share one database, and each delivery runs in one of
+// them at a time.
 //
 // Workers that post to a server on this machine start once it accepts
 // connections, so the World may open before the app listens.
@@ -353,11 +350,9 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 	default:
 		world.execute = world.post
 	}
-	if !config.DisableRecoverActiveRuns {
-		if err := world.recoverActiveRuns(openCtx); err != nil {
-			world.Close()
-			return nil, fmt.Errorf("workflow/postgres: recover active runs: %w", err)
-		}
+	if err := world.recoverActiveRuns(openCtx); err != nil {
+		world.Close()
+		return nil, fmt.Errorf("workflow/postgres: recover active runs: %w", err)
 	}
 	world.workers.Go(func() {
 		if config.Executor != nil || waitForLoopback(ctx, baseURL) {

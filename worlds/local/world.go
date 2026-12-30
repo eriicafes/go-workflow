@@ -81,9 +81,11 @@ type Config struct {
 	// Open releases what a stopped process left. Zero releases
 	// everything in the run's end.
 	MaxRunEndRecords int
-	// DisableRecoverActiveRuns leaves the active runs of the World's tag
-	// alone when it opens, rather than queueing each of them again.
-	DisableRecoverActiveRuns bool
+	// RecoverActiveRuns is whether opening the World queues each active run
+	// of its tag again. Turn it off in a process that opens the directory
+	// beside the one running its workflows. Nil uses
+	// WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS, or true.
+	RecoverActiveRuns *bool
 	// DeploymentID is the deployment the World reports: runs started without
 	// one record it, and with DeploymentAffinity their deliveries are
 	// addressed to it. Empty uses "dpl_local".
@@ -149,7 +151,7 @@ var (
 
 // Open opens the database in Config.DataDir, creating it when there is none,
 // begins delivering queued work in the background, and queues every active
-// run of the World's tag again unless Config.DisableRecoverActiveRuns: the
+// run of the World's tag again unless Config.RecoverActiveRuns is false: the
 // queue is in memory, so a restart lost their messages. Deliveries posted
 // before the app serves its flow route are posted again until it does.
 //
@@ -196,7 +198,7 @@ func Open(ctx context.Context, config Config) (*World, error) {
 	}
 	world.parent = context.WithoutCancel(ctx)
 	world.ctx, world.cancel = context.WithCancel(world.parent)
-	if !config.DisableRecoverActiveRuns {
+	if recoversActiveRuns(config.RecoverActiveRuns) {
 		if err := world.recoverActiveRuns(ctx); err != nil {
 			_ = world.Close()
 			return nil, err

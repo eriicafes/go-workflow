@@ -223,7 +223,7 @@ func openSDKWorldWith(t *testing.T, config Config, executor func(*World) testExe
 // writer opens a World on dir for writing runs, which delivers nothing.
 func writer(t *testing.T, dir, tag string) *World {
 	t.Helper()
-	return openSDKWorld(t, Config{DataDir: dir, Tag: tag, DisableRecoverActiveRuns: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+	return openSDKWorld(t, Config{DataDir: dir, Tag: tag, RecoverActiveRuns: new(false)}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 }
@@ -425,7 +425,7 @@ func TestSDKReleaseOrphanedStepsWithoutRecovery(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	world := restart(t, Config{DataDir: dir, DisableRecoverActiveRuns: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+	world := restart(t, Config{DataDir: dir, RecoverActiveRuns: new(false)}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	expectTypes(t, "step before the release", stepEventTypes(t, world, runID, "step_inline"), worlds.EventTypeStepStarted)
@@ -448,7 +448,7 @@ func TestSDKRecoveryLeavesAStepStartedSinceBootAlone(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	world := restart(t, Config{DataDir: dir, DisableRecoverActiveRuns: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+	world := restart(t, Config{DataDir: dir, RecoverActiveRuns: new(false)}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	// A delivery in this process starts another inline step before the run
@@ -472,7 +472,7 @@ func TestSDKRecoveryLeavesTheStepsOfAFinishedRunAlone(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	world := restart(t, Config{DataDir: dir, DisableRecoverActiveRuns: true}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+	world := restart(t, Config{DataDir: dir, RecoverActiveRuns: new(false)}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	if err := world.releaseOrphanedSteps(ctx, runID); err != nil {
@@ -615,15 +615,39 @@ func TestSDKRecoveryKeepsItsTagAcrossManyRuns(t *testing.T) {
 }
 
 // SDK: packages/world-local/src/reenqueue.test.ts > re-enqueue active runs on start > skips startup recovery when recoverActiveRuns is false
-func TestSDKDisableRecoverActiveRunsQueuesNothing(t *testing.T) {
+func TestSDKRecoverActiveRunsOffQueuesNothing(t *testing.T) {
 	dir := t.TempDir()
 	world := writer(t, dir, "")
 	createRun(t, world, "myWorkflow")
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if got := recoveredRuns(t, Config{DataDir: dir, DisableRecoverActiveRuns: true}, 0); len(got) != 0 {
+	if got := recoveredRuns(t, Config{DataDir: dir, RecoverActiveRuns: new(false)}, 0); len(got) != 0 {
 		t.Fatalf("recovered %v", got)
+	}
+}
+
+// TestRecoverActiveRunsSetting checks the config decides over the variable,
+// and an unknown value of the variable leaves recovery on.
+func TestRecoverActiveRunsSetting(t *testing.T) {
+	for _, test := range []struct {
+		configured *bool
+		env        string
+		want       bool
+	}{
+		{want: true},
+		{env: "1", want: true},
+		{env: "true", want: true},
+		{env: "other", want: true},
+		{env: "0"},
+		{env: "FALSE"},
+		{configured: new(false), env: "1"},
+		{configured: new(true), env: "0", want: true},
+	} {
+		t.Setenv("WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS", test.env)
+		if got := recoversActiveRuns(test.configured); got != test.want {
+			t.Errorf("recovers with %v and %q = %v, want %v", test.configured, test.env, got, test.want)
+		}
 	}
 }
 

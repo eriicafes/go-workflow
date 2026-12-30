@@ -56,7 +56,7 @@ func queueWorld(t *testing.T, config Config, execute testExecutor) *World {
 	if config.DataDir == "" {
 		config.DataDir = t.TempDir()
 	}
-	config.DisableRecoverActiveRuns = true
+	config.RecoverActiveRuns = new(false)
 	return openSDKWorld(t, config, execute)
 }
 

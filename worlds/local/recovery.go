@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
@@ -24,6 +26,16 @@ const orphanedStepMessage = "The process running this step exited before it fini
 // queued for, the longest timer delay. A later wait is re-armed by the run's
 // recovery flow alone.
 const maxBackstopDelay = 2147483647 * time.Millisecond
+
+// recoversActiveRuns reports whether to recover the active runs: configured,
+// WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS unless it is neither on nor off, or true.
+func recoversActiveRuns(configured *bool) bool {
+	if configured != nil {
+		return *configured
+	}
+	value := os.Getenv("WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS")
+	return value != "0" && !strings.EqualFold(value, "false")
+}
 
 // recoverActiveRuns queues every active run of the World's own tag again:
 // the queue is in memory, so a restart lost every message a run had queued.

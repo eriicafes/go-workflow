@@ -204,7 +204,7 @@ func cpuTime(t *testing.T) time.Duration {
 //
 // SDK: packages/world-local/src/stream-idle-readers.test.ts > an idle reader costs the same at the tail of a long stream as of a short one
 func TestSDKIdleStreamReaderCostsTheSameOnALongStream(t *testing.T) {
-	world := startWorld(t, Config{DataDir: t.TempDir(), DisableRecoverActiveRuns: true}, nil)
+	world := startWorld(t, Config{DataDir: t.TempDir(), RecoverActiveRuns: new(false)}, nil)
 	short := idleReaderCPU(t, world, "short", 100)
 	long := idleReaderCPU(t, world, "long", 20_000)
 	// Against the same measurement on a short stream, so the bound does not
@@ -222,7 +222,7 @@ func TestSDKTaggedStreamersShareNames(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
-	config := Config{DataDir: dir, Tag: "vitest-x", DisableRecoverActiveRuns: true}
+	config := Config{DataDir: dir, Tag: "vitest-x", RecoverActiveRuns: new(false)}
 	first, second := startWorld(t, config, nil), startWorld(t, config, nil)
 	for i := range 10 {
 		runID := worlds.NewRunID()

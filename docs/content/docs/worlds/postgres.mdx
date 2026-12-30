@@ -58,7 +58,6 @@ it open on `Close`.
 | `MaxLockWaiters` | 100,000 | The most calls that may wait on one lock key. A call that would wait beyond it fails with `lock_failed` reason `waitlist_full`. |
 | `MaxLockConcurrency` | no maximum | The most concurrency a lock call may ask for. A call asking for more fails with `lock_failed` reason `concurrency_too_high`. |
 | `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and a World with workers releases what a stopped process left, once a minute. |
-| `DisableRecoverActiveRuns` | false | Leaves active runs alone when the World opens. See [recovery](#recovery). |
 | `DeploymentID` | `WORKFLOW_POSTGRES_DEPLOYMENT_ID`, or unpinned | Pins each run to the deployment that started it: the World then executes only the deliveries of its own deployment's runs. |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to the database's clock and `time.Now`. |
@@ -94,9 +93,9 @@ encrypted.
 ## Entry points
 
 - **`Open(ctx, config)`**: a World whose workers, when it has any, recover the
-  active runs unless `Config.DisableRecoverActiveRuns` (see
-  [recovery](#recovery)), then execute deliveries and enforce retention until
-  `Close`, which waits for in-flight deliveries. `ctx` bounds only the opening.
+  active runs (see [recovery](#recovery)), then execute deliveries and enforce
+  retention until `Close`, which waits for in-flight deliveries. `ctx` bounds
+  only the opening.
   The first of these decides what the workers do:
   1. With `SkipWorkers` or `WORKFLOW_POSTGRES_SKIP_WORKERS=1`, there are none.
   2. With `Executor`, they execute deliveries in process.
@@ -240,8 +239,7 @@ make duplicate deliveries inert.
 
 `Open` queues a flow for every pending or running run before the workers claim
 anything, so a run whose process exited before it queued the run's delivery
-resumes. A World without workers recovers nothing, and
-`Config.DisableRecoverActiveRuns` turns recovery off.
+resumes. A World without workers recovers nothing.
 
 Recovery covers the runs created with the World's job prefix, its deployment
 included. It leaves out a running run that is parked: one of spec 2 or later with

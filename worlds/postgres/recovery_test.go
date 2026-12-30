@@ -150,7 +150,7 @@ func TestRecoveryLeavesOtherAppsRuns(t *testing.T) {
 }
 
 // TestOpenRecoversActiveRuns checks a World with workers delivers a flow to
-// each active run as it opens, and Config.DisableRecoverActiveRuns leaves them alone.
+// each active run as it opens, and one with SkipWorkers leaves them alone.
 func TestOpenRecoversActiveRuns(t *testing.T) {
 	t.Parallel()
 	for _, skip := range []bool{false, true} {
@@ -163,7 +163,7 @@ func TestOpenRecoversActiveRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		delivered := make(chan worlds.RunID, 1)
-		openWorld(t, pool, Config{DisableRecoverActiveRuns: skip, Executor: executorAdapter(func(_ context.Context, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+		openWorld(t, pool, Config{SkipWorkers: skip, Executor: executorAdapter(func(_ context.Context, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 			delivered <- message.RunID()
 			return worlds.QueueHandlerResult{}, nil
 		})})
