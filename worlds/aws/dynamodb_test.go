@@ -59,6 +59,9 @@ func TestAttributes(t *testing.T) {
 	if _, ok := item["empty"]; ok {
 		t.Fatal("empty string stored")
 	}
+	if value := avb(nil).(*ddb.AttributeValueMemberB).Value; value == nil {
+		t.Fatal("nil bytes are sent as null")
+	}
 	if _, ok := item["nobytes"]; ok {
 		t.Fatal("nil bytes stored")
 	}

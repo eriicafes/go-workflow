@@ -277,7 +277,14 @@ func avn(value int64) ddb.AttributeValue {
 	return &ddb.AttributeValueMemberN{Value: strconv.FormatInt(value, 10)}
 }
 
-func avb(value []byte) ddb.AttributeValue { return &ddb.AttributeValueMemberB{Value: value} }
+// avb returns a binary attribute. The SDK sends nil bytes as null, which
+// DynamoDB refuses, so they are stored as empty.
+func avb(value []byte) ddb.AttributeValue {
+	if value == nil {
+		value = []byte{}
+	}
+	return &ddb.AttributeValueMemberB{Value: value}
+}
 
 func avbool(value bool) ddb.AttributeValue { return &ddb.AttributeValueMemberBOOL{Value: value} }
 
