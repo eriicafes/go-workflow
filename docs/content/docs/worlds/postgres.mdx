@@ -43,6 +43,7 @@ it open on `Close`.
 | `PublicURL` | `WORKFLOW_PUBLIC_URL`, `https://$VERCEL_URL`, or `http://localhost:$PORT`, port 3000 by default | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
 | `SkipWorkers` | `WORKFLOW_POSTGRES_SKIP_WORKERS=1` | Runs no workers in this process, whatever `Executor` and `BaseURL` are. |
 | `Pool` | none | A connection pool to use in place of `ConnectionString`'s, which `Close` leaves open. |
+| `MaxPoolSize` | `WORKFLOW_POSTGRES_MAX_POOL_SIZE`, the connection string's `pool_max_conns`, or 10 | The most connections the World's own pool opens, beside one that listens for notifications. Raise it with `QueueConcurrency`. |
 | `EncryptionKeys` | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, or none | Dated root keys that encrypt runs' payloads. See [encryption](#encryption). |
 | `EncryptionKeyForRun` | none | Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
 | `ConnectionString` | `WORKFLOW_POSTGRES_URL`, or `DATABASE_URL` | Connection string. |
@@ -52,6 +53,7 @@ it open on `Close`.
 | `HookRetentionLimit` | `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `PollInterval` | `WORKFLOW_POSTGRES_POLL_INTERVAL_MS`, or 500 ms | Longest sleep of the delivery loop and waiters when no notification arrives. |
 | `QueueConcurrency` | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`, or 50 | Deliveries a World with workers executes at once. A step that waits for a child run holds its delivery meanwhile, so a low limit starves workflows that fan out. |
+| `ShutdownGrace` | `WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS`, or 5 s | How long `Close` lets deliveries in flight finish before it cancels them and leaves them to other workers. Negative, or 0 in the variable, cancels them at once. |
 | `JobLockStale` | `WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS`, or 5 min | How long a delivery's job lock may go unrenewed before another process delivers it. A process renews the locks of what it executes, so it only bounds how quickly a crashed process's delivery is retried. Negative, or 0 in the variable, neither renews nor releases locks. |
 | `DataRetention` | `WORKFLOW_POSTGRES_DATA_RETENTION_DAYS`, or keep | How long after a run finishes its data is deleted. See [retention](#retention). |
 | `MetadataRetention` | `WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS`, or keep | How long after a run finishes the run and every row of it are deleted. See [retention](#retention). |

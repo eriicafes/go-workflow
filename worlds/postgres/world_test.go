@@ -246,6 +246,106 @@ func executeOnceStep(_ context.Context, n int) (int, error) {
 	return n * 2, nil
 }
 
+// TestPoolSize checks what bounds the World's own pool.
+func TestPoolSize(t *testing.T) {
+	const url = "postgres://localhost:1/none"
+	for _, test := range []struct {
+		name, url, env string
+		configured     int
+		want           int32
+	}{
+		{name: "default", url: url, want: 10},
+		{name: "connection string", url: url + "?pool_max_conns=7", want: 7},
+		{name: "variable", url: url + "?pool_max_conns=7", env: "20", want: 20},
+		{name: "configured", url: url, env: "20", configured: 30, want: 30},
+		{name: "invalid variable", url: url, env: "many", want: 10},
+	} {
+		t.Setenv("WORKFLOW_POSTGRES_MAX_POOL_SIZE", test.env)
+		pool, err := openPool(context.Background(), test.url, test.configured)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.Close()
+		if got := pool.Config().MaxConns; got != test.want {
+			t.Errorf("%s: pool size = %d, want %d", test.name, got, test.want)
+		}
+	}
+}
+
+// TestShutdownGraceDefault checks the variable's grace, 0 included.
+func TestShutdownGraceDefault(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": 5 * time.Second, "0": 0, "250": 250 * time.Millisecond, "-1": 5 * time.Second, "soon": 5 * time.Second} {
+		t.Setenv("WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS", value)
+		if got := shutdownGraceEnv(); got != want {
+			t.Errorf("grace with %q = %v, want %v", value, got, want)
+		}
+	}
+}
+
+// TestCloseLetsDeliveriesFinish checks Close waits for a delivery within the
+// shutdown grace, and cancels one that outlives it and releases its job.
+func TestCloseLetsDeliveriesFinish(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		grace    time.Duration
+		finishes bool
+	}{
+		{name: "within the grace", grace: 30 * time.Second, finishes: true},
+		{name: "past the grace", grace: 50 * time.Millisecond},
+		{name: "no grace", grace: -1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			url, schema := testSchema(t)
+			pool := testPool(t, url, schema)
+			started, finish := make(chan struct{}), make(chan struct{})
+			outcome := make(chan error, 1)
+			world := openWorld(t, pool, Config{ShutdownGrace: test.grace, Executor: executorAdapter(func(ctx context.Context, _ worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+				close(started)
+				select {
+				case <-finish:
+				case <-ctx.Done():
+				}
+				outcome <- ctx.Err()
+				return worlds.QueueHandlerResult{}, ctx.Err()
+			})})
+			if _, err := world.Queue(context.Background(), flowInput("wrun_closing", worlds.QueueOptions{})); err != nil {
+				t.Fatal(err)
+			}
+			<-started
+			closed := make(chan struct{})
+			go func() {
+				world.Close()
+				close(closed)
+			}()
+			if test.finishes {
+				select {
+				case <-closed:
+					t.Fatal("Close did not wait for the delivery")
+				case <-time.After(200 * time.Millisecond):
+				}
+				close(finish)
+			}
+			select {
+			case <-closed:
+			case <-time.After(20 * time.Second):
+				t.Fatal("Close did not return")
+			}
+			if err := <-outcome; (err == nil) != test.finishes {
+				t.Errorf("delivery ended with %v", err)
+			}
+			var left, locked int
+			if err := pool.QueryRow(context.Background(), `SELECT count(*), count(locked_at) FROM _private_jobs`).Scan(&left, &locked); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]int{true: 0, false: 1}[test.finishes]; left != want || locked != 0 {
+				t.Errorf("jobs left = %d, %d locked; want %d released", left, locked, want)
+			}
+		})
+	}
+}
+
 // TestStartWorkersExecuteOnce runs two workers in separate Worlds over
 // separate pools and checks every step executes exactly once.
 func TestStartWorkersExecuteOnce(t *testing.T) {

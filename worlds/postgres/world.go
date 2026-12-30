@@ -43,6 +43,10 @@ const (
 	defaultJobPrefix = "workflow_"
 	// defaultJobLockStale is Config.JobLockStale's default.
 	defaultJobLockStale = 5 * time.Minute
+	// defaultMaxPoolSize is Config.MaxPoolSize's default.
+	defaultMaxPoolSize = 10
+	// defaultShutdownGrace is Config.ShutdownGrace's default.
+	defaultShutdownGrace = 5 * time.Second
 )
 
 // keyList is the Postgres World's root key list scheme, as the SDK's
@@ -73,6 +77,11 @@ type Config struct {
 	// Pool is a connection pool to use in place of ConnectionString's. The
 	// caller keeps owning it, so Close does not close it.
 	Pool *pgxpool.Pool
+	// MaxPoolSize is the most connections the World's own pool opens, beside
+	// one that listens for notifications. Zero uses
+	// WORKFLOW_POSTGRES_MAX_POOL_SIZE, the connection string's
+	// pool_max_conns, or 10.
+	MaxPoolSize int
 	// Schema is the schema the World's tables live in, created when missing.
 	// Empty uses workflow.
 	Schema string
@@ -94,6 +103,10 @@ type Config struct {
 	// QueueConcurrency is the most deliveries the World executes at once
 	// Zero uses WORKFLOW_POSTGRES_WORKER_CONCURRENCY, or 50.
 	QueueConcurrency int
+	// ShutdownGrace is how long Close lets the deliveries in flight finish
+	// before it cancels them. Zero uses WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS,
+	// or 5 seconds, and a negative value cancels them at once.
+	ShutdownGrace time.Duration
 	// JobLockStale is how long the lock of a delivery may go unrenewed
 	// before another process releases it for redelivery. A process renews the
 	// locks of the deliveries it executes, so it only bounds how soon a crashed
@@ -184,6 +197,7 @@ type World struct {
 	interval      time.Duration
 	concurrency   int
 	jobLockStale  time.Duration
+	shutdownGrace time.Duration
 	// appPrefix is Config.JobPrefix: the scope of the World's rate limit and
 	// lock keys, and of its retention. jobPrefix adds the deployment when each
 	// has its own workers, and flowsTask is the task the World's workers take
@@ -247,7 +261,7 @@ func Open(ctx context.Context, config Config) (*World, error) {
 	if url == "" {
 		return nil, errors.New("workflow/postgres: Config.ConnectionString or Config.Pool is required")
 	}
-	pool, err := pgxpool.New(ctx, url)
+	pool, err := openPool(ctx, url, config.MaxPoolSize)
 	if err != nil {
 		return nil, fmt.Errorf("workflow/postgres: open: %w", err)
 	}
@@ -258,6 +272,25 @@ func Open(ctx context.Context, config Config) (*World, error) {
 	}
 	world.ownsPool = true
 	return world, nil
+}
+
+// openPool opens a pool of at most size connections, or for zero as many as
+// Config.MaxPoolSize documents.
+func openPool(ctx context.Context, url string, size int) (*pgxpool.Pool, error) {
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	if size <= 0 {
+		size = positiveIntEnv("WORKFLOW_POSTGRES_MAX_POOL_SIZE")
+	}
+	if size <= 0 && !strings.Contains(url, "pool_max_conns") {
+		size = defaultMaxPoolSize
+	}
+	if size > 0 {
+		config.MaxConns = int32(min(size, math.MaxInt32))
+	}
+	return pgxpool.NewWithConfig(ctx, config)
 }
 
 func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, error) {
@@ -278,6 +311,9 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 	}
 	if config.QueueConcurrency <= 0 {
 		config.QueueConcurrency = cmp.Or(positiveIntEnv("WORKFLOW_POSTGRES_WORKER_CONCURRENCY"), defaultConcurrency)
+	}
+	if config.ShutdownGrace == 0 {
+		config.ShutdownGrace = shutdownGraceEnv()
 	}
 	if config.JobLockStale == 0 {
 		config.JobLockStale = jobLockStaleEnv()
@@ -328,6 +364,7 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 		encryptionKey:      encryptionKey,
 		interval:           config.PollInterval,
 		concurrency:        config.QueueConcurrency,
+		shutdownGrace:      config.ShutdownGrace,
 		jobLockStale:       config.JobLockStale,
 		appPrefix:          config.JobPrefix,
 		jobPrefix:          jobPrefix,
@@ -366,9 +403,10 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 	return world, nil
 }
 
-// Close stops executing deliveries and waits for those in flight to return,
-// then releases the World's notification connection and closes the
-// connection pool unless it is Config.Pool.
+// Close takes no more deliveries and waits for those in flight, which it
+// cancels after Config.ShutdownGrace and leaves to other workers. It then
+// releases the World's notification connection and closes the connection pool
+// unless it is Config.Pool.
 func (w *World) Close() {
 	w.stop()
 	w.workers.Wait()
@@ -436,6 +474,17 @@ func positiveIntEnv(name string) int {
 		return 0
 	}
 	return value
+}
+
+// shutdownGraceEnv returns Config.ShutdownGrace's default. A value of
+// WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS that is not a nonnegative integer is
+// ignored.
+func shutdownGraceEnv() time.Duration {
+	ms, err := strconv.ParseUint(os.Getenv("WORKFLOW_POSTGRES_SHUTDOWN_GRACE_MS"), 10, 31)
+	if err != nil {
+		return defaultShutdownGrace
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 // jobLockStaleEnv returns Config.JobLockStale's default. A value of

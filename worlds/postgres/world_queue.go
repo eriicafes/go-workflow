@@ -131,6 +131,9 @@ func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worl
 func (w *World) work(ctx context.Context) {
 	var group sync.WaitGroup
 	defer group.Wait()
+	// Deliveries outlive ctx by the shutdown grace.
+	deliveries, abort := context.WithCancel(context.WithoutCancel(ctx))
+	defer abort()
 	finished := make(chan struct{}, w.concurrency)
 	inflight := 0
 	for {
@@ -144,7 +147,7 @@ func (w *World) work(ctx context.Context) {
 			for _, job := range jobs {
 				inflight++
 				group.Go(func() {
-					w.deliver(ctx, job)
+					w.deliver(deliveries, job)
 					finished <- struct{}{}
 				})
 			}
@@ -158,6 +161,7 @@ func (w *World) work(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			release()
+			defer time.AfterFunc(w.shutdownGrace, abort).Stop()
 			for ; inflight > 0; inflight-- {
 				<-finished
 			}
@@ -207,10 +211,10 @@ func (w *World) maintain(ctx context.Context) {
 }
 
 // deliver delivers one claimed job's message, renewing the job's lock
-// meanwhile, and completes the job, or fails it for a retry. When the World
-// closes, it releases the job so that another worker takes it now. A lock
-// lost to another worker, as after this worker stalled until the lock went
-// stale, cancels the delivery.
+// meanwhile, and completes the job, or fails it for a retry. When ctx ends,
+// it releases the job so that another worker takes it now. A lock lost to
+// another worker, as after this worker stalled until the lock went stale,
+// cancels the delivery.
 func (w *World) deliver(ctx context.Context, job claimedJob) {
 	deliverCtx, cancel := context.WithCancelCause(ctx)
 	renewed := make(chan struct{})
