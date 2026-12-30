@@ -1,5 +1,11 @@
 # go-workflow
 
+## 0.14.2
+
+### Patch Changes
+
+- 57c80a1: `workflow vercel` and `workflow local` print what they build and how long it took.
+
 ## 0.14.1
 
 ### Patch Changes
