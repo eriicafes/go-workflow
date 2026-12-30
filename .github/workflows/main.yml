@@ -208,7 +208,7 @@ jobs:
     env:
       NATIVE_DIR: ${{ github.workspace }}/workflow-sdk-native
       SDK_DIR: ${{ github.workspace }}/sdk
-      SDK_COMMIT: &sdk-commit ae9b02952959278fa7a11fd0e5983bf066b80df7
+      SDK_COMMIT: &sdk-commit 0fdeb51bafbbe12b2eef361faf1e0950d9638f55
     steps:
       - *checkout
       - uses: actions/checkout@v7

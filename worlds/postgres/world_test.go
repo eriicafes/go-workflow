@@ -623,6 +623,7 @@ func (f executorAdapter) Execute(ctx context.Context, _ worlds.Runtime, message 
 //
 // SDK: packages/world-postgres/src/reenqueue.test.ts > re-enqueue active runs on start > falls back to DATABASE_URL when WORKFLOW_POSTGRES_URL is unset
 // SDK: packages/world-postgres/src/reenqueue.test.ts > re-enqueue active runs on start > prefers WORKFLOW_POSTGRES_URL over DATABASE_URL
+// SDK: packages/world-postgres/src/reenqueue.test.ts > re-enqueue active runs on start > falls back to POSTGRES_URL when WORKFLOW_POSTGRES_URL and DATABASE_URL are unset
 func TestSDKOpenReadsTheURLFromTheEnvironment(t *testing.T) {
 	url, schema := testSchema(t)
 	open := func() error {
@@ -642,6 +643,12 @@ func TestSDKOpenReadsTheURLFromTheEnvironment(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1")
 	if err := open(); err != nil {
 		t.Fatalf("Open with WORKFLOW_POSTGRES_URL: %v", err)
+	}
+	t.Setenv("WORKFLOW_POSTGRES_URL", "")
+	t.Setenv("DATABASE_URL", "")
+	t.Setenv("POSTGRES_URL", url)
+	if err := open(); err != nil {
+		t.Fatalf("Open with POSTGRES_URL: %v", err)
 	}
 }
 
