@@ -1,5 +1,11 @@
 # go-workflow
 
+## 0.14.4
+
+### Patch Changes
+
+- dea60aa: A run no longer fails with a replay divergence when a child it awaits ends while it reads its children's statuses.
+
 ## 0.14.3
 
 ### Patch Changes
