@@ -42,11 +42,6 @@ export WORKFLOW_REMOTE_URL="http://127.0.0.1:$HARNESS_PORT/v1/workflow"
 export WORKFLOW_TARGET_WORLD="$ROOT/node_modules/@eriicafes/workflow-world-remote/dist/index.mjs"
 # Go Worlds create spec 9 runs, which the suite checks against this.
 export WORKFLOW_SPEC_VERSION=9
-# The AWS World without Scheduler takes deliveries due up to an hour ahead,
-# less than the SDK's longest hop.
-if [ "${HARNESS_WORLD:-}" = aws ]; then
-	export WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS=900
-fi
 # The app serves its manifest, which the suite reads, when built with this.
 export WORKFLOW_PUBLIC_MANIFEST=1
 

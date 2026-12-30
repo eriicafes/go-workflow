@@ -3,15 +3,20 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	"github.com/eriicafes/go-workflow/worlds"
@@ -24,7 +29,8 @@ const awsPollers = 16
 
 // openAWS returns the AWS World on a fresh DynamoDB table and SQS queue, at
 // DYNAMODB_ENDPOINT and SQS_ENDPOINT, by default DynamoDB Local and ElasticMQ
-// on their usual ports. Pollers hand the queue's messages to the World's
+// on their usual ports, and a schedules in place of EventBridge Scheduler, so
+// waits may be due any time ahead. Pollers hand the queue's messages to the World's
 // queue handler, as Lambda's SQS event source does, and delete the ones it
 // does not report as failed. Closing it deletes the table and the queue.
 func openAWS(ctx context.Context, publicURL string, executor worlds.Executor) (worlds.World, func(), error) {
@@ -54,7 +60,17 @@ func openAWS(ctx context.Context, publicURL string, executor worlds.Executor) (w
 		return nil, nil, err
 	}
 	queueURL := awsv2.ToString(created.QueueUrl)
-	world, err := awsworld.New(awsworld.Config{PublicURL: publicURL, TableName: name, QueueURL: queueURL}, dynamo, queues)
+	scheduled := &schedules{queues: queues, queueURL: queueURL, timers: map[string]*time.Timer{}}
+	world, err := awsworld.New(awsworld.Config{
+		PublicURL: publicURL,
+		TableName: name,
+		QueueURL:  queueURL,
+		Scheduler: &awsworld.SchedulerConfig{
+			Client:    scheduler.New(scheduler.Options{Region: "us-east-1", Credentials: credentials, HTTPClient: scheduled}),
+			TargetARN: "arn:aws:sqs:us-east-1:000000000000:" + name,
+			RoleARN:   "arn:aws:iam::000000000000:role/scheduler",
+		},
+	}, dynamo, queues)
 	if err != nil {
 		deleteQueue(queues, queueURL)
 		deleteTable(dynamo, name)
@@ -69,6 +85,7 @@ func openAWS(ctx context.Context, publicURL string, executor worlds.Executor) (w
 	return world, func() {
 		stop()
 		pollers.Wait()
+		scheduled.stop()
 		deleteQueue(queues, queueURL)
 		deleteTable(dynamo, name)
 	}, nil
@@ -122,6 +139,66 @@ func pollSQS(ctx context.Context, client *sqs.Client, queueURL string, handler f
 			}
 		}
 	}
+}
+
+// schedules answers a scheduler.Client's CreateSchedule calls in place of
+// EventBridge Scheduler, for which there is no local stand-in: a one-time
+// schedule sends its input to the queue when it is due.
+type schedules struct {
+	queues   *sqs.Client
+	queueURL string
+	mu       sync.Mutex
+	timers   map[string]*time.Timer // by schedule name
+}
+
+// Do implements scheduler.HTTPClient.
+func (s *schedules) Do(request *http.Request) (*http.Response, error) {
+	name, ok := strings.CutPrefix(request.URL.Path, "/schedules/")
+	if !ok || request.Method != http.MethodPost {
+		return nil, fmt.Errorf("harness: unexpected Scheduler request %s %s", request.Method, request.URL.Path)
+	}
+	var schedule struct {
+		ScheduleExpression string
+		Target             struct{ Input string }
+	}
+	if err := json.NewDecoder(request.Body).Decode(&schedule); err != nil {
+		return nil, err
+	}
+	due, err := time.Parse("at(2006-01-02T15:04:05)", schedule.ScheduleExpression)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.timers[name] != nil {
+		return schedulerResponse(request, http.StatusConflict, "ConflictException", `{"Message":"the schedule exists"}`), nil
+	}
+	s.timers[name] = time.AfterFunc(time.Until(due), func() {
+		if _, err := s.queues.SendMessage(context.Background(), &sqs.SendMessageInput{QueueUrl: awsv2.String(s.queueURL), MessageBody: awsv2.String(schedule.Target.Input)}); err != nil {
+			log.Printf("harness: schedule %s: %v", name, err)
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.timers, name)
+	})
+	return schedulerResponse(request, http.StatusOK, "", `{"ScheduleArn":"arn:aws:scheduler:us-east-1:000000000000:schedule/default/`+name+`"}`), nil
+}
+
+// stop cancels the schedules that are not due yet.
+func (s *schedules) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, timer := range s.timers {
+		timer.Stop()
+	}
+}
+
+func schedulerResponse(request *http.Request, status int, errorType, body string) *http.Response {
+	header := http.Header{"Content-Type": {"application/json"}}
+	if errorType != "" {
+		header.Set("X-Amzn-Errortype", errorType)
+	}
+	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: request}
 }
 
 func deleteTable(client *dynamodb.Client, name string) {
