@@ -31,7 +31,7 @@ const (
 // The message lives for input.Opts.Retention, within the 1 minute to 7 days
 // Vercel Queues accepts, or Vercel's default 24 hours, and its delay is
 // capped an hour short of that. It publishes to input.Opts.DeploymentID, or
-// to Config.DeploymentID when that is empty, and returns an error wrapping
+// to the World's when that is empty, and returns an error wrapping
 // worlds.ErrDeploymentUnavailable when Vercel cannot find that deployment's
 // consumer. Its result carries the message ID Vercel Queues gave the
 // message, which is empty when Vercel Queues failed over to another region
@@ -75,7 +75,7 @@ func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([
 		if err != nil {
 			return nil, err
 		}
-		to := destination{messageRegion(send.RunID), w.topicOf(send), send.DeploymentID}
+		to := destination{messageRegion(send.RunID), queueTopic(send.QueueName), send.DeploymentID}
 		if _, ok := groups[to]; !ok {
 			order = append(order, to)
 		}
@@ -117,7 +117,7 @@ func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([
 
 // prepareSend returns how a message is published.
 func (w *World) prepareSend(queueName string, message worlds.QueuePayload, opts worlds.QueueOptions) (vqsSend, error) {
-	deploymentID := cmp.Or(opts.DeploymentID, w.config.DeploymentID)
+	deploymentID := cmp.Or(opts.DeploymentID, w.deploymentID)
 	body, err := queueEnvelope{Payload: message, QueueName: queueName, DeploymentID: deploymentID}.encode()
 	if err != nil {
 		return vqsSend{}, err

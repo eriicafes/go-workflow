@@ -14,7 +14,7 @@ import (
 
 func TestHandlersTakeTheRequestToken(t *testing.T) {
 	newWorld := func(t *testing.T) *World {
-		world, err := New(Config{PublicURL: "https://app.example.com", BackendURL: "http://127.0.0.1:1", QueueURL: "http://127.0.0.1:1"})
+		world, err := New(Config{PublicURL: "https://app.example.com", QueueURL: "http://127.0.0.1:1"})
 		if err != nil {
 			t.Fatal(err)
 		}

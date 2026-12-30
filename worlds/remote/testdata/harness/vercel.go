@@ -46,16 +46,16 @@ func openVercel(ctx context.Context, publicURL string, executor worlds.Executor)
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := os.Setenv("VERCEL_DEPLOYMENT_ID", deployment); err != nil {
+		return nil, nil, err
+	}
 	queue := &localQueue{}
 	server := httptest.NewServer(queue)
 	config := vercelworld.Config{
-		PublicURL:    publicURL,
-		QueueURL:     server.URL + "/api/v3",
-		Topic:        "workflow",
-		Token:        token,
-		ProjectID:    project,
-		TeamID:       team,
-		DeploymentID: deployment,
+		PublicURL:     publicURL,
+		QueueURL:      server.URL + "/api/v3",
+		Token:         token,
+		ProjectConfig: &vercelworld.ProjectConfig{ProjectID: project, TeamID: team},
 	}
 	world, err := vercelworld.New(config)
 	if err != nil {

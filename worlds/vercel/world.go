@@ -108,61 +108,62 @@ type Config struct {
 	// Vercel sets in every deployment, or http://localhost:$PORT, with port
 	// 3000 when PORT is unset.
 	PublicURL string
+	// Token is a Vercel token, which authorizes requests in place of the
+	// deployment's OIDC token.
+	Token string
+	// VercelAPIURL is the base URL of Vercel's API. Empty uses
+	// https://api.vercel.com. Set it to an API proxy that authenticates
+	// requests itself, such as the one the Vercel CLI starts: requests then
+	// need no Token, and carry no other credential in its place.
+	VercelAPIURL string
+	// ProjectConfig is the project the World acts for from outside a
+	// deployment. Requests go through Vercel's API when it has a ProjectID
+	// and a TeamID. Inside a deployment leave it nil.
+	ProjectConfig *ProjectConfig
+	// HTTPClient sends workflow backend, Vercel API and Vercel Queues
+	// requests. Nil uses http.DefaultClient. Backend requests never follow a
+	// redirect, whatever the client's CheckRedirect.
+	HTTPClient *http.Client
 	// QueueURL is a Vercel Queues API root including /api/v3 that every queue
-	// request goes to. Empty sends each message to
+	// request goes to, such as a test's. Empty sends each message to
 	// https://<region>.vercel-queue.com/api/v3 for the region its run ID
 	// carries, else that of VERCEL_REGION, else iad1, and releases each
-	// delivery in the region that delivered it. With Token, queue requests go
-	// through Vercel's API proxy instead, at <BackendURL>/queues-proxy/api/v3,
-	// with Token and the project's headers, and name the region in the
+	// delivery in the region that delivered it, or, for requests that go
+	// through Vercel's API, to its queues-proxy path with the region in the
 	// x-vercel-queue-region header.
 	QueueURL string
-	// Topic is the Vercel Queues topic that deliveries are published to. Empty publishes each to its queue's topic, as the
-	// Workflow SDK does: the queue name with every character other than a
-	// letter, digit, - or _ replaced by -, such as __wkf_workflow_<name>,
-	// which a trigger on TriggerTopic consumes.
-	Topic string
-	// Token is a Vercel access token for reaching the workflow backend and
-	// Vercel Queues from outside a deployment, such as a script or a CLI. With
-	// it, requests go through Vercel's API proxy for ProjectID, TeamID, and
-	// Environment, which defaults to production, and the OIDC token is not
-	// used.
-	// Inside a deployment leave it empty.
-	Token       string
-	ProjectID   string
-	TeamID      string
+}
+
+// ProjectConfig is the Vercel project a World acts for from outside a
+// deployment, such as in a script or a CLI.
+type ProjectConfig struct {
+	// ProjectID is the project's ID.
+	ProjectID string
+	// TeamID is the ID of the team that owns the project. With one, requests
+	// go through Vercel's API; without one, they go to the workflow server,
+	// and Vercel's API answers for the token's default team.
+	TeamID string
+	// Environment is the project's environment. Empty is production.
 	Environment string
-	// GitBranch is the git branch whose newest ready preview deployment
-	// ResolveLatestDeploymentID starts from when Environment is preview. It
-	// is only read outside a deployment, such as from a script or a CLI: a
-	// deployment resolves from itself.
+	// GitBranch is the git branch whose newest ready deployment is the
+	// latest one when Environment is preview.
 	GitBranch string
-	// BackendURL is the root of the workflow API. Empty uses
-	// DefaultBackendURL, or DefaultProxyURL with Token, unless the
-	// environment names another: VERCEL_WORKFLOW_SERVER_URL is a backend host,
-	// used directly with /api appended, or named to the proxy in the
-	// x-vercel-workflow-api-url header, and WORKFLOW_VERCEL_BACKEND_URL is the
-	// proxy's root.
-	BackendURL string
-	// HTTPClient sends workflow backend and Vercel Queues requests. Nil uses
-	// http.DefaultClient. Backend requests never follow a redirect, whatever
-	// the client's CheckRedirect.
-	HTTPClient *http.Client
-	// DeploymentID identifies the deployment this World runs in. Runs created
-	// through the World are pinned to it, deliveries are addressed to the
-	// deployment of their run, and a delivery that reaches another deployment
-	// is re-routed to the run's own. Empty uses the VERCEL_DEPLOYMENT_ID
-	// environment variable, which Vercel sets in every deployment. With
-	// neither, deployment affinity is off.
-	DeploymentID string
 }
 
 // World is the Vercel World. It is safe for concurrent use, and any number of
 // instances may share one project's storage.
 type World struct {
 	config Config
-	http   *http.Client
-	api    *backend
+	// project is Config.ProjectConfig, or its zero value.
+	project ProjectConfig
+	// deploymentID is VERCEL_DEPLOYMENT_ID, which Vercel sets in every
+	// deployment. Runs created through the World are pinned to it, deliveries
+	// are addressed to the deployment of their run, and a delivery that
+	// reaches another deployment is re-routed to the run's own. Without one,
+	// deployment affinity is off.
+	deploymentID string
+	http         *http.Client
+	api          *backend
 	// environment is the environment the backend attributes the World's
 	// writes to, or "" when it is not known.
 	environment string
@@ -185,7 +186,8 @@ type World struct {
 	// noEventsSocket turns the events feed off, set by
 	// WORKFLOW_EVENTS_TRANSPORT=http.
 	noEventsSocket bool
-	// apiURL is the root of Vercel's API, vercelAPIURL outside tests.
+	// apiURL is the root of Vercel's API: Config.VercelAPIURL, or
+	// vercelAPIURL.
 	apiURL string
 }
 
@@ -205,7 +207,8 @@ var (
 )
 
 // New returns a World for config without contacting Vercel. It returns an
-// error when Token is set without ProjectID.
+// error for a ProjectConfig that is reached through Vercel's API without a
+// token.
 func New(config Config) (*World, error) {
 	if err := worlds.CheckSpecVersion((&World{}).Capabilities()); err != nil {
 		return nil, err
@@ -215,67 +218,55 @@ func New(config Config) (*World, error) {
 		return nil, err
 	}
 	config.PublicURL = publicURL
-	if config.Token != "" && config.ProjectID == "" {
-		return nil, errors.New("workflow/vercel: a token needs a project ID")
-	}
 	config.QueueURL = strings.TrimRight(config.QueueURL, "/")
 	if config.HTTPClient == nil {
 		config.HTTPClient = http.DefaultClient
 	}
-	if config.DeploymentID == "" {
-		config.DeploymentID = os.Getenv("VERCEL_DEPLOYMENT_ID")
+	var project ProjectConfig
+	if config.ProjectConfig != nil {
+		project = *config.ProjectConfig
+		project.Environment = cmp.Or(project.Environment, "production")
 	}
-	if config.Environment == "" {
-		config.Environment = "production"
+	proxy := project.ProjectID != "" && project.TeamID != ""
+	if proxy && config.Token == "" && config.VercelAPIURL == "" {
+		return nil, errors.New("workflow/vercel: a ProjectConfig with a ProjectID and a TeamID needs Config.Token, a Vercel token")
 	}
-	// A backend other than Vercel's own is named by BackendURL, or else by
-	// the environment: VERCEL_WORKFLOW_SERVER_URL is the backend's host, which
-	// the API proxy is asked to forward to, and WORKFLOW_VERCEL_BACKEND_URL
-	// the proxy's root.
-	server := strings.TrimRight(os.Getenv("VERCEL_WORKFLOW_SERVER_URL"), "/")
-	if config.BackendURL == "" {
-		switch {
-		case config.Token != "" && os.Getenv("WORKFLOW_VERCEL_BACKEND_URL") != "":
-			config.BackendURL = os.Getenv("WORKFLOW_VERCEL_BACKEND_URL")
-		case config.Token != "":
-			config.BackendURL = DefaultProxyURL
-		case server != "":
-			config.BackendURL = server + "/api"
-		default:
-			config.BackendURL = DefaultBackendURL
-		}
+	apiURL := strings.TrimRight(cmp.Or(config.VercelAPIURL, vercelAPIURL), "/")
+	server := os.Getenv("VERCEL_WORKFLOW_SERVER_URL")
+	backendURL := strings.TrimRight(cmp.Or(server, defaultServerURL), "/") + "/api"
+	if proxy {
+		backendURL = strings.TrimRight(cmp.Or(os.Getenv("WORKFLOW_VERCEL_BACKEND_URL"), apiURL+"/v1/workflow"), "/")
 	}
+	deploymentID := os.Getenv("VERCEL_DEPLOYMENT_ID")
 	// The same shape as other workflow clients send: the client, its runtime
 	// and platform, and the deployment.
 	userAgent := fmt.Sprintf("go-workflow/vercelworld %s %s (%s)", runtime.Version(), runtime.GOOS, runtime.GOARCH)
-	if config.DeploymentID != "" {
-		userAgent += " " + config.DeploymentID
+	if deploymentID != "" {
+		userAgent += " " + deploymentID
 	}
 	nativecore.Preload()
 	world := &World{
-		config: config,
-		http:   config.HTTPClient,
+		config:       config,
+		project:      project,
+		deploymentID: deploymentID,
+		http:         config.HTTPClient,
+		apiURL:       apiURL,
+		environment:  cmp.Or(project.Environment, os.Getenv("VERCEL_TARGET_ENV"), os.Getenv("VERCEL_ENV")),
 		api: &backend{
-			baseURL:   strings.TrimRight(config.BackendURL, "/"),
-			proxy:     config.Token != "",
+			baseURL:   backendURL,
+			proxy:     proxy,
 			token:     config.Token,
 			http:      withoutRedirects(config.HTTPClient),
-			project:   config.ProjectID,
-			team:      config.TeamID,
-			env:       config.Environment,
+			project:   project,
 			userAgent: userAgent,
 		},
 		streamsOverHTTP: strings.EqualFold(strings.TrimSpace(os.Getenv("WORKFLOW_STREAMS_TRANSPORT")), "http"),
 		noEventsSocket:  strings.EqualFold(strings.TrimSpace(os.Getenv("WORKFLOW_EVENTS_TRANSPORT")), "http"),
 	}
 	world.api.oidc = world.oidcToken
-	if world.api.proxy {
-		world.api.forwardTo = os.Getenv("VERCEL_WORKFLOW_SERVER_URL")
-		world.environment = config.Environment
-	} else {
-		world.environment = cmp.Or(os.Getenv("VERCEL_TARGET_ENV"), os.Getenv("VERCEL_ENV"))
+	if proxy {
+		world.api.forwardTo = server
 	}
-	world.apiURL = vercelAPIURL
 	return world, nil
 }
 
@@ -318,7 +309,7 @@ func (w *World) Capabilities() worlds.Capabilities {
 		Locks:              true,
 		LockTicks:          true,
 		HookForceClaim:     true,
-		DeploymentAffinity: w.config.DeploymentID != "",
+		DeploymentAffinity: w.deploymentID != "",
 	}
 }
 
@@ -327,20 +318,24 @@ func (w *World) Features() worlds.Features {
 	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, RegionalRunIDs: true, CreateBatch: true, MaxQueueDelay: maxQueueDelay(), GetMany: true, CancelMany: true, EventsFeed: true}
 }
 
-func (w *World) DeploymentID() string { return w.config.DeploymentID }
+func (w *World) DeploymentID() string { return w.deploymentID }
 
 // ResolveLatestDeploymentID returns the newest ready deployment in the same
 // environment as the current one, as the Workflow SDK's Vercel World
 // resolves it: the same production target, or the same git branch for a
 // preview. Vercel's API answers for the deployment this World runs in, or,
-// outside a deployment, for the newest ready deployment of ProjectID in
-// Environment, on GitBranch for a preview.
+// outside a deployment, for the newest ready deployment of
+// Config.ProjectConfig's project in its environment, on its git branch for a
+// preview.
 func (w *World) ResolveLatestDeploymentID(ctx context.Context) (string, error) {
-	current := w.config.DeploymentID
-	if current == "" && w.config.ProjectID == "" {
-		return "", errors.New("workflow/vercel: resolving the latest deployment needs the current deployment, VERCEL_DEPLOYMENT_ID, or Config.ProjectID")
+	current := w.deploymentID
+	if current == "" && w.project.ProjectID == "" {
+		return "", errors.New("workflow/vercel: resolving the latest deployment needs the current deployment, VERCEL_DEPLOYMENT_ID, or Config.ProjectConfig")
 	}
-	token, err := w.deploymentIdentityToken()
+	// Vercel scopes the answer to the team the token resolves to, so in a
+	// deployment the OIDC token, which names the deployment's own team, is
+	// preferred to VERCEL_TOKEN, a user's token of their default team.
+	token, err := w.apiToken("resolve the latest deployment", os.Getenv("VERCEL") == "1")
 	if err != nil {
 		return "", err
 	}
@@ -350,8 +345,8 @@ func (w *World) ResolveLatestDeploymentID(ctx context.Context) (string, error) {
 		}
 	}
 	query := url.Values{}
-	if w.config.TeamID != "" {
-		query.Set("teamId", w.config.TeamID)
+	if w.project.TeamID != "" {
+		query.Set("teamId", w.project.TeamID)
 	}
 	target := w.apiURL + "/v1/workflow/resolve-latest-deployment/" + url.PathEscape(current)
 	if len(query) > 0 {
@@ -366,7 +361,7 @@ func (w *World) ResolveLatestDeploymentID(ctx context.Context) (string, error) {
 		// own the deployment than that the deployment is gone.
 		hint := ""
 		if status == http.StatusNotFound {
-			hint = "; the deployment was not visible to the identity the request authenticated as, so it resolved to another team: set Config.TeamID"
+			hint = "; the deployment was not visible to the identity the request authenticated as, so it resolved to another team: set ProjectConfig.TeamID"
 		}
 		return "", fmt.Errorf("workflow/vercel: resolve the latest deployment for %s: %d %s: %s%s", current, status, http.StatusText(status), body, hint)
 	}
@@ -394,7 +389,7 @@ func (w *World) RegionForRunID(id worlds.RunID) (worlds.Region, bool) {
 }
 
 // EncryptionKeyForRun returns the key of a run's payloads, or nil when they
-// are not encrypted. With no project ID, from Config.ProjectID or
+// are not encrypted. With no project ID, from Config.ProjectConfig or
 // VERCEL_PROJECT_ID, payloads are not encrypted. An empty deploymentID is
 // the run's own: inside a function, this deployment's, and outside one, the
 // deployment the run is pinned to, or this World's for a run the backend
@@ -404,7 +399,7 @@ func (w *World) RegionForRunID(id worlds.RunID) (worlds.Region, bool) {
 // deployment's key, VERCEL_DEPLOYMENT_KEY. A run of another deployment, or
 // any run read from outside a function, asks Vercel's API for its key.
 func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
-	projectID := w.config.ProjectID
+	projectID := w.project.ProjectID
 	if projectID == "" {
 		projectID = os.Getenv("VERCEL_PROJECT_ID")
 	}
@@ -433,7 +428,7 @@ func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, dep
 		case err == nil:
 			deploymentID = run.DeploymentID
 		case errors.Is(err, worlds.ErrRunNotFound):
-			deploymentID = w.config.DeploymentID
+			deploymentID = w.deploymentID
 		default:
 			return nil, err
 		}
@@ -445,8 +440,8 @@ func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, dep
 }
 
 // Environment returns the environment the backend attributes the World's
-// writes to, resolved as the Workflow SDK's Vercel World does. With a Token it
-// is Config.Environment, which the API proxy is told. Inside a deployment it
+// writes to, resolved as the Workflow SDK's Vercel World does. With a
+// ProjectConfig it is its environment, which the backend is told. Inside a deployment it
 // is VERCEL_TARGET_ENV, which matches the OIDC token's environment even for a
 // custom environment, else VERCEL_ENV. Otherwise it is "", which skips the
 // checks that compare it.
@@ -494,27 +489,27 @@ func (w *World) oidcToken() (string, error) {
 	return "", fmt.Errorf("workflow/vercel: %s is not set", oidcTokenEnv)
 }
 
-// sourceDeployment returns the newest ready deployment of ProjectID in
-// Environment, on GitBranch for a preview, to stand in for the current
+// sourceDeployment returns the newest ready deployment of the project in its
+// environment, on its git branch for a preview, to stand in for the current
 // deployment outside one.
 func (w *World) sourceDeployment(ctx context.Context, token string) (string, error) {
-	environment := w.config.Environment
-	query := url.Values{"projectId": {w.config.ProjectID}, "target": {environment}, "limit": {"1"}, "state": {"READY"}}
+	environment := w.project.Environment
+	query := url.Values{"projectId": {w.project.ProjectID}, "target": {environment}, "limit": {"1"}, "state": {"READY"}}
 	if environment == "preview" {
-		if w.config.GitBranch == "" {
-			return "", errors.New("workflow/vercel: resolving the latest preview deployment outside a deployment needs Config.GitBranch, or start the run on a concrete deployment")
+		if w.project.GitBranch == "" {
+			return "", errors.New("workflow/vercel: resolving the latest preview deployment outside a deployment needs ProjectConfig.GitBranch, or start the run on a concrete deployment")
 		}
-		query.Set("branch", w.config.GitBranch)
+		query.Set("branch", w.project.GitBranch)
 	}
-	if w.config.TeamID != "" {
-		query.Set("teamId", w.config.TeamID)
+	if w.project.TeamID != "" {
+		query.Set("teamId", w.project.TeamID)
 	}
 	status, body, err := w.vercelAPIGet(ctx, w.apiURL+"/v6/deployments?"+query.Encode(), token)
 	if err != nil {
-		return "", fmt.Errorf("workflow/vercel: list %s deployments of project %s: %w", environment, w.config.ProjectID, err)
+		return "", fmt.Errorf("workflow/vercel: list %s deployments of project %s: %w", environment, w.project.ProjectID, err)
 	}
 	if status != http.StatusOK {
-		return "", fmt.Errorf("workflow/vercel: list %s deployments of project %s: %d %s: %s", environment, w.config.ProjectID, status, http.StatusText(status), body)
+		return "", fmt.Errorf("workflow/vercel: list %s deployments of project %s: %d %s: %s", environment, w.project.ProjectID, status, http.StatusText(status), body)
 	}
 	var answer struct {
 		Deployments []struct {
@@ -527,53 +522,44 @@ func (w *World) sourceDeployment(ctx context.Context, token string) (string, err
 	if len(answer.Deployments) == 0 || answer.Deployments[0].UID == "" {
 		where := ""
 		if query.Has("branch") {
-			where = " on branch " + w.config.GitBranch
+			where = " on branch " + w.project.GitBranch
 		}
-		return "", fmt.Errorf("workflow/vercel: project %s has no ready %s deployments%s", w.config.ProjectID, environment, where)
+		return "", fmt.Errorf("workflow/vercel: project %s has no ready %s deployments%s", w.project.ProjectID, environment, where)
 	}
 	return answer.Deployments[0].UID, nil
 }
 
-// deploymentIdentityToken returns the token that asks Vercel's API about
-// deployments. Vercel scopes the answer to the team the token resolves to, so
-// in a deployment the OIDC token, which names the deployment's own team, is
-// preferred to VERCEL_TOKEN, a user's token of their default team. Outside a
-// deployment the order is Config.Token, VERCEL_TOKEN, then the OIDC token.
-func (w *World) deploymentIdentityToken() (string, error) {
-	if w.config.Token != "" {
+// apiToken returns the token of a request to Vercel's API: Config.Token, else
+// VERCEL_TOKEN's or the OIDC token, the OIDC token first when oidcFirst is
+// set. An API that authenticates requests itself, Config.VercelAPIURL, is sent
+// no token but Config.Token.
+func (w *World) apiToken(action string, oidcFirst bool) (string, error) {
+	if w.config.Token != "" || w.config.VercelAPIURL != "" {
 		return w.config.Token, nil
 	}
-	if os.Getenv("VERCEL") == "1" {
-		if token, err := w.oidcToken(); err == nil && token != "" {
-			return token, nil
-		}
-	}
-	if token := os.Getenv("VERCEL_TOKEN"); token != "" {
-		return token, nil
+	ambient := os.Getenv("VERCEL_TOKEN")
+	if ambient != "" && !oidcFirst {
+		return ambient, nil
 	}
 	token, err := w.oidcToken()
-	if err != nil || token == "" {
-		return "", fmt.Errorf("workflow/vercel: resolving the latest deployment needs an OIDC token or VERCEL_TOKEN: %w", err)
+	switch {
+	case err == nil:
+		return token, nil
+	case ambient != "":
+		return ambient, nil
 	}
-	return token, nil
+	return "", fmt.Errorf("workflow/vercel: cannot %s: no OIDC token or VERCEL_TOKEN available: %w", action, err)
 }
 
-// fetchRunKey asks Vercel's API for a run's key, authorized by Config.Token,
-// VERCEL_TOKEN, or the deployment's OIDC token.
+// fetchRunKey asks Vercel's API for a run's key.
 func (w *World) fetchRunKey(ctx context.Context, deploymentID, projectID string, runID worlds.RunID) ([]byte, error) {
-	token := w.config.Token
-	if token == "" {
-		token = os.Getenv("VERCEL_TOKEN")
-	}
-	if token == "" {
-		var err error
-		if token, err = w.oidcToken(); err != nil {
-			return nil, fmt.Errorf("workflow/vercel: run key needs an OIDC token or VERCEL_TOKEN: %w", err)
-		}
+	token, err := w.apiToken("fetch a run key", false)
+	if err != nil {
+		return nil, err
 	}
 	query := url.Values{"projectId": {projectID}, "runId": {string(runID)}}
-	if w.config.TeamID != "" {
-		query.Set("teamId", w.config.TeamID)
+	if w.project.TeamID != "" {
+		query.Set("teamId", w.project.TeamID)
 	}
 	target := w.apiURL + "/v1/workflow/run-key/" + url.PathEscape(deploymentID) + "?" + query.Encode()
 	status, body, err := w.vercelAPIGet(ctx, target, token)

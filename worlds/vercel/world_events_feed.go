@@ -116,7 +116,7 @@ func (f *eventsFeed) run(ctx context.Context, afterSlot uint64) {
 		return
 	}
 	header := http.Header{}
-	if err := w.api.authorize(ctx, header); err != nil {
+	if err := w.api.authorize(header); err != nil {
 		f.fail(err)
 		return
 	}

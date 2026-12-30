@@ -199,7 +199,7 @@ func (w *World) StreamsCreateWriteSession(ctx context.Context, input worlds.Stre
 			if w.api.userAgent != "" {
 				header.Set("User-Agent", w.api.userAgent)
 			}
-			return header, w.api.authorize(ctx, header)
+			return header, w.api.authorize(header)
 		},
 		Client:       w.api.http,
 		Fallback:     &streamWriter{StreamWriteSession: direct, world: w, input: input},

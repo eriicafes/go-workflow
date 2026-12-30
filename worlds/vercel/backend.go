@@ -2,6 +2,7 @@ package vercelworld
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,12 +23,9 @@ import (
 )
 
 const (
-	// DefaultBackendURL is the root of Vercel's workflow API that a
-	// deployment reaches with its OIDC token.
-	DefaultBackendURL = "https://vercel-workflow.com/api"
-	// DefaultProxyURL is the root of Vercel's API proxy for the workflow
-	// API, which accepts a Vercel access token from outside a deployment.
-	DefaultProxyURL = "https://api.vercel.com/v1/workflow"
+	// defaultServerURL is the workflow server, which serves the workflow API
+	// under /api.
+	defaultServerURL = "https://vercel-workflow.com"
 
 	// eventsRoute is the version of the run-scoped event routes, the only
 	// ones that serve the runs this World creates.
@@ -122,9 +120,7 @@ type backend struct {
 	token     string
 	oidc      func() (string, error)
 	http      *http.Client
-	project   string
-	team      string
-	env       string
+	project   ProjectConfig
 	userAgent string
 	// forwardTo is the backend the API proxy is asked to forward to, from
 	// VERCEL_WORKFLOW_SERVER_URL, or "" for its default.
@@ -198,7 +194,7 @@ func (b *backend) send(ctx context.Context, kind requestKind, method, path strin
 	}
 	maps.Copy(request.Header, header)
 	request.Header.Set("User-Agent", b.userAgent)
-	if err := b.authorize(ctx, request.Header); err != nil {
+	if err := b.authorize(request.Header); err != nil {
 		cancel(nil)
 		return nil, err
 	}
@@ -245,32 +241,42 @@ func (b *backend) send(ctx context.Context, kind requestKind, method, path strin
 	return nil, err
 }
 
-// authorize sets the credentials of a request: a Vercel access token and the
-// project it acts in through the API proxy, or the deployment's OIDC token.
-func (b *backend) authorize(ctx context.Context, header http.Header) error {
-	if b.proxy {
-		header.Set("Authorization", "Bearer "+b.token)
-		b.setProject(header)
-		return nil
+// authorize sets the credentials of a request and the project it acts in:
+// Config.Token or else, except through the API proxy, the deployment's OIDC
+// token, which the backend's trusted sources check too.
+func (b *backend) authorize(header http.Header) error {
+	b.setProject(header)
+	token := b.token
+	if !b.proxy {
+		oidc, err := b.oidc()
+		if err != nil && token == "" {
+			return err
+		}
+		if err == nil {
+			header.Set("X-Vercel-Trusted-Oidc-Idp-Token", oidc)
+			token = cmp.Or(token, oidc)
+		}
 	}
-	token, err := b.oidc()
-	if err != nil {
-		return err
+	if token != "" {
+		header.Set("Authorization", "Bearer "+token)
 	}
-	header.Set("Authorization", "Bearer "+token)
-	header.Set("X-Vercel-Trusted-Oidc-Idp-Token", token)
 	return nil
 }
 
-// setProject sets the headers that tell the API proxy which project,
-// team, and environment a request acts in, and which backend to forward it to
-// when one is set.
+// setProject sets the headers that tell the backend which project, team, and
+// environment a request acts in, and the API proxy which backend to forward it
+// to when one is set.
 func (b *backend) setProject(header http.Header) {
-	header.Set("X-Vercel-Project-Id", b.project)
-	if b.team != "" {
-		header.Set("X-Vercel-Team-Id", b.team)
+	if b.project == (ProjectConfig{}) {
+		return
 	}
-	header.Set("X-Vercel-Environment", b.env)
+	if b.project.ProjectID != "" {
+		header.Set("X-Vercel-Project-Id", b.project.ProjectID)
+	}
+	if b.project.TeamID != "" {
+		header.Set("X-Vercel-Team-Id", b.project.TeamID)
+	}
+	header.Set("X-Vercel-Environment", b.project.Environment)
 	if b.forwardTo != "" {
 		header.Set("X-Vercel-Workflow-Api-Url", b.forwardTo)
 	}

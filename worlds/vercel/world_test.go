@@ -235,14 +235,13 @@ func newWorlds(t *testing.T, count int, options ...testsupport.Option) ([]*World
 	result := make([]*World, count)
 	for index := range result {
 		world, err := New(Config{
-			PublicURL:  "http://localhost/v1/workflow",
-			QueueURL:   server.URL + "/api/v3",
-			Topic:      "workflow",
-			BackendURL: backend.server.URL,
+			PublicURL: "http://localhost/v1/workflow",
+			QueueURL:  server.URL + "/api/v3",
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
+		world.api.baseURL = backend.server.URL
 		useOIDCToken(world, "test-oidc")
 		result[index] = world
 	}
@@ -295,7 +294,7 @@ func TestPublicURLDefaultsToTheDeploymentURL(t *testing.T) {
 		"":                      "http://localhost:4000",
 	} {
 		t.Setenv("VERCEL_URL", deployment)
-		world, err := New(Config{Topic: "workflow"})
+		world, err := New(Config{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -307,10 +306,12 @@ func TestPublicURLDefaultsToTheDeploymentURL(t *testing.T) {
 
 func TestNewValidatesConfig(t *testing.T) {
 	t.Setenv("VERCEL_URL", "")
-	valid := Config{PublicURL: "https://example.com", Topic: "workflow"}
+	valid := Config{PublicURL: "https://example.com"}
 	for name, mutate := range map[string]func(*Config){
-		"relative public URL":   func(c *Config) { c.PublicURL = "/v1/workflow" },
-		"token without project": func(c *Config) { c.Token = "token" },
+		"relative public URL": func(c *Config) { c.PublicURL = "/v1/workflow" },
+		"project and team without a token": func(c *Config) {
+			c.ProjectConfig = &ProjectConfig{ProjectID: "prj_1", TeamID: "team_1"}
+		},
 	} {
 		config := valid
 		mutate(&config)
@@ -323,31 +324,88 @@ func TestNewValidatesConfig(t *testing.T) {
 	}
 }
 
-func TestNewDefaults(t *testing.T) {
+// TestRequestsGoWhereTheConfigSays checks where requests go, and with which
+// credentials, for each way a World is configured.
+func TestRequestsGoWhereTheConfigSays(t *testing.T) {
 	t.Setenv("VERCEL_REGION", "sfo1")
-	world, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow"})
-	if err != nil {
-		t.Fatal(err)
+	t.Setenv("VERCEL_TARGET_ENV", "preview")
+	t.Setenv("VERCEL_TOKEN", "ambient")
+	const server, api = "https://vercel-workflow.com/api", "https://api.vercel.com/v1/workflow"
+	for name, test := range map[string]struct {
+		config                               Config
+		backend, queue, token, trusted       string
+		project, team, headerEnv, attributed string
+	}{
+		"in a deployment": {
+			backend: server, queue: "https://sfo1.vercel-queue.com/api/v3", token: "Bearer oidc", trusted: "oidc", attributed: "preview",
+		},
+		"token, project and team": {
+			config:  Config{Token: "token", ProjectConfig: &ProjectConfig{ProjectID: "prj_1", TeamID: "team_1"}},
+			backend: api, queue: api + "/queues-proxy/api/v3", token: "Bearer token",
+			project: "prj_1", team: "team_1", headerEnv: "production", attributed: "production",
+		},
+		"token and project without a team": {
+			config:  Config{Token: "token", ProjectConfig: &ProjectConfig{ProjectID: "prj_1", Environment: "staging"}},
+			backend: server, queue: "https://sfo1.vercel-queue.com/api/v3", token: "Bearer token", trusted: "oidc",
+			project: "prj_1", headerEnv: "staging", attributed: "staging",
+		},
+		"an API that authenticates requests": {
+			config:  Config{VercelAPIURL: "http://127.0.0.1:9/", ProjectConfig: &ProjectConfig{ProjectID: "prj_1", TeamID: "team_1"}},
+			backend: "http://127.0.0.1:9/v1/workflow", queue: "http://127.0.0.1:9/v1/workflow/queues-proxy/api/v3",
+			project: "prj_1", team: "team_1", headerEnv: "production", attributed: "production",
+		},
+	} {
+		world, err := New(test.config)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		useOIDCToken(world, "oidc")
+		header := http.Header{}
+		if err := world.api.authorize(header); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		queue, _ := world.queueURL(envRegion())
+		if world.api.baseURL != test.backend || queue != test.queue || world.Environment() != test.attributed {
+			t.Errorf("%s: backend %q queue %q environment %q", name, world.api.baseURL, queue, world.Environment())
+		}
+		for key, want := range map[string]string{"Authorization": test.token, "X-Vercel-Trusted-Oidc-Idp-Token": test.trusted, "X-Vercel-Project-Id": test.project, "X-Vercel-Team-Id": test.team, "X-Vercel-Environment": test.headerEnv} {
+			if got := header.Get(key); got != want {
+				t.Errorf("%s: %s = %q, want %q", name, key, got, want)
+			}
+		}
 	}
-	if queue, header := world.queueURL(envRegion()); queue != "https://sfo1.vercel-queue.com/api/v3" || header != nil || world.api.baseURL != DefaultBackendURL || world.api.proxy {
-		t.Fatalf("defaults = queue %q backend %q proxy %v", queue, world.api.baseURL, world.api.proxy)
-	}
-	proxied, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow", Token: "token", ProjectID: "prj_1", TeamID: "team_1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if proxied.api.baseURL != DefaultProxyURL || !proxied.api.proxy || proxied.api.env != "production" {
-		t.Fatalf("proxy defaults = backend %q proxy %v env %q", proxied.api.baseURL, proxied.api.proxy, proxied.api.env)
-	}
-	if queue, header := proxied.queueURL(RegionSFO1); queue != DefaultProxyURL+"/queues-proxy/api/v3" || header.Get("X-Vercel-Queue-Region") != "sfo1" || header.Get("X-Vercel-Project-Id") != "prj_1" {
-		t.Fatalf("proxy queue = %q, %v", queue, header)
+}
+
+func TestVercelsAPITakesTheConfiguredTokenFirst(t *testing.T) {
+	for _, test := range []struct {
+		config    Config
+		ambient   string
+		oidcFirst bool
+		want      string
+	}{
+		{Config{Token: "token"}, "ambient", true, "token"},
+		{Config{}, "ambient", false, "ambient"},
+		{Config{}, "", false, "oidc"},
+		{Config{}, "ambient", true, "oidc"},
+		{Config{VercelAPIURL: "http://127.0.0.1:9"}, "ambient", false, ""},
+	} {
+		t.Setenv("VERCEL_TOKEN", test.ambient)
+		world, err := New(test.config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		useOIDCToken(world, "oidc")
+		if got, err := world.apiToken("ask", test.oidcFirst); err != nil || got != test.want {
+			t.Errorf("token of %+v = %q, %v, want %q", test, got, err, test.want)
+		}
 	}
 }
 
 func TestNewReadsTheBackendFromTheEnvironment(t *testing.T) {
 	t.Setenv("VERCEL_WORKFLOW_SERVER_URL", "https://backend.example.com/")
 	t.Setenv("WORKFLOW_VERCEL_BACKEND_URL", "https://proxy.example.com/v1/workflow")
-	config := Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow"}
+	config := Config{PublicURL: "https://example.com/v1/workflow"}
 	direct, err := New(config)
 	if err != nil {
 		t.Fatal(err)
@@ -357,30 +415,24 @@ func TestNewReadsTheBackendFromTheEnvironment(t *testing.T) {
 		t.Fatalf("direct backend = %q, forwarded to %q", direct.api.baseURL, direct.api.forwardTo)
 	}
 	// With one, requests go to the proxy named, which is told the backend.
-	config.Token, config.ProjectID = "token", "prj_1"
+	config.Token, config.ProjectConfig = "token", &ProjectConfig{ProjectID: "prj_1", TeamID: "team_1"}
 	proxied, err := New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	header := http.Header{}
-	if err := proxied.api.authorize(context.Background(), header); err != nil {
+	if err := proxied.api.authorize(header); err != nil {
 		t.Fatal(err)
 	}
 	if proxied.api.baseURL != "https://proxy.example.com/v1/workflow" || header.Get("X-Vercel-Workflow-Api-Url") != "https://backend.example.com/" {
 		t.Fatalf("proxied backend = %q, headers %v", proxied.api.baseURL, header)
-	}
-	// BackendURL is the caller's choice over either.
-	config.BackendURL = "https://chosen.example.com"
-	chosen, err := New(config)
-	if err != nil || chosen.api.baseURL != "https://chosen.example.com" {
-		t.Fatalf("chosen backend = %q, %v", chosen.api.baseURL, err)
 	}
 }
 
 func TestNewReadsTheStreamsTransport(t *testing.T) {
 	for value, overHTTP := range map[string]bool{"": false, "http": true, " HTTP ": true, "ws": false, "https": false} {
 		t.Setenv("WORKFLOW_STREAMS_TRANSPORT", value)
-		world, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow"})
+		world, err := New(Config{PublicURL: "https://example.com/v1/workflow"})
 		if err != nil || world.streamsOverHTTP != overHTTP {
 			t.Errorf("WORKFLOW_STREAMS_TRANSPORT=%q: over HTTP %v, %v, want %v", value, world.streamsOverHTTP, err, overHTTP)
 		}
@@ -388,7 +440,8 @@ func TestNewReadsTheStreamsTransport(t *testing.T) {
 }
 
 func TestUserAgentNamesTheClientAndDeployment(t *testing.T) {
-	world, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow", DeploymentID: "dpl_1"})
+	t.Setenv("VERCEL_DEPLOYMENT_ID", "dpl_1")
+	world, err := New(Config{PublicURL: "https://example.com/v1/workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +461,7 @@ func TestProxyCredentials(t *testing.T) {
 		writer.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(server.Close)
-	world, err := New(Config{PublicURL: "https://example.com/v1/workflow", Topic: "workflow", Token: "vercel-token", ProjectID: "prj_1", TeamID: "team_1", Environment: "preview", BackendURL: server.URL + "/v1/workflow"})
+	world, err := New(Config{PublicURL: "https://example.com/v1/workflow", Token: "vercel-token", VercelAPIURL: server.URL, ProjectConfig: &ProjectConfig{ProjectID: "prj_1", TeamID: "team_1", Environment: "preview"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +473,7 @@ func TestProxyCredentials(t *testing.T) {
 	// A queue send goes through the proxy too, with the same credentials and
 	// the region to forward it to.
 	_, _ = world.Queue(context.Background(), flowInput("w", worlds.WorkflowInvokePayload{RunID: "wrun_1"}))
-	if path != "/v1/workflow/queues-proxy/api/v3/topic/workflow" || header.Get("Authorization") != "Bearer vercel-token" || header.Get("X-Vercel-Project-Id") != "prj_1" || header.Get("X-Vercel-Team-Id") != "team_1" || header.Get("X-Vercel-Environment") != "preview" || header.Get("X-Vercel-Queue-Region") == "" {
+	if path != "/v1/workflow/queues-proxy/api/v3/topic/__wkf_workflow_w" || header.Get("Authorization") != "Bearer vercel-token" || header.Get("X-Vercel-Project-Id") != "prj_1" || header.Get("X-Vercel-Team-Id") != "team_1" || header.Get("X-Vercel-Environment") != "preview" || header.Get("X-Vercel-Queue-Region") == "" {
 		t.Fatalf("proxied queue send = %s with %v", path, header)
 	}
 }
@@ -959,13 +1012,11 @@ func liveConfig(t *testing.T) Config {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("VERCEL_DEPLOYMENT_ID", deployment)
 	return Config{
-		PublicURL:    "http://localhost/v1/workflow",
-		Topic:        "workflow",
-		Token:        token,
-		ProjectID:    project,
-		TeamID:       team,
-		DeploymentID: deployment,
+		PublicURL:     "http://localhost/v1/workflow",
+		Token:         token,
+		ProjectConfig: &ProjectConfig{ProjectID: project, TeamID: team},
 	}
 }
 
@@ -1123,7 +1174,7 @@ func TestResolveLatestDeploymentID(t *testing.T) {
 	t.Setenv("VERCEL", "1")
 	t.Setenv("VERCEL_TOKEN", "user-token")
 	useOIDCToken(world, "test-oidc")
-	world.config.DeploymentID, world.config.TeamID = "dpl_current", "team_1"
+	world.deploymentID, world.project.TeamID = "dpl_current", "team_1"
 	var requests []string
 	api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests = append(requests, request.Header.Get("Authorization")+" "+request.URL.String())
@@ -1154,26 +1205,26 @@ func TestResolveLatestDeploymentID(t *testing.T) {
 	// deployment in its environment, asked with VERCEL_TOKEN.
 	t.Setenv("VERCEL", "")
 	requests = nil
-	world.config.DeploymentID, world.config.ProjectID, world.config.Environment, world.config.GitBranch = "", "prj_1", "preview", "main"
+	world.deploymentID, world.project.ProjectID, world.project.Environment, world.project.GitBranch = "", "prj_1", "preview", "main"
 	if id, err := world.ResolveLatestDeploymentID(ctx); err != nil || id != "dpl_latest" {
 		t.Fatalf("latest outside a deployment = %q, %v", id, err)
 	}
 	if len(requests) != 2 || requests[0] != "Bearer user-token /v6/deployments?branch=main&limit=1&projectId=prj_1&state=READY&target=preview&teamId=team_1" || !strings.Contains(requests[1], "/resolve-latest-deployment/dpl_source") {
 		t.Fatalf("requests = %q", requests)
 	}
-	world.config.GitBranch = ""
+	world.project.GitBranch = ""
 	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil || !strings.Contains(err.Error(), "GitBranch") {
 		t.Fatalf("latest preview without a branch = %v, want a GitBranch error", err)
 	}
-	world.config.ProjectID = ""
+	world.project.ProjectID = ""
 	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil {
 		t.Fatal("latest without a deployment or project resolved")
 	}
 
 	// A deployment the token's team cannot see fails with a hint to set the
 	// team.
-	world.config.DeploymentID = "dpl_missing"
-	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil || !strings.Contains(err.Error(), "Config.TeamID") {
+	world.deploymentID = "dpl_missing"
+	if _, err := world.ResolveLatestDeploymentID(ctx); err == nil || !strings.Contains(err.Error(), "ProjectConfig.TeamID") {
 		t.Fatalf("latest of a deployment of another team = %v, want a TeamID hint", err)
 	}
 }
@@ -1240,17 +1291,17 @@ func TestEncryptionKeysMatchWorldVercel(t *testing.T) {
 	}
 	// A run the backend does not have yet is this World's deployment's, and
 	// without a deployment of its own the World has no key for it.
-	own := world.config.DeploymentID
-	world.config.DeploymentID = ""
+	own := world.deploymentID
+	world.deploymentID = ""
 	if key, err := world.EncryptionKeyForRun(ctx, worlds.NewRunID(), ""); err != nil || key != nil {
 		t.Fatalf("key of a missing run without a deployment = %x err=%v", key, err)
 	}
-	world.config.DeploymentID = "dpl_other"
+	world.deploymentID = "dpl_other"
 	calls = 1
 	if key, err := world.EncryptionKeyForRun(ctx, worlds.NewRunID(), ""); err != nil || !bytes.Equal(key, other) || calls != 2 {
 		t.Fatalf("key of a missing run = %x err=%v calls=%d, want the World's deployment's", key, err, calls)
 	}
-	world.config.DeploymentID = own
+	world.deploymentID = own
 	t.Setenv("VERCEL", "1")
 
 	// A rate limit is Vercel's answer, and is not asked about again.

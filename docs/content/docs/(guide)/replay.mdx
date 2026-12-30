@@ -269,7 +269,7 @@ which brings their pinned runs back.
 
 | World | Deployment ID | Affinity |
 | --- | --- | --- |
-| Vercel | `vercelworld.Config.DeploymentID`, defaulting to `VERCEL_DEPLOYMENT_ID` | yes, when the ID is set |
+| Vercel | `VERCEL_DEPLOYMENT_ID` | yes, when the ID is set |
 | AWS, Postgres, local | none | when `Config.DeploymentAffinity` is set, for an executor that delivers to each delivery's deployment |
 | test | none | no |
 | Custom | `World.DeploymentID()` | when `Capabilities().DeploymentAffinity` is true |

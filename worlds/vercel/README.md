@@ -88,8 +88,8 @@ rewrites: [
 ### Deploying the functions yourself
 
 Serve the consumer from a function with a `queue/v2beta` trigger on
-`vercelworld.TriggerTopic`, or on `Topic` when it is set, such as a Go
-function on `provided.al2023` through Vercel's Go bridge:
+`vercelworld.TriggerTopic`, such as a Go function on `provided.al2023` through
+Vercel's Go bridge:
 
 ```go
 bridge.Start(vercelworld.Flow(world, workflow.Registered()))
@@ -114,13 +114,20 @@ marked functions. `Webhook(world)` serves webhooks, and
 | Field | Meaning |
 | --- | --- |
 | `PublicURL` | The app's public URL, such as `https://app.example.com`, which webhook URLs are made under. Default `WORKFLOW_PUBLIC_URL`, or `https://$VERCEL_URL`, the deployment's URL, or `http://localhost:$PORT` outside a deployment. |
-| `Topic` | Topic deliveries are published to. Empty publishes each to its queue's topic, as the Workflow SDK does, such as `__wkf_workflow_<workflow>`, which a trigger on `TriggerTopic` (`__wkf_workflow_*`) consumes. |
-| `QueueURL` | A Vercel Queues API root including `/api/v3` that every queue request goes to. Empty routes each message to its region's `https://<region>.vercel-queue.com/api/v3`, or with `Token` to the API proxy at `<BackendURL>/queues-proxy/api/v3`, naming the region in `x-vercel-queue-region`. See [regions](#regions). |
-| `Token`, `ProjectID`, `TeamID`, `Environment` | A Vercel access token and the project it acts in, for using the storage from outside a deployment. See [outside a deployment](#outside-a-deployment). |
-| `GitBranch` | The git branch whose newest preview deployment the [latest deployment](#latest-deployment) is resolved from outside a deployment, when `Environment` is `preview`. |
-| `BackendURL` | Root of the workflow API. Default `https://vercel-workflow.com/api`, or `https://api.vercel.com/v1/workflow` with `Token`. When it is empty, `VERCEL_WORKFLOW_SERVER_URL` names another backend host, used directly with `/api` appended or passed to the proxy in `x-vercel-workflow-api-url`, and `WORKFLOW_VERCEL_BACKEND_URL` another proxy root. |
-| `HTTPClient` | Client for the workflow API and Vercel Queues. Default `http.DefaultClient`. Workflow API requests never follow a redirect, so their credentials stay with the backend. |
-| `DeploymentID` | The deployment this World runs in. Default `VERCEL_DEPLOYMENT_ID`. When set, runs are pinned to the deployment that starts them and their deliveries are published there. See [pinning](https://go-workflow.vercel.app/docs/replay#pinning-runs-to-a-deployment) and [latest deployment](#latest-deployment). |
+| `Token` | A Vercel access token, sent in place of the deployment's OIDC token. |
+| `VercelAPIURL` | Base URL of Vercel's API. Default `https://api.vercel.com`. Set it to a proxy that authenticates requests itself: `Token` is then optional, and neither `VERCEL_TOKEN` nor the OIDC token is sent in its place. |
+| `ProjectConfig` | The project to act for from outside a deployment: `ProjectID`, `TeamID`, `Environment`, default `production`, and `GitBranch`, whose newest preview deployment is the [latest deployment](#latest-deployment). See [outside a deployment](#outside-a-deployment). |
+| `HTTPClient` | Client for the workflow API, Vercel's API and Vercel Queues. Default `http.DefaultClient`. Workflow API requests never follow a redirect, so their credentials stay with the backend. |
+| `QueueURL` | A Vercel Queues API root including `/api/v3` that every queue request goes to, such as a test's. Empty routes each message to its region's `https://<region>.vercel-queue.com/api/v3`, or through Vercel's API with the region in `x-vercel-queue-region`. |
+
+Inside a deployment no option is needed. The rest comes from the environment:
+
+| Variable | Meaning |
+| --- | --- |
+| `VERCEL_DEPLOYMENT_ID` | The deployment this World runs in, set by Vercel. Runs are pinned to the deployment that starts them and their deliveries are published there. See [pinning](https://go-workflow.vercel.app/docs/replay#pinning-runs-to-a-deployment). |
+| `VERCEL_TOKEN` | A Vercel access token for Vercel's API only, which reads run keys and finds the latest deployment. |
+| `VERCEL_WORKFLOW_SERVER_URL` | Another workflow server than `https://vercel-workflow.com`. |
+| `WORKFLOW_VERCEL_BACKEND_URL` | Another root than `https://api.vercel.com/v1/workflow` for requests that go through Vercel's API. |
 
 `New` does not contact Vercel.
 
@@ -152,20 +159,24 @@ Vercel access token:
 
 ```go
 world, err := vercelworld.New(vercelworld.Config{
-	PublicURL:     "https://app.example.com",
-	Topic:       "workflow",
-	Token:       os.Getenv("VERCEL_TOKEN"),
-	ProjectID:   "prj_...",
-	TeamID:      "team_...",
-	Environment: "production",
+	PublicURL: "https://app.example.com",
+	Token:     os.Getenv("VERCEL_TOKEN"),
+	ProjectConfig: &vercelworld.ProjectConfig{
+		ProjectID:   "prj_...",
+		TeamID:      "team_...",
+		Environment: "production",
+	},
 })
 ```
 
-Requests then go through Vercel's API proxy for that project and environment,
-with the access token: the workflow API, and Vercel Queues under the proxy's
-`/queues-proxy` path. No OIDC token is needed. The events and stream sockets
-are not reachable through the proxy, so flows poll and streams are written
-over HTTP.
+With a project ID and a team ID, requests go through Vercel's API for that
+project and environment, with the access token: the workflow API, and Vercel
+Queues under its `/queues-proxy` path. No OIDC token is needed, and `New`
+fails without a token. The events and stream sockets are not reachable through
+it, so flows poll and streams are written over HTTP.
+
+Without a team ID, workflow API requests go to the workflow server with the
+token and the project's headers, and queue sends need an OIDC token.
 
 ## Entry points
 
@@ -280,7 +291,7 @@ The World also relies on what the client cannot see, which
 ## Encryption
 
 The World encrypts payloads as the Workflow SDK does on Vercel, with no
-configuration. With a project ID, from `Config.ProjectID` or
+configuration. With a project ID, from `Config.ProjectConfig` or
 `VERCEL_PROJECT_ID`, a run's key is:
 
 - in a Vercel Function, for a run of this deployment, derived from the
@@ -289,7 +300,7 @@ configuration. With a project ID, from `Config.ProjectID` or
 - otherwise, such as for a run of another deployment, read from Vercel's API,
   `GET https://api.vercel.com/v1/workflow/run-key/{deploymentId}`, with
   `Config.Token`, `VERCEL_TOKEN`, or the deployment's OIDC token, and
-  `Config.TeamID`.
+  `ProjectConfig.TeamID`.
 
 Without a deployment key, or a project ID, payloads are not encrypted. See
 [Data Format and Encryption](https://go-workflow.vercel.app/docs/data).
@@ -321,8 +332,8 @@ production, and the newest deployment of the same git branch in a preview.
   `VERCEL_TOKEN`, a user's token whose default team may not own the
   deployment.
 - **Outside a deployment** it starts from the newest ready deployment of
-  `ProjectID` in `Environment`, listed with `Token` or `VERCEL_TOKEN`. A
-  preview needs `GitBranch`. Code running in a deployment sets none of
+  `ProjectConfig`'s project in its environment, listed with `Token` or
+  `VERCEL_TOKEN`. A preview needs its `GitBranch`. Code running in a deployment sets none of
   these: the same code starts runs in production and in previews.
 - **Failures fail the start.** A run is not started on another deployment
   than the one asked for. A 404 usually means the token resolved to a team
@@ -330,7 +341,7 @@ production, and the newest deployment of the same git branch in a preview.
 
 ## Queue delivery
 
-`Queue` publishes the message, `POST {QueueURL}/topic/{Topic}`, and stores
+`Queue` publishes the message, `POST {QueueURL}/topic/{topic}`, and stores
 nothing for it. The body is the envelope the Workflow SDK's CBOR transport
 writes (`application/cbor`): the message as `payload`, the queue as
 `queueName`, and the deployment it is addressed to as `deploymentId`. Its result is the
@@ -347,11 +358,11 @@ answers are final. The request carries:
 | `Vqs-Experimental-Concurrency-Key` | The run ID, on an orchestrator message of a spec 9 run other than an intermediate hop of a wait's timer, and `lock-tick:<id>` on a lock tick. Vercel Queues delivers one message per key at a time and coalesces the key's other messages into that delivery. Step messages carry none. |
 | `Vqs-Retention-Seconds` | The options' `Retention`, clamped to 60 seconds through 7 days, when it is set. |
 | `Vqs-Delay-Seconds` | The options' `Delay`, rounded up, and capped as in [long timers](#long-timers). |
-| `Vqs-Deployment-Id` | The options' `DeploymentID`, else `Config.DeploymentID`. |
+| `Vqs-Deployment-Id` | The options' `DeploymentID`, else `VERCEL_DEPLOYMENT_ID`. |
 | `x-vercel-workflow-run-id`, `x-vercel-workflow-step-id` | The run, and the step of a step delivery, by which Vercel links the message's invocation to them. |
 | `Vqs-Client-Ts` | When the request was sent. |
 
-`QueueBatch` uses the batch send, `POST {QueueURL}/topic/{Topic}/batch`: one
+`QueueBatch` uses the batch send, `POST {QueueURL}/topic/{topic}/batch`: one
 `multipart/mixed` request for up to 100 messages that share a topic, a region,
 and a deployment, each part carrying one message's headers and payload.
 Requests to different destinations are sent at the same time, and each is
@@ -407,7 +418,6 @@ Where it differs, it is for one of these reasons:
 | A writer opens its socket again at its next write, and no socket outlives its writer. The SDK opens it again at once, and keeps an idle socket for the next writer of the stream. | A writer that writes nothing more opens nothing. A stream's next writer opens its own socket in the background, writing through HTTP meanwhile. |
 | The rate limit and start-hook waits stop 15 seconds before the context's deadline. The SDK reads the function's deadline from the platform. | A Go function's deadline reaches the World as its context's. Without one, the short budgets apply. |
 | A request names its client as `go-workflow/vercelworld <go version> <os> (<arch>) <deployment>`. | The same shape as the SDK's, naming this client. |
-| With `Token`, the proxy is used whether or not `TeamID` is set. The SDK needs both a project and a team. | A personal account has no team. |
 | Snapshots, dynamic workflow code and OpenTelemetry spans are not implemented. | go-workflow has no feature that uses them. |
 | An event read that asks for `skip-step-inputs` returns the step inputs too. | A replay ignores them, and reads one back only when an event lacks it. |
 

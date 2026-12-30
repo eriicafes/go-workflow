@@ -2,7 +2,6 @@ package vercelworld
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -95,8 +94,7 @@ const (
 var vqsSendRetryDelays = []time.Duration{100 * time.Millisecond, 500 * time.Millisecond}
 
 // TriggerTopic is the topic pattern of the queue/v2beta trigger that
-// consumes the deliveries of a World without Config.Topic, the Workflow SDK's
-// flow trigger.
+// consumes a World's deliveries, the Workflow SDK's flow trigger.
 const TriggerTopic = worlds.WorkflowQueuePrefix + "*"
 
 // vqsBatchMax is the most messages Vercel Queues takes in one batch send.
@@ -108,8 +106,8 @@ var errQueueRequestDeadline = errors.New("workflow/vercel: queue request deadlin
 
 // queueURL returns the Vercel Queues API root of region, and the headers
 // that route a request there: Config.QueueURL when it was set, and region's
-// own host otherwise. With Config.Token, requests go through Vercel's API
-// proxy instead, under its queues-proxy path, with the project's headers and
+// own host otherwise. A World that goes through Vercel's API sends them there
+// instead, under its queues-proxy path, with the project's headers and
 // the region in x-vercel-queue-region for the proxy to forward to.
 func (w *World) queueURL(region worlds.Region) (string, http.Header) {
 	if w.api.proxy {
@@ -153,15 +151,17 @@ func (w *World) vqsRequest(ctx context.Context, region worlds.Region, method, pa
 	for _, values := range []http.Header{routing, header} {
 		maps.Copy(request.Header, values)
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
 	request.Header.Set("User-Agent", w.api.userAgent)
 	// When the request was sent, by this client's clock.
 	request.Header.Set("Vqs-Client-Ts", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
 	if body != nil && request.Header.Get("Content-Type") == "" {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	if request.Header.Get("Vqs-Deployment-Id") == "" && w.config.DeploymentID != "" {
-		request.Header.Set("Vqs-Deployment-Id", w.config.DeploymentID)
+	if request.Header.Get("Vqs-Deployment-Id") == "" && w.deploymentID != "" {
+		request.Header.Set("Vqs-Deployment-Id", w.deploymentID)
 	}
 	response, err := w.http.Do(request)
 	if err != nil {
@@ -175,12 +175,7 @@ func (w *World) vqsRequest(ctx context.Context, region worlds.Region, method, pa
 	return response, nil
 }
 
-// topicOf returns the topic send publishes to: Config.Topic, or its queue's.
-func (w *World) topicOf(send vqsSend) string {
-	return cmp.Or(w.config.Topic, queueTopic(send.QueueName))
-}
-
-// publishVQS sends a message to the topic topicOf returns, addressed to
+// publishVQS sends a message to its queue's topic, addressed to
 // send.DeploymentID when it is set, and returns the
 // message ID Vercel Queues gave it: empty when it answers 202, as it does when
 // it fails over to another region and cannot name the message. A send that
@@ -188,7 +183,7 @@ func (w *World) topicOf(send vqsSend) string {
 // cannot find the deployment's consumer returns an error wrapping
 // worlds.ErrDeploymentUnavailable once its retries run out.
 func (w *World) publishVQS(ctx context.Context, send vqsSend) (string, error) {
-	topic := w.topicOf(send)
+	topic := queueTopic(send.QueueName)
 	header := messageHeaders(send)
 	if send.DeploymentID != "" {
 		header.Set("Vqs-Deployment-Id", send.DeploymentID)

@@ -70,8 +70,8 @@ func TestPublishVQS(t *testing.T) {
 	server := newRecorder(t, nil)
 	world := newQueueWorld(t, server)
 	useOIDCToken(world, "rotated-token")
-	world.config.DeploymentID = "dpl_1"
-	if id, err := world.publishVQS(context.Background(), vqsSend{Body: []byte("01ID"), RunID: "wrun_1", IdempotencyKey: "key", ConcurrencyKey: "wrun_1", Delay: 90*time.Second + time.Millisecond}); err != nil || id != "msg_1" {
+	world.deploymentID = "dpl_1"
+	if id, err := world.publishVQS(context.Background(), vqsSend{Body: []byte("01ID"), QueueName: "workflow", RunID: "wrun_1", IdempotencyKey: "key", ConcurrencyKey: "wrun_1", Delay: 90*time.Second + time.Millisecond}); err != nil || id != "msg_1" {
 		t.Fatalf("publish = %q, %v, want Vercel Queues' message ID msg_1", id, err)
 	}
 	if _, err := world.publishVQS(context.Background(), vqsSend{Body: []byte("02ID"), RunID: "wrun_1", DeploymentID: "dpl_run", Retention: time.Hour}); err != nil {
@@ -176,7 +176,7 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 	// A message without a key is published without one, addressed to the
 	// World's deployment, and a delay beyond what the default retention
 	// allows is cut to 23 hours: the runtime reaches later timers in hops.
-	world.config.DeploymentID = "dpl_1"
+	world.deploymentID = "dpl_1"
 	later := flowInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_1"})
 	later.Opts.Delay = 10 * 24 * time.Hour
 	if _, err := world.Queue(context.Background(), later); err != nil {
@@ -278,10 +278,11 @@ func TestQueueBatchSendsOneRequestPerDestination(t *testing.T) {
 		_ = json.NewEncoder(writer).Encode(map[string]any{"results": results})
 	}))
 	t.Cleanup(server.Close)
-	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", QueueURL: server.URL + "/api/v3", Topic: "workflow", DeploymentID: "dpl_1"})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", QueueURL: server.URL + "/api/v3"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	world.deploymentID = "dpl_1"
 	useOIDCToken(world, "static-token")
 	ctx := context.Background()
 	spec := worlds.SpecVersion
@@ -302,7 +303,7 @@ func TestQueueBatchSendsOneRequestPerDestination(t *testing.T) {
 		t.Fatalf("%d requests, want one per deployment", len(batches))
 	}
 	for _, sent := range batches {
-		if sent.path != "/api/v3/topic/workflow/batch" {
+		if sent.path != "/api/v3/topic/__wkf_workflow_w/batch" {
 			t.Errorf("batch sent to %s", sent.path)
 		}
 		switch sent.deployment {
@@ -499,7 +500,7 @@ func TestSendRetryDelay(t *testing.T) {
 }
 
 func TestOIDCTokenEnv(t *testing.T) {
-	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", Topic: "workflow"})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -672,7 +673,7 @@ func readRequestBody(request *http.Request) string {
 // newQueueWorld returns a World whose Vercel Queues requests go to server.
 func newQueueWorld(t *testing.T, server *recorder) *World {
 	t.Helper()
-	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", QueueURL: server.server.URL + "/api/v3", Topic: "workflow"})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", QueueURL: server.server.URL + "/api/v3"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -850,7 +851,7 @@ func TestVQSRoutesByRegion(t *testing.T) {
 	server := newRecorder(t, func(recorded) (int, string) { return http.StatusOK, `{"success":true}` })
 	world := newQueueWorld(t, server)
 	// Through the API proxy, the header names each request's region.
-	world.api.proxy, world.api.project, world.api.env = true, "prj_1", "production"
+	world.api.proxy, world.api.project = true, ProjectConfig{ProjectID: "prj_1", TeamID: "team_1", Environment: "production"}
 	world.config.Token = "vercel-token"
 	t.Setenv("VERCEL_REGION", "cdg1")
 	ctx := context.Background()
@@ -991,16 +992,12 @@ func batchInput(workflowName string, items ...worlds.QueueBatchItem) worlds.Queu
 	return worlds.QueueBatchInput{QueueName: worlds.WorkflowQueueName(workflowName), Items: items}
 }
 
-func TestWorldWithoutATopicPublishesToItsQueuesTopic(t *testing.T) {
-	world, err := New(Config{PublicURL: "https://app.example.com"})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestTheTriggerTopicConsumesEveryQueuesTopic(t *testing.T) {
 	queue := worlds.WorkflowQueueName("workflow//example.com/app/flows//Generate.v2")
-	if got, want := world.topicOf(vqsSend{QueueName: queue}), "__wkf_workflow_workflow--example-com-app-flows--Generate-v2"; got != want {
+	if got, want := queueTopic(queue), "__wkf_workflow_workflow--example-com-app-flows--Generate-v2"; got != want {
 		t.Fatalf("topic = %q, want %q", got, want)
 	}
-	if !strings.HasPrefix(world.topicOf(vqsSend{QueueName: queue}), strings.TrimSuffix(TriggerTopic, "*")) {
+	if !strings.HasPrefix(queueTopic(queue), strings.TrimSuffix(TriggerTopic, "*")) {
 		t.Fatal("TriggerTopic does not consume the queue's topic")
 	}
 }

@@ -12,8 +12,8 @@ import (
 // for its next delivery when the runtime asks for a redelivery, and answers
 // 500 to one that fails, so Vercel redelivers it.
 //
-// Deploy it only as a function with a queue/v2beta trigger on TriggerTopic,
-// or on Config.Topic when it is set. Vercel does not expose such functions
+// Deploy it only as a function with a queue/v2beta trigger on TriggerTopic.
+// Vercel does not expose such functions
 // publicly, so the handler does not authenticate requests. It answers a
 // request with a __health query parameter as worldkit.WithHealthCheck does.
 //
