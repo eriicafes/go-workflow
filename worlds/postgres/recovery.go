@@ -1,6 +1,7 @@
 package postgresworld
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 
@@ -15,7 +16,8 @@ import (
 //
 // A run parked on a hook or a wait is left out, and each run's job has the
 // key startup-recovery:<run ID>, so a later start replaces the job of an
-// earlier one that is still queued.
+// earlier one that is still queued. It goes to the queue namespace the run
+// records, or to the World's.
 func (w *World) recoverActiveRuns(ctx context.Context) error {
 	runs, err := w.recoverableRuns(ctx)
 	if err != nil {
@@ -23,7 +25,7 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 	}
 	for _, run := range runs {
 		flow := worlds.QueueInput{
-			QueueName: worlds.WorkflowQueueName(run.workflowName),
+			QueueName: worlds.WorkflowQueuePrefix(cmp.Or(run.namespace, w.namespace)) + run.workflowName,
 			Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.runID, RunSpecVersion: run.specVersion}},
 			Opts:      worlds.QueueOptions{DeploymentID: run.deploymentID},
 		}
@@ -49,7 +51,7 @@ func (w *World) recoverableRuns(ctx context.Context) ([]recoveryRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := w.pool.Query(ctx, w.q(`SELECT r.id, r.name, r.deployment_id, coalesce(r.spec_version::int4, 0) FROM workflow.workflow_runs r
+	rows, err := w.pool.Query(ctx, w.q(`SELECT r.id, r.name, r.deployment_id, coalesce(r.spec_version::int4, 0), r.execution_context_cbor FROM workflow.workflow_runs r
 		WHERE r.status IN ('pending', 'running') AND (r.job_prefix IS NULL OR r.job_prefix = $1)
 			AND NOT (
 				r.status = 'running'
@@ -67,9 +69,16 @@ func (w *World) recoverableRuns(ctx context.Context) ([]recoveryRun, error) {
 	return collect(rows, func(row pgx.Row) (recoveryRun, error) {
 		var run recoveryRun
 		var runID string
-		err := row.Scan(&runID, &run.workflowName, &run.deploymentID, &run.specVersion)
-		run.runID = worlds.RunID(runID)
-		return run, err
+		var encoded []byte
+		if err := row.Scan(&runID, &run.workflowName, &run.deploymentID, &run.specVersion, &encoded); err != nil {
+			return run, err
+		}
+		var executionContext map[string]any
+		if err := decodeColumn(encoded, &executionContext); err != nil {
+			return run, err
+		}
+		run.runID, run.namespace = worlds.RunID(runID), worlds.RunQueueNamespace(executionContext)
+		return run, nil
 	})
 }
 
@@ -79,4 +88,6 @@ type recoveryRun struct {
 	workflowName string
 	deploymentID string
 	specVersion  int
+	// namespace is the queue namespace the run records, or "".
+	namespace string
 }

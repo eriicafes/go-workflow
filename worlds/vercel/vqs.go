@@ -93,9 +93,10 @@ const (
 // repeated.
 var vqsSendRetryDelays = []time.Duration{100 * time.Millisecond, 500 * time.Millisecond}
 
-// TriggerTopic is the topic pattern of the queue/v2beta trigger that
-// consumes a World's deliveries, the Workflow SDK's flow trigger.
-const TriggerTopic = "__wkf_workflow_*"
+// TriggerTopic returns the topic pattern of the queue/v2beta trigger that
+// consumes a World's deliveries under the queue namespace namespace names, or
+// WORKFLOW_QUEUE_NAMESPACE when it is empty: the Workflow SDK's flow trigger.
+func TriggerTopic(namespace string) string { return worlds.WorkflowQueuePrefix(namespace) + "*" }
 
 // vqsBatchMax is the most messages Vercel Queues takes in one batch send.
 const vqsBatchMax = 100

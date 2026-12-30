@@ -997,7 +997,10 @@ func TestTheTriggerTopicConsumesEveryQueuesTopic(t *testing.T) {
 	if got, want := queueTopic(queue), "__wkf_workflow_workflow--example-com-app-flows--Generate-v2"; got != want {
 		t.Fatalf("topic = %q, want %q", got, want)
 	}
-	if !strings.HasPrefix(queueTopic(queue), strings.TrimSuffix(TriggerTopic, "*")) {
+	if !strings.HasPrefix(queueTopic(queue), strings.TrimSuffix(TriggerTopic(""), "*")) {
 		t.Fatal("TriggerTopic does not consume the queue's topic")
+	}
+	if got := TriggerTopic("eve"); got != "__eve_wkf_workflow_*" {
+		t.Fatalf("namespaced trigger topic = %q", got)
 	}
 }

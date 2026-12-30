@@ -112,7 +112,9 @@ apart. Set it on every process of the app. A caller that starts a run on
 another app's deployment names that app's with `StartOptions.Namespace`.
 
 A run records the namespace it starts under, and its later messages travel on
-it. A flow route serves the queues of its own process's namespace.
+it. A flow route serves the queues of its own process's namespace, and the
+`workflow` command's `vercel` build sets the function's trigger to the one in
+its environment.
 
 ## Retention
 

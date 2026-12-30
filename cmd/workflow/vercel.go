@@ -88,6 +88,9 @@ type vercelBuild struct {
 }
 
 func (b vercelBuild) run() error {
+	if err := worlds.CheckQueueNamespace(worlds.QueueNamespace("")); err != nil {
+		return err
+	}
 	env := append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	root, err := moduleRoot(env)
 	if err != nil {
@@ -126,7 +129,7 @@ func (b vercelBuild) run() error {
 			"runtime": "provided.al2023", "runtimeLanguage": "go", "handler": "bootstrap", "architecture": "x86_64",
 			"maxDuration": b.MaxDuration,
 			"experimentalTriggers": []map[string]any{{
-				"type": "queue/v2beta", "topic": vercelworld.TriggerTopic, "consumer": "default",
+				"type": "queue/v2beta", "topic": vercelworld.TriggerTopic(""), "consumer": "default",
 				"retryAfterSeconds": 5, "initialDelaySeconds": 0,
 			}},
 		},

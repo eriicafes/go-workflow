@@ -127,6 +127,35 @@ func TestRecoverActiveRuns(t *testing.T) {
 	}
 }
 
+// TestRecoveryQueuesOnTheRunsNamespace checks recovery queues a run on the
+// queue namespace it records, and one that records none on the World's.
+func TestRecoveryQueuesOnTheRunsNamespace(t *testing.T) {
+	t.Parallel()
+	url, schema := testSchema(t)
+	world := testWorld(t, testPool(t, url, schema), Config{Namespace: "app"})
+	ctx := context.Background()
+	want := map[worlds.RunID]string{}
+	for recorded, prefix := range map[string]string{"eve": "__eve_wkf_workflow_", "": "__app_wkf_workflow_"} {
+		input := worlds.EventsCreateRunInput{RunID: worlds.NewRunID(), WorkflowName: "w", Input: []byte(`[]`)}
+		if recorded != "" {
+			input.ExecutionContext = map[string]any{worlds.ExecutionContextQueueNamespace: recorded}
+		}
+		if _, err := world.EventsCreateRun(ctx, input); err != nil {
+			t.Fatal(err)
+		}
+		want[input.RunID] = prefix
+	}
+	if err := world.recoverActiveRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	flows := recoveryFlows(t, world)
+	for id, prefix := range want {
+		if flows[id].Prefix != prefix {
+			t.Errorf("recovery flow of run %s is on %q, want %q", id, flows[id].Prefix, prefix)
+		}
+	}
+}
+
 // TestRecoveryLeavesOtherAppsRuns checks recovery queues only the runs
 // created with the World's job prefix, and those that record none.
 func TestRecoveryLeavesOtherAppsRuns(t *testing.T) {

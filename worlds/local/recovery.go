@@ -175,11 +175,11 @@ type stepOwnership struct {
 }
 
 // runMessage returns an orchestrator message of run, addressed to its
-// deployment, with opts.
+// deployment on the queue namespace it records, with opts.
 func runMessage(run runRecord, opts worlds.QueueOptions) worlds.QueueInput {
 	opts.DeploymentID, opts.SpecVersion = run.DeploymentID, run.SpecVersion
 	return worlds.QueueInput{
-		QueueName: worlds.WorkflowQueueName(run.WorkflowName),
+		QueueName: worlds.WorkflowQueuePrefix(worlds.RunQueueNamespace(run.ExecutionContext)) + run.WorkflowName,
 		Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.RunID, RunSpecVersion: run.SpecVersion}},
 		Opts:      opts,
 	}

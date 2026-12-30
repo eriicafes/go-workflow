@@ -63,7 +63,7 @@ Next.js adapter wrote one:
 
 | Function | Serves |
 | --- | --- |
-| `/.well-known/workflow/v1/flow` | `Flow(world, workflow.Registered())`, with a `queue/v2beta` trigger on `__wkf_workflow_*` (`vercelworld.TriggerTopic`) |
+| `/.well-known/workflow/v1/flow` | `Flow(world, workflow.Registered())`, with a `queue/v2beta` trigger on `__wkf_workflow_*` (`vercelworld.TriggerTopic("")`) |
 | `/.well-known/workflow/v1/webhook/[token]` | `Webhook(world)`, reached through a rewrite of `/.well-known/workflow/v1/webhook/:token` |
 
 Both are Go functions on `provided.al2023`, built for linux/amd64 without cgo
@@ -97,7 +97,7 @@ rewrites: [
 ### Deploying the functions yourself
 
 Serve the consumer from a function with a `queue/v2beta` trigger on
-`vercelworld.TriggerTopic`, such as a Go function on `provided.al2023` through
+`vercelworld.TriggerTopic("")`, such as a Go function on `provided.al2023` through
 Vercel's Go bridge:
 
 ```go

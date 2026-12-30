@@ -50,6 +50,7 @@ it open on `Close`.
 | `Schema` | `workflow` | The schema the World's tables live in, created when missing. |
 | `GraphileSchema` | `GRAPHILE_WORKER_SCHEMA`, or `graphile_worker` | The schema Graphile Worker's tables live in, created when missing. |
 | `JobPrefix` | `WORKFLOW_POSTGRES_JOB_PREFIX`, or `workflow_` | Starts the names of the World's Graphile Worker tasks. Apps that share a database need prefixes of their own, which also keep their recovery, retention, rate limits and locks apart. |
+| `Namespace` | `WORKFLOW_QUEUE_NAMESPACE` | The [queue namespace](/docs/worlds#queue-namespaces) the flow route serves, and startup recovery queues the runs that record none on. |
 | `HookRetentionLimit` | `WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
 | `PollInterval` | `WORKFLOW_POSTGRES_POLL_INTERVAL_MS`, or 500 ms | Longest sleep of the delivery loop and waiters when no notification arrives. |
 | `QueueConcurrency` | `WORKFLOW_POSTGRES_WORKER_CONCURRENCY`, or 50 | Deliveries a World with workers executes at once. A step that waits for a child run holds its delivery meanwhile, so a low limit starves workflows that fan out. |

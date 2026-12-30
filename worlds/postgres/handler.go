@@ -23,7 +23,7 @@ func Flow(world *World, executor worlds.Executor) http.Handler {
 		panic(err)
 	}
 	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithPublicURL(world.publicURL))}
-	route := flowroute.Handler(worlds.WorkflowQueuePrefix(""), bound.Execute)
+	route := flowroute.Handler(worlds.WorkflowQueuePrefix(world.namespace), bound.Execute)
 	return worldkit.WithHealthCheck(world, flowroute.RequireKey(route, func(presented string) bool {
 		return flowroute.SameKey(presented, world.queueKey)
 	}))

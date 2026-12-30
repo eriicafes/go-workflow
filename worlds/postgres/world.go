@@ -93,6 +93,10 @@ type Config struct {
 	// deliveries, startup recovery, retention, rate limits and locks apart.
 	// Empty uses WORKFLOW_POSTGRES_JOB_PREFIX, or workflow_.
 	JobPrefix string
+	// Namespace is the queue namespace Flow serves, and the one startup
+	// recovery queues the runs that record none on. Empty uses
+	// WORKFLOW_QUEUE_NAMESPACE.
+	Namespace string
 	// HookRetentionLimit caps a hook's token retention. Zero uses
 	// WORKFLOW_POSTGRES_HOOK_RETENTION_LIMIT_DAYS, or 30 days.
 	HookRetentionLimit time.Duration
@@ -198,6 +202,8 @@ type World struct {
 	concurrency   int
 	jobLockStale  time.Duration
 	shutdownGrace time.Duration
+	// namespace is Config.Namespace.
+	namespace string
 	// appPrefix is Config.JobPrefix: the scope of the World's rate limit and
 	// lock keys, and of its retention. jobPrefix adds the deployment when each
 	// has its own workers, and flowsTask is the task the World's workers take
@@ -323,6 +329,10 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 	}
 	config.JobPrefix = cmp.Or(config.JobPrefix, strings.TrimSpace(os.Getenv("WORKFLOW_POSTGRES_JOB_PREFIX")), defaultJobPrefix)
 	config.DeploymentID = cmp.Or(config.DeploymentID, strings.TrimSpace(os.Getenv("WORKFLOW_POSTGRES_DEPLOYMENT_ID")))
+	config.Namespace = worlds.QueueNamespace(config.Namespace)
+	if err := worlds.CheckQueueNamespace(config.Namespace); err != nil {
+		return nil, err
+	}
 	jobPrefix := config.JobPrefix
 	if config.DeploymentID != "" && !config.DeploymentAffinity {
 		if jobPrefix, err = deploymentPrefix(config.JobPrefix, config.DeploymentID); err != nil {
@@ -370,6 +380,7 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 		shutdownGrace:      config.ShutdownGrace,
 		jobLockStale:       config.JobLockStale,
 		appPrefix:          config.JobPrefix,
+		namespace:          config.Namespace,
 		jobPrefix:          jobPrefix,
 		flowsTask:          jobPrefix + "flows",
 		delivered:          deliveredKeys{inflight: map[string]chan struct{}{}, completed: map[string]bool{}},

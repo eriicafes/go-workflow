@@ -592,3 +592,12 @@ func TestSDKBackstopWakeDelay(t *testing.T) {
 		}
 	}
 }
+
+// TestRecoveryQueuesOnTheRunsNamespace checks a run's recovery message goes
+// to the queue namespace the run records.
+func TestRecoveryQueuesOnTheRunsNamespace(t *testing.T) {
+	run := runRecord{Run: worlds.Run{WorkflowName: "w", ExecutionContext: map[string]any{worlds.ExecutionContextQueueNamespace: "eve"}}}
+	if got := runMessage(run, worlds.QueueOptions{}).QueueName; got != "__eve_wkf_workflow_w" {
+		t.Errorf("recovery queue = %q", got)
+	}
+}
