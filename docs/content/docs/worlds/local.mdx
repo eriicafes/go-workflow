@@ -61,9 +61,6 @@ mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 | `PublicURL` | `WORKFLOW_PUBLIC_URL`, `https://$VERCEL_URL`, or `http://localhost:$PORT`, port 3000 by default | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
 | `QueueConcurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
-| `MaxLockWaiters` | 100,000 | The most calls that may wait on one lock key. A call that would wait beyond it fails with `lock_failed` reason `waitlist_full`. |
-| `MaxLockConcurrency` | no maximum | The most concurrency a lock call may ask for. A call asking for more fails with `lock_failed` reason `concurrency_too_high`. |
-| `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and `Open` releases what a stopped process left. |
 | `RecoverActiveRuns` | `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS`, or true | Whether opening the World queues its active runs again. See [Restart recovery](#restart-recovery). |
 | `Analytics` | `WORKFLOW_LOCAL_ANALYTICS`, or true | Whether the World serves its analytics namespace. When off, `Analytics()` returns nil. |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |

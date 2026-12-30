@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -31,12 +32,6 @@ const (
 
 // ErrClosed is returned by World methods called after Close.
 var ErrClosed = errors.New("workflow/local: world is closed")
-
-// DefaultDeploymentID is the deployment the local World reports when
-// Config.DeploymentID is empty, as the Workflow SDK's local World reports
-// dpl_local@<version>, without the version so that runs keep their
-// deployment across upgrades.
-const DefaultDeploymentID = "dpl_local"
 
 // Config configures the local World.
 type Config struct {
@@ -68,20 +63,6 @@ type Config struct {
 	// HookRetentionLimit caps a hook's token retention. Zero uses
 	// WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS, or 30 days.
 	HookRetentionLimit time.Duration
-	// MaxLockWaiters is the most calls that may wait on one lock key; a
-	// call that would wait beyond it fails with lock_failed reason
-	// waitlist_full. Zero allows the Workflow SDK's 100,000.
-	MaxLockWaiters int
-	// MaxLockConcurrency is the most concurrency a lock call may ask for; a
-	// call asking for more fails with lock_failed reason
-	// concurrency_too_high. Zero sets no maximum.
-	MaxLockConcurrency int
-	// MaxRunEndRecords is the most lock calls closed, lock key states,
-	// hooks and tokens the transaction that ends a run releases; the World
-	// releases the rest in transactions of their own right after it, and
-	// Open releases what a stopped process left. Zero releases
-	// everything in the run's end.
-	MaxRunEndRecords int
 	// RecoverActiveRuns is whether opening the World queues each active run
 	// of its tag again. Turn it off in a process that opens the directory
 	// beside the one running its workflows. Nil uses
@@ -90,10 +71,6 @@ type Config struct {
 	// Analytics is whether the World serves its analytics namespace. Nil uses
 	// WORKFLOW_LOCAL_ANALYTICS, or true.
 	Analytics *bool
-	// DeploymentID is the deployment the World reports: runs started without
-	// one record it, and with DeploymentAffinity their deliveries are
-	// addressed to it. Empty uses "dpl_local".
-	DeploymentID string
 	// DeploymentAffinity declares that the World's executor delivers each
 	// delivery to the deployment its QueueMeta.DeploymentID names, as a
 	// remoteworld.Executor with a FlowURLFunc does. Runs then replay only on
@@ -116,10 +93,10 @@ type World struct {
 	tag     string
 	baseURL string
 	db      *database
-	// limits are the World rules' limits: the hook retention limit and
-	// Config's lock and run end limits.
+	// limits are the World rules' limits: the hook retention limit.
 	limits worlds.StoreLimits
-	// deploymentID is Config.DeploymentID, or its default.
+	// deploymentID is dpl_local@<version>, the version of this module, as
+	// the Workflow SDK's local World reports its package's.
 	deploymentID string
 	// analytics is Config.Analytics, or its default.
 	analytics bool
@@ -186,8 +163,8 @@ func Open(ctx context.Context, config Config) (*World, error) {
 		dir:                cmp.Or(config.DataDir, os.Getenv("WORKFLOW_LOCAL_DATA_DIR"), defaultDir),
 		tag:                config.Tag,
 		baseURL:            cmp.Or(baseURL, appurl.Localhost()),
-		limits:             worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords},
-		deploymentID:       cmp.Or(config.DeploymentID, DefaultDeploymentID),
+		limits:             worlds.StoreLimits{HookRetention: limit},
+		deploymentID:       "dpl_local@" + moduleVersion(),
 		analytics:          enabled(config.Analytics, "WORKFLOW_LOCAL_ANALYTICS"),
 		deploymentAffinity: config.DeploymentAffinity,
 		now:                config.Now,
@@ -215,6 +192,23 @@ func Open(ctx context.Context, config Config) (*World, error) {
 		}
 	}
 	return world, nil
+}
+
+// moduleVersion returns the version of go-workflow the program was built
+// with, or devel when it was built from a checkout.
+func moduleVersion() string {
+	version := ""
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, module := range append(info.Deps, &info.Main) {
+			if module.Path == "github.com/eriicafes/go-workflow" {
+				version = strings.TrimPrefix(module.Version, "v")
+			}
+		}
+	}
+	if version == "" || version == "(devel)" {
+		return "devel"
+	}
+	return version
 }
 
 // enabled reports whether an option is on: as configured, or as the variable

@@ -514,6 +514,14 @@ func TestRunsOfEverySupportedSpecVersionRunAndRecover(t *testing.T) {
 	}
 }
 
+func TestDeploymentIDNamesTheVersion(t *testing.T) {
+	t.Parallel()
+	world := startWorld(t, Config{DataDir: t.TempDir()}, nil)
+	if version, ok := strings.CutPrefix(world.DeploymentID(), "dpl_local@"); !ok || version == "" {
+		t.Fatalf("deployment ID = %q, want dpl_local@<version>", world.DeploymentID())
+	}
+}
+
 func TestClear(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

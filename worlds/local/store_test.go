@@ -9,13 +9,11 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// TestRunEndReleasesTheRestThroughReclaims checks a run that ends holding
-// more lock calls and hooks than Config.MaxRunEndRecords lets its end
-// release has them released right after, and its end answers with every
-// slot that handed on.
-func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
+// TestRunEndReleasesWhatTheRunHolds checks a run's end releases its lock
+// calls and hooks, and answers with every slot that handed on.
+func TestRunEndReleasesWhatTheRunHolds(t *testing.T) {
 	t.Parallel()
-	world := storageWorld(t, Config{MaxRunEndRecords: 2})
+	world := storageWorld(t, Config{})
 	holder, waiter := startedRun(t, world), startedRun(t, world)
 	for index := range 5 {
 		if _, err := writeInBand(t, world, holder, lockCreated(t, fmt.Sprintf("lock_%d", index), fmt.Sprintf("key_%d", index), time.Hour)); err != nil {
