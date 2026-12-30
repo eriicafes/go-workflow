@@ -388,7 +388,7 @@ func StartQueueInput(world World, input EventsCreateRunInput) QueueInput {
 		run.Environment = environments.Environment()
 	}
 	return QueueInput{
-		QueueName: WorkflowQueueName(input.WorkflowName),
+		QueueName: WorkflowQueuePrefix(RunQueueNamespace(input.ExecutionContext)) + input.WorkflowName,
 		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: input.RunID, RunSpecVersion: specVersion, RunInput: run}},
 		Opts:      QueueOptions{IdempotencyKey: string(input.RunID), DeploymentID: input.DeploymentID, SpecVersion: specVersion},
 	}
@@ -646,7 +646,7 @@ func StartDeploymentID(ctx context.Context, world World, deployment Deployment) 
 }
 
 // RunDelivery returns a delivery for runID addressed as the Runtime addresses
-// its own: with the run's workflow name, and to the run's deployment when the
+// its own: on the run's queue, under the namespace it records, and to the run's deployment when the
 // World reports DeploymentAffinity. In continuous trace mode it carries the
 // trace the run was started in, so the run's deliveries stay in its trace
 // when the sender is outside it. It reads the run.
@@ -656,7 +656,7 @@ func RunDelivery(ctx context.Context, world World, runID RunID) (QueueInput, err
 		return QueueInput{}, err
 	}
 	input := QueueInput{
-		QueueName: WorkflowQueueName(run.WorkflowName),
+		QueueName: WorkflowQueuePrefix(RunQueueNamespace(run.ExecutionContext)) + run.WorkflowName,
 		Message:   QueuePayload{WorkflowInvoke: &WorkflowInvokePayload{RunID: runID, RunSpecVersion: run.SpecVersion, TraceCarrier: continuousTraceCarrier(ExecutionTraceCarrier(run.ExecutionContext))}},
 		Opts:      QueueOptions{SpecVersion: run.SpecVersion},
 	}

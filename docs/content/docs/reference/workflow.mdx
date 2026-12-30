@@ -289,6 +289,7 @@ type StartOptions struct {
 	NoArgumentCompression   bool              // store the input uncompressed
 	Region                  Region            // used by a World that implements RegionalRunIDs
 	Hook                    *StartHook        // a hook created with the run
+	Namespace               string            // the queue namespace the run's messages travel on
 	ReplayedFromRunID       string            // the run this run replays
 }
 

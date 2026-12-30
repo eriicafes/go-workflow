@@ -298,7 +298,10 @@ environment.
 Every message of a run goes to its workflow's queue, `QueueInput.QueueName`,
 named `WorkflowQueueName(workflow)` (`__wkf_workflow_<workflow>`) as the
 Workflow SDK names it, so a World can route deliveries by workflow;
-`QueueWorkflowName` reads the workflow back. `ResumeHook` takes the workflow
+`QueueWorkflowName` reads the workflow back. A run started with a
+[queue namespace](/docs/worlds#queue-namespaces) records it in its
+`ExecutionContext`, and its queue is `WorkflowQueuePrefix(namespace)` and the
+workflow, with the namespace `RunQueueNamespace` reads. `ResumeHook` takes the workflow
 from the hook's `ResumeContext`, and other code that queues for a run it
 hasn't loaded, such as wake-ups and cancellation, reads the run for it.
 `RunDelivery(ctx, world, runID)` returns a delivery addressed that way. Lock

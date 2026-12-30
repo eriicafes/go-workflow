@@ -102,6 +102,18 @@ The `Config.BaseURL` of the local and Postgres Worlds is another URL: where a
 World without an `Executor` posts deliveries, which only that process needs to
 reach.
 
+## Queue namespaces
+
+`WORKFLOW_QUEUE_NAMESPACE` names a queue namespace, lowercase letters and
+digits starting with a letter, as it does for the Workflow SDK. Messages then
+travel on `__<namespace>_wkf_workflow_<workflow>` instead of
+`__wkf_workflow_<workflow>`, which keeps apps that share a queue service
+apart. Set it on every process of the app. A caller that starts a run on
+another app's deployment names that app's with `StartOptions.Namespace`.
+
+A run records the namespace it starts under, and its later messages travel on
+it. A flow route serves the queues of its own process's namespace.
+
 ## Retention
 
 Deleting a run's data removes its inputs, outputs and errors, the payloads in

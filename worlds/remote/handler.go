@@ -64,7 +64,7 @@ func Flow(world *World, executor worlds.Executor, options ...FlowOption) http.Ha
 		panic(ErrNoPublicURL)
 	}
 	bound := worlds.BoundExecutor{Executor: executor, Runtime: worldkit.NewRuntime(world, worldkit.WithPublicURL(world.publicURL))}
-	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
+	route := flowroute.Handler(worlds.WorkflowQueuePrefix(""), bound.Execute)
 	token := world.Token()
 	o := flowOptions{token: &token}
 	for _, option := range options {

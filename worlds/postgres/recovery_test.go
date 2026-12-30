@@ -117,7 +117,7 @@ func TestRecoverActiveRuns(t *testing.T) {
 		got = append(got, id)
 		message, err := flow.message()
 		invoke := message.WorkflowInvoke
-		if err != nil || flow.Prefix != worlds.WorkflowQueuePrefix || invoke == nil || flow.JobKey != "startup-recovery:"+string(id) || flow.DeploymentID != "dpl_1" || invoke.RunSpecVersion == 0 || invoke.Recovery || invoke.StepID != "" {
+		if err != nil || flow.Prefix != worlds.WorkflowQueuePrefix("") || invoke == nil || flow.JobKey != "startup-recovery:"+string(id) || flow.DeploymentID != "dpl_1" || invoke.RunSpecVersion == 0 || invoke.Recovery || invoke.StepID != "" {
 			t.Errorf("recovery flow of run %s = %#v", id, flow)
 		}
 	}

@@ -777,6 +777,12 @@ type StartOptions struct {
 	// CreateHook and the same token. It needs a World with
 	// Capabilities().AtomicStartHook.On().
 	Hook *StartHook
+	// Namespace is the queue namespace of the deployment the run starts on,
+	// such as eve, which puts its messages on the __eve_wkf_workflow_ queues.
+	// Empty uses the one WORKFLOW_QUEUE_NAMESPACE names in this process, so a
+	// caller that starts a run on another app's deployment names that app's.
+	// The run records it, so its later messages travel on it.
+	Namespace string
 	// ReplayedFromRunID is the ID of the run this run replays, wrun_ and a
 	// ULID. It is recorded in the run's ExecutionContext, so tools such as
 	// the Workflow web UI link the replay to its source.
@@ -822,6 +828,7 @@ type startSettings struct {
 	DeploymentID  string        `json:"deploymentId,omitempty"`
 	Latest        bool          `json:"latest,omitempty"`
 	Retention     string        `json:"retention,omitempty"`
+	Namespace     string        `json:"namespace,omitempty"`
 	ReplayedFrom  string        `json:"replayedFrom,omitempty"`
 	Region        Region        `json:"region,omitempty"`
 	HookToken     string        `json:"hookToken,omitempty"`
@@ -854,6 +861,9 @@ func (options StartOptions) settings() (startSettings, error) {
 	if v := options.SpecVersion; v != 0 && (v < worlds.SpecVersionMinSupported || v > worlds.SpecVersionMaxSupported) {
 		return startSettings{}, fmt.Errorf("%w: SpecVersion %d is outside %d to %d", ErrStartOptionsInvalid, v, worlds.SpecVersionMinSupported, worlds.SpecVersionMaxSupported)
 	}
+	if err := worlds.CheckQueueNamespace(worlds.QueueNamespace(options.Namespace)); err != nil {
+		return startSettings{}, fmt.Errorf("%w: %w", ErrStartOptionsInvalid, err)
+	}
 	var hookToken string
 	var hookRetention time.Duration
 	var hookMetadata []byte
@@ -873,6 +883,7 @@ func (options StartOptions) settings() (startSettings, error) {
 		DeploymentID:            options.Deployment.ID(),
 		Latest:                  options.Deployment.Latest(),
 		Retention:               options.Retention.String(),
+		Namespace:               options.Namespace,
 		ReplayedFrom:            options.ReplayedFromRunID,
 		Region:                  options.Region,
 		HookToken:               hookToken,
@@ -922,6 +933,9 @@ func (settings startSettings) runExecutionContext(ctx context.Context, encrypted
 		worlds.ExecutionContextTraceCarrier:        trace,
 		worlds.ExecutionContextWorkflowCoreVersion: protocol.WorkflowCoreVersion,
 		worlds.ExecutionContextFeatures:            map[string]any{"encryption": encrypted},
+	}
+	if namespace := worlds.QueueNamespace(settings.Namespace); namespace != "" {
+		executionContext[worlds.ExecutionContextQueueNamespace] = namespace
 	}
 	if settings.ReplayedFrom != "" {
 		executionContext[worlds.ExecutionContextReplayedFromRunID] = settings.ReplayedFrom

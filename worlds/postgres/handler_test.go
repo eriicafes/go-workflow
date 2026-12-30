@@ -54,7 +54,7 @@ func TestTheFlowRouteRefusesADeliveryWithoutTheQueueKey(t *testing.T) {
 	}))
 	for key, want := range map[string]int{"": http.StatusUnauthorized, strings.Repeat("a", 43): http.StatusUnauthorized, b.queueKey: http.StatusOK} {
 		request := httptest.NewRequest(http.MethodPost, worldkit.FlowPath, strings.NewReader(`{"runId":"wrun_1"}`))
-		request.Header.Set("x-vqs-queue-name", worlds.WorkflowQueuePrefix+"test")
+		request.Header.Set("x-vqs-queue-name", worlds.WorkflowQueueName("test"))
 		request.Header.Set("x-vqs-message-id", "msg_1")
 		if key != "" {
 			request.Header.Set("x-workflow-auth", key)

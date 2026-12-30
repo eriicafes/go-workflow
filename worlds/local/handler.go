@@ -25,7 +25,7 @@ func Flow(world *World, executor worlds.Executor) http.Handler {
 	key := queueKeyOf(world.dir)
 	key.regenerate()
 	bound := worlds.BoundExecutor{Executor: executor, Runtime: world.runtime}
-	route := flowroute.Handler(worlds.WorkflowQueuePrefix, bound.Execute)
+	route := flowroute.Handler(worlds.WorkflowQueuePrefix(""), bound.Execute)
 	return worldkit.WithHealthCheck(world, flowroute.RequireKey(route, key.verify))
 }
 

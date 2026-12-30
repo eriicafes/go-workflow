@@ -127,7 +127,7 @@ func TestQueueAuthOffServesEveryDelivery(t *testing.T) {
 // deliveryRequest returns a flow delivery without a queue key.
 func deliveryRequest() *http.Request {
 	request := httptest.NewRequest(http.MethodPost, worldkit.FlowPath, strings.NewReader(`{"runId":"wrun_1"}`))
-	request.Header.Set("x-vqs-queue-name", worlds.WorkflowQueuePrefix+"test")
+	request.Header.Set("x-vqs-queue-name", worlds.WorkflowQueueName("test"))
 	request.Header.Set("x-vqs-message-id", "msg_1")
 	return request
 }

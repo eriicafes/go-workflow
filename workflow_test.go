@@ -920,6 +920,15 @@ func TestStartOptions(t *testing.T) {
 		t.Fatalf("Start replaying a non-run ID error = %v", err)
 	}
 
+	// A run records the queue namespace it names.
+	named, err := workflow.Start(ctx, optionsChildInput{}, workflow.StartOptions{Namespace: "eve"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: worlds.RunID(named.ID())}); err != nil || worlds.RunQueueNamespace(got.ExecutionContext) != "eve" {
+		t.Fatalf("namespaced run = %+v, %v", got.ExecutionContext, err)
+	}
+
 	// A run takes the spec version it names.
 	stamped, err := workflow.Start(ctx, optionsChildInput{}, workflow.StartOptions{SpecVersion: worlds.SpecVersion})
 	if err != nil {
@@ -931,6 +940,7 @@ func TestStartOptions(t *testing.T) {
 	for _, options := range []workflow.StartOptions{
 		{SpecVersion: worlds.SpecVersionMinSupported - 1},
 		{SpecVersion: worlds.SpecVersionMaxSupported + 1},
+		{Namespace: "Not_a_namespace"},
 	} {
 		if _, err := workflow.Start(ctx, optionsChildInput{}, options); !errors.Is(err, workflow.ErrStartOptionsInvalid) {
 			t.Fatalf("Start with %+v error = %v", options, err)

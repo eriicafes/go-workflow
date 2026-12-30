@@ -144,6 +144,10 @@ const (
 // run a run was replayed from, so tools link the replay to its source.
 const ExecutionContextReplayedFromRunID = "replayedFromRunId"
 
+// ExecutionContextQueueNamespace is the executionContext key naming the
+// queue namespace a run's messages travel on.
+const ExecutionContextQueueNamespace = "queueNamespace"
+
 // ExecutionContextWorkflowCoreVersion and ExecutionContextFeatures are the
 // executionContext keys every started run records: the version of the
 // go-workflow release that started it, and its features,

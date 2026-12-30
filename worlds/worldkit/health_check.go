@@ -1,11 +1,9 @@
 package worldkit
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/nativecore"
@@ -139,7 +137,7 @@ func HealthCheck(ctx context.Context, world worlds.World, options HealthCheckOpt
 	if options.RunID != "" {
 		call.ProbeRunID = new(string(options.RunID))
 	}
-	if namespace := cmp.Or(options.Namespace, os.Getenv("WORKFLOW_QUEUE_NAMESPACE")); namespace != "" {
+	if namespace := worlds.QueueNamespace(options.Namespace); namespace != "" {
 		call.Namespace = &namespace
 	}
 	reply, err := nativecore.Pure(protocol.PureCall{HealthCheck: call})

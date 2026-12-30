@@ -1,8 +1,10 @@
 package worlds
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -217,17 +219,59 @@ func QueueEach(ctx context.Context, queue func(context.Context, QueueInput) (Que
 	return results
 }
 
-const (
-	// WorkflowQueuePrefix starts the name of every workflow's queue.
-	WorkflowQueuePrefix = "__wkf_workflow_"
-	// LockTickQueueID is the workflow part of the lock tick queue's name.
-	LockTickQueueID = "$lock-ticks"
-)
+// LockTickQueueID is the workflow part of the lock tick queue's name.
+const LockTickQueueID = "$lock-ticks"
+
+// QueueNamespace returns the queue namespace namespace names, or the one
+// WORKFLOW_QUEUE_NAMESPACE does when it is empty.
+func QueueNamespace(namespace string) string {
+	return cmp.Or(namespace, os.Getenv("WORKFLOW_QUEUE_NAMESPACE"))
+}
+
+// CheckQueueNamespace returns an error for a queue namespace that is not
+// lowercase alphanumeric starting with a letter. Empty is none.
+func CheckQueueNamespace(namespace string) error {
+	if namespace != "" && !validQueueNamespace(namespace) {
+		return fmt.Errorf("workflow: queue namespace %.64q is not lowercase alphanumeric starting with a letter", namespace)
+	}
+	return nil
+}
+
+func validQueueNamespace(namespace string) bool {
+	for index, c := range namespace {
+		if (c < 'a' || c > 'z') && (index == 0 || c < '0' || c > '9') {
+			return false
+		}
+	}
+	return namespace != ""
+}
+
+// RunQueueNamespace returns the queue namespace a run's messages travel on,
+// which its executionContext records, or "" when it records none or an
+// invalid one.
+func RunQueueNamespace(executionContext map[string]any) string {
+	namespace, _ := executionContext[ExecutionContextQueueNamespace].(string)
+	if !validQueueNamespace(namespace) {
+		return ""
+	}
+	return namespace
+}
+
+// WorkflowQueuePrefix returns what the name of every workflow's queue under
+// QueueNamespace(namespace) starts with: __<namespace>_wkf_workflow_, or
+// __wkf_workflow_ without a namespace.
+func WorkflowQueuePrefix(namespace string) string {
+	if namespace = QueueNamespace(namespace); namespace != "" {
+		return "__" + namespace + "_wkf_workflow_"
+	}
+	return "__wkf_workflow_"
+}
 
 // WorkflowQueueName returns the queue of a workflow's messages, its flows'
-// and its steps', as the Workflow SDK names it.
+// and its steps', under the namespace WORKFLOW_QUEUE_NAMESPACE names, as the
+// Workflow SDK names it.
 func WorkflowQueueName(workflowName string) string {
-	return WorkflowQueuePrefix + workflowName
+	return WorkflowQueuePrefix("") + workflowName
 }
 
 // LockTickQueueName returns the lock tick queue beside the workflow queue
@@ -235,7 +279,7 @@ func WorkflowQueueName(workflowName string) string {
 func LockTickQueueName(queueName string) string {
 	prefix, ok := queuePrefix(queueName)
 	if !ok {
-		prefix = WorkflowQueuePrefix
+		prefix = WorkflowQueuePrefix("")
 	}
 	return prefix + LockTickQueueID
 }
@@ -265,13 +309,8 @@ func queuePrefix(queueName string) (string, bool) {
 		return queueName[:2+len(kind)], true
 	}
 	namespace, after, ok := strings.Cut(rest, "_")
-	if !ok || namespace == "" || namespace[0] < 'a' || namespace[0] > 'z' || !strings.HasPrefix(after, kind) {
+	if !ok || !validQueueNamespace(namespace) || !strings.HasPrefix(after, kind) {
 		return "", false
-	}
-	for _, c := range namespace {
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
-			return "", false
-		}
 	}
 	return queueName[:2+len(namespace)+1+len(kind)], true
 }
