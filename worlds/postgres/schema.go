@@ -9,7 +9,6 @@ import (
 	"github.com/eriicafes/go-workflow/internal/migration"
 	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // defaultSchema is the schema the World's tables live in.
@@ -48,8 +47,10 @@ func (s qualifier) q(statement string) string {
 // migrate creates the schemas and applies pending migrations in one
 // transaction under a transaction-scoped advisory lock, so concurrent
 // processes migrate once.
-func migrate(ctx context.Context, pool *pgxpool.Pool, schema qualifier) error {
-	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+func migrate(ctx context.Context, db interface {
+	Begin(context.Context) (pgx.Tx, error)
+}, schema qualifier) error {
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, schemaLockKey); err != nil {
 			return err
 		}

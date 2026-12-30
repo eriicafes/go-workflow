@@ -261,7 +261,7 @@ func TestPoolSize(t *testing.T) {
 		{name: "invalid variable", url: url, env: "many", want: 10},
 	} {
 		t.Setenv("WORKFLOW_POSTGRES_MAX_POOL_SIZE", test.env)
-		pool, err := openPool(context.Background(), test.url, test.configured)
+		pool, err := openPool(context.Background(), test.url, test.configured, true)
 		if err != nil {
 			t.Fatal(err)
 		}

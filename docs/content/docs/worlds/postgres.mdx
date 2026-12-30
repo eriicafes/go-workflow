@@ -43,10 +43,12 @@ it open on `Close`.
 | `PublicURL` | `WORKFLOW_PUBLIC_URL`, `https://$VERCEL_URL`, or `http://localhost:$PORT`, port 3000 by default | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
 | `SkipWorkers` | `WORKFLOW_POSTGRES_SKIP_WORKERS=1` | Runs no workers in this process, whatever `Executor` and `BaseURL` are. |
 | `Pool` | none | A connection pool to use in place of `ConnectionString`'s, which `Close` leaves open. |
+| `PreparedStatements` | `WORKFLOW_POSTGRES_PREPARED_STATEMENTS`, or true | Whether queries use named prepared statements. See [connection poolers](#connection-poolers). |
 | `MaxPoolSize` | `WORKFLOW_POSTGRES_MAX_POOL_SIZE`, the connection string's `pool_max_conns`, or 10 | The most connections the World's own pool opens, beside one that listens for notifications. Raise it with `QueueConcurrency`. |
 | `EncryptionKeys` | `WORKFLOW_POSTGRES_ENCRYPTION_KEYS`, or none | Dated root keys that encrypt runs' payloads. See [encryption](#encryption). |
 | `EncryptionKeyForRun` | none | Resolves each run's key instead of `EncryptionKeys`, for other key schemes. Every process must return the same key for a run. |
-| `ConnectionString` | `WORKFLOW_POSTGRES_URL`, or `DATABASE_URL` | Connection string. |
+| `ConnectionString` | `WORKFLOW_POSTGRES_URL`, `DATABASE_URL`, `POSTGRES_URL`, or `WORKFLOW_POSTGRES_DIRECT_URL` | Connection string. |
+| `DirectConnectionString` | the variable paired with `ConnectionString`'s, or none | Connects to the same database without a pooler, for migrations and `LISTEN`. See [connection poolers](#connection-poolers). |
 | `Schema` | `workflow` | The schema the World's tables live in, created when missing. |
 | `GraphileSchema` | `GRAPHILE_WORKER_SCHEMA`, or `graphile_worker` | The schema Graphile Worker's tables live in, created when missing. |
 | `JobPrefix` | `WORKFLOW_POSTGRES_JOB_PREFIX`, or `workflow_` | Starts the names of the World's Graphile Worker tasks. Apps that share a database need prefixes of their own, which also keep their recovery, retention, rate limits and locks apart. |
@@ -325,10 +327,25 @@ notifying transactions. A write that ends a run or writes a stream chunk returns
 once its notifications are sent. Other writes don't wait for them. A failed
 notification never fails the write.
 
-<Callout type="warn" title="Connection poolers">
-Poolers in transaction mode, such as PgBouncer, do not support `LISTEN`. Point
-the World at Postgres directly or use session pooling.
-</Callout>
+### Connection poolers
+
+Poolers in transaction mode, such as PgBouncer, do not support `LISTEN`. Behind
+one, set `DirectConnectionString` to the database's direct or session-mode URL.
+The World migrates and listens over it, and runs its other queries through the
+pooler. For a pooler that doesn't support prepared statements, such as
+Supabase's shared pooler, also set `PreparedStatements` to false. A `Pool` keeps its own
+`DefaultQueryExecMode`.
+
+When the connection string comes from the environment, so does the direct one:
+
+| Connection string from | Direct connection string, the first set |
+| --- | --- |
+| `WORKFLOW_POSTGRES_URL` | `WORKFLOW_POSTGRES_DIRECT_URL` |
+| `DATABASE_URL` | `WORKFLOW_POSTGRES_DIRECT_URL`, `DATABASE_URL_UNPOOLED`, or `POSTGRES_URL_NON_POOLING` unless `POSTGRES_URL` names another database |
+| `POSTGRES_URL` | `WORKFLOW_POSTGRES_DIRECT_URL`, or `POSTGRES_URL_NON_POOLING` |
+
+`WORKFLOW_POSTGRES_DIRECT_URL` alone is used for everything. With
+`ConnectionString` or `Pool` set, only `DirectConnectionString` is used.
 
 ## Scaling
 

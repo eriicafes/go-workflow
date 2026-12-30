@@ -24,6 +24,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
 	"github.com/eriicafes/go-workflow/worlds/worldkit"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -72,11 +73,27 @@ type Config struct {
 	// BaseURL are. WORKFLOW_POSTGRES_SKIP_WORKERS=1 does too.
 	SkipWorkers bool
 	// ConnectionString is the PostgreSQL connection string. Empty uses
-	// WORKFLOW_POSTGRES_URL, or DATABASE_URL.
+	// WORKFLOW_POSTGRES_URL, DATABASE_URL, POSTGRES_URL, or
+	// WORKFLOW_POSTGRES_DIRECT_URL.
 	ConnectionString string
+	// DirectConnectionString connects to the same database without a
+	// transaction-mode pooler, for migrations and for the connection that
+	// listens for notifications. Empty uses the variable that pairs with the
+	// one ConnectionString came from: WORKFLOW_POSTGRES_DIRECT_URL with any,
+	// DATABASE_URL_UNPOOLED with DATABASE_URL, and POSTGRES_URL_NON_POOLING
+	// with POSTGRES_URL, or with DATABASE_URL unless POSTGRES_URL differs.
+	// Without one, or with ConnectionString or Pool set, both use the
+	// World's pool.
+	DirectConnectionString string
 	// Pool is a connection pool to use in place of ConnectionString's. The
 	// caller keeps owning it, so Close does not close it.
 	Pool *pgxpool.Pool
+	// PreparedStatements is whether the World's queries use named prepared
+	// statements. Set it to false for transaction-mode poolers that don't
+	// support them, such as Supabase's shared pooler. Nil is true unless
+	// WORKFLOW_POSTGRES_PREPARED_STATEMENTS is 0 or false. Pool keeps its own
+	// DefaultQueryExecMode.
+	PreparedStatements *bool
 	// MaxPoolSize is the most connections the World's own pool opens, beside
 	// one that listens for notifications. Zero uses
 	// WORKFLOW_POSTGRES_MAX_POOL_SIZE, the connection string's
@@ -254,18 +271,23 @@ func Open(ctx context.Context, config Config) (*World, error) {
 	if err := worlds.CheckExecutor(config.Executor); err != nil {
 		return nil, err
 	}
-	if config.Pool != nil {
-		return open(ctx, config.Pool, config)
+	url, directURL := connectionStrings(config, os.Getenv)
+	prepared := preparedStatements(config, os.Getenv)
+	direct, err := directConfig(directURL, prepared)
+	if err != nil {
+		return nil, err
 	}
-	url := cmp.Or(config.ConnectionString, os.Getenv("WORKFLOW_POSTGRES_URL"), os.Getenv("DATABASE_URL"))
+	if config.Pool != nil {
+		return open(ctx, config.Pool, direct, config)
+	}
 	if url == "" {
 		return nil, errors.New("workflow/postgres: Config.ConnectionString or Config.Pool is required")
 	}
-	pool, err := openPool(ctx, url, config.MaxPoolSize)
+	pool, err := openPool(ctx, url, config.MaxPoolSize, prepared)
 	if err != nil {
 		return nil, fmt.Errorf("workflow/postgres: open: %w", err)
 	}
-	world, err := open(ctx, pool, config)
+	world, err := open(ctx, pool, direct, config)
 	if err != nil {
 		pool.Close()
 		return nil, err
@@ -276,7 +298,7 @@ func Open(ctx context.Context, config Config) (*World, error) {
 
 // openPool opens a pool of at most size connections, or for zero as many as
 // Config.MaxPoolSize documents.
-func openPool(ctx context.Context, url string, size int) (*pgxpool.Pool, error) {
+func openPool(ctx context.Context, url string, size int, prepared bool) (*pgxpool.Pool, error) {
 	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, err
@@ -290,10 +312,13 @@ func openPool(ctx context.Context, url string, size int) (*pgxpool.Pool, error) 
 	if size > 0 {
 		config.MaxConns = int32(min(size, math.MaxInt32))
 	}
+	if !prepared {
+		config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
+	}
 	return pgxpool.NewWithConfig(ctx, config)
 }
 
-func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, error) {
+func open(openCtx context.Context, pool *pgxpool.Pool, direct *pgx.ConnConfig, config Config) (*World, error) {
 	if err := worlds.CheckSpecVersion((&World{}).Capabilities()); err != nil {
 		return nil, err
 	}
@@ -348,7 +373,7 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 	// The native core compiles while the schema migrates.
 	nativecore.Preload()
 	schema := newQualifier(cmp.Or(config.Schema, defaultSchema), cmp.Or(config.GraphileSchema, os.Getenv("GRAPHILE_WORKER_SCHEMA"), graphile.DefaultSchema))
-	if err := migrate(openCtx, pool, schema); err != nil {
+	if err := migrateDirect(openCtx, direct, pool, schema); err != nil {
 		return nil, err
 	}
 	queueKey, err := loadQueueKey(openCtx, pool, schema)
@@ -378,7 +403,7 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 		jobPrefix:          jobPrefix,
 		flowsTask:          jobPrefix + "flows",
 		delivered:          deliveredKeys{inflight: map[string]chan struct{}{}, completed: map[string]bool{}},
-		notifier:           newNotifier(pool),
+		notifier:           newNotifier(pool, direct),
 		deploymentID:       cmp.Or(config.DeploymentID, DefaultDeploymentID),
 		deploymentAffinity: config.DeploymentAffinity,
 		pinned:             config.DeploymentID != "",

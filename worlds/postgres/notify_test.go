@@ -6,7 +6,7 @@ import (
 )
 
 func TestNotifierFanOut(t *testing.T) {
-	n := newNotifier(nil)
+	n := newNotifier(nil, nil)
 	n.started = true // no listener: exercise only the fan-out
 	first, releaseFirst := n.wait(channelRuns, "a")
 	second, releaseSecond := n.wait(channelRuns, "a")

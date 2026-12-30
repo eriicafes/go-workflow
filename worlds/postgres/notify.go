@@ -61,6 +61,7 @@ func (w *World) announce(ctx context.Context, pending []notification) {
 // fatal.
 type notifier struct {
 	pool    *pgxpool.Pool
+	direct  *pgx.ConnConfig // nil listens on a connection of pool
 	ctx     context.Context
 	cancel  context.CancelFunc
 	mu      sync.Mutex
@@ -69,9 +70,9 @@ type notifier struct {
 	waiters map[string]*waiter
 }
 
-func newNotifier(pool *pgxpool.Pool) *notifier {
+func newNotifier(pool *pgxpool.Pool, direct *pgx.ConnConfig) *notifier {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &notifier{pool: pool, ctx: ctx, cancel: cancel, done: make(chan struct{}), waiters: make(map[string]*waiter)}
+	return &notifier{pool: pool, direct: direct, ctx: ctx, cancel: cancel, done: make(chan struct{}), waiters: make(map[string]*waiter)}
 }
 
 // wait registers interest in the next notification for channel and payload.
@@ -153,14 +154,26 @@ func (n *notifier) run() {
 	}
 }
 
-// listen hijacks a pool connection so the long-lived LISTEN session does not
-// occupy a pool slot, then dispatches notifications until an error occurs.
-func (n *notifier) listen() error {
+// connect opens the connection to listen on. It hijacks a pool connection
+// without a direct one, so the long-lived LISTEN session does not occupy a
+// pool slot.
+func (n *notifier) connect() (*pgx.Conn, error) {
+	if n.direct != nil {
+		return pgx.ConnectConfig(n.ctx, n.direct)
+	}
 	pooled, err := n.pool.Acquire(n.ctx)
+	if err != nil {
+		return nil, err
+	}
+	return pooled.Hijack(), nil
+}
+
+// listen dispatches notifications until an error occurs.
+func (n *notifier) listen() error {
+	conn, err := n.connect()
 	if err != nil {
 		return err
 	}
-	conn := pooled.Hijack()
 	defer conn.Close(context.Background())
 	for _, channel := range listenChannels {
 		if _, err := conn.Exec(n.ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
