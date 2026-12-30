@@ -154,12 +154,6 @@ type Config struct {
 	// call asking for more fails with lock_failed reason
 	// concurrency_too_high. Zero sets no maximum.
 	MaxLockConcurrency int
-	// MaxRunEndRecords is the most lock calls closed, lock key states,
-	// hooks and tokens the transaction that ends a run releases; the World
-	// releases the rest in transactions of their own right after it, and a
-	// World with workers releases what a stopped process left. Zero releases
-	// everything in the run's end.
-	MaxRunEndRecords int
 	// DeploymentID pins each run to the deployment that started it: the
 	// World then executes only the deliveries of its own deployment's runs,
 	// and leaves those of others to their Worlds. It holds letters, digits, ".",
@@ -367,7 +361,7 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 	}
 	world := &World{
 		qualifier:          schema,
-		limits:             worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords, MetadataRetention: metadataRetention},
+		limits:             worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MetadataRetention: metadataRetention},
 		dataRetention:      dataRetention,
 		pool:               pool,
 		jobs:               graphile.New(pool, schema.graphileName),

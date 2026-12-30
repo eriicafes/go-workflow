@@ -7,19 +7,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// TestRunEndReleasesTheRestThroughReclaims checks a run that ends holding
-// more lock calls and hooks than Config.MaxRunEndRecords lets its end
-// release has them released right after, and its end answers with every
-// slot that handed on.
-func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
+// TestRunEndReleasesWhatTheRunHolds checks a run's end releases its lock
+// calls and hooks, and answers with every slot that handed on.
+func TestRunEndReleasesWhatTheRunHolds(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{MaxRunEndRecords: 2})
+	world := testWorld(t, testPool(t, url, schema), Config{})
 	holder, waiter := startRun(t, world, "dpl_1"), startRun(t, world, "dpl_1")
 	createLocksAndHooks(t, world, holder, 5)
 	if _, err := writeInBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", lockCreated("key_4", 1)); err != nil {
@@ -105,39 +102,6 @@ func createLocksAndHooks(t *testing.T, world *World, runID worlds.RunID, n int) 
 			t.Fatal(err)
 		}
 	}
-}
-
-// endAlone commits the run's run_completed without the reclaims that
-// follow it, as a process that stopped right after would, and fails the
-// test unless it left something to release.
-func endAlone(t *testing.T, world *World, runID worlds.RunID) {
-	t.Helper()
-	stopped := &stopsAfterCommit{World: world}
-	if _, err := runtime.CreateEvent(context.Background(), stopped, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: marshalData(protocol.RunCompletedData{})}, InBand: true, ExpectedSeqInBand: new(seqInBand(t, world, runID))}); err != nil || stopped.reclaim == nil {
-		t.Fatalf("end err = %v reclaim = %v, want a reclaim left", err, stopped.reclaim)
-	}
-}
-
-// stopsAfterCommit is a World whose process stops once a transaction
-// committed: every later transaction fails. reclaim is the run the commit
-// left to runs.reclaim.
-type stopsAfterCommit struct {
-	*World
-	committed bool
-	reclaim   *protocol.RunID
-}
-
-func (w *stopsAfterCommit) Transact(ctx context.Context, write func(worlds.StoreReader) (protocol.StoreCommit, error)) error {
-	if w.committed {
-		return errors.New("stopped")
-	}
-	err := w.World.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
-		commit, err := write(read)
-		w.reclaim = commit.Reclaim
-		return commit, err
-	})
-	w.committed = err == nil
-	return err
 }
 
 // checkReleased fails the test unless the run holds no open lock call,

@@ -300,44 +300,9 @@ func TestSweptRunsAreKept(t *testing.T) {
 	for range 3 {
 		clock.add(365 * 24 * time.Hour)
 		world.expireDue(context.Background())
-		if err := world.reclaimEndedRuns(context.Background()); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if swept := count(t, world, `SELECT count(*) FROM workflow_swept_runs WHERE run_id = $1`, runID); swept != 1 {
 		t.Fatalf("%d records of the deleted run, want it kept", swept)
-	}
-}
-
-// TestMetadataRetentionReleasesManyLocks checks a run that ended holding
-// more lock calls than one decision releases is deleted once its release
-// is done through reclaims, handing its slots on.
-func TestMetadataRetentionReleasesManyLocks(t *testing.T) {
-	t.Parallel()
-	url, schema := testSchema(t)
-	clock := newTestClock()
-	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: 25 * time.Hour, MaxRunEndRecords: 1, Now: clock.Now})
-	holder, waiter := startRun(t, world, "dpl_1"), startRun(t, world, "dpl_1")
-	createLocksAndHooks(t, world, holder, 5)
-	if _, err := writeInBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", lockCreated("key_4", 1)); err != nil {
-		t.Fatal(err)
-	}
-	endAlone(t, world, holder)
-	clock.add(25*time.Hour + time.Millisecond)
-	expired, err := world.expire(context.Background(), holder)
-	if err != nil || !expired.Deleted {
-		t.Fatalf("expiry = %+v, %v; want the run deleted", expired, err)
-	}
-	for table, count := range rowCounts(t, world, holder) {
-		if count != 0 {
-			t.Errorf("%s kept %d rows of the deleted run", table, count)
-		}
-	}
-	if state := lockState(t, world, "key_4"); len(state.Entries) != 1 || state.Entries[0].RunID != waiter || state.Entries[0].Status != worlds.LockEntryGranted {
-		t.Fatalf("key state = %+v, want lock_w granted", state)
-	}
-	if wakes := len(queuedFlows(t, world)[waiter]); wakes != 1 {
-		t.Fatalf("%d wakes of the waiter queued, want 1", wakes)
 	}
 }
 
@@ -376,40 +341,6 @@ func TestDeleteDataOutcomes(t *testing.T) {
 	cancel()
 	if _, err := world.RunsDeleteDataMany(cancelled, worlds.RunsDeleteDataManyInput{RunIDs: []worlds.RunID{alive}}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled deletion: %v", err)
-	}
-}
-
-// TestReclaimEndedRunsReleasesWhatAnEndedRunHolds checks the retention loop
-// finishes the release of a run whose end committed without the reclaims
-// that follow it, and queues a wake of the run its slot handed on to.
-func TestReclaimEndedRunsReleasesWhatAnEndedRunHolds(t *testing.T) {
-	t.Parallel()
-	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{MaxRunEndRecords: 1})
-	holder, waiter := startRun(t, world, "dpl_1"), startRun(t, world, "dpl_1")
-	createLocksAndHooks(t, world, holder, 3)
-	if _, err := writeInBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_w", lockCreated("key_2", 1)); err != nil {
-		t.Fatal(err)
-	}
-	endAlone(t, world, holder)
-	if err := world.reclaimEndedRuns(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if open := count(t, world, `SELECT count(*) FROM workflow_lock_calls WHERE run_id = $1 AND closed_reason IS NULL`, holder); open == 0 {
-		t.Fatal("a run that just ended was released, want it left to its own process")
-	}
-	if _, err := world.pool.Exec(context.Background(), `UPDATE workflow_runs SET completed_at = completed_at - interval '2 minutes' WHERE id = $1`, holder); err != nil {
-		t.Fatal(err)
-	}
-	if err := world.reclaimEndedRuns(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	checkReleased(t, world, holder)
-	if state := lockState(t, world, "key_2"); len(state.Entries) != 1 || state.Entries[0].RunID != waiter || state.Entries[0].Status != worlds.LockEntryGranted {
-		t.Fatalf("key state = %+v, want lock_w granted", state)
-	}
-	if wakes := len(queuedFlows(t, world)[waiter]); wakes != 1 {
-		t.Fatalf("%d wakes of the waiter queued, want 1", wakes)
 	}
 }
 

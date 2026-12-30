@@ -40,11 +40,6 @@ func (w *World) retentionLoop(ctx context.Context) {
 		case <-timer.C:
 		}
 		w.expireDue(ctx)
-		if w.limits.MaxRunEndRecords > 0 {
-			if err := w.reclaimEndedRuns(ctx); err != nil && ctx.Err() == nil {
-				slog.Warn("workflow/postgres: release ended runs failed", "error", err)
-			}
-		}
 		timer.Reset(retentionInterval)
 	}
 }
@@ -139,36 +134,6 @@ func (w *World) expire(ctx context.Context, runID worlds.RunID) (runtime.RunExpi
 	expired, err := runtime.ExpireRun(ctx, w, runID)
 	w.wake(ctx, expired.LockHandoffs)
 	return expired, err
-}
-
-// reclaimEndedRuns continues the release of up to expireBatch runs that
-// ended more than retentionInterval ago and still hold an open lock call,
-// or a hook whose token is not retained, and wakes the waiting calls that
-// handed slots to. Those are runs whose process stopped between their end
-// and its release; a run that ended since is left to the process ending
-// it.
-func (w *World) reclaimEndedRuns(ctx context.Context) error {
-	rows, err := w.pool.Query(ctx, w.q(`SELECT r.id FROM workflow.workflow_runs r
-		WHERE r.status IN ('completed', 'failed', 'cancelled') AND r.completed_at < $1 AND (r.app_prefix IS NULL OR r.app_prefix = $3) AND r.id IN (
-			SELECT c.run_id FROM workflow.workflow_lock_calls c WHERE c.closed_reason IS NULL
-			UNION
-			SELECT h.run_id FROM workflow.workflow_hooks h WHERE h.token_retention_until IS NULL)
-		ORDER BY r.id LIMIT $2`), w.now().Add(-retentionInterval), expireBatch, w.appPrefix)
-	if err != nil {
-		return err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[worlds.RunID])
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		handoffs, err := runtime.ReclaimRun(ctx, w, id)
-		if err != nil && ctx.Err() == nil {
-			slog.Warn("workflow/postgres: release lock calls and hooks failed", "runId", id, "error", err)
-		}
-		w.wake(ctx, handoffs)
-	}
-	return nil
 }
 
 // wake queues the deliveries that wake the runs handoffs gave slots to.
