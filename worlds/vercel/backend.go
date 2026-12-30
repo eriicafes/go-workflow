@@ -29,13 +29,8 @@ const (
 	// API, which accepts a Vercel access token from outside a deployment.
 	DefaultProxyURL = "https://api.vercel.com/v1/workflow"
 
-	// specVersion is the spec version of every run this World creates, the
-	// one worlds.MintedSpecVersion picks for its capabilities, which admit
-	// rate limits and locks. The backend serves such runs only on its /v5
-	// event routes.
-	specVersion = worlds.SpecVersionLocks
-
-	// eventsRoute is the version of the run-scoped event routes.
+	// eventsRoute is the version of the run-scoped event routes, the only
+	// ones that serve the runs this World creates.
 	eventsRoute = "/v5"
 
 	cborContentType  = "application/cbor"

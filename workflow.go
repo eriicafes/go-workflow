@@ -781,10 +781,9 @@ type StartOptions struct {
 	// ULID. It is recorded in the run's ExecutionContext, so tools such as
 	// the Workflow web UI link the replay to its source.
 	ReplayedFromRunID string
-	// SpecVersion is the spec version the run is stamped with, from 1 to
-	// worlds.SpecVersionLocks. Zero uses the World's. Hook needs 3 or later,
-	// Attributes and Retention need 4 or later, and below 5 the input is
-	// stored uncompressed.
+	// SpecVersion is the spec version the run is stamped with, from
+	// worlds.SpecVersionMinSupported to worlds.SpecVersionMaxSupported. Zero
+	// uses the World's.
 	SpecVersion int
 	// AllowSpeculativeDecisions is the run's own setting for speculative
 	// decisions: its orchestrators keep deciding ahead of their writes while
@@ -852,8 +851,8 @@ func (options StartOptions) settings() (startSettings, error) {
 			return startSettings{}, fmt.Errorf("%w: ReplayedFromRunID %.64q is not wrun_ and a ULID", ErrStartOptionsInvalid, id)
 		}
 	}
-	if v := options.SpecVersion; v < 0 || v > worlds.SpecVersionLocks {
-		return startSettings{}, fmt.Errorf("%w: SpecVersion %d is outside 1 to %d", ErrStartOptionsInvalid, v, worlds.SpecVersionLocks)
+	if v := options.SpecVersion; v != 0 && (v < worlds.SpecVersionMinSupported || v > worlds.SpecVersionMaxSupported) {
+		return startSettings{}, fmt.Errorf("%w: SpecVersion %d is outside %d to %d", ErrStartOptionsInvalid, v, worlds.SpecVersionMinSupported, worlds.SpecVersionMaxSupported)
 	}
 	var hookToken string
 	var hookRetention time.Duration
@@ -885,31 +884,6 @@ func (options StartOptions) settings() (startSettings, error) {
 		SpecVersion:             options.SpecVersion,
 		SpeculativeDecisions:    options.AllowSpeculativeDecisions,
 	}, nil
-}
-
-// Spec versions start options need, as the Workflow SDK's start gates them.
-const (
-	specVersionStartHooks  = 3
-	specVersionAttributes  = 4
-	specVersionCompression = 5
-)
-
-// forSpecVersion returns settings for a run stamped specVersion, its
-// explicit SpecVersion or else world's: it refuses the options the version
-// cannot carry, and stores the input uncompressed below the compression
-// version.
-func (settings startSettings) forSpecVersion(world int) (startSettings, error) {
-	specVersion := cmp.Or(settings.SpecVersion, world)
-	if settings.HookToken != "" && specVersion < specVersionStartHooks {
-		return settings, fmt.Errorf("%w: Hook needs spec version %d or later, but the run would be stamped %d", ErrStartOptionsInvalid, specVersionStartHooks, specVersion)
-	}
-	if (len(settings.Attributes) > 0 || settings.Retention != "") && specVersion < specVersionAttributes {
-		return settings, fmt.Errorf("%w: Attributes and Retention need spec version %d or later, but the run would be stamped %d", ErrStartOptionsInvalid, specVersionAttributes, specVersion)
-	}
-	if specVersion < specVersionCompression {
-		settings.NoCompression = true
-	}
-	return settings, nil
 }
 
 // startHook returns the run's start hook, its metadata encrypted with keys,
@@ -1064,9 +1038,6 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	if settings.HookToken != "" && !world.Capabilities().AtomicStartHook.On() {
 		return nil, errNoStartHooks
 	}
-	if settings, err = settings.forSpecVersion(worlds.DeclaredSpecVersion(world)); err != nil {
-		return nil, err
-	}
 	// The input is encrypted with the run's key, so the run's ID and
 	// deployment are settled first. A World with regional run IDs tags the
 	// ID with the run's region.
@@ -1163,11 +1134,6 @@ var startChild = newBuiltinStep("startChild", func(ctx context.Context, input ch
 	if root == "" {
 		root = string(parent.RunID)
 	}
-	settings, err := input.Settings.forSpecVersion(worlds.DeclaredSpecVersion(execution.World()))
-	if err != nil {
-		return "", err
-	}
-	input.Settings = settings
 	// Tagging is deterministic, so a retried attempt keeps the same ID.
 	id, err := worlds.CreateRunID(ctx, execution.World(), worlds.NewChildRunID(worlds.StepID(StepID(ctx))), input.Settings.Region)
 	if err != nil {

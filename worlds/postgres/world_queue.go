@@ -22,9 +22,6 @@ import (
 )
 
 const (
-	// specVersionSingleOrchestrator is the first spec version whose runs
-	// have one flow delivered at a time.
-	specVersionSingleOrchestrator = 9
 	// maxReruns is the most times a flow runs again for the wakes left on
 	// its run's lease.
 	maxReruns = 32
@@ -71,7 +68,7 @@ func (w *World) queue(ctx context.Context, input worlds.QueueInput, task, jobKey
 		prefix, id = strings.TrimSuffix(input.QueueName, workflowName), workflowName
 	}
 	mode, invoke := graphile.PreserveRunAt, input.Message.WorkflowInvoke
-	if input.Opts.IdempotencyKey != "" && (route.SpecVersion >= specVersionSingleOrchestrator || invoke != nil && invoke.StepID != "") {
+	if input.Opts.IdempotencyKey != "" && (route.SpecVersion >= worlds.SpecVersion || invoke != nil && invoke.StepID != "") {
 		mode = graphile.UnsafeDedupe
 	}
 	_, messageID, err := w.addJob(ctx, w.pool, newJob{
@@ -307,7 +304,7 @@ func (w *World) deliverMessage(ctx context.Context, job claimedJob) (completed b
 		}
 		message.WorkflowInvoke.RunSpecVersion = route.SpecVersion
 	}
-	if route.SpecVersion < specVersionSingleOrchestrator || !message.SerializedFlow() {
+	if route.SpecVersion < worlds.SpecVersion || !message.SerializedFlow() {
 		return w.runMessage(ctx, job, message, route.SpecVersion, nil)
 	}
 	runID := message.RunID()
@@ -401,7 +398,7 @@ func (w *World) runMessage(ctx context.Context, job claimedJob, message worlds.Q
 	}
 	next := newJob{task: w.flowsTask, data: job.data, delay: *result.Timeout, mode: graphile.PreserveRunAt, maxAttempts: maxJobAttempts}
 	next.data.Attempt, next.data.DeliveryOffset = meta.Attempt+1, meta.DeliveryCount
-	switch single := specVersion >= specVersionSingleOrchestrator; {
+	switch single := specVersion >= worlds.SpecVersion; {
 	case single && *result.Timeout == 0:
 		// A handoff keeps its attempt.
 		next.data.Attempt, next.data.AttemptOffset, next.priority = meta.Attempt, meta.Attempt-1, handoffPriority

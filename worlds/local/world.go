@@ -167,6 +167,9 @@ func Open(ctx context.Context, config Config) (*World, error) {
 	if err := worlds.CheckExecutor(config.Executor); err != nil {
 		return nil, err
 	}
+	if err := worlds.CheckSpecVersion((&World{}).Capabilities()); err != nil {
+		return nil, err
+	}
 	publicURL, err := appurl.Public(config.PublicURL)
 	if err != nil {
 		return nil, err

@@ -554,7 +554,7 @@ var (
 	// supersededAt finds the run's in-band count in an in_band_superseded.
 	supersededAt = regexp.MustCompile(`but the run is at (\d+)`)
 	// notSupported finds the spec versions in a RunNotSupportedError.
-	notSupported = regexp.MustCompile(`spec version (\d+), but world supports version (\d+)`)
+	notSupported = regexp.MustCompile(`spec version (\d+), but world supports versions? (?:\d+ to )?(\d+)`)
 )
 
 // fromNewEvent returns the protocol's form of an event to append, at its

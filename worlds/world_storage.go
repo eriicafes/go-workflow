@@ -3,7 +3,9 @@ package worlds
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -850,11 +852,69 @@ const (
 	// SpecVersionLocks adds locks. It is the newest version the runtime
 	// runs.
 	SpecVersionLocks = 11
+	// SpecVersionMinSupported is the oldest spec version of the runs the
+	// runtime runs.
+	SpecVersionMinSupported = SpecVersion
+	// SpecVersionMaxSupported is the newest.
+	SpecVersionMaxSupported = SpecVersionLocks
 )
 
+// specVersionEnv is the environment variable that names the spec version of
+// new runs.
+const specVersionEnv = "WORKFLOW_SPEC_VERSION"
+
 // MintedSpecVersion returns the spec version of the runs a World with
-// capabilities creates, as the Workflow SDK's mintedSpecVersion picks it.
+// capabilities creates: the newest one they allow, or WORKFLOW_SPEC_VERSION's
+// when it is older.
 func MintedSpecVersion(capabilities Capabilities) int {
+	newest := newestSpecVersion(capabilities)
+	if version, err := configuredSpecVersion(); err == nil && version != 0 {
+		return min(version, newest)
+	}
+	return newest
+}
+
+// CheckSpecVersion returns an error when WORKFLOW_SPEC_VERSION is not a spec
+// version from SpecVersionMinSupported to SpecVersionMaxSupported. A World
+// with capabilities calls it when it opens.
+func CheckSpecVersion(capabilities Capabilities) error {
+	version, err := configuredSpecVersion()
+	if newest := newestSpecVersion(capabilities); err == nil && version > newest {
+		slog.Warn("workflow: ignoring WORKFLOW_SPEC_VERSION: the World's capabilities allow only older runs", "specVersion", version, "newest", newest)
+	}
+	return err
+}
+
+// configuredSpecVersion returns WORKFLOW_SPEC_VERSION, or zero when it is
+// unset.
+func configuredSpecVersion() (int, error) {
+	value := strings.TrimSpace(os.Getenv(specVersionEnv))
+	if value == "" {
+		return 0, nil
+	}
+	version, err := strconv.Atoi(value)
+	if err != nil || !supportedSpecVersion(version) {
+		return 0, fmt.Errorf("workflow: %s must be an integer from %d to %d, got %q", specVersionEnv, SpecVersionMinSupported, SpecVersionMaxSupported, value)
+	}
+	return version, nil
+}
+
+func supportedSpecVersion(version int) bool {
+	return version >= SpecVersionMinSupported && version <= SpecVersionMaxSupported
+}
+
+// checkRunSpecVersion returns a *RunNotSupportedError for a run of a spec
+// version the runtime does not run.
+func checkRunSpecVersion(version int) error {
+	if supportedSpecVersion(version) {
+		return nil
+	}
+	return &RunNotSupportedError{RunSpecVersion: version, WorldSpecVersion: SpecVersionMaxSupported}
+}
+
+// newestSpecVersion returns the newest spec version of the runs a World with
+// capabilities can run.
+func newestSpecVersion(capabilities Capabilities) int {
 	switch {
 	case capabilities.RateLimits && capabilities.Locks:
 		return SpecVersionLocks

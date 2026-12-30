@@ -323,7 +323,7 @@ func (w *World) EventsCreate(ctx context.Context, input worlds.EventsCreateInput
 		created, err := worlds.NewEventsCreateRunInput(input.RunID, input.Event)
 		if err == nil && created.WorkflowName != "" {
 			meta = w.runCreationMeta(created, worlds.EventTypeRunStarted)
-			meta["specVersion"], meta["executorSpecVersion"] = worlds.EventSpecVersion(input.Event.SpecVersion), specVersion
+			meta["specVersion"], meta["executorSpecVersion"] = worlds.EventSpecVersion(input.Event.SpecVersion), worlds.SpecVersionMaxSupported
 			payload = created.Input
 		}
 	}
@@ -711,7 +711,7 @@ func (w *World) hookView(ctx context.Context, values map[string]any, resolve wor
 func (w *World) runCreationMeta(input worlds.EventsCreateRunInput, eventType worlds.EventType) map[string]any {
 	meta := map[string]any{
 		"eventType":   string(eventType),
-		"specVersion": cmp.Or(input.SpecVersion, specVersion),
+		"specVersion": cmp.Or(input.SpecVersion, worlds.MintedSpecVersion(w.Capabilities())),
 		// inBand is required on every write. A creation is out-of-band, and
 		// EventsCreate overwrites it for a first delivery's run_started.
 		"inBand":       false,

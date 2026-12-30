@@ -237,6 +237,9 @@ func (w *World) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, dep
 func (w *World) now() time.Time { return w.config.Now().UTC() }
 
 func newWorld(config Config, dynamoClient dynamoAPI, sqsClient sqsAPI, schedulerClient schedulerAPI) (*World, error) {
+	if err := worlds.CheckSpecVersion((&World{}).Capabilities()); err != nil {
+		return nil, err
+	}
 	publicURL, err := appurl.ConfiguredPublic(config.PublicURL)
 	if err != nil {
 		return nil, err

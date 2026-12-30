@@ -576,7 +576,7 @@ func TestFlowWithoutASpecVersionTakesTheLease(t *testing.T) {
 		version, leases = message.WorkflowInvoke.RunSpecVersion, count(t, world, `SELECT count(*) FROM workflow_run_delivery_leases`)
 		return worlds.QueueHandlerResult{}, nil
 	}, claimed[0])
-	if version < specVersionSingleOrchestrator || leases != 1 {
+	if version < worlds.SpecVersion || leases != 1 {
 		t.Fatalf("delivered with spec version %d and %d leases", version, leases)
 	}
 }

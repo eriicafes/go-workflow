@@ -286,12 +286,22 @@ func TestSourceReadersEncodeOnlyInStartArguments(t *testing.T) {
 	if _, err := workflow.Start(ctx, sumStreamed{Numbers: failing}, workflow.StartOptions{Attributes: map[string]string{"$reserved": "x"}}); err == nil {
 		t.Fatal("started with a reserved attribute")
 	}
-	if _, err := workflow.Start(ctx, sumStreamed{Numbers: failing}, workflow.StartOptions{SpecVersion: 1, Retention: workflow.RetainNone}); err == nil {
-		t.Fatal("started with a retention below its spec version")
+	hookless := workflow.NewContext(ctx, withoutStartHooks{world})
+	if _, err := workflow.Start(hookless, sumStreamed{Numbers: failing}, workflow.StartOptions{Hook: &workflow.StartHook{Token: "token"}}); err == nil {
+		t.Fatal("started with a hook on a World without start hooks")
 	}
 	if err := workflow.Piped(ctx, failing); !errors.Is(err, workflow.ErrStreamNotPiped) || read.Load() {
 		t.Fatalf("pipe = %v, read %v", err, read.Load())
 	}
+}
+
+// withoutStartHooks is a World that creates no start hooks.
+type withoutStartHooks struct{ *testsupport.AppendOnlyWorld }
+
+func (w withoutStartHooks) Capabilities() worlds.Capabilities {
+	capabilities := w.AppendOnlyWorld.Capabilities()
+	capabilities.AtomicStartHook = nil
+	return capabilities
 }
 
 // argumentStream returns the name of the one stream of run runID that is

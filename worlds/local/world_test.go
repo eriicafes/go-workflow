@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -476,6 +477,40 @@ func TestRecoveryQueuesActiveRunsAgain(t *testing.T) {
 	}
 	if run, err := other.RunsGet(ctx, worlds.RunsGetInput{RunID: otherID}); err != nil || run.Status != worlds.StatusPending {
 		t.Fatalf("other tag's run = %#v err=%v", run, err)
+	}
+}
+
+func TestRunsOfEverySupportedSpecVersionRunAndRecover(t *testing.T) {
+	ctx := context.Background()
+	registry := new(workflow.Registry)
+	workflow.Register(registry, double)
+	workflow.RegisterStep(registry, doubleStep)
+	input, err := worlds.EncodePayload([1]doubleInput{{Value: 4}}, worlds.PayloadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{worlds.SpecVersionMinSupported, worlds.SpecVersionMaxSupported} {
+		t.Setenv("WORKFLOW_SPEC_VERSION", strconv.Itoa(version))
+		dir := t.TempDir()
+		world := startWorld(t, Config{DataDir: dir}, registry)
+		// The process stops before the run's flow is delivered.
+		runID := worlds.NewRunID()
+		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: worlds.WorkflowName[doubleInput](), Input: input}); err != nil {
+			t.Fatal(err)
+		}
+		if err := world.Close(); err != nil {
+			t.Fatal(err)
+		}
+		reopened := startWorld(t, Config{DataDir: dir}, registry)
+		run, err := reopened.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: 10 * time.Second})
+		if err != nil || run.Status != worlds.StatusCompleted || run.SpecVersion != version {
+			t.Fatalf("recovered run of spec version %d = %+v, %v", version, run, err)
+		}
+	}
+	t.Setenv("WORKFLOW_SPEC_VERSION", "8")
+	if world, err := Open(ctx, Config{DataDir: t.TempDir()}); err == nil {
+		world.Close()
+		t.Fatal("opened at spec version 8")
 	}
 }
 

@@ -346,6 +346,9 @@ func WakeRun(ctx context.Context, world World, runID RunID, correlationIDs []str
 	if err != nil {
 		return 0, err
 	}
+	if err := checkRunSpecVersion(queue.Message.WorkflowInvoke.RunSpecVersion); err != nil {
+		return 0, err
+	}
 	if len(selected) == 0 {
 		run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
 		if err != nil || run.Status.Terminal() {
@@ -424,8 +427,18 @@ func StartRun(ctx context.Context, world World, input EventsCreateRunInput) erro
 
 // CancelRun cancels a run, recording reason, when set, as its cancelReason,
 // and resumes the completion hook of the run's parent. It returns a
-// *RunExpiredError when the run has already finished.
+// *RunExpiredError when the run has already finished, and a
+// *RunNotSupportedError for a run of a spec version the runtime does not run.
 func CancelRun(ctx context.Context, world World, runID RunID, reason string) error {
+	run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
+	switch {
+	case err == nil:
+		if err := checkRunSpecVersion(run.SpecVersion); err != nil {
+			return err
+		}
+	case !errors.Is(err, ErrRunNotFound) || !world.Capabilities().AtomicStartHook.On():
+		return err
+	}
 	data, err := EncodeRunCancelled(reason)
 	if err != nil {
 		return err
@@ -515,8 +528,14 @@ func ResumeDigest(payload []byte) string {
 // a write that fails retryably is sent again.
 //
 // When queueing fails after the payload is recorded, it returns an error
-// wrapping ErrResumeNotQueued.
+// wrapping ErrResumeNotQueued. A hook of a run of a spec version the runtime
+// does not run is a *RunNotSupportedError.
 func ResumeHook(ctx context.Context, world World, hook Hook, payload []byte, resumeID string) (EventResult, error) {
+	if version := hook.ResumeContext.RunSpecVersion; version != 0 {
+		if err := checkRunSpecVersion(version); err != nil {
+			return EventResult{}, err
+		}
+	}
 	data, err := protocol.Marshal(protocol.HookReceivedData{Payload: payload, WorkflowName: hook.ResumeContext.WorkflowName, Token: hook.Token})
 	if err != nil {
 		return EventResult{}, err

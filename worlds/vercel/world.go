@@ -207,6 +207,9 @@ var (
 // New returns a World for config without contacting Vercel. It returns an
 // error when Token is set without ProjectID.
 func New(config Config) (*World, error) {
+	if err := worlds.CheckSpecVersion((&World{}).Capabilities()); err != nil {
+		return nil, err
+	}
 	publicURL, err := appurl.Public(config.PublicURL)
 	if err != nil {
 		return nil, err

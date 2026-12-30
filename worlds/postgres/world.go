@@ -294,6 +294,9 @@ func openPool(ctx context.Context, url string, size int) (*pgxpool.Pool, error) 
 }
 
 func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, error) {
+	if err := worlds.CheckSpecVersion((&World{}).Capabilities()); err != nil {
+		return nil, err
+	}
 	encryptionKey, err := encryptionKeyFunc(config)
 	if err != nil {
 		return nil, err

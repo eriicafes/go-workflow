@@ -245,7 +245,11 @@ region back implements `RunRegions`, whose `RegionForRunID(id)` returns it. The
 The capabilities a World declares choose the spec version of the runs it
 creates, as the Workflow SDK's `mintedSpecVersion` picks it
 (`MintedSpecVersion`): `SpecVersion` (9), `SpecVersionRateLimits` (10) once it
-admits rate limits, and `SpecVersionLocks` (11) once it also admits locks. A
+admits rate limits, and `SpecVersionLocks` (11) once it also admits locks.
+`WORKFLOW_SPEC_VERSION` names an older one, from `SpecVersionMinSupported` (9) to
+`SpecVersionMaxSupported` (11): a World does not open with any other value. The
+runtime runs only runs in that range. Waking, resuming or cancelling any other
+run returns a `*RunNotSupportedError`, while reads still list it. A
 run of spec version 10 or later can call `workflow.CreateRateLimit`, and one of
 11 `workflow.CreateLock`. Every built-in World declares both. A World that
 reports `LockTicks` implements `Locks`, whose `LocksTick` runs a lock tick:

@@ -118,8 +118,10 @@ type World interface {
   `OccurredAt` as `CreatedAt`.
 - **Specification version.** Record a spec version on every run you create
   (`Run.SpecVersion`): the one `EventsCreateRunInput.SpecVersion` names, or
-  `worlds.MintedSpecVersion(Capabilities())` when it names none. Refuse events
-  on a run of a spec version newer than `worlds.SpecVersionLocks` with a
+  `worlds.MintedSpecVersion(Capabilities())` when it names none. Return the
+  error of `worlds.CheckSpecVersion(Capabilities())` when the World opens, which
+  refuses an unsupported `WORKFLOW_SPEC_VERSION`. Refuse events on a run of a
+  spec version newer than `worlds.SpecVersionMaxSupported` with a
   `*worlds.RunNotSupportedError`.
 - **Resilient start.** A run's first delivery carries its creation
   (`WorkflowInvokePayload.RunInput`), and so does its `run_started`, since a start queues

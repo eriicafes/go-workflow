@@ -534,11 +534,26 @@ func TestRunFilterRefusals(t *testing.T) {
 func TestCapabilitiesMintTheSpecVersionSent(t *testing.T) {
 	all, _, _ := newWorlds(t, 1)
 	capabilities := all[0].Capabilities()
-	if got := worlds.MintedSpecVersion(capabilities); got != specVersion {
-		t.Fatalf("capabilities mint spec version %d, the World sends %d", got, specVersion)
+	if got := worlds.MintedSpecVersion(capabilities); got != worlds.SpecVersionMaxSupported {
+		t.Fatalf("capabilities mint spec version %d, the World sends %d", got, worlds.SpecVersionMaxSupported)
 	}
 	if !capabilities.ConsumedThrough || !capabilities.BatchOutcomeBarrier || !capabilities.RateLimits || !capabilities.RateEventsInBatch || !capabilities.Locks || !capabilities.LockTicks {
 		t.Fatalf("capabilities = %+v, want rate limits, locks, lock ticks, consumedThrough and the batch barrier", capabilities)
+	}
+}
+
+func TestNewRefusesAnUnsupportedSpecVersion(t *testing.T) {
+	t.Setenv("WORKFLOW_SPEC_VERSION", "9")
+	world, err := New(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := world.runCreationMeta(worlds.EventsCreateRunInput{}, worlds.EventTypeRunCreated)["specVersion"]; got != 9 {
+		t.Fatalf("new runs are sent at spec version %v, want 9", got)
+	}
+	t.Setenv("WORKFLOW_SPEC_VERSION", "8")
+	if _, err := New(Config{}); err == nil {
+		t.Fatal("opened at spec version 8")
 	}
 }
 

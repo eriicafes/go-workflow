@@ -72,7 +72,7 @@ packages/world/src/slot-identity.test.ts > isRunCreationEvent -- a run_started h
 # one spec version, worlds.SpecVersion (9), and reads no other.
 packages/world/src/spec-version.test.ts > spec version classification -- classifying spec versions as capability-only or structural, for a backend that raises running runs across versions; Go Worlds stamp worlds.SpecVersion and never raise a run's version.
 packages/world/src/spec-version.test.ts > spec version constants > current spec version is the hook-force-claim version -- the SDK mints spec 8 by default and spec 9 only on opt-in; go-workflow always mints spec 9 (worlds.SpecVersion), on purpose, as a single-orchestrator runtime.
-packages/world/src/spec-version.test.ts > spec version constants > mintedSpecVersion -- choosing the minted spec version from WORKFLOW_SPEC_VERSION and a World's inBandFence capability; go-workflow always mints worlds.SpecVersion.
+packages/world/src/spec-version.test.ts > spec version constants > mintedSpecVersion -- minting a version below 9 without WORKFLOW_SPEC_VERSION=9 or the inBandFence capability; go-workflow mints 9 to 11 (TestSpecVersionOfNewRunsComesFromTheEnvironment).
 packages/world/src/spec-version.test.ts > requiresNewerWorld > simulates a v4 reader rejecting a compression-era run -- replicates an older SDK release's predicate in JavaScript; there is no older go-workflow reader to simulate.
 packages/world/src/spec-version.test.ts > isLegacySpecVersion -- legacy (spec 1) runs of older SDK data; go-workflow keeps no compatibility with old data.
 

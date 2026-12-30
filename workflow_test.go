@@ -920,8 +920,7 @@ func TestStartOptions(t *testing.T) {
 		t.Fatalf("Start replaying a non-run ID error = %v", err)
 	}
 
-	// A run takes the spec version it names, which gates the options it
-	// carries.
+	// A run takes the spec version it names.
 	stamped, err := workflow.Start(ctx, optionsChildInput{}, workflow.StartOptions{SpecVersion: worlds.SpecVersion})
 	if err != nil {
 		t.Fatal(err)
@@ -930,10 +929,8 @@ func TestStartOptions(t *testing.T) {
 		t.Fatalf("stamped run = %+v, %v", got, err)
 	}
 	for _, options := range []workflow.StartOptions{
-		{SpecVersion: -1},
-		{SpecVersion: worlds.SpecVersionLocks + 1},
-		{SpecVersion: 3, Attributes: map[string]string{"tier": "x"}},
-		{SpecVersion: 2, Hook: &workflow.StartHook{Token: "spec2"}},
+		{SpecVersion: worlds.SpecVersionMinSupported - 1},
+		{SpecVersion: worlds.SpecVersionMaxSupported + 1},
 	} {
 		if _, err := workflow.Start(ctx, optionsChildInput{}, options); !errors.Is(err, workflow.ErrStartOptionsInvalid) {
 			t.Fatalf("Start with %+v error = %v", options, err)

@@ -134,7 +134,7 @@ func encodeEvent(event worlds.EventsCreateRequest) (map[string]any, []byte, erro
 	}
 	switch event.EventType {
 	case worlds.EventTypeRunStarted:
-		meta["executorSpecVersion"] = specVersion
+		meta["executorSpecVersion"] = worlds.SpecVersionMaxSupported
 		return meta, nil, nil
 	case worlds.EventTypeRunCompleted:
 		return meta, worlds.DecodeRunCompleted(event.Data), nil

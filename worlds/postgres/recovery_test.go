@@ -43,7 +43,6 @@ func recoveryFixture(t *testing.T, world *World) []worlds.RunID {
 		"wait due":                {status: "running", spec: 9, wait: "due", recovers: true},
 		"hook and a wake":         {status: "running", spec: 9, hook: true, wake: true, recovers: true},
 		"hook and a locked flow":  {status: "running", spec: 9, hook: true, flow: "locked", recovers: true},
-		"legacy on a hook":        {status: "running", spec: 1, hook: true, recovers: true},
 		"completed":               {status: "completed", spec: 9},
 		"failed":                  {status: "failed", spec: 9},
 		"cancelled":               {status: "cancelled", spec: 9},
@@ -233,8 +232,7 @@ func TestSDKRecoveryStampsEachFlowWithItsRunsSpecVersion(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
 	ctx := context.Background()
-	// 9 is the single-orchestrator spec version, and 8 the one before it.
-	versions := map[worlds.RunID]int{worlds.NewRunID(): 9, worlds.NewRunID(): 8}
+	versions := map[worlds.RunID]int{worlds.NewRunID(): worlds.SpecVersionMinSupported, worlds.NewRunID(): worlds.SpecVersionMaxSupported}
 	for id, version := range versions {
 		if _, err := world.pool.Exec(ctx, `INSERT INTO workflow_runs (id, status, name, spec_version, deployment_id) VALUES ($1, 'running', 'myWorkflow', $2, 'dpl_1')`, id, strconv.Itoa(version)); err != nil {
 			t.Fatal(err)

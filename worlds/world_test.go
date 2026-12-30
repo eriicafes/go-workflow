@@ -317,6 +317,63 @@ func TestStartQueueParamsCarriesTheRunsSpecVersion(t *testing.T) {
 	}
 }
 
+func TestSpecVersionOfNewRunsComesFromTheEnvironment(t *testing.T) {
+	locks := worlds.Capabilities{RateLimits: true, Locks: true}
+	for _, test := range []struct {
+		value        string
+		capabilities worlds.Capabilities
+		want         int
+	}{
+		{"", locks, worlds.SpecVersionMaxSupported},
+		{"9", locks, worlds.SpecVersionMinSupported},
+		{" 11 ", locks, worlds.SpecVersionMaxSupported},
+		{"11", worlds.Capabilities{}, worlds.SpecVersion},
+	} {
+		t.Setenv("WORKFLOW_SPEC_VERSION", test.value)
+		if err := worlds.CheckSpecVersion(test.capabilities); err != nil {
+			t.Errorf("%q: %v", test.value, err)
+		}
+		if got := worlds.MintedSpecVersion(test.capabilities); got != test.want {
+			t.Errorf("%q mints %d, want %d", test.value, got, test.want)
+		}
+	}
+	for _, value := range []string{"8", "12", "-1", "9.5", "latest"} {
+		t.Setenv("WORKFLOW_SPEC_VERSION", value)
+		if err := worlds.CheckSpecVersion(locks); err == nil || !strings.Contains(err.Error(), "from 9 to 11") {
+			t.Errorf("%q: error = %v", value, err)
+		}
+	}
+}
+
+// olderRuns reports every run at spec version 8.
+type olderRuns struct{ *testsupport.AppendOnlyWorld }
+
+func (w olderRuns) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
+	run, err := w.AppendOnlyWorld.RunsGet(ctx, input)
+	run.SpecVersion = worlds.SpecVersionMinSupported - 1
+	return run, err
+}
+
+func TestRunsBelowTheSupportedSpecVersionsAreRefused(t *testing.T) {
+	ctx := context.Background()
+	world := olderRuns{testsupport.New(t, nil, testsupport.HoldQueue())}
+	defer world.Close()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "older"}); err != nil {
+		t.Fatal(err)
+	}
+	_, wakeErr := worlds.WakeRun(ctx, world, runID, nil)
+	_, resumeErr := worlds.ResumeHook(ctx, world, worlds.Hook{RunID: runID, HookID: "hook_a", Token: "token", ResumeContext: worlds.HookResumeContext{RunSpecVersion: worlds.SpecVersionMinSupported - 1}}, nil, "")
+	for name, err := range map[string]error{"wake": wakeErr, "resume": resumeErr, "cancel": worlds.CancelRun(ctx, world, runID, "")} {
+		if refused, ok := errors.AsType[*worlds.RunNotSupportedError](err); !ok || refused.RunSpecVersion != 8 {
+			t.Errorf("%s = %v, want a RunNotSupportedError", name, err)
+		}
+	}
+	if run, err := world.AppendOnlyWorld.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.Status != worlds.StatusPending || len(world.Held()) != 0 {
+		t.Fatalf("run = %+v, %v, want it left alone", run, err)
+	}
+}
+
 func TestWorldExecutesWorkflowAndDurableStep(t *testing.T) {
 	registry := new(workflow.Registry)
 	workflow.Register(registry, func(ctx context.Context, input incrementInput) (incrementOutput, error) {

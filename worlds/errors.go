@@ -716,15 +716,15 @@ func (e *StreamExpiredError) Error() string {
 	return message + " expired at " + e.ExpiredAt.UTC().Format(time.RFC3339)
 }
 
-// RunNotSupportedError reports an event on a run created under a spec
-// version newer than SpecVersionLocks.
+// RunNotSupportedError reports a call on a run of a spec version older than
+// SpecVersionMinSupported or newer than SpecVersionMaxSupported.
 type RunNotSupportedError struct {
 	RunSpecVersion   int
 	WorldSpecVersion int
 }
 
 func (e *RunNotSupportedError) Error() string {
-	return fmt.Sprintf("workflow: run requires spec version %d, but the World supports version %d", e.RunSpecVersion, e.WorldSpecVersion)
+	return fmt.Sprintf("workflow: run requires spec version %d, but the World supports versions %d to %d", e.RunSpecVersion, SpecVersionMinSupported, e.WorldSpecVersion)
 }
 
 // ThrottleError reports that a World refused a request for its rate limit,

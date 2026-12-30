@@ -221,7 +221,7 @@ func TestPayloadBytesRefusesWhatIsNotBytes(t *testing.T) {
 }
 
 func TestInBandWriteReadsAnIncompleteReportAsMore(t *testing.T) {
-	event := map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(3)), "eventType": "wait_created", "correlationId": "wait_a", "createdAt": time.Now(), "specVersion": specVersion, "eventData": map[string]any{"resumeAt": time.Now()}}
+	event := map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(3)), "eventType": "wait_created", "correlationId": "wait_a", "createdAt": time.Now(), "specVersion": worlds.SpecVersionMaxSupported, "eventData": map[string]any{"resumeAt": time.Now()}}
 	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
 		if strings.HasSuffix(request.URL.Path, "/events/batch") {
 			writeCBOR(writer, map[string]any{"results": []map[string]any{{"status": http.StatusOK, "event": event}}, "allocated": 1, "reportIncomplete": true})
@@ -256,7 +256,7 @@ func eventFrames(t *testing.T, end bool, slots ...uint64) []byte {
 	var out []byte
 	var err error
 	for _, slot := range slots {
-		if out, err = encodeFrame(out, map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(slot)), "eventType": "run_cancelled", "createdAt": time.Now(), "specVersion": specVersion}, nil); err != nil {
+		if out, err = encodeFrame(out, map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(slot)), "eventType": "run_cancelled", "createdAt": time.Now(), "specVersion": worlds.SpecVersionMaxSupported}, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -457,7 +457,7 @@ func TestRunStartedReportsTheRunsEventLimit(t *testing.T) {
 			_, _ = writer.Write(eventFrames(t, true, 1))
 			return
 		}
-		writeCBOR(writer, map[string]any{"event": map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(2)), "eventType": "run_started", "correlationId": "", "createdAt": time.Now(), "specVersion": specVersion}, "allocated": 1})
+		writeCBOR(writer, map[string]any{"event": map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(2)), "eventType": "run_started", "correlationId": "", "createdAt": time.Now(), "specVersion": worlds.SpecVersionMaxSupported}, "allocated": 1})
 	})
 	for _, test := range []struct {
 		header string
@@ -479,7 +479,7 @@ func TestStepStartedCarriesItsStepsCreationTime(t *testing.T) {
 			t.Error(err)
 		}
 		metas = append(metas, sent.Meta)
-		writeCBOR(writer, map[string]any{"event": map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(uint64(2 + len(metas)))), "eventType": "step_started", "correlationId": "step_a", "createdAt": time.Now(), "specVersion": specVersion}, "allocated": 1})
+		writeCBOR(writer, map[string]any{"event": map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(uint64(2 + len(metas)))), "eventType": "step_started", "correlationId": "step_a", "createdAt": time.Now(), "specVersion": worlds.SpecVersionMaxSupported}, "allocated": 1})
 	})
 	ctx := context.Background()
 	created := time.UnixMilli(1_700_000_000_123).UTC()
