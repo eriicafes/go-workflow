@@ -69,8 +69,8 @@ session.Run(workflowdev.Local(workflowdev.LocalConfig{
 ```
 
 The process executes the marked functions of `Packages` and their dependencies,
-and serves the World and its webhooks. The app connects to it at
-`http://localhost:9100/v1/workflow`:
+and serves the World and its webhooks. The app connects to it at `/v1/workflow`
+under `Addr`, by default `http://localhost:9100/v1/workflow`:
 
 ```go
 client := rpc.NewClient("http://localhost:9100/v1/workflow")

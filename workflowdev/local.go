@@ -50,8 +50,11 @@ type LocalConfig struct {
 
 // Local returns a go-dev command that executes an app's workflows on a Local
 // World in a process of its own, for an app that does not open a World
-// itself, such as one of API functions. The app connects to the World at
-// http://localhost:9100/v1/workflow:
+// itself, such as one of API functions. The app connects to the World with
+// remoteworld.Connect, at /v1/workflow under Addr, which is
+// http://localhost:9100/v1/workflow by default.
+//
+// Run it with the app's own dev server:
 //
 //	session.Run(workflowdev.Local(workflowdev.LocalConfig{
 //		Packages: dev.Values("./internal/orders"),
