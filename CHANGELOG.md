@@ -1,5 +1,100 @@
 # go-workflow
 
+## 0.14.0
+
+### Minor Changes
+
+- fa42b64: Check `//use:` directives and their generated registration in the analyzer.
+- 98391b0: The AWS World pushes a run's events as they commit with `EventsSubscribe`.
+- 13da59c: The AWS Terraform module takes `public_url` and passes it as `WORKFLOW_PUBLIC_URL`.
+- b8c4006: Add `CancelRuns`.
+- 750fa60: Report deferred compensations that check an error other than the runner's named error result.
+- fa3b804: `StartOptions.CompressArguments` replaces `NoArgumentCompression`.
+- b90219a: The Postgres and AWS Worlds take `DataRetention` and `MetadataRetention` in place of `Retention`, which the Vercel World no longer has.
+- fa42b64: Add `Config.DeploymentAffinity` to the local, Postgres and AWS Worlds.
+- 13da59c: The Postgres and AWS Worlds take dated root keys in `EncryptionKeys`, or an `EncryptionKeyForRun` callback, in place of `EncryptionKey` and `EncryptionScope`.
+- 13da59c: Worlds store and return event data as CBOR, which `protocol.Marshal` and `protocol.Unmarshal` convert to and from the native core's types, such as `protocol.StepResultData`, in place of the `worlds.Data*` types.
+- 613f73d: Replace `Hook.ResumeDedup` with `Hook.ResumeCapabilities`.
+- 13da59c: Fence in-band writes with the Workflow SDK's `InBand` and `ExpectedSeqInBand` in place of `InBandCount`.
+- 7001679: Add `ErrInternal`, matched by failures of the runtime's own invariants.
+- 9d03ff8: Add `RegisterLifecycleHooks`, which calls handlers when this process completes or fails a run.
+- cfa050e: Add `Config.Analytics`, on by default, to the Local World.
+- a3a296b: The Local World reports the deployment ID `dpl_local@<version>`, as the Workflow SDK's does.
+- fa42b64: Remove encryption from the local World, as the SDK's local World has none.
+- b90219a: `localworld.Open` takes the executor in its `Config` and starts the World, replacing `Prepare`, and a World without one posts deliveries to the flow route of the app at `Config.BaseURL`, which `localworld.Flow` serves.
+- fa42b64: Add `workflow.CreateLock` and `workflow.CreateRateLimit`, which the Postgres and AWS Worlds bound with `Config.MaxLockWaiters` and `MaxLockConcurrency`, and the AWS World with `MaxRunEndRecords`.
+- fa42b64: Replace `SetMaxInlineSteps` and `SetMaxInlineStepsDuration` with the SDK's `WORKFLOW_MAX_INLINE_STEPS`, `WORKFLOW_V2_TIMEOUT_MS` and `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS` environment variables.
+- 1673d6d: Execute deliveries through the Workflow SDK's native core, whose compile cache directory `WORKFLOW_CORE_CACHE_DIR` sets.
+- 9eb9826: Add `Config.DirectConnectionString` to the Postgres World for migrations and `LISTEN`, and read `POSTGRES_URL`, `WORKFLOW_POSTGRES_DIRECT_URL`, `DATABASE_URL_UNPOOLED` and `POSTGRES_URL_NON_POOLING`.
+- 13da59c: The Postgres World queues deliveries as Graphile Worker jobs, with `Config.JobPrefix`, `Config.GraphileSchema` and `Config.JobLockStale` in place of `Config.LeaseDuration`.
+- f710253: Add `Config.MaxPoolSize`, 10 by default, and `Config.ShutdownGrace`, 5 seconds by default, to the Postgres World.
+- 9eb9826: Add `Config.PreparedStatements` to the Postgres World.
+- b90219a: `postgresworld.Open` takes the executor and an optional pool in its `Config` and starts the World's workers, replacing `New`, `Worker` and `WorkerOptions`, and `Config.BaseURL` and `Config.SkipWorkers` choose whether they post to the app's flow route or don't run.
+- 13da59c: Each World's `Config.PublicURL`, or `WORKFLOW_PUBLIC_URL`, is the public URL webhook links are made under, in place of `Config.BaseURL` and `World.BaseURL`.
+- 68a7d4c: Add queue namespaces, set with `WORKFLOW_QUEUE_NAMESPACE`, `StartOptions.Namespace` or the Postgres World's `Config.Namespace`, and `vercelworld.TriggerTopic` is a function of one.
+- 9efb69f: Queue the Workflow SDK's `worlds.QueuePayload`, which an `Executor` handles with a `worlds.QueueMeta` and answers with a `worlds.QueueHandlerResult`.
+- 13da59c: Add `workflow.RandomUUID`.
+- 07c5948: Replace `workflow.Use` with `workflow.Register` on a `workflow.Registry`, with `workflow.Registered` as the default, and refuse to execute deliveries with an empty one.
+- 13da59c: Move `worlds.RemoteExecutor` to `remoteworld.Executor`, which takes a `FlowURL` in place of `URL`.
+- 3ec8961: Add `worlds/remote`, whose `Serve` serves any World to other processes behind the token `WORKFLOW_REMOTE_TOKEN` holds and whose `Connect` returns the World a process serves.
+- 1673d6d: Remove `workflow.InlineStep`, `workflow.InlineBackground` and `workflowai.ExecuteInlineStep`: a flow runs the first steps it declares inline.
+- 4bb6ddd: Remove `workflow.Rollback`; defer a compensation step that runs when the workflow returns an error.
+- b90219a: Remove per-workflow retention and queue routing: `worlds.Retain`, `Retentions`, `Route`, `Routes`, `vercelworld.Retain`, every World's `Retentions`, `Routes`, `Queues` and `Topics`, and the AWS Terraform module's `queues`.
+- 48231a0: Remove `workflow.StructArgs`: a workflow takes one input struct, declared with `workflow.Struct`.
+- 6b95773: Remove `worlds.ErrMaxDeliveriesExceeded`, `worlds.ErrReplayTimeout` and `workflow.ErrRunNotFinished`, which nothing returns.
+- 13da59c: Remove the `worlds` helpers the native core replaces, such as `CheckEncryptionKey`, `CheckStepEvent`, `EncodeRunFailed` and `RunDeploymentID`.
+- fa42b64: Remove the `world-http` npm package, which `@eriicafes/workflow-world-remote` replaces, also in `workflowdev.Web`.
+- b90219a: Export `workflow.Promise` and `workflow.Group`, and rename `ErrInvalidStartOptions` to `ErrStartOptionsInvalid`.
+- 64299e4: Add `worlds.Environments`, so a run's first delivery in another environment than its creator's is acknowledged without running.
+- 15fe54f: Add `RunNotFoundError` and `MaxEventsExceededError`, which name the run and the event limit.
+- af0655d: Rename `Get` to `GetRun`, `WakeOptions` to `StopSleepOptions`, `CancelOptions.Reason` to `CancelRunOptions.CancelReason` and the option types to `HookOptions`, `WebhookOptions`, `WriterOptions` and `ReaderOptions`, and return `StopSleepResult` from `WakeUp`, as the SDK names them.
+- 1eb00c6: Add `Run.CreatedAt`, `StartedAt`, `CompletedAt` and `Delete`, as the SDK's run has.
+- fa42b64: Add `worlds.RunUsage`.
+- 13da59c: Run first deliveries in turbo mode with optimistic step starts, and read the Workflow SDK's runtime variables, such as `WORKFLOW_TURBO`, `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` and `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS`.
+- 13da59c: The local and Postgres Worlds' tables follow the Workflow SDK's; a database of an earlier version isn't migrated and must be recreated.
+- ff42d40: `RunsSetAttributes` returns the run's attributes after the changes.
+- db1cedf: Add `WORKFLOW_SPEC_VERSION`, and support only runs of spec versions 9 to 11.
+- 4950007: Add `StartOptions.AllowSpeculativeDecisions`, which defaults to `WORKFLOW_ALLOW_SPECULATIVE_DECISIONS`.
+- 3ece5d5: Refuse a hook that opens its run's start hook with `Metadata` with `ErrStartHookOptions`.
+- 9b52781: Add `StartOptions.SpecVersion`.
+- eeefe19: Add `workflow.Frozen[T]` and `workflow.Freeze`, which store a step argument or result as a state reference.
+- b28e81b: Add `StepNotRegisteredError`, the error a step of an unregistered name fails with.
+- 1673d6d: Register every step a workflow calls with `workflow.RegisterStep`, which takes the `StepOptions` that `Step`, `Background`, `Go` and `workflowai.ExecuteStep` took.
+- 0888fd5: Buffer up to 8 MiB in a stream writer and store at most 1 MiB at once, and read the Workflow SDK's `WORKFLOW_STREAM_MAX_*` variables.
+- 2edd800: Add `workflow.NewStream`, `Piped`, `Values` and `ReaderFromBytes`.
+- ea8a7a6: Pass stream readers and writers as workflow and step values, including as `Start` arguments made with `ReaderFrom`.
+- 20ea77b: A stream write whose answer is lost is sent again only when the World stores it once, and otherwise fails with the new `*StreamWriteOutcomeUnknownError`.
+- 13da59c: Replace `worlds.StreamWriter` with `StreamWriteSession`, whose `Write` takes the writer's `chunkSeq`, which can write after `Release` and which `Dispose` ends.
+- e27a6b7: Move the World conformance suites from `workflowtest` to `worlds/testing` (`testingworld`), and add `testingworld.WorldVectors`.
+- 4bb6ddd: Mark functions with `//use:workflow` and `//use:step`.
+- b264368: `worlds.UserStreamName` returns an error.
+- bb555f8: Add `workflow vercel`, which builds a Vercel deployment's flow and webhook functions into its Build Output API directory, with `-public-url` setting the functions' public URL.
+- 20dccfa: The Vercel World's `Config` holds `Token`, `VercelAPIURL`, `ProjectConfig`, `HTTPClient`, `QueueURL` and `PublicURL`, and everything else comes from the environment.
+- 1880c98: `WORKFLOW_EVENTS_TRANSPORT=http` turns off the Vercel World's live event socket, and runs poll instead.
+- 786627d: The Vercel World resolves the latest deployment with Vercel's API as the Workflow SDK does, and `Deployment(world)` and the deployment route are removed.
+- 26e0da1: The Vercel World takes the OIDC token Vercel sends with a request, through its handlers, `workflow.Middleware` or the new `workflow.NewRequestContext`, or reads `VERCEL_OIDC_TOKEN_FILE`, in place of `Config.OIDCToken`, `OIDCTokenFromEnv` and `DefaultOIDCTokenEnv`.
+- bb555f8: The Vercel World publishes to the Workflow SDK's queue topics, and `Config.Topic` is removed.
+- b4b6c4f: Add the `workflow` command, which runs `go build`, `run`, `test` and the other build commands with the registration of the functions marked `//use:workflow` or `//use:step`.
+- 773d74a: Replace `worlds.Runner`, `RunnerSet` and `Runners` with `WorkflowFunction`, `StepFunction` and `Functions`.
+- 2c5008f: Add `workflowdev.Local` and `workflow local`, which run an app's workflows on a Local World in a process of its own.
+- 4f3a674: Rename the `check` package to `workflowcheck`.
+- b4b6c4f: Add `workflowdev.Package`, which builds a go-dev process with the registration of its `//use:` directives.
+- 8d84d2a: `workflowtest` now tests workflows on a Local World in a temporary directory, with `WaitForSleep`, `WaitForHook`, `ResumeWebhook` and `Events`, in place of `worlds/testworld`.
+- fa42b64: Add `Config.Now` to the local, Postgres and AWS Worlds.
+- 00c50d6: Rename the Local and Postgres Worlds' `Config` fields to the Workflow SDK's names, such as `DataDir`, `ConnectionString` and `QueueConcurrency`, and replace `SkipRecovery` with the Local World's `RecoverActiveRuns`.
+- 654602d: Set the deployment ID of the Postgres and AWS Worlds with `Config.DeploymentID`, which pins a Postgres World's runs to the workers of their deployment.
+- b90219a: Worlds serve webhooks at the Workflow SDK's route with `Webhook`, deliveries with `Flow`, which replaces `vercelworld.Queue` and `awsworld.Queue`, and both with the local, Postgres and remote Worlds' `Handler`, and no longer have `HTTP`, `HTTPPrefix` or `RPC`.
+- 13da59c: Add `worlds.ErrInvalidArgument`, `ErrWorldContract`, `ErrQueueDelayUnsupported` and `ErrWaitCompletionOutOfBand`, which Worlds return.
+- fa42b64: Worlds declare the Workflow SDK's `worlds.Capabilities` and the new `World.Features`, whose `MaxQueueDelayMs` replaces `Capabilities.MaxQueueDelay`, and can implement the new `RunsGetMany` and `RunsCancelMany`.
+- 20ea77b: Remove `Client`: `workflow.NewContext` and `workflow.Middleware` take a World, and `ErrNoWorld` replaces `ErrNoClient`.
+- af0655d: Rename `LatestDeploymentID` to `ResolveLatestDeploymentID` and `RegionRunID` to `CreateRunID`, which takes a context and returns an error, and move `RegionForRunID` to `worlds.RunRegions`.
+- a790fdf: Rename World types to the Workflow SDK's names, such as `PaginatedResponse`, `EventsListResponse` and `StreamInfoResponse`.
+- e0850c8: Add the experimental `worlds.Snapshots` interface, which the local World implements.
+- 145e930: Move `worlds.WithHealthCheck` to `worldkit`, where it takes the World, and add `worldkit.HealthCheck`, which probes a deployment through a World's queue.
+- 232377e: Replace `worlds/core` with `worlds/worldkit`, the package World packages are built with, without the durable primitives.
+- a92918c: Add `worlds.Store`, a World whose writes the native core decides.
+- 43d34c7: Move the World RPC to `worlds/rpc`, where `rpc.NewServer` and `rpc.NewClient` replace `worlds.HTTPHandler`, `RPCHandler` and `NewHTTPClient`, and `rpc.Version` replaces `worlds.RPCVersion`; they speak the World Remote protocol, which earlier servers and clients don't.
+
 ## 0.13.0
 
 ### Minor Changes
