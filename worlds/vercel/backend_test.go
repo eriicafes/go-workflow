@@ -458,18 +458,6 @@ func TestBackendAssumptionsLive(t *testing.T) { backendAssumptions(t, true) }
 // them, or with live set against a real project. Each subtest is one
 // assumption the Vercel World's documentation lists.
 func backendAssumptions(t *testing.T, live bool) {
-	t.Run("FenceOnV4", func(t *testing.T) {
-		// A stale in-band /v4 write to a run below spec 9 is refused by the
-		// fence, as on /v5.
-		world := contractBackend(t, live)
-		runID := contractRun(t, world, "v4", 8)
-		meta := map[string]any{"specVersion": 8, "correlationId": "wait_01000000000000000000000013", "resumeAt": time.Now().Add(time.Hour).UTC(), "occurredAt": time.Now().UTC(), "inBand": true, "expectedSeqInBand": 1000, "maxSlot": 2}
-		_, err := contractPost(t, world, "v4", runID, "wait_created", meta, nil)
-		var refusal *apiError
-		if !errors.As(err, &refusal) || refusal.Status != http.StatusPreconditionFailed {
-			t.Fatalf("stale /v4 in-band write err = %v, want 412", err)
-		}
-	})
 	t.Run("CreatedAtIsOccurredAt", func(t *testing.T) {
 		world := contractBackend(t, live)
 		runID := contractRun(t, world, "v5", 9)

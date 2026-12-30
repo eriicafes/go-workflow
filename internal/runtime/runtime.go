@@ -215,6 +215,7 @@ func (r *Runtime) describe(store worlds.Store, functions worlds.Functions) (*nat
 	host := protocol.Host{
 		Capabilities:    new(r.capabilities()),
 		SpecVersion:     new(uint32(worlds.DeclaredSpecVersion(r.world))),
+		MinSpecVersion:  new(uint32(worlds.SpecVersionMinSupported)),
 		Methods:         methods(r.world),
 		MaxQueueDelayMs: maxQueueDelay(r.world),
 		Registry:        registry(functions),

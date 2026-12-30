@@ -72,7 +72,7 @@ func dispatch(ctx context.Context, world worlds.World, request protocol.WorldCal
 		if err != nil {
 			return protocol.WorldResult{}, err
 		}
-		result := protocol.EventsPage{Data: make([]protocol.Event, 0, len(page.Data)), HasMore: page.HasMore}
+		result := protocol.EventListResponse{Data: make([]protocol.Event, 0, len(page.Data)), HasMore: page.HasMore}
 		for _, event := range page.Data {
 			converted, err := FromEvent(event)
 			if err != nil {
@@ -345,7 +345,7 @@ func createEventBatch(ctx context.Context, world worlds.World, input protocol.Ev
 }
 
 // toNewEvent returns the World's form of an event to append.
-func toNewEvent(given protocol.NewEvent) (worlds.EventsCreateRequest, error) {
+func toNewEvent(given protocol.CreateEventRequest) (worlds.EventsCreateRequest, error) {
 	event := worlds.EventsCreateRequest{
 		EventType:     worlds.EventType(given.EventType),
 		CorrelationID: given.CorrelationID,
@@ -826,7 +826,7 @@ func fromExecutionContext(executionContext map[string]any) (map[string]protocol.
 }
 
 // lockTick makes a locks.tick call on a World that runs lock ticks.
-func lockTick(ctx context.Context, world worlds.World, input protocol.LockTickParams) (protocol.LockTickResult, error) {
+func lockTick(ctx context.Context, world worlds.World, input protocol.LocksTickInput) (protocol.LockTickResult, error) {
 	locks, ok := world.(worlds.Locks)
 	if !ok {
 		return protocol.LockTickResult{}, fmt.Errorf("%w: the World does not run lock ticks", errors.ErrUnsupported)

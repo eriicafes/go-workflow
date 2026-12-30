@@ -113,9 +113,6 @@ var goWorldDivergences = Divergences{
 	"calls on a run that does not exist": {
 		1: "a run_started carrying no creation for a run that does not exist is refused with run_not_found, where the reference World appends it to a log without a run",
 	},
-	"before single orchestrators, a lazy step_started also records a step_created": {
-		2: "a step_started that creates its step on a run of spec version 8 records only the step_started, as on a newer run",
-	},
 }
 
 // lockTickDivergences lists the calls a Go World that runs lock ticks answers

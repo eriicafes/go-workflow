@@ -53,7 +53,7 @@ func RulesCreate(input worlds.EventsCreateInput) (protocol.RulesCall, error) {
 // RulesCreateBatch returns the World rules call that appends input's
 // events.
 func RulesCreateBatch(input worlds.EventsCreateBatchInput) (protocol.RulesCall, error) {
-	batch := protocol.EventsCreateBatchInput{RunID: protocol.RunID(input.RunID), InBand: input.InBand, EventCount: optionalCount(input.EventCount), Events: make([]protocol.NewEvent, len(input.Events))}
+	batch := protocol.EventsCreateBatchInput{RunID: protocol.RunID(input.RunID), InBand: input.InBand, EventCount: optionalCount(input.EventCount), Events: make([]protocol.CreateEventRequest, len(input.Events))}
 	if input.InBand {
 		batch.ExpectedSeqInBand = optionalCount(input.ExpectedSeqInBand)
 	}
@@ -70,7 +70,7 @@ func RulesCreateBatch(input worlds.EventsCreateBatchInput) (protocol.RulesCall, 
 // RulesLocksTick returns the World rules call that runs the lock tick
 // input names.
 func RulesLocksTick(input worlds.LocksTickInput) protocol.RulesCall {
-	return protocol.RulesCall{LocksTick: &protocol.RulesCallLocksTick{Input: protocol.LockTickParams{ID: input.ID, DeploymentID: input.DeploymentID}}}
+	return protocol.RulesCall{LocksTick: &protocol.RulesCallLocksTick{Input: protocol.LocksTickInput{ID: input.ID, DeploymentID: input.DeploymentID}}}
 }
 
 // RulesReclaim returns the World rules call that continues the release of
@@ -559,8 +559,8 @@ var (
 
 // fromNewEvent returns the protocol's form of an event to append, at its
 // spec version.
-func fromNewEvent(event worlds.EventsCreateRequest) (protocol.NewEvent, error) {
-	converted := protocol.NewEvent{EventType: string(event.EventType), CorrelationID: event.CorrelationID, Data: coreEventData(event.EventType, event.Data), SpecVersion: uint32(worlds.EventSpecVersion(event.SpecVersion))}
+func fromNewEvent(event worlds.EventsCreateRequest) (protocol.CreateEventRequest, error) {
+	converted := protocol.CreateEventRequest{EventType: string(event.EventType), CorrelationID: event.CorrelationID, Data: coreEventData(event.EventType, event.Data), SpecVersion: uint32(worlds.EventSpecVersion(event.SpecVersion))}
 	if event.ConsumedThrough != nil {
 		converted.ConsumedThrough = new(*event.ConsumedThrough)
 	}
@@ -587,10 +587,10 @@ func coreEventData(eventType worlds.EventType, data []byte) protocol.RawValue {
 // by the event it names: the call's one event, or the first event of a
 // batch whose data is not CBOR.
 func undecodableEvent(call protocol.RulesCall, message string) string {
-	var events []protocol.NewEvent
+	var events []protocol.CreateEventRequest
 	switch {
 	case call.EventsCreate != nil:
-		events = []protocol.NewEvent{call.EventsCreate.Input.Event}
+		events = []protocol.CreateEventRequest{call.EventsCreate.Input.Event}
 	case call.EventsCreateBatch != nil:
 		events = call.EventsCreateBatch.Input.Events
 	}
