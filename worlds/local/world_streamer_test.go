@@ -181,7 +181,7 @@ func idleReaderCPU(t *testing.T, world *World, name string, chunks int) time.Dur
 		})
 	}
 	// The readers settle at the tail before the measurement.
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(time.Second)
 	before := cpuTime(t)
 	time.Sleep(time.Second)
 	used := cpuTime(t) - before

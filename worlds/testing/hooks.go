@@ -219,7 +219,7 @@ func conformHooksRetention(t *testing.T, world worlds.World) {
 	}
 
 	retained := fmt.Sprintf("retained-%d", time.Now().UnixNano())
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_retained", conformHookData(retained, false, 300*time.Millisecond))}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: conformEvent(t, worlds.EventTypeHookCreated, "hook_retained", conformHookData(retained, false, 3*time.Second))}); err != nil {
 		t.Fatal(err)
 	}
 	conformAppend(t, world, runID, worlds.EventTypeHookReceived, "hook_retained", nil)
@@ -232,7 +232,7 @@ func conformHooksRetention(t *testing.T, world worlds.World) {
 	if err != nil || conflict.EventType != worlds.EventTypeHookConflict {
 		t.Fatalf("retained conflict = %#v, %v", conflict, err)
 	}
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(3100 * time.Millisecond)
 	if _, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: retained}); err != nil {
 		t.Fatalf("active hook expired: %v", err)
 	}

@@ -615,49 +615,51 @@ func TestForceClaimedDeliveryNamesTheTokensOwner(t *testing.T) {
 // run is unfinished whatever the retention, then until the retention ends.
 func TestTokenKeepsItsRetentionFromTheClaim(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	world := storageWorld(t, Config{})
-	retained, lapsed, other := startedRun(t, world), startedRun(t, world), startedRun(t, world)
-	until := time.Now().Add(time.Hour).UTC().Truncate(time.Millisecond)
-	if _, err := claimToken(world, retained, "hook_retained", "retained-token", protocol.HookCreatedData{TokenRetentionUntil: new(protocol.Timestamp(until.UnixMilli()))}, worlds.EventsCreateInput{}); err != nil {
-		t.Fatal(err)
-	}
-	if stored := scalar[int64](t, world, "SELECT retention_until FROM hook_tokens WHERE token = 'retained-token'"); stored != until.UnixMilli() {
-		t.Fatalf("retention_until = %d, want %d", stored, until.UnixMilli())
-	}
-	// A retention that passes while the run is unfinished releases nothing.
-	soon := time.Now().Add(20 * time.Millisecond).UTC()
-	if _, err := claimToken(world, lapsed, "hook_lapsed", "lapsed-token", protocol.HookCreatedData{TokenRetentionUntil: new(protocol.Timestamp(soon.UnixMilli()))}, worlds.EventsCreateInput{}); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(40 * time.Millisecond)
-	conflict, err := claimToken(world, other, "hook_other_a", "lapsed-token", protocol.HookCreatedData{}, worlds.EventsCreateInput{})
-	if err != nil || conflict.EventType != worlds.EventTypeHookConflict {
-		t.Fatalf("claim of an unfinished run's token = %#v err=%v", conflict, err)
-	}
-	if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "lapsed-token"}); err != nil || hook.HookID != "hook_lapsed" {
-		t.Fatalf("unfinished run's hook by token = %#v err=%v", hook, err)
-	}
-	// A start hook's token row holds its retention too.
-	started := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: started, WorkflowName: "storage", StartHook: &worlds.StartHook{Token: "start-token", TokenRetentionUntil: &until}}); err != nil {
-		t.Fatal(err)
-	}
-	if stored := scalar[int64](t, world, "SELECT retention_until FROM hook_tokens WHERE token = 'start-token'"); stored != until.UnixMilli() {
-		t.Fatalf("start hook retention_until = %d, want %d", stored, until.UnixMilli())
-	}
-	// Once the runs finish, a lapsed token is free and a retained one held.
-	appendEvent(t, world, retained, worlds.EventTypeRunCancelled, "", nil)
-	appendEvent(t, world, lapsed, worlds.EventTypeRunCancelled, "", nil)
-	if claimed, err := claimToken(world, other, "hook_other_b", "lapsed-token", protocol.HookCreatedData{}, worlds.EventsCreateInput{}); err != nil || claimed.EventType != worlds.EventTypeHookCreated {
-		t.Fatalf("claim of a finished run's lapsed token = %#v err=%v", claimed, err)
-	}
-	if conflict, err := claimToken(world, other, "hook_other_c", "retained-token", protocol.HookCreatedData{}, worlds.EventsCreateInput{}); err != nil || conflict.EventType != worlds.EventTypeHookConflict {
-		t.Fatalf("claim of a retained token = %#v err=%v", conflict, err)
-	}
-	if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "retained-token"}); err != nil || hook.HookID != "hook_retained" {
-		t.Fatalf("retained hook by token = %#v err=%v", hook, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		world := storageWorld(t, Config{})
+		retained, lapsed, other := startedRun(t, world), startedRun(t, world), startedRun(t, world)
+		until := time.Now().Add(time.Hour).UTC().Truncate(time.Millisecond)
+		if _, err := claimToken(world, retained, "hook_retained", "retained-token", protocol.HookCreatedData{TokenRetentionUntil: new(protocol.Timestamp(until.UnixMilli()))}, worlds.EventsCreateInput{}); err != nil {
+			t.Fatal(err)
+		}
+		if stored := scalar[int64](t, world, "SELECT retention_until FROM hook_tokens WHERE token = 'retained-token'"); stored != until.UnixMilli() {
+			t.Fatalf("retention_until = %d, want %d", stored, until.UnixMilli())
+		}
+		// A retention that passes while the run is unfinished releases nothing.
+		soon := time.Now().Add(20 * time.Millisecond).UTC()
+		if _, err := claimToken(world, lapsed, "hook_lapsed", "lapsed-token", protocol.HookCreatedData{TokenRetentionUntil: new(protocol.Timestamp(soon.UnixMilli()))}, worlds.EventsCreateInput{}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(40 * time.Millisecond)
+		conflict, err := claimToken(world, other, "hook_other_a", "lapsed-token", protocol.HookCreatedData{}, worlds.EventsCreateInput{})
+		if err != nil || conflict.EventType != worlds.EventTypeHookConflict {
+			t.Fatalf("claim of an unfinished run's token = %#v err=%v", conflict, err)
+		}
+		if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "lapsed-token"}); err != nil || hook.HookID != "hook_lapsed" {
+			t.Fatalf("unfinished run's hook by token = %#v err=%v", hook, err)
+		}
+		// A start hook's token row holds its retention too.
+		started := worlds.NewRunID()
+		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: started, WorkflowName: "storage", StartHook: &worlds.StartHook{Token: "start-token", TokenRetentionUntil: &until}}); err != nil {
+			t.Fatal(err)
+		}
+		if stored := scalar[int64](t, world, "SELECT retention_until FROM hook_tokens WHERE token = 'start-token'"); stored != until.UnixMilli() {
+			t.Fatalf("start hook retention_until = %d, want %d", stored, until.UnixMilli())
+		}
+		// Once the runs finish, a lapsed token is free and a retained one held.
+		appendEvent(t, world, retained, worlds.EventTypeRunCancelled, "", nil)
+		appendEvent(t, world, lapsed, worlds.EventTypeRunCancelled, "", nil)
+		if claimed, err := claimToken(world, other, "hook_other_b", "lapsed-token", protocol.HookCreatedData{}, worlds.EventsCreateInput{}); err != nil || claimed.EventType != worlds.EventTypeHookCreated {
+			t.Fatalf("claim of a finished run's lapsed token = %#v err=%v", claimed, err)
+		}
+		if conflict, err := claimToken(world, other, "hook_other_c", "retained-token", protocol.HookCreatedData{}, worlds.EventsCreateInput{}); err != nil || conflict.EventType != worlds.EventTypeHookConflict {
+			t.Fatalf("claim of a retained token = %#v err=%v", conflict, err)
+		}
+		if hook, err := world.HooksGetByToken(ctx, worlds.HooksGetByTokenInput{Token: "retained-token"}); err != nil || hook.HookID != "hook_retained" {
+			t.Fatalf("retained hook by token = %#v err=%v", hook, err)
+		}
+	})
 }
 
 // TestNewRunsAreMintedAtTheirCapabilities checks a new run, created or
@@ -1239,38 +1241,40 @@ func TestRateWritesAreRefused(t *testing.T) {
 // before its call's slot and commits the recorded slot once it comes, once.
 func TestRateAcquiredTakesTheRecordedSlot(t *testing.T) {
 	t.Parallel()
-	world := storageWorld(t, Config{})
-	runID := startedRun(t, world)
-	if _, err := writeInBand(t, world, runID, rateCreated(t, "rate_a", "key", 300*time.Millisecond)); err != nil {
-		t.Fatal(err)
-	}
-	waiting, err := writeInBand(t, world, runID, rateCreated(t, "rate_b", "key", 300*time.Millisecond))
-	if err != nil || waiting.EventType != worlds.EventTypeRateCreated {
-		t.Fatalf("waiting call = %+v err=%v", waiting, err)
-	}
-	slot, _ := worlds.EventSlot(waiting.EventID)
-	claim := callEvent(t, worlds.EventTypeRateAcquired, "rate_b", protocol.RateAcquiredData{CreatedSlot: &slot})
-	_, err = writeInBand(t, world, runID, claim)
-	if early, ok := errors.AsType[*worlds.TooEarlyError](err); !ok || early.RetryAfter != time.Second {
-		t.Fatalf("early claim = %v, want too early by a second", err)
-	}
-	wrongSlot := slot - 1
-	if _, err := writeInBand(t, world, runID, callEvent(t, worlds.EventTypeRateAcquired, "rate_b", protocol.RateAcquiredData{CreatedSlot: &wrongSlot})); !errors.Is(err, worlds.ErrEntityConflict) {
-		t.Fatalf("claim of another slot = %v, want ErrEntityConflict", err)
-	}
-	time.Sleep(350 * time.Millisecond)
-	acquired, err := writeInBand(t, world, runID, claim)
-	if err != nil || acquired.EventType != worlds.EventTypeRateAcquired {
-		t.Fatalf("claim = %+v err=%v", acquired, err)
-	}
-	var created, data protocol.RateAcquiredData
-	_ = protocol.Unmarshal(waiting.Data, &created)
-	if err := protocol.Unmarshal(acquired.Data, &data); err != nil || data.CreatedSlot == nil || *data.CreatedSlot != slot || *data.AcquireAt != *created.AcquireAt || *data.Key != "key" {
-		t.Fatalf("claim data = %s err=%v", acquired.Data, err)
-	}
-	if _, err := writeInBand(t, world, runID, claim); !errors.Is(err, worlds.ErrEntityConflict) {
-		t.Fatalf("second claim = %v, want ErrEntityConflict", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		world := storageWorld(t, Config{})
+		runID := startedRun(t, world)
+		if _, err := writeInBand(t, world, runID, rateCreated(t, "rate_a", "key", 300*time.Millisecond)); err != nil {
+			t.Fatal(err)
+		}
+		waiting, err := writeInBand(t, world, runID, rateCreated(t, "rate_b", "key", 300*time.Millisecond))
+		if err != nil || waiting.EventType != worlds.EventTypeRateCreated {
+			t.Fatalf("waiting call = %+v err=%v", waiting, err)
+		}
+		slot, _ := worlds.EventSlot(waiting.EventID)
+		claim := callEvent(t, worlds.EventTypeRateAcquired, "rate_b", protocol.RateAcquiredData{CreatedSlot: &slot})
+		_, err = writeInBand(t, world, runID, claim)
+		if early, ok := errors.AsType[*worlds.TooEarlyError](err); !ok || early.RetryAfter != time.Second {
+			t.Fatalf("early claim = %v, want too early by a second", err)
+		}
+		wrongSlot := slot - 1
+		if _, err := writeInBand(t, world, runID, callEvent(t, worlds.EventTypeRateAcquired, "rate_b", protocol.RateAcquiredData{CreatedSlot: &wrongSlot})); !errors.Is(err, worlds.ErrEntityConflict) {
+			t.Fatalf("claim of another slot = %v, want ErrEntityConflict", err)
+		}
+		time.Sleep(350 * time.Millisecond)
+		acquired, err := writeInBand(t, world, runID, claim)
+		if err != nil || acquired.EventType != worlds.EventTypeRateAcquired {
+			t.Fatalf("claim = %+v err=%v", acquired, err)
+		}
+		var created, data protocol.RateAcquiredData
+		_ = protocol.Unmarshal(waiting.Data, &created)
+		if err := protocol.Unmarshal(acquired.Data, &data); err != nil || data.CreatedSlot == nil || *data.CreatedSlot != slot || *data.AcquireAt != *created.AcquireAt || *data.Key != "key" {
+			t.Fatalf("claim data = %s err=%v", acquired.Data, err)
+		}
+		if _, err := writeInBand(t, world, runID, claim); !errors.Is(err, worlds.ErrEntityConflict) {
+			t.Fatalf("second claim = %v, want ErrEntityConflict", err)
+		}
+	})
 }
 
 // TestLateRateAcquiredReservesAgain checks a call woken past its grace is

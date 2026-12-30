@@ -253,7 +253,7 @@ func conformStreamsWait(t *testing.T, world worlds.World) {
 		time.Sleep(100 * time.Millisecond)
 		_ = world.StreamsWrite(context.Background(), worlds.StreamsWriteInput{RunID: runID, Name: "live", Chunk: []byte("late")})
 	}()
-	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "live", Wait: 10 * time.Second})
+	chunks, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "live", Wait: 30 * time.Second})
 	if err != nil || len(chunks.Data) != 1 || string(chunks.Data[0].Data) != "late" {
 		t.Fatalf("waited chunks = %#v err=%v", chunks, err)
 	}
@@ -261,14 +261,14 @@ func conformStreamsWait(t *testing.T, world worlds.World) {
 		time.Sleep(100 * time.Millisecond)
 		_ = world.StreamsClose(context.Background(), worlds.StreamsCloseInput{RunID: runID, Name: "live"})
 	}()
-	done, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "live", Cursor: chunks.Cursor, Wait: 10 * time.Second})
+	done, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "live", Cursor: chunks.Cursor, Wait: 30 * time.Second})
 	if err != nil || len(done.Data) != 0 || !done.Done {
 		t.Fatalf("wait for close = %#v err=%v", done, err)
 	}
 }
 
 // sdkStreamWait is how long a read of a stream blocks for its next chunk.
-const sdkStreamWait = 10 * time.Second
+const sdkStreamWait = 30 * time.Second
 
 // sdkStream names a stream of runID. Streams are keyed by name alone, so the
 // name holds the run, as worlds.MustUserStreamName builds it.

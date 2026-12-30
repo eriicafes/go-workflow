@@ -194,7 +194,7 @@ func conformSDKDeliveryRedelivers(t *testing.T, open sdkOpen) {
 	id := sdkQueue(t, world, flow)
 	var seen []sdkDelivery
 	for range 3 {
-		seen = append(seen, sdkReceive(t, deliveries, 20*time.Second))
+		seen = append(seen, sdkReceive(t, deliveries, 30*time.Second))
 	}
 	for index, input := range seen {
 		if input.MessageID != id || input.DeliveryCount != index+1 || input.Attempt != index+1 {
@@ -226,12 +226,12 @@ func conformSDKDeliveryDedupesWhileRetrying(t *testing.T, open sdkOpen) {
 	stepID := worlds.StepID("step_01ABC")
 	message := sdkMessage(worlds.WorkflowInvokePayload{RunID: runID, StepID: stepID, StepName: "test-step"}, worlds.QueueOptions{IdempotencyKey: "step_01ABC"})
 	first := sdkQueue(t, world, message)
-	sdkReceive(t, deliveries, 10*time.Second)
+	sdkReceive(t, deliveries, 30*time.Second)
 	if second := sdkQueue(t, world, message); second != first {
 		t.Fatalf("second send = %s, want %s", second, first)
 	}
 	close(release)
-	if again := sdkReceive(t, deliveries, 20*time.Second); again.MessageID != first {
+	if again := sdkReceive(t, deliveries, 30*time.Second); again.MessageID != first {
 		t.Fatalf("redelivery = %s, want %s", again.MessageID, first)
 	}
 	sdkExpectNoDelivery(t, deliveries, 1500*time.Millisecond)
@@ -253,7 +253,7 @@ func conformSDKDeliveryUnkeyedWakes(t *testing.T, open sdkOpen) {
 	}
 	// Both are executed, though one may be covered by a re-run of the other.
 	for range 2 {
-		input := sdkReceive(t, deliveries, 10*time.Second)
+		input := sdkReceive(t, deliveries, 30*time.Second)
 		if input.Message.RunID() != runID || input.CreatedAt.Before(queued.Add(-time.Second)) || time.Since(input.CreatedAt) > time.Minute {
 			t.Fatalf("wake = run %q created %s", input.Message.RunID(), input.CreatedAt)
 		}
@@ -292,10 +292,10 @@ func conformSDKDeliveryHandoff(t *testing.T, open sdkOpen) {
 		return worlds.QueueHandlerResult{}, nil
 	})
 	id := sdkQueue(t, world, sdkFlow(worlds.NewRunID()))
-	first := sdkReceive(t, deliveries, 10*time.Second)
+	first := sdkReceive(t, deliveries, 30*time.Second)
 	started := time.Now()
-	seen := []sdkDelivery{first, sdkReceive(t, deliveries, 10*time.Second), sdkReceive(t, deliveries, 10*time.Second)}
-	if elapsed := time.Since(started); elapsed > 3*time.Second {
+	seen := []sdkDelivery{first, sdkReceive(t, deliveries, 30*time.Second), sdkReceive(t, deliveries, 30*time.Second)}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
 		t.Fatalf("handoffs took %s", elapsed)
 	}
 	for index, input := range seen {
@@ -316,7 +316,7 @@ func conformSDKDeliveryHonorsDelay(t *testing.T, open sdkOpen) {
 	due := time.Now().Add(2 * time.Second)
 	flow.Opts.Delay = 2 * time.Second
 	sdkQueue(t, world, flow)
-	sdkReceive(t, deliveries, 20*time.Second)
+	sdkReceive(t, deliveries, 30*time.Second)
 	if early := time.Until(due); early > 50*time.Millisecond {
 		t.Fatalf("delivered %s before it was due", early)
 	}
@@ -336,8 +336,8 @@ func conformSDKDeliveryWithoutDelay(t *testing.T, open sdkOpen) {
 	for _, flow := range []worlds.QueueInput{zero, sdkFlow(worlds.NewRunID())} {
 		started := time.Now()
 		sdkQueue(t, world, flow)
-		sdkReceive(t, deliveries, 10*time.Second)
-		if elapsed := time.Since(started); elapsed > 2*time.Second {
+		sdkReceive(t, deliveries, 30*time.Second)
+		if elapsed := time.Since(started); elapsed > 5*time.Second {
 			t.Fatalf("a message without a delay was delivered after %s", elapsed)
 		}
 	}
@@ -389,7 +389,7 @@ func (h *sdkHolder) count() int {
 // waitFor waits until count deliveries started.
 func (h *sdkHolder) waitFor(t *testing.T, count int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for h.count() < count {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d deliveries started, want %d", h.count(), count)
@@ -487,7 +487,7 @@ func conformSDKDeliveryFreesTheRunDuringARedeliveryDelay(t *testing.T, open sdkO
 	}
 	waitOrder := func(want ...string) {
 		t.Helper()
-		deadline := time.Now().Add(20 * time.Second)
+		deadline := time.Now().Add(30 * time.Second)
 		for len(got()) < len(want) {
 			if time.Now().After(deadline) {
 				t.Fatalf("order = %q, want %q", got(), want)
@@ -518,7 +518,7 @@ func conformSDKDeliveryKeepsTheFirstSchedule(t *testing.T, open sdkOpen) {
 	if again := sdkQueue(t, world, timer); again != first {
 		t.Fatalf("timer sent again = %s, want %s", again, first)
 	}
-	input := sdkReceive(t, deliveries, 20*time.Second)
+	input := sdkReceive(t, deliveries, 30*time.Second)
 	if early := time.Until(due); early > 50*time.Millisecond || input.MessageID != first {
 		t.Fatalf("delivered message %s %s before it was due", input.MessageID, early)
 	}

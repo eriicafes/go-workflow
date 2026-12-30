@@ -125,7 +125,7 @@ func TestFlowDeliveryNamesTheInlineStepTheRuntimeRan(t *testing.T) {
 	})
 	workflow.RegisterStep(registry, namedStep)
 	consumer := Flow(world, registry)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, namedStepInput{})
 	if err != nil {

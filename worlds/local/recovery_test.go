@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -14,85 +15,91 @@ import (
 )
 
 // SDK: packages/world/src/recovery.test.ts > reenqueueActiveRuns > marks each message as a recovery after the queue lost its messages, and only then
+//
+// It runs on a fake clock, so the wait is not already due when the World
+// opens again, which would coalesce its wake into the recovery flow.
 func TestRecoveryReleasesOrphanedInlineSteps(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	deliveries := make(chan delivery, 10)
-	world := queueWorld(t, Config{DataDir: dir}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
-		return worlds.QueueHandlerResult{}, nil
-	})
-	runID := worlds.NewRunID()
-	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "orphans"}); err != nil {
-		t.Fatal(err)
-	}
-	resumeAt := time.Now().Add(200 * time.Millisecond).UTC().Truncate(time.Millisecond)
-	inline, _ := protocol.Marshal(protocol.StepStartedData{StepName: "inline", Input: []byte(`[]`), Inline: true})
-	for _, event := range []worlds.EventsCreateRequest{
-		{EventType: worlds.EventTypeRunStarted},
-		// An inline step a dead process was running, and a queued step,
-		// which is left to its message.
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_inline", Data: inline},
-		{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_queued", Data: marshalData(protocol.StepCreatedData{StepName: "queued"})},
-		{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_queued"},
-		{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: marshalData(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(resumeAt.UnixMilli())})},
-	} {
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
-			t.Fatalf("%s: %v", event.EventType, err)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		dir := t.TempDir()
+		deliveries := make(chan delivery, 10)
+		world := queueWorld(t, Config{DataDir: dir}, func(context.Context, delivery) (worlds.QueueHandlerResult, error) {
+			return worlds.QueueHandlerResult{}, nil
+		})
+		runID := worlds.NewRunID()
+		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "orphans"}); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := world.Close(); err != nil {
-		t.Fatal(err)
-	}
-	// The steps were started by a process that is gone.
-	previous := bootedAt
-	bootedAt = time.Now()
-	defer func() { bootedAt = previous }()
+		resumeAt := time.Now().Add(200 * time.Millisecond).UTC().Truncate(time.Millisecond)
+		inline, _ := protocol.Marshal(protocol.StepStartedData{StepName: "inline", Input: []byte(`[]`), Inline: true})
+		for _, event := range []worlds.EventsCreateRequest{
+			{EventType: worlds.EventTypeRunStarted},
+			// An inline step a dead process was running, and a queued step,
+			// which is left to its message.
+			{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_inline", Data: inline},
+			{EventType: worlds.EventTypeStepCreated, CorrelationID: "step_queued", Data: marshalData(protocol.StepCreatedData{StepName: "queued"})},
+			{EventType: worlds.EventTypeStepStarted, CorrelationID: "step_queued"},
+			{EventType: worlds.EventTypeWaitCreated, CorrelationID: "wait_a", Data: marshalData(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(resumeAt.UnixMilli())})},
+		} {
+			if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: event}); err != nil {
+				t.Fatalf("%s: %v", event.EventType, err)
+			}
+		}
+		if err := world.Close(); err != nil {
+			t.Fatal(err)
+		}
+		// The steps were started by a process that is gone.
+		time.Sleep(time.Millisecond)
+		previous := bootedAt
+		bootedAt = time.Now()
+		defer func() { bootedAt = previous }()
 
-	reopened := openSDKWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
-		deliveries <- input
-		return worlds.QueueHandlerResult{}, nil
-	})
-	page, err := reopened.EventsList(ctx, worlds.EventsListInput{RunID: runID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var released []string
-	var release worlds.Event
-	for _, event := range page.Data {
-		if event.EventType == worlds.EventTypeStepRetrying {
-			released, release = append(released, event.CorrelationID), event
+		reopened := openSDKWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+			deliveries <- input
+			return worlds.QueueHandlerResult{}, nil
+		})
+		page, err := reopened.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	if len(released) != 1 || released[0] != "step_inline" {
-		t.Fatalf("released %q, want the inline step", released)
-	}
-	// The release names the step and a fixed error, and nothing else.
-	var fields map[string]any
-	if err := protocol.Unmarshal(release.Data, &fields); err != nil || len(fields) != 2 || fields["stepName"] != "inline" {
-		t.Fatalf("release data = %s err=%v, want its stepName and error alone", release.Data, err)
-	}
-	var result protocol.StepResultData
-	const payload = `devl[["Error",1],{"name":2,"message":3},"Error","The process running this step exited before it finished."]`
-	if err := protocol.Unmarshal(release.Data, &result); err != nil || string(result.Error) != payload {
-		t.Fatalf("release error = %q err=%v", result.Error, err)
-	}
-	if decoded := worlds.DecodeErrorPayload(result.Error, nil); decoded == nil || decoded.Message != orphanedStepMessage {
-		t.Fatalf("decoded release error = %#v", decoded)
-	}
-	step, err := reopened.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"})
-	if err != nil || step.Status != worlds.StatusPending || len(step.Error) == 0 || step.RetryAfter != nil {
-		t.Fatalf("released step = %#v err=%v", step, err)
-	}
-	// The recovery flow, then the open wait's backstop wake.
-	recovery := receive(t, deliveries)
-	queueName := worlds.WorkflowQueueName("orphans")
-	if !recovery.invoke().Recovery || recovery.Message.RunID() != runID || recovery.QueueName != queueName {
-		t.Fatalf("first delivery = %+v, want the recovery flow", recovery)
-	}
-	wake := receive(t, deliveries)
-	if wake.invoke().Recovery || wake.Message.RunID() != runID || wake.QueueName != queueName || time.Now().Before(resumeAt) {
-		t.Fatalf("second delivery = %+v, want the wait's backstop", wake)
-	}
+		var released []string
+		var release worlds.Event
+		for _, event := range page.Data {
+			if event.EventType == worlds.EventTypeStepRetrying {
+				released, release = append(released, event.CorrelationID), event
+			}
+		}
+		if len(released) != 1 || released[0] != "step_inline" {
+			t.Fatalf("released %q, want the inline step", released)
+		}
+		// The release names the step and a fixed error, and nothing else.
+		var fields map[string]any
+		if err := protocol.Unmarshal(release.Data, &fields); err != nil || len(fields) != 2 || fields["stepName"] != "inline" {
+			t.Fatalf("release data = %s err=%v, want its stepName and error alone", release.Data, err)
+		}
+		var result protocol.StepResultData
+		const payload = `devl[["Error",1],{"name":2,"message":3},"Error","The process running this step exited before it finished."]`
+		if err := protocol.Unmarshal(release.Data, &result); err != nil || string(result.Error) != payload {
+			t.Fatalf("release error = %q err=%v", result.Error, err)
+		}
+		if decoded := worlds.DecodeErrorPayload(result.Error, nil); decoded == nil || decoded.Message != orphanedStepMessage {
+			t.Fatalf("decoded release error = %#v", decoded)
+		}
+		step, err := reopened.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_inline"})
+		if err != nil || step.Status != worlds.StatusPending || len(step.Error) == 0 || step.RetryAfter != nil {
+			t.Fatalf("released step = %#v err=%v", step, err)
+		}
+		// The recovery flow, then the open wait's backstop wake.
+		recovery := receive(t, deliveries)
+		queueName := worlds.WorkflowQueueName("orphans")
+		if !recovery.invoke().Recovery || recovery.Message.RunID() != runID || recovery.QueueName != queueName {
+			t.Fatalf("first delivery = %+v, want the recovery flow", recovery)
+		}
+		wake := receive(t, deliveries)
+		if wake.invoke().Recovery || wake.Message.RunID() != runID || wake.QueueName != queueName || time.Now().Before(resumeAt) {
+			t.Fatalf("second delivery = %+v, want the wait's backstop", wake)
+		}
+	})
 }
 
 // recoveryDeliveries records the runs of the deliveries a World makes.
@@ -117,7 +124,7 @@ func (d *recoveryDeliveries) list() []worlds.RunID {
 // that should not be, then returns them.
 func (d *recoveryDeliveries) waitFor(t *testing.T, count int) []worlds.RunID {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for len(d.list()) < count {
 		if time.Now().After(deadline) {
 			t.Fatalf("deliveries = %v, want %d", d.list(), count)
@@ -271,7 +278,7 @@ func TestSDKRecoveryReleasesAnInlineStepBeforeQueueingItsRun(t *testing.T) {
 	select {
 	case types := <-atDelivery:
 		expectTypes(t, "step events at delivery", types, worlds.EventTypeStepStarted, worlds.EventTypeStepRetrying)
-	case <-time.After(20 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("run not delivered")
 	}
 	events := stepEvents(t, world, runID, "step_inline")

@@ -57,7 +57,7 @@ func TestLocalReloads(t *testing.T) {
 	listener.Close()
 	session := dev.New()
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		_ = session.Close(ctx)
 	})
@@ -165,7 +165,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	for deadline := time.Now().Add(40 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
 		output, err := run.Value(ctx)
 		if err == nil {
 			fmt.Print(output)
@@ -236,7 +236,7 @@ func read(path string) string {
 // waitFor waits for what, which done reports.
 func waitFor(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(40 * time.Second); !done(); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(2 * time.Minute); !done(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}

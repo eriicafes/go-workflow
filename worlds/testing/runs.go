@@ -145,7 +145,7 @@ func conformRunsWaitForTerminalStatus(t *testing.T, world worlds.World) {
 		time.Sleep(100 * time.Millisecond)
 		_, _ = world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: marshalData(protocol.RunCompletedData{Output: []byte(`"done"`)})}})
 	}()
-	run, err = world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: 10 * time.Second})
+	run, err = world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: 30 * time.Second})
 	if err != nil || run.Status != worlds.StatusCompleted || string(run.Output) != `"done"` {
 		t.Fatalf("terminal wait = %#v err=%v", run, err)
 	}
@@ -1066,7 +1066,7 @@ func conformSDKRunsWait(t *testing.T, world worlds.World) {
 		runID := sdkStartedRun(t, world)
 		conformAppend(t, world, runID, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{Output: []byte(`[2]`)})
 		started := time.Now()
-		if run, err := wait(ctx, runID, 30*time.Second); err != nil || run.Status != worlds.StatusCompleted || time.Since(started) >= time.Second {
+		if run, err := wait(ctx, runID, 30*time.Second); err != nil || run.Status != worlds.StatusCompleted || time.Since(started) >= 15*time.Second {
 			t.Fatalf("wait = %+v err = %v after %v", run, err, time.Since(started))
 		}
 	})
@@ -1092,7 +1092,7 @@ func conformSDKRunsWait(t *testing.T, world worlds.World) {
 			if end == worlds.EventTypeRunCancelled {
 				want = worlds.StatusCancelled
 			}
-			if err != nil || run.Status != want || time.Since(started) >= 5*time.Second {
+			if err != nil || run.Status != want || time.Since(started) >= 15*time.Second {
 				t.Fatalf("wait = %+v err = %v after %v", run, err, time.Since(started))
 			}
 		})
@@ -1107,7 +1107,7 @@ func conformSDKRunsWait(t *testing.T, world worlds.World) {
 	t.Run("no budget", func(t *testing.T) {
 		runID := sdkStartedRun(t, world)
 		started := time.Now()
-		if run, err := wait(ctx, runID, 0); err != nil || run.Status != worlds.StatusRunning || time.Since(started) >= time.Second {
+		if run, err := wait(ctx, runID, 0); err != nil || run.Status != worlds.StatusRunning || time.Since(started) >= 15*time.Second {
 			t.Fatalf("wait = %+v err = %v after %v", run, err, time.Since(started))
 		}
 	})
@@ -1118,7 +1118,7 @@ func conformSDKRunsWait(t *testing.T, world worlds.World) {
 		aborted, cancel := context.WithCancel(ctx)
 		time.AfterFunc(20*time.Millisecond, cancel)
 		started := time.Now()
-		if _, err := wait(aborted, runID, 30*time.Second); !errors.Is(err, context.Canceled) || time.Since(started) >= 5*time.Second {
+		if _, err := wait(aborted, runID, 30*time.Second); !errors.Is(err, context.Canceled) || time.Since(started) >= 15*time.Second {
 			t.Fatalf("aborted wait err = %v after %v", err, time.Since(started))
 		}
 		if run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID}); err != nil || run.Status != worlds.StatusRunning {

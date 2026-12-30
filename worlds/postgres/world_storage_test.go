@@ -540,7 +540,9 @@ func TestRateLimitReservesSlots(t *testing.T) {
 // refuses a second claim.
 func TestRateAcquiredTakesItsRecordedSlot(t *testing.T) {
 	t.Parallel()
-	world := newTestWorld(t)
+	clock := newTestClock()
+	url, schema := testSchema(t)
+	world := testWorld(t, testPool(t, url, schema), Config{Now: clock.Now})
 	runID := startRun(t, world, "")
 	deadline := time.Now().Add(time.Hour)
 	if _, err := writeInBand(t, world, runID, worlds.EventTypeRateCreated, "rate_a", rateCreated("key", 200*time.Millisecond, deadline)); err != nil {
@@ -554,7 +556,7 @@ func TestRateAcquiredTakesItsRecordedSlot(t *testing.T) {
 	if err := protocol.Unmarshal(waiting.Data, &created); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(time.Until(timeOf(*created.AcquireAt)) + 10*time.Millisecond)
+	clock.add(timeOf(*created.AcquireAt).Sub(clock.Now()))
 	slot := slotOfResult(t, waiting)
 	claimed, err := writeInBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", protocol.RateAcquiredData{CreatedSlot: &slot})
 	if err != nil {

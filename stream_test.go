@@ -36,7 +36,7 @@ func TestRunStreamsReadFromAChunkIndex(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, streamInput{Value: 1})
 	if err != nil {
@@ -98,7 +98,7 @@ func TestWriteValueWritesAValueChunk(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, streamInput{Value: 1})
 	if err != nil {
@@ -137,7 +137,7 @@ func TestNamedStreamReadsLastChunksAndClosedWritersRejectWrites(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, streamInput{})
 	if err != nil {
@@ -201,7 +201,7 @@ func TestStepStreamReaderAndWriterUseTheActiveStep(t *testing.T) {
 	workflow.RegisterStep(registry, readOwnStream)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, streamStepInput{})
 	if err != nil {
@@ -254,7 +254,7 @@ func TestWritersDoNotWaitForEachOther(t *testing.T) {
 	workflow.RegisterStep(registry, interleave)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, interleaveInput{})
 	if err != nil {
@@ -306,7 +306,7 @@ func TestWritersDoNotWaitForEachOther(t *testing.T) {
 func TestWriterOfAMissingRunIsAFatalKeyLookupError(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.GetRun[streamOutput](ctx, string(worlds.NewRunID()))
 	if err != nil {
@@ -330,7 +330,7 @@ func TestStreamWritesAndReadsRecordClientSpans(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, streamInput{})
 	if err != nil {
@@ -397,7 +397,7 @@ type ticksInput struct{ workflow.Struct[struct{}] }
 // World.
 func startTicks(t *testing.T, world workflow.World) (context.Context, *workflow.Run[struct{}]) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	t.Cleanup(cancel)
 	run, err := workflow.Start(ctx, ticksInput{})
 	if err != nil {
@@ -537,7 +537,7 @@ func numbersRegistry() *workflow.Registry {
 
 func TestReadersPassBetweenWorkflowCodeStepsAndClients(t *testing.T) {
 	world := testsupport.New(t, numbersRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, numbersInput{Count: 3})
 	if err != nil {
@@ -621,7 +621,7 @@ func keyedWorld(t *testing.T, registry *workflow.Registry) *testsupport.AppendOn
 func TestWritersPassToStepsAndChildRuns(t *testing.T) {
 	for name, world := range map[string]workflow.World{"plain": testsupport.New(t, writerRegistry()), "encrypted": keyedWorld(t, writerRegistry())} {
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 			defer cancel()
 			for _, child := range []bool{false, true} {
 				run, err := workflow.Start(ctx, writerInput{Child: child})

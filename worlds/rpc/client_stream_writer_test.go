@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/streamsocket"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
@@ -97,7 +98,7 @@ func openLossyWriter(t *testing.T, world worlds.World, sockets bool, drop *atomi
 	t.Cleanup(func() { _ = writer.Release(context.Background()) })
 	if sockets {
 		<-opened
-		time.Sleep(50 * time.Millisecond)
+		streamsocket.WaitOpen(writer)
 	}
 	return writer
 }
@@ -222,7 +223,7 @@ func TestWritersOpenNoSocketForAWhileAfterOneIsDeclined(t *testing.T) {
 		return time.Now().Before(client.socketDeclinedUntil)
 	}
 	defer write().Release(t.Context())
-	for deadline := time.Now().Add(5 * time.Second); !paused(); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); !paused(); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("the declined socket was not noted")
 		}

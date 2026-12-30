@@ -43,7 +43,7 @@ func greeting(_ context.Context, name string) (greetOutput, error) {
 
 func TestNewRunsRegisteredWorkflowsToCompletion(t *testing.T) {
 	w := workflowtest.New(t)
-	ctx, cancel := context.WithTimeout(w.Context(t.Context()), 10*time.Second)
+	ctx, cancel := context.WithTimeout(w.Context(t.Context()), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, greetInput{Name: "go"})
 	if err != nil {

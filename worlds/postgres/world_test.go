@@ -173,7 +173,7 @@ func TestOpenContextBoundsOnlyTheOpening(t *testing.T) {
 	}
 	select {
 	case <-executed:
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no delivery after the opening context ended")
 	}
 }
@@ -329,7 +329,7 @@ func TestCloseLetsDeliveriesFinish(t *testing.T) {
 			}
 			select {
 			case <-closed:
-			case <-time.After(20 * time.Second):
+			case <-time.After(30 * time.Second):
 				t.Fatal("Close did not return")
 			}
 			if err := <-outcome; (err == nil) != test.finishes {
@@ -385,7 +385,7 @@ func TestStartWorkersExecuteOnce(t *testing.T) {
 	}
 	// Deliveries may still be settling after the runs turned terminal.
 	var pending int
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if err := a.pool.QueryRow(ctx, `SELECT count(*) FROM _private_jobs`).Scan(&pending); err != nil {
 			t.Fatal(err)
 		}

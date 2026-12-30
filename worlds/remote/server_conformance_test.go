@@ -82,7 +82,7 @@ func TestServerRunsAWorkflow(t *testing.T) {
 	go app.Serve(listener)
 	t.Cleanup(func() { app.Close() })
 
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 20*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	token := fmt.Sprintf("cross-go:%d", time.Now().UnixNano())
 	run, err := workflow.Start(ctx, crossOrder{Token: token})
@@ -132,17 +132,23 @@ func TestServerRunsAWorkflow(t *testing.T) {
 	if !world.Features().EventsFeed {
 		t.Fatal("the server pushes no events")
 	}
-	events, failed := make(chan worlds.Event, 64), make(chan error, 1)
-	unsubscribe := world.EventsSubscribe(ctx, runID, 1, func(event worlds.Event) { events <- event }, func(err error) { failed <- err })
+	// The feed ends at the hook resume, after the events before it.
+	type item struct {
+		event worlds.Event
+		err   error
+	}
+	feed := make(chan item, 64)
+	unsubscribe := world.EventsSubscribe(ctx, runID, 1, func(event worlds.Event) { feed <- item{event: event} }, func(err error) { feed <- item{err: err} })
 	defer unsubscribe()
 	for slot := uint64(2); slot <= 4; slot++ {
 		select {
-		case event := <-events:
-			if event.EventID != worlds.EventIDForSlot(slot) {
-				t.Fatalf("event = %s, want slot %d", event.EventID, slot)
+		case next := <-feed:
+			if next.err != nil {
+				t.Fatal(next.err)
 			}
-		case err := <-failed:
-			t.Fatal(err)
+			if next.event.EventID != worlds.EventIDForSlot(slot) {
+				t.Fatalf("event = %s, want slot %d", next.event.EventID, slot)
+			}
 		case <-ctx.Done():
 			t.Fatal("no event")
 		}
@@ -151,7 +157,7 @@ func TestServerRunsAWorkflow(t *testing.T) {
 
 func TestServerStreams(t *testing.T) {
 	world := connectServer(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	runID := worlds.NewRunID()
 	name := "strm_" + string(runID)

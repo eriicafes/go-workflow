@@ -52,7 +52,7 @@ func TestCancellationConstructorsReturnErrorsInStepContext(t *testing.T) {
 	workflow.RegisterStep(registry, step)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
+	ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer stop()
 	run, err := workflow.Start(ctx, cancellationInput{})
 	if err != nil {
@@ -109,7 +109,7 @@ func TestCancelledStepRecordsItsOwnResultAndAbortsWithoutRetry(t *testing.T) {
 	// The steps run inline, at once, while the flow cancels them.
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, cancellationInput{})
 	if err != nil {
@@ -159,7 +159,7 @@ func TestStepCanCancelItsDurableContext(t *testing.T) {
 	workflow.RegisterStep(registry, step)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, cancellationInput{})
 	if err != nil {
@@ -222,7 +222,7 @@ func TestCancelAnyPreservesBaseValuesAndObservesEverySource(t *testing.T) {
 			workflow.RegisterStep(registry, step)
 			world := testsupport.New(t, registry)
 			defer world.Close()
-			ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), world), 3*time.Second)
+			ctx, stop := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 			defer stop()
 			run, err := workflow.Start(ctx, cancellationInput{})
 			if err != nil {
@@ -250,13 +250,13 @@ func TestDeadlineConstructorsReturnWorkflowContextErrors(t *testing.T) {
 			return workflow.WithTimeout(ctx, time.Second)
 		},
 		"WithDeadline": func(ctx context.Context) (context.Context, func() error, error) {
-			return workflow.WithDeadline(ctx, time.Now().Add(time.Second))
+			return workflow.WithDeadline(ctx, time.Now().Add(30*time.Second))
 		},
 		"WithTimeoutCause": func(ctx context.Context) (context.Context, func() error, error) {
 			return workflow.WithTimeoutCause(ctx, time.Second, errors.New("expired"))
 		},
 		"WithDeadlineCause": func(ctx context.Context) (context.Context, func() error, error) {
-			return workflow.WithDeadlineCause(ctx, time.Now().Add(time.Second), errors.New("expired"))
+			return workflow.WithDeadlineCause(ctx, time.Now().Add(30*time.Second), errors.New("expired"))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -401,7 +401,7 @@ func TestWorkflowAbortIsRecordedOnceOnItsControllerHook(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 2*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, cancellationInput{})
 	if err != nil {

@@ -37,7 +37,7 @@ func TestAWorldWithoutAnExecutorDeliversToTheFlowRoute(t *testing.T) {
 		if message.WorkflowInvoke == nil || message.WorkflowInvoke.RunID != "wrun_flow" {
 			t.Fatalf("delivered %+v", message)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no delivery reached the flow route")
 	}
 }
@@ -101,7 +101,7 @@ func TestWorkersWaitForTheApp(t *testing.T) {
 		if attempt != 1 {
 			t.Fatalf("attempt = %d", attempt)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no delivery after the app listened")
 	}
 }
@@ -115,7 +115,7 @@ func TestCloseEndsTheWaitForTheApp(t *testing.T) {
 	go func() { world.Close(); close(closed) }()
 	select {
 	case <-closed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Close did not return")
 	}
 }

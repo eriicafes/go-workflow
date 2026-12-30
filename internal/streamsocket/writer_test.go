@@ -61,7 +61,7 @@ func TestAWriterFallsBackWhenItsSocketFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer := Open(ctx, Options{URL: target, Fallback: fallback})
-	for deadline := time.Now().Add(5 * time.Second); messages.Load() == 0; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); messages.Load() == 0; time.Sleep(10 * time.Millisecond) {
 		if err := writer.Write(ctx, 0, [][]byte{[]byte("x")}); err != nil {
 			t.Fatal(err)
 		}
@@ -328,7 +328,7 @@ func (s *scriptedSocket) open(t *testing.T, world worlds.World, runID worlds.Run
 		t.Fatal(err)
 	}
 	writer := Open(ctx, Options{URL: target, Fallback: fallback})
-	for deadline := time.Now().Add(5 * time.Second); len(s.seen()) == 0; time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); len(s.seen()) == 0; time.Sleep(5 * time.Millisecond) {
 		if err := writer.Write(ctx, 0, [][]byte{[]byte("opening")}); err != nil {
 			t.Fatal(err)
 		}

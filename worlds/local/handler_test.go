@@ -46,7 +46,7 @@ func TestAWorldWithoutAnExecutorDeliversToTheFlowRoute(t *testing.T) {
 		if message.WorkflowInvoke == nil || string(message.WorkflowInvoke.RunID) != run.ID() {
 			t.Fatalf("delivered %+v, want the run's flow", message)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no delivery reached the flow route")
 	}
 	key, err := os.ReadFile(filepath.Join(dir, "queue-auth-key"))

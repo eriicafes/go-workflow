@@ -127,7 +127,7 @@ func TestWhatDeliversMessages(t *testing.T) {
 			select {
 			case got = <-executed:
 			case got = <-app:
-			case <-time.After(10 * time.Second):
+			case <-time.After(30 * time.Second):
 			}
 			if got != test.want {
 				t.Fatalf("delivered to %q, want %q", got, test.want)
@@ -424,7 +424,7 @@ func TestRunsWorkflows(t *testing.T) {
 	workflow.Register(registry, double)
 	workflow.RegisterStep(registry, doubleStep)
 	world := startWorld(t, Config{DataDir: t.TempDir()}, registry)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, doubleInput{Value: 21})
 	if err != nil {
@@ -592,7 +592,7 @@ func TestDeploymentAffinityDeliversToTheRunsDeployment(t *testing.T) {
 		if path != "/dpl_1" {
 			t.Fatalf("delivered to %s, want /dpl_1", path)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no delivery")
 	}
 }

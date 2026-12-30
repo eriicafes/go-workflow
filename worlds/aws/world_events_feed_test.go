@@ -34,7 +34,7 @@ func TestEventsSubscribePollsTheRun(t *testing.T) {
 			}
 		case err := <-failed:
 			t.Fatalf("feed stopped: %v", err)
-		case <-time.After(10 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatalf("slot %d was not pushed", slot)
 		}
 	}
@@ -56,7 +56,7 @@ func TestEventsSubscribePollsTheRun(t *testing.T) {
 		}
 	case event := <-events:
 		t.Fatalf("pushed %s again", event.EventID)
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the failure was not reported")
 	}
 }

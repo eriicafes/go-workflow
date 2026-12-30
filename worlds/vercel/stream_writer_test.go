@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/eriicafes/go-workflow/internal/streamsocket"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/fxamacker/cbor/v2"
 )
@@ -39,6 +40,13 @@ func (b *dedupeBackend) answer(script ...string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.script = script
+}
+
+// endsSocket reports whether the next write's answer ends its socket.
+func (b *dedupeBackend) endsSocket() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.script) > 0 && strings.HasPrefix(b.script[0], "ack-then-")
 }
 
 // received returns the writes received, the chunks stored and the sockets
@@ -198,6 +206,7 @@ func (b *dedupeBackend) socket(w http.ResponseWriter, r *http.Request) {
 func openDedupeWriter(t *testing.T, backend *dedupeBackend) worlds.StreamWriteSession {
 	t.Helper()
 	shorten(t, &streamResendBase, time.Millisecond)
+	shorten(t, &streamsocket.ReconnectTimeout, 30*time.Second)
 	backend.t, backend.applied = t, map[string]int{}
 	world := newBackendWorld(t, backend.ServeHTTP)
 	writer, err := world.StreamsCreateWriteSession(context.Background(), worlds.StreamsCreateWriteSessionInput{RunID: "wrun_1", Name: "out"})
@@ -205,20 +214,22 @@ func openDedupeWriter(t *testing.T, backend *dedupeBackend) worlds.StreamWriteSe
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = writer.Release(context.Background()) })
-	// Give the socket time to open or be declined.
-	time.Sleep(100 * time.Millisecond)
+	streamsocket.WaitOpen(writer)
 	return writer
 }
 
 // writeEach writes each text as one chunk of its own write, from the writer's
-// first position, letting what the
-// server sends behind an acknowledgment arrive before the next.
-func writeEach(writer worlds.StreamWriteSession, texts ...string) error {
+// first position. When the backend's script ends the socket behind an
+// acknowledgment, it waits for that before the next write.
+func writeEach(backend *dedupeBackend, writer worlds.StreamWriteSession, texts ...string) error {
 	for chunkSeq, text := range texts {
+		ending := backend.endsSocket()
 		if err := writer.Write(context.Background(), chunkSeq, [][]byte{[]byte(text)}); err != nil {
 			return err
 		}
-		time.Sleep(20 * time.Millisecond)
+		if ending {
+			streamsocket.WaitEnding(writer)
+		}
 	}
 	return nil
 }
@@ -243,7 +254,7 @@ func TestStreamWriterSettlesALostWrite(t *testing.T) {
 				backend.answer("ack", "applied-lost")
 				test.writes = []string{"http 0", "http 1", "http 1 resend", "http 2"}
 			}
-			if err := writeEach(writer, "a", "b", "c"); err != nil {
+			if err := writeEach(backend, writer, "a", "b", "c"); err != nil {
 				t.Fatal(err)
 			}
 			writes, stored, sockets := backend.received()
@@ -272,14 +283,14 @@ func TestStreamWriterFailsOnAWriteItCannotSettle(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			backend := &dedupeBackend{silent: test.silent, script: test.script}
 			writer := openDedupeWriter(t, backend)
-			err := writeEach(writer, "a", "b")
+			err := writeEach(backend, writer, "a", "b")
 			unknown, ok := errors.AsType[*worlds.StreamWriteOutcomeUnknownError](err)
 			if !ok || unknown.Resends != test.resends || worlds.IsFatal(err) {
 				t.Fatalf("write = %v, want an unknown outcome after %d resends", err, test.resends)
 			}
 			// The writer takes no write that could land ahead of the lost one.
 			before, _, _ := backend.received()
-			if later := writeEach(writer, "c"); later != err {
+			if later := writeEach(backend, writer, "c"); later != err {
 				t.Errorf("later write = %v, want %v", later, err)
 			}
 			closed := writer.Close(context.Background())
@@ -294,7 +305,7 @@ func TestStreamWriterStartsNoResendPastTheDeadline(t *testing.T) {
 	backend := &dedupeBackend{script: []string{"ack", "lost", "503"}}
 	writer := openDedupeWriter(t, backend)
 	shorten(t, &streamResendDeadline, 0)
-	err := writeEach(writer, "a", "b")
+	err := writeEach(backend, writer, "a", "b")
 	if unknown, ok := errors.AsType[*worlds.StreamWriteOutcomeUnknownError](err); !ok || unknown.Resends != 1 {
 		t.Fatalf("write = %v, want an unknown outcome after the first resend", err)
 	}
@@ -302,8 +313,9 @@ func TestStreamWriterStartsNoResendPastTheDeadline(t *testing.T) {
 
 func TestStreamWriterReportsAStreamThatTakesNoMoreChunks(t *testing.T) {
 	for _, script := range [][]string{{"ack", "409"}, {"ack", "lost", "409"}} {
-		writer := openDedupeWriter(t, &dedupeBackend{script: script})
-		if err := writeEach(writer, "a", "b"); !errors.Is(err, worlds.ErrStreamClosed) || !worlds.IsFatal(err) {
+		backend := &dedupeBackend{script: script}
+		writer := openDedupeWriter(t, backend)
+		if err := writeEach(backend, writer, "a", "b"); !errors.Is(err, worlds.ErrStreamClosed) || !worlds.IsFatal(err) {
 			t.Errorf("%q: write = %v, want a fatal closed stream", script, err)
 		}
 	}
@@ -323,7 +335,7 @@ func TestStreamWriterOpensAnIdleSocketAgain(t *testing.T) {
 		// Without deduplication, a lost write would fail the writer.
 		backend := &dedupeBackend{silent: true, script: test.script}
 		writer := openDedupeWriter(t, backend)
-		if err := writeEach(writer, "a", "b", "c"); err != nil {
+		if err := writeEach(backend, writer, "a", "b", "c"); err != nil {
 			t.Fatalf("%q: %v", test.script, err)
 		}
 		if writes, _, sockets := backend.received(); !slices.Equal(writes, test.writes) || sockets != test.sockets {

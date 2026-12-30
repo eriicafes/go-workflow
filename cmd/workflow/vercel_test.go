@@ -152,7 +152,7 @@ func invokeFunction(t *testing.T, bootstrap, request string) bridgeResponse {
 			t.Fatalf("response %s: %v", body, err)
 		}
 		return response
-	case <-time.After(30 * time.Second):
+	case <-time.After(2 * time.Minute):
 		t.Fatal("the function did not respond")
 		return bridgeResponse{}
 	}

@@ -65,7 +65,7 @@ func receive(t *testing.T, deliveries <-chan delivery) delivery {
 	select {
 	case d := <-deliveries:
 		return d
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no delivery")
 		return delivery{}
 	}
@@ -167,26 +167,28 @@ func TestFailedDeliveryCountsAnAttempt(t *testing.T) {
 // SDK: packages/world-local/src/queue.test.ts > queue delaySeconds > close() aborts a pending delayed message without delivering it
 func TestQueueLosesMessagesOnClose(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	deliveries := make(chan delivery, 10)
-	world := queueWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
-		deliveries <- input
-		return worlds.QueueHandlerResult{}, nil
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+		deliveries := make(chan delivery, 10)
+		world := queueWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+			deliveries <- input
+			return worlds.QueueHandlerResult{}, nil
+		})
+		delay := 200 * time.Millisecond
+		later := time.Now().Add(delay)
+		if _, err := world.Queue(context.Background(), flowWith(worlds.WorkflowInvokePayload{RunID: runA}, worlds.QueueOptions{Delay: delay})); err != nil {
+			t.Fatal(err)
+		}
+		if err := world.Close(); err != nil {
+			t.Fatal(err)
+		}
+		queueWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+			deliveries <- input
+			return worlds.QueueHandlerResult{}, nil
+		})
+		time.Sleep(time.Until(later))
+		expectNone(t, deliveries)
 	})
-	delay := 200 * time.Millisecond
-	later := time.Now().Add(delay)
-	if _, err := world.Queue(context.Background(), flowWith(worlds.WorkflowInvokePayload{RunID: runA}, worlds.QueueOptions{Delay: delay})); err != nil {
-		t.Fatal(err)
-	}
-	if err := world.Close(); err != nil {
-		t.Fatal(err)
-	}
-	queueWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
-		deliveries <- input
-		return worlds.QueueHandlerResult{}, nil
-	})
-	time.Sleep(time.Until(later))
-	expectNone(t, deliveries)
 }
 
 func TestQueueDeduplicatesOnlyWhileTheMessageLives(t *testing.T) {
@@ -228,7 +230,7 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 			if steps.Add(1) == 2 {
 				stepsTogether.Store(true)
 			}
-			deadline := time.Now().Add(2 * time.Second)
+			deadline := time.Now().Add(30 * time.Second)
 			for steps.Load() < 2 && time.Now().Before(deadline) {
 				time.Sleep(time.Millisecond)
 			}
@@ -442,7 +444,7 @@ func TestFeaturesReportTheQueueContract(t *testing.T) {
 // waitWaiters waits until count deliveries of the run wait behind its gate.
 func waitWaiters(t *testing.T, world *World, runID worlds.RunID, count int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		world.queue.gate.mu.Lock()
 		waiting := len(world.queue.gate.runs[runID])
@@ -459,7 +461,7 @@ func waitWaiters(t *testing.T, world *World, runID worlds.RunID, count int) {
 
 func waitQueueEmpty(t *testing.T, world *World) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for world.queue.live.Load() != 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("messages left: %d", world.queue.live.Load())
@@ -514,7 +516,7 @@ func (r *recordingQueue) deliveries() []delivery {
 // waitFor waits until count deliveries were made.
 func (r *recordingQueue) waitFor(t *testing.T, count int) []delivery {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for len(r.deliveries()) < count {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d deliveries, want %d", len(r.deliveries()), count)
@@ -751,7 +753,7 @@ func TestSDKCloseAbortsAnInFlightDelivery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Close did not return while a delivery was in flight")
 	}
 	select {

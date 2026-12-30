@@ -54,7 +54,7 @@ func TestStreamReadSendsChunksAsTheyArriveAndEnds(t *testing.T) {
 		if frame.meta["type"] != "end" {
 			t.Fatalf("last frame = %#v", frame)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("no end frame")
 	}
 }

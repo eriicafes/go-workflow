@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -83,50 +84,52 @@ func TestListsKeepTheCursorOnTheLastPage(t *testing.T) {
 func TestRunsWaitFallsBackToPlainReads(t *testing.T) {
 	t.Setenv("WORKFLOW_REQUEST_TIMEOUT_MS", "")
 	shorten(t, &readRetryBase, time.Millisecond)
-	for _, test := range []struct {
-		name   string
-		status int
-		held   int32
-	}{
-		// The route is missing, an intermediary gave up on the hold, as it
-		// did on each retry of it, or the hold outlived the request's own
-		// deadline.
-		{"a missing route", http.StatusNotFound, 1},
-		{"a gateway timeout", http.StatusGatewayTimeout, maxReadRetries + 1},
-		{"a hold past the request's deadline", 0, 1},
-	} {
-		var held, plain atomic.Int32
-		world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
-			if !strings.HasSuffix(request.URL.Path, "/status") {
-				plain.Add(1)
-				writeCBOR(writer, map[string]any{"runId": "wrun_1", "status": "completed"})
-				return
-			}
-			held.Add(1)
+	synctest.Test(t, func(t *testing.T) {
+		for _, test := range []struct {
+			name   string
+			status int
+			held   int32
+		}{
+			// The route is missing, an intermediary gave up on the hold, as it
+			// did on each retry of it, or the hold outlived the request's own
+			// deadline.
+			{"a missing route", http.StatusNotFound, 1},
+			{"a gateway timeout", http.StatusGatewayTimeout, maxReadRetries + 1},
+			{"a hold past the request's deadline", 0, 1},
+		} {
+			var held, plain atomic.Int32
+			world := newPipedBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
+				if !strings.HasSuffix(request.URL.Path, "/status") {
+					plain.Add(1)
+					writeCBOR(writer, map[string]any{"runId": "wrun_1", "status": "completed"})
+					return
+				}
+				held.Add(1)
+				if test.status == 0 {
+					<-request.Context().Done()
+					return
+				}
+				writeError(writer, test.status, "", "no")
+			})
 			if test.status == 0 {
-				<-request.Context().Done()
-				return
+				// The hold asked for is the timeout less its headroom, which the
+				// backend here ignores.
+				shorten(t, &runWaitHeadroom, 10*time.Millisecond)
+				shorten(t, &defaultRequestTimeout, time.Second)
 			}
-			writeError(writer, test.status, "", "no")
+			run, err := world.RunsWaitForTerminalStatus(context.Background(), worlds.RunsWaitForTerminalStatusInput{RunID: "wrun_1", Timeout: time.Minute})
+			if err != nil || run.Status != worlds.StatusCompleted || held.Load() != test.held || plain.Load() != 1 {
+				t.Errorf("%s: %+v, %v after %d held and %d plain reads, want the run from one plain read", test.name, run.Status, err, held.Load(), plain.Load())
+			}
+		}
+		// A backend that is unwell is reported, not read around.
+		world := newPipedBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
+			writeError(writer, http.StatusBadRequest, "validation-error", "no")
 		})
-		if test.status == 0 {
-			// The hold asked for is the timeout less its headroom, which the
-			// backend here ignores.
-			shorten(t, &runWaitHeadroom, 10*time.Millisecond)
-			shorten(t, &defaultRequestTimeout, 60*time.Millisecond)
+		if _, err := world.RunsWaitForTerminalStatus(context.Background(), worlds.RunsWaitForTerminalStatusInput{RunID: "wrun_1", Timeout: time.Minute}); statusOf(err) != http.StatusBadRequest {
+			t.Fatalf("refused wait = %v, want the backend's 400", err)
 		}
-		run, err := world.RunsWaitForTerminalStatus(context.Background(), worlds.RunsWaitForTerminalStatusInput{RunID: "wrun_1", Timeout: time.Minute})
-		if err != nil || run.Status != worlds.StatusCompleted || held.Load() != test.held || plain.Load() != 1 {
-			t.Errorf("%s: %+v, %v after %d held and %d plain reads, want the run from one plain read", test.name, run.Status, err, held.Load(), plain.Load())
-		}
-	}
-	// A backend that is unwell is reported, not read around.
-	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
-		writeError(writer, http.StatusBadRequest, "validation-error", "no")
 	})
-	if _, err := world.RunsWaitForTerminalStatus(context.Background(), worlds.RunsWaitForTerminalStatusInput{RunID: "wrun_1", Timeout: time.Minute}); statusOf(err) != http.StatusBadRequest {
-		t.Fatalf("refused wait = %v, want the backend's 400", err)
-	}
 }
 
 func TestRunsWaitAsksForTheHoldItsDeadlineAllows(t *testing.T) {

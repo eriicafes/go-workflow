@@ -60,7 +60,7 @@ func TestAWorkflowRunsOnARemoteWorld(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.Config.Handler = remoteworld.Handler(world, greeter)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, greetInput{Name: "ada"})
 	if err != nil {
@@ -98,7 +98,7 @@ func TestRunsRecordTheAppsDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 	app.Config.Handler = remoteworld.Flow(world, greeter)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, greetInput{Name: "bo"})
 	if err != nil {
@@ -232,7 +232,7 @@ func TestAListedMemberTheServerRefusesFails(t *testing.T) {
 }
 
 func TestTheFeedPushesARunsEventsInSlotOrder(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	server := startServer(t, modeFeed)
 	world := server.connect(t)
@@ -441,7 +441,7 @@ func TestARemoteWorldExecutesAWorkflow(t *testing.T) {
 	world := testsupport.New(t, registry)
 	defer world.Close()
 	client := connectWorld(t, world)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, clientInput{Value: 7})
 	if err != nil {
@@ -464,7 +464,7 @@ func TestARemoteWorldWritesAndReadsRunStreams(t *testing.T) {
 	world := testsupport.New(t, registry)
 	defer world.Close()
 	client := connectWorld(t, world)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, clientInput{Value: 1})
 	if err != nil {
@@ -518,7 +518,7 @@ func TestARemoteWorldWritesStreamsOverTheSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), remote), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), remote), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, clientInput{})
 	if err != nil {
@@ -528,7 +528,7 @@ func TestARemoteWorldWritesStreamsOverTheSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); upgrades.Load() == 0; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); upgrades.Load() == 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("client never opened a socket")
 		}
@@ -555,7 +555,7 @@ func TestARemoteWorldReturnsWorldErrors(t *testing.T) {
 	world := testsupport.New(t, nil)
 	defer world.Close()
 	client := connectWorld(t, world)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), client), 30*time.Second)
 	defer cancel()
 
 	if _, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: "wrun_missing"}); !errors.Is(err, worlds.ErrRunNotFound) {

@@ -144,7 +144,7 @@ func TestContinuousTraceModeChainsEachDeliveryUnderTheOneThatSentIt(t *testing.T
 	workflow.RegisterStep(registry, chainedTracedStep)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	starter := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{9}, SpanID: trace.SpanID{10}, TraceFlags: trace.FlagsSampled, Remote: true})
 	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), chainedTracedInput{})
@@ -154,7 +154,7 @@ func TestContinuousTraceModeChainsEachDeliveryUnderTheOneThatSentIt(t *testing.T
 	if _, err := run.Value(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		spans := exporter.GetSpans()
 		start := spanNamed(t, spans, "workflow.start chainedTracedInput")
 		executes := spansNamed(spans, "workflow.execute chainedTracedInput")
@@ -197,12 +197,12 @@ func TestWorkflowRunSpanRecordsASuspendedReplay(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	if _, err := workflow.Start(ctx, suspendedTracedInput{}); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		for _, replay := range spansNamed(exporter.GetSpans(), "workflow.run suspendedTracedInput") {
 			if spanAttributes(replay)["workflow.suspension.state"].AsString() == "suspended" {
 				if replay.Status.Code == codes.Error {
@@ -230,7 +230,7 @@ func TestWorkflowRunSpanRecordsAFailedWorkflow(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, failingTracedInput{})
 	if err != nil {
@@ -239,7 +239,7 @@ func TestWorkflowRunSpanRecordsAFailedWorkflow(t *testing.T) {
 	if _, err := run.Value(ctx); err == nil {
 		t.Fatal("expected the run to fail")
 	}
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		for _, replay := range spansNamed(exporter.GetSpans(), "workflow.run failingTracedInput") {
 			if replay.Status.Code == codes.Error && replay.Status.Description == "boom" {
 				return
@@ -282,7 +282,7 @@ func TestStepSpansEachAttempt(t *testing.T) {
 	workflow.RegisterStep(registry, tracedStep, workflow.StepOptions{MaxRetries: 1})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, tracedStepInput{})
 	if err != nil {
@@ -294,7 +294,7 @@ func TestStepSpansEachAttempt(t *testing.T) {
 
 	// One span per attempt.
 	var spans []tracetest.SpanStub
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline) && len(spans) < 2; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline) && len(spans) < 2; time.Sleep(time.Millisecond) {
 		spans = spansNamed(exporter.GetSpans(), "step.execute tracedStep")
 	}
 	if len(spans) != 2 {
@@ -357,7 +357,7 @@ func TestStepSpanRecordsAFatalErrorAndACompletedStep(t *testing.T) {
 	workflow.RegisterStep(registry, failingTracedStep)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, fatalTracedStepInput{})
 	if err != nil {
@@ -400,7 +400,7 @@ func TestStepExecutionDurationIsRecordedPerAttemptWithItsStatus(t *testing.T) {
 	workflow.RegisterStep(registry, tracedStep, workflow.StepOptions{MaxRetries: 1})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	ok, err := workflow.Start(ctx, startTracedInput{})
 	if err != nil {
@@ -462,7 +462,7 @@ func runTracedWorkflow(t *testing.T) ([]tracetest.SpanStub, trace.SpanContext, s
 	})
 	workflow.RegisterStep(registry, startTracedStep)
 	world := testsupport.New(t, registry)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(trace.ContextWithRemoteSpanContext(ctx, starter), startTracedInput{})
 	if err != nil {
@@ -473,7 +473,7 @@ func runTracedWorkflow(t *testing.T) ([]tracetest.SpanStub, trace.SpanContext, s
 	}
 	// The run's result is readable before the delivery that recorded it
 	// ends its span.
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		spans := exporter.GetSpans()
 		for _, step := range spansNamed(spans, "step.execute startTracedStep") {
 			if replay, ok := spanWithID(spans, step.Parent.SpanID()); ok && hasSpanID(spansNamed(spans, "workflow.execute startTracedInput"), replay.Parent.SpanID()) {

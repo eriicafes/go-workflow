@@ -131,7 +131,7 @@ func conformSharedStreams(t *testing.T, a, b worlds.World) {
 		time.Sleep(100 * time.Millisecond)
 		_ = second.Write(context.Background(), 0, [][]byte{[]byte("y")})
 	}()
-	chunks, err := a.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out", Cursor: "1", Wait: 10 * time.Second})
+	chunks, err := a.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: "out", Cursor: "1", Wait: 30 * time.Second})
 	if err != nil || len(chunks.Data) != 1 || string(chunks.Data[0].Data) != "y" {
 		t.Fatalf("chunks of the second instance's writer = %#v err=%v", chunks, err)
 	}

@@ -376,7 +376,7 @@ func TestRetentionLoopExpiresRuns(t *testing.T) {
 	group.Go(func() { retaining.retentionLoop(ctx, 100*time.Millisecond) })
 	defer group.Wait()
 	defer stop()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !purgedData(t, world, done) {
 		if time.Now().After(deadline) {
 			t.Fatal("the loop did not delete the finished run's data")

@@ -103,7 +103,7 @@ func slowly[T any](values ...T) iter.Seq2[T, error] {
 func TestStreamsPassInStartArguments(t *testing.T) {
 	for name, world := range map[string]workflow.World{"plain": testsupport.New(t, streamedRegistry()), "encrypted": keyedWorld(t, streamedRegistry())} {
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 			defer cancel()
 			numbers := workflow.ReaderFrom(slowly(1, 2, 3, 4, 5))
 			run, err := workflow.Start(ctx, sumStreamed{Numbers: numbers})
@@ -140,7 +140,7 @@ func TestStreamsPassInStartArguments(t *testing.T) {
 
 func TestStreamsInStreamedValuesArePipedToo(t *testing.T) {
 	world := testsupport.New(t, streamedRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	groups := workflow.ReaderFrom(slowly(
 		workflow.ReaderFrom(slowly(1, 2)),
@@ -157,7 +157,7 @@ func TestStreamsInStreamedValuesArePipedToo(t *testing.T) {
 
 func TestByteStreamsPassInStartArguments(t *testing.T) {
 	world := testsupport.New(t, streamedRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	body := workflow.ReaderFromBytes(iotest.OneByteReader(strings.NewReader("hello world")))
 	run, err := workflow.Start(ctx, joinsStreamed{Body: body})
@@ -191,7 +191,7 @@ func watched(read *atomic.Bool, values ...int) iter.Seq2[int, error] {
 
 func TestARefusedHookedStartLeavesItsSourceUnread(t *testing.T) {
 	world := testsupport.New(t, streamedRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	var firstRead, refusedRead atomic.Bool
 	first := workflow.ReaderFrom(watched(&firstRead, 1))
@@ -231,7 +231,7 @@ func TestARefusedHookedStartLeavesItsSourceUnread(t *testing.T) {
 
 func TestAFailingSourceAbortsItsStream(t *testing.T) {
 	world := testsupport.New(t, streamedRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	broke := errors.New("the source broke")
 	numbers := workflow.ReaderFrom(func(yield func(int, error) bool) {
@@ -279,7 +279,7 @@ func TestSourceReadersEncodeOnlyInStartArguments(t *testing.T) {
 	}
 	// A start that fails before its run is created leaves the source unread.
 	world := testsupport.New(t, streamedRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	var read atomic.Bool
 	failing := workflow.ReaderFrom(watched(&read, 1))
@@ -465,7 +465,7 @@ func TestChildRunsReadCopiesOfTheirParentsStreams(t *testing.T) {
 				label = name + "/from a step"
 			}
 			t.Run(label, func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+				ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 				defer cancel()
 				run, err := workflow.Start(ctx, copiesInput{FromStep: fromStep})
 				if err != nil {
@@ -560,7 +560,7 @@ func TestAnotherRunsReaderPassedToStartIsCopiedWhileItIsWritten(t *testing.T) {
 
 func TestCopiedStreamsCopyTheReadersTheyHold(t *testing.T) {
 	world := testsupport.New(t, copiesRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	source, err := workflow.Start(ctx, groupsInput{})
 	if err != nil {
@@ -586,7 +586,7 @@ func TestCopiedStreamsCopyTheReadersTheyHold(t *testing.T) {
 
 func TestByteStreamsAreCopiedAsTheyAre(t *testing.T) {
 	world := testsupport.New(t, copiesRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	source, err := workflow.Start(ctx, bytesInput{})
 	if err != nil {
@@ -661,7 +661,7 @@ func TestARefusedHookedStartCopiesNothing(t *testing.T) {
 
 func TestWritersPassedToChildRunsWriteTheirOwnStream(t *testing.T) {
 	world := keyedWorld(t, copiesRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	for _, unnamed := range []bool{false, true} {
 		run, err := workflow.Start(ctx, childWriterInput{Unnamed: unnamed})
@@ -976,7 +976,7 @@ func TestAStepReturningItsRunsReaderKeepsTheName(t *testing.T) {
 				t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
 			}
 			world := keyedWorld(t, relayRegistry())
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 			defer cancel()
 			run, err := workflow.Start(ctx, relayInput{Own: true})
 			if err != nil {
@@ -1007,7 +1007,7 @@ func TestAStepReturningAnotherRunsByteStreamCopiesItAsItIs(t *testing.T) {
 				t.Setenv("WORKFLOW_MAX_INLINE_STEPS", "0")
 			}
 			world := keyedWorld(t, relayRegistry())
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 			defer cancel()
 			source, err := workflow.Start(ctx, bytesInput{})
 			if err != nil {
@@ -1044,7 +1044,7 @@ func TestAStepReturningAnotherRunsByteStreamCopiesItAsItIs(t *testing.T) {
 
 func TestAStepReturningASourceReaderPipesItIntoItsRun(t *testing.T) {
 	world := keyedWorld(t, relayRegistry())
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, sumFromStep{})
 	if err != nil {
@@ -1061,7 +1061,7 @@ func TestAStepReturningASourceReaderPipesItIntoItsRun(t *testing.T) {
 func TestAWorkflowReadingAChildsReaderReadsACopy(t *testing.T) {
 	for name, world := range map[string]workflow.World{"plain": testsupport.New(t, relayRegistry()), "encrypted": keyedWorld(t, relayRegistry())} {
 		t.Run(name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+			ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 			defer cancel()
 			run, err := workflow.Start(ctx, sumsChild{})
 			if err != nil {

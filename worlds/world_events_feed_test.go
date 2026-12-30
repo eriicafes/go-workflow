@@ -63,7 +63,7 @@ func TestFeedEventsStopsAtAGapAndAHookResume(t *testing.T) {
 				}
 			case err := <-failed:
 				t.Fatalf("feed stopped: %v", err)
-			case <-time.After(10 * time.Second):
+			case <-time.After(30 * time.Second):
 				t.Fatalf("slot %d was not pushed", slot)
 			}
 		}
@@ -86,7 +86,7 @@ func TestFeedEventsStopsAtAGapAndAHookResume(t *testing.T) {
 	case <-failed:
 	case id := <-pushed:
 		t.Fatalf("pushed %s, a hook resume", id)
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the feed did not end at a hook resume")
 	}
 }

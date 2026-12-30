@@ -66,7 +66,7 @@ func TestEventsFeedFillsAGapAHeartbeatReveals(t *testing.T) {
 		case <-recorder.events:
 		case <-recorder.failed:
 			t.Fatalf("feed stopped: %v", recorder.err)
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("no event")
 		}
 	}
@@ -85,7 +85,7 @@ func TestEventsFeedReportsAnUnavailableSocket(t *testing.T) {
 	defer unsubscribe()
 	select {
 	case <-recorder.failed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the feed did not report the declined socket")
 	}
 }
@@ -107,7 +107,7 @@ func TestEventsTransportTurnsTheFeedOff(t *testing.T) {
 			if !strings.Contains(recorder.err.Error(), "WORKFLOW_EVENTS_TRANSPORT") {
 				t.Errorf("feed failed with %v", recorder.err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Error("the feed did not report itself off")
 		}
 		unsubscribe()

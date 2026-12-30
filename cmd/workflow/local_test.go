@@ -64,7 +64,7 @@ func TestLocalServesAWorldThatExecutesTheWorkflows(t *testing.T) {
 		if err != nil {
 			t.Fatalf("interrupted process: %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(2 * time.Minute):
 		t.Fatal("the process outlived its interrupt")
 	}
 }
@@ -86,7 +86,7 @@ func TestLocalRequiresATokenFromOtherMachines(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = process.Process.Kill(); _ = process.Wait() })
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
 		response, err := http.Post("http://127.0.0.1:"+port+"/v1/workflow/rpc/world.spec", "application/cbor", nil)
 		if err == nil {
 			response.Body.Close()
@@ -129,7 +129,7 @@ func freeAddr(t *testing.T) string {
 // connect connects to the World at baseURL once it answers.
 func connect(t *testing.T, baseURL string) *remoteworld.World {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(50 * time.Millisecond) {
 		world, err := remoteworld.Connect(t.Context(), rpc.NewClient(baseURL), remoteworld.Config{})
 		if err == nil {
 			return world

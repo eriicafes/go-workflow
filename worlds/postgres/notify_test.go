@@ -17,7 +17,7 @@ func TestNotifierFanOut(t *testing.T) {
 	for _, ch := range []<-chan struct{}{first, second} {
 		select {
 		case <-ch:
-		case <-time.After(time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("waiter not signalled")
 		}
 	}
@@ -35,7 +35,7 @@ func TestNotifierFanOut(t *testing.T) {
 	n.broadcast()
 	select {
 	case <-again:
-	case <-time.After(time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("broadcast did not wake waiter")
 	}
 }

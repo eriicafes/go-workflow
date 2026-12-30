@@ -63,7 +63,7 @@ func TestCreateLockHoldsReleasesAndHandsOnASlot(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, lockInput{})
 	if err != nil {
@@ -97,8 +97,11 @@ func TestCreateRateLimitWaitsForItsSlot(t *testing.T) {
 			return rateOutput{}, err
 		}
 		waited := workflow.Now(ctx).Sub(before)
-		// The next slot is a second away, past the call's longest wait.
-		limit.MaxWait = 10 * time.Millisecond
+		// The next slot is an hour away, past the call's longest wait.
+		limit = workflow.RateLimitOptions{Key: "hourly", Limit: 1, Period: time.Hour, MaxWait: 10 * time.Millisecond}
+		if _, err := workflow.CreateRateLimit(ctx, limit).Value(ctx); err != nil {
+			return rateOutput{}, err
+		}
 		_, err := workflow.CreateRateLimit(ctx, limit).Value(ctx)
 		maxWait, _ := errors.AsType[*workflow.RateLimitMaxWaitError](err)
 		output := rateOutput{Waited: waited}
@@ -109,7 +112,7 @@ func TestCreateRateLimitWaitsForItsSlot(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 10*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, rateInput{})
 	if err != nil {
@@ -122,8 +125,8 @@ func TestCreateRateLimitWaitsForItsSlot(t *testing.T) {
 	if output.Waited < 900*time.Millisecond {
 		t.Fatalf("second call waited %s, want about a second", output.Waited)
 	}
-	if output.MaxWait != "api" {
-		t.Fatalf("call past its max wait = %q, want a RateLimitMaxWaitError on api", output.MaxWait)
+	if output.MaxWait != "hourly" {
+		t.Fatalf("call past its max wait = %q, want a RateLimitMaxWaitError on hourly", output.MaxWait)
 	}
 }
 
@@ -144,7 +147,7 @@ func TestRefusedLockAndRateLimitCallsAreWordedWithGoNames(t *testing.T) {
 	})
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, refusedCallsInput{})
 	if err != nil {

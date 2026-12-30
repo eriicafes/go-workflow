@@ -42,13 +42,14 @@ const (
 	// chunksPerWrite is the most chunks one write message
 	// carries.
 	chunksPerWrite = 1000
-	// reconnectTimeout bounds opening a socket again after the
-	// server drained or closed it, which a write waits for.
-	reconnectTimeout = 250 * time.Millisecond
 	// maxReconnects is how many times in a row a writer opens
 	// its socket again without a write acknowledged in between.
 	maxReconnects = 3
 )
+
+// ReconnectTimeout bounds opening a socket again after the server drained or
+// closed it, which a write waits for. Only tests change it.
+var ReconnectTimeout = 250 * time.Millisecond
 
 // URL returns target, an http or https URL, with the scheme of a
 // WebSocket.
@@ -305,7 +306,7 @@ func (w *writer) reconnect() {
 		return
 	}
 	w.reconnects++
-	w.dial = w.open(reconnectTimeout, expired)
+	w.dial = w.open(ReconnectTimeout, expired)
 	w.dial.reconnect = true
 }
 

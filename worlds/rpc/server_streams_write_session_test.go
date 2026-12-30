@@ -29,7 +29,7 @@ func TestStreamSocketWritesAndCloses(t *testing.T) {
 		writer, fallback := openSocketWriter(t, world, server, "wrun_socket", name, nil)
 		// Writes go through the fallback until the socket opens.
 		var written []string
-		for deadline := time.Now().Add(5 * time.Second); ; {
+		for deadline := time.Now().Add(30 * time.Second); ; {
 			before := fallback.writes.Load()
 			chunk := string(rune('a' + len(written)))
 			if err := writer.Write(ctx, 0, [][]byte{[]byte(chunk)}); err != nil {
@@ -81,7 +81,7 @@ func TestStreamSocketReportsAClosedStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer, fallback := openSocketWriter(t, world, server, "wrun_closed", "out", nil)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		before := fallback.writes.Load()
 		// A closed stream drops the write.
 		err := writer.Write(ctx, 0, [][]byte{[]byte("late")})
@@ -124,7 +124,7 @@ func TestAStreamSocketTheServerDeclinesFallsBack(t *testing.T) {
 	// With the token, the socket opens.
 	header := http.Header{"Authorization": {"Bearer secret"}}
 	writer, fallback := openSocketWriter(t, world, server, "wrun_authorized", "authorized", header)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		before := fallback.writes.Load()
 		if err := writer.Write(ctx, 0, [][]byte{[]byte("x")}); err != nil {
 			t.Fatal(err)

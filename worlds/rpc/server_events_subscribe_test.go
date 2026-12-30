@@ -55,7 +55,7 @@ func TestTheEventFeedSendsARunsEvents(t *testing.T) {
 
 func TestTheEventFeedPingsWhileIdleAndEndsWithTheWorldsError(t *testing.T) {
 	var world failingFeed
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	recorder := httptest.NewRecorder()
 	sendEventsFeed(ctx, recorder, world, "wrun_1", 0, 10*time.Millisecond)

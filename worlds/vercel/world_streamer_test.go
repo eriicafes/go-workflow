@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/streamsocket"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -28,6 +30,58 @@ func newBackendWorld(t *testing.T, handler http.HandlerFunc) *World {
 	useOIDCToken(world, "static-token")
 	return world
 }
+
+// newPipedBackendWorld returns a World whose backend is handler, reached over
+// in-memory connections, so a test on a fake clock can wait on its requests.
+func newPipedBackendWorld(t *testing.T, handler http.HandlerFunc) *World {
+	t.Helper()
+	listener := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	server := &http.Server{Handler: handler}
+	go server.Serve(listener)
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		client, server := net.Pipe()
+		select {
+		case listener.conns <- server:
+			return client, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+	t.Cleanup(func() {
+		transport.CloseIdleConnections()
+		_ = server.Close()
+	})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", HTTPClient: &http.Client{Transport: transport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.api.baseURL = "http://backend.test"
+	useOIDCToken(world, "static-token")
+	return world
+}
+
+// pipeListener accepts the server's end of in-memory connections.
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return &net.UnixAddr{Name: "backend", Net: "pipe"} }
 
 func TestStreamsCloseRetriesTransientFailures(t *testing.T) {
 	backoff := streamCloseMinBackoff
@@ -167,7 +221,6 @@ func TestStreamWritesWaitOutARateLimit(t *testing.T) {
 // again for a while, and then fails as the run's absence.
 func TestStreamWritesRetryARunNotFoundYet(t *testing.T) {
 	shorten(t, &streamAppendRetryBase, time.Millisecond)
-	shorten(t, &streamNotFoundBudget, 50*time.Millisecond)
 	var requests atomic.Int32
 	missing := int32(2)
 	world := newBackendWorld(t, func(writer http.ResponseWriter, _ *http.Request) {
@@ -184,6 +237,7 @@ func TestStreamWritesRetryARunNotFoundYet(t *testing.T) {
 		t.Fatalf("write = %v after %d requests, want success on the third", err, requests.Load())
 	}
 	missing = 1000
+	shorten(t, &streamNotFoundBudget, 50*time.Millisecond)
 	if err := write(); !errors.Is(err, worlds.ErrRunNotFound) || requests.Load() < 2 {
 		t.Fatalf("write to a missing run = %v after %d requests, want ErrRunNotFound after retries", err, requests.Load())
 	}
@@ -245,9 +299,8 @@ func writeThroughWriter(t *testing.T, world *World) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Give the socket time to open, so the writes travel over it when the
-	// backend accepts it.
-	time.Sleep(100 * time.Millisecond)
+	// The writes travel over the socket when the backend accepts it.
+	streamsocket.WaitOpen(writer)
 	if err := writer.Write(ctx, 0, [][]byte{[]byte("a"), []byte("b")}); err != nil {
 		t.Fatal(err)
 	}

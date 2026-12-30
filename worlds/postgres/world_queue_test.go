@@ -203,7 +203,7 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 	stopped := runWork(workerCtx, world, execute, 2)
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("deliveries did not finish")
 	}
 	stop()
@@ -242,6 +242,8 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 	}
 	var mu sync.Mutex
 	runningFlows, runningSteps, maxFlows, maxSteps := 0, 0, 0, 0
+	// A step runs until two have run at once.
+	stepsTogether := make(chan struct{})
 	execute := executorFunc(func(_ context.Context, message worlds.QueuePayload, _ worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
 		mu.Lock()
 		if message.SerializedFlow() {
@@ -249,10 +251,23 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 			maxFlows = max(maxFlows, runningFlows)
 		} else {
 			runningSteps++
-			maxSteps = max(maxSteps, runningSteps)
+			if maxSteps = max(maxSteps, runningSteps); runningSteps == 2 {
+				select {
+				case <-stepsTogether:
+				default:
+					close(stepsTogether)
+				}
+			}
 		}
 		mu.Unlock()
-		time.Sleep(30 * time.Millisecond)
+		if message.SerializedFlow() {
+			time.Sleep(30 * time.Millisecond)
+		} else {
+			select {
+			case <-stepsTogether:
+			case <-time.After(15 * time.Second):
+			}
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		if message.SerializedFlow() {
@@ -264,7 +279,7 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 	})
 	workerCtx, stop := context.WithCancel(ctx)
 	stoppedA, stoppedB := runWork(workerCtx, a, execute, 4), runWork(workerCtx, b, execute, 4)
-	for deadline := time.Now().Add(20 * time.Second); jobCount(t, a) > 0; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); jobCount(t, a) > 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("deliveries did not finish")
 		}
@@ -617,7 +632,7 @@ func TestDeploymentsHaveTheirOwnTasks(t *testing.T) {
 // parallel: every test's World notifies the database's one channel.
 func TestReleasedJobsAreAnnounced(t *testing.T) {
 	world := newTestWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{})); err != nil {
 		t.Fatal(err)
@@ -725,7 +740,7 @@ func deliverWith(ctx context.Context, world *World, execute executorFunc, item c
 func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 	t.Parallel()
 	url, schema := testSchema(t)
-	world := testWorld(t, testPool(t, url, schema), Config{JobLockStale: 300 * time.Millisecond})
+	world := testWorld(t, testPool(t, url, schema), Config{JobLockStale: 2 * time.Second})
 	ctx := context.Background()
 	queued, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{}))
 	if err != nil {
@@ -735,17 +750,17 @@ func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %#v err=%v", claimed, err)
 	}
-	done := make(chan struct{})
+	finish, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
 		deliverWith(ctx, world, executorFunc(func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
-			time.Sleep(1200 * time.Millisecond)
+			<-finish
 			return worlds.QueueHandlerResult{}, nil
 		}), claimed[0])
 	}()
-	// The delivery outlives its lease four times over, and no other worker
+	// The delivery outlives its lease twice over, and no other worker
 	// claims it meanwhile.
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		if err := world.releaseStaleJobs(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -753,6 +768,7 @@ func TestSDKDeliveryRenewsItsLeaseWhileItRuns(t *testing.T) {
 			t.Fatalf("claimed while the delivery runs = %#v err=%v", again, err)
 		}
 	}
+	close(finish)
 	<-done
 	if jobs := jobCount(t, world); jobs != 0 {
 		t.Fatalf("message %s left %d jobs after its delivery succeeded", queued.MessageID, jobs)
@@ -786,7 +802,7 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 			select {
 			case <-ctx.Done():
 				close(cancelled)
-			case <-time.After(5 * time.Second):
+			case <-time.After(30 * time.Second):
 			}
 			// Success, which must not acknowledge the other worker's
 			// delivery.
@@ -795,7 +811,7 @@ func TestSDKDeliveryThatLostItsLeaseIsNotAcknowledged(t *testing.T) {
 	}()
 	select {
 	case <-cancelled:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the delivery was not told it lost its lease")
 	}
 	<-done

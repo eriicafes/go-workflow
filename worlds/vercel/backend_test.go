@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -653,85 +654,87 @@ func TestRequestTimeout(t *testing.T) {
 
 func TestBackendRequestsHaveADeadline(t *testing.T) {
 	t.Setenv("WORKFLOW_REQUEST_TIMEOUT_MS", "")
-	shorten(t, &defaultRequestTimeout, 60*time.Millisecond)
-	shorten(t, &eventsPhaseTimeout, 60*time.Millisecond)
+	shorten(t, &defaultRequestTimeout, time.Second)
+	shorten(t, &eventsPhaseTimeout, time.Second)
 	shorten(t, &readRetryBase, time.Millisecond)
-	ctx := context.Background()
-	var requests atomic.Int32
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	flush := func(writer http.ResponseWriter, data []byte) {
-		_, _ = writer.Write(data)
-		writer.(http.Flusher).Flush()
-	}
-	end, _ := encodeFrame(nil, map[string]any{"_end": 1, "hasMore": false}, nil)
-	slot := func(index int) []byte {
-		data, _ := encodeFrame(nil, map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(uint64(index))), "eventType": "run_cancelled", "createdAt": time.Now()}, nil)
-		return data
-	}
-	var mode atomic.Value
-	world := newBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
-		requests.Add(1)
-		switch mode.Load() {
-		case "silent":
-			select {
-			case <-release:
-			case <-request.Context().Done():
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		var requests atomic.Int32
+		release := make(chan struct{})
+		t.Cleanup(func() { close(release) })
+		flush := func(writer http.ResponseWriter, data []byte) {
+			_, _ = writer.Write(data)
+			writer.(http.Flusher).Flush()
+		}
+		end, _ := encodeFrame(nil, map[string]any{"_end": 1, "hasMore": false}, nil)
+		slot := func(index int) []byte {
+			data, _ := encodeFrame(nil, map[string]any{"runId": "wrun_1", "eventId": string(worlds.EventIDForSlot(uint64(index))), "eventType": "run_cancelled", "createdAt": time.Now()}, nil)
+			return data
+		}
+		var mode atomic.Value
+		world := newPipedBackendWorld(t, func(writer http.ResponseWriter, request *http.Request) {
+			requests.Add(1)
+			switch mode.Load() {
+			case "silent":
+				select {
+				case <-release:
+				case <-request.Context().Done():
+				}
+			case "stalled body":
+				writer.Header().Set("Content-Type", frameContentType)
+				flush(writer, slot(1))
+				select {
+				case <-release:
+				case <-request.Context().Done():
+				}
+			case "slow body":
+				// Longer in all than the phase timeout, without a silence that long.
+				writer.Header().Set("Content-Type", frameContentType)
+				for index := 1; index <= 6; index++ {
+					flush(writer, slot(index))
+					time.Sleep(200 * time.Millisecond)
+				}
+				next, _ := encodeFrame(nil, map[string]any{"_end": 1, "hasMore": false, "next": "eid:" + string(worlds.EventIDForSlot(6))}, nil)
+				flush(writer, next)
+			default:
+				flush(writer, end)
 			}
-		case "stalled body":
-			writer.Header().Set("Content-Type", frameContentType)
-			flush(writer, slot(1))
-			select {
-			case <-release:
-			case <-request.Context().Done():
-			}
-		case "slow body":
-			// Longer in all than the phase timeout, without a silence that long.
-			writer.Header().Set("Content-Type", frameContentType)
-			for index := 1; index <= 6; index++ {
-				flush(writer, slot(index))
-				time.Sleep(25 * time.Millisecond)
-			}
-			next, _ := encodeFrame(nil, map[string]any{"_end": 1, "hasMore": false, "next": "eid:" + string(worlds.EventIDForSlot(6))}, nil)
-			flush(writer, next)
-		default:
-			flush(writer, end)
+		})
+		timedOut := func(err error) bool {
+			failed, ok := errors.AsType[*transientError](err)
+			return ok && failed.timeout
+		}
+
+		// An entity request has one deadline for all of it, and is not sent
+		// again once it passes.
+		mode.Store("silent")
+		if _, err := world.getRun(ctx, "wrun_1", worlds.ResolveDataNone, "", 0); !timedOut(err) || requests.Load() != 1 {
+			t.Fatalf("silent entity read = %v after %d requests, want one timeout", err, requests.Load())
+		}
+		// An event request waits the phase timeout for its headers.
+		requests.Store(0)
+		if _, err := world.readEvents(ctx, "/v5/runs/wrun_1/events", nil); !timedOut(err) || requests.Load() != 1 {
+			t.Fatalf("silent event read = %v after %d requests, want one timeout", err, requests.Load())
+		}
+		// And for each part of its body.
+		mode.Store("stalled body")
+		page, err := world.readEvents(ctx, "/v5/runs/wrun_1/events", nil)
+		if _, truncated := errors.AsType[*truncatedError](err); !truncated || !timedOut(err) || len(page.Events) != 1 {
+			t.Fatalf("stalled event read = %d events, %v, want the event read and a timeout", len(page.Events), err)
+		}
+		// A body that keeps arriving is read to its end however long it takes.
+		mode.Store("slow body")
+		if page, err := world.readEvents(ctx, "/v5/runs/wrun_1/events", nil); err != nil || len(page.Events) != 6 {
+			t.Fatalf("slow event read = %d events, %v, want all six", len(page.Events), err)
+		}
+		// A caller's own cancellation is not the request's timeout.
+		mode.Store("silent")
+		cancelled, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+		defer cancel()
+		if _, err := world.getRun(cancelled, "wrun_1", worlds.ResolveDataNone, "", 0); err == nil || timedOut(err) {
+			t.Fatalf("cancelled read = %v, want the caller's cancellation", err)
 		}
 	})
-	timedOut := func(err error) bool {
-		failed, ok := errors.AsType[*transientError](err)
-		return ok && failed.timeout
-	}
-
-	// An entity request has one deadline for all of it, and is not sent
-	// again once it passes.
-	mode.Store("silent")
-	if _, err := world.getRun(ctx, "wrun_1", worlds.ResolveDataNone, "", 0); !timedOut(err) || requests.Load() != 1 {
-		t.Fatalf("silent entity read = %v after %d requests, want one timeout", err, requests.Load())
-	}
-	// An event request waits the phase timeout for its headers.
-	requests.Store(0)
-	if _, err := world.readEvents(ctx, "/v5/runs/wrun_1/events", nil); !timedOut(err) || requests.Load() != 1 {
-		t.Fatalf("silent event read = %v after %d requests, want one timeout", err, requests.Load())
-	}
-	// And for each part of its body.
-	mode.Store("stalled body")
-	page, err := world.readEvents(ctx, "/v5/runs/wrun_1/events", nil)
-	if _, truncated := errors.AsType[*truncatedError](err); !truncated || !timedOut(err) || len(page.Events) != 1 {
-		t.Fatalf("stalled event read = %d events, %v, want the event read and a timeout", len(page.Events), err)
-	}
-	// A body that keeps arriving is read to its end however long it takes.
-	mode.Store("slow body")
-	if page, err := world.readEvents(ctx, "/v5/runs/wrun_1/events", nil); err != nil || len(page.Events) != 6 {
-		t.Fatalf("slow event read = %d events, %v, want all six", len(page.Events), err)
-	}
-	// A caller's own cancellation is not the request's timeout.
-	mode.Store("silent")
-	cancelled, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
-	defer cancel()
-	if _, err := world.getRun(cancelled, "wrun_1", worlds.ResolveDataNone, "", 0); err == nil || timedOut(err) {
-		t.Fatalf("cancelled read = %v, want the caller's cancellation", err)
-	}
 }
 
 func TestThrottleWaiter(t *testing.T) {

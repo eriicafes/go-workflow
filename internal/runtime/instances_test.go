@@ -12,24 +12,26 @@ import (
 // pool's maximum takes the instance released while it waits.
 func TestInstancePoolWaitsForAReleasedInstance(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	pool := newInstancePool(1)
-	held, err := pool.acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		time.Sleep(overflowAfter / 5)
-		pool.release(ctx, held, true)
-	}()
-	next, err := pool.acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next.overflow || next.Instance != held.Instance {
-		t.Fatalf("the waiting caller got a new instance (overflow %t), want the released one", next.overflow)
-	}
-	pool.release(ctx, next, true)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		pool := newInstancePool(1)
+		held, err := pool.acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			time.Sleep(overflowAfter / 5)
+			pool.release(ctx, held, true)
+		}()
+		next, err := pool.acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next.overflow || next.Instance != held.Instance {
+			t.Fatalf("the waiting caller got a new instance (overflow %t), want the released one", next.overflow)
+		}
+		pool.release(ctx, next, true)
+	})
 }
 
 // TestInstancePoolOverflowsWhileItsInstancesAreHeld checks a caller that
@@ -37,28 +39,30 @@ func TestInstancePoolWaitsForAReleasedInstance(t *testing.T) {
 // which is closed on release rather than kept.
 func TestInstancePoolOverflowsWhileItsInstancesAreHeld(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	pool := newInstancePool(1)
-	held, err := pool.acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	began := time.Now()
-	extra, err := pool.acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if waited := time.Since(began); !extra.overflow || waited < overflowAfter {
-		t.Fatalf("overflow %t after %v, want an overflow instance after %v", extra.overflow, waited, overflowAfter)
-	}
-	pool.release(ctx, extra, true)
-	if len(pool.idle) != 0 || len(pool.live) != 1 {
-		t.Fatalf("%d idle and %d live instances after the overflow's release, want 0 and 1", len(pool.idle), len(pool.live))
-	}
-	pool.release(ctx, held, true)
-	if len(pool.idle) != 1 {
-		t.Fatalf("%d idle instances, want the released one", len(pool.idle))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		pool := newInstancePool(1)
+		held, err := pool.acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		began := time.Now()
+		extra, err := pool.acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waited := time.Since(began); !extra.overflow || waited < overflowAfter {
+			t.Fatalf("overflow %t after %v, want an overflow instance after %v", extra.overflow, waited, overflowAfter)
+		}
+		pool.release(ctx, extra, true)
+		if len(pool.idle) != 0 || len(pool.live) != 1 {
+			t.Fatalf("%d idle and %d live instances after the overflow's release, want 0 and 1", len(pool.idle), len(pool.live))
+		}
+		pool.release(ctx, held, true)
+		if len(pool.idle) != 1 {
+			t.Fatalf("%d idle instances, want the released one", len(pool.idle))
+		}
+	})
 }
 
 // TestInstancePoolClosesALargeInstance checks an instance whose memory

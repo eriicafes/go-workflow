@@ -217,7 +217,8 @@ func TestRunsAreCreatedAtTheMintedSpecVersion(t *testing.T) {
 }
 
 func TestRateLimitReservesSlotsOnTheKey(t *testing.T) {
-	world := lockWorld(t)
+	clock := newTestClock()
+	world, _ := retentionWorld(t, Config{Now: clock.Now})
 	runID := lockRun(t, world, "")
 	call := protocol.RateCreatedData{Key: "api", Limit: 1, PeriodMs: 1000, ExpiresAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())}
 
@@ -230,7 +231,7 @@ func TestRateLimitReservesSlotsOnTheKey(t *testing.T) {
 		t.Fatalf("second call = %+v err = %v, want rate_created", second, err)
 	}
 	var waiting protocol.RateCreatedData
-	if err := protocol.Unmarshal(second.Data, &waiting); err != nil || waiting.AcquireAt == nil || !timeOf(*waiting.AcquireAt).After(time.Now()) {
+	if err := protocol.Unmarshal(second.Data, &waiting); err != nil || waiting.AcquireAt == nil || !timeOf(*waiting.AcquireAt).After(clock.Now()) {
 		t.Fatalf("waiting call = %s err = %v, want a later acquireAt", second.Data, err)
 	}
 	// Its event holds what was committed, not the request.
@@ -245,7 +246,7 @@ func TestRateLimitReservesSlotsOnTheKey(t *testing.T) {
 	if _, err := inBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", claim); !errors.As(err, &early) || early.RetryAfter <= 0 {
 		t.Fatalf("early claim error = %v, want too early", err)
 	}
-	time.Sleep(time.Until(timeOf(*waiting.AcquireAt)))
+	clock.add(timeOf(*waiting.AcquireAt).Sub(clock.Now()))
 	acquired, err := inBand(t, world, runID, worlds.EventTypeRateAcquired, "rate_b", claim)
 	if err != nil || acquired.EventType != worlds.EventTypeRateAcquired {
 		t.Fatalf("claim = %+v err = %v", acquired, err)
@@ -266,7 +267,7 @@ func TestRateLimitRefusals(t *testing.T) {
 	world := lockWorld(t)
 	runID := lockRun(t, world, "")
 	ctx := context.Background()
-	call := protocol.RateCreatedData{Key: "api", Limit: 1, PeriodMs: 1000, ExpiresAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())}
+	call := protocol.RateCreatedData{Key: "api", Limit: 1, PeriodMs: 60_000, ExpiresAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())}
 	data, _ := protocol.Marshal(call)
 	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRateCreated, CorrelationID: "rate_out", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("out-of-band call error = %v", err)

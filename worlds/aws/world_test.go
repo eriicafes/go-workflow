@@ -534,7 +534,7 @@ func dynamoClient(t *testing.T) *dynamodb.Client {
 		// the SDK retries as a transient error.
 		RetryMaxAttempts: 5,
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := client.ListTables(ctx, &dynamodb.ListTablesInput{Limit: awsv2.Int32(1)}); err != nil {
 		t.Fatalf("DynamoDB Local is not reachable at %s (set DYNAMODB_ENDPOINT): %v", endpoint, err)

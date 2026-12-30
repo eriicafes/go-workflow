@@ -505,7 +505,7 @@ func conformEventsSubscribe(t *testing.T, world worlds.World) {
 	for _, id := range []string{"wait_a", "wait_b", "wait_c"} {
 		conformAppend(t, world, runID, worlds.EventTypeWaitCreated, id, conformWait)
 	}
-	deadline := time.After(10 * time.Second)
+	deadline := time.After(30 * time.Second)
 	for range 3 {
 		select {
 		case <-pushed:

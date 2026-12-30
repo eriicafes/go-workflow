@@ -198,13 +198,14 @@ func (f *fakeVQS) next() (*fakeMessage, *http.Request) {
 	return nil, nil
 }
 
-// pushing returns the message of key whose delivery is being pushed.
+// pushing returns the message of key whose delivery is being pushed and not
+// yet acknowledged: one published after that needs a delivery of its own.
 func (f *fakeVQS) pushing(key string) *fakeMessage {
 	if key == "" {
 		return nil
 	}
 	for _, message := range f.messages {
-		if message.pushing && message.concurrencyKey == key {
+		if message.pushing && !message.done && message.concurrencyKey == key {
 			return message
 		}
 	}
@@ -497,7 +498,7 @@ func runInput(t *testing.T) []byte {
 // waitFor polls condition until it holds or a second passes.
 func waitFor(t *testing.T, condition func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(time.Second); !condition(); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); !condition(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("condition not met")
 		}
@@ -742,7 +743,7 @@ func TestStreamsRunEndToEndEncrypted(t *testing.T) {
 		return workflow.Step(ctx, sumAndDouble, input.Numbers)
 	})
 	workflow.RegisterStep(registry, sumAndDouble)
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 20*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	go deliverAll(ctx, t, queue, Flow(world, registry))
 
@@ -843,7 +844,7 @@ func TestRunInputSurvivesReplay(t *testing.T) {
 		hook := workflow.CreateHook[string](ctx, workflow.HookOptions{Token: fmt.Sprintf("mailbox:%d", input.ChatID)})
 		return hook.Next(ctx)
 	})
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 20*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	go deliverAll(ctx, t, queue, Flow(world, registry))
 
@@ -1048,7 +1049,8 @@ func latestDeployment(ctx context.Context, token, project, team string) (string,
 	return answer.Deployments[0].UID, nil
 }
 
-type lockedInput struct{ Hold time.Duration }
+// lockedInput holds the lock until the hook Token is resumed.
+type lockedInput struct{ Token string }
 
 type lockedOutput struct {
 	FencingToken uint64
@@ -1058,9 +1060,9 @@ type lockedOutput struct {
 func (lockedInput) Workflow(lockedOutput) {}
 
 // TestLocksAndRateLimitsRunEndToEnd runs two workflows that each take a slot
-// of one rate limit and then hold one lock for a while, so the second of
-// them waits for the rate limit's next slot and for the first to give the
-// lock back, which hands the slot on.
+// of one rate limit and then hold one lock until the other waits for it, so
+// the second of them waits for the rate limit's next slot and for the first
+// to give the lock back, which hands the slot on.
 func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 	all, queue, backend := newWorlds(t, 1)
 	world := all[0]
@@ -1074,7 +1076,7 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 		if err != nil {
 			return lockedOutput{}, err
 		}
-		if err := workflow.Sleep(ctx, input.Hold); err != nil {
+		if _, err := workflow.CreateHook[bool](ctx, workflow.HookOptions{Token: input.Token}).Next(ctx); err != nil {
 			return lockedOutput{}, err
 		}
 		release, err := slot.Release(ctx)
@@ -1088,15 +1090,42 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 	go deliverAll(ctx, t, queue, Flow(world, registry))
 
 	var runs []*workflow.Run[lockedOutput]
-	for range 2 {
-		run, err := workflow.Start(ctx, lockedInput{Hold: time.Second})
+	holds := []string{"locks:first", "locks:second"}
+	for _, token := range holds {
+		run, err := workflow.Start(ctx, lockedInput{Token: token})
 		if err != nil {
 			t.Fatal(err)
 		}
 		runs = append(runs, run)
 	}
+	waiting := func() bool {
+		for _, run := range runs {
+			events, _ := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+			for _, event := range events.Data {
+				var created protocol.LockCreatedData
+				if event.EventType == worlds.EventTypeLockCreated && protocol.Unmarshal(event.Data, &created) == nil && created.RetryAt != nil {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for !waiting() {
+		if ctx.Err() != nil {
+			t.Fatal("no run waited for the lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var resumes sync.WaitGroup
+	for _, token := range holds {
+		resumes.Go(func() {
+			if err := workflow.ResumeHookWithRetries(ctx, token, true, 3000, 10*time.Millisecond); err != nil {
+				t.Errorf("resume %s: %v", token, err)
+			}
+		})
+	}
+	resumes.Wait()
 	tokens := map[uint64]bool{}
-	waited := false
 	for _, run := range runs {
 		output, err := run.Value(ctx)
 		events, _ := world.EventsList(context.Background(), worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
@@ -1107,18 +1136,9 @@ func TestLocksAndRateLimitsRunEndToEnd(t *testing.T) {
 			t.Fatalf("output = %+v err=%v, want a released slot", output, err)
 		}
 		tokens[output.FencingToken] = true
-		for _, event := range events.Data {
-			var created protocol.LockCreatedData
-			if event.EventType == worlds.EventTypeLockCreated && protocol.Unmarshal(event.Data, &created) == nil && created.RetryAt != nil {
-				waited = true
-			}
-		}
 	}
 	if len(tokens) != 2 {
 		t.Fatalf("fencing tokens = %v, want one per run", tokens)
-	}
-	if !waited {
-		t.Fatal("no run waited for the lock")
 	}
 	if backend.count("POST v5/runs/:id/events/lock_created") == 0 || backend.count("POST v5/runs/:id/events/rate_created") == 0 {
 		t.Fatal("no lock or rate limit call was written")
@@ -1167,7 +1187,7 @@ func TestRunIDsMatchWorldVercel(t *testing.T) {
 }
 
 func TestResolveLatestDeploymentID(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	all, _, _ := newWorlds(t, 1)
 	world := all[0]

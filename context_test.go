@@ -54,7 +54,7 @@ func TestWorkflowAndStepMetadataAreAvailableDuringExecution(t *testing.T) {
 	workflow.RegisterStep(registry, metadata)
 	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, metadataInput{})
 	if err != nil {

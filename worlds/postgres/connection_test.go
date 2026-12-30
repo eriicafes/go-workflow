@@ -115,7 +115,7 @@ func TestDirectConnectionString(t *testing.T) {
 	world := testWorld(t, pool, Config{DirectConnectionString: url + separator + "pool_max_conns=2&application_name=" + schema})
 	_, release := world.notifier.wait(channelRuns, "wrun_1")
 	defer release()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		var listening int
 		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE application_name = $1 AND query LIKE 'LISTEN%'`, schema).Scan(&listening); err != nil {
 			t.Fatal(err)
