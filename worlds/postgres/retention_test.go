@@ -363,21 +363,23 @@ func TestRetentionSettings(t *testing.T) {
 	}
 }
 
-func TestWorkersExpireRuns(t *testing.T) {
+func TestRetentionLoopExpiresRuns(t *testing.T) {
 	url, schema := testSchema(t)
 	pool := testPool(t, url, schema)
 	world := testWorld(t, pool, Config{})
 	done := retentionRun(t, world, "worker")
 	complete(t, world, done)
-	// Let the retention pass, since the workers check once at start and
-	// then every minute.
-	time.Sleep(20 * time.Millisecond)
 
-	openWorld(t, pool, Config{Executor: worlds.Functions{}, DataRetention: time.Millisecond})
+	retaining := testWorld(t, pool, Config{DataRetention: time.Millisecond})
+	ctx, stop := context.WithCancel(context.Background())
+	var group sync.WaitGroup
+	group.Go(func() { retaining.retentionLoop(ctx, 100*time.Millisecond) })
+	defer group.Wait()
+	defer stop()
 	deadline := time.Now().Add(10 * time.Second)
 	for !purgedData(t, world, done) {
 		if time.Now().After(deadline) {
-			t.Fatal("the workers did not delete the finished run's data")
+			t.Fatal("the loop did not delete the finished run's data")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -536,4 +538,60 @@ func sweptRun(t *testing.T) (*World, worlds.RunID) {
 		t.Fatal("the run was not deleted")
 	}
 	return world, runID
+}
+
+// Each tick is swept once, by one of the app's Worlds, whatever their
+// deployments, and a sweep job another process left is swept too.
+func TestRetentionSweepsEachTickOnce(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	url, schema := testSchema(t)
+	pool := testPool(t, url, schema)
+	clock := newTestClock()
+	worlds := []*World{
+		testWorld(t, pool, Config{DataRetention: time.Hour, Now: clock.Now}),
+		testWorld(t, pool, Config{DataRetention: time.Hour, Now: clock.Now, DeploymentID: "v2"}),
+	}
+	tick := time.Now().Truncate(retentionInterval)
+	sweep := func(tick time.Time) {
+		t.Helper()
+		var group sync.WaitGroup
+		for _, world := range worlds {
+			group.Go(func() {
+				if err := world.sweep(ctx, tick); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		group.Wait()
+		var jobs int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM _private_jobs`).Scan(&jobs); err != nil {
+			t.Fatal(err)
+		}
+		if jobs != 0 {
+			t.Fatalf("sweep jobs left = %d, want none", jobs)
+		}
+	}
+	first := retentionRun(t, worlds[0], "first")
+	complete(t, worlds[0], first)
+	clock.add(time.Hour)
+	sweep(tick)
+	if !purgedData(t, worlds[0], first) {
+		t.Fatal("the tick's sweep left the run's data")
+	}
+
+	second := retentionRun(t, worlds[0], "second")
+	complete(t, worlds[0], second)
+	clock.add(time.Hour)
+	sweep(tick)
+	if purgedData(t, worlds[0], second) {
+		t.Fatal("a tick was swept twice")
+	}
+	if err := worlds[1].jobs.AddCron(ctx, worlds[1].appPrefix+retentionTask, tick.Add(time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	sweep(tick)
+	if !purgedData(t, worlds[0], second) {
+		t.Fatal("the job another process added was not swept")
+	}
 }

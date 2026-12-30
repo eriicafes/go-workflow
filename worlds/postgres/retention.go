@@ -17,8 +17,11 @@ import (
 )
 
 const (
-	// retentionInterval is how often Worker enforces the retentions.
-	retentionInterval = time.Minute
+	// retentionInterval is how often the retentions are enforced.
+	retentionInterval = 5 * time.Minute
+	// retentionTask names the sweep's Graphile Worker task, after the app's
+	// job prefix, which its deployments share.
+	retentionTask = "retention_sweep"
 	// expireBatch is the most runs one query finds due.
 	expireBatch = 100
 	// dataRetentionEnv and metadataRetentionEnv are the environment
@@ -28,20 +31,43 @@ const (
 	metadataRetentionEnv = "WORKFLOW_POSTGRES_METADATA_RETENTION_DAYS"
 )
 
-// retentionLoop enforces the retentions every retentionInterval until ctx
-// is done.
-func (w *World) retentionLoop(ctx context.Context) {
-	timer := time.NewTimer(0)
-	defer timer.Stop()
+// retentionLoop enforces the retentions each time the clock reaches a
+// multiple of interval, until ctx is done, as the Workflow SDK's Graphile
+// Worker cron does. A tick missed is not made up: the next takes whatever is
+// due by then.
+func (w *World) retentionLoop(ctx context.Context, interval time.Duration) {
 	for {
+		next := time.Now().Truncate(interval).Add(interval)
+		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
 		case <-timer.C:
 		}
-		w.expireDue(ctx)
-		timer.Reset(retentionInterval)
+		if err := w.sweep(ctx, next); err != nil && ctx.Err() == nil {
+			slog.Warn("workflow/postgres: retention sweep failed", "error", err)
+		}
 	}
+}
+
+// sweep adds the sweep job of tick, unless another process of the app has,
+// and enforces the retentions if it claims a sweep job, which one process
+// does. The job is not tried again: that would only overlap the next one.
+func (w *World) sweep(ctx context.Context, tick time.Time) error {
+	task := w.appPrefix + retentionTask
+	if err := w.jobs.AddCron(ctx, task, tick); err != nil {
+		return err
+	}
+	jobs, err := w.jobs.Claim(ctx, task, 1)
+	if err != nil || len(jobs) == 0 {
+		return err
+	}
+	w.expireDue(ctx)
+	settleCtx, stop := settling(ctx)
+	defer stop()
+	_, err = w.jobs.Complete(settleCtx, jobs[0])
+	return err
 }
 
 // expireDue deletes the data that is due, then calls runs.expire, through

@@ -92,6 +92,27 @@ func (q *Queue) Add(ctx context.Context, db Querier, job NewJob) (id int64, payl
 	return id, []byte(held), nil
 }
 
+// AddCron adds the job of a cron task's tick, with one attempt, unless this
+// tick or a later one was added before, as Graphile Worker's cron does.
+func (q *Queue) AddCron(ctx context.Context, task string, tick time.Time) error {
+	payload, err := json.Marshal(map[string]any{"_cron": map[string]any{"ts": tick.UTC().Format("2006-01-02T15:04:05.000Z"), "backfilled": false}})
+	if err != nil {
+		return err
+	}
+	_, err = q.pool.Exec(ctx, q.q(`WITH tick AS (
+			INSERT INTO graphile_worker._private_known_crontabs AS known (identifier, known_since, last_execution) VALUES ($1, $2, $2)
+			ON CONFLICT (identifier) DO UPDATE SET last_execution = excluded.last_execution
+			WHERE known.last_execution IS NULL OR known.last_execution < excluded.last_execution
+			RETURNING known.identifier, known.last_execution
+		)
+		SELECT graphile_worker.add_job(identifier => tick.identifier, payload => $3::text::json, run_at => tick.last_execution, max_attempts => 1) FROM tick`),
+		task, tick, string(payload))
+	if err != nil {
+		return fmt.Errorf("graphile: add cron job: %w", err)
+	}
+	return nil
+}
+
 // Job is a job a worker holds the lock of.
 type Job struct {
 	ID int64

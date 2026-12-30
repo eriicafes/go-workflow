@@ -294,8 +294,10 @@ its streams' chunks are deleted, leaving each stream empty and closed. The run's
   `worlds.ErrEntityConflict`. Writes and closes of its streams are dropped,
   and reads find the run missing.
 
-The World rules decide what to delete and when. Each World with workers finds the
-runs with something due, at start and then every minute, 100 at a time: data
+The World rules decide what to delete and when. Every 5 minutes, as Graphile
+Worker's cron does, the Worlds with workers and a retention add one
+`<JobPrefix>retention_sweep` job between them, and the one that claims it finds
+the runs with something due, 100 at a time: data
 past `DataRetention`, hooks past their token retention, and runs past
 `MetadataRetention`. It deletes what is due for each run in its own
 transaction, releasing what a run still holds before deleting it.

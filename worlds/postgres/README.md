@@ -69,8 +69,6 @@ version its own way.
 - **A step retried in place starts its `Attempt` over,** where world-postgres
   counts on, so that a step retried many times on one message is not failed by
   the runtime's limit of 48 deliveries.
-- **Retention runs in each World with workers, every minute,** rather than as a
-  Graphile Worker cron task every 5 minutes.
 - **A purge removes the payloads from each event's data** and keeps the rest of
   it, where world-postgres clears the whole column.
 - **A run ID that names a run created without a start hook is refused** when

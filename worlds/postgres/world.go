@@ -406,7 +406,7 @@ func open(openCtx context.Context, pool *pgxpool.Pool, config Config) (*World, e
 	})
 	world.workers.Go(func() { world.maintain(ctx) })
 	if world.dataRetention > 0 || world.limits.MetadataRetention > 0 {
-		world.workers.Go(func() { world.retentionLoop(ctx) })
+		world.workers.Go(func() { world.retentionLoop(ctx, retentionInterval) })
 	}
 	return world, nil
 }
