@@ -10,7 +10,7 @@ the recorded result.
 
 ## Calling a step
 
-Write a named function and call it from a runner with `workflow.Step`:
+Write a named function and call it from a workflow with `workflow.Step`:
 
 ```go
 func findSources(ctx context.Context, topic string) ([]string, error) {
@@ -30,49 +30,80 @@ return Result{Sources: sources}, nil
 A step function takes a context and one input, and returns an output and an
 error. Its input and output must be JSON-encodable. Use `struct{}` when either is empty.
 
-The first call suspends the runner. The flow delivery then runs the step
+## Registering steps
+
+Mark every step a workflow calls with `//use:step` in its doc comment,
+with `maxRetries=N` to change how often it retries.
+The [`workflow` command](/docs/tooling/codegen) registers it with
+`workflow.RegisterStep` in the build of the binary, and `workflow.Registered()`
+holds it in every World that executes the run:
+
+```go
+//use:step
+func findSources(ctx context.Context, topic string) ([]string, error) { ... }
+
+//use:step maxRetries=0
+func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
+```
+
+A step is named by its function's name. A step the registry doesn't hold
+fails as fatal when it runs. A step that directives cannot mark, such as a
+method, is registered by hand, here in the default registry:
+
+```go
+workflow.RegisterStep(nil, payments.charge, workflow.StepOptions{MaxRetries: 0})
+```
+
+The first call suspends the workflow. The flow delivery then runs the step
 itself, or queues a step delivery for it, and replay continues with its
 recorded output once it finishes. To start work without waiting, use
 `workflow.Background`. See [Concurrency](/docs/concurrency).
 
 ## Running steps inline
 
-When the runner waits for a result and nothing else is recorded, the flow
+When the workflow waits for a result and nothing else is recorded, the flow
 delivery runs the new steps it declared itself, up to three at once by
-default, and queues a step delivery for each of the rest. The waiting runner
+default, and queues a step delivery for each of the rest. The waiting workflow
 does not stop: as each inline step finishes, its result is recorded and the
-runner continues from where it waited, while the others keep running. A chain
+workflow continues from where it waited, while the others keep running. A chain
 of steps that each need the previous result finishes in one delivery, with no
 queue round trip, and a `Select`, `All`, or group reacts to the first result
 as it would to a step delivery's.
 
-`workflow.SetMaxInlineSteps` sets how many steps run inline at once, from 1 to
-16, and zero turns it off:
-
-```go
-// For every delivery the worker executes.
-ctx = workflow.SetMaxInlineSteps(ctx, 0)
-
-// In a runner, for the steps declared with the returned ctx.
-ctx = workflow.SetMaxInlineSteps(ctx, 8)
-```
+The `WORKFLOW_MAX_INLINE_STEPS` environment variable sets how many steps run
+inline at once, up to 16, and zero turns it off. It applies to every delivery
+the process executes, as it does in the Workflow SDK.
 
 A step's mode is decided once, when the flow records it, and never changes. A
 step that runs inline is created by the `step_started` of its first attempt,
 with no `step_created`, so it takes two writes instead of three. A failed
 attempt that may retry is handed to a step delivery, due when the retry is.
 
-After two minutes, the delivery queues new steps instead of running them, so a
-long-running flow hands its work to other deliveries.
-`workflow.SetMaxInlineStepsDuration` sets that duration like
-`SetMaxInlineSteps` sets the limit, and zero turns inline steps off. When the
-ctx a delivery runs with has a deadline, such as a Lambda invocation's, the
-delivery also queues new steps once it is halfway to the deadline, so the
-steps it started can finish before it:
+A delivery runs steps inline within a window from its start, and stops
+starting them a margin before the window ends, so the steps it started can
+finish within it; after that it queues new steps, so a long-running flow hands
+its work to other deliveries. The window is two minutes, or, when the ctx a
+delivery runs with has a deadline such as a Lambda invocation's, five minutes
+for a deadline at least ten minutes away and ten minutes for one at least 25
+minutes away. The margin is one minute.
 
-```go
-ctx = workflow.SetMaxInlineStepsDuration(ctx, 30*time.Second)
-```
+While it waits on its inline steps, the delivery takes the events other
+writers add to the run, such as a hook's payload, from the World's push of the
+run's events when it has one, and reads the log's tail every two seconds, or
+every ten seconds while the push is up.
+
+The environment sets these, as in the Workflow SDK:
+
+| Variable | Sets |
+| --- | --- |
+| `WORKFLOW_MAX_INLINE_STEPS` | How many steps run inline at once: 3 by default, at most 16, 0 for none. |
+| `WORKFLOW_V2_TIMEOUT_MS` | The inline window, in milliseconds, in place of the one the deadline gives. |
+| `WORKFLOW_INLINE_STEP_DEADLINE_MARGIN_MS` | The margin, in milliseconds: 60000 by default. |
+| `WORKFLOW_ORCHESTRATOR_POLL_INTERVAL_MS` | How often the delivery reads the log's tail without a push, in milliseconds: 2000 by default, 0 for never. |
+| `WORKFLOW_ORCHESTRATOR_FEED_POLL_INTERVAL_MS` | How often it reads the log's tail while the push is up, in milliseconds: 10000 by default. |
+| `WORKFLOW_TURBO` | Turbo mode, on unless `0` or `false`: a run's first delivery, within 15 seconds of its start, starts the run without reading it and starts its new inline steps while their creation is written. |
+| `WORKFLOW_OPTIMISTIC_INLINE_START` | `0` or `false` turns off starting steps while their start is written, in turbo and in step deliveries. |
+| `WORKFLOW_OPTIMISTIC_BACKGROUND_START` | `1` or `true` has a step delivery's first attempt start the step while its start is written, for a step that may retry. Off by default. |
 
 If the flow dies before an inline step finishes, the next flow of the run
 finds its attempt without a result and runs another. Only one flow of a run
@@ -85,11 +116,11 @@ deliveries with a ctx deadline before that limit, or turn inline steps off.
 
 ## Writing reliable steps
 
-Pass the state a step needs through its input. Capturing runner variables in a
+Pass the state a step needs through its input. Capturing workflow variables in a
 closure hides that state from the event log. The [analyzer](/docs/tooling/analyzer)
 reports these captures.
 
-Keep workflow operations in the runner. Calling `Step` from inside a step
+Keep workflow operations in the workflow. Calling `Step` from inside a step
 returns `workflow.ErrNoWorkflow`. A step should call services and other Go
 functions directly.
 
@@ -99,35 +130,19 @@ when the service supports one.
 
 ## Retries
 
-A failed step gets three retries by default. Override that limit when needed:
+A failed step gets three retries by default. Override that limit with the
+directive's `maxRetries` option, or with `StepOptions` when the step is
+registered by hand:
 
 ```go
-receipt, err := workflow.Step(ctx, chargeCard, order, workflow.StepOptions{
-	MaxRetries: 0, // Do not retry a failed charge.
-})
-if err != nil {
-	return Result{}, err
-}
+// Do not retry a failed charge.
+//
+//use:step maxRetries=0
+func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
 ```
 
 [Errors and Retries](/docs/errors) covers retry delays, fatal errors, and
 handling errors after replay.
-
-## Inline steps
-
-Use `workflow.InlineStep` for short work that should always finish in the
-current flow delivery:
-
-```go
-orderID, err := workflow.InlineStep(ctx, newOrderID, struct{}{})
-if err != nil {
-	return Result{}, err
-}
-```
-
-The result is recorded without a separate step delivery. See
-[Inline Steps](/docs/inline-steps) for choosing suitable work and how retries
-behave.
 
 ## Step metadata
 
@@ -149,9 +164,9 @@ values.
 ## Step context
 
 A step can use ordinary Go I/O, `time.Now`, and randomness. It can also access
-[streams](/docs/streams) and use [Client operations](/docs/runs), such as
+[streams](/docs/streams) and use the [run operations](/docs/runs), such as
 starting a run or [resuming a hook](/docs/hooks). These operations use the
-World recording the run unless `workflow.NewContext` supplies another Client.
+World recording the run unless `workflow.NewContext` supplies another.
 
 Pass the step's context to I/O so work can stop cooperatively. See
 [Cancellation](/docs/cancellation) for cancelling steps and how that differs
@@ -206,8 +221,10 @@ Each step attempt also records how long its code ran in the
 `workflow.step.status` set to `ok` or `error`. It uses the global meter
 provider, so set one with `otel.SetMeterProvider` to export it.
 
-A step runs with the context the runner passed to it. So a span context the
-runner puts in that context becomes the parent of the step's span, and the
+A step runs with the context the workflow passed to it. So a span context the
+workflow puts in that context becomes the parent of the step's span, and the
 step's own instrumented I/O nests under it. Rebuild the span context the same
-way on every replay, for example from a trace context recorded in an
-[inline step](#inline-steps).
+way on every replay, for example from a trace context recorded in a step.
+Only a step's first attempt, when the flow delivery runs it inline, runs under
+the workflow's span: an attempt a step delivery runs is under that delivery's
+span.

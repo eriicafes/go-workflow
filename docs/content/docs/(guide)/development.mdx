@@ -1,22 +1,21 @@
 ---
 title: "Development Loop"
-description: "Reloads, runner checks, and the web UI in one local setup."
+description: "Reloads, workflow checks, and the web UI in one local setup."
 icon: RefreshCw
 ---
 
 During development, run everything in one process: the application, the
-worker that executes deliveries, and the World's HTTP handler mounted next to
-your routes. [go-dev](https://github.com/eriicafes/go-dev) runs and reloads
+worker that executes deliveries, and the World served next to your routes. [go-dev](https://github.com/eriicafes/go-dev) runs and reloads
 that process, and the [`workflowdev`](/docs/tooling/dev) package adds the Workflow
-SDK web UI and the workflow analyzer to it.
+SDK web UI, the code generator, and the workflow analyzer to it.
 
 ```
 ┌─────────────────────────────────────────────┐
 │ cmd/app  :8080                              │
 │                                             │
-│   /reports        workflow.NewClient(world) │
-│   /v1/workflow/*  postgresworld.HTTP(world) │
-│   goroutine       postgresworld.Worker(...) │
+│   /reports        workflow.Start            │
+│   /v1/workflow/*  remoteworld.Serve(world)  │
+│   background      executes deliveries       │
 └──────────────────────▲──────────────────────┘
                        │ /v1/workflow/rpc
             ┌──────────┴──────────┐
@@ -31,12 +30,12 @@ SDK web UI and the workflow analyzer to it.
 
 ### Install the tools
 
-The web UI needs the Workflow SDK CLI and the go-workflow World adapter,
+The web UI needs the Workflow SDK CLI and world-remote,
 installed in the directory go-dev runs from:
 
 ```sh
 go get github.com/eriicafes/go-dev
-npm install --save-dev workflow go-workflow
+npm install --save-dev workflow @eriicafes/workflow-world-remote
 ```
 
 </Step>
@@ -45,10 +44,13 @@ npm install --save-dev workflow go-workflow
 
 ### Run the World in the application
 
-The application opens the World, runs the worker in a goroutine, and uses the
-World directly through `workflow.NewClient`. No network hop sits between the
-application and the World. The World's HTTP handler is mounted on the
-application's own mux under `/v1/workflow/`, so the web UI can reach it.
+The application opens the World, which executes deliveries in the
+background, and uses the World directly, with no network hop between them. The World runs every
+workflow the imported `workflows` package registers, from
+`workflow.Registered()`. `remoteworld.Serve` serves the World on the
+application's own mux under `/v1/workflow`, so the web UI can reach it with the
+token `WORKFLOW_REMOTE_TOKEN` holds, and
+`postgresworld.Handler`, mounted at `worldkit.BasePath`, serves webhooks.
 
 ```go
 // cmd/app/main.go
@@ -58,26 +60,21 @@ func main() {
 	ctx := context.Background()
 
 	world, err := postgresworld.Open(ctx, postgresworld.Config{
-		BaseURL: "http://localhost:8080/v1/workflow",
-		URL:     os.Getenv("DATABASE_URL"),
+		Executor:         workflow.Registered(),
+		PublicURL:        "http://localhost:8080",
+		ConnectionString: os.Getenv("DATABASE_URL"),
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer world.Close()
 
-	runners := worlds.Runners(workflow.Use(flows.GenerateReport))
-	go func() {
-		if err := postgresworld.Worker(ctx, world, runners); err != nil {
-			log.Printf("workflow worker stopped: %v", err)
-		}
-	}()
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /reports", createReport)
-	mux.Handle("/v1/workflow/", postgresworld.HTTP(world))
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+	mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()))
 
-	handler := workflow.Middleware(mux, workflow.NewClient(world))
+	handler := workflow.Middleware(mux, world)
 	log.Fatal(http.ListenAndServe(":8080", handler))
 }
 
@@ -94,8 +91,8 @@ func createReport(w http.ResponseWriter, r *http.Request) {
 ```
 
 For a database-free loop, use the [local World](/docs/worlds/local) the same way:
-`localworld.Open`, `world.Prepare(ctx)`, and mount `localworld.HTTP(world)`.
-The local World delivers work in-process, so it needs no worker goroutine.
+`localworld.Open`, then mount `remoteworld.Serve(world)` and
+`localworld.Handler(world, workflow.registered())`.
 
 </Step>
 
@@ -105,7 +102,7 @@ The local World delivers work in-process, so it needs no worker goroutine.
 
 The dev command runs the application, reloads it when `cmd` or
 `workflows` change, and runs the web UI alongside it, connected to the
-handler mounted in the application:
+World the application serves:
 
 ```go
 // cmd/dev/main.go
@@ -119,7 +116,7 @@ import (
 func main() {
 	session := dev.New()
 	err := session.Run(dev.Cmd{
-		Run:        dev.Package("./cmd/app"),
+		Run:        workflowdev.Package("./cmd/app"),
 		Prepare:    dev.Hooks(workflowdev.Check("./...")),
 		Watch:      dev.Values("cmd", "workflows"),
 		ServerAddr: ":8080",
@@ -132,25 +129,32 @@ func main() {
 }
 ```
 
+The application and the web UI both read `WORKFLOW_REMOTE_TOKEN`, and the served
+World refuses every request without it:
+
 ```sh
+export WORKFLOW_REMOTE_TOKEN=dev-secret
 go run ./cmd/dev
 ```
 
 - **`workflowdev.Web(baseURL)`** runs `npx workflow web --noBrowser` with
-  `WORKFLOW_TARGET_WORLD=go-workflow/world-http` and
-  `WORKFLOW_HTTP_BASE_URL=baseURL`, so the web UI reads runs from the
+  `WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote` and
+  `WORKFLOW_REMOTE_URL=baseURL`, so the web UI reads runs from the
   application's World.
-- **`workflowdev.Check("./...")`** runs the analyzer before every start or
-  reload (see [below](#_4-check-runners-on-every-reload)).
+- **`workflowdev.Package("./cmd/app")`** builds the application on every start
+  or reload with the registration of the functions its directives mark, as the
+  [`workflow` command](/docs/tooling/codegen) does.
+- **`workflowdev.Check("./...")`** runs the analyzer before each build (see
+  [below](#_4-check-workflow-functions-on-every-reload)).
 
 </Step>
 
 <Step>
 
-### Check runners on every reload
+### Check workflow functions on every reload
 
 The `Prepare` hook above runs the [analyzer](/docs/tooling/analyzer) before go-dev
-starts or reloads the application. A runner that starts a goroutine, calls
+starts or reloads the application. A workflow that starts a goroutine, calls
 `time.Now`, or does I/O outside a step stops the reload with the diagnostic,
 before the broken code can record events.
 
@@ -175,30 +179,39 @@ event log.
 To run the web UI by hand instead of through go-dev:
 
 ```sh
-export WORKFLOW_TARGET_WORLD=go-workflow/world-http
-export WORKFLOW_HTTP_BASE_URL=http://localhost:8080/v1/workflow
+export WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote
+export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
+export WORKFLOW_REMOTE_TOKEN=dev-secret
 npx workflow web
 ```
 
-The web UI talks to the World through the [world-http adapter](/docs/tooling/world-http).
+The web UI talks to the World through [world-remote](/docs/tooling/world-remote).
 
 <Callout type="warn">
-Mounting `HTTP(world)` exposes the unauthenticated RPC endpoint on the
-application's port. That's fine on your machine. In production, keep it off
-public routes or [protect the client endpoints](/docs/worlds#protecting-the-client-endpoints).
+Whoever has the token can read and change every run. In production, use a real
+secret and keep the served World off public routes. See
+[Protecting a served World](/docs/worlds#protecting-a-served-world).
 </Callout>
 
 </Step>
 </Steps>
 
+## Apps that don't open a World
+
+An app of API functions, such as the Go functions of a Next.js project, has no
+process that stays running to execute deliveries.
+[`workflowdev.Local`](/docs/tooling/dev#local) runs its workflows on a Local
+World in a process of its own, which the app connects to with
+`remoteworld.Connect`.
+
 ## Splitting later
 
-Nothing here ties you to one process. When you deploy, the same runners and
+Nothing here ties you to one process. When you deploy, the same workflow functions and
 workflow types work with a separate worker, a queue-triggered function, or
 several application instances sharing one World. See
 [Application and Worker](/docs/deployment).
 
 ## Testing
 
-For automated tests, use the [in-memory test World](/docs/worlds/testworld) instead.
+For automated tests, open the local World in each test's temporary directory.
 See [Testing](/docs/testing).

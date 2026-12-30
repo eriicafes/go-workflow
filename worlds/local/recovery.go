@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // bootedAt is when this process loaded the package. A step started before
@@ -24,12 +25,12 @@ const orphanedStepMessage = "The process running this step exited before it fini
 const maxBackstopDelay = 2147483647 * time.Millisecond
 
 // recoverActiveRuns queues every active run of the World's own tag again:
-// the queue is in memory, so a restart lost
-// every message a run had queued. A run's steps that were running inline in
-// a previous process are released first, its recovery flow sends again its
-// step messages and wait timers, and each of its open waits due within the
-// longest timer gets a backstop wake. Recovery assumes no other live process
-// runs workflows on the directory and tag.
+// the queue is in memory, so a restart lost every message a run had queued.
+// A run's steps that were running inline in a previous process are released
+// first, its recovery flow sends again its step messages and wait timers,
+// and each of its open waits due within the longest timer gets a backstop
+// wake. Recovery assumes no other live process runs workflows on the
+// directory and tag.
 func (w *World) recoverActiveRuns(ctx context.Context) error {
 	var runs []runRecord
 	if err := w.read(ctx, func(s *store) error {
@@ -41,9 +42,10 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 	}
 	for _, run := range runs {
 		if err := w.releaseOrphanedSteps(ctx, run.RunID); err != nil {
-			log.Printf("workflow/local: release orphaned steps of run %s: %v", run.RunID, err)
+			slog.Warn("workflow/local: release orphaned steps failed", "runId", run.RunID, "error", err)
 		}
-		flow := worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: run.SpecVersion, Recovery: true}
+		flow := runMessage(run, worlds.QueueOptions{})
+		flow.Message.WorkflowInvoke.Recovery = true
 		if _, err := w.Queue(ctx, flow); err != nil {
 			return err
 		}
@@ -65,33 +67,13 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 			if !ok {
 				continue
 			}
-			due := now.Add(delay)
-			wake := worlds.QueueInput{RunID: run.RunID, WorkflowName: run.WorkflowName, DeploymentID: run.DeploymentID, RunSpecVersion: run.SpecVersion, NotBefore: &due, IdempotencyKey: fmt.Sprintf("recovery-wait:%s:%s:%d", run.RunID, wait.WaitID, resumeAt.UnixMilli())}
+			wake := runMessage(run, worlds.QueueOptions{Delay: delay, IdempotencyKey: fmt.Sprintf("recovery-wait:%s:%s:%d", run.RunID, wait.WaitID, resumeAt.UnixMilli())})
 			if _, err := w.Queue(ctx, wake); err != nil {
-				log.Printf("workflow/local: re-arm wait %s of run %s: %v", wait.WaitID, run.RunID, err)
+				slog.Warn("workflow/local: re-arm wait failed", "runId", run.RunID, "waitId", wait.WaitID, "error", err)
 			}
 		}
 	}
 	return nil
-}
-
-// backstopWakeDelay returns the delay of a recovered wait's backstop wake:
-// until the wait is due, or none for an overdue wait. A wait due after the
-// longest timer, maxBackstopDelay, gets no wake, and ok is false: a plain
-// wake would fire early and re-arm nothing, and the run's recovery flow arms
-// that wait's timer.
-func backstopWakeDelay(resumeAt, now time.Time) (delay time.Duration, ok bool) {
-	delay = max(resumeAt.Sub(now), 0)
-	return delay, delay <= maxBackstopDelay
-}
-
-// stepOwnership is what a run's events record of a step's inline ownership.
-type stepOwnership struct {
-	name      string
-	inline    bool
-	retried   bool
-	finished  bool
-	startedAt time.Time
 }
 
 // releaseOrphanedSteps hands every step that a previous process was running
@@ -136,16 +118,16 @@ func (w *World) releaseOrphanedSteps(ctx context.Context, runID worlds.RunID) er
 				step = &stepOwnership{}
 				owned[id] = step
 				if worlds.StartCreatesStep(event.Data) {
-					var data worlds.DataStepStarted
-					_ = json.Unmarshal(event.Data, &data)
+					var data protocol.StepStartedData
+					_ = protocol.Unmarshal(event.Data, &data)
 					step.name, step.inline = data.StepName, true
 				}
 			}
 			step.startedAt = event.CreatedAt
 		case worlds.EventTypeStepCreated:
 			if step == nil {
-				var data worlds.DataStepCreated
-				_ = json.Unmarshal(event.Data, &data)
+				var data protocol.StepCreatedData
+				_ = protocol.Unmarshal(event.Data, &data)
 				owned[id] = &stepOwnership{name: data.StepName, inline: data.Inline}
 			}
 		case worlds.EventTypeStepRetrying:
@@ -169,11 +151,11 @@ func (w *World) releaseOrphanedSteps(ctx context.Context, runID worlds.RunID) er
 		}
 		// The event names the step and its error alone, so the step retries
 		// at once.
-		data, err := json.Marshal(worlds.DataStepResult{StepName: step.name, Error: payload})
+		data, err := protocol.Marshal(protocol.StepResultData{StepName: step.name, Error: payload})
 		if err != nil {
 			return err
 		}
-		_, err = w.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeStepRetrying, CorrelationID: string(id), Data: data, SpecVersion: run.SpecVersion}})
+		_, err = w.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeStepRetrying, CorrelationID: string(id), Data: data, SpecVersion: run.SpecVersion}})
 		// The step finished between the read and this write: nothing to
 		// release.
 		if err != nil && !errors.Is(err, worlds.ErrEntityConflict) && !errors.Is(err, worlds.ErrStepNotFound) && !is[*worlds.RunExpiredError](err) {
@@ -181,6 +163,36 @@ func (w *World) releaseOrphanedSteps(ctx context.Context, runID worlds.RunID) er
 		}
 	}
 	return nil
+}
+
+// stepOwnership is what a run's events record of a step's inline ownership.
+type stepOwnership struct {
+	name      string
+	inline    bool
+	retried   bool
+	finished  bool
+	startedAt time.Time
+}
+
+// runMessage returns an orchestrator message of run, addressed to its
+// deployment on the queue namespace it records, with opts.
+func runMessage(run runRecord, opts worlds.QueueOptions) worlds.QueueInput {
+	opts.DeploymentID, opts.SpecVersion = run.DeploymentID, run.SpecVersion
+	return worlds.QueueInput{
+		QueueName: worlds.WorkflowQueuePrefix(worlds.RunQueueNamespace(run.ExecutionContext)) + run.WorkflowName,
+		Message:   worlds.QueuePayload{WorkflowInvoke: &worlds.WorkflowInvokePayload{RunID: run.RunID, RunSpecVersion: run.SpecVersion}},
+		Opts:      opts,
+	}
+}
+
+// backstopWakeDelay returns the delay of a recovered wait's backstop wake:
+// until the wait is due, or none for an overdue wait. A wait due after the
+// longest timer, maxBackstopDelay, gets no wake, and ok is false: a plain
+// wake would fire early and re-arm nothing, and the run's recovery flow arms
+// that wait's timer.
+func backstopWakeDelay(resumeAt, now time.Time) (delay time.Duration, ok bool) {
+	delay = max(resumeAt.Sub(now), 0)
+	return delay, delay <= maxBackstopDelay
 }
 
 // orphanedStepError returns the error payload a released step's attempt

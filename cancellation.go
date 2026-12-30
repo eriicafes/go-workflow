@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/eriicafes/go-workflow/worlds/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 )
 
 // WithCancel creates a durable cancellation context in workflow context.
@@ -22,9 +22,9 @@ func WithCancel(ctx context.Context) (context.Context, func() error, error) {
 func WithCancelCause(ctx context.Context) (context.Context, func(error) error, error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return nil, nil, ErrNoWorkflow
+		return nil, nil, noWorkflow("WithCancelCause", inWorkflowCode)
 	}
-	return core.NewCancelContext(ctx, execution)
+	return runtime.NewCancelContext(ctx, execution)
 }
 
 // WithTimeout creates a durable cancellation context that is cancelled after duration.
@@ -42,7 +42,7 @@ func WithTimeoutCause(ctx context.Context, duration time.Duration, cause error) 
 }
 
 // WithDeadline creates a durable cancellation context that is cancelled at deadline.
-// Expiry sets context.Cause to context.DeadlineExceeded; manual cancellation uses
+// Expiry sets context.Cause to context.DeadlineExceeded. Manual cancellation uses
 // context.Canceled. Cancellation affects steps and timers using the context, and
 // does not cancel runs. It returns ErrNoWorkflow outside workflow context.
 func WithDeadline(ctx context.Context, deadline time.Time) (context.Context, func() error, error) {
@@ -78,11 +78,10 @@ func CancelFunc(ctx context.Context) (func() error, bool) {
 	if _, ok := stepExecutionFromContext(ctx); !ok {
 		return nil, false
 	}
-	for _, ref := range core.CancellationReferences(ctx) {
+	for _, ref := range runtime.CancellationReferences(ctx) {
 		if ref.CanCancel {
 			return func() error {
-				_, err := core.CancelContext(context.WithoutCancel(ctx), ref, context.Canceled)
-				return err
+				return runtime.CancelContext(context.WithoutCancel(ctx), ref, context.Canceled)
 			}, true
 		}
 	}
@@ -96,5 +95,5 @@ func CancelAny(ctx context.Context, sources ...context.Context) context.Context 
 	if !ok {
 		return ctx
 	}
-	return core.CombineCancelContexts(ctx, execution, sources...)
+	return runtime.CombineCancelContexts(ctx, execution, sources...)
 }

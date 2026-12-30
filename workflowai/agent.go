@@ -25,9 +25,7 @@ import (
 type WorkflowAgentOptions struct {
 	// ID identifies the agent.
 	ID string
-	// Model is the language model the agent calls. The agent is built in
-	// workflow context, and every replay and step delivery of the run builds
-	// it again, so the model never crosses a step boundary.
+	// Model is the language model the agent calls.
 	Model provider.LanguageModel
 	// Instructions is the system prompt.
 	Instructions string
@@ -57,9 +55,7 @@ type WorkflowAgentOptions struct {
 	// DefaultDownload, as the Workflow SDK downloads them by default.
 	Download ai.DownloadFunction
 	// Telemetry records OpenTelemetry spans through go-ai's telemetry
-	// integrations. A call's spans form one trace: its root span starts and
-	// ends in an inline step at the start of the call, and every step the
-	// call starts gets its trace context through ctx. Nil records nothing.
+	// integrations. Nil records nothing.
 	Telemetry *telemetry.Options
 	// Timeout limits how long the model calls of a Stream or Generate call
 	// run, counted durably from the start of the call. When it passes, the
@@ -82,17 +78,17 @@ type WorkflowAgentOptions struct {
 	// NeedsApproval as ToolCallOptions.Context.
 	ToolsContext map[string]any
 	// ToolApprovalSecret names the environment variable holding the secret
-	// that signs tool approval requests with HMAC, so an approval response
-	// only executes a call the agent asked approval for with the same input.
+	// that signs tool approval requests. Nil leaves them unsigned.
 	// Use at least 32 random bytes, the same in every process that runs the
 	// workflow. Changing it invalidates pending approvals.
 	ToolApprovalSecret *ToolApprovalSecret
 	// ToolApproval decides the approval of every tool call, in place of
-	// ToolApprovals and the tools' NeedsApproval. ToolApprovals decides the
-	// approval of the calls of the tools it names, in place of their
-	// NeedsApproval. A call they approve runs without asking the user, and a
-	// call they deny is reported to the model as denied.
-	ToolApproval  ToolApprovalFunc
+	// ToolApprovals and the tools' NeedsApproval. A call it approves runs
+	// without asking the user, and a call it denies is reported to the model
+	// as denied.
+	ToolApproval ToolApprovalFunc
+	// ToolApprovals decides, as ToolApproval does, the approval of the calls
+	// of the tools it names, in place of their NeedsApproval.
 	ToolApprovals map[string]ToolApprovalFunc
 	// PrepareCall changes the settings of each Stream and Generate call
 	// before the loop starts.
@@ -124,13 +120,17 @@ type CallOptions struct {
 	Telemetry           *telemetry.Options
 	StopWhen            []StopCondition
 	ToolApprovalSecret  *ToolApprovalSecret
-	// ToolApproval and ToolApprovals replace the agent's when either is set.
-	ToolApproval  ToolApprovalFunc
+	// ToolApproval replaces the agent's ToolApproval and ToolApprovals when
+	// set.
+	ToolApproval ToolApprovalFunc
+	// ToolApprovals replaces the agent's ToolApproval and ToolApprovals when
+	// set.
 	ToolApprovals map[string]ToolApprovalFunc
-	// RuntimeContext and ToolsContext replace the agent's.
+	// RuntimeContext replaces the agent's.
 	RuntimeContext any
-	ToolsContext   map[string]any
-	PrepareStep    PrepareStepFunc
+	// ToolsContext replaces the agent's.
+	ToolsContext map[string]any
+	PrepareStep  PrepareStepFunc
 	Callbacks
 
 	// Transform rewrites the provider chunks of each streamed model call, in
@@ -144,10 +144,8 @@ type CallOptions struct {
 	Include *ai.IncludeOptions
 
 	// Writer names the run stream that receives the ModelCallStreamParts of
-	// a Stream. Nil writes the run's default stream. Streams can only be
-	// opened in step context, so the steps that write open it with
-	// workflow.Writer. Generate does not write.
-	Writer *workflow.WriterOption
+	// a Stream. Nil writes the run's default stream. Generate does not write.
+	Writer *workflow.WriterOptions
 	// SendFinish writes a finish part before closing the Writer's stream.
 	// Nil sends it.
 	SendFinish *bool
@@ -161,9 +159,8 @@ type CallOptions struct {
 
 // PrepareCallFunc changes the settings of a Stream or Generate call. It runs
 // in workflow context once, before approved calls resume and before the
-// first model call. It can call
-// workflow.Step or workflow.InlineStep to record side effects and external
-// reads, so replays don't repeat them.
+// first model call. It records side effects and external reads with
+// workflow.Step.
 type PrepareCallFunc func(ctx context.Context, options PrepareCallOptions) (PrepareCallResult, error)
 
 // PrepareCallOptions holds the settings of a call: the agent's
@@ -202,9 +199,8 @@ type PrepareCallResult struct {
 }
 
 // PrepareStepFunc changes the settings of the next model call. It runs in
-// workflow context before every step. It can call
-// workflow.Step or workflow.InlineStep to record side effects and external
-// reads, so replays don't repeat them.
+// workflow context before every step. It records side effects and external
+// reads with workflow.Step.
 type PrepareStepFunc func(ctx context.Context, info PrepareStepInfo) (PrepareStepResult, error)
 
 // PrepareStepInfo describes the step about to run.
@@ -214,22 +210,26 @@ type PrepareStepInfo struct {
 	Messages       []ModelMessage
 	Model          provider.LanguageModel
 	RuntimeContext any
-	// Instructions and InstructionMessages are the instructions in effect,
-	// and InitialInstructions and InitialMessages the call's instructions
-	// and messages before any step changed them.
-	Instructions        string
+	// Instructions are the instructions in effect.
+	Instructions string
+	// InstructionMessages are the instructions in effect, as messages.
 	InstructionMessages []ModelMessage
+	// InitialInstructions are the call's instructions before any step changed
+	// them.
 	InitialInstructions string
-	InitialMessages     []ModelMessage
+	// InitialMessages are the call's messages before any step changed them.
+	InitialMessages []ModelMessage
 }
 
 // PrepareStepResult holds the settings PrepareStep changes for one step.
 // Zero fields keep the current settings.
 type PrepareStepResult struct {
 	Model provider.LanguageModel
-	// Instructions or InstructionMessages, when either is set, replace the
-	// call's instructions for this and later steps, as in the Workflow SDK.
-	Instructions        string
+	// Instructions, when set, replace the call's instructions for this and
+	// later steps, as in the Workflow SDK.
+	Instructions string
+	// InstructionMessages, when set, replace the call's instructions as
+	// Instructions do.
 	InstructionMessages []ModelMessage
 	// Messages replaces the messages sent to the model in this step.
 	Messages    []ModelMessage
@@ -280,19 +280,20 @@ type StepResult struct {
 	Usage        types.Usage  `json:"usage"`
 	// Model is the model that made the step's call.
 	Model StepModel `json:"model"`
-	// Files and Sources are the files the model generated and the sources
-	// it cited, which Content also holds.
-	Files   []GeneratedFile `json:"files,omitempty"`
-	Sources []ContentPart   `json:"sources,omitempty"`
-	// ProviderMetadata is the provider's metadata of the response, and
-	// Warnings the warnings it reported.
-	ProviderMetadata map[string]any  `json:"providerMetadata,omitempty"`
-	Warnings         []types.Warning `json:"warnings,omitempty"`
+	// Files are the files the model generated, which Content also holds.
+	Files []GeneratedFile `json:"files,omitempty"`
+	// Sources are the sources the model cited, which Content also holds.
+	Sources []ContentPart `json:"sources,omitempty"`
+	// ProviderMetadata is the provider's metadata of the response.
+	ProviderMetadata map[string]any `json:"providerMetadata,omitempty"`
+	// Warnings are the warnings the provider reported.
+	Warnings []types.Warning `json:"warnings,omitempty"`
 	// Performance is how fast the model answered.
 	Performance *StepPerformance `json:"performance,omitempty"`
-	// RuntimeContext and ToolsContext are the contexts the step ran with.
-	RuntimeContext any            `json:"runtimeContext,omitempty"`
-	ToolsContext   map[string]any `json:"toolsContext,omitempty"`
+	// RuntimeContext is the runtime context the step ran with.
+	RuntimeContext any `json:"runtimeContext,omitempty"`
+	// ToolsContext is the tools context the step ran with.
+	ToolsContext map[string]any `json:"toolsContext,omitempty"`
 	// Request holds what CallOptions.Include asks to keep of the request.
 	Request  StepRequest `json:"request,omitzero"`
 	Response Response    `json:"response"`
@@ -330,13 +331,9 @@ type Response struct {
 }
 
 // WorkflowAgent is an agent whose loop runs as a durable workflow. Each model
-// call is a step, and each tool call
-// runs its tool's Execute in workflow context, which records its steps. A
-// run that stops, crashes, or restarts continues from the last recorded
-// model call or tool step instead of starting over, and the parts it streams
-// stay in the run's stream for clients to reconnect to.
-//
-// Create the agent and call Stream or Generate inside a workflow runner.
+// call is a step, and each tool call runs its tool's Execute in workflow
+// context. Create the agent and call Stream or Generate inside a workflow
+// function.
 type WorkflowAgent struct {
 	options WorkflowAgentOptions
 }
@@ -355,9 +352,9 @@ func (a *WorkflowAgent) Tools() ToolSet { return a.options.Tools }
 // Stream runs the agent loop, writing the stream parts of every model call
 // and tool result to the run's default stream, or the stream options.Writer
 // names, and closes it when the loop ends. It must be called in workflow
-// context. It returns an error when the run
-// fails, such as when a model call cannot be opened, and reports an error
-// part in a model stream in Result.Error.
+// context. It returns an error when the run fails, such as when a model
+// call cannot be opened, and reports an error part in a model stream in
+// Result.Error.
 //
 // The loop ends when a step makes no tool calls, a stop condition is met, or
 // a call needs approval or runs on the client. In the last two cases the
@@ -365,7 +362,7 @@ func (a *WorkflowAgent) Tools() ToolSet { return a.options.Tools }
 // the messages the client sends back.
 func (a *WorkflowAgent) Stream(ctx context.Context, options CallOptions) (Result, error) {
 	if options.Writer == nil {
-		options.Writer = &workflow.WriterOption{}
+		options.Writer = &workflow.WriterOptions{}
 	}
 	return a.execute(ctx, options, true)
 }
@@ -531,8 +528,9 @@ type run struct {
 	// timeout limits the call's model calls, through modelCtx.
 	timeout  time.Duration
 	modelCtx context.Context
-	// output and responseFormat parse and shape the final answer.
-	output         Output
+	// output parses the final answer.
+	output Output
+	// responseFormat shapes the final answer.
 	responseFormat *provider.ResponseFormat
 	repair         ai.ToolCallRepairFunction
 	download       ai.DownloadFunction
@@ -553,9 +551,9 @@ type run struct {
 	activeTools []string
 	concurrency int
 	stopWhen    []StopCondition
-	// defaultLimit is set when stopWhen is Generate's default step limit,
-	// and defaultLimitStopped when the limit ended the loop.
-	defaultLimit        bool
+	// defaultLimit is set when stopWhen is Generate's default step limit.
+	defaultLimit bool
+	// defaultLimitStopped is set when the default step limit ended the loop.
 	defaultLimitStopped bool
 	// stepModel is the model of the last model call.
 	stepModel provider.LanguageModel
@@ -567,13 +565,14 @@ type run struct {
 	prepareStep    PrepareStepFunc
 	messages       []ModelMessage
 	steps          []StepResult
-	// initialInstructions and initialMessages are the call's instructions
-	// and messages before any step changed them.
+	// initialInstructions are the call's instructions before any step changed
+	// them.
 	initialInstructions string
-	initialMessages     []ModelMessage
-	// trace is what prepareWorkflowAgentTelemetry recorded, and events are
-	// the telemetry events the call reports when it ends.
-	trace     *agentTelemetry
+	// initialMessages are the call's messages before any step changed them.
+	initialMessages []ModelMessage
+	// trace is what prepareWorkflowAgentTelemetry recorded.
+	trace *agentTelemetry
+	// events are the telemetry events the call reports when it ends.
 	events    []telemetryEvent
 	startedAt time.Time
 	// pendingResults are the provider calls whose deferred results have not
@@ -630,7 +629,7 @@ func (r *run) prepare(ctx context.Context) (context.Context, error) {
 	case slices.ContainsFunc(r.instructionMessages, func(message ModelMessage) bool { return message.Role != RoleSystem }):
 		return ctx, errors.New("workflowai: InstructionMessages must be system messages")
 	case !r.agent.options.AllowSystemInMessages && slices.ContainsFunc(r.messages, func(message ModelMessage) bool { return message.Role == RoleSystem }):
-		return ctx, errors.New("workflowai: system messages in Messages need AllowSystemInMessages; use Instructions instead")
+		return ctx, errors.New("workflowai: system messages in Messages need AllowSystemInMessages")
 	}
 	if r.output != nil {
 		format, err := r.output.ResponseFormat(ctx)
@@ -686,7 +685,7 @@ func (r *run) startTrace(ctx context.Context) (context.Context, error) {
 	if !r.telemetryActive() {
 		return ctx, nil
 	}
-	prepared, err := workflow.InlineStep(ctx, prepareWorkflowAgentTelemetry, struct{}{})
+	prepared, err := workflow.Step(ctx, prepareWorkflowAgentTelemetry, struct{}{})
 	if err != nil {
 		return ctx, err
 	}
@@ -948,15 +947,12 @@ func (r *run) loop(ctx context.Context) (Result, error) {
 			base = ctx
 		}
 		callCtx := withModelCall(base, modelCall{model: model, telemetry: r.telemetry, repair: r.repair, download: r.download, transforms: r.options.Transform, providerTools: r.providerTools(activeTools)})
-		// The model call retries opening the model itself, so the step is not
-		// retried: a retry would repeat a model call whose stream failed
-		// partway.
 		callStart := telemetryEvent{Type: eventModelCallStart, StepNumber: stepNumber, ModelProvider: model.Provider(), ModelID: model.ModelID(), Tools: input.Tools, Settings: &input.Settings}
 		if r.recordsInputs() {
 			callStart.Messages = input.Messages
 		}
 		r.record(ctx, callStart)
-		response, err := workflow.Step(callCtx, call, input, workflow.StepOptions{MaxRetries: 0})
+		response, err := workflow.Step(callCtx, call, input)
 		if err != nil {
 			if cause := r.abortCause(ctx); cause != nil {
 				r.aborted = true
@@ -1321,8 +1317,8 @@ func (r *run) toolCallOptions(call ToolCall, messages []ModelMessage) ToolCallOp
 // executeTools executes calls, at most r.concurrency at once when it is set,
 // and returns their results in call order. A call with an entry in checks is
 // an approved call from client-supplied messages, which runs only after its
-// approval passes checkApproval. Calls start in order, and a call starts when an earlier one settles
-// in recorded order, so replay starts them the same way.
+// approval passes checkApproval. Calls start in order, each as an earlier
+// one settles in recorded order, so replay starts them the same way.
 func (r *run) executeTools(ctx context.Context, stepNumber int, calls []ToolCall, messages []ModelMessage, checks map[string]ai.CollectedToolApproval) ([]toolResult, error) {
 	results := make([]toolResult, len(calls))
 	startedAt := map[string]time.Time{}
@@ -1571,12 +1567,11 @@ func (r *run) resumeApprovals(ctx context.Context) error {
 	return err
 }
 
-// checkApproval checks an approved call from client-supplied messages, as
-// the Workflow SDK does before it executes one: the tool must still need
-// approval, the signature must be valid when the agent has a
-// ToolApprovalSecret, which a verifyWorkflowToolApprovalSignature step
-// checks, and the input must still match the tool's schema. It returns the
-// result of start when the call passes, and an approvalRejection otherwise.
+// checkApproval checks an approved call from client-supplied messages as
+// the Workflow SDK does: the tool must still need approval, a signed
+// request's signature must be valid, and the input must still match the
+// tool's schema. It returns the result of start when the call passes, and
+// an approvalRejection otherwise.
 func (r *run) checkApproval(ctx context.Context, call ToolCall, approval ai.CollectedToolApproval, start func() *workflow.Result[any]) *workflow.Result[any] {
 	status, err := r.resolveApproval(ctx, call, r.messages)
 	if err != nil {

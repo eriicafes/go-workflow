@@ -17,7 +17,7 @@ packages/world-local/src/storage.test.ts > Storage > runs > maxEvents > honors W
 packages/world-local/src/storage.test.ts > Storage > runs > maxEvents > exempts QuickJS runs with a positive snapshot threshold -- QuickJS runs and their snapshot threshold; go-workflow runs Go workflows.
 packages/world-local/src/storage.test.ts > Storage > runs > maxEvents > keeps the ceiling for QuickJS runs with snapshotting disabled -- QuickJS runs and their snapshot threshold; go-workflow runs Go workflows.
 packages/world-local/src/storage.test.ts > Storage > runs > maxEvents > lists the ceiling run_started reports (%s) -- the maxEvents a run_started returns and its QuickJS exemption; a Go World's EventResult carries none.
-packages/world-local/src/storage.test.ts > Storage > events > create > returns a resumable partial preload at the event ceiling -- the log a run_started preloads, capped at WORKFLOW_MAX_EVENTS; a Go World returns events on a write only for EventCount or SinceCursor.
+packages/world-local/src/storage.test.ts > Storage > events > create > returns a resumable partial preload at the event ceiling -- a Go World's EventResult carries no cursor to resume a partial run_started preload from; the writer reads the log with EventsList.
 packages/world-local/src/storage.test.ts > Storage > events > inline delta (sinceCursor) > truncates the delta and surfaces hasMore=true when it exceeds one page, matching events.list -- a SinceCursor delta cut at world-local's 20-event file query page; a Go World returns the whole delta.
 packages/world-local/src/storage.test.ts > Storage > custom runId validation > should not validate when runId is null (server-generated) -- a run ID the World mints; go-workflow callers mint every run ID (worlds.NewRunID), and EventsCreateRun refuses an empty one.
 
@@ -35,6 +35,7 @@ packages/world-local/src/storage.test.ts > Storage > events > reuses locally app
 packages/world-local/src/storage.test.ts > Storage > events > reuses sequential-step events with a relative data directory -- world-local's in-memory cache of appended events and its relative data directory, observed by spying on its event file reads.
 packages/world-local/src/storage.test.ts > Storage > events > reuses locally appended events for correlation queries -- world-local's in-memory cache of appended events, observed by spying on its event file reads.
 packages/world-local/src/storage/events-query-plan.test.ts -- SQLite query plans of world-local's own indexes.
+packages/world-local/src/storage/analytics-storage.test.ts -- world-local's SQLite analytics queries, its events_hook_creations index and its Zod row parsing; the Go Worlds answer analytics from their storage and event log (worlds.LogAnalytics), as testingworld's conformAnalytics checks.
 packages/world-local/src/storage/events-page-bytes.test.ts > reads no further than the capped page, however large the limit -- the rows world-local's SQL reads, counted by spying on its Database class.
 packages/world-local/src/storage/crash-consistency.test.ts -- world-local writers killed with SIGKILL in Node.js child processes on one data directory.
 packages/world-local/src/storage/atomic-start-hook.test.ts > atomic start Hook (world-local) > logs decisions under DEBUG, naming runs but never the token -- world-local's console.debug lines under DEBUG; the Go local World logs no start hook decisions.
@@ -42,3 +43,4 @@ packages/world-local/src/storage/slot-identity.test.ts > sealed-log noop events 
 
 # Real differences.
 packages/world-local/src/storage/run-retention.test.ts > run retention (world-local) > $retention: '0', a step that finishes after the run ended > deletes nothing a run kept when it was given $retention: '0' after it ended -- gives a finished run attributes through runs.experimentalSetAttributes, which world-local writes to the run without an event; a Go World's RunsSetAttributes appends an attr_set, which a finished run refuses (RunExpiredError).
+packages/world-local/src/storage/locks.test.ts > locks on the Local World > runs no lock ticks: no capability, no World.locks, no lockTick on a wait -- the Local World runs no lock ticks; go-workflow's local World and testworld report Capabilities.LockTicks, implement worlds.Locks and name a tick on a waiting call (TestLockCallsHoldQueueAndHandOff, TestLockWritesNameTheTickOfTheirKey).

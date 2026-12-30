@@ -22,7 +22,7 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 		t.Fatalf("second lease = %v, %v; want none", again, err)
 	}
 
-	queued, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a"})
+	queued, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,19 +31,18 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	sent := queue.sent()
-	if len(runtime.inputs) != 0 || len(sent) != 2 || sent[1].DelaySeconds != int32(leaseRetryDelay/time.Second) {
-		t.Fatalf("%d executions, sends %+v; want the flow sent again shortly", len(runtime.inputs), sent)
+	if len(runtime.metas) != 0 || len(sent) != 2 || sent[1].DelaySeconds != int32(leaseRetryDelay/time.Second) {
+		t.Fatalf("%d executions, sends %+v; want the flow sent again shortly", len(runtime.metas), sent)
 	}
 	if deliveries := readInt(dynamo.items[itemID(queueKey(queued.MessageID))], "deliveries"); deliveries != 0 {
 		t.Fatalf("deliveries = %d, want a held flow uncounted", deliveries)
 	}
 
 	// Step deliveries and intermediate hops are never held.
-	stepID := worlds.StepID("step_1")
 	resumeAt, hopAt := time.Now().Add(time.Hour), time.Now()
 	for _, input := range []worlds.QueueInput{
-		{RunID: "wrun_a", StepID: &stepID},
-		{RunID: "wrun_a", WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1", ResumeAt: &resumeAt, HopAt: &hopAt}},
+		testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a", StepID: "step_1"}, worlds.QueueOptions{}),
+		testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a", WaitContinuation: &worlds.WaitContinuation{CorrelationID: "wait_1", ResumeAt: &resumeAt, HopAt: &hopAt}}, worlds.QueueOptions{}),
 	} {
 		if _, err := world.Queue(ctx, input); err != nil {
 			t.Fatal(err)
@@ -52,8 +51,8 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(runtime.inputs) != 2 {
-		t.Fatalf("%d executions, want the step and the hop", len(runtime.inputs))
+	if len(runtime.metas) != 2 {
+		t.Fatalf("%d executions, want the step and the hop", len(runtime.metas))
 	}
 
 	// Once the lease is released, the flow executes and releases it in turn.
@@ -61,8 +60,8 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 	if err := world.deliver(ctx, runtime, awsv2.ToString(sent[1].MessageBody)); err != nil {
 		t.Fatal(err)
 	}
-	if len(runtime.inputs) != 3 || runtime.inputs[2].Attempt != 1 || runtime.inputs[2].DeliveryCount != 1 {
-		t.Fatalf("executions = %+v", runtime.inputs)
+	if len(runtime.metas) != 3 || runtime.metas[2].Attempt != 1 || runtime.metas[2].DeliveryCount != 1 {
+		t.Fatalf("executions = %+v", runtime.metas)
 	}
 	if dynamo.items[itemID(leaseKey("wrun_a"))] != nil {
 		t.Fatal("the flow kept the lease")

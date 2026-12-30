@@ -20,33 +20,44 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	sch "github.com/aws/aws-sdk-go-v2/service/scheduler/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
-	"github.com/eriicafes/go-workflow/workflowtest"
+	"github.com/eriicafes/go-workflow/internal/nativecore/nativecoretest"
 	"github.com/eriicafes/go-workflow/worlds"
+	testingworld "github.com/eriicafes/go-workflow/worlds/testing"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+	"github.com/oklog/ulid/v2"
 )
 
 var errUnsupported = errors.New("fake: unsupported operation")
 
 const (
-	testBaseURL  = "https://workflows.example.com/v1/workflow"
-	testQueueURL = "https://sqs.us-east-1.amazonaws.com/000000000000/workflow"
+	testPublicURL = "https://workflows.example.com"
+	testQueueURL  = "https://sqs.us-east-1.amazonaws.com/000000000000/workflow"
 )
 
 func TestNew(t *testing.T) {
-	if _, err := New(Config{BaseURL: testBaseURL, TableName: "t", QueueURL: testQueueURL}, nil, nil); err == nil {
+	if _, err := New(Config{PublicURL: testPublicURL, TableName: "t", QueueURL: testQueueURL}, nil, nil); err == nil {
 		t.Fatal("New without clients succeeded")
 	}
-	if _, err := newWorld(Config{BaseURL: "not a url", TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
-		t.Fatal("invalid base URL accepted")
+	if _, err := newWorld(Config{PublicURL: "not a url", TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
+		t.Fatal("invalid public URL accepted")
 	}
-	if _, err := newWorld(Config{BaseURL: testBaseURL, QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
+	if _, err := newWorld(Config{PublicURL: testPublicURL, QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
 		t.Fatal("missing table accepted")
 	}
-	if _, err := newWorld(Config{BaseURL: testBaseURL, TableName: "t", QueueURL: testQueueURL, Scheduler: &SchedulerConfig{TargetARN: "arn"}}, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()); err == nil {
+	if _, err := newWorld(Config{PublicURL: testPublicURL, TableName: "t", QueueURL: testQueueURL, Scheduler: &SchedulerConfig{TargetARN: "arn"}}, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()); err == nil {
 		t.Fatal("incomplete scheduler config accepted")
 	}
+	t.Setenv("WORKFLOW_PUBLIC_URL", "")
+	if _, err := newWorld(Config{TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err == nil {
+		t.Fatal("missing public URL accepted")
+	}
+	t.Setenv("WORKFLOW_PUBLIC_URL", testPublicURL)
+	if _, err := newWorld(Config{TableName: "t", QueueURL: testQueueURL}, newFakeDynamo(), &fakeSQS{}, nil); err != nil {
+		t.Fatal(err)
+	}
 	world := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil)
-	if world.BaseURL() != testBaseURL {
-		t.Fatalf("BaseURL = %q", world.BaseURL())
+	if world.config.PublicURL != testPublicURL {
+		t.Fatalf("PublicURL = %q", world.config.PublicURL)
 	}
 }
 
@@ -55,12 +66,12 @@ func TestQueueRouting(t *testing.T) {
 	dynamo, queue, schedules := newFakeDynamo(), &fakeSQS{}, newFakeScheduler()
 	world := testWorld(t, dynamo, queue, schedules)
 
-	now, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a"})
+	now, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	soon := time.Now().Add(10 * time.Minute)
-	short, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", NotBefore: &soon})
+	short, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{Delay: time.Until(soon)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +80,7 @@ func TestQueueRouting(t *testing.T) {
 		t.Fatalf("sent = %#v", sent)
 	}
 	var message queueMessage
-	if err := json.Unmarshal([]byte(awsv2.ToString(sent[1].MessageBody)), &message); err != nil || message.ID != short.MessageID || message.Input.RunID != "wrun_a" || message.Input.NotBefore == nil {
+	if err := json.Unmarshal([]byte(awsv2.ToString(sent[1].MessageBody)), &message); err != nil || message.ID != short.MessageID || message.Message == nil || message.Message.RunID() != "wrun_a" {
 		t.Fatalf("body = %s err=%v", awsv2.ToString(sent[1].MessageBody), err)
 	}
 	if !dynamo.has(now.MessageID) || !dynamo.has(short.MessageID) {
@@ -77,7 +88,7 @@ func TestQueueRouting(t *testing.T) {
 	}
 
 	later := time.Now().Add(2 * time.Hour)
-	long, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", NotBefore: &later})
+	long, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{Delay: time.Until(later)}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,12 +114,12 @@ func TestQueuePublishFailure(t *testing.T) {
 	ctx := context.Background()
 	dynamo, queue, schedules := newFakeDynamo(), &fakeSQS{err: errors.New("sqs down")}, newFakeScheduler()
 	world := testWorld(t, dynamo, queue, schedules)
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a"}); err == nil {
+	if _, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{})); err == nil {
 		t.Fatal("queue succeeded while SQS failed")
 	}
 	schedules.err = errors.New("scheduler down")
 	later := time.Now().Add(time.Hour)
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: "wrun_a", NotBefore: &later}); err == nil {
+	if _, err := world.Queue(ctx, testInput("wf", worlds.WorkflowInvokePayload{RunID: "wrun_a"}, worlds.QueueOptions{Delay: time.Until(later)})); err == nil {
 		t.Fatal("queue succeeded while Scheduler failed")
 	}
 	if dynamo.count() != 0 {
@@ -120,17 +131,62 @@ var tableSequence atomic.Int64
 
 func TestConformance(t *testing.T) {
 	client := dynamoClient(t)
-	workflowtest.Conformance(t, func(t *testing.T) worlds.World {
+	testingworld.Conformance(t, func(t *testing.T) worlds.World {
 		return dynamoWorld(t, client, newTable(t, client))
 	})
 }
 
 func TestConformanceShared(t *testing.T) {
 	client := dynamoClient(t)
-	workflowtest.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
+	testingworld.ConformanceShared(t, func(t *testing.T) (worlds.World, worlds.World) {
 		table := newTable(t, client)
 		return dynamoWorld(t, client, table), dynamoWorld(t, client, table)
 	})
+}
+
+func TestWorldVectors(t *testing.T) {
+	client := dynamoClient(t)
+	testingworld.WorldVectors(t, func(t *testing.T, now func() time.Time) worlds.World {
+		world, err := newWorld(Config{PublicURL: testPublicURL, TableName: newTable(t, client), QueueURL: testQueueURL, Now: now}, client, &fakeSQS{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world
+	}, nil)
+}
+
+func TestNewResolvesRunKeysFromItsKeyList(t *testing.T) {
+	t.Setenv("WORKFLOW_AWS_ENCRYPTION_KEYS", "")
+	root := make([]byte, 32)
+	root[0] = 7
+	from := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	config := Config{PublicURL: testPublicURL, TableName: "workflow", QueueURL: testQueueURL, EncryptionKeys: []worlds.EncryptionKeyEntry{{ID: "k1", From: from, Key: root}}}
+	world, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID := worlds.RunID("wrun_" + ulid.MustNew(ulid.Timestamp(from.Add(time.Hour)), nil).String())
+	key, err := world.EncryptionKeyForRun(context.Background(), runID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := worlds.DeriveRunKey(root, "workflow-aws", runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(key) != string(want) {
+		t.Fatalf("key = %x, want %x", key, want)
+	}
+	before := worlds.RunID("wrun_" + ulid.MustNew(ulid.Timestamp(from.Add(-time.Hour)), nil).String())
+	if key, err := world.EncryptionKeyForRun(context.Background(), before, ""); key != nil || err != nil {
+		t.Fatalf("key of a run before the oldest entry = %x, %v, want none", key, err)
+	}
+
+	t.Setenv("WORKFLOW_AWS_ENCRYPTION_KEYS", `[{"id":"k1"}]`)
+	config.EncryptionKeys = nil
+	if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, nil); err == nil || !strings.Contains(err.Error(), "invalid AWS World encryption keys") {
+		t.Fatalf("err = %v, want an invalid key list", err)
+	}
 }
 
 func TestDynamoLimits(t *testing.T) {
@@ -203,7 +259,7 @@ func fakeCondition(condition string, item map[string]ddb.AttributeValue, values 
 	if condition == "" {
 		return true, true
 	}
-	for _, term := range strings.Split(condition, " OR ") {
+	for term := range strings.SplitSeq(condition, " OR ") {
 		term = strings.TrimSpace(term)
 		switch {
 		case strings.HasPrefix(term, "attribute_exists(") && strings.HasSuffix(term, ")"):
@@ -289,11 +345,11 @@ func (f *fakeDynamo) UpdateItem(_ context.Context, input *dynamodb.UpdateItemInp
 	}
 	expression := awsv2.ToString(input.UpdateExpression)
 	if rest, ok := strings.CutPrefix(expression, "REMOVE "); ok {
-		for _, path := range strings.Split(rest, ",") {
+		for path := range strings.SplitSeq(rest, ",") {
 			delete(item, name(strings.TrimSpace(path)))
 		}
 	} else if rest, ok := strings.CutPrefix(expression, "SET "); ok {
-		for _, assignment := range strings.Split(rest, ",") {
+		for assignment := range strings.SplitSeq(rest, ",") {
 			path, value, ok := strings.Cut(assignment, "=")
 			attribute, found := input.ExpressionAttributeValues[strings.TrimSpace(value)]
 			if !ok || !found {
@@ -302,7 +358,7 @@ func (f *fakeDynamo) UpdateItem(_ context.Context, input *dynamodb.UpdateItemInp
 			item[name(strings.TrimSpace(path))] = attribute
 		}
 	} else if rest, ok := strings.CutPrefix(expression, "ADD "); ok {
-		for _, addition := range strings.Split(rest, ",") {
+		for addition := range strings.SplitSeq(rest, ",") {
 			path, value, ok := strings.Cut(strings.TrimSpace(addition), " ")
 			if _, found := input.ExpressionAttributeValues[value]; !ok || !found {
 				return nil, errUnsupported
@@ -322,7 +378,8 @@ func (f *fakeDynamo) UpdateItem(_ context.Context, input *dynamodb.UpdateItemInp
 }
 
 // Query returns the items whose partition key, or list_group_pk on the
-// list_group index, equals :pk, in no particular order.
+// list_group index, equals :pk, and whose sort key is from :from to :to when
+// the query has them, in no particular order.
 func (f *fakeDynamo) Query(_ context.Context, input *dynamodb.QueryInput, _ ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -333,6 +390,9 @@ func (f *fakeDynamo) Query(_ context.Context, input *dynamodb.QueryInput, _ ...f
 	want := read(input.ExpressionAttributeValues, ":pk")
 	output := &dynamodb.QueryOutput{}
 	for _, item := range f.items {
+		if to := read(input.ExpressionAttributeValues, ":to"); to != "" && (read(item, "sk") < read(input.ExpressionAttributeValues, ":from") || read(item, "sk") > to) {
+			continue
+		}
 		if read(item, attribute) == want {
 			output.Items = append(output.Items, item)
 		}
@@ -446,7 +506,7 @@ func (f *fakeScheduler) count() int {
 // unconfigured.
 func testWorld(t *testing.T, dynamo dynamoAPI, queue sqsAPI, schedules *fakeScheduler) *World {
 	t.Helper()
-	config := Config{BaseURL: testBaseURL + "/", TableName: "workflow", QueueURL: testQueueURL}
+	config := Config{PublicURL: testPublicURL + "/", TableName: "workflow", QueueURL: testQueueURL}
 	var schedulerClient schedulerAPI
 	if schedules != nil {
 		config.Scheduler = &SchedulerConfig{TargetARN: "arn:aws:sqs:us-east-1:000000000000:workflow", RoleARN: "arn:aws:iam::000000000000:role/scheduler"}
@@ -500,7 +560,7 @@ func newTable(t *testing.T, client *dynamodb.Client) string {
 func dynamoWorld(t *testing.T, client dynamoAPI, table string) *World {
 	t.Helper()
 	world, err := newWorld(Config{
-		BaseURL:   testBaseURL,
+		PublicURL: testPublicURL,
 		TableName: table,
 		QueueURL:  testQueueURL,
 		Scheduler: &SchedulerConfig{TargetARN: "arn:aws:sqs:us-east-1:000000000000:workflow", RoleARN: "arn:aws:iam::000000000000:role/scheduler"},
@@ -516,13 +576,13 @@ func testLimits(t *testing.T, world *World) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runLimits, WorkflowName: "limits"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runLimits, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: make([]byte, maxItemBytes)}})
+	_, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runLimits, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: make([]byte, maxItemBytes)}})
 	if !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("oversized event error = %v", err)
 	}
-	batch := make([]worlds.EventsCreateEvent, maxTransactItems)
+	batch := make([]worlds.EventsCreateRequest, maxTransactItems)
 	for index := range batch {
-		batch[index] = worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: fmt.Sprint(index)}
+		batch[index] = worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: fmt.Sprint(index)}
 	}
 	if _, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runLimits, Events: batch}); !errors.Is(err, worlds.ErrEventInvalid) {
 		t.Fatalf("oversized batch error = %v", err)
@@ -530,9 +590,11 @@ func testLimits(t *testing.T, world *World) {
 	if events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runLimits}); err != nil || len(events.Data) != 1 {
 		t.Fatalf("events after rejected writes = %#v err=%v", events, err)
 	}
-	chunks := make([][]byte, maxChunksPerWrite+1)
-	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runLimits, Name: "s", Chunks: chunks}); err == nil {
-		t.Fatal("oversized stream write succeeded")
+	if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runLimits, Name: "s", Chunks: make([][]byte, maxChunksPerWrite+1)}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := world.StreamsGetInfo(ctx, worlds.StreamsGetInfoInput{RunID: runLimits, Name: "s"}); err != nil || info.TailIndex != maxChunksPerWrite {
+		t.Fatalf("stream after a large write = %+v err=%v", info, err)
 	}
 }
 
@@ -540,28 +602,24 @@ func testLimits(t *testing.T, world *World) {
 // of a new run.
 var runLimits = worlds.NewRunID()
 
-func TestNewValidatesQueues(t *testing.T) {
-	scheduler := &SchedulerConfig{TargetARN: defaultARN, RoleARN: schedARN}
-	tests := map[string]Config{
-		"unknown route queue": {Routes: worlds.Routes(worlds.Route[routedWorkflow]("missing"))},
-		"queue without URL":   {Queues: map[string]QueueConfig{"backfill": {ARN: backfillARN}}},
-		"queue without ARN under Scheduler": {
-			Queues:    map[string]QueueConfig{"backfill": {URL: backfillURL}},
-			Scheduler: scheduler,
-		},
+// TestMain compiles the native core before any test's deadline starts.
+func TestMain(m *testing.M) { nativecoretest.Main(m) }
+
+// marshalData returns value, an event's data as its protocol type, as a World
+// holds it. Data already encoded, or none, is returned as it is.
+func marshalData(value any) []byte {
+	switch value := value.(type) {
+	case nil:
+		return nil
+	case []byte:
+		return value
 	}
-	for name, config := range tests {
-		config.BaseURL, config.TableName, config.QueueURL = testBaseURL, "workflow", testQueueURL
-		var schedules schedulerAPI
-		if config.Scheduler != nil {
-			schedules = newFakeScheduler()
-		}
-		if _, err := newWorld(config, newFakeDynamo(), &fakeSQS{}, schedules); err == nil {
-			t.Errorf("%s: New accepted the config", name)
-		}
+	data, err := protocol.Marshal(value)
+	if err != nil {
+		panic(err)
 	}
-	// a standard queue needs no ARN without Scheduler
-	if _, err := newWorld(Config{BaseURL: testBaseURL, TableName: "workflow", QueueURL: testQueueURL, Queues: map[string]QueueConfig{"backfill": {URL: backfillURL}}, Routes: worlds.Routes(worlds.Route[routedWorkflow]("backfill"))}, newFakeDynamo(), &fakeSQS{}, nil); err != nil {
-		t.Fatalf("standard queue without Scheduler: %v", err)
-	}
+	return data
 }
+
+// timeOf returns the time at names.
+func timeOf(at protocol.Timestamp) time.Time { return time.UnixMilli(int64(at)).UTC() }

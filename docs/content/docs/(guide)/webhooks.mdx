@@ -50,8 +50,10 @@ one, or dispose of the webhook when it is no longer needed.
 
 ## URLs and responses
 
-The URL is `<BaseURL>/webhooks/<token>`. Set the World's
-`Config.BaseURL` to the public location of its HTTP handler. A webhook always
+The URL is `<PublicURL>/.well-known/workflow/v1/webhook/<token>`, the Workflow
+SDK's webhook route. Set the World's `Config.PublicURL` to the app's public URL,
+such as `https://app.example.com`, and serve its `Webhook(world)` at
+`worldkit.WebhookPath+"{token}"`. A webhook always
 gets a generated token: 21 characters of Nano ID's alphabet drawn from the
 run's seed, so every replay draws the same one. It accepts any HTTP method; check `request.Method` in a
 step when only some should be accepted.
@@ -72,7 +74,7 @@ cases.
 With `Manual`, each request waits for a response. `RespondWith` is step-only:
 
 ```go
-webhook, err := workflow.CreateWebhook[Command](ctx, workflow.WebhookOption{Manual: true})
+webhook, err := workflow.CreateWebhook[Command](ctx, workflow.WebhookOptions{Manual: true})
 if err != nil {
 	return Output{}, err
 }
@@ -119,4 +121,4 @@ A webhook can participate in [selection](/docs/concurrency#racing-operations).
 Anyone with a webhook URL can resume it. Treat the URL as a bearer capability and verify the provider's signature, timestamp, and replay protection before trusting the payload.
 </Callout>
 
-Every World except the test World exports `Webhook(world)` to expose only the webhook endpoint while keeping RPC private.
+Every World except the remote World exports `Webhook(world)` to expose only the webhook endpoint while keeping RPC private.

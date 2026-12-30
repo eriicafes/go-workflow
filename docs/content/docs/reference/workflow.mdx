@@ -1,6 +1,6 @@
 ---
 title: "Package workflow"
-description: "The API that runners, steps, and applications use."
+description: "The API that workflows, steps, and applications use."
 icon: Package
 sidebarTitle: "workflow"
 ---
@@ -9,42 +9,49 @@ sidebarTitle: "workflow"
 import "github.com/eriicafes/go-workflow"
 ```
 
-The API that runners, steps, and applications use. Full godoc is on
+The API that workflows, steps, and applications use. Full godoc is on
 [pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow).
 
 The **Context** column says where a function can be called:
-**W** workflow context (a runner), **S** step context (a step function),
-**O** outside a run (with a Client in the context).
+**W** workflow context (a workflow function), **S** step context (a step function),
+**O** outside a run (with a World in the context).
 
 ## Registration
 
 ```go
-func Use[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) worlds.Runner
+type Registry struct{ /* ... */ }
+
+func (*Registry) Functions() worlds.Functions
+func (*Registry) Execute(ctx context.Context, runtime worlds.Runtime, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error)
+
+func Register[In worlds.Workflow[Out], Out any](r *Registry, fn func(context.Context, In) (Out, error))
+func RegisterStep[In, Out any](r *Registry, fn func(context.Context, In) (Out, error), options ...StepOptions)
+func Registered() *Registry
 ```
 
 | Function | Context | Description |
 | --- | --- | --- |
-| `Use` | — | Registers `fn` as the runner of workflow `In`. Pass the result to `worlds.Runners`. |
+| `Registry` | — | The workflows and steps a World executes. The zero value is an empty registry ready to use. It is a `worlds.Executor`: pass it to a World or worker. `Functions` returns what it holds, and `Execute` executes a delivery with it; a run whose workflow it does not hold fails with `worlds.ErrWorkflowNotRegistered`. |
+| `Register` | — | Registers `fn` as the workflow function of workflow `In` in `r`, or in the default registry when `r` is nil. The [`workflow` command](/docs/tooling/codegen) calls it for a `//use:workflow` function. Panics when `r` already holds workflow `In`. |
+| `RegisterStep` | — | Registers `fn` as a step in `r`, or in the default registry when `r` is nil, with its retries. The `workflow` command calls it for a `//use:step` function. Panics when `r` already holds a step with `fn`'s name. See [Registering steps](/docs/steps#registering-steps). |
+| `Registered` | — | Returns the default registry: everything registered with a nil `*Registry`, including the marked functions of every package the binary imports when it is built with the `workflow` command. |
 
 ## Steps
 
 ```go
-func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) (Out, error)
-func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out]
+func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error)
+func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out]
 func Map[In, Out any](ctx context.Context, step func(context.Context, In) (Out, error), inputs []In) []*Result[Out]
-func MapResults[T any](results []*Result[T]) []promise
+func MapResults[T any](results []*Result[T]) []Promise
 func All[In, Out any](ctx context.Context, step func(context.Context, In) (Out, error), inputs []In) ([]Out, error)
-func InlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) (Out, error)
-func InlineBackground[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out]
-func SetMaxInlineSteps(ctx context.Context, n int) context.Context
-func SetMaxInlineStepsDuration(ctx context.Context, d time.Duration) context.Context
-func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, input In, options ...StepOptions)
 func FatalError(cause error) error
 func RetryableError(cause error, after time.Duration) error
 func IsFatal(err error) bool
 func StepID(ctx context.Context) string
 func GetStepMetadata(ctx context.Context) StepMetadata
 func GetWorkflowMetadata(ctx context.Context) WorkflowMetadata
+func Freeze[T any](value T) Frozen[T]
+func (f Frozen[T]) Value() T
 ```
 
 | Function | Context | Description |
@@ -54,17 +61,14 @@ func GetWorkflowMetadata(ctx context.Context) WorkflowMetadata
 | `Map` | W | Starts one step per input. |
 | `MapResults` | W, S, O | Converts result handles for combinators or group Add, preserving order. |
 | `All` | W | Collects values in input order. Cancels remaining steps on any failure. |
-| `InlineStep` | W | Calls an inline step, which the flow delivery runs, and waits for it. `InlineBackground` + `Value`. See [Inline Steps](/docs/inline-steps). |
-| `InlineBackground` | W | Starts an inline step without waiting. The flow runs it when the runner waits. |
-| `SetMaxInlineSteps` | — | Sets how many new steps a flow runs inline at once: 3 by default, 0 for none, at most 16. See [Running steps inline](/docs/steps#running-steps-inline). |
-| `SetMaxInlineStepsDuration` | — | Sets how long after a flow delivery starts it runs new steps inline: 2 minutes by default, 0 for none. A delivery also stops halfway to its ctx deadline. See [Running steps inline](/docs/steps#running-steps-inline). |
-| `Rollback` | W | Defer after successful work to register compensation on exit. Runs only if the workflow fails; invalid context panics. |
-| `FatalError` | S | Wraps an error a step returns so the step fails without retrying. Has no effect on a runner's error. |
-| `RetryableError` | S | Wraps an error a step returns so the step retries no sooner than `after`. Has no effect on a runner's error. |
+| `FatalError` | S | Wraps an error a step returns so the step fails without retrying. Has no effect on a workflow's error. |
+| `RetryableError` | S | Wraps an error a step returns so the step retries no sooner than `after`. Has no effect on a workflow's error. |
 | `IsFatal` | — | Reports whether a step failing with an error fails without retrying: one made by `FatalError`, or another fatal error, such as a `*SerializationError` or `*RunFailedError`, or one whose `Fatal() bool` method returns true. |
 | `StepID` | S | Stable step ID, usable as an idempotency key. |
 | `GetStepMetadata` | S | ID, name, start time, attempt, and maximum attempts of the current step. |
 | `GetWorkflowMetadata` | W, S | Workflow name, run ID, start time, URL, and features. |
+| `Freeze` | W, S | Marks a value frozen. A `Frozen[T]` step argument or result is stored as a state reference, as the SDK stores frozen values (see [Data](/docs/data#state-passed-between-steps)); anywhere else it is encoded as the value. |
+| `Frozen.Value` | — | Returns the frozen value. Change a copy to make the next version. |
 
 ```go
 type StepOptions struct {
@@ -83,7 +87,7 @@ type WorkflowMetadata struct {
 	Name      string
 	RunID     string
 	StartedAt time.Time
-	URL       string // the World's BaseURL
+	URL       string // the World's Config.PublicURL
 	Features  WorkflowFeatures
 }
 
@@ -98,17 +102,18 @@ type WorkflowFeatures struct {
 method waits for the value and error, and `Unwrap` waits for the value and
 panics on failure.
 
-The signatures below use `promise` for results, hooks, webhooks, and groups.
-Selection returns the original input handle, which can be compared by identity.
+`Promise` is what these wait on: a `*Result`, a `*Hook`, a `*Webhook`, a
+`*WaitGroup` or an `*ErrGroup`. Its methods are unexported, so only the
+package's types implement it. Selection returns the original input handle, which can be compared by identity.
 
 ```go
 func (p *Result[T]) Value(ctx context.Context) (T, error)
 func (p *Result[T]) Unwrap(ctx context.Context) T
 
-func Join(ctx context.Context, results ...promise) error
-func JoinOk(ctx context.Context, results ...promise) error
-func Select(ctx context.Context, results ...promise) (promise, error)
-func SelectOk(ctx context.Context, results ...promise) (promise, error)
+func Join(ctx context.Context, results ...Promise) error
+func JoinOk(ctx context.Context, results ...Promise) error
+func Select(ctx context.Context, results ...Promise) (Promise, error)
+func SelectOk(ctx context.Context, results ...Promise) (Promise, error)
 func NewResult[T any](value T, err error) *Result[T]
 func Then[T, U any](ctx context.Context, source *Result[T], fn func(T, error) *Result[U]) *Result[U]
 ```
@@ -127,17 +132,17 @@ None of these functions cancel inputs they stop waiting for.
 
 ## Groups
 
-WaitGroup and ErrGroup wait for all members. Their zero values are ready to
-use. WaitGroup ignores operation failures; ErrGroup returns the first recorded
+WaitGroup and ErrGroup wait for all members, and both are a `Group`, which `Go`
+adds its step to. Their zero values are ready to use. WaitGroup ignores operation failures; ErrGroup returns the first recorded
 failure. Groups begin observing members when first awaited.
 Completed groups ignore new work: Add does nothing and Go returns nil without
 starting a step.
 
 ```go
-func Go[In, Out any](ctx context.Context, g group, step func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out]
-func (g *WaitGroup) Add(members ...promise)
+func Go[In, Out any](ctx context.Context, g Group, step func(context.Context, In) (Out, error), input In) *Result[Out]
+func (g *WaitGroup) Add(members ...Promise)
 func (g *WaitGroup) Wait(ctx context.Context) error
-func (g *ErrGroup) Add(members ...promise)
+func (g *ErrGroup) Add(members ...Promise)
 func (g *ErrGroup) Wait(ctx context.Context) error
 func ErrGroupWithContext(ctx context.Context) (*ErrGroup, context.Context, error)
 ```
@@ -187,6 +192,7 @@ constructors belong in steps or external code.
 ```go
 func Now(ctx context.Context) time.Time
 func RandReader(ctx context.Context) io.Reader
+func RandomUUID(ctx context.Context) string
 func Sleep(ctx context.Context, duration time.Duration) error
 func Timer(ctx context.Context, duration time.Duration) *Result[struct{}]
 ```
@@ -195,8 +201,56 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}]
 | --- | --- | --- |
 | `Now` | W, S, O | The replay clock in workflow context, and `time.Now()` elsewhere. |
 | `RandReader` | W | Reader of random bytes drawn from the run's seed. Its `Read` returns `ErrNoWorkflow` outside workflow context. |
+| `RandomUUID` | W, S, O | A version 4 UUID: drawn from the run's seed in workflow context, as the Workflow SDK's `crypto.randomUUID` is, and a new random one elsewhere. |
 | `Sleep` | W | Suspends the run for `duration`. |
 | `Timer` | W | Promise that settles after `duration`. |
+
+## Locks and rate limits
+
+```go
+func CreateLock(ctx context.Context, key string, options ...LockOptions) *Result[*LockSlot]
+func (s *LockSlot) Release(ctx context.Context) (LockRelease, error)
+func CreateRateLimit(ctx context.Context, options RateLimitOptions) *Result[struct{}]
+```
+
+| Function | Context | Description |
+| --- | --- | --- |
+| `CreateLock` | W | Holds one of at most `Concurrency` slots on `key`, shared by every run. A call that can't hold one at once waits its turn, first come first served, and the run suspends like `Sleep`. A slot the run never releases is freed when the run ends or its lease runs out. |
+| `LockSlot.Release` | W | Gives the slot back to the next waiting call. Calling it again returns the same result. |
+| `CreateRateLimit` | W | Waits for a slot under a rate shared by every run: calls with the same `Key` get at most `Limit` slots per `Period`. Fails with a `*RateLimitMaxWaitError`, using up nothing, when the slot would be later than `MaxWait`. |
+
+```go
+type LockOptions struct {
+	Concurrency      int           // calls that may hold a slot at once: 1 by default
+	Lease            time.Duration // longest a slot is held, a minute to a day: an hour by default
+	AllowReservedKey bool          // allow a key that starts with $
+}
+
+type LockSlot struct {
+	Key            string
+	Concurrency    int
+	FencingToken   uint64
+	LeaseExpiresAt time.Time
+}
+
+type LockRelease struct {
+	Released     bool
+	LeaseExpired bool
+}
+
+type RateLimitOptions struct {
+	Key              string
+	Limit            int           // calls per Period
+	Period           time.Duration // at most a day
+	MaxWait          time.Duration // at most and by default 30 days
+	Burst            int           // calls that may go ahead at once on an idle key: 1 by default
+	AllowReservedKey bool          // allow a key that starts with $
+}
+```
+
+Keys are from 1 character to 512 bytes, and keys that start with `$` are
+reserved. Locks need runs created at spec version 11, and rate limits at 10,
+which every built-in World creates. See [Locks and rate limits](/docs/concurrency#locks-and-rate-limits).
 
 ## Attributes
 
@@ -211,14 +265,42 @@ func SetAttributes(ctx context.Context, attributes map[string]*string, options .
 ## Runs
 
 ```go
-func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In) (*Run[Out], error)
-func Get[Out any](ctx context.Context, runID string) (*Run[Out], error)
+func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, options ...StartOptions) (*Run[Out], error)
+func GetRun[Out any](ctx context.Context, runID string) (*Run[Out], error)
+func CancelRuns(ctx context.Context, runIDs []string, options ...CancelRunOptions) (CancelRunsResult, error)
+func RegisterLifecycleHooks(hooks LifecycleHooks) (unregister func())
+func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 ```
 
 | Function | Context | Description |
 | --- | --- | --- |
 | `Start` | W, S, O | Starts a run. In workflow context starts a child run. |
-| `Get` | W, S, O | Handle to an existing run. |
+| `GetRun` | W, S, O | Handle to an existing run. |
+| `RegisterLifecycleHooks` | O | Registers handlers of runs this process finishes. Call it at startup. See [Lifecycle hooks](/docs/runs#lifecycle-hooks). |
+| `CancelRuns` | W, S, O | Cancels 1 to 500 runs and reports each one's outcome. Uses an inline step in workflow context. See [Cancelling a run](/docs/runs#cancelling-a-run). |
+| `DeleteRuns` | S, O | Deletes the data of 1 to 100 finished runs. See [Deleting run data](/docs/runs#deleting-run-data). |
+
+```go
+type StartOptions struct {
+	Deployment              Deployment        // the zero value is the deployment that starts the run
+	Retention               Retention         // RetainDefault or RetainNone
+	Attributes              map[string]string // the run's initial attributes
+	AllowReservedAttributes bool              // allow $ keys in Attributes
+	CompressArguments       *bool             // false stores the input uncompressed
+	Region                  Region            // used by a World that implements RegionalRunIDs
+	Hook                    *StartHook        // a hook created with the run
+	Namespace               string            // the queue namespace the run's messages travel on
+	ReplayedFromRunID       string            // the run this run replays
+}
+
+type StartHook struct {
+	Token        string
+	MinRetention time.Duration
+	Metadata     any
+}
+```
+
+See [Start options](/docs/runs#start-options) for what each option does.
 
 ### Run
 
@@ -226,13 +308,17 @@ func Get[Out any](ctx context.Context, runID string) (*Run[Out], error)
 func (r *Run[Out]) ID() string
 func (r *Run[Out]) Value(ctx context.Context) (Out, error)
 func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out]
-func (r *Run[Out]) Cancel(ctx context.Context) error
+func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelRunOptions) error
 func (r *Run[Out]) Status(ctx context.Context) (Status, error)
 func (r *Run[Out]) Exists(ctx context.Context) (bool, error)
 func (r *Run[Out]) WorkflowName(ctx context.Context) (string, error)
-func (r *Run[Out]) WakeUp(ctx context.Context, options ...WakeOptions) (int, error)
-func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOption) (StreamReader, error)
-func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOption) (StreamWriter, error)
+func (r *Run[Out]) CreatedAt(ctx context.Context) (time.Time, error)
+func (r *Run[Out]) StartedAt(ctx context.Context) (*time.Time, error)
+func (r *Run[Out]) CompletedAt(ctx context.Context) (*time.Time, error)
+func (r *Run[Out]) Delete(ctx context.Context) (DeleteRunDataResult, error)
+func (r *Run[Out]) WakeUp(ctx context.Context, options ...StopSleepOptions) (StopSleepResult, error)
+func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error)
+func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
 ```
 
 | Method | Description |
@@ -240,17 +326,23 @@ func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOption) (StreamW
 | `ID` | Run ID. |
 | `Value` | Output once finished. Blocks in step context and outside a run. In workflow context, `ReturnValue` + `Value`. |
 | `ReturnValue` | Promise of the output (W). A child run is awaited on the parent's child-run completion hook; any other run in an inline step that waits for it. |
-| `Cancel` | Cancels the run. Uses an inline step in workflow context. |
+| `Cancel` | Cancels the run, with `CancelRunOptions.CancelReason` recorded on its `run_cancelled`. Uses an inline step in workflow context. |
 | `Status` | Current status. |
 | `Exists` | Whether the run is recorded. |
 | `WorkflowName` | Workflow name. |
+| `CreatedAt`, `StartedAt`, `CompletedAt` | When the run was created, started and finished; nil until it starts or finishes. |
+| `Delete` | Deletes the run's data as `DeleteRuns` does (S, O). |
 | `WakeUp` | Settles pending timers early. |
 | `Reader` | Reads a stream from a chunk index (S, O). |
 | `Writer` | Writes a stream (S, O). |
 
 ```go
-type WakeOptions struct {
+type StopSleepOptions struct {
 	CorrelationIDs []string // empty settles every pending wait
+}
+
+type StopSleepResult struct {
+	StoppedCount int // timers the wake completed
 }
 ```
 
@@ -269,8 +361,8 @@ type WakeOptions struct {
 ## Hooks
 
 ```go
-func CreateHook[T any](ctx context.Context, options ...HookOption) *Hook[T]
-func DefineHook[T any](options ...HookOption) HookDefinition[T]
+func CreateHook[T any](ctx context.Context, options ...HookOptions) *Hook[T]
+func DefineHook[T any](options ...HookOptions) HookDefinition[T]
 func (d HookDefinition[T]) Create(ctx context.Context) *Hook[T]
 func ResumeHook[T any](ctx context.Context, token string, value T) error
 func ResumeHookWithRetries[T any](ctx context.Context, token string, value T, attempts int, interval time.Duration) error
@@ -281,18 +373,19 @@ func NewHookToken() string
 | Function | Context | Description |
 | --- | --- | --- |
 | `CreateHook` | W | Creates a local handle. Receiving from or selecting this hook registers it. `GetConflict` claims ownership without awaiting payloads. |
-| `DefineHook` | — | Declares a reusable hook. An empty token is generated when a handle is created. |
+| `DefineHook` | — | Declares a reusable hook. When its `Token` is empty, a token is generated at creation. |
 | `HookDefinition.Create` | W | Creates an unregistered handle for the declared hook. Invalid context errors are reported when used. |
-| `ResumeHook` | S, O | Resumes the active hook with `token`. |
+| `ResumeHook` | S, O | Resumes the active hook with `token`. Readers of other runs' streams in the payload are copied into the hook's run, and sources piped, before it is sent. |
 | `ResumeHookWithRetries` | S, O | Attempts resume immediately, then at fixed intervals while the hook is not found, up to `attempts` times. |
 | `GetHook` | S, O | Looks up an active hook. The result cannot be awaited. |
 | `NewHookToken` | — | Random 21-character token. |
 
 ```go
-type HookOption struct {
+type HookOptions struct {
 	Token        string        // empty generates a replay-stable token
 	MinRetention time.Duration // reserve until creation plus duration; Dispose releases immediately
 	Force        bool          // take the token over from another run
+	Metadata     any           // recorded with the hook, for callers that look it up by token
 }
 ```
 
@@ -320,7 +413,7 @@ A hook's `ClaimedFrom` field identifies the previous token owner through `RunID`
 ## Webhooks
 
 ```go
-func CreateWebhook[T any](ctx context.Context, options ...WebhookOption) (*Webhook[T], error)
+func CreateWebhook[T any](ctx context.Context, options ...WebhookOptions) (*Webhook[T], error)
 ```
 
 | Function | Context | Description |
@@ -328,7 +421,7 @@ func CreateWebhook[T any](ctx context.Context, options ...WebhookOption) (*Webho
 | `CreateWebhook` | W | Creates a webhook with a token drawn from the run's seed. |
 
 ```go
-type WebhookOption struct {
+type WebhookOptions struct {
 	Response *http.Response // static response to every request, body up to 128 KiB
 	Manual   bool           // hold each request until a step calls RespondWith
 }
@@ -378,24 +471,38 @@ in a step; pass the request to the step as its input.
 ## Streams
 
 ```go
-func Writer(ctx context.Context, options ...WriterOption) (StreamWriter, error)
-func Reader(ctx context.Context, options ...ReaderOption) (StreamReader, error)
+func Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error)
+func Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error)
+func NewStream(ctx context.Context, options ...NewStreamOptions) (StreamWriter, StreamReader, error)
+func Values[T any](reader StreamReader) iter.Seq2[T, error]
+func ReaderFrom[T any](source iter.Seq2[T, error]) StreamReader
+func ReaderFromBytes(source io.Reader) StreamReader
+func Piped(ctx context.Context, reader StreamReader) error
 ```
 
 | Function | Context | Description |
 | --- | --- | --- |
-| `Writer` | S | Writer for a stream of the current run, closed when the step returns. |
+| `Writer` | S, W | Writer for a stream of the current run, closed when the step returns. In workflow code, a writer to pass to a step or child run, which workflow code cannot write. |
 | `Reader` | S | Reader from `StartIndex`. Negative indexes count from the end. |
+| `NewStream` | S | Writer of a new `strm_<ULID>` stream and a reader of it. The stream closes when the step returns. |
+| `Values` | S, O | Iterator over a reader's values, each decoded into `T`. |
+| `ReaderFrom` | S, O | Reader of a new stream that the iterator is piped into: by the `Start` it is passed to, once the run is created, by the step that returns it, into the step's run, or by `ResumeHook`, into the hook's run. |
+| `ReaderFromBytes` | S, O | `ReaderFrom` for a byte stream read from an `io.Reader`. |
+| `Piped` | S, O | Waits for a `ReaderFrom` or `ReaderFromBytes` source to be piped, or for the copy of a run's stream the latest value it was passed to another run in made: nil, the pipe's error, or `ErrStreamNotPiped` when its `Start` failed or was refused. |
 
 ```go
-type WriterOption struct{ Name string } // empty is the default stream
+type WriterOptions struct{ Name string } // empty is the default stream
 type StreamWriter interface {
 	io.Writer           // buffers one chunk per Write
+	WriteValue(v any) error // buffers v as one chunk, encoded as a payload
 	io.Closer           // stores what is buffered and gives up the writer
 	Flush() error       // waits until buffered chunks are stored
 	CloseStream() error // stores what is buffered and closes the stream for every writer
 }
-type ReaderOption struct {
+type NewStreamOptions struct {
+	Bytes bool // a byte stream, stored raw in framed-v1 frames
+}
+type ReaderOptions struct {
 	Name       string // empty is the default stream
 	StartIndex int    // first chunk; negative counts back from the end
 }
@@ -410,27 +517,35 @@ type StreamReader interface {
 }
 ```
 
-`StreamReader` reads bytes like any reader. `Next` returns one chunk at a
-time, and `TailIndex` returns the index of the last chunk, or -1 for an empty
-stream.
+`StreamReader` reads bytes like any reader: a `[]byte` as written, a string as
+UTF-8, and other values as JSON. `Next` returns one chunk at a time, and
+`TailIndex` returns the index of the last chunk, or -1 for an empty stream.
 
-## Clients
+A `StreamReader` is encoded as the Workflow SDK's `ReadableStream` value and a
+`StreamWriter` as its `WritableStream` value, so they pass between workflow
+code, steps, clients and runs. A decoded one opens on its first read or write:
+in a step, with the step's run for a reader; from `Run.Value`, with that run;
+and in workflow code it returns `ErrNotInStep`. A decoded reader starts at its
+start index, not where the encoded one stopped.
+
+## Using a World
 
 ```go
-func NewClient(world World) Client
-func NewHTTPClient(endpoint string, clients ...*http.Client) Client
-func NewContext(ctx context.Context, client Client) context.Context
-func Middleware(handler http.Handler, client Client) http.Handler
+func NewContext(ctx context.Context, world World) context.Context
+func NewRequestContext(r *http.Request, world World) context.Context
+func Middleware(handler http.Handler, world World) http.Handler
 ```
 
 | Function | Description |
 | --- | --- |
-| `NewClient` | Client that calls a World in the same process. |
-| `NewHTTPClient` | Client for a World served by `worlds.HTTPHandler`. `endpoint` includes the handler's prefix, such as `/v1/workflow`. |
-| `NewContext` | Context carrying `client`. |
-| `Middleware` | Adds `client` to every request context. |
+| `NewContext` | Context carrying `world`. |
+| `NewRequestContext` | A request's context carrying `world`, which also gives the World the request, as the Vercel World needs for its credentials. |
+| `Middleware` | Does that for every request. |
 
-`Client`, `World`, `Error`, and `Status` are aliases of the
+`world` is the World the process opened, or another process's, from
+[`remoteworld.Connect`](/docs/worlds/remote).
+
+`World`, `Error`, and `Status` are aliases of the
 [`worlds`](/docs/reference/worlds) types.
 
 ## Errors
@@ -439,14 +554,15 @@ Match a variable with `errors.Is`, and a `*...Error` type with `errors.As`.
 
 | Error | Meaning |
 | --- | --- |
-| `ErrNoClient` | No Client in the context, outside a run. |
+| `ErrNoWorld` | No World in the context, outside a run. |
 | `ErrNoWorkflow` | Workflow-context function called elsewhere, or stream function outside a run. |
 | `ErrNotInStep` | I/O function called in workflow context. |
 | `ErrRunCancelled` | Run was cancelled. Matched by `*RunCancelledError`. |
 | `*RunFailedError` | `Run.Value` on a failed run, with the run's error as `Cause` and its `ErrorCode`. Fatal. |
 | `*RunCancelledError` | `Run.Value` on a cancelled run. Fatal. |
 | `*SerializationError` | A step's arguments or return value could not be encoded. Fatal. |
-| `*EncryptionKeyLookupError` | `Run.Writer` could not resolve the run's encryption key for good. Fatal. |
+| `*EncryptionKeyLookupError` | `Run.Writer`, or a writer of another run's stream, could not resolve the run's encryption key for good. Fatal. |
+| `ErrStreamNotPiped` | `Piped` of a source whose `Start` failed or was refused, or whose value failed to encode, so the source was never read. |
 | `ErrHookNotActive` | Hook was disposed and no longer receives. |
 | `*HookNotFoundError` | No active hook has the token. |
 | `ErrHookNotRegistered` | Receiving from a hook not created in this run. |
@@ -454,7 +570,17 @@ Match a variable with `errors.Is`, and a `*...Error` type with `errors.As`.
 | `*HookForceClaimedError` | Another run took the token with `Force`. |
 | `*StartError` | `Start` with a `Hook` could not confirm the run's admission or its first delivery. |
 | `*RunExpiredError` | `Run.Value` on a run whose data was deleted, such as one started with `RetainNone`. |
+| `*StreamWriteOutcomeUnknownError` | Writing a stream whose World lost a write's answer and could not settle whether it was stored. |
 | `*StreamExpiredError` | Reading a stream whose data the World deleted. |
+| `ErrStartOptionsInvalid` | `Start` with `StartOptions` it cannot use, such as a `ReplayedFromRunID` that is not a run ID. |
+| `ErrStartHookOptions` | A hook that opens its run's start hook with `Metadata`, `MinRetention`, or `Force`, which only `StartOptions.Hook` sets. |
+| `ErrResumeNotQueued` | `ResumeHook` recorded the payload but could not queue its run. |
+| `ErrNilResult` | A nil result where an operation's result was expected. |
+| `*LockWaitlistFullError` | `CreateLock` on a key with too many calls waiting. |
+| `*LockConcurrencyTooHighError` | `CreateLock` with more concurrency than the World accepts. |
+| `*LockFailedError` | A lock call ended before it held a slot for another reason. |
+| `*LockLostError` | A call made while the run holds a lock slot whose lease ran out. |
+| `*RateLimitMaxWaitError` | `CreateRateLimit` whose slot would be later than `MaxWait`. |
 
 `Error` (alias of `worlds.Error`) is the type of failed step and run errors.
 See [Errors and Retries](/docs/errors).

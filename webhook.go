@@ -3,20 +3,21 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"strings"
 
-	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/stream"
+	"github.com/eriicafes/go-workflow/internal/webhook"
 )
 
 const webhookResponseMaxBytes = 128 << 10
 
-// WebhookOption holds the options to CreateWebhook. A webhook always gets a
+// WebhookOptions holds the options to CreateWebhook. A webhook always gets a
 // random hook token, since its URL is public.
-type WebhookOption struct {
+type WebhookOptions struct {
 	// Response is sent to every request to the webhook. Its body is limited
 	// to 128 KiB. When nil and Manual is false, requests receive 202
 	// Accepted.
@@ -29,20 +30,24 @@ type WebhookOption struct {
 // CreateWebhook creates a webhook in the run ctx belongs to. A webhook is a
 // hook resumed by each HTTP request to its URL. On replay it returns the same
 // webhook. The last of options applies. It returns ErrNoWorkflow when ctx
-// does not belong to a run.
-func CreateWebhook[T any](ctx context.Context, options ...WebhookOption) (*Webhook[T], error) {
+// does not belong to a run, and an error when the runtime has no base URL to
+// make the webhook's URL under.
+func CreateWebhook[T any](ctx context.Context, options ...WebhookOptions) (*Webhook[T], error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return nil, ErrNoWorkflow
+		return nil, noWorkflow("CreateWebhook", inWorkflowCode)
 	}
-	option := WebhookOption{}
+	baseURL := execution.URL()
+	if baseURL == "" {
+		return nil, errors.New("workflow: CreateWebhook needs the World's base URL")
+	}
+	option := WebhookOptions{}
 	if len(options) != 0 {
 		option = options[len(options)-1]
 	}
-	hook := &Hook[worlds.WebhookRequest]{declared: execution.NextHookID(), isWebhook: true}
-	hook.token = execution.NextHookToken()
+	var encoded []byte
 	if option.Manual || option.Response != nil {
-		metadata := worlds.WebhookMetadata{Manual: option.Manual}
+		metadata := webhook.Metadata{Manual: option.Manual}
 		if !option.Manual {
 			response, err := webhookResponse(option.Response)
 			if err != nil {
@@ -50,20 +55,20 @@ func CreateWebhook[T any](ctx context.Context, options ...WebhookOption) (*Webho
 			}
 			metadata.Response = &response
 		}
-		encoded, err := execution.EncodePayload(metadata)
-		if err != nil {
+		var err error
+		if encoded, err = execution.EncodePayload(metadata); err != nil {
 			return nil, fmt.Errorf("workflow: encode webhook metadata: %w", err)
 		}
-		hook.metadata = encoded
 	}
-	hook.create(execution, hook.token)
-	return &Webhook[T]{hook: hook, baseURL: execution.World().BaseURL()}, nil
+	hook := &Hook[webhook.Request]{executionState: execution}
+	hook.create(runtime.DurableHookOptions{Execution: execution, IsWebhook: true, Metadata: encoded})
+	return &Webhook[T]{hook: hook, baseURL: baseURL}, nil
 }
 
 // Webhook is a hook resumed by HTTP requests to its URL, whose JSON request
 // bodies decode as T.
 type Webhook[T any] struct {
-	hook    *Hook[worlds.WebhookRequest]
+	hook    *Hook[webhook.Request]
 	baseURL string
 }
 
@@ -74,9 +79,7 @@ func (w *Webhook[T]) Token() string { return w.hook.Token() }
 func (w *Webhook[T]) ID() string { return w.hook.ID() }
 
 // URL returns the webhook's absolute URL, under the World's base URL.
-func (w *Webhook[T]) URL() string {
-	return strings.TrimRight(w.baseURL, "/") + "/webhooks/" + url.PathEscape(w.Token())
-}
+func (w *Webhook[T]) URL() string { return webhook.URL(w.baseURL, w.Token()) }
 
 func (w *Webhook[T]) settlementID() (string, bool) { return w.hook.settlementID() }
 func (w *Webhook[T]) done(ctx context.Context) (bool, error, error) {
@@ -106,10 +109,10 @@ type WebhookRequest[T any] struct {
 	// or of X-Forwarded-Proto behind a proxy, and its Host.
 	URL    string
 	Header http.Header
-	value  worlds.WebhookRequest
+	value  webhook.Request
 }
 
-func newWebhookRequest[T any](value worlds.WebhookRequest) *WebhookRequest[T] {
+func newWebhookRequest[T any](value webhook.Request) *WebhookRequest[T] {
 	header := value.Header
 	if header == nil {
 		header = http.Header{}
@@ -117,12 +120,12 @@ func newWebhookRequest[T any](value worlds.WebhookRequest) *WebhookRequest[T] {
 	return &WebhookRequest[T]{Method: value.Method, URL: value.URL, Header: header, value: value}
 }
 
-// MarshalPayload encodes the request as a worlds.WebhookRequest.
+// MarshalPayload encodes the request as a webhook.Request.
 func (r WebhookRequest[T]) MarshalPayload() (any, error) { return r.value, nil }
 
-// UnmarshalPayload decodes a worlds.WebhookRequest.
+// UnmarshalPayload decodes a webhook.Request.
 func (r *WebhookRequest[T]) UnmarshalPayload(decode func(any) error) error {
-	var value worlds.WebhookRequest
+	var value webhook.Request
 	if err := decode(&value); err != nil {
 		return err
 	}
@@ -132,14 +135,17 @@ func (r *WebhookRequest[T]) UnmarshalPayload(decode func(any) error) error {
 
 // Body returns the request body. It must be called in step context.
 func (r *WebhookRequest[T]) Body(ctx context.Context) ([]byte, error) {
-	execution, ok := stepExecutionFromContext(ctx)
-	if !ok {
-		return nil, ErrNotInStep
+	if _, ok := stepExecutionFromContext(ctx); !ok {
+		return nil, inWorkflow("WebhookRequest.Body")
 	}
 	if r.value.Body == nil {
 		return []byte{}, nil
 	}
-	return worlds.ReadByteStream(ctx, execution.World(), execution.Run().RunID, *r.value.Body)
+	body, err := io.ReadAll(streamReaderOf(ctx, *r.value.Body))
+	if body == nil {
+		body = []byte{}
+	}
+	return body, err
 }
 
 // JSON decodes the request body as T. It must be called in step context.
@@ -159,7 +165,7 @@ func (r *WebhookRequest[T]) JSON(ctx context.Context) (T, error) {
 func (r *WebhookRequest[T]) RespondWith(ctx context.Context, response *http.Response) error {
 	execution, ok := stepExecutionFromContext(ctx)
 	if !ok {
-		return ErrNotInStep
+		return inWorkflow("WebhookRequest.RespondWith")
 	}
 	if r.value.ResponseWritable == nil {
 		return FatalError(fmt.Errorf("workflow: webhook does not use a manual response"))
@@ -171,23 +177,23 @@ func (r *WebhookRequest[T]) RespondWith(ctx context.Context, response *http.Resp
 	return execution.WriteWebhookResponse(ctx, r.value, value)
 }
 
-// webhookResponse returns response as a worlds.WebhookResponse, its body
+// webhookResponse returns response as a webhook.Response, its body
 // held in memory. A nil response is 200 OK.
-func webhookResponse(response *http.Response) (worlds.WebhookResponse, error) {
+func webhookResponse(response *http.Response) (webhook.Response, error) {
 	if response == nil {
-		return worlds.WebhookResponse{Status: http.StatusOK}, nil
+		return webhook.Response{Status: http.StatusOK}, nil
 	}
-	value := worlds.WebhookResponse{Status: response.StatusCode, Header: response.Header.Clone()}
+	value := webhook.Response{Status: response.StatusCode, Header: response.Header.Clone()}
 	if response.Body == nil {
 		return value, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, webhookResponseMaxBytes+1))
 	if err != nil {
-		return worlds.WebhookResponse{}, err
+		return webhook.Response{}, err
 	}
 	if len(body) > webhookResponseMaxBytes {
-		return worlds.WebhookResponse{}, fmt.Errorf("workflow: webhook response body exceeds %d bytes", webhookResponseMaxBytes)
+		return webhook.Response{}, fmt.Errorf("workflow: webhook response body exceeds %d bytes", webhookResponseMaxBytes)
 	}
-	value.Body = &worlds.StreamRef{BodyInit: body}
+	value.Body = &stream.Ref{BodyInit: body}
 	return value, nil
 }

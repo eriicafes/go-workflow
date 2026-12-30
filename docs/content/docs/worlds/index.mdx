@@ -5,7 +5,7 @@ icon: Globe
 sidebarTitle: "Overview"
 ---
 
-import { Cloud, Database, HardDrive, Puzzle, TestTube, Triangle } from 'lucide-react';
+import { Cloud, Database, HardDrive, Plug, Puzzle, Triangle } from 'lucide-react';
 
 A **World** is the backend a run is recorded in. It provides three things:
 
@@ -21,11 +21,11 @@ Your workflow code is the same on every World. Choose one per environment.
 
 | World | Storage and delivery | Processes | Entry points | Best for |
 | --- | --- | --- | --- | --- |
-| [Vercel](/docs/worlds/vercel) | Vercel workflow storage, Vercel Queues | any number | `vercelworld.Queue` | Vercel Functions |
-| [AWS](/docs/worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | any number | `awsworld.Queue` | AWS Lambda |
-| [Postgres](/docs/worlds/postgres) | PostgreSQL, LISTEN/NOTIFY workers | any number | `postgresworld.Worker` | servers and containers |
-| [Local](/docs/worlds/local) | JSON files, in-process delivery | one per directory | `World.Prepare` | development, single-process apps |
-| [Test](/docs/worlds/testworld) | memory | one | `testworld.New` | tests |
+| [Vercel](/docs/worlds/vercel) | Vercel workflow storage, Vercel Queues | any number | `vercelworld.Flow` | Vercel Functions |
+| [AWS](/docs/worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | any number | `awsworld.Flow` | AWS Lambda |
+| [Postgres](/docs/worlds/postgres) | PostgreSQL, Graphile Worker jobs | any number | `postgresworld.Open` | servers and containers |
+| [Remote](/docs/worlds/remote) | another process's World, over HTTP | any number | `remoteworld.Flow` | apps that can't hold the World's credentials |
+| [Local](/docs/worlds/local) | SQLite, in-memory queue | one per directory | `localworld.Open` | development, tests, single-process apps |
 
 <Cards>
   <Card icon={<Triangle />} title="Vercel" href="/docs/worlds/vercel">
@@ -35,13 +35,13 @@ Your workflow code is the same on every World. Choose one per environment.
     DynamoDB, SQS, and EventBridge Scheduler, for AWS Lambda.
   </Card>
   <Card icon={<Database />} title="Postgres" href="/docs/worlds/postgres">
-    PostgreSQL storage with LISTEN/NOTIFY workers, for servers and containers.
+    PostgreSQL storage with Graphile Worker jobs, for servers and containers.
+  </Card>
+  <Card icon={<Plug />} title="Remote" href="/docs/worlds/remote">
+    Another process's World over HTTP, for apps that can't reach its storage.
   </Card>
   <Card icon={<HardDrive />} title="Local" href="/docs/worlds/local">
-    One process on disk, for development and small apps.
-  </Card>
-  <Card icon={<TestTube />} title="Test" href="/docs/worlds/testworld">
-    In memory with a fake clock, for tests.
+    One process on disk, for development, tests and small apps.
   </Card>
   <Card icon={<Puzzle />} title="Your own" href="/docs/worlds/custom">
     Implement the World interface and run the conformance suite.
@@ -50,36 +50,71 @@ Your workflow code is the same on every World. Choose one per environment.
 
 ## HTTP handlers
 
-Every World package except the test World exports the same handler constructors:
+Every World package exports the same entry points:
 
 | Function | Serves |
 | --- | --- |
-| `HTTP(world)` | the RPC endpoint and the webhook endpoint under `/v1/workflow` |
-| `HTTPPrefix(world, prefix)` | the same endpoints under `prefix`, such as `/internal/workflow` |
-| `RPC(world)` | only the RPC endpoint, to mount yourself |
-| `Webhook(world)` | only the webhook endpoint, to mount yourself |
+| `Webhook(world)` | [webhook](/docs/webhooks) requests, mounted at `/.well-known/workflow/v1/webhook/{token}` (`worldkit.WebhookPath+"{token}"`) |
+| `Flow(world, executor)` | the World's deliveries: the app's flow route at `/.well-known/workflow/v1/flow` (`worldkit.FlowPath`) for the local, Postgres and remote Worlds, the Vercel Queues consumer, and the SQS Lambda handler |
 
-`HTTP(world)` serves:
+A flow route answers a request with a `__health` query parameter as the
+Workflow SDK's `withHealthCheck` does (`worldkit.WithHealthCheck`), with the
+World's spec version. `worldkit.HealthCheck` checks a deployment as the SDK's
+`healthCheck` does, with a probe through the World's queue that its flow
+route answers on a stream.
 
-| Route | Purpose |
-| --- | --- |
-| `POST /v1/workflow/rpc` | CBOR RPC used by `workflow.NewHTTPClient` and the [web UI](/docs/tooling/web-ui) |
-| `/v1/workflow/webhooks/{token}` | [webhook](/docs/webhooks) requests |
+The local, Postgres and remote Worlds also export `Handler(world, executor)`,
+which serves both routes. An app mounts it at `/.well-known/workflow/v1/`
+(`worldkit.BasePath`):
 
-The Vercel World also serves `/v1/workflow/deployment`.
-See [HTTP Endpoints](/docs/reference/http) for details.
+```go
+mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()))
+```
 
-### Base URL
+### Serving a World
 
-Set `Config.BaseURL` to the absolute public URL of the handler's prefix,
-**including** `/v1/workflow` (or the prefix you passed to `HTTPPrefix`), for
-example `https://workflows.example.com/v1/workflow`. Webhook URLs are built from
-it. It is required except on the local World, which defaults to
-`http://localhost:3000/v1/workflow`, and the test World, which always uses
-`http://localhost/v1/workflow`.
+`remoteworld.Serve(world, options...)` serves any World to other processes over
+World Remote. Mount it at a base path you choose, which is the URL its
+clients use:
 
-`workflow.NewHTTPClient` takes the same kind of URL: the server's address
-followed by the prefix, such as `http://workflow-worker:8081/v1/workflow`.
+```go
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+```
+
+```go
+client := rpc.NewClient("http://workflow-worker:8081/v1/workflow")
+```
+
+Only the processes that serve a World to others need it. See
+[HTTP Endpoints](/docs/reference/http) for its routes.
+
+### Public URL
+
+`Config.PublicURL` is the app's absolute public URL, its origin and any base
+path, for example `https://app.example.com`. Run
+metadata reports it as the run's `URL`, and webhook URLs are made under it as
+`<PublicURL>/.well-known/workflow/v1/webhook/<token>`. When
+it is empty, each World uses `WORKFLOW_PUBLIC_URL`, else `https://$VERCEL_URL`,
+or `http://localhost:$PORT`, with port 3000 when `PORT` is unset. The AWS and
+remote Worlds require `Config.PublicURL` or `WORKFLOW_PUBLIC_URL`.
+
+The `Config.BaseURL` of the local and Postgres Worlds is another URL: where a
+World without an `Executor` posts deliveries, which only that process needs to
+reach.
+
+## Queue namespaces
+
+`WORKFLOW_QUEUE_NAMESPACE` names a queue namespace, lowercase letters and
+digits starting with a letter, as it does for the Workflow SDK. Messages then
+travel on `__<namespace>_wkf_workflow_<workflow>` instead of
+`__wkf_workflow_<workflow>`, which keeps apps that share a queue service
+apart. Set it on every process of the app. A caller that starts a run on
+another app's deployment names that app's with `StartOptions.Namespace`.
+
+A run records the namespace it starts under, and its later messages travel on
+it. A flow route serves the queues of its own process's namespace, and the
+`workflow` command's `vercel` build sets the function's trigger to the one in
+its environment.
 
 ## Retention
 
@@ -94,22 +129,19 @@ A run's data is deleted:
 - when the run finishes, if it was created with `$retention: "0"`
   (`worlds.RetainNone`), in every World;
 - on demand, with `workflow.DeleteRuns` or `RunsDeleteDataMany`, in a World
-  with `Capabilities().DeleteData`;
-- after `Config.Retention`, in a World that supports it.
+  with `Features().DeleteData`;
+- after `Config.DataRetention`, in the Postgres and AWS Worlds.
 
-`Config.Retention` keeps a finished run's data for that long, and
-`Config.Retentions` sets it per workflow, by workflow name. Zero keeps the
-data:
+`Config.DataRetention` keeps a finished run's data for that long, and
+`Config.MetadataRetention` keeps the run itself for that long, then deletes it
+and everything recorded for it. Zero keeps them:
 
 ```go
-config.Retention = 24 * time.Hour
-config.Retentions = worlds.Retentions(
-	worlds.Retain[workflows.Chat](10 * time.Minute),
-	worlds.Retain[workflows.Invoice](0),
-)
+config.DataRetention = 24 * time.Hour
+config.MetadataRetention = 30 * 24 * time.Hour
 ```
 
-When a run finishes, its `ExpiredAt` is set from its workflow's retention, and
+When a run finishes, its `ExpiredAt` is set from `DataRetention`, and
 its data reads as gone once that passes. Runs that are still pending or running
 are never deleted, and changing the retention applies to runs that finish
 afterwards. Callers read a run's result and streams right after it finishes, so
@@ -124,59 +156,45 @@ atomically, so duplicate and stale deliveries are harmless. A failed delivery is
 retried with backoff, and the runtime gives up on a delivery after 48 attempts,
 failing its run or step.
 
-| World | Native max delay | Failed delivery backoff |
+| World | Max delay | Failed delivery backoff |
 | --- | --- | --- |
 | Vercel | 23 hours (the runtime hops further) | 5 s up to 15 min |
-| AWS | 15 min (the runtime hops further), unlimited with Scheduler | 1 s up to 15 min |
-| Postgres | unlimited | 1 s up to 5 min |
-| Local | unlimited | 100 ms up to 30 s |
+| AWS | None with Scheduler (the runtime hops every 23 hours, as the Workflow SDK does); without it, 15 minutes, up to 1 hour in hops, and a run whose timer is due later fails | 1 s up to 15 min |
+| Postgres | None (the runtime hops every 23 hours, as the Workflow SDK does) | 1 s up to 5 min |
+| Local | None (the runtime hops every 23 hours, as the Workflow SDK does) | 100 ms up to 30 s |
 
 ## Security
 
-The RPC and webhook handlers don't authenticate requests.
-
-- **Client endpoints** (RPC and the stream socket) can start runs and read
-  every run's input, output, and events. Keep them on a private network, or
-  [protect them](#protecting-the-client-endpoints) with
-  `worlds.WithClientToken`.
+- **A served World** lets its callers start runs and read every run's input,
+  output, and events. It [requires a token](#protecting-a-served-world); keep it on
+  a private network too.
 - **Webhooks** are authorized only by the token in the URL. Treat webhook URLs
   as bearer capabilities and verify provider signatures in the workflow.
-- **Queue consumers** must only be reachable by the queue infrastructure.
+- **Flow handlers** of the Vercel and AWS Worlds must only be reachable by the
+  queue infrastructure. The local and Postgres Worlds' flow routes serve only
+  deliveries that carry the app's queue key, and the remote World's those that
+  carry its token.
 
-### Protecting the client endpoints
+### Protecting a served World
 
-Pass `worlds.WithClientToken` to `HTTP(world)` to require a bearer token on the
-client endpoints, RPC and the stream socket. Webhook requests still pass, since webhook callers can't send your
-credentials:
+`remoteworld.Serve` requires the token `WORKFLOW_REMOTE_TOKEN` holds as a bearer
+token on every request, and World Remote clients send the same variable's, so set
+it for both processes. While it is unset, every request is refused with 401. `Webhook(world)`
+stays open, since webhook callers can't send your credentials.
 
-```go
-handler := postgresworld.HTTP(world, worlds.WithClientToken(os.Getenv("WORKFLOW_HTTP_TOKEN")))
-log.Fatal(http.ListenAndServe(":8081", handler))
-```
-
-An empty token refuses every client request, so an unset secret never leaves
-them open. For other checks, such as a session or an IP allowlist,
-`worlds.WithClientMiddleware(middleware)` wraps only the client endpoints in
-your own middleware.
-
-The [world-http adapter](/docs/tooling/world-http), and so the
-[web UI](/docs/tooling/web-ui), sends `WORKFLOW_HTTP_TOKEN` as the bearer token.
-Go clients send it through their `*http.Client`:
+| Option of `Serve` | Effect |
+| --- | --- |
+| none | Requires `WORKFLOW_REMOTE_TOKEN`'s token. When it is unset, every request is refused. |
+| `remoteworld.WithToken(token)` | Requires `token` instead. An empty one refuses every request. |
+| `remoteworld.WithMiddleware(middleware...)` | Wraps the routes in your own check, such as a session or an IP allowlist, inside the token check. For it to decide alone, add `WithoutToken()`. |
+| `remoteworld.WithoutToken()` | Requires no token, leaving the check to your middleware or the network. Without either, the World is open to every caller. |
 
 ```go
-type bearer struct{ token string }
-
-func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Bearer "+b.token)
-	return http.DefaultTransport.RoundTrip(r)
-}
-
-client := workflow.NewHTTPClient(
-	"http://workflow-worker:8081/v1/workflow",
-	&http.Client{Transport: bearer{os.Getenv("WORKFLOW_HTTP_TOKEN")}},
-)
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", remoteworld.Serve(world, remoteworld.WithToken(os.Getenv("WORKFLOW_SECRET"))))
+mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
+log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
-Alternatively, serve `RPC(world)` and `Webhook(world)` on separate listeners
-or routes, and expose only the webhook route publicly.
+Alternatively, serve the World and its webhooks on separate listeners, and
+expose only the webhook route publicly.

@@ -1,0 +1,67 @@
+---
+title: "Package rpc"
+description: "Serving a World over HTTP, and calling one."
+icon: Network
+sidebarTitle: "rpc"
+---
+
+```go
+import "github.com/eriicafes/go-workflow/worlds/rpc"
+```
+
+Package `rpc` carries a [World](/docs/reference/worlds) over HTTP with the World
+Remote protocol. `Server` serves a World's RPC, stream and event feed routes,
+and `Client` calls a World served that way. Most apps use them through the
+[remote World](/docs/worlds/remote): `remoteworld.Serve` is a `Server` behind a
+token check, and `remoteworld.Connect` makes a `Client` a World. Full godoc is on
+[pkg.go.dev](https://pkg.go.dev/github.com/eriicafes/go-workflow/worlds/rpc).
+
+## Server
+
+```go
+func NewServer(world worlds.World) *Server
+```
+
+`Server` is an `http.Handler`. It reads the method after the last `/rpc/` of a
+request's path, so it works mounted under any base path. It does not serve
+webhooks, which [`worldkit.Webhook`](/docs/reference/worlds#functions-and-runtime) and each World's
+`Webhook` serve, or execute deliveries.
+
+It does no authorization: serve it with
+[`remoteworld.Serve`](/docs/worlds#serving-a-world), or behind your own check.
+
+See [HTTP Endpoints](/docs/reference/http).
+
+## Client
+
+```go
+func NewClient(baseURL string, options ...ClientOption) *Client
+func WithToken(token string) ClientOption
+func WithHeader(header http.Header) ClientOption
+func WithHTTPClient(client *http.Client) ClientOption
+```
+
+`baseURL` is the server's absolute URL and the base path it is mounted under,
+without `/rpc`, such as `http://worker:8081/v1/workflow`. An empty one uses
+`WORKFLOW_REMOTE_URL`, and the token defaults to `WORKFLOW_REMOTE_TOKEN`. A
+client with an invalid URL returns an error from every call.
+
+`*Client` has the storage, queue and stream methods of a World, and
+`remoteworld.Connect` adds what the served World reports of itself. To build a
+World of your own on the protocol, embed a `*Client`. `Spec` asks for the
+World's `Spec` once and caches it.
+
+## Stream socket
+
+`Server` serves the Workflow SDK's stream socket protocol at
+`GET <base>/rpc/streams.writeSession`, and `Client` writes over it, falling back
+to RPC writes while it opens and when it is declined or fails.
+
+Every write names its writer and its position among the writer's chunks. When
+the served World's sessions are
+[`StreamWriteDeduper`](/docs/reference/worlds#streamer)s, as the AWS World's
+are, the server stores a repeated write once and says so in its answers. Once a
+writer has seen such an answer, a write whose answer is lost is sent again, up
+to 4 times within 15 seconds. Otherwise it may be stored already, so it fails
+with `*worlds.StreamWriteOutcomeUnknownError`. A retried step writes as a new
+writer, so its chunks are stored again.

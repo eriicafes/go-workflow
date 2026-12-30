@@ -2,7 +2,7 @@ package awsworld
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"time"
 
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
@@ -21,14 +21,6 @@ const (
 	// waits before it is delivered again.
 	leaseRetryDelay = 2 * time.Second
 )
-
-// flowLease is a run's flow lease held by one delivery.
-type flowLease struct {
-	world  *World
-	runID  worlds.RunID
-	holder string
-	stop   func()
-}
 
 // acquireLease takes runID's flow lease, so one serialized flow of the run
 // executes at a time, and keeps renewing it until release. It returns nil
@@ -71,18 +63,12 @@ func (w *World) acquireLease(ctx context.Context, runID worlds.RunID) (*flowLeas
 	return lease, nil
 }
 
-func leaseItem(runID worlds.RunID, holder string, now time.Time) map[string]ddb.AttributeValue {
-	until := now.Add(leaseDuration)
-	return merge(leaseKey(runID), map[string]ddb.AttributeValue{
-		"holder":     avs(holder),
-		"leaseUntil": avn(until.UnixMilli()),
-		// The table's TTL removes a lease whose holder died.
-		"ttl": avn(until.Add(time.Hour).Unix()),
-	})
-}
-
-func leaseKey(runID worlds.RunID) map[string]ddb.AttributeValue {
-	return key("LEASE#"+string(runID), "META")
+// flowLease is a run's flow lease held by one delivery.
+type flowLease struct {
+	world  *World
+	runID  worlds.RunID
+	holder string
+	stop   func()
 }
 
 // renew extends the lease while this delivery holds it. A lease lost to
@@ -99,7 +85,7 @@ func (l *flowLease) renew(ctx context.Context) {
 		ExpressionAttributeValues: map[string]ddb.AttributeValue{":until": avn(until.UnixMilli()), ":ttl": avn(until.Add(time.Hour).Unix()), ":holder": avs(l.holder)},
 	})
 	if err != nil && ctx.Err() == nil {
-		log.Printf("workflow/aws: renew flow lease of run %s: %v", l.runID, err)
+		slog.Warn("workflow/aws: renew flow lease failed", "runId", l.runID, "error", err)
 	}
 }
 
@@ -119,6 +105,20 @@ func (l *flowLease) release(ctx context.Context) {
 	})
 	if err != nil && !conditional(err) {
 		// The lease expires on its own.
-		log.Printf("workflow/aws: release flow lease of run %s: %v", l.runID, err)
+		slog.Warn("workflow/aws: release flow lease failed", "runId", l.runID, "error", err)
 	}
+}
+
+func leaseItem(runID worlds.RunID, holder string, now time.Time) map[string]ddb.AttributeValue {
+	until := now.Add(leaseDuration)
+	return merge(leaseKey(runID), map[string]ddb.AttributeValue{
+		"holder":     avs(holder),
+		"leaseUntil": avn(until.UnixMilli()),
+		// The table's TTL removes a lease whose holder died.
+		"ttl": avn(until.Add(time.Hour).Unix()),
+	})
+}
+
+func leaseKey(runID worlds.RunID) map[string]ddb.AttributeValue {
+	return key("LEASE#"+string(runID), "META")
 }

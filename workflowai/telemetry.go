@@ -60,10 +60,8 @@ func (TelemetryIDGenerator) NewSpanID(ctx context.Context, traceID trace.TraceID
 
 // NewTelemetrySpanProcessor returns an OpenTelemetry span processor that
 // passes spans to next, after it gives the spans a workflow agent reports
-// when a call ends the times their events were recorded at. Until it shuts
-// down, the agent reserves the ID of each call's root span in the process,
-// so the steps the call runs nest under it; a process that runs workflow
-// agents creates it before it runs them. Use it with TelemetryIDGenerator.
+// the times their events were recorded at. Create it before running
+// workflow agents, and use it with TelemetryIDGenerator.
 func NewTelemetrySpanProcessor(next sdktrace.SpanProcessor) sdktrace.SpanProcessor {
 	reportedTelemetry.Add(1)
 	return &telemetrySpanProcessor{next: next}
@@ -172,13 +170,15 @@ func (c *clock) end(span trace.SpanContext) (start, end time.Time, ok bool) {
 // agentTelemetry is what prepareWorkflowAgentTelemetry records for a call.
 type agentTelemetry struct {
 	CallID string `json:"callId"`
-	// Reserved is set when the root span's IDs are reserved: TraceID and
-	// RootSpanID, in hex. Parent is the span the root span is a child of.
-	Reserved   bool        `json:"reserved,omitempty"`
-	TraceID    string      `json:"traceId,omitempty"`
-	RootSpanID string      `json:"rootSpanId,omitempty"`
-	TraceFlags byte        `json:"traceFlags,omitempty"`
-	Parent     *spanParent `json:"parent,omitempty"`
+	// Reserved is set when the root span's IDs are reserved.
+	Reserved bool `json:"reserved,omitempty"`
+	// TraceID is the reserved trace ID, in hex.
+	TraceID string `json:"traceId,omitempty"`
+	// RootSpanID is the root span's reserved ID, in hex.
+	RootSpanID string `json:"rootSpanId,omitempty"`
+	TraceFlags byte   `json:"traceFlags,omitempty"`
+	// Parent is the span the root span is a child of.
+	Parent *spanParent `json:"parent,omitempty"`
 }
 
 // spanParent is the span context of a root span's parent.
@@ -218,9 +218,7 @@ func (t *agentTelemetry) parentContext(ctx context.Context) context.Context {
 
 // prepareWorkflowAgentTelemetry draws the call's telemetry call ID and, when
 // the process has a NewTelemetrySpanProcessor, reserves the IDs of the call's
-// root span in this step's trace, as a child of the span this step's span is
-// a child of, as the Workflow SDK's step of the same name reserves them for
-// its durable telemetry integrations.
+// root span as a sibling of this step's span.
 func prepareWorkflowAgentTelemetry(ctx context.Context, input struct{}) (agentTelemetry, error) {
 	prepared := agentTelemetry{CallID: callID()}
 	if reportedTelemetry.Load() == 0 {
@@ -267,10 +265,11 @@ type telemetryEvent struct {
 	RuntimeContext   map[string]any  `json:"runtimeContext,omitempty"`
 	ToolsContext     map[string]any  `json:"toolsContext,omitempty"`
 	ToolContext      map[string]any  `json:"toolContext,omitempty"`
-	// Messages are the messages the call or model call started with, and
-	// Content the model call's content, recorded when the telemetry
-	// settings record inputs and outputs.
-	Messages  []ModelMessage      `json:"messages,omitempty"`
+	// Messages are the messages the call or model call started with, recorded
+	// when the telemetry settings record inputs.
+	Messages []ModelMessage `json:"messages,omitempty"`
+	// Content is the model call's content, recorded when the telemetry
+	// settings record outputs.
 	Content   []ContentPart       `json:"content,omitempty"`
 	Tools     []toolDefinition    `json:"tools,omitempty"`
 	Settings  *GenerationSettings `json:"settings,omitempty"`

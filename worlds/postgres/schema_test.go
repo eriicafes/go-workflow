@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -18,7 +19,7 @@ func TestMigrate(t *testing.T) {
 	pool := testPool(t, url, schema)
 	ctx := context.Background()
 	for range 2 {
-		if err := migrate(ctx, pool, newQualifier(schema)); err != nil {
+		if err := migrate(ctx, pool, newQualifier(schema, schema+"_jobs")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -32,7 +33,7 @@ func TestMigrate(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO workflow_schema_version (version) VALUES ($1)`, len(migrations)+1); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate(ctx, pool, newQualifier(schema)); err == nil || !strings.Contains(err.Error(), "newer") {
+	if err := migrate(ctx, pool, newQualifier(schema, schema+"_jobs")); err == nil || !strings.Contains(err.Error(), "newer") {
 		t.Fatalf("migrate over newer schema err = %v", err)
 	}
 }
@@ -53,7 +54,7 @@ func TestSchemaQualifiesEveryTable(t *testing.T) {
 	if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "qualified", Input: []byte(`"in"`)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_q", Data: []byte(`{"token":"qualified"}`)}}); err != nil {
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_q", Data: marshalData(protocol.HookCreatedData{Token: "qualified", IsWebhook: true})}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runID, Name: "out", Chunk: []byte("x")}); err != nil {
@@ -66,7 +67,7 @@ func TestSchemaQualifiesEveryTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var tables int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 10 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_schema = $1 AND table_name LIKE 'workflow_%'`, schema).Scan(&tables); err != nil || tables != 16 {
 		t.Fatalf("tables in %s = %d err=%v", schema, tables, err)
 	}
 }
@@ -78,10 +79,10 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 	url, schema := testSchema(t)
 	pool := testPool(t, url, schema)
 	ctx := context.Background()
-	if err := migrate(ctx, pool, newQualifier(schema)); err != nil {
+	if err := migrate(ctx, pool, newQualifier(schema, schema+"_jobs")); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := pool.Query(ctx, `SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname NOT LIKE '%_pkey' ORDER BY indexname`, schema)
+	rows, err := pool.Query(ctx, `SELECT indexname FROM pg_indexes WHERE schemaname = $1 AND indexname !~ '_pk(ey)?$' ORDER BY indexname`, schema)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,20 +94,19 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 		"workflow_events_correlation_id_index",
 		"workflow_events_entity_creation_unique",
 		"workflow_events_hook_resume_unique",
+		"workflow_events_run_correlation_index",
 		"workflow_hooks_run_id_index",
 		"workflow_hooks_token_claim_unique",
 		"workflow_hooks_token_index",
-		"workflow_queue_claim_index",
-		"workflow_queue_idempotency_key_unique",
-		"workflow_queue_routed_claim_index",
-		"workflow_queue_run_id_index",
-		"workflow_queue_running_unique",
-		"workflow_runs_expired_index",
+		"workflow_runs_data_retention_idx",
 		"workflow_runs_name_index",
+		"workflow_runs_retention_idx",
 		"workflow_runs_status_index",
 		"workflow_start_hook_admissions_created_at_index",
+		"workflow_steps_run_id_index",
 		"workflow_steps_status_index",
 		"workflow_stream_chunks_run_id_index",
+		"workflow_stream_writers_run_id_index",
 		"workflow_waits_run_id_index",
 	}
 	if !slices.Equal(got, want) {
@@ -129,8 +129,21 @@ func TestSchemaIndexesAndColumns(t *testing.T) {
 	if dataType, _, _ := column("workflow_hooks", "claimed_from"); dataType != "bytea" {
 		t.Errorf("workflow_hooks.claimed_from is %s", dataType)
 	}
-	// A queued message does not expire.
-	if _, _, found := column("workflow_queue", "expires_at"); found {
-		t.Error("workflow_queue has an expires_at column")
+	if dataType, _, _ := column("workflow_lock_keys", "state"); dataType != "jsonb" {
+		t.Errorf("workflow_lock_keys.state is %s", dataType)
+	}
+	if dataType, nullable, _ := column("workflow_events", "consumed_through"); dataType != "integer" || !nullable {
+		t.Errorf("workflow_events.consumed_through is %s, nullable %v", dataType, nullable)
+	}
+	if dataType, nullable, _ := column("workflow_runs", "spec_version"); dataType != "character varying" || !nullable {
+		t.Errorf("workflow_runs.spec_version is %s, nullable %v", dataType, nullable)
+	}
+	if dataType, nullable, _ := column("workflow_hooks", "claims_token"); dataType != "boolean" || nullable {
+		t.Errorf("workflow_hooks.claims_token is %s, nullable %v", dataType, nullable)
+	}
+	for _, table := range []string{"workflow_rate_limits", "workflow_lock_keys", "workflow_lock_calls"} {
+		if dataType, nullable, _ := column(table, "scope"); dataType != "character varying" || nullable {
+			t.Errorf("%s.scope is %s, nullable %v", table, dataType, nullable)
+		}
 	}
 }

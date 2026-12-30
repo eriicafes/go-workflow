@@ -10,10 +10,8 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// analytics exists because worlds.Analytics.RunsGet and RunsList share names
-// with the storage methods but take different inputs.
-// Steps, events, and hooks are read from the event log, by
-// worlds.LogAnalytics.
+// analytics is the World's worlds.Analytics, a type of its own because its
+// RunsGet and RunsList share names with the World's storage methods.
 type analytics struct {
 	worlds.LogAnalytics
 	world *World
@@ -28,6 +26,47 @@ func (a analytics) RunsGet(ctx context.Context, input worlds.AnalyticsRunsGetInp
 		return err
 	})
 	return run, err
+}
+
+func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListInput) (worlds.PaginatedResponse[worlds.AnalyticsRun], error) {
+	runs, err := a.matchingRuns(ctx, input.WorkflowName, input.Status, input.StartTime, input.EndTime, input.Attributes)
+	if err != nil {
+		return worlds.PaginatedResponse[worlds.AnalyticsRun]{}, err
+	}
+	pagination := input.Pagination
+	pagination.SortOrder = worlds.SortOrderAscending
+	return keyPage(runs, pagination, func(run worlds.AnalyticsRun) string { return sortKey(run.CreatedAt, string(run.RunID)) })
+}
+
+func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListInput) (worlds.PaginatedResponse[worlds.AnalyticsAttribute], error) {
+	runs, err := a.matchingRuns(ctx, input.WorkflowName, nil, input.StartTime, input.EndTime, nil)
+	if err != nil {
+		return worlds.PaginatedResponse[worlds.AnalyticsAttribute]{}, err
+	}
+	items := map[string]worlds.AnalyticsAttribute{}
+	for _, run := range runs {
+		for key := range run.Attributes {
+			item, ok := items[key]
+			if !ok {
+				item = worlds.AnalyticsAttribute{Key: key, FirstSeenAt: run.CreatedAt, LastSeenAt: run.UpdatedAt}
+			}
+			item.RunCount++
+			if run.CreatedAt.Before(item.FirstSeenAt) {
+				item.FirstSeenAt = run.CreatedAt
+			}
+			if run.UpdatedAt.After(item.LastSeenAt) {
+				item.LastSeenAt = run.UpdatedAt
+			}
+			items[key] = item
+		}
+	}
+	values := make([]worlds.AnalyticsAttribute, 0, len(items))
+	for _, item := range items {
+		values = append(values, item)
+	}
+	pagination := input.Pagination
+	pagination.SortOrder = worlds.SortOrderAscending
+	return keyPage(values, pagination, func(item worlds.AnalyticsAttribute) string { return item.Key })
 }
 
 // matchingRuns returns runs that match the filters, ascending by CreatedAt.
@@ -60,47 +99,6 @@ func (a analytics) matchingRuns(ctx context.Context, workflowName string, status
 	return runs, nil
 }
 
-func (a analytics) RunsList(ctx context.Context, input worlds.AnalyticsRunsListInput) (worlds.Page[worlds.AnalyticsRun], error) {
-	runs, err := a.matchingRuns(ctx, input.WorkflowName, input.Status, input.StartTime, input.EndTime, input.Attributes)
-	if err != nil {
-		return worlds.Page[worlds.AnalyticsRun]{}, err
-	}
-	pagination := input.Pagination
-	pagination.SortOrder = worlds.SortOrderAscending
-	return keyPage(runs, pagination, func(run worlds.AnalyticsRun) string { return sortKey(run.CreatedAt, string(run.RunID)) })
-}
-
-func (a analytics) AttributesList(ctx context.Context, input worlds.AnalyticsAttributesListInput) (worlds.Page[worlds.AnalyticsAttribute], error) {
-	runs, err := a.matchingRuns(ctx, input.WorkflowName, nil, input.StartTime, input.EndTime, nil)
-	if err != nil {
-		return worlds.Page[worlds.AnalyticsAttribute]{}, err
-	}
-	items := map[string]worlds.AnalyticsAttribute{}
-	for _, run := range runs {
-		for key := range run.Attributes {
-			item, ok := items[key]
-			if !ok {
-				item = worlds.AnalyticsAttribute{Key: key, FirstSeenAt: run.CreatedAt, LastSeenAt: run.UpdatedAt}
-			}
-			item.RunCount++
-			if run.CreatedAt.Before(item.FirstSeenAt) {
-				item.FirstSeenAt = run.CreatedAt
-			}
-			if run.UpdatedAt.After(item.LastSeenAt) {
-				item.LastSeenAt = run.UpdatedAt
-			}
-			items[key] = item
-		}
-	}
-	values := make([]worlds.AnalyticsAttribute, 0, len(items))
-	for _, item := range items {
-		values = append(values, item)
-	}
-	pagination := input.Pagination
-	pagination.SortOrder = worlds.SortOrderAscending
-	return keyPage(values, pagination, func(item worlds.AnalyticsAttribute) string { return item.Key })
-}
-
 // sortKey orders analytics records by creation time, then ID. The fixed-width
 // UTC time sorts lexically.
 func sortKey(at time.Time, id string) string {
@@ -109,7 +107,7 @@ func sortKey(at time.Time, id string) string {
 
 // keyPage sorts analytics values by key in the requested order and returns
 // the page after the opaque cursor, which encodes the last returned key.
-func keyPage[T any](values []T, pagination worlds.Pagination, key func(T) string) (worlds.Page[T], error) {
+func keyPage[T any](values []T, pagination worlds.PaginationOptions, key func(T) string) (worlds.PaginatedResponse[T], error) {
 	descending := pagination.SortOrder == worlds.SortOrderDescending
 	slices.SortFunc(values, func(a, b T) int {
 		if descending {
@@ -135,7 +133,7 @@ func keyPage[T any](values []T, pagination worlds.Pagination, key func(T) string
 	if pagination.Limit > 0 {
 		end = min(start+pagination.Limit, len(values))
 	}
-	page := worlds.Page[T]{Data: values[start:end], HasMore: end < len(values)}
+	page := worlds.PaginatedResponse[T]{Data: values[start:end], HasMore: end < len(values)}
 	if page.Data == nil {
 		page.Data = []T{}
 	}

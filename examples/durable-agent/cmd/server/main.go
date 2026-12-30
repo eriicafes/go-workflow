@@ -19,16 +19,16 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/ai"
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/examples/durable-agent/workflows"
-	"github.com/eriicafes/go-workflow/examples/durable-agent/workflows/flows"
 	"github.com/eriicafes/go-workflow/workflowai"
-	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 func main() {
 	// Chat builds its model itself. Check here that it can, so a missing key
 	// fails at startup rather than in a run.
-	if _, err := flows.LanguageModel(); err != nil {
+	if _, err := workflows.LanguageModel(); err != nil {
 		log.Fatal(err)
 	}
 	if os.Getenv("TOOL_APPROVAL_SECRET") == "" {
@@ -39,23 +39,23 @@ func main() {
 	defer stopTracing()
 
 	port := cmp.Or(os.Getenv("PORT"), "8080")
-	world, err := localworld.Open(localworld.Config{
-		Dir:     ".workflows",
-		BaseURL: cmp.Or(os.Getenv("WORKFLOW_BASE_URL"), "http://localhost:"+port+"/v1/workflow"),
-	}, worlds.Runners(workflow.Use(flows.Chat)))
+	world, err := localworld.Open(context.Background(), localworld.Config{
+		Executor:  workflow.Registered(),
+		DataDir:   ".workflows",
+		PublicURL: cmp.Or(os.Getenv("WORKFLOW_PUBLIC_URL"), "http://localhost:"+port),
+	})
 	if err != nil {
-		log.Fatal(err)
-	}
-	if err := world.Prepare(context.Background()); err != nil {
 		log.Fatal(err)
 	}
 
 	mux := routes()
-	// The web UI inspects runs through the world's RPC endpoint.
-	mux.Handle("/v1/workflow/", localworld.HTTP(world))
+	// The web UI inspects runs through the served World, and webhooks reach
+	// their runs through it.
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world, remoteworld.WithoutToken()))
+	mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 	// Serve the client when it is built, so it needs no dev server.
 	mux.Handle("/", http.FileServer(http.Dir("web/dist")))
-	server := &http.Server{Addr: ":" + port, Handler: workflow.Middleware(mux, workflow.NewClient(world))}
+	server := &http.Server{Addr: ":" + port, Handler: workflow.Middleware(mux, world)}
 
 	// On a signal, stop serving and let in-flight deliveries finish before
 	// the world closes. A delivery that is cut short runs again on the next
@@ -111,7 +111,7 @@ func routes() *http.ServeMux {
 // model call parts, so it is always read from its start and the first
 // uiStartIndex UI chunks are skipped.
 func streamRun(w http.ResponseWriter, r *http.Request, runID string, uiStartIndex int) {
-	run, err := workflow.Get[workflows.ChatResult](r.Context(), runID)
+	run, err := workflow.GetRun[workflows.ChatResult](r.Context(), runID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

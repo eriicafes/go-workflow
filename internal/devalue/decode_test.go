@@ -2,6 +2,7 @@ package devalue
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"math"
 	"math/big"
@@ -87,5 +88,53 @@ func TestUnmarshalRefusesNonPointersAndMismatches(t *testing.T) {
 	}
 	if err := Unmarshal([]byte(`["x"]`), &n); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("string into int: %v", err)
+	}
+}
+
+type named interface{ Name() string }
+
+type contextName struct{ name, ctxValue string }
+
+func (n *contextName) Name() string { return n.name }
+
+type contextKey struct{}
+
+func (n *contextName) UnmarshalPayloadContext(ctx context.Context, decode func(any) error) error {
+	n.ctxValue, _ = ctx.Value(contextKey{}).(string)
+	return decode(&n.name)
+}
+
+func TestRegisteredInterfacesDecodeWithTheirCallersContext(t *testing.T) {
+	RegisterInterface(reflect.TypeFor[named](), func() any { return new(contextName) })
+	var holder struct{ A, B named }
+	ctx := context.WithValue(context.Background(), contextKey{}, "caller")
+	if err := UnmarshalContext(ctx, []byte(`[{"A":1,"B":2},"a",null]`), &holder); err != nil {
+		t.Fatal(err)
+	}
+	a, ok := holder.A.(*contextName)
+	if !ok || a.name != "a" || a.ctxValue != "caller" || holder.B != nil {
+		t.Fatalf("holder = %#v", holder)
+	}
+	if err := Unmarshal([]byte(`[{"A":1},"a"]`), &holder); err != nil || holder.A.(*contextName).ctxValue != "" {
+		t.Fatalf("holder without a context = %#v, %v", holder, err)
+	}
+}
+
+// A shared node decodes as one Go value where the type allows it, and
+// separate nodes as separate ones.
+func TestUnmarshalSharesValues(t *testing.T) {
+	var parts []*identityPart
+	if err := Unmarshal([]byte(`[[1,1,3],{"n":2},1,{"n":2}]`), &parts); err != nil {
+		t.Fatal(err)
+	}
+	if parts[0] != parts[1] || parts[0] == parts[2] {
+		t.Fatalf("parts = %p %p %p", parts[0], parts[1], parts[2])
+	}
+	var lists [][]int
+	if err := Unmarshal([]byte(`[[1,1],[2],1]`), &lists); err != nil {
+		t.Fatal(err)
+	}
+	if &lists[0][0] != &lists[1][0] {
+		t.Fatal("a shared array decodes as separate slices")
 	}
 }

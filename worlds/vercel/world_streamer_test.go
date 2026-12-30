@@ -20,10 +20,12 @@ func newBackendWorld(t *testing.T, handler http.HandlerFunc) *World {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", Topic: "workflow", BackendURL: server.URL, OIDCToken: staticOIDCToken("static-token")})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	world.api.baseURL = server.URL
+	useOIDCToken(world, "static-token")
 	return world
 }
 
@@ -97,10 +99,12 @@ func TestStreamWritesRetryAFailedConnect(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}}}
-	world, err := New(Config{BaseURL: "https://app.example.com/v1/workflow", Topic: "workflow", BackendURL: server.URL, OIDCToken: staticOIDCToken("static-token"), HTTPClient: client})
+	world, err := New(Config{PublicURL: "https://app.example.com/v1/workflow", HTTPClient: client})
 	if err != nil {
 		t.Fatal(err)
 	}
+	world.api.baseURL = server.URL
+	useOIDCToken(world, "static-token")
 	ctx := context.Background()
 	// A write whose connection was never made cannot have been stored, so it
 	// is sent again.
@@ -233,24 +237,24 @@ func TestStreamReadsFromTheBeginningOnAnInvalidCursor(t *testing.T) {
 func writeThroughWriter(t *testing.T, world *World) []string {
 	t.Helper()
 	ctx := context.Background()
-	runID, err := worlds.CreateRun(ctx, world, worlds.ClientRunsCreateInput{EventsCreateRunInput: worlds.EventsCreateRunInput{WorkflowName: "wf"}})
-	if err != nil {
+	runID := worlds.NewRunID()
+	if err := worlds.StartRun(ctx, world, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
 		t.Fatal(err)
 	}
-	writer, err := world.StreamsOpenWriter(ctx, worlds.StreamsOpenWriterInput{RunID: runID, Name: worlds.UserStreamName(runID, "")})
+	writer, err := world.StreamsCreateWriteSession(ctx, worlds.StreamsCreateWriteSessionInput{RunID: runID, Name: worlds.MustUserStreamName(runID, "")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Give the socket time to open, so the writes travel over it when the
 	// backend accepts it.
 	time.Sleep(100 * time.Millisecond)
-	if err := writer.Write(ctx, [][]byte{[]byte("a"), []byte("b")}); err != nil {
+	if err := writer.Write(ctx, 0, [][]byte{[]byte("a"), []byte("b")}); err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.CloseStream(ctx); err != nil {
+	if err := writer.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: worlds.UserStreamName(runID, "")})
+	result, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: worlds.MustUserStreamName(runID, "")})
 	if err != nil {
 		t.Fatal(err)
 	}

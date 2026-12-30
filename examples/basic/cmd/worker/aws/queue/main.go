@@ -12,8 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/examples/basic/workflows/flows"
-	"github.com/eriicafes/go-workflow/worlds"
+	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
 	awsworld "github.com/eriicafes/go-workflow/worlds/aws"
 )
 
@@ -26,7 +25,6 @@ func main() {
 
 	world, err := awsworld.New(
 		awsworld.Config{
-			BaseURL:   os.Getenv("WORKFLOW_BASE_URL"),
 			TableName: os.Getenv("WORKFLOW_TABLE"),
 			QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 			Scheduler: &awsworld.SchedulerConfig{
@@ -43,10 +41,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	runners := worlds.Runners(
-		workflow.Use(flows.GenerateReport),
-		workflow.Use(flows.PublishReport),
-	)
+	registry := workflow.Registered()
 
-	lambda.Start(awsworld.Queue(world, runners))
+	lambda.Start(awsworld.Flow(world, registry))
 }

@@ -11,7 +11,8 @@ require (
 	github.com/coder/websocket v1.8.14
 	github.com/digitallysavvy/go-ai v0.5.2
 	github.com/eriicafes/go-dev v0.3.0
-	github.com/fxamacker/cbor/v2 v2.9.0
+	github.com/eriicafes/workflow-sdk-native/go v0.3.0
+	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/klauspost/compress v1.20.5
 	github.com/oklog/ulid/v2 v2.1.1
@@ -46,6 +47,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
+	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	golang.org/x/crypto v0.58.0 // indirect

@@ -5,7 +5,7 @@ icon: ScanSearch
 sidebarTitle: "Analyzer"
 ---
 
-The `check` package provides a static analyzer that reports runner code that
+The `workflowcheck` package provides a static analyzer that reports workflow code that
 breaks deterministic replay and calls that misuse the workflow API. The
 `workflowcheck` command runs it as a `go vet` tool.
 
@@ -24,19 +24,41 @@ reload.
 
 ### Registration
 
-Every function passed to `workflow.Use` must be a valid runner: a named
+Every function passed to `workflow.Register` must be a valid workflow: a named
 function, or a method value such as `f.Report` whose receiver holds the
-runner's dependencies. Method runners' bodies are checked like functions'.
+workflow's dependencies. Method workflow functions' bodies are checked like functions'.
 
 | Diagnostic | Cause |
 | --- | --- |
-| `workflow.Use requires one workflow function` | `Use` called with the wrong number of arguments. |
-| `workflow.Use requires a named workflow function or method` | A closure or function variable passed to `Use`. |
-| `workflow function must be func(context.Context, NamedInput) (Output, error)` | Wrong runner signature. |
+| `workflow.Register requires a named workflow function or method` | A closure or function variable passed to `Register`. |
+| `workflow function must be func(context.Context, NamedInput) (Output, error)` | Wrong workflow function signature. |
 | `workflow input must be a named package type` | Input is not a named type. |
 | `<Input> must declare Workflow(<Output>)` | Input type does not embed `workflow.Struct[<Output>]` or have a matching `Workflow` method. |
 
-### Runner bodies
+### Directives
+
+The analyzer checks the `//use:` directives that the
+[`workflow` command](/docs/tooling/codegen) registers.
+
+| Diagnostic | Cause |
+| --- | --- |
+| `directive must be //use:workflow or //use:step` | A `//use:` directive with no name. |
+| `unknown directive //use:<name>, use //use:workflow or //use:step` | A misspelled directive. |
+| `// use:<name> is a plain comment, not a directive; write //use:<name> with no space` | A directive written with a space after `//`, which marks nothing. |
+| `//use:workflow takes no options` | Options on a workflow directive. |
+| `unknown step option "<option>", the only option is maxRetries=N` | A step option other than `maxRetries`. |
+| `step option maxRetries is repeated` | `maxRetries` given twice. |
+| `step option maxRetries must be a non-negative integer, not "<value>"` | A negative or non-numeric `maxRetries`. |
+| `<Func> has more than one //use: directive` | A function marked twice. |
+| `//use: directive must mark a function, not a method` | A directive on a method. |
+| `//use: directive must mark a non-generic function` | A directive on a generic function. |
+| `//use: directive must be in a function's doc comment` | A directive anywhere else. |
+| `step function must be func(context.Context, Input) (Output, error)` | Wrong step signature. |
+
+A function marked `//use:workflow` must also be a valid workflow, and is
+reported with the registration diagnostics above.
+
+### Workflow bodies
 
 | Diagnostic | Fix |
 | --- | --- |
@@ -46,15 +68,28 @@ runner's dependencies. Method runners' bodies are checked like functions'.
 | `workflow body calls time.Now, use workflow.Now instead` | Use [`workflow.Now`](/docs/sleep#reading-the-time). Also reported for `time.Since` and `time.Until`. |
 | `workflow body calls time.Sleep, use workflow.Sleep instead` | Use [`workflow.Sleep`](/docs/sleep). Also reported for `time.After`, `time.AfterFunc`, `time.Tick`, `time.NewTimer`, and `time.NewTicker`. |
 | `workflow body calls <pkg.Func>, use workflow.RandReader instead` | Read randomness from [`workflow.RandReader`](/docs/replay#determinism-rules). Reported for calls into `crypto/rand`, `math/rand`, and `math/rand/v2`. |
-| `workflow body calls <pkg.Func>, use workflow.Step or workflow.Background instead` | Move I/O into a step. Reported for calls into `os`, `io`, `net/http`, `database/sql`, and packages whose path contains `uuid`. A call that reads from `workflow.RandReader`, passed directly or through a variable assigned one, is allowed, such as `io.ReadFull(workflow.RandReader(ctx), buffer)`. |
+| `workflow body calls <pkg.Func>, use workflow.RandomUUID instead` | Use [`workflow.RandomUUID`](/docs/replay#determinism-rules). Reported for functions that generate a UUID, such as `uuid.New`, and not for others, such as `uuid.Parse`. |
+| `workflow body calls <pkg.Func>, use workflow.Step or workflow.Background instead` | Move I/O into a step. Reported for calls into `os`, `io`, `net/http`, and `database/sql`. A call that reads from `workflow.RandReader`, passed directly or through a variable assigned one, is allowed, such as `io.ReadFull(workflow.RandReader(ctx), buffer)`. |
 | `workflow stream access and webhook responses require a durable step` | Move [stream](/docs/streams) access and `RespondWith` calls into a step. |
 
 The analyzer also rejects the `context` package's cancellation and deadline
 constructors in workflow bodies. Use [durable cancellation](/docs/cancellation)
 instead. Standard context constructors remain valid inside steps. Function
-literals in a runner, such as `Then` callbacks and local helpers, follow the
+literals in a workflow, such as `Then` callbacks and local helpers, follow the
 same workflow restrictions. Only step closures passed to `Step`, `Background`,
 and the other durable operations may do I/O.
+
+### Compensations
+
+A deferred function in a workflow that calls a durable operation under an `if`
+is a [compensation](/docs/compensations). It must check the workflow's named
+error result, the only variable that holds the error the workflow returns.
+
+| Diagnostic | Fix |
+| --- | --- |
+| `deferred compensation checks <err>, not the error the workflow returns; name the workflow's error result, as in (_ Output, err error), and check it` | The workflow's error result is unnamed or `_`. Name it and check that name. |
+| `deferred compensation checks <err>, not the error the workflow returns; check the workflow's error result <result>` | Check the named result instead of another error variable. |
+| `deferred compensation checks a shadowed <err>, not the workflow's error result; check the result itself` | Defer the compensation where `err` is the result, not a variable a `:=` declared in an inner block. |
 
 ### Steps
 
@@ -83,14 +118,14 @@ func Bad(ctx context.Context, input workflows.Report) (workflows.ReportResult, e
 
 ## Using the analyzer as a library
 
-`check.Analyzer` is a standard `*analysis.Analyzer`, so it plugs into
+`workflowcheck.Analyzer` is a standard `*analysis.Analyzer`, so it plugs into
 `multichecker`, `singlechecker`, or `analysistest`:
 
 ```go
 import (
-	"github.com/eriicafes/go-workflow/check"
+	"github.com/eriicafes/go-workflow/workflowcheck"
 	"golang.org/x/tools/go/analysis/singlechecker"
 )
 
-func main() { singlechecker.Main(check.Analyzer) }
+func main() { singlechecker.Main(workflowcheck.Analyzer) }
 ```

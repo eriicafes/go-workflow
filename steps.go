@@ -2,16 +2,49 @@ package workflow
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/devalue"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-// StepOptions holds the options for a step.
+// newBuiltinStep registers run with the runtime as go-workflow's own step
+// name, and returns the function that calls it: as an inline step in workflow
+// context, so a replay returns its recorded output, and directly elsewhere.
+// The flow runs an inline step's first attempt itself, whatever its inline
+// limit. Built-in steps are declared as package variables, so they are
+// registered before any Runtime executes.
+func newBuiltinStep[In, Out any](name string, run func(context.Context, In) (Out, error)) func(context.Context, In) (Out, error) {
+	name = "step//github.com/eriicafes/go-workflow//" + name
+	runtime.RegisterStep(worlds.NewStepFunction(name, 3, stepFunction(run)))
+	return func(ctx context.Context, input In) (Out, error) {
+		execution, ok := workflowExecutionFromContext(ctx)
+		if !ok {
+			return run(ctx, input)
+		}
+		ctx = execution.Context()
+		durable := runtime.DurableInlineStep[In, Out](ctx, runtime.DurableInlineStepOptions{
+			Execution: execution,
+			Name:      name,
+		}, input)
+		return stepResult(execution, durable).Value(ctx)
+	}
+}
+
+// The steps the native core schedules itself, which no call here makes.
+func init() {
+	runtime.RegisterStep(worlds.NewStepFunction(protocol.ReadFinishedRunsStep, 3, stepFunction(readFinishedRuns)))
+	runtime.RegisterStep(worlds.NewStepFunction(protocol.ReadReturnValueStep, 3, readReturnValue))
+}
+
+// StepOptions holds the options a step is registered with.
 type StepOptions struct {
 	// MaxRetries is the number of times a failed step is retried before it
 	// fails. Omitting StepOptions allows 3 retries, while the zero value
@@ -26,14 +59,73 @@ func stepOptions(values []StepOptions) StepOptions {
 	return values[len(values)-1]
 }
 
+// stepFunction returns fn as a function of a step's recorded input that
+// returns its encoded output, as worlds.NewStepFunction takes it.
+func stepFunction[In, Out any](fn func(context.Context, In) (Out, error)) func(context.Context, []byte) ([]byte, error) {
+	return func(ctx context.Context, input []byte) ([]byte, error) {
+		var args runtime.StepArgs[In]
+		// The values the core hands over from the run's state keep their
+		// identities in the step's output.
+		identities := devalue.NewIdentities()
+		// Readers and writers in the input open in this step.
+		if err := devalue.UnmarshalContext(devalue.WithIdentities(ctx, identities), input, &args); err != nil {
+			return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
+		}
+		output, err := fn(ctx, args.Args[0])
+		if err != nil {
+			return nil, err
+		}
+		// Readers of other runs' streams, and readers made of sources, name
+		// new streams of the step's run.
+		execution, ok := stepExecutionFromContext(ctx)
+		if !ok {
+			return nil, ErrNoWorkflow
+		}
+		streams := &payloadStreams{runID: execution.Run().RunID}
+		encoded, err := devalue.MarshalContext(devalue.WithIdentities(devalue.WithFrozenMarks(withPayloadStreams(ctx, streams)), identities), output)
+		if err != nil {
+			streams.notPiped()
+			// A *SerializationError is fatal itself, and is recorded under
+			// its own name, as the SDK records it.
+			return nil, &worlds.SerializationError{Message: "Failed to serialize step return value", Cause: err}
+		}
+		if err := spawnStepStreams(ctx, execution, streams); err != nil {
+			return nil, err
+		}
+		return encoded, nil
+	}
+}
+
+// spawnStepStreams pipes the streams a step's return value claimed into the
+// step's run in the background, values sealed to the run's public key, as
+// the Workflow SDK's step pipes a ReadableStream it returns into a new
+// stream of its run without waiting for it. Each attempt names new streams,
+// so a retried step leaves an earlier attempt's copies unread.
+func spawnStepStreams(ctx context.Context, execution *runtime.Execution, streams *payloadStreams) error {
+	if len(streams.claimed) == 0 {
+		return nil
+	}
+	keys, err := execution.Keys()
+	if err != nil {
+		streams.notPiped()
+		return err
+	}
+	var publicKey []byte
+	if keys != nil {
+		publicKey = keys.PublicKey
+	}
+	streams.spawn(ctx, execution.World(), execution.Run().RunID, publicKey)
+	return nil
+}
+
 // Step calls the step fn with input from a workflow and returns its result,
 // suspending the run until the step has settled. Step is Background followed by
 // Value. It returns ErrNoWorkflow when ctx does not belong to a run.
 //
 // When the step fails, Step returns the step's error as an *Error, which
 // errors.Is and errors.As match against the error the step returned.
-func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) (Out, error) {
-	return Background(ctx, fn, input, options...).Value(ctx)
+func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) (Out, error) {
+	return Background(ctx, fn, input).Value(ctx)
 }
 
 // Background starts the step fn with input from a workflow and returns a
@@ -41,97 +133,32 @@ func Step[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, e
 // promise fails with ErrNoWorkflow.
 //
 // The step is identified by fn's function name and the ID it draws from the
-// run's seed, so the runner must declare its steps in the same order on every
-// replay.
-// It is retried on error according to options, where the last option applies
-// and the default allows 3 retries. fn is executed at least once and should be
-// idempotent.
-func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out] {
+// run's seed, so the workflow must declare its steps in the same order on every
+// replay. fn must be registered with RegisterStep in the Registry of the Worlds
+// that execute the run, which also sets how often it is retried on error. fn is
+// executed at least once and should be idempotent.
+func Background[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In) *Result[Out] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[Out]{err: ErrNoWorkflow}
+		return &Result[Out]{err: noWorkflow("Background", inWorkflowCode)}
 	}
-	option := stepOptions(options)
-	durable := core.DurableStep(ctx, core.DurableStepOptions{
-		Execution:  execution,
-		Name:       worlds.StepName(fn),
-		MaxRetries: option.MaxRetries,
-	}, fn, input)
+	durable := runtime.DurableStep[In, Out](ctx, runtime.DurableStepOptions{
+		Execution: execution,
+		Name:      worlds.StepName(fn),
+	}, input)
 	return stepResult(execution, durable)
 }
 
-// stepResult returns the Result of the step durable declared, which settles
-// when the walk reaches its result.
-func stepResult[Out any](execution *core.Execution, durable core.DurableStepResult[Out]) *Result[Out] {
+// stepResult returns the Result of the step durable declared.
+func stepResult[Out any](execution *runtime.Execution, durable runtime.DurableStepResult[Out]) *Result[Out] {
 	return &Result[Out]{
 		err:     durable.Err,
 		id:      string(durable.StepID),
 		settled: func() bool { return execution.Settled(string(durable.StepID)) },
 		outcome: func() (Out, error) {
-			return core.StepOutcome[Out](execution, durable.StepID)
+			return runtime.StepOutcome[Out](execution, durable.StepID)
 		},
 	}
-}
-
-// InlineStep calls the step fn with input as an inline step and waits for it.
-// It is InlineBackground followed by Value. It behaves like Step, except that
-// the flow always runs its first attempt itself, whatever SetMaxInlineSteps
-// allows. A retry runs as a step delivery.
-// It returns the step's final error as an *Error, and ErrNoWorkflow when ctx
-// does not belong to a run.
-//
-// Use InlineStep for short work that rarely fails, such as generating an ID or
-// reading another run, and Step for anything else. fn is executed at least
-// once, so it should be idempotent or free of side effects.
-func InlineStep[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) (Out, error) {
-	return InlineBackground(ctx, fn, input, options...).Value(ctx)
-}
-
-// InlineBackground starts the step fn with input as an inline step and returns
-// a promise for its result without waiting for it, like Background. When the
-// runner waits, the flow runs it, at the same time as the other steps it runs
-// inline, and the runner continues as each one finishes. It always runs inline,
-// whatever SetMaxInlineSteps allows, and a retry runs as a step delivery once
-// it is due. Outside workflow context, the promise fails with ErrNoWorkflow.
-func InlineBackground[In, Out any](ctx context.Context, fn func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out] {
-	execution, ok := workflowExecutionFromContext(ctx)
-	if !ok {
-		return &Result[Out]{err: ErrNoWorkflow}
-	}
-	option := stepOptions(options)
-	durable := core.DurableInlineStep(ctx, core.DurableInlineStepOptions{
-		Execution:  execution,
-		Name:       worlds.StepName(fn),
-		MaxRetries: option.MaxRetries,
-	}, fn, input)
-	return stepResult(execution, durable)
-}
-
-// SetMaxInlineSteps returns a copy of ctx that sets how many new steps a flow
-// runs inline at once, instead of queueing a step delivery for each. The
-// default is 3. Zero runs none inline, and other values are clamped to 1
-// through 16. Steps beyond the limit are queued as usual.
-//
-// Set it on the ctx a World's handler executes deliveries with to set the
-// limit for that worker, or in a runner for the steps it declares with the
-// returned ctx.
-func SetMaxInlineSteps(ctx context.Context, n int) context.Context {
-	return core.WithMaxInlineSteps(ctx, n)
-}
-
-// SetMaxInlineStepsDuration returns a copy of ctx that sets how long after a
-// flow delivery starts it may start new steps inline. The default is 2 minutes,
-// and zero starts none inline. After it, new steps are queued, so a
-// long-running flow hands them to other deliveries.
-//
-// A flow also stops starting steps inline halfway to the deadline of the ctx
-// it executes with, so the steps it started can finish before it.
-//
-// Set it like SetMaxInlineSteps: on the ctx a World's handler executes
-// deliveries with, or in a runner for the steps it declares with the returned
-// ctx.
-func SetMaxInlineStepsDuration(ctx context.Context, d time.Duration) context.Context {
-	return core.WithMaxInlineStepsDuration(ctx, d)
 }
 
 // Sleep suspends the run for duration. Use it instead of time.Sleep in a
@@ -146,9 +173,9 @@ func Sleep(ctx context.Context, duration time.Duration) error {
 func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[struct{}]{err: ErrNoWorkflow}
+		return &Result[struct{}]{err: noWorkflow("Timer", inWorkflowCode)}
 	}
-	wait := core.DurableWait(ctx, core.DurableWaitOptions{
+	wait := runtime.DurableWait(runtime.DurableWaitOptions{
 		Execution: execution,
 		DueAt:     execution.Now().Add(duration),
 	})
@@ -165,37 +192,11 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 	}
 }
 
-// Rollback registers fn with input as a durable compensation for workflow failure.
-// Defer it after the work it reverses. Compensations run in registration order
-// and retry according to options. It panics with ErrNoWorkflow outside workflow context.
-func Rollback[In any](ctx context.Context, fn func(context.Context, In) error, input In, options ...StepOptions) {
-	execution, ok := workflowExecutionFromContext(ctx)
-	if !ok {
-		panic(ErrNoWorkflow)
-	}
-	option := stepOptions(options)
-	execution.AddRollback(func(ctx context.Context, execution *core.Execution) error {
-		result := core.DurableStep(ctx, core.DurableStepOptions{
-			Execution:  execution,
-			Name:       worlds.StepName(fn),
-			MaxRetries: option.MaxRetries,
-		}, func(ctx context.Context, value In) (struct{}, error) {
-			return struct{}{}, fn(ctx, value)
-		}, input)
-		if result.Err != nil {
-			return result.Err
-		}
-		// A compensation that fails is recorded and does not stop the others.
-		return Join(ctx, stepResult(execution, result))
-	})
-}
-
 // Now returns the current time. In workflow context it returns the replay
-// clock: the run's creation time, moved forward to the creation time of each
-// step result, timer, hook registration, hook payload, and cancellation as it
-// is delivered to the runner, so every replay reads the same time at the same
-// point and nothing is recorded. A runner reads time only through Now, never
-// time.Now. Elsewhere, including step context, it returns time.Now().
+// clock, which starts at the run's creation time and moves forward to the
+// creation time of each result as it is delivered to the workflow, so every
+// replay reads the same time at the same point. A workflow reads time only
+// through Now. Elsewhere, including step context, it returns time.Now().
 func Now(ctx context.Context) time.Time {
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
 		return execution.Now()
@@ -203,18 +204,30 @@ func Now(ctx context.Context) time.Time {
 	return time.Now()
 }
 
-// RandReader returns a reader of random bytes for workflow code. Each byte is
-// drawn from the run's seed, which also draws its step, timer, and hook IDs,
-// so every replay reads the same bytes in the same order. In workflow
-// context, a runner reads randomness only through RandReader, never
-// crypto/rand or math/rand. Outside workflow context, including step context,
-// where crypto/rand is safe to use, its Read returns ErrNoWorkflow.
+// RandReader returns a reader of random bytes for workflow code. The bytes
+// are drawn from the run's seed, so every replay reads the same bytes in the
+// same order. A workflow reads randomness only through RandReader and RandomUUID. Outside
+// workflow context, including step context, its Read returns ErrNoWorkflow.
 func RandReader(ctx context.Context) io.Reader {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return errorReader{ErrNoWorkflow}
+		return errorReader{noWorkflow("RandReader", inWorkflowCode)}
 	}
 	return execution.RandReader()
+}
+
+// RandomUUID returns a random version 4 UUID. In workflow context it is drawn
+// from the run's seed, as the Workflow SDK's crypto.randomUUID is, so every
+// replay returns the same UUID at the same point. Elsewhere, including step
+// context, it is made of new random bytes.
+func RandomUUID(ctx context.Context) string {
+	if execution, ok := workflowExecutionFromContext(ctx); ok {
+		return execution.UUID()
+	}
+	var id [16]byte
+	_, _ = rand.Read(id[:])
+	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
 }
 
 // errorReader is a reader whose Read returns err.
@@ -232,8 +245,8 @@ func Map[In, Out any](ctx context.Context, step func(context.Context, In) (Out, 
 }
 
 // MapResults converts results to promise inputs, preserving their order.
-func MapResults[T any](results []*Result[T]) []promise {
-	inputs := make([]promise, len(results))
+func MapResults[T any](results []*Result[T]) []Promise {
+	inputs := make([]Promise, len(results))
 	for i, result := range results {
 		inputs[i] = result
 	}
@@ -271,7 +284,7 @@ func All[In, Out any](ctx context.Context, step func(context.Context, In) (Out, 
 }
 
 // Join waits for every input to settle, ignoring operation failures.
-func Join(ctx context.Context, results ...promise) error {
+func Join(ctx context.Context, results ...Promise) error {
 	for _, result := range results {
 		winner, err := Select(ctx, result)
 		if err != nil && winner == nil {
@@ -283,8 +296,8 @@ func Join(ctx context.Context, results ...promise) error {
 
 // JoinOk waits for every input to succeed and returns the first recorded failure.
 // It does not cancel the remaining inputs when one fails.
-func JoinOk(ctx context.Context, results ...promise) error {
-	pending := append([]promise(nil), results...)
+func JoinOk(ctx context.Context, results ...Promise) error {
+	pending := append([]Promise(nil), results...)
 	for len(pending) != 0 {
 		winner, err := Select(ctx, pending...)
 		if err != nil {
@@ -297,24 +310,24 @@ func JoinOk(ctx context.Context, results ...promise) error {
 }
 
 // Select waits for the first recorded settlement and returns the original input.
-func Select(ctx context.Context, results ...promise) (promise, error) {
+func Select(ctx context.Context, results ...Promise) (Promise, error) {
 	return selectPromise(ctx, false, results...)
 }
 
 // SelectOk skips failed inputs until one succeeds or every input fails.
-func SelectOk(ctx context.Context, results ...promise) (promise, error) {
+func SelectOk(ctx context.Context, results ...Promise) (Promise, error) {
 	return selectPromise(ctx, true, results...)
 }
 
-func selectPromise(ctx context.Context, successful bool, results ...promise) (promise, error) {
+func selectPromise(ctx context.Context, successful bool, results ...Promise) (Promise, error) {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
 		return nil, ErrNoWorkflow
 	}
 	for {
-		var winner promise
+		var winner Promise
 		var winnerErr, firstErr error
-		var earliest uint64
+		var earliest int
 		pending := false
 		for _, result := range results {
 			if result == nil {
@@ -334,11 +347,9 @@ func selectPromise(ctx context.Context, successful bool, results ...promise) (pr
 				}
 				continue
 			}
-			var slot uint64
+			var slot int
 			if id, ok := result.settlementID(); ok {
-				if event, found := execution.SettledEvent(id); found {
-					slot, _ = worlds.EventSlot(event.EventID)
-				}
+				slot, _ = execution.SettledOrder(id)
 			}
 			if winner == nil || slot < earliest {
 				winner, winnerErr, earliest = result, settledErr, slot

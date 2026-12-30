@@ -2,12 +2,12 @@ package workflow
 
 import (
 	"context"
-
-	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// promise is the private, value-independent settlement contract.
-type promise interface {
+// Promise is what Join, Select and a group's Add wait on: a *Result, a
+// *Hook, a *WaitGroup or an *ErrGroup. Its methods are unexported, so only
+// this package's types implement it.
+type Promise interface {
 	done(context.Context) (settled bool, settledErr error, err error)
 	settlementID() (string, bool)
 }
@@ -76,7 +76,7 @@ func (p *Result[T]) Unwrap(ctx context.Context) T {
 func Then[T, U any](ctx context.Context, source *Result[T], fn func(T, error) *Result[U]) *Result[U] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[U]{err: ErrNoWorkflow}
+		return &Result[U]{err: noWorkflow("Then", inWorkflowCode)}
 	}
 	var value U
 	var cause error
@@ -95,7 +95,7 @@ func Then[T, U any](ctx context.Context, source *Result[T], fn func(T, error) *R
 		running = true
 		input, inputErr := source.Value(ctx)
 		next = fn(input, inputErr)
-		result.id = string(execution.DeliveredEventID())
+		result.id = execution.DeliveredID()
 		started, running = true, false
 	}
 	result.settled = func() bool {
@@ -120,11 +120,9 @@ func Then[T, U any](ctx context.Context, source *Result[T], fn func(T, error) *R
 		// An already-settled result cannot make the chain settle before its
 		// callback ran. A later result determines the chain's settlement instead.
 		if id, ok := next.settlementID(); ok {
-			if event, found := execution.SettledEvent(id); found {
-				after, _ := worlds.EventSlot(worlds.EventID(result.id))
-				following, _ := worlds.EventSlot(event.EventID)
-				if following > after {
-					result.id = string(event.EventID)
+			if following, found := execution.SettledOrder(id); found {
+				if after, _ := execution.SettledOrder(result.id); following > after {
+					result.id = id
 				}
 			}
 		}

@@ -10,7 +10,7 @@ func TestUserStreamNameMatchesTheSDK(t *testing.T) {
 		{"progress", "strm_01K_user_cHJvZ3Jlc3M"},
 		{"~~~ü", "strm_01K_user_fn5-w7w"},
 	} {
-		if got := UserStreamName("wrun_01K", test.name); got != test.want {
+		if got := MustUserStreamName("wrun_01K", test.name); got != test.want {
 			t.Errorf("UserStreamName(%q) = %q, want %q", test.name, got, test.want)
 		}
 	}

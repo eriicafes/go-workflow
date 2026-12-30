@@ -58,5 +58,5 @@ func readJSONNode(decoder *json.Decoder) (any, error) {
 	case string, bool, nil:
 		return token, nil
 	}
-	return nil, fmt.Errorf("unexpected JSON token %v", token)
+	return nil, fmt.Errorf("%w: unexpected JSON token %v", ErrInvalid, token)
 }

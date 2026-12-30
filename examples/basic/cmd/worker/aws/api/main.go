@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"log"
+	"net/http"
 	"os"
 
 	"github.com/aws/aws-lambda-go/lambdaurl"
@@ -11,6 +12,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	awsworld "github.com/eriicafes/go-workflow/worlds/aws"
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 func main() {
@@ -22,7 +25,6 @@ func main() {
 
 	world, err := awsworld.New(
 		awsworld.Config{
-			BaseURL:   os.Getenv("WORKFLOW_BASE_URL"),
 			TableName: os.Getenv("WORKFLOW_TABLE"),
 			QueueURL:  os.Getenv("WORKFLOW_QUEUE_URL"),
 		},
@@ -33,5 +35,10 @@ func main() {
 		log.Fatal(err)
 	}
 
-	lambdaurl.Start(awsworld.HTTP(world))
+	// The app reaches the World with remoteworld.Connect and the same
+	// WORKFLOW_REMOTE_TOKEN, and webhooks reach their runs.
+	mux := http.NewServeMux()
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+	mux.Handle(worldkit.WebhookPath+"{token}", awsworld.Webhook(world))
+	lambdaurl.Start(mux)
 }

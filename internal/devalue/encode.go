@@ -1,6 +1,7 @@
 package devalue
 
 import (
+	"context"
 	"encoding"
 	"encoding/base64"
 	"encoding/json"
@@ -16,11 +17,33 @@ import (
 	"time"
 )
 
-// maxSafeInteger is the largest integer a JavaScript number holds exactly.
+// maxSafeInteger is 2^53 - 1: a float64 holds every integer up to it exactly.
 const maxSafeInteger = 1<<53 - 1
 
-// encoder encodes Go values as nodes.
-type encoder struct{}
+// encoder encodes Go values as nodes. ctx is given to the values that
+// implement ContextMarshaler. A pointer, map or slice, and a frozen value,
+// is encoded as one shared node wherever it recurs in the value, as devalue
+// gives an object one index: separate values are separate nodes,
+// however equal.
+type encoder struct {
+	ctx        context.Context
+	marks      bool
+	identities *Identities
+	values     map[identityKey]*shared
+	frozen     map[*FrozenID]*shared
+	tokens     map[string]*shared
+}
+
+func newEncoder(ctx context.Context) *encoder {
+	return &encoder{
+		ctx:        ctx,
+		marks:      MarksFrozen(ctx),
+		identities: identitiesOf(ctx),
+		values:     map[identityKey]*shared{},
+		frozen:     map[*FrozenID]*shared{},
+		tokens:     map[string]*shared{},
+	}
+}
 
 var (
 	timeType        = reflect.TypeFor[time.Time]()
@@ -30,7 +53,9 @@ var (
 	errorType       = reflect.TypeFor[error]()
 	rawMessageType  = reflect.TypeFor[json.RawMessage]()
 	reducedType     = reflect.TypeFor[Reduced]()
+	frozenType      = reflect.TypeFor[FrozenValue]()
 	payloadMarshal  = reflect.TypeFor[Marshaler]()
+	contextMarshal  = reflect.TypeFor[ContextMarshaler]()
 	payloadUnmarsh  = reflect.TypeFor[Unmarshaler]()
 	jsonMarshaler   = reflect.TypeFor[json.Marshaler]()
 	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
@@ -38,9 +63,8 @@ var (
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
 
-// encodeNode returns the node of v. seen holds the pointers being encoded,
-// to report cycles.
-func (e encoder) encodeNode(v reflect.Value, seen map[uintptr]bool) (any, error) {
+// encodeNode returns the node of v.
+func (e *encoder) encodeNode(v reflect.Value) (any, error) {
 	if !v.IsValid() {
 		return nil, nil
 	}
@@ -51,29 +75,38 @@ func (e encoder) encodeNode(v reflect.Value, seen map[uintptr]bool) (any, error)
 		if v.Type() == errorType {
 			return encodeError(v.Interface().(error))
 		}
-		return e.encodeNode(v.Elem(), seen)
+		return e.encodeNode(v.Elem())
 	}
 	if v.Kind() == reflect.Pointer && v.IsNil() {
 		return nil, nil
 	}
 	t := v.Type()
+	if t.Implements(contextMarshal) {
+		replacement, err := v.Interface().(ContextMarshaler).MarshalPayloadContext(e.ctx)
+		if err != nil {
+			return nil, err
+		}
+		return e.encodeNode(reflect.ValueOf(replacement))
+	}
 	if t.Implements(payloadMarshal) {
 		replacement, err := v.Interface().(Marshaler).MarshalPayload()
 		if err != nil {
 			return nil, err
 		}
-		return e.encodeNode(reflect.ValueOf(replacement), seen)
+		return e.encodeNode(reflect.ValueOf(replacement))
 	}
 	switch t {
+	case frozenType:
+		return e.encodeFrozen(v.Interface().(FrozenValue))
 	case reducedType:
 		reduced := v.Interface().(Reduced)
-		value, err := e.encodeNode(reflect.ValueOf(reduced.Value), seen)
+		value, err := e.encodeNode(reflect.ValueOf(reduced.Value))
 		if err != nil {
 			return nil, err
 		}
 		return Typed{reduced.Type, value}, nil
 	case timeType:
-		return Typed{"Date", v.Interface().(time.Time).UTC().Format("2006-01-02T15:04:05.000Z")}, nil
+		return Typed{"Date", dateText(v.Interface().(time.Time))}, nil
 	case bigIntType:
 		value := v.Interface().(big.Int)
 		return Typed{"BigInt", value.String()}, nil
@@ -96,7 +129,7 @@ func (e encoder) encodeNode(v reflect.Value, seen map[uintptr]bool) (any, error)
 		return JSONNode(v.Bytes())
 	}
 	if t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct && (t.Elem() == bigIntType || t.Elem() == urlType || t.Elem() == timeType) {
-		return e.encodeNode(v.Elem(), seen)
+		return e.encodeNode(v.Elem())
 	}
 	if t.Implements(jsonMarshaler) && t.Kind() != reflect.Interface {
 		data, err := v.Interface().(json.Marshaler).MarshalJSON()
@@ -116,7 +149,7 @@ func (e encoder) encodeNode(v reflect.Value, seen map[uintptr]bool) (any, error)
 	case reflect.Bool:
 		return v.Bool(), nil
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		// An integer a JavaScript number cannot hold exactly is a BigInt.
+		// An integer past maxSafeInteger is a BigInt.
 		if n := v.Int(); n > maxSafeInteger || n < -maxSafeInteger {
 			return Typed{"BigInt", strconv.FormatInt(n, 10)}, nil
 		}
@@ -134,39 +167,94 @@ func (e encoder) encodeNode(v reflect.Value, seen map[uintptr]bool) (any, error)
 		if v.IsNil() {
 			return nil, nil
 		}
-		if t.Elem().Kind() == reflect.Uint8 && !t.Elem().Implements(payloadMarshal) {
-			return Typed{"Uint8Array", encodeBase64(v.Bytes())}, nil
-		}
-		fallthrough
-	case reflect.Array:
-		items := make([]any, v.Len())
-		for i := range items {
-			item, err := e.encodeNode(v.Index(i), seen)
-			if err != nil {
-				return nil, err
+		return e.encodeShared(v, func() (any, error) {
+			if t.Elem().Kind() == reflect.Uint8 && !t.Elem().Implements(payloadMarshal) {
+				return Typed{"Uint8Array", encodeBase64(v.Bytes())}, nil
 			}
-			items[i] = item
-		}
-		return items, nil
+			return e.encodeItems(v)
+		})
+	case reflect.Array:
+		return e.encodeItems(v)
 	case reflect.Map:
 		if v.IsNil() {
 			return nil, nil
 		}
-		return e.encodeMap(v, seen)
+		return e.encodeShared(v, func() (any, error) { return e.encodeMap(v) })
 	case reflect.Struct:
-		return e.encodeStruct(v, seen)
+		return e.encodeStruct(v)
 	case reflect.Pointer:
-		if seen == nil {
-			seen = map[uintptr]bool{}
-		}
-		if seen[v.Pointer()] {
-			return nil, fmt.Errorf("workflow: encode payload: cycle through %s", t)
-		}
-		seen[v.Pointer()] = true
-		defer delete(seen, v.Pointer())
-		return e.encodeNode(v.Elem(), seen)
+		return e.encodeShared(v, func() (any, error) { return e.encodeNode(v.Elem()) })
 	}
 	return nil, fmt.Errorf("workflow: encode payload: unsupported type %s", t)
+}
+
+// encodeShared returns the shared node of v, a pointer, map or slice,
+// encoding it with encode the first time: wrapped in FrozenTag with its
+// token when the native core handed it over with one.
+func (e *encoder) encodeShared(v reflect.Value, encode func() (any, error)) (any, error) {
+	key, ok := identityOf(v)
+	if !ok {
+		return encode()
+	}
+	if node, ok := e.values[key]; ok {
+		if !node.done {
+			return nil, fmt.Errorf("workflow: encode payload: cycle through %s", v.Type())
+		}
+		return node, nil
+	}
+	node := &shared{}
+	e.values[key] = node
+	value, err := encode()
+	if err != nil {
+		return nil, err
+	}
+	if token := e.identities.token(key); token != "" && e.marks {
+		value = &frozen{token: token, value: value}
+	}
+	node.node, node.done = value, true
+	return node, nil
+}
+
+// encodeFrozen returns the shared node of a frozen value: one per
+// identity, and one per token.
+func (e *encoder) encodeFrozen(value FrozenValue) (any, error) {
+	token := ""
+	if value.ID != nil {
+		token = value.ID.Token
+		if node, ok := e.frozen[value.ID]; ok {
+			return node, nil
+		}
+	}
+	if node, ok := e.tokens[token]; ok && token != "" {
+		return node, nil
+	}
+	inner, err := e.encodeNode(reflect.ValueOf(value.Value))
+	if err != nil {
+		return nil, err
+	}
+	node := &shared{node: inner, done: true}
+	if e.marks {
+		node.node = &frozen{token: token, value: inner}
+	}
+	if value.ID != nil {
+		e.frozen[value.ID] = node
+	}
+	if token != "" {
+		e.tokens[token] = node
+	}
+	return node, nil
+}
+
+func (e *encoder) encodeItems(v reflect.Value) (any, error) {
+	items := make([]any, v.Len())
+	for i := range items {
+		item, err := e.encodeNode(v.Index(i))
+		if err != nil {
+			return nil, err
+		}
+		items[i] = item
+	}
+	return items, nil
 }
 
 func mapKeys[V any](m map[string]V) func(func(string) bool) {
@@ -215,7 +303,7 @@ func decodeBase64(value string) ([]byte, error) {
 	return data, err
 }
 
-func (e encoder) encodeMap(v reflect.Value, seen map[uintptr]bool) (any, error) {
+func (e *encoder) encodeMap(v reflect.Value) (any, error) {
 	keyType := v.Type().Key()
 	type entry struct {
 		key  reflect.Value
@@ -241,7 +329,7 @@ func (e encoder) encodeMap(v reflect.Value, seen map[uintptr]bool) (any, error) 
 	if stringKeys {
 		object := &Object{}
 		for _, item := range entries {
-			value, err := e.encodeNode(v.MapIndex(item.key), seen)
+			value, err := e.encodeNode(v.MapIndex(item.key))
 			if err != nil {
 				return nil, err
 			}
@@ -251,11 +339,11 @@ func (e encoder) encodeMap(v reflect.Value, seen map[uintptr]bool) (any, error) 
 	}
 	pairs := make([]any, 0, len(entries))
 	for _, item := range entries {
-		key, err := e.encodeNode(item.key, seen)
+		key, err := e.encodeNode(item.key)
 		if err != nil {
 			return nil, err
 		}
-		value, err := e.encodeNode(v.MapIndex(item.key), seen)
+		value, err := e.encodeNode(v.MapIndex(item.key))
 		if err != nil {
 			return nil, err
 		}
@@ -274,7 +362,7 @@ func cmpInt(a, b int64) int {
 	return 0
 }
 
-func (e encoder) encodeStruct(v reflect.Value, seen map[uintptr]bool) (any, error) {
+func (e *encoder) encodeStruct(v reflect.Value) (any, error) {
 	object := &Object{}
 	for _, field := range structFields(v.Type()) {
 		value, ok := fieldByIndex(v, field.index)
@@ -284,7 +372,7 @@ func (e encoder) encodeStruct(v reflect.Value, seen map[uintptr]bool) (any, erro
 		if field.omitEmpty && isEmptyValue(value) || field.omitZero && value.IsZero() {
 			continue
 		}
-		node, err := e.encodeNode(value, seen)
+		node, err := e.encodeNode(value)
 		if err != nil {
 			return nil, err
 		}
@@ -298,4 +386,15 @@ func (e encoder) encodeStruct(v reflect.Value, seen map[uintptr]bool) (any, erro
 		object.Set(field.name, node)
 	}
 	return object, nil
+}
+
+// dateText returns t as the SDK writes a Date: a year outside
+// 0 to 9999 is written with its sign and six digits.
+func dateText(t time.Time) string {
+	t = t.UTC()
+	rest := t.Format("-01-02T15:04:05.000Z")
+	if year := t.Year(); year < 0 || year > 9999 {
+		return fmt.Sprintf("%+07d", year) + rest
+	}
+	return t.Format("2006") + rest
 }

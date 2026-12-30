@@ -2,7 +2,6 @@ package workflow_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -10,8 +9,9 @@ import (
 	"time"
 
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 type attributesInput struct{}
@@ -22,32 +22,33 @@ type attributesOutput struct {
 
 func (attributesInput) Workflow(attributesOutput) {}
 
-func ptrTo(value string) *string { return &value }
-
 func tagFromStep(ctx context.Context, value string) (struct{}, error) {
 	return struct{}{}, workflow.SetAttributes(ctx, map[string]*string{"step": &value})
 }
 
 func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
-		if err := workflow.SetAttributes(ctx, map[string]*string{"phase": ptrTo("init"), "order": ptrTo("ord_1")}); err != nil {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
+		if err := workflow.SetAttributes(ctx, map[string]*string{"phase": new("init"), "order": new("ord_1")}); err != nil {
 			return attributesOutput{}, err
 		}
 		if _, err := workflow.Step(ctx, tagFromStep, "tagged"); err != nil {
 			return attributesOutput{}, err
 		}
-		if err := workflow.SetAttributes(ctx, map[string]*string{"phase": ptrTo("done"), "order": nil}); err != nil {
+		if err := workflow.SetAttributes(ctx, map[string]*string{"phase": new("done"), "order": nil}); err != nil {
 			return attributesOutput{}, err
 		}
-		err := workflow.SetAttributes(ctx, map[string]*string{"$internal": ptrTo("x")})
+		err := workflow.SetAttributes(ctx, map[string]*string{"$internal": new("x")})
 		nilErr := workflow.SetAttributes(ctx, nil)
 		return attributesOutput{
 			Reserved: errors.Is(err, worlds.ErrAttributeInvalid) && strings.Contains(err.Error(), "allowReservedAttributes"),
-			Nil:      errors.As(nilErr, new(worlds.FatalError)) && nilErr.Error() == "SetAttributes requires a mapping, got nil",
+			Nil:      errors.As(nilErr, new(worlds.FatalError)) && nilErr.Error() == "workflow: SetAttributes requires a mapping, got nil",
 		}, nil
-	})))
+	})
+	workflow.RegisterStep(registry, tagFromStep)
+	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, attributesInput{})
 	if err != nil {
@@ -79,8 +80,8 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 		if event.EventType != worlds.EventTypeAttrSet {
 			continue
 		}
-		var data worlds.DataAttrSet
-		if err := json.Unmarshal(event.Data, &data); err != nil {
+		var data protocol.AttrSetData
+		if err := protocol.Unmarshal(event.Data, &data); err != nil {
 			t.Fatal(err)
 		}
 		keys := make([]string, len(data.Changes))
@@ -94,7 +95,7 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 				t.Fatalf("workflow write correlation ID = %q", event.CorrelationID)
 			}
 		case worlds.AttributeWriterStep:
-			if event.CorrelationID != "" || data.Writer.StepID == "" || data.Writer.Attempt != 1 {
+			if event.CorrelationID != "" || data.Writer.StepID == nil || data.Writer.Attempt == nil || *data.Writer.Attempt != 1 {
 				t.Fatalf("step write = %+v correlation %q", data, event.CorrelationID)
 			}
 		}
@@ -103,7 +104,7 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 	if strings.Join(writes, " ") != "workflow:order,phase step:step workflow:order,phase" {
 		t.Fatalf("attribute writes = %v", writes)
 	}
-	if err := workflow.SetAttributes(ctx, map[string]*string{"a": ptrTo("b")}); !errors.Is(err, workflow.ErrNoWorkflow) {
+	if err := workflow.SetAttributes(ctx, map[string]*string{"a": new("b")}); !errors.Is(err, workflow.ErrNoWorkflow) {
 		t.Fatalf("SetAttributes outside a run = %v, want ErrNoWorkflow", err)
 	}
 }
@@ -111,27 +112,32 @@ func TestSetAttributesRecordsWritesInWorkflowAndStepContext(t *testing.T) {
 // A World may correlate a step's attribute write with the run, as the Vercel
 // backend does. Replay does not take that write for one of the workflow's own.
 func TestStepAttributeWriteCorrelatedWithTheRunReplays(t *testing.T) {
-	var world *testworld.World
-	world = testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
-		_, err := workflow.Step(ctx, func(ctx context.Context, _ struct{}) (struct{}, error) {
-			step := workflow.GetStepMetadata(ctx)
-			runID := worlds.RunID(workflow.GetWorkflowMetadata(ctx).RunID)
-			data, err := json.Marshal(worlds.DataAttrSet{Changes: []worlds.RunsAttributeChange{{Key: "phase", Value: ptrTo("step")}}, Writer: worlds.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: worlds.StepID(step.ID), Attempt: step.Attempt}})
-			if err != nil {
-				return struct{}{}, err
-			}
-			_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeAttrSet, CorrelationID: string(runID), Data: data}})
+	var world *testsupport.AppendOnlyWorld
+	writeAsRun := func(ctx context.Context, _ struct{}) (struct{}, error) {
+		step := workflow.GetStepMetadata(ctx)
+		runID := worlds.RunID(workflow.GetWorkflowMetadata(ctx).RunID)
+		data, err := protocol.Marshal(protocol.AttrSetData{Changes: []protocol.AttributeChange{{Key: "phase", Value: new("step")}}, Writer: protocol.AttributeWriter{Type: worlds.AttributeWriterStep, StepID: new(protocol.StepID(step.ID)), Attempt: new(uint32(step.Attempt))}})
+		if err != nil {
 			return struct{}{}, err
-		}, struct{}{})
+		}
+		_, err = world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, CorrelationID: string(runID), Data: data}})
+		return struct{}{}, err
+	}
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
+		_, err := workflow.Step(ctx, writeAsRun, struct{}{})
 		if err != nil {
 			return attributesOutput{}, err
 		}
 		// A second step makes the run replay past the attribute write.
 		_, err = workflow.Step(ctx, tagFromStep, "after")
 		return attributesOutput{}, err
-	})))
+	})
+	workflow.RegisterStep(registry, writeAsRun)
+	workflow.RegisterStep(registry, tagFromStep)
+	world = testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, attributesInput{})
 	if err != nil {
@@ -146,20 +152,22 @@ func TestSetAttributesPastTheRunLimitFailsTheRun(t *testing.T) {
 	batch := func(prefix string) map[string]*string {
 		attributes := map[string]*string{}
 		for index := range 40 {
-			attributes[prefix+strconv.Itoa(index)] = ptrTo("x")
+			attributes[prefix+strconv.Itoa(index)] = new("x")
 		}
 		return attributes
 	}
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ attributesInput) (attributesOutput, error) {
 		if err := workflow.SetAttributes(ctx, batch("a")); err != nil {
 			return attributesOutput{}, err
 		}
 		// Each write is within the limit, and only the World can tell that
 		// together they pass it.
 		return attributesOutput{}, workflow.SetAttributes(ctx, batch("b"))
-	})))
+	})
+	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), 5*time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 5*time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, attributesInput{})
 	if err != nil {

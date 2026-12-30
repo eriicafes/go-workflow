@@ -55,7 +55,7 @@ type runData[Out any] struct {
 // once the run has completed, so the page never blocks on a running workflow.
 func runPage[Out any](w http.ResponseWriter, r *http.Request, title string) (runData[Out], bool) {
 	data := runData[Out]{page: page{Title: title, RunID: r.PathValue("id")}}
-	run, err := workflow.Get[Out](r.Context(), data.RunID)
+	run, err := workflow.GetRun[Out](r.Context(), data.RunID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return data, false

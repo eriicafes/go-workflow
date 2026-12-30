@@ -11,9 +11,8 @@ import { replayDemoCode } from '@/lib/replay-demo-code';
 const worlds = [
   { name: 'Vercel', href: '/docs/worlds/vercel', body: 'Vercel Functions on Vercel Queues.' },
   { name: 'AWS', href: '/docs/worlds/aws', body: 'Lambda on DynamoDB, SQS, and EventBridge.' },
-  { name: 'Postgres', href: '/docs/worlds/postgres', body: 'Servers and containers. LISTEN/NOTIFY workers.' },
+  { name: 'Postgres', href: '/docs/worlds/postgres', body: 'Servers and containers. Graphile Worker jobs.' },
   { name: 'Local', href: '/docs/worlds/local', body: 'One process and a file on disk.' },
-  { name: 'Test', href: '/docs/worlds/testworld', body: 'In memory, with a fake clock.' },
   { name: 'Yours', href: '/docs/worlds/custom', body: 'Implement World, pass the conformance suite.' },
 ];
 
@@ -45,7 +44,7 @@ const features = [
   },
   {
     title: 'Caught at vet time',
-    body: 'workflowcheck flags goroutines, select, map iteration, time.Now, and I/O in runners before they ship.',
+    body: 'workflowcheck flags goroutines, select, map iteration, time.Now, and I/O in workflows before they ship.',
     href: '/docs/tooling/analyzer',
   },
 ];
@@ -90,7 +89,7 @@ export default async function HomePage() {
         <SectionHeading
           eyebrow="Write"
           title="Plain Go, made durable"
-          body="A runner is an ordinary function. The runtime turns each call into an event and replays it on the next delivery."
+          body="A workflow function is an ordinary function. The runtime turns each call into an event and replays it on the next delivery."
         />
         <div className="mt-10 grid gap-px overflow-hidden rounded-2xl border bg-fd-border sm:grid-cols-2 lg:grid-cols-3">
           {features.map((f) => (
@@ -140,8 +139,8 @@ export default async function HomePage() {
             <DynamicCodeBlock
               lang="sh"
               code={`# mount your World's HTTP handler, then
-export WORKFLOW_TARGET_WORLD=go-workflow/world-http
-export WORKFLOW_HTTP_BASE_URL=http://localhost:8080/v1/workflow
+export WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote
+export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
 npx workflow web`}
             />
           </div>

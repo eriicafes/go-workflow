@@ -3,19 +3,21 @@ package localworld
 import (
 	"context"
 	"crypto/rand"
-	"log"
+	"errors"
+	"log/slog"
+	"net/http"
 	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/oklog/ulid/v2"
-
+	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/oklog/ulid/v2"
 )
 
-// The queue is in memory: a restart loses its messages, and Prepare queues
+// The queue is in memory: a restart loses its messages, and Open queues
 // the active runs again.
 const (
 	// defaultConcurrency is how many deliveries execute at once.
@@ -37,26 +39,53 @@ const (
 	maxRetryDelay    = 60 * time.Second
 )
 
-// retryDelay is the delay before retrying a message whose failed-th delivery
-// failed: 5s for the first 32, as Vercel Queues does, then doubling up to a
-// minute.
-func retryDelay(failed int) time.Duration {
-	if failed <= linearRetries {
-		return linearRetryDelay
+// Queue deduplicates by IdempotencyKey: while a message with the same key is
+// in flight, it returns that message's ID instead of queueing another.
+func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
+	if err := ctx.Err(); err != nil {
+		return worlds.QueueResult{}, err
 	}
-	return min(maxRetryDelay, linearRetryDelay<<min(failed-linearRetries, 8))
+	if _, err := w.usable(); err != nil {
+		return worlds.QueueResult{}, err
+	}
+	id, err := w.queue.send(input)
+	return worlds.QueueResult{MessageID: id}, err
 }
 
-// queueConcurrency returns the number of delivery slots: configured,
-// WORKFLOW_LOCAL_QUEUE_CONCURRENCY, or 1000.
-func queueConcurrency(configured int) int {
-	if configured > 0 {
-		return configured
+// QueueBatch queues the items one after another, and reports an item that
+// failed in its result.
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+	return worlds.QueueEach(ctx, w.Queue, input), nil
+}
+
+// post delivers message to the flow route with the app's queue key, reading
+// the key again when the route refuses it.
+func (w *World) post(ctx context.Context, message worlds.QueuePayload, meta worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+	key := queueKeyOf(w.dir)
+	header := http.Header{}
+	if current := key.current(); current != "" {
+		header.Set(flowroute.AuthHeader, current)
 	}
-	if value, err := strconv.Atoi(os.Getenv("WORKFLOW_LOCAL_QUEUE_CONCURRENCY")); err == nil && value > 0 {
-		return value
+	result, err := flowroute.Send(ctx, nil, w.baseURL+flowroute.Path, header, message, meta)
+	if errors.Is(err, flowroute.ErrUnauthorized) {
+		key.refresh()
 	}
-	return defaultConcurrency
+	return result, err
+}
+
+// spawn runs fn in a worker the World waits for on Close, unless the World
+// is closed.
+func (w *World) spawn(fn func(context.Context)) bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.closed {
+		return false
+	}
+	workers, ctx := w.workers, w.ctx
+	workers.Go(func() {
+		fn(ctx)
+	})
+	return true
 }
 
 type queue struct {
@@ -80,49 +109,26 @@ func newQueue(w *World, concurrency int) *queue {
 	return &queue{w: w, slots: make(chan struct{}, concurrency), inflight: map[string]string{}, entropy: ulid.Monotonic(rand.Reader, 0), retry: retryDelay}
 }
 
-// Queue deduplicates by IdempotencyKey: while a message with the same key is
-// in flight, it returns that message's ID instead of queueing another.
-func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
-	if err := ctx.Err(); err != nil {
-		return worlds.QueueResult{}, err
-	}
-	if _, err := w.usable(); err != nil {
-		return worlds.QueueResult{}, err
-	}
-	id, err := w.queue.send(input)
-	return worlds.QueueResult{MessageID: id}, err
-}
-
-// QueueBatch queues the items one after another, and reports an item that
-// failed in its result.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueResult, error) {
-	return worlds.QueueEach(ctx, w.Queue, input.Items), nil
-}
-
-// message is one queued message, delivered until a delivery of it succeeds.
-type message struct {
-	id    string
-	input worlds.QueueInput
-}
-
 func (q *queue) send(input worlds.QueueInput) (string, error) {
 	q.mu.Lock()
-	if key := input.IdempotencyKey; key != "" {
+	if key := input.Opts.IdempotencyKey; key != "" {
 		if id, ok := q.inflight[key]; ok {
 			q.mu.Unlock()
 			return id, nil
 		}
 	}
 	id := "msg_" + ulid.MustNew(ulid.Now(), q.entropy).String()
-	if input.IdempotencyKey != "" {
-		q.inflight[input.IdempotencyKey] = id
+	if key := input.Opts.IdempotencyKey; key != "" {
+		q.inflight[key] = id
 	}
 	q.mu.Unlock()
-	// The World sets the delivery fields on each delivery.
-	input.MessageID, input.Attempt, input.DeliveryCount = "", 0, 0
-	// The message is created now, whatever the caller set.
-	input.CreatedAt = time.Now().UTC().Truncate(time.Millisecond)
-	m := &message{id: id, input: input}
+	now := time.Now().UTC()
+	m := &message{
+		id:        id,
+		input:     input,
+		meta:      worlds.QueueMeta{QueueName: input.QueueName, MessageID: id, CreatedAt: now.Truncate(time.Millisecond), DeploymentID: input.Opts.DeploymentID},
+		notBefore: now.Add(input.Opts.Delay),
+	}
 	q.live.Add(1)
 	if !q.w.spawn(func(ctx context.Context) { q.run(ctx, m) }) {
 		q.done(m)
@@ -134,7 +140,7 @@ func (q *queue) send(input worlds.QueueInput) (string, error) {
 // done forgets a message that ended.
 func (q *queue) done(m *message) {
 	q.live.Add(-1)
-	if key := m.input.IdempotencyKey; key != "" {
+	if key := m.input.Opts.IdempotencyKey; key != "" {
 		q.mu.Lock()
 		if q.inflight[key] == m.id {
 			delete(q.inflight, key)
@@ -143,57 +149,18 @@ func (q *queue) done(m *message) {
 	}
 }
 
-// spawn runs fn in a worker the World waits for on Close, unless the World
-// is closed.
-func (w *World) spawn(fn func(context.Context)) bool {
-	w.mu.RLock()
-	defer w.mu.RUnlock()
-	if w.closed || !w.prepared {
-		return false
-	}
-	workers, ctx := w.workers, w.ctx
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
-		fn(ctx)
-	}()
-	return true
-}
-
-// sleep waits for d or ctx, and reports whether d passed.
-func sleep(ctx context.Context, d time.Duration) bool {
-	if d <= 0 {
-		return ctx.Err() == nil
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
-	}
-}
-
-// coalescible reports whether a serialized flow may be coalesced into the
-// running delivery of its run, which re-runs to cover it: it carries nothing
-// the run's log does not hold. A run's first delivery carries its creation, a
-// wake names waits the log does not, and a recovery flow asks its delivery
-// to send again what the queue lost, so those are never coalesced.
-func coalescible(input worlds.QueueInput) bool {
-	return input.RunInput == nil && len(input.CompleteWaits) == 0 && !input.Recovery
-}
-
 // run delivers a message until a delivery succeeds, it is coalesced into
 // another, or the World closes.
 func (q *queue) run(ctx context.Context, m *message) {
 	defer q.done(m)
 	// The delay is slept before a slot is taken, so a delayed message holds
 	// no worker.
-	if m.input.NotBefore != nil && !sleep(ctx, time.Until(*m.input.NotBefore)) {
+	if !sleep(ctx, time.Until(m.notBefore)) {
 		return
 	}
-	serialized := m.input.SerializedFlow()
+	// A message the core can't route takes no gate.
+	route, _ := worlds.RouteMessage(m.input.Message, m.input.Opts)
+	gate, serialized := worlds.RunID(route.GateKey), route.GateKey != ""
 	var lease *lease
 	held := false
 	release := func() {
@@ -214,7 +181,7 @@ func (q *queue) run(ctx context.Context, m *message) {
 		if serialized {
 			var coalesced bool
 			var err error
-			lease, coalesced, err = q.gate.acquire(ctx, m.input.RunID, coalescible(m.input))
+			lease, coalesced, err = q.gate.acquire(ctx, gate, route.Coalescible)
 			if err != nil || coalesced {
 				return false
 			}
@@ -240,13 +207,13 @@ func (q *queue) run(ctx context.Context, m *message) {
 		// limit of queues that do expire messages, which the runtime keeps
 		// retries within.
 		deliveries++
-		input := m.input
-		input.MessageID, input.DeliveryCount, input.Attempt = m.id, deliveries, deliveries-handoffs-reruns
-		err := q.w.execute(ctx, input)
+		meta := m.meta
+		meta.DeliveryCount, meta.Attempt = deliveries, deliveries-handoffs-reruns
+		result, err := q.w.execute(ctx, m.input.Message, meta)
 		if ctx.Err() != nil {
 			return
 		}
-		if err == nil {
+		if err == nil && result.Timeout == nil {
 			// An acknowledged delivery covers the run's flows that queued
 			// behind it, with a re-run while it still holds the gate.
 			if lease != nil && rerunsThisHold < maxCoalescedReruns && lease.takeWaiting() > 0 {
@@ -256,8 +223,8 @@ func (q *queue) run(ctx context.Context, m *message) {
 			}
 			return
 		}
-		if redelivery, ok := worlds.RedeliveryOf(err); ok {
-			if redelivery.After == 0 && handoffs < maxHandoffs {
+		if err == nil {
+			if *result.Timeout == 0 && handoffs < maxHandoffs {
 				// A handoff is delivered again at once and is not an attempt.
 				// It keeps the run's gate, as a new hold, and covers the
 				// coalescible flows waiting behind it.
@@ -271,20 +238,39 @@ func (q *queue) run(ctx context.Context, m *message) {
 				continue
 			}
 			release()
-			if !sleep(ctx, redelivery.After) {
+			if !sleep(ctx, *result.Timeout) {
+				return
+			}
+			continue
+		}
+		release()
+		if errors.Is(err, flowroute.ErrNoResponse) {
+			// The app isn't serving, which isn't an attempt.
+			deliveries--
+			slog.Warn("workflow/local: message got no response", "messageId", m.id, "retryIn", linearRetryDelay, "error", err)
+			if !sleep(ctx, linearRetryDelay) {
 				return
 			}
 			continue
 		}
 		failed++
-		release()
 		delay := worlds.DeliveryRetryDelay(err, q.retry(failed))
-		log.Printf("workflow/local: delivery %s failed (attempt %d), retrying in %s: %v", m.id, input.Attempt, delay, err)
+		slog.Warn("workflow/local: message failed", "messageId", m.id, "attempt", meta.Attempt, "retryIn", delay, "error", err)
 		if !sleep(ctx, delay) {
 			return
 		}
 	}
-	log.Printf("workflow/local: delivery %s reached %d deliveries, dropping it", m.id, maxDeliveries)
+	slog.Warn("workflow/local: dropping message after its last delivery", "messageId", m.id, "deliveries", maxDeliveries)
+}
+
+// message is one queued message, delivered until a delivery of it succeeds.
+type message struct {
+	id    string
+	input worlds.QueueInput
+	// meta is the message's QueueMeta, which each delivery completes.
+	meta worlds.QueueMeta
+	// notBefore is when the message is due.
+	notBefore time.Time
 }
 
 // runGate lets one serialized flow of a run execute at a time, in FIFO
@@ -293,19 +279,6 @@ func (q *queue) run(ctx context.Context, m *message) {
 type runGate struct {
 	mu   sync.Mutex
 	runs map[worlds.RunID][]*waiter
-}
-
-type waiter struct {
-	coalescible bool
-	// grant receives the lease, or nil when the holder coalesced the
-	// waiter.
-	grant chan *lease
-}
-
-type lease struct {
-	gate     *runGate
-	runID    worlds.RunID
-	released bool
 }
 
 // acquire waits for the run's gate. It reports coalesced when the holder
@@ -344,6 +317,19 @@ func (g *runGate) acquire(ctx context.Context, runID worlds.RunID, coalescible b
 		}
 		return nil, false, ctx.Err()
 	}
+}
+
+type waiter struct {
+	coalescible bool
+	// grant receives the lease, or nil when the holder coalesced the
+	// waiter.
+	grant chan *lease
+}
+
+type lease struct {
+	gate     *runGate
+	runID    worlds.RunID
+	released bool
 }
 
 // release hands the run's gate to its next waiter.
@@ -386,4 +372,41 @@ func (l *lease) takeWaiting() int {
 	}
 	g.runs[l.runID] = kept
 	return count
+}
+
+// retryDelay is the delay before retrying a message whose failed-th delivery
+// failed: 5s for the first 32, as Vercel Queues does, then doubling up to a
+// minute.
+func retryDelay(failed int) time.Duration {
+	if failed <= linearRetries {
+		return linearRetryDelay
+	}
+	return min(maxRetryDelay, linearRetryDelay<<min(failed-linearRetries, 8))
+}
+
+// queueConcurrency returns the number of delivery slots: configured,
+// WORKFLOW_LOCAL_QUEUE_CONCURRENCY, or 1000.
+func queueConcurrency(configured int) int {
+	if configured > 0 {
+		return configured
+	}
+	if value, err := strconv.Atoi(os.Getenv("WORKFLOW_LOCAL_QUEUE_CONCURRENCY")); err == nil && value > 0 {
+		return value
+	}
+	return defaultConcurrency
+}
+
+// sleep waits for d or ctx, and reports whether d passed.
+func sleep(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
 }

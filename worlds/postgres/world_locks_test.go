@@ -1,0 +1,249 @@
+package postgresworld
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+)
+
+// TestLockCallsHoldQueueAndHandOff takes a key's one slot, queues a second
+// call behind it, refuses that call's claim while it waits, and hands it the
+// slot when the first gives it back.
+func TestLockCallsHoldQueueAndHandOff(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	holder, waiter := startRun(t, world, "dpl_1"), startRun(t, world, "dpl_1")
+
+	held, err := writeInBand(t, world, holder, worlds.EventTypeLockCreated, "lock_a", lockCreated("key", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var acquired protocol.LockAcquiredData
+	if held.EventType != worlds.EventTypeLockAcquired || protocol.Unmarshal(held.Data, &acquired) != nil || acquired.FencingToken == nil || *acquired.FencingToken != 1 {
+		t.Fatalf("free key's answer = %s %s", held.EventType, held.Data)
+	}
+
+	queued, err := writeInBand(t, world, waiter, worlds.EventTypeLockCreated, "lock_b", lockCreated("key", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created protocol.LockCreatedData
+	if queued.EventType != worlds.EventTypeLockCreated || protocol.Unmarshal(queued.Data, &created) != nil || created.RetryAt == nil || created.CreatorMessageID != "msg_creator" {
+		t.Fatalf("held key's answer = %s %s", queued.EventType, queued.Data)
+	}
+	createdSlot := slotOfResult(t, queued)
+	otherKey, otherConcurrency, otherLease := "other", uint64(2), uint64(1)
+	for name, claim := range map[string]protocol.LockAcquiredData{
+		"key":         {CreatedSlot: &createdSlot, Key: &otherKey},
+		"concurrency": {CreatedSlot: &createdSlot, Concurrency: &otherConcurrency},
+		"lease":       {CreatedSlot: &createdSlot, LeaseTtlMs: &otherLease},
+	} {
+		_, err := writeInBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", claim)
+		checkLockRefused(t, "claim with another "+name, err, worlds.LockRequestMismatch)
+	}
+
+	_, err = writeInBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", protocol.LockAcquiredData{CreatedSlot: &createdSlot})
+	early, ok := errors.AsType[*worlds.TooEarlyError](err)
+	if !ok || early.RetryAt == nil || early.RetryAfter < time.Second {
+		t.Fatalf("waiting claim = %v", err)
+	}
+
+	released, err := writeInBand(t, world, holder, worlds.EventTypeLockReleased, "lock_a", protocol.LockReleasedData{FencingToken: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var release protocol.LockReleasedData
+	if protocol.Unmarshal(released.Data, &release) != nil || release.Released == nil || !*release.Released || release.LeaseExpired == nil || *release.LeaseExpired {
+		t.Fatalf("release = %s", released.Data)
+	}
+	if len(released.LockHandoffs) != 1 || released.LockHandoffs[0].RunID != waiter || released.LockHandoffs[0].FencingToken != 2 ||
+		released.LockHandoffs[0].WorkflowName != "w" || released.LockHandoffs[0].DeploymentID != "dpl_1" {
+		t.Fatalf("release handoffs = %+v", released.LockHandoffs)
+	}
+
+	claimed, err := writeInBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", protocol.LockAcquiredData{CreatedSlot: &createdSlot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acquired = protocol.LockAcquiredData{}
+	if claimed.EventType != worlds.EventTypeLockAcquired || protocol.Unmarshal(claimed.Data, &acquired) != nil || *acquired.FencingToken != 2 || *acquired.CreatedSlot != createdSlot {
+		t.Fatalf("claim = %s %s", claimed.EventType, claimed.Data)
+	}
+	if _, err := writeInBand(t, world, waiter, worlds.EventTypeLockAcquired, "lock_b", protocol.LockAcquiredData{CreatedSlot: &createdSlot}); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("second claim = %v, want an entity conflict", err)
+	}
+}
+
+// TestLockReleaseAnswersFromTheClosedCall checks a release repeated after
+// the call ended still learns how, and a token never held is refused.
+func TestLockReleaseAnswersFromTheClosedCall(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	runID := startRun(t, world, "")
+	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockCreated, "lock", lockCreated("key", 2)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := writeInBand(t, world, runID, worlds.EventTypeLockReleased, "lock", protocol.LockReleasedData{FencingToken: 7})
+	checkLockRefused(t, "release of a token never held", err, worlds.LockNotHeld)
+	for range 2 {
+		released, err := writeInBand(t, world, runID, worlds.EventTypeLockReleased, "lock", protocol.LockReleasedData{FencingToken: 1})
+		var release protocol.LockReleasedData
+		if err != nil || protocol.Unmarshal(released.Data, &release) != nil || !*release.Released || *release.LeaseExpired {
+			t.Fatalf("release = %s err=%v", released.Data, err)
+		}
+	}
+	if reason := count(t, world, `SELECT count(*) FROM workflow_lock_calls WHERE run_id = $1 AND closed_reason = 'released' AND fencing_token = 1`, runID); reason != 1 {
+		t.Fatalf("closed calls = %d", reason)
+	}
+}
+
+// TestLockCallsAreReclaimedWhenTheirRunEnds ends a run holding a key's slot
+// and checks the write that ends it closes its calls and hands the slot to
+// the call waiting.
+func TestLockCallsAreReclaimedWhenTheirRunEnds(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	holder, waiter := startRun(t, world, ""), startRun(t, world, "")
+	if _, err := writeInBand(t, world, holder, worlds.EventTypeLockCreated, "lock", lockCreated("key", 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeInBand(t, world, waiter, worlds.EventTypeLockCreated, "lock", lockCreated("key", 1)); err != nil {
+		t.Fatal(err)
+	}
+	ended, err := world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: holder, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCancelled}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ended.LockHandoffs) != 1 || ended.LockHandoffs[0].RunID != waiter || ended.LockHandoffs[0].FencingToken != 2 {
+		t.Fatalf("run end handoffs = %+v", ended.LockHandoffs)
+	}
+	if calls := count(t, world, `SELECT count(*) FROM workflow_lock_calls WHERE run_id = $1 AND closed_reason IS NULL`, holder); calls != 0 {
+		t.Fatalf("ended run keeps %d open lock calls", calls)
+	}
+	state := lockState(t, world, "key")
+	if entry, ok := state.Entries.Get(worlds.LockEntryID(waiter, "lock")); len(state.Entries) != 1 || !ok || entry.Status != worlds.LockEntryGranted {
+		t.Fatalf("key state = %+v", state)
+	}
+}
+
+// TestLockWritesAreRefused checks the lock writes refused before any key is
+// touched.
+func TestLockWritesAreRefused(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	runID := startRun(t, world, "")
+	data, _ := protocol.Marshal(lockCreated("key", 1))
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeLockCreated, CorrelationID: "lock", Data: data}}); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("out-of-band lock_created = %v", err)
+	}
+	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockFailed, "lock", protocol.LockFailedData{Reason: "expired"}); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("lock_failed = %v", err)
+	}
+	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockCreated, "lock", lockCreated("$reserved", 1)); !errors.Is(err, worlds.ErrEventInvalid) || !errors.Is(err, worlds.ErrLockCallInvalid) {
+		t.Fatalf("reserved key = %v", err)
+	}
+	_, err := writeInBand(t, world, runID, worlds.EventTypeLockAcquired, "lock", protocol.LockAcquiredData{CreatedSlot: new(uint64(1))})
+	checkLockRefused(t, "claim without a call", err, worlds.LockCallUnknown)
+	_, err = writeInBand(t, world, runID, worlds.EventTypeLockReleased, "lock", protocol.LockReleasedData{FencingToken: 1})
+	checkLockRefused(t, "release without a call", err, worlds.LockCallUnknown)
+	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockCreated, "lock", lockCreated("key", 1)); err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range []uint64{0, 1} {
+		_, err := writeInBand(t, world, runID, worlds.EventTypeLockAcquired, "lock", protocol.LockAcquiredData{CreatedSlot: &slot})
+		checkLockRefused(t, "claim naming a slot without the call's lock_created", err, worlds.LockAcquiredWithoutCreated)
+	}
+	if _, err := writeInBand(t, world, runID, worlds.EventTypeLockCreated, "lock", lockCreated("key", 1)); !errors.Is(err, worlds.ErrEntityConflict) {
+		t.Fatalf("second lock_created = %v", err)
+	}
+	if _, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: []worlds.EventsCreateRequest{{EventType: worlds.EventTypeLockReleased, CorrelationID: "lock", Data: marshalData(protocol.LockReleasedData{FencingToken: 1})}}}); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("batched lock write = %v", err)
+	}
+	older := startRun(t, world, "")
+	if _, err := world.pool.Exec(ctx, `UPDATE workflow_runs SET spec_version = $2 WHERE id = $1`, older, strconv.Itoa(worlds.SpecVersionRateLimits)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeInBand(t, world, older, worlds.EventTypeLockCreated, "lock", lockCreated("key", 1)); !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("lock_created on a spec 10 run = %v", err)
+	}
+	if calls := count(t, world, `SELECT count(*) FROM workflow_lock_calls`); calls != 1 {
+		t.Fatalf("refused writes left %d lock calls", calls)
+	}
+}
+
+// startRun creates a run of workflow w on deploymentID.
+func startRun(t *testing.T, world *World, deploymentID string) worlds.RunID {
+	t.Helper()
+	runID := worlds.NewRunID()
+	if _, err := world.EventsCreateRun(context.Background(), worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "w", DeploymentID: deploymentID, Input: []byte(`"in"`)}); err != nil {
+		t.Fatal(err)
+	}
+	return runID
+}
+
+// writeInBand appends an in-band event of data, fenced with the run's
+// current in-band count.
+func writeInBand(t *testing.T, world *World, runID worlds.RunID, eventType worlds.EventType, correlationID string, data any) (worlds.EventResult, error) {
+	t.Helper()
+	encoded, err := protocol.Marshal(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := seqInBand(t, world, runID)
+	return world.EventsCreate(context.Background(), worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}, InBand: true, ExpectedSeqInBand: new(count)})
+}
+
+// seqInBand returns the run's in-band position.
+func seqInBand(t *testing.T, world *World, runID worlds.RunID) int {
+	t.Helper()
+	page, err := world.EventsList(context.Background(), worlds.EventsListInput{RunID: runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return page.Snapshot.SeqInBand
+}
+
+// lockCreated returns a lock_created request on key.
+func lockCreated(key string, concurrency uint64) protocol.LockCreatedData {
+	return protocol.LockCreatedData{Key: key, Concurrency: concurrency, LeaseTtlMs: uint64(time.Hour.Milliseconds()), CreatorMessageID: "msg_creator"}
+}
+
+// slotOfResult returns the slot of the event a write appended.
+func slotOfResult(t *testing.T, result worlds.EventResult) uint64 {
+	t.Helper()
+	slot, err := worlds.EventSlot(result.EventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slot
+}
+
+// lockState returns key's stored state.
+func lockState(t *testing.T, world *World, key string) worlds.LockKeyState {
+	t.Helper()
+	var raw string
+	if err := world.pool.QueryRow(context.Background(), `SELECT state::text FROM workflow_lock_keys WHERE key = $1`, key).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var state worlds.LockKeyState
+	if err := json.Unmarshal([]byte(raw), &state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// checkLockRefused fails t unless err is a *worlds.LockRefusedError with
+// code that matches worlds.ErrEventInvalid.
+func checkLockRefused(t *testing.T, name string, err error, code string) {
+	t.Helper()
+	if refused, ok := errors.AsType[*worlds.LockRefusedError](err); !ok || refused.Code != code || !errors.Is(err, worlds.ErrEventInvalid) {
+		t.Fatalf("%s = %v, want a lock refusal %s", name, err, code)
+	}
+}

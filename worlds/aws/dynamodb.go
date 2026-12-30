@@ -19,23 +19,12 @@ import (
 // limits and can never succeed as issued.
 var errWriteTooLarge = errors.New("workflow/aws: write exceeds DynamoDB limits")
 
-// dynamoAPI is the subset of the DynamoDB client used by World.
-type dynamoAPI interface {
-	GetItem(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
-	PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
-	UpdateItem(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
-	DeleteItem(context.Context, *dynamodb.DeleteItemInput, ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error)
-	Query(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
-	BatchGetItem(context.Context, *dynamodb.BatchGetItemInput, ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error)
-	BatchWriteItem(context.Context, *dynamodb.BatchWriteItemInput, ...func(*dynamodb.Options)) (*dynamodb.BatchWriteItemOutput, error)
-	TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
-}
-
 const (
-	// listIndex lists every run (RUNS) and every hook (HOOKS) by creation time.
+	// listIndex lists every run under RUNS and every hook under HOOKS by
+	// creation time.
 	listIndex = "list"
-	// listGroupIndex lists runs of one workflow (RUNS#<workflow>) and hooks
-	// of one run (HOOKS#<runID>) by creation time.
+	// listGroupIndex lists the runs of one workflow under RUNS#<workflow> and
+	// the hooks of one run under HOOKS#<runID> by creation time.
 	listGroupIndex = "list_group"
 
 	// maxItemBytes is DynamoDB's item size limit.
@@ -46,11 +35,13 @@ const (
 	maxTransactBytes = 4 << 20
 )
 
+var placeholderPattern = regexp.MustCompile(`[#:][A-Za-z0-9_]+`)
+
 // CreateTable creates the DynamoDB table name in the layout World expects, with
 // on-demand billing, and waits until it is active. The table has string keys pk
-// and sk and two global secondary indexes, list (list_pk, list_sk) and
-// list_group (list_group_pk, list_group_sk), which project only their keys and
-// status.
+// and sk and two global secondary indexes, list keyed by list_pk and list_sk
+// and list_group keyed by list_group_pk and list_group_sk, which project only
+// their keys and status.
 //
 // CreateTable suits tests and DynamoDB Local. Production deployments usually
 // declare the same table with infrastructure as code, such as the module in
@@ -139,8 +130,6 @@ func (w *World) items(ctx context.Context, keys ...map[string]ddb.AttributeValue
 	return items, nil
 }
 
-var placeholderPattern = regexp.MustCompile(`[#:][A-Za-z0-9_]+`)
-
 func (w *World) transact(ctx context.Context, items []ddb.TransactWriteItem) error {
 	if len(items) > maxTransactItems {
 		return fmt.Errorf("%w: %d transaction items, over the limit of %d", errWriteTooLarge, len(items), maxTransactItems)
@@ -185,6 +174,18 @@ func (w *World) query(ctx context.Context, input *dynamodb.QueryInput, visit fun
 	}
 }
 
+// dynamoAPI is the subset of the DynamoDB client used by World.
+type dynamoAPI interface {
+	GetItem(context.Context, *dynamodb.GetItemInput, ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
+	PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
+	UpdateItem(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
+	DeleteItem(context.Context, *dynamodb.DeleteItemInput, ...func(*dynamodb.Options)) (*dynamodb.DeleteItemOutput, error)
+	Query(context.Context, *dynamodb.QueryInput, ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
+	BatchGetItem(context.Context, *dynamodb.BatchGetItemInput, ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error)
+	BatchWriteItem(context.Context, *dynamodb.BatchWriteItemInput, ...func(*dynamodb.Options)) (*dynamodb.BatchWriteItemOutput, error)
+	TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
+}
+
 func runPartitionKey(runID string) string { return "RUN#" + runID }
 
 func runKey(runID string) map[string]ddb.AttributeValue {
@@ -216,12 +217,18 @@ func resumeKey(runID, resumeID string) map[string]ddb.AttributeValue {
 	return key(runPartitionKey(runID), "RESUME#"+resumeID)
 }
 
-// Stream names are encoded so a name containing '#' cannot fall inside the
+// streamName encodes name so a name containing '#' cannot fall inside the
 // chunk key range of another stream.
 func streamName(name string) string { return base64.RawURLEncoding.EncodeToString([]byte(name)) }
 
 func streamKey(runID, name string) map[string]ddb.AttributeValue {
 	return key(runPartitionKey(runID), "STREAM#"+streamName(name))
+}
+
+// writerKey is the WRITER# item of a writer of a stream: how many of its
+// chunks the stream has stored.
+func writerKey(runID, name, writerID string) map[string]ddb.AttributeValue {
+	return key(runPartitionKey(runID), "WRITER#"+streamName(name)+"#"+writerID)
 }
 
 func chunkSortKey(name string, index int) string {
@@ -233,6 +240,12 @@ func chunkKey(runID, name string, index int) map[string]ddb.AttributeValue {
 }
 
 func hookKey(hookID string) map[string]ddb.AttributeValue { return key("HOOK#"+hookID, "META") }
+
+// disposalKey is the item recording that a hook was disposed, which refuses
+// the hook's later deliveries.
+func disposalKey(hookID string) map[string]ddb.AttributeValue {
+	return key("HOOK#"+hookID, "DISPOSAL")
+}
 
 func tokenKey(token string) map[string]ddb.AttributeValue { return key("TOKEN#"+token, "META") }
 
@@ -264,7 +277,14 @@ func avn(value int64) ddb.AttributeValue {
 	return &ddb.AttributeValueMemberN{Value: strconv.FormatInt(value, 10)}
 }
 
-func avb(value []byte) ddb.AttributeValue { return &ddb.AttributeValueMemberB{Value: value} }
+// avb returns a binary attribute. The SDK sends nil bytes as null, which
+// DynamoDB refuses, so they are stored as empty.
+func avb(value []byte) ddb.AttributeValue {
+	if value == nil {
+		value = []byte{}
+	}
+	return &ddb.AttributeValueMemberB{Value: value}
+}
 
 func avbool(value bool) ddb.AttributeValue { return &ddb.AttributeValueMemberBOOL{Value: value} }
 

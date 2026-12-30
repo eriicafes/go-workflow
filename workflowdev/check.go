@@ -1,4 +1,6 @@
-// Package workflowdev integrates go-workflow's static analyzer with go-dev.
+// Package workflowdev integrates go-workflow with go-dev: it builds processes
+// with the registration of their //use: directives, runs an app's workflows on
+// a Local World, runs the static analyzer, and runs the Workflow SDK web UI.
 //
 // Import github.com/eriicafes/go-workflow/workflowdev from a go-dev command.
 package workflowdev
@@ -42,7 +44,7 @@ type analyzer struct {
 }
 
 func (analyzer analyzer) Prepare(ctx context.Context, config dev.Cmd) error {
-	tool, err := buildAnalyzer(ctx, config)
+	tool, err := buildTool(ctx, config, "workflowcheck")
 	if err != nil {
 		return err
 	}
@@ -57,11 +59,11 @@ func (analyzer analyzer) Prepare(ctx context.Context, config dev.Cmd) error {
 	return nil
 }
 
-// buildAnalyzer builds cmd/workflowcheck from the go-workflow module the
-// application requires and returns its path. A vet tool must be built with a
-// toolchain at least as new as the code it analyzes, so it uses the
+// buildTool builds the command name from the go-workflow module the
+// application requires and returns its path. A tool that loads packages must
+// be built with a toolchain at least as new as their code, so it uses the
 // application's Go version.
-func buildAnalyzer(ctx context.Context, config dev.Cmd) (string, error) {
+func buildTool(ctx context.Context, config dev.Cmd, name string) (string, error) {
 	env := append(os.Environ(), config.BuildEnv...)
 	goVersion, err := goOutput(ctx, config.Dir, env, "env", "GOVERSION")
 	if err != nil {
@@ -94,7 +96,7 @@ func buildAnalyzer(ctx context.Context, config dev.Cmd) (string, error) {
 	if err != nil {
 		cache = os.TempDir()
 	}
-	tool := filepath.Join(cache, "go-workflow", "workflowcheck-"+goVersion+"-"+version)
+	tool := filepath.Join(cache, "go-workflow", name+"-"+goVersion+"-"+version)
 	// A published version never changes, so its build is reused. A local
 	// replacement is rebuilt every time, which the Go build cache keeps fast.
 	if version != "" {
@@ -103,14 +105,14 @@ func buildAnalyzer(ctx context.Context, config dev.Cmd) (string, error) {
 		}
 	} else {
 		local := filepath.Base(filepath.Dir(dir)) + "-" + filepath.Base(dir)
-		tool = filepath.Join(cache, "go-workflow", "workflowcheck-"+goVersion+"-local-"+local)
+		tool = filepath.Join(cache, "go-workflow", name+"-"+goVersion+"-local-"+local)
 	}
-	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", tool, "./cmd/workflowcheck")
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", tool, "./cmd/"+name)
 	build.Dir = dir
 	build.Env = append(env, "GOTOOLCHAIN="+goVersion)
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err := build.Run(); err != nil {
-		return "", fmt.Errorf("workflowdev: build analyzer: %w", err)
+		return "", fmt.Errorf("workflowdev: build %s: %w", name, err)
 	}
 	return tool, nil
 }

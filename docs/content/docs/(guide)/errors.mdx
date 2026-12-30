@@ -45,8 +45,8 @@ How matching works:
   error types exported fields for anything callers need.
 
 `worlds.NewError(err)` builds an `*Error` from any error, and
-`worlds.DecodeError(data)` decodes the JSON stored in a run's or step's
-`Error` field.
+`worlds.DecodeErrorPayload(data, keys)` decodes the error payload stored for a
+run or step, with the run's keys when its payloads are encrypted.
 
 `worlds.FatalError` and `worlds.RetryableError` are plain Go error wrappers.
 Durable steps inspect them before encoding the result and record the retry
@@ -57,15 +57,13 @@ the recorded chain.
 ## Step retries
 
 A failed step gets three retries after its first attempt by default. Set
-`StepOptions.MaxRetries` to change the limit:
+`maxRetries` on its `//use:step` directive, or `StepOptions.MaxRetries`
+where it is [registered](/docs/steps#registering-steps) by hand, to change the
+limit:
 
 ```go
-receipt, err := workflow.Step(ctx, chargeCard, order, workflow.StepOptions{
-	MaxRetries: 10,
-})
-if err != nil {
-	return Result{}, err
-}
+//use:step maxRetries=10
+func chargeCard(ctx context.Context, order Order) (Charge, error) { ... }
 ```
 
 Omitting options allows three retries. Passing `StepOptions{}` allows none.
@@ -75,7 +73,8 @@ While a retry is scheduled, the step's status is `pending` and `RetryAfter`
 holds the earliest time of the next attempt, one second after the failure
 unless the error names a delay. A step's queue message lives for seven days,
 so a retry that would be due after it expires fails the step instead.
-[Inline steps](/docs/inline-steps#retrying-failures) use the same policy.
+A step the flow ran inline hands a retry to a step delivery under the same
+policy.
 
 When retries run out, the step fails with a fatal error that says so and
 keeps the last attempt's error as its cause:
@@ -85,7 +84,7 @@ Step "example.com/shop.chargeCard" failed after 3 retries: card declined
 ```
 
 `errors.Is` and `errors.As` still reach the last error through it, so a
-runner matches its own errors the same way whether a step failed at once or
+workflow matches its own errors the same way whether a step failed at once or
 after its retries:
 
 ```go
@@ -119,8 +118,7 @@ fatal when it has a `Fatal() bool` method that returns true.
 
 <Callout type="info" title="Steps only">
 `FatalError` and `RetryableError` only change how a step is retried, so return
-them from step functions, [inline steps](/docs/inline-steps), and
-[rollback](/docs/rollbacks) compensations. Runs are never retried: a runner
+them from step functions, [compensations](/docs/compensations) included. Runs are never retried: a workflow
 that returns an error fails its run whether or not the error is wrapped.
 </Callout>
 
@@ -140,11 +138,12 @@ func sendInvoice(ctx context.Context, invoice Invoice) (struct{}, error) {
 
 ## Failing a run
 
-A runner fails its run by returning an error or panicking. Runs are not
-retried, so there is no need to wrap a runner's error in `FatalError`. Error panics preserve
+A workflow fails its run by returning an error or panicking. Runs are not
+retried, so there is no need to wrap a workflow's error in `FatalError`. Error panics preserve
 the original error; other panic values become `workflow: panic: <value>` errors.
-Before the run is marked failed, deferred [rollbacks](/docs/rollbacks) run in
-Go's defer order, with the last defer first. The run's error
+Before the run is marked failed, deferred [compensations](/docs/compensations)
+that check the workflow's returned error run in Go's defer order, with the last
+defer first. A panic leaves that error unset, so they don't run. The run's error
 is recorded as a `*workflow.Error`, and `Run.Value` returns it as the cause
 of a `*workflow.RunFailedError`, which also holds the run's ID and error
 code, so callers can inspect it with `errors.Is` and `errors.As`:
@@ -156,7 +155,7 @@ if errors.Is(err, ErrCardDeclined) {
 }
 ```
 
-A runner may also handle a step's error and keep going, for example by
+A workflow may also handle a step's error and keep going, for example by
 retrying with different input or taking another branch.
 
 ### Failures the runtime records
@@ -167,41 +166,45 @@ and tools use to sort failures:
 
 | Error code | The run failed because | Matches |
 | --- | --- | --- |
-| `USER_ERROR` | The runner returned an error or panicked. | The runner's error |
-| `WORKFLOW_NOT_REGISTERED` | The worker has no runner for the run's workflow. | `worlds.ErrWorkflowNotRegistered` |
+| `USER_ERROR` | The workflow returned an error or panicked. | The workflow's error |
+| `WORKFLOW_NOT_REGISTERED` | The worker has no workflow for the run's workflow. | `worlds.ErrWorkflowNotRegistered` |
 | `CORRUPTED_EVENT_LOG` | Its replay kept [diverging](/docs/replay#replay-divergence) from its event log. | `worlds.ErrCorruptedEventLog` |
 | `DEPLOYMENT_MISMATCH` | Its deliveries kept reaching a deployment other than the one it is [pinned to](/docs/replay#pinning-runs-to-a-deployment). | `worlds.ErrDeploymentMismatch` |
-| `MAX_DELIVERIES_EXCEEDED` | One message of its flow was delivered more than 48 times without the delivery succeeding. | `worlds.ErrMaxDeliveriesExceeded` |
 | `MAX_EVENTS_EXCEEDED` | Its event log reached the most events a run may hold. | `worlds.ErrMaxEventsExceeded` |
-| `REPLAY_TIMEOUT` | Replaying it kept taking longer than a delivery may replay for. | `worlds.ErrReplayTimeout` |
-| `RUNTIME_ERROR` | The runtime could not set up its replay at all, such as for a run ID it cannot read. | |
+| `REPLAY_TIMEOUT` | Replaying it kept taking longer than a delivery may replay for. | A `FatalError` |
 
-None of these run the run's [rollbacks](/docs/rollbacks), except a runner's
-own failure.
+None of these run the run's [compensations](/docs/compensations), except a
+workflow's own returned error.
 
-A run may hold 25,000 events. A flow checks the count before it replays and
-each time a step it ran inline records its result, and fails a run at the
-limit, so split long-running work into [child runs](/docs/composition) well
-before it. `WORKFLOW_MAX_EVENTS` sets another limit where the World sets none
-for the run, and `WORKFLOW_MAX_EVENTS_OVERRIDE` lowers whichever applies. The
-runtime logs a warning when a run reaches half, 80% and 95% of its limit.
+A World may limit how many events a run records, and report the limit with
+the run's `run_created` and `run_started` and each page of its log
+(`MaxEvents`). A flow checks the count before it replays and each time a step
+it ran inline records its result, and fails a run at the limit, so split
+long-running work into [child runs](/docs/composition) well before it. The
+built-in Worlds set the Workflow SDK's limits:
+
+| World | Events a run may record |
+| --- | --- |
+| [Vercel](/docs/worlds/vercel) | The backend's limit. |
+| [Local](/docs/worlds/local), [AWS](/docs/worlds/aws) | `WORKFLOW_MAX_EVENTS`, default 25,000. |
+| [Postgres](/docs/worlds/postgres) | No limit. |
+
+`WORKFLOW_MAX_EVENTS_OVERRIDE` lowers a World's limit, and limits a run in a
+World that sets none.
 
 A flow delivery may spend 240 seconds replaying: reading the log, running the
-runner between steps, and writing events. The time its inline steps'
+workflow between steps, and writing events. `WORKFLOW_REPLAY_TIMEOUT_MS` sets
+another budget, from 30 seconds to 780 seconds. The time its inline steps'
 functions run and the time it waits for other work do not count. A delivery
-that passes the limit fails, so the queue delivers its message again, and the
-fourth delivery of a message to pass it fails the run.
-`WORKFLOW_REPLAY_TIMEOUT_MS` sets the limit, between 30,000 and 780,000, and
-`WORKFLOW_REPLAY_TIMEOUT_MAX_RETRIES` how many deliveries are retried. A
-World that does not count a message's deliveries retries without failing the
-run.
+that passes the budget fails, so the queue delivers its message again, and the
+fourth delivery of a message to pass it fails the run. A World that does not
+count a message's deliveries retries without failing the run.
 
 A step's message is delivered again on purpose while the step retries, so
 the limit of 48 deliveries does not fail a step by itself. Past it, a step
 that no delivery has started, retried, or scheduled for an hour fails with
-`Step "..." failed with MAX_DELIVERIES_EXCEEDED`, an error matching
-`worlds.ErrMaxDeliveriesExceeded` that the runner can handle like any step
-failure.
+`Step "..." failed with MAX_DELIVERIES_EXCEEDED`, a fatal error that the
+workflow can handle like any step failure.
 
 A step whose arguments or return value cannot be encoded fails without
 retrying with a `*workflow.SerializationError`, whose message is
@@ -209,7 +212,7 @@ retrying with a `*workflow.SerializationError`, whose message is
 value` followed by the encoding error. It is recorded as an Error named
 `SerializationError`, as the Workflow SDK records it. A step function's
 failure to decode its input, and a payload that fails to decrypt, reach the
-runner as ordinary errors. The runner can handle any of them, and a run that
+workflow as ordinary errors. The workflow can handle any of them, and a run that
 returns one fails with `USER_ERROR`.
 
 ## Returned errors
@@ -219,9 +222,9 @@ which also reads its fields.
 
 | Error | Returned when |
 | --- | --- |
-| `workflow.ErrNoClient` | A function that needs a Client, such as `Start`, is called with no Client in the context and outside a run. |
+| `workflow.ErrNoWorld` | A function that needs a World, such as `Start`, is called with no World in the context and outside a run. |
 | `workflow.ErrNoWorkflow` | A workflow-context function such as `Step` is called outside workflow context (including in step context), a hook created outside workflow context is used, or a stream function is called outside a run. |
-| `workflow.ErrNotInStep` | A function that does I/O, such as `Writer` or `Run.Reader`, is called in workflow context. |
+| `workflow.ErrNotInStep` | A function that does I/O, such as `Reader` or `Run.Reader`, is called in workflow context, or a stream reader or writer is read or written there. |
 | `*workflow.RunFailedError` | `Run.Value` on a failed run. Its `Cause` is the run's error, and `ErrorCode` its [error code](#failures-the-runtime-records). It is fatal, so a step awaiting the run is not retried. |
 | `*workflow.RunCancelledError` | `Run.Value` on a cancelled run. It matches `workflow.ErrRunCancelled`, and is fatal. Running steps keep their contexts unless they use an explicitly cancelled context. |
 | `*workflow.SerializationError` | A step whose arguments or return value cannot be encoded. It is fatal. |
@@ -231,10 +234,10 @@ which also reads its fields.
 | `*workflow.HookNotFoundError` | Resuming a token that no active hook has. |
 | `workflow.ErrHookNotRegistered` | Receiving or selecting a hook from another execution or a lookup. |
 | `*workflow.HookConflictError` | Receiving or selecting a hook whose token another active hook already has. The token is claimed on first use, not at creation. |
-| `*workflow.HookForceClaimedError` | Receiving from a hook whose token another run took over with `HookOption.Force`. |
+| `*workflow.HookForceClaimedError` | Receiving from a hook whose token another run took over with `HookOptions.Force`. |
 | `*workflow.StartError` | `Start` with `StartOptions.Hook` could not confirm that the World admitted the run (`Stage` is `admission`) or queued its first delivery (`queue`), after sending again three times. The run may exist and run. Starting again with the same token is safe: it starts no second run while the first holds the token. It wraps `worlds.ErrStartHookDisabled` when the World's start hook admission is switched off. |
 | `worlds.ErrCorruptedEventLog` | `Run.Value` on a run whose replay kept diverging from its event log. See [Replay divergence](/docs/replay#replay-divergence). |
-| `worlds.ErrMaxEventsExceeded`, `worlds.ErrReplayTimeout`, `worlds.ErrMaxDeliveriesExceeded` | `Run.Value` on a run the runtime failed for a limit. See [Failures the runtime records](#failures-the-runtime-records). |
+| `worlds.ErrMaxEventsExceeded` | `Run.Value` on a run that reached its event limit. A run that failed for its replay time has the `ErrorCode` `REPLAY_TIMEOUT`. See [Failures the runtime records](#failures-the-runtime-records). |
 
 The [`worlds` reference](/docs/reference/worlds#errors) lists the errors Worlds
 return, such as `ErrRunNotFound` and `ErrHookNotActive`.

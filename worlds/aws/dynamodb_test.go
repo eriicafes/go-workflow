@@ -1,8 +1,8 @@
 package awsworld
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,6 +12,7 @@ import (
 	awsv2 "github.com/aws/aws-sdk-go-v2/aws"
 	ddb "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func TestKeys(t *testing.T) {
@@ -57,6 +58,9 @@ func TestAttributes(t *testing.T) {
 	}
 	if _, ok := item["empty"]; ok {
 		t.Fatal("empty string stored")
+	}
+	if value := avb(nil).(*ddb.AttributeValueMemberB).Value; value == nil {
+		t.Fatal("nil bytes are sent as null")
 	}
 	if _, ok := item["nobytes"]; ok {
 		t.Fatal("nil bytes stored")
@@ -148,38 +152,18 @@ func TestUpdateExpression(t *testing.T) {
 	}
 }
 
-func TestTokenCondition(t *testing.T) {
-	if condition, values := tokenCondition(nil); condition != "attribute_not_exists(pk)" || values != nil {
-		t.Fatalf("absent token condition = %q %v", condition, values)
-	}
-	if condition, values := tokenCondition(&tokenView{hookID: "hook_a"}); !strings.Contains(condition, "attribute_not_exists(tokenRetentionUntil)") || read(values, ":seenHook") != "hook_a" {
-		t.Fatalf("held token condition = %q %v", condition, values)
-	}
-	until := time.Now()
-	if condition, values := tokenCondition(&tokenView{hookID: "hook_a", retainUntil: &until}); !strings.Contains(condition, "tokenRetentionUntil = :seenRetain") || read(values, ":seenRetain") != stamp(until) {
-		t.Fatalf("retained token condition = %q %v", condition, values)
-	}
-	past := time.Now().Add(-time.Second)
-	if !(&tokenView{retainUntil: &past}).expired(time.Now()) || (&tokenView{}).expired(time.Now()) || (*tokenView)(nil).expired(time.Now()) {
-		t.Fatal("token expiry mismatch")
-	}
-	if !sameToken(nil, nil) || sameToken(nil, &tokenView{}) || !sameToken(&tokenView{hookID: "a", retainUntil: &until}, &tokenView{hookID: "a", retainUntil: &until}) || sameToken(&tokenView{hookID: "a"}, &tokenView{hookID: "a", retainUntil: &until}) {
-		t.Fatal("sameToken mismatch")
-	}
-}
-
 func TestViewItems(t *testing.T) {
 	now := time.Now().UTC()
-	run := runView{Run: worlds.Run{RunID: "wrun_1", WorkflowName: "flow", Status: worlds.StatusCompleted, Attributes: map[string]string{"k": "v"}, InBandCount: 2, SpecVersion: worlds.SpecVersion, CreatedAt: now, UpdatedAt: now, CompletedAt: &now}, eventCount: 3, startedEventID: worlds.EventIDForSlot(2), resultEventID: worlds.EventIDForSlot(3)}
+	run := runView{Run: worlds.Run{RunID: "wrun_1", WorkflowName: "flow", Status: worlds.StatusCompleted, Attributes: map[string]string{"k": "v"}, SpecVersion: worlds.SpecVersion, CreatedAt: now, UpdatedAt: now, CompletedAt: &now}, eventCount: 3, seqInBand: 2, resultEventID: worlds.EventIDForSlot(3)}
 	decoded := runFromItem(runItem(run))
-	if decoded.RunID != run.RunID || decoded.InBandCount != 2 || decoded.SpecVersion != worlds.SpecVersion || decoded.resultEventID != run.resultEventID || decoded.Attributes["k"] != "v" || decoded.eventCount != 3 || decoded.startedEventID != run.startedEventID || decoded.StartedAt != nil || !decoded.CompletedAt.Equal(now) {
+	if decoded.RunID != run.RunID || decoded.seqInBand != 2 || decoded.SpecVersion != worlds.SpecVersion || decoded.resultEventID != run.resultEventID || decoded.Attributes["k"] != "v" || decoded.eventCount != 3 || decoded.StartedAt != nil || !decoded.CompletedAt.Equal(now) {
 		t.Fatalf("run = %#v", decoded)
 	}
 	set, remove := runUpdate(run)
 	if _, ok := set["list_pk"]; ok {
 		t.Fatal("update rewrites index keys")
 	}
-	if strings.Join(remove, ",") != "startedAt,cancelledEventId" {
+	if strings.Join(remove, ",") != "startedAt,errorCode" {
 		t.Fatalf("remove = %v", remove)
 	}
 	hook := worlds.Hook{RunID: "wrun_1", HookID: "hook_a", Token: "tok", Metadata: []byte("m"), IsWebhook: true, ResumeContext: worlds.HookResumeContext{EncryptionPublicKey: "pub"}, CreatedAt: now, TokenRetentionUntil: &now}
@@ -201,8 +185,8 @@ func TestViewItems(t *testing.T) {
 	if got := stepFromItem(stepItem(step)); got.Attempt != 2 || !got.RetryAfter.Equal(now) || got.createdEventID != step.createdEventID || got.resultEventID != step.resultEventID {
 		t.Fatalf("step = %#v", got)
 	}
-	event := worlds.Event{RunID: "wrun_1", EventID: worlds.EventIDForSlot(4), EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: []byte("{}"), CreatedAt: now}
-	if got := eventFromItem(eventItem(event, 4)); got.EventID != event.EventID || got.CorrelationID != "w" || string(got.Data) != "{}" || !got.CreatedAt.Equal(now) {
+	event := worlds.Event{RunID: "wrun_1", EventID: worlds.EventIDForSlot(4), EventType: worlds.EventTypeWaitCreated, CorrelationID: "w", Data: marshalData(protocol.WaitCreatedData{}), CreatedAt: now}
+	if got := eventFromItem(eventItem(event, 4)); got.EventID != event.EventID || got.CorrelationID != "w" || !bytes.Equal(got.Data, event.Data) || !got.CreatedAt.Equal(now) {
 		t.Fatalf("event = %#v", got)
 	}
 }
@@ -230,7 +214,7 @@ func TestLargeDataIsReferencedFromItsEvent(t *testing.T) {
 	if back := stepFromItem(stepItem(step)); back.Input != nil || back.Output != nil || back.createdEventID != step.createdEventID || back.resultEventID != step.resultEventID {
 		t.Fatalf("reloaded step = %#v", back)
 	}
-	result, _ := json.Marshal(worlds.DataStepResult{Result: large})
+	result, _ := protocol.Marshal(protocol.StepResultData{Result: large})
 	if got := worlds.EventPayload(worlds.Event{EventType: worlds.EventTypeStepCompleted, Data: result}); string(got) != string(large) {
 		t.Fatal("event payload differs from the referenced output")
 	}

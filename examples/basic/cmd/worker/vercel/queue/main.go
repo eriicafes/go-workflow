@@ -8,26 +8,19 @@ import (
 	"os"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/examples/basic/workflows/flows"
-	"github.com/eriicafes/go-workflow/worlds"
+	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
 	vercelworld "github.com/eriicafes/go-workflow/worlds/vercel"
 )
 
 func main() {
-	world, err := vercelworld.New(vercelworld.Config{
-		BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-		Topic:   os.Getenv("VERCEL_WORKFLOW_QUEUE_TOPIC"),
-	})
+	world, err := vercelworld.New(vercelworld.Config{})
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	runners := worlds.Runners(
-		workflow.Use(flows.GenerateReport),
-		workflow.Use(flows.PublishReport),
-	)
+	registry := workflow.Registered()
 
 	address := cmp.Or(os.Getenv("PORT"), ":8081")
 	log.Printf("workflow queue worker listening on %s", address)
-	log.Fatal(http.ListenAndServe(address, vercelworld.Queue(world, runners)))
+	log.Fatal(http.ListenAndServe(address, vercelworld.Flow(world, registry)))
 }

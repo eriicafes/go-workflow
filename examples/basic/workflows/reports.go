@@ -1,3 +1,5 @@
+// Package workflows holds the example's report workflows and the steps and
+// compensations they call.
 package workflows
 
 import "github.com/eriicafes/go-workflow"

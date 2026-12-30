@@ -2,12 +2,13 @@ package vercelworld
 
 import (
 	"context"
-	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // feedRecorder records what an events feed delivers and why it stopped.
@@ -52,8 +53,8 @@ func TestEventsFeedFillsAGapAHeartbeatReveals(t *testing.T) {
 	// naming that slot, has the feed read it from the log.
 	backend.dropPush = 3
 	for _, id := range []string{"wait_a", "wait_b"} {
-		data, _ := json.Marshal(worlds.DataWaitCreated{ResumeAt: time.Now().Add(time.Hour)})
-		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeWaitCreated, CorrelationID: id, Data: data}}); err != nil {
+		data, _ := protocol.Marshal(protocol.WaitCreatedData{ResumeAt: protocol.Timestamp(time.Now().Add(time.Hour).UnixMilli())})
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeWaitCreated, CorrelationID: id, Data: data}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,5 +87,29 @@ func TestEventsFeedReportsAnUnavailableSocket(t *testing.T) {
 	case <-recorder.failed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the feed did not report the declined socket")
+	}
+}
+
+func TestEventsTransportTurnsTheFeedOff(t *testing.T) {
+	for value, off := range map[string]bool{"": false, "ws": false, "http": true, " HTTP ": true} {
+		t.Setenv("WORKFLOW_EVENTS_TRANSPORT", value)
+		all, _, _ := newWorlds(t, 1)
+		if all[0].noEventsSocket != off {
+			t.Errorf("WORKFLOW_EVENTS_TRANSPORT=%q: off %v, want %v", value, !off, off)
+		}
+		if !off {
+			continue
+		}
+		recorder := newFeedRecorder()
+		unsubscribe := all[0].EventsSubscribe(context.Background(), worlds.NewRunID(), 0, recorder.onEvent, recorder.onError)
+		select {
+		case <-recorder.failed:
+			if !strings.Contains(recorder.err.Error(), "WORKFLOW_EVENTS_TRANSPORT") {
+				t.Errorf("feed failed with %v", recorder.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("the feed did not report itself off")
+		}
+		unsubscribe()
 	}
 }

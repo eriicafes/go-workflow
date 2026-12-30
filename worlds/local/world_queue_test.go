@@ -2,53 +2,80 @@ package localworld
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/flowroute"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
-// queueWorld returns a prepared World that hands each delivery to execute
-// instead of the runtime, and retries failed deliveries at once.
-func queueWorld(t *testing.T, config Config, execute func(context.Context, worlds.QueueInput) error) *World {
-	t.Helper()
-	if config.Dir == "" {
-		config.Dir = t.TempDir()
-	}
-	config.SkipRecovery = true
-	world, err := Open(config, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	world.execute = execute
-	world.queue.retry = func(int) time.Duration { return 10 * time.Millisecond }
-	if err := world.Prepare(context.Background()); err != nil {
-		_ = world.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = world.Close() })
-	return world
+// delivery is a message as the Executor receives it.
+type delivery struct {
+	worlds.QueueMeta
+	Message worlds.QueuePayload
 }
 
-func receive(t *testing.T, deliveries <-chan worlds.QueueInput) worlds.QueueInput {
+// invoke returns the delivered workflow invocation.
+func (d delivery) invoke() *worlds.WorkflowInvokePayload {
+	return d.Message.WorkflowInvoke
+}
+
+// testExecutor executes deliveries in place of the runtime.
+type testExecutor func(context.Context, delivery) (worlds.QueueHandlerResult, error)
+
+// testQueue is the queue of the tests' workflow.
+var testQueue = worlds.WorkflowQueueName("wf")
+
+// payload returns invoke as a queue message.
+func payload(invoke worlds.WorkflowInvokePayload) worlds.QueuePayload {
+	return worlds.QueuePayload{WorkflowInvoke: &invoke}
+}
+
+// flow returns the QueueInput of invoke on the tests' workflow queue.
+func flow(invoke worlds.WorkflowInvokePayload) worlds.QueueInput {
+	return worlds.QueueInput{QueueName: testQueue, Message: payload(invoke)}
+}
+
+// flowWith returns the QueueInput of invoke with opts.
+func flowWith(invoke worlds.WorkflowInvokePayload, opts worlds.QueueOptions) worlds.QueueInput {
+	input := flow(invoke)
+	input.Opts = opts
+	return input
+}
+
+// queueWorld returns a World that hands each delivery to execute
+// instead of the runtime, and retries failed deliveries at once.
+func queueWorld(t *testing.T, config Config, execute testExecutor) *World {
+	t.Helper()
+	if config.DataDir == "" {
+		config.DataDir = t.TempDir()
+	}
+	config.RecoverActiveRuns = new(false)
+	return openSDKWorld(t, config, execute)
+}
+
+func receive(t *testing.T, deliveries <-chan delivery) delivery {
 	t.Helper()
 	select {
-	case input := <-deliveries:
-		return input
+	case d := <-deliveries:
+		return d
 	case <-time.After(5 * time.Second):
 		t.Fatal("no delivery")
-		return worlds.QueueInput{}
+		return delivery{}
 	}
 }
 
-func expectNone(t *testing.T, deliveries <-chan worlds.QueueInput) {
+func expectNone(t *testing.T, deliveries <-chan delivery) {
 	t.Helper()
 	select {
-	case input := <-deliveries:
-		t.Fatalf("unexpected delivery %+v", input)
+	case d := <-deliveries:
+		t.Fatalf("unexpected delivery %+v", d)
 	case <-time.After(100 * time.Millisecond):
 	}
 }
@@ -63,17 +90,16 @@ func TestRetryDelay(t *testing.T) {
 
 func TestMessagePastItsRetentionIsStillDelivered(t *testing.T) {
 	t.Parallel()
-	deliveries := make(chan worlds.QueueInput, 10)
+	deliveries := make(chan delivery, 10)
 	// The redelivery is due after the message's retention has passed.
-	world := queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
+	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		if input.DeliveryCount == 1 {
-			return worlds.Redeliver(30 * time.Millisecond)
+			return worlds.RedeliverAfter(30 * time.Millisecond), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
-	stepID := worlds.StepID("step_a")
-	if _, err := world.Queue(context.Background(), worlds.QueueInput{RunID: runA, StepID: &stepID, Retention: time.Millisecond}); err != nil {
+	if _, err := world.Queue(context.Background(), flowWith(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_a"}, worlds.QueueOptions{Retention: time.Millisecond})); err != nil {
 		t.Fatal(err)
 	}
 	receive(t, deliveries)
@@ -84,20 +110,20 @@ func TestMessagePastItsRetentionIsStillDelivered(t *testing.T) {
 
 func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 	t.Parallel()
-	deliveries := make(chan worlds.QueueInput, 10)
+	deliveries := make(chan delivery, 10)
 	// The first delivery asks for a redelivery after a delay, the second
 	// hands off, and the third succeeds.
-	world := queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
+	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		switch input.DeliveryCount {
 		case 1:
-			return worlds.Redeliver(50 * time.Millisecond)
+			return worlds.RedeliverAfter(50 * time.Millisecond), nil
 		case 2:
-			return worlds.Redeliver(0)
+			return worlds.RedeliverAfter(0), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
-	result, err := world.Queue(context.Background(), worlds.QueueInput{RunID: runA})
+	result, err := world.Queue(context.Background(), flow(worlds.WorkflowInvokePayload{RunID: runA}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +135,7 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 	}
 	third := receive(t, deliveries)
 	for index, value := range []struct {
-		input                  worlds.QueueInput
+		input                  delivery
 		deliveryCount, attempt int
 	}{{first, 1, 1}, {second, 2, 2}, {third, 3, 2}} {
 		if value.input.MessageID != result.MessageID || value.input.DeliveryCount != value.deliveryCount || value.input.Attempt != value.attempt {
@@ -121,15 +147,15 @@ func TestRedeliveryKeepsTheMessageAndCountsAttempts(t *testing.T) {
 
 func TestFailedDeliveryCountsAnAttempt(t *testing.T) {
 	t.Parallel()
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan delivery, 10)
+	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		if input.DeliveryCount == 1 {
-			return context.DeadlineExceeded
+			return worlds.QueueHandlerResult{}, context.DeadlineExceeded
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
-	if _, err := world.Queue(context.Background(), worlds.QueueInput{RunID: runA}); err != nil {
+	if _, err := world.Queue(context.Background(), flow(worlds.WorkflowInvokePayload{RunID: runA})); err != nil {
 		t.Fatal(err)
 	}
 	receive(t, deliveries)
@@ -142,21 +168,22 @@ func TestFailedDeliveryCountsAnAttempt(t *testing.T) {
 func TestQueueLosesMessagesOnClose(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := queueWorld(t, Config{Dir: dir}, func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan delivery, 10)
+	world := queueWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
-	later := time.Now().Add(200 * time.Millisecond)
-	if _, err := world.Queue(context.Background(), worlds.QueueInput{RunID: runA, NotBefore: &later}); err != nil {
+	delay := 200 * time.Millisecond
+	later := time.Now().Add(delay)
+	if _, err := world.Queue(context.Background(), flowWith(worlds.WorkflowInvokePayload{RunID: runA}, worlds.QueueOptions{Delay: delay})); err != nil {
 		t.Fatal(err)
 	}
 	if err := world.Close(); err != nil {
 		t.Fatal(err)
 	}
-	queueWorld(t, Config{Dir: dir}, func(_ context.Context, input worlds.QueueInput) error {
+	queueWorld(t, Config{DataDir: dir}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	time.Sleep(time.Until(later))
 	expectNone(t, deliveries)
@@ -165,26 +192,26 @@ func TestQueueLosesMessagesOnClose(t *testing.T) {
 func TestQueueDeduplicatesOnlyWhileTheMessageLives(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan delivery, 10)
+	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
 		<-release
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	ctx := context.Background()
-	first, err := world.Queue(ctx, worlds.QueueInput{RunID: runA, IdempotencyKey: "k"})
+	first, err := world.Queue(ctx, flowWith(worlds.WorkflowInvokePayload{RunID: runA}, worlds.QueueOptions{IdempotencyKey: "k"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	receive(t, deliveries)
 	// The message is executing but lives until it is acknowledged.
-	again, err := world.Queue(ctx, worlds.QueueInput{RunID: runB, IdempotencyKey: "k"})
+	again, err := world.Queue(ctx, flowWith(worlds.WorkflowInvokePayload{RunID: runB}, worlds.QueueOptions{IdempotencyKey: "k"}))
 	if err != nil || again.MessageID != first.MessageID {
 		t.Fatalf("queue while executing = %v err=%v, want %s", again, err, first.MessageID)
 	}
 	close(release)
 	waitQueueEmpty(t, world)
-	after, err := world.Queue(ctx, worlds.QueueInput{RunID: runA, IdempotencyKey: "k"})
+	after, err := world.Queue(ctx, flowWith(worlds.WorkflowInvokePayload{RunID: runA}, worlds.QueueOptions{IdempotencyKey: "k"}))
 	if err != nil || after.MessageID == first.MessageID {
 		t.Fatalf("queue after acknowledgement = %v err=%v", after, err)
 	}
@@ -195,8 +222,8 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 	t.Parallel()
 	var running, overlap, steps atomic.Int32
 	var stepsTogether atomic.Bool
-	world := queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
-		if input.StepID != nil {
+	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+		if input.invoke().StepID != "" {
 			// Both steps must be executing at once to finish.
 			if steps.Add(1) == 2 {
 				stepsTogether.Store(true)
@@ -205,29 +232,34 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 			for steps.Load() < 2 && time.Now().Before(deadline) {
 				time.Sleep(time.Millisecond)
 			}
-			return nil
+			return worlds.QueueHandlerResult{}, nil
 		}
 		if running.Add(1) > 1 {
 			overlap.Store(1)
 		}
 		time.Sleep(20 * time.Millisecond)
 		running.Add(-1)
-		if input.DeliveryCount == 1 && input.CompleteWaits != nil {
-			return worlds.Redeliver(0)
+		if input.DeliveryCount == 1 && input.invoke().CompleteWaits != nil {
+			return worlds.RedeliverAfter(0), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
-	stepA, stepB := worlds.StepID("step_a"), worlds.StepID("step_b")
-	items := []worlds.QueueInput{
-		{RunID: runA},
-		{RunID: runA},
-		{RunID: runA, CompleteWaits: []string{"w"}}, // hands off once
-		{RunID: runA},
-		{RunID: runA, StepID: &stepA},
-		{RunID: runA, StepID: &stepB},
+	items := []worlds.QueueBatchItem{
+		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA})},
+		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA})},
+		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA, CompleteWaits: []string{"w"}})}, // hands off once
+		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA})},
+		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_a"})},
+		{Message: payload(worlds.WorkflowInvokePayload{RunID: runA, StepID: "step_b"})},
 	}
-	if _, err := world.QueueBatch(context.Background(), worlds.QueueBatchInput{Items: items}); err != nil {
+	results, err := world.QueueBatch(context.Background(), worlds.QueueBatchInput{QueueName: testQueue, Items: items})
+	if err != nil {
 		t.Fatal(err)
+	}
+	for _, result := range results {
+		if result.Err != nil {
+			t.Fatal(result.Err)
+		}
 	}
 	waitQueueEmpty(t, world)
 	if overlap.Load() != 0 {
@@ -241,29 +273,29 @@ func TestQueueDeliversOneFlowOfARunAtATime(t *testing.T) {
 func TestQueueCoalescesFlowsWaitingBehindADelivery(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
-	deliveries := make(chan worlds.QueueInput, 20)
-	world := queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan delivery, 20)
+	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		if input.DeliveryCount == 1 && input.RunInput == nil && len(input.CompleteWaits) == 0 {
+		if input.DeliveryCount == 1 && input.invoke().RunInput == nil && len(input.invoke().CompleteWaits) == 0 {
 			<-release
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	ctx := context.Background()
-	holder, err := world.Queue(ctx, worlds.QueueInput{RunID: runA})
+	holder, err := world.Queue(ctx, flow(worlds.WorkflowInvokePayload{RunID: runA}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	receive(t, deliveries)
 	var coalesced []string
 	for range 3 {
-		result, err := world.Queue(ctx, worlds.QueueInput{RunID: runA})
+		result, err := world.Queue(ctx, flow(worlds.WorkflowInvokePayload{RunID: runA}))
 		if err != nil {
 			t.Fatal(err)
 		}
 		coalesced = append(coalesced, result.MessageID)
 	}
-	wake, err := world.Queue(ctx, worlds.QueueInput{RunID: runA, CompleteWaits: []string{"w"}})
+	wake, err := world.Queue(ctx, flow(worlds.WorkflowInvokePayload{RunID: runA, CompleteWaits: []string{"w"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,22 +318,22 @@ func TestQueueCoalescesFlowsWaitingBehindADelivery(t *testing.T) {
 func TestQueueHandoffKeepsTheGateAndCoversWaitingFlows(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
-	deliveries := make(chan worlds.QueueInput, 20)
-	world := queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan delivery, 20)
+	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		if input.DeliveryCount == 1 && input.CompleteWaits != nil {
+		if input.DeliveryCount == 1 && input.invoke().CompleteWaits != nil {
 			<-release
-			return worlds.Redeliver(0)
+			return worlds.RedeliverAfter(0), nil
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	ctx := context.Background()
-	holder, err := world.Queue(ctx, worlds.QueueInput{RunID: runA, CompleteWaits: []string{"w"}})
+	holder, err := world.Queue(ctx, flow(worlds.WorkflowInvokePayload{RunID: runA, CompleteWaits: []string{"w"}}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	receive(t, deliveries)
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runA}); err != nil {
+	if _, err := world.Queue(ctx, flow(worlds.WorkflowInvokePayload{RunID: runA})); err != nil {
 		t.Fatal(err)
 	}
 	waitWaiters(t, world, runA, 1)
@@ -316,70 +348,66 @@ func TestQueueHandoffKeepsTheGateAndCoversWaitingFlows(t *testing.T) {
 
 func TestQueueSleepsDelaysWithoutASlot(t *testing.T) {
 	t.Parallel()
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := queueWorld(t, Config{Concurrency: 1}, func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan delivery, 10)
+	world := queueWorld(t, Config{QueueConcurrency: 1}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	ctx := context.Background()
-	later := time.Now().Add(time.Hour)
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runA, NotBefore: &later}); err != nil {
+	if _, err := world.Queue(ctx, flowWith(worlds.WorkflowInvokePayload{RunID: runA}, worlds.QueueOptions{Delay: time.Hour})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runB}); err != nil {
+	if _, err := world.Queue(ctx, flow(worlds.WorkflowInvokePayload{RunID: runB})); err != nil {
 		t.Fatal(err)
 	}
-	if got := receive(t, deliveries); got.RunID != runB {
-		t.Fatalf("delivered %s, want wrun_b", got.RunID)
+	if got := receive(t, deliveries); got.Message.RunID() != runB {
+		t.Fatalf("delivered %s, want wrun_b", got.Message.RunID())
 	}
 }
 
 func TestQueueIntermediateHopIsNotHeld(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
-	deliveries := make(chan worlds.QueueInput, 10)
-	world := queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan delivery, 10)
+	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		if input.WaitContinuation == nil {
+		if input.invoke().WaitContinuation == nil {
 			<-release
 		}
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
 	defer close(release)
 	ctx := context.Background()
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runA}); err != nil {
+	if _, err := world.Queue(ctx, flow(worlds.WorkflowInvokePayload{RunID: runA})); err != nil {
 		t.Fatal(err)
 	}
 	receive(t, deliveries)
 	resumeAt, hopAt := time.Now().Add(time.Hour), time.Now()
-	if _, err := world.Queue(ctx, worlds.QueueInput{RunID: runA, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "w", ResumeAt: &resumeAt, HopAt: &hopAt}}); err != nil {
+	if _, err := world.Queue(ctx, flow(worlds.WorkflowInvokePayload{RunID: runA, WaitContinuation: &worlds.WaitContinuation{CorrelationID: "w", ResumeAt: &resumeAt, HopAt: &hopAt}})); err != nil {
 		t.Fatal(err)
 	}
-	if hop := receive(t, deliveries); hop.WaitContinuation == nil {
+	if hop := receive(t, deliveries); hop.invoke().WaitContinuation == nil {
 		t.Fatalf("got %+v, want the hop", hop)
 	}
 }
 
 func TestQueueRoundTripsEveryField(t *testing.T) {
 	t.Parallel()
-	deliveries := make(chan worlds.QueueInput, 1)
-	world := queueWorld(t, Config{}, func(_ context.Context, input worlds.QueueInput) error {
+	deliveries := make(chan delivery, 1)
+	world := queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
 		deliveries <- input
-		return nil
+		return worlds.QueueHandlerResult{}, nil
 	})
-	stepID := worlds.StepID("step_a")
-	notBefore := time.Now().Add(-time.Second).UTC().Truncate(time.Millisecond)
-	resumeAt := notBefore.Add(time.Hour)
-	hopAt := notBefore.Add(time.Minute)
-	input := worlds.QueueInput{
-		RunID: runA, QueueName: "q", WorkflowName: "wf", StepID: &stepID, NotBefore: &notBefore,
-		IdempotencyKey: "key", DeploymentID: "dpl", DeploymentMismatchRetryCount: 2, ReplayDivergenceCount: 3,
-		StepName: "step", StepAttempt: 4, StepResent: true, StepCreatedAt: hopAt, RunSpecVersion: 9,
-		CompleteWaits:    []string{"w1", "w2"},
-		Recovery:         true,
+	createdAt := time.Now().Add(-time.Second).UTC().Truncate(time.Millisecond)
+	resumeAt := createdAt.Add(time.Hour)
+	hopAt := createdAt.Add(time.Minute)
+	input := flowWith(worlds.WorkflowInvokePayload{
+		RunID: runA, RunSpecVersion: 9, Recovery: true, TraceCarrier: map[string]string{"traceparent": "t"},
+		ReplayDivergence: &worlds.ReplayDivergence{EventID: "evnt_a", Count: 3}, DeploymentMismatchRetryCount: 2,
 		WaitContinuation: &worlds.WaitContinuation{CorrelationID: "w", Attempt: 5, ResumeAt: &resumeAt, HopAt: &hopAt},
-		Retention:        time.Hour,
-	}
+		CompleteWaits:    []string{"w1", "w2"},
+		StepID:           "step_a", StepName: "step", StepAttempt: 4, StepResent: true, StepCreatedEventID: "evnt_b", StepCreatedAt: createdAt,
+	}, worlds.QueueOptions{DeploymentID: "dpl", IdempotencyKey: "key", Retention: time.Hour, SpecVersion: 9})
 	result, err := world.Queue(context.Background(), input)
 	if err != nil {
 		t.Fatal(err)
@@ -388,22 +416,25 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 		t.Fatalf("message ID %q, want msg_<ULID>", result.MessageID)
 	}
 	got := receive(t, deliveries)
-	want := input
-	want.MessageID, want.DeliveryCount, want.Attempt = result.MessageID, 1, 1
 	// The World stamps when the message was queued.
 	if got.CreatedAt.IsZero() || time.Since(got.CreatedAt) > time.Minute {
 		t.Fatalf("CreatedAt = %s", got.CreatedAt)
 	}
-	want.CreatedAt = got.CreatedAt
+	want := delivery{
+		QueueMeta: worlds.QueueMeta{QueueName: testQueue, MessageID: result.MessageID, Attempt: 1, CreatedAt: got.CreatedAt, DeliveryCount: 1, DeploymentID: "dpl"},
+		Message:   input.Message,
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("delivered %+v\nwant %+v", got, want)
 	}
 }
 
-func TestCapabilitiesReportTheQueueContract(t *testing.T) {
+// The queue takes a message due any time ahead, so it declares no limit and
+// long waits hop as the Workflow SDK's do.
+func TestFeaturesReportTheQueueContract(t *testing.T) {
 	t.Parallel()
-	capabilities := (*World)(nil).Capabilities()
-	if capabilities.MaxQueueDelay != 0 {
+	capabilities := (&World{}).Features()
+	if capabilities.MaxQueueDelayMs != 0 {
 		t.Fatalf("capabilities = %+v", capabilities)
 	}
 }
@@ -444,3 +475,336 @@ var runA = worlds.NewRunID()
 // runB is a run ID minted when the tests start, as a World requires
 // of a new run.
 var runB = worlds.NewRunID()
+
+// recordingQueue records every delivery of a World's queue. Its first
+// delivery waits until the test releases it, and answer decides what each
+// delivery returns.
+type recordingQueue struct {
+	mu      sync.Mutex
+	seen    []delivery
+	release chan struct{}
+	world   *World
+}
+
+func newRecordingQueue(t *testing.T, answer func(seen []delivery, input delivery) (worlds.QueueHandlerResult, error)) *recordingQueue {
+	t.Helper()
+	recorder := &recordingQueue{release: make(chan struct{})}
+	recorder.world = queueWorld(t, Config{}, func(_ context.Context, input delivery) (worlds.QueueHandlerResult, error) {
+		recorder.mu.Lock()
+		recorder.seen = append(recorder.seen, input)
+		seen := append([]delivery(nil), recorder.seen...)
+		recorder.mu.Unlock()
+		if len(seen) == 1 {
+			<-recorder.release
+		}
+		if answer == nil {
+			return worlds.QueueHandlerResult{}, nil
+		}
+		return answer(seen, input)
+	})
+	return recorder
+}
+
+func (r *recordingQueue) deliveries() []delivery {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]delivery(nil), r.seen...)
+}
+
+// waitFor waits until count deliveries were made.
+func (r *recordingQueue) waitFor(t *testing.T, count int) []delivery {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(r.deliveries()) < count {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d deliveries, want %d", len(r.deliveries()), count)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return r.deliveries()
+}
+
+func (r *recordingQueue) queue(t *testing.T, invoke worlds.WorkflowInvokePayload) string {
+	t.Helper()
+	result, err := r.world.Queue(context.Background(), flowWith(invoke, worlds.QueueOptions{SpecVersion: invoke.RunSpecVersion}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.MessageID
+}
+
+func spec9(runID worlds.RunID) worlds.WorkflowInvokePayload {
+	return worlds.WorkflowInvokePayload{RunID: runID, RunSpecVersion: worlds.SpecVersion}
+}
+
+// SDK: packages/world-local/src/queue.test.ts > coalescing a spec 9 run’s orchestrator messages > covers the wakes queued behind a delivery with one re-run of it
+func TestSDKQueueCoversWakesWithOneRerun(t *testing.T) {
+	t.Parallel()
+	recorder := newRecordingQueue(t, nil)
+	first := recorder.queue(t, spec9(runA))
+	recorder.waitFor(t, 1)
+	coalesced := map[string]bool{}
+	for range 3 {
+		coalesced[recorder.queue(t, spec9(runA))] = true
+	}
+	waitWaiters(t, recorder.world, runA, 3)
+	// Another run's wake is not this run's to cover.
+	recorder.queue(t, spec9(runB))
+	if seen := recorder.waitFor(t, 2); seen[1].Message.RunID() != runB {
+		t.Fatalf("second delivery = %+v, want the other run's", seen[1])
+	}
+	close(recorder.release)
+	recorder.waitFor(t, 3)
+	waitQueueEmpty(t, recorder.world)
+	var runADeliveries []delivery
+	for _, input := range recorder.deliveries() {
+		if input.Message.RunID() == runA {
+			runADeliveries = append(runADeliveries, input)
+		}
+		if coalesced[input.MessageID] {
+			t.Fatalf("coalesced wake %s was delivered", input.MessageID)
+		}
+	}
+	// The re-run is the same message: the next delivery count and the same
+	// attempt.
+	if len(runADeliveries) != 2 {
+		t.Fatalf("run deliveries = %+v, want 2", runADeliveries)
+	}
+	for index, input := range runADeliveries {
+		if input.MessageID != first || input.Attempt != 1 || input.DeliveryCount != index+1 {
+			t.Fatalf("run delivery %d = message %s attempt %d count %d", index+1, input.MessageID, input.Attempt, input.DeliveryCount)
+		}
+	}
+}
+
+// A run's first delivery, a hook resume and a wake-up naming its waits are
+// the flows that carry what the log does not.
+//
+// SDK: packages/world-local/src/queue.test.ts > coalescing a spec 9 run’s orchestrator messages > leaves a start message, a legacy hook resume, a wake-up and an invocation to their own deliveries
+func TestSDKQueueLeavesStartAndWakeUpToTheirOwnDeliveries(t *testing.T) {
+	t.Parallel()
+	recorder := newRecordingQueue(t, nil)
+	recorder.queue(t, spec9(runA))
+	recorder.waitFor(t, 1)
+	start := spec9(runA)
+	start.RunInput = &worlds.RunInput{Input: []byte("input"), WorkflowName: "wf", DeploymentID: "dpl"}
+	startID := recorder.queue(t, start)
+	// A message waits behind the run's delivery once its sender's goroutine
+	// reaches the run's gate, so the next is sent after that.
+	waitWaiters(t, recorder.world, runA, 1)
+	// A hook resume carries a payload the log does not hold.
+	resume := spec9(runA)
+	resume.HookInput = &worlds.HookResumeInput{ResumeID: "res_1", HookID: "hook_1", Token: "tok", Payload: []byte("x"), PayloadDigest: "digest"}
+	resumeID := recorder.queue(t, resume)
+	waitWaiters(t, recorder.world, runA, 2)
+	// A wake-up names waits the log does not hold, which coalescing loses.
+	wakeUp := spec9(runA)
+	wakeUp.CompleteWaits = []string{"wait_1"}
+	wakeUpID := recorder.queue(t, wakeUp)
+	waitWaiters(t, recorder.world, runA, 3)
+	close(recorder.release)
+	recorder.waitFor(t, 4)
+	waitQueueEmpty(t, recorder.world)
+	seen := recorder.deliveries()
+	if len(seen) != 4 || seen[1].MessageID != startID || seen[2].MessageID != resumeID || seen[3].MessageID != wakeUpID {
+		t.Fatalf("deliveries = %+v, want the start, the hook resume and the wake-up after the first", seen)
+	}
+	for _, input := range seen[1:] {
+		if input.DeliveryCount != 1 {
+			t.Fatalf("delivery %s count %d, want 1", input.MessageID, input.DeliveryCount)
+		}
+	}
+	if waits := seen[3].invoke().CompleteWaits; len(waits) != 1 || waits[0] != "wait_1" {
+		t.Fatalf("wake-up = %+v", seen[3])
+	}
+}
+
+// SDK: packages/world-local/src/queue.test.ts > coalescing a spec 9 run’s orchestrator messages > re-runs at most ${MAX_LOCAL_COALESCED_RERUNS} times per hold, then delivers what still waits
+func TestSDKQueueRerunsAtMostTheCapPerHold(t *testing.T) {
+	t.Parallel()
+	var first string
+	var recorder *recordingQueue
+	ready := make(chan struct{})
+	// Every delivery of the first message queues one more wake of its run.
+	recorder = newRecordingQueue(t, func(seen []delivery, input delivery) (worlds.QueueHandlerResult, error) {
+		<-ready
+		if input.MessageID == first && len(seen) <= maxCoalescedReruns+1 {
+			recorder.queue(t, spec9(runA))
+			waitWaiters(t, recorder.world, runA, 1)
+		}
+		return worlds.QueueHandlerResult{}, nil
+	})
+	first = recorder.queue(t, spec9(runA))
+	close(ready)
+	recorder.waitFor(t, 1)
+	close(recorder.release)
+	seen := recorder.waitFor(t, maxCoalescedReruns+2)
+	var ofFirst []delivery
+	for _, input := range seen[:maxCoalescedReruns+1] {
+		if input.MessageID == first {
+			ofFirst = append(ofFirst, input)
+		}
+	}
+	if len(ofFirst) != maxCoalescedReruns+1 || ofFirst[len(ofFirst)-1].DeliveryCount != maxCoalescedReruns+1 {
+		t.Fatalf("first message delivered %d times", len(ofFirst))
+	}
+	for _, input := range ofFirst {
+		if input.Attempt != 1 {
+			t.Fatalf("re-run attempt = %d, want 1", input.Attempt)
+		}
+	}
+	// The wake queued by its last re-run is delivered as its own message.
+	if next := seen[maxCoalescedReruns+1]; next.MessageID == first || next.DeliveryCount != 1 {
+		t.Fatalf("delivery after the cap = message %s count %d", next.MessageID, next.DeliveryCount)
+	}
+}
+
+// SDK: packages/world-local/src/queue.test.ts > coalescing a spec 9 run’s orchestrator messages > delivers a handoff before the messages queued behind it, as a new invocation
+func TestSDKQueueDeliversAHandoffBeforeWhatQueuedBehindIt(t *testing.T) {
+	t.Parallel()
+	handedOff := false
+	var first string
+	ready := make(chan struct{})
+	recorder := newRecordingQueue(t, func(_ []delivery, input delivery) (worlds.QueueHandlerResult, error) {
+		<-ready
+		if !handedOff && input.MessageID == first {
+			handedOff = true
+			return worlds.RedeliverAfter(0), nil
+		}
+		return worlds.QueueHandlerResult{}, nil
+	})
+	first = recorder.queue(t, spec9(runA))
+	close(ready)
+	recorder.waitFor(t, 1)
+	// Not coalescible, so only the handoff's place decides which goes next.
+	start := spec9(runA)
+	start.RunInput = &worlds.RunInput{Input: []byte("input"), WorkflowName: "wf", DeploymentID: "dpl"}
+	startID := recorder.queue(t, start)
+	waitWaiters(t, recorder.world, runA, 1)
+	close(recorder.release)
+	seen := recorder.waitFor(t, 3)
+	if seen[0].MessageID != first || seen[1].MessageID != first || seen[2].MessageID != startID {
+		t.Fatalf("deliveries = %s %s %s, want %s %s %s", seen[0].MessageID, seen[1].MessageID, seen[2].MessageID, first, first, startID)
+	}
+	if seen[1].Attempt != 1 || seen[1].DeliveryCount != 2 {
+		t.Fatalf("handoff = attempt %d count %d, want 1 2", seen[1].Attempt, seen[1].DeliveryCount)
+	}
+}
+
+// The Go message carries no hook resume timing to carry over.
+//
+// SDK: packages/world-local/src/queue.test.ts > coalescing a spec 9 run’s orchestrator messages > covers the wakes waiting behind a handoff with its redelivery, carrying a hook wake's timing
+func TestSDKQueueHandoffCoversTheWakesWaitingBehindIt(t *testing.T) {
+	t.Parallel()
+	handedOff := false
+	var first string
+	ready := make(chan struct{})
+	recorder := newRecordingQueue(t, func(_ []delivery, input delivery) (worlds.QueueHandlerResult, error) {
+		<-ready
+		if !handedOff && input.MessageID == first {
+			handedOff = true
+			return worlds.RedeliverAfter(0), nil
+		}
+		return worlds.QueueHandlerResult{}, nil
+	})
+	first = recorder.queue(t, spec9(runA))
+	close(ready)
+	recorder.waitFor(t, 1)
+	wakes := map[string]bool{recorder.queue(t, spec9(runA)): true, recorder.queue(t, spec9(runA)): true}
+	waitWaiters(t, recorder.world, runA, 2)
+	close(recorder.release)
+	recorder.waitFor(t, 2)
+	waitQueueEmpty(t, recorder.world)
+	time.Sleep(50 * time.Millisecond)
+	// The redelivery covered both wakes: no re-run after it, and neither
+	// wake was delivered.
+	seen := recorder.deliveries()
+	if len(seen) != 2 || seen[0].MessageID != first || seen[1].MessageID != first {
+		t.Fatalf("deliveries = %+v, want the first message twice", seen)
+	}
+	for _, input := range seen {
+		if wakes[input.MessageID] {
+			t.Fatalf("wake %s was delivered", input.MessageID)
+		}
+	}
+}
+
+// SDK: packages/world-local/src/queue.test.ts > queue transport timeouts > aborts an in-flight delivery when the queue closes
+func TestSDKCloseAbortsAnInFlightDelivery(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	aborted := make(chan struct{})
+	world := queueWorld(t, Config{}, func(ctx context.Context, _ delivery) (worlds.QueueHandlerResult, error) {
+		close(started)
+		<-ctx.Done()
+		close(aborted)
+		return worlds.QueueHandlerResult{}, ctx.Err()
+	})
+	if _, err := world.Queue(context.Background(), flow(spec9(runA))); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	closed := make(chan error, 1)
+	go func() { closed <- world.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not return while a delivery was in flight")
+	}
+	select {
+	case <-aborted:
+	default:
+		t.Fatal("the in-flight delivery was not aborted")
+	}
+}
+
+// SDK: packages/world-local/src/queue.test.ts > localRetryDelayMs > keeps retrying a failing message for longer than a step message's stall window
+func TestSDKRetryDelayOutlastsAStepMessagesStallWindow(t *testing.T) {
+	// The shortest span over which a queue redelivers a step's message,
+	// the SDK's QUEUE_MIN_STEP_REDELIVERY_SPAN_MS.
+	const minStepRedeliverySpan = time.Hour
+	var span, previous time.Duration
+	for failed := 1; failed < maxDeliveries; failed++ {
+		delay := retryDelay(failed)
+		if delay < previous {
+			t.Fatalf("retryDelay(%d) = %s, below the delay before it, %s", failed, delay, previous)
+		}
+		previous = delay
+		span += delay
+	}
+	if span <= minStepRedeliverySpan {
+		t.Fatalf("retries span %s, want more than %s", span, minStepRedeliverySpan)
+	}
+}
+
+// TestADeliveryWithoutAResponseIsNotAnAttempt checks a message whose app
+// isn't serving yet is delivered on its first attempt once it is.
+func TestADeliveryWithoutAResponseIsNotAnAttempt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		attempts := make(chan int, 10)
+		calls := 0
+		world := queueWorld(t, Config{DataDir: t.TempDir()}, func(_ context.Context, d delivery) (worlds.QueueHandlerResult, error) {
+			attempts <- d.Attempt
+			if calls++; calls < 3 {
+				return worlds.QueueHandlerResult{}, fmt.Errorf("%w: connection refused", flowroute.ErrNoResponse)
+			}
+			return worlds.QueueHandlerResult{}, nil
+		})
+		defer world.Close()
+		started := time.Now()
+		if _, err := world.Queue(t.Context(), flow(worlds.WorkflowInvokePayload{RunID: runA})); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			if attempt := <-attempts; attempt != 1 {
+				t.Fatalf("attempt = %d", attempt)
+			}
+		}
+		if waited := time.Since(started); waited != 10*time.Second {
+			t.Fatalf("waited %s, want 5s between deliveries", waited)
+		}
+	})
+}

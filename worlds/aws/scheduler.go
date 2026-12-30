@@ -10,11 +10,6 @@ import (
 	sch "github.com/aws/aws-sdk-go-v2/service/scheduler/types"
 )
 
-// schedulerAPI is the subset of the EventBridge Scheduler client used by World.
-type schedulerAPI interface {
-	CreateSchedule(context.Context, *scheduler.CreateScheduleInput, ...func(*scheduler.Options)) (*scheduler.CreateScheduleOutput, error)
-}
-
 func (w *World) scheduleGroup() string {
 	if w.config.Scheduler == nil || w.config.Scheduler.Group == "" {
 		return "default"
@@ -43,6 +38,11 @@ func (w *World) createSchedule(ctx context.Context, name string, due time.Time, 
 		ActionAfterCompletion:      sch.ActionAfterCompletionDelete,
 	})
 	return err
+}
+
+// schedulerAPI is the subset of the EventBridge Scheduler client used by World.
+type schedulerAPI interface {
+	CreateSchedule(context.Context, *scheduler.CreateScheduleInput, ...func(*scheduler.Options)) (*scheduler.CreateScheduleOutput, error)
 }
 
 // scheduleName derives a schedule name from a queue message ID. ULIDs are 26

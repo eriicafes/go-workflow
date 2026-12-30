@@ -1,4 +1,4 @@
-/** The runner shown in the home page replay demo. Frame line numbers in ReplayDemo refer to it. */
+/** The workflow function shown in the home page replay demo. Frame line numbers in ReplayDemo refer to it. */
 export const replayDemoCode = `func GenerateReport(ctx context.Context, in workflows.GenerateReport) (Result, error) {
 	sources, err := workflow.Step(ctx, findSources, in.Topic)
 	if err != nil {

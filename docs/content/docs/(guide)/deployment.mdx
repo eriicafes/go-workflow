@@ -7,66 +7,67 @@ icon: Server
 go-workflow separates the code that **starts and reads** runs from the code
 that **executes** them.
 
-- The **application** needs the workflow types and a Client. It does not
-  import runners or their dependencies.
-- The **worker** opens a World with the runners and executes deliveries.
+- The **application** needs the workflow types and a World. It imports the
+  `workflows` package for the types, and as it never reads
+  `workflow.Registered()`, the linker leaves the workflow functions' code out of its
+  binary.
+- The **worker** imports the same package, opens a World with
+  `workflow.Registered()`, which holds every workflow the package registers, and
+  executes deliveries.
 
 They can live in one process or in many.
 
 ## One process
 
-The simplest setup opens the World in the application and uses
-`workflow.NewClient`. This is how the [local World](/docs/worlds/local) is usually
+The simplest setup opens the World in the application and uses it directly.
+This is how the [local World](/docs/worlds/local) is usually
 used, and it also works with Postgres.
 
 ```go
-runners := worlds.Runners(workflow.Use(flows.GenerateReport))
+registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
+world, err := localworld.Open(ctx, localworld.Config{Executor: registry, DataDir: ".workflows"})
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
 
-if err := world.Prepare(ctx); err != nil {
-	log.Fatal(err)
-}
-
-handler := workflow.Middleware(routes(), workflow.NewClient(world))
+handler := workflow.Middleware(routes(), world)
 log.Fatal(http.ListenAndServe(":8080", handler))
 ```
 
 ## Separate application and worker
 
-The worker serves the World's HTTP handler. The application talks to it with
-`workflow.NewHTTPClient`.
+The worker serves its World with `remoteworld.Serve`, and its webhooks. The
+application reaches the World with `remoteworld.Connect`. Set
+`WORKFLOW_REMOTE_TOKEN` to the same secret in both: without it the worker refuses
+every request.
 
 ```go
 // cmd/worker/main.go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-	URL:     os.Getenv("DATABASE_URL"),
+	Executor:         workflow.Registered(),
+	PublicURL:        "https://app.example.com",
+	ConnectionString: os.Getenv("DATABASE_URL"),
 })
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
 
-runners := worlds.Runners(
-	workflow.Use(flows.GenerateReport),
-	workflow.Use(flows.PublishReport),
-)
-go func() {
-	if err := postgresworld.Worker(ctx, world, runners); err != nil {
-		log.Printf("workflow worker stopped: %v", err)
-	}
-}()
-log.Fatal(http.ListenAndServe(":8081", postgresworld.HTTP(world)))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()))
+log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
 ```go
 // cmd/app/main.go
-client := workflow.NewHTTPClient("http://workflow-worker:8081/v1/workflow")
+client := rpc.NewClient("http://workflow-worker:8081/v1/workflow")
+world, err := remoteworld.Connect(ctx, client, remoteworld.Config{})
+if err != nil {
+	log.Fatal(err)
+}
 
 mux := http.NewServeMux()
 mux.HandleFunc("POST /reports", func(w http.ResponseWriter, r *http.Request) {
@@ -79,23 +80,22 @@ mux.HandleFunc("POST /reports", func(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	w.Write([]byte(run.ID()))
 })
-log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, client)))
+log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, world)))
 ```
 
 ### Sharing the World instead
 
 With Vercel, AWS, or Postgres, the application can instead open the same World
 itself, since those Worlds are shared by any number of processes. The World
-then serves as the application's client through `workflow.NewClient`, with no
-network hop to the worker, and the application can mount the World's HTTP
-handler next to its own routes for webhooks and the web UI. It still doesn't
-need runners: only the processes that execute deliveries do.
+then needs no network hop to the worker, and the application can serve the
+World for the web UI, and its webhooks, next to its own routes. It still doesn't
+need workflow functions: only the processes that execute deliveries do.
 
 ```go
 // cmd/app/main.go
 world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"), // https://app.example.com/v1/workflow
-	URL:     os.Getenv("DATABASE_URL"),
+	PublicURL:        "https://app.example.com",
+	ConnectionString: os.Getenv("DATABASE_URL"),
 })
 if err != nil {
 	log.Fatal(err)
@@ -104,31 +104,46 @@ defer world.Close()
 
 mux := http.NewServeMux()
 mux.HandleFunc("POST /reports", createReport)
-mux.Handle("/v1/workflow/", postgresworld.HTTP(world))
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+mux.Handle(worldkit.WebhookPath+"{token}", postgresworld.Webhook(world))
 
-log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, workflow.NewClient(world))))
+log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, world)))
 ```
 
-The worker then only runs `postgresworld.Worker` with the runners and doesn't
-need to serve HTTP at all. Protect the mounted RPC path if the application is
-public. See [Protecting the RPC path](/docs/worlds#protecting-the-client-endpoints).
+Without an `Executor`, the application executes nothing. When its environment sets
+`WORKFLOW_LOCAL_BASE_URL`, set `SkipWorkers` too. The worker then only opens the
+World with the workflow functions, and doesn't need to serve HTTP at all. The served World requires `WORKFLOW_REMOTE_TOKEN`. See
+[Protecting a served World](/docs/worlds#protecting-a-served-world).
 
 ## Serverless
 
 On Vercel and AWS, deliveries arrive through a queue trigger, so the worker is
-a queue consumer function and the HTTP handler is a separate function:
+a queue consumer function and the HTTP handlers are a separate function:
 
-| | Queue consumer | Client-facing API |
+| | Queue consumer | App-facing API |
 | --- | --- | --- |
-| Vercel | `vercelworld.Queue(world, runners)` | `vercelworld.HTTP(world)` |
-| AWS | `awsworld.Queue(world, runners)` (SQS Lambda) | `awsworld.HTTP(world)` (Function URL) |
+| Vercel | `vercelworld.Flow(world, registry)` | `remoteworld.Serve(world)`, `vercelworld.Webhook(world)` |
+| AWS | `awsworld.Flow(world, registry)` (SQS Lambda) | `remoteworld.Serve(world)`, `awsworld.Webhook(world)` (Function URL) |
 
 See [Vercel](/docs/worlds/vercel) and [AWS](/docs/worlds/aws).
 
-## Deploying runner changes
+### The native core's compile cache
 
-Runs replay against the runner code that handles each delivery. Changing which
-steps, hooks, or waits a runner reaches, or their order, can break runs that
+A process compiles the Workflow SDK's native core, which takes about 0.7
+seconds of CPU time. It starts when a World is opened and goes on in the
+background, and the first delivery or World write waits for what is left, so
+open the World before the app's other startup work. The compiled core is cached on
+disk, under the user's cache directory (`os.UserCacheDir`), so later
+processes on the same machine load it in tens of milliseconds.
+`WORKFLOW_CORE_CACHE_DIR` sets another directory, and `off` turns the cache
+off. A process that can't use the directory, or has no user cache
+directory, as when `HOME` is unset, compiles the core each time it starts.
+On Lambda and Vercel, a cold start compiles it again.
+
+## Deploying workflow changes
+
+Runs replay against the workflow code that handles each delivery. Changing which
+steps, hooks, or waits a workflow reaches, or their order, can break runs that
 are already in flight: when a replay no longer matches the recorded events, the
 runtime fails the run with `worlds.ErrCorruptedEventLog`. Other changes are not
 detected, and runs in flight continue with the new code. Add a new workflow
@@ -138,11 +153,14 @@ keep replaying its code, so keep old deployments until their runs finish. See
 
 ## Security checklist
 
-- The RPC endpoint performs **no authentication or authorization**. Keep it on a
-  private network, or wrap `RPC(world)` in your own auth middleware that decides
-  who may start each workflow and read each run.
+- Whoever may call a served World can read and change every run. It requires
+  `WORKFLOW_REMOTE_TOKEN`'s token, and is **open to every caller** with
+  `remoteworld.WithoutToken()` and no check of your own. Keep it on a private
+  network too.
 - Webhook URLs are bearer capabilities. Serve `Webhook(world)` publicly if you
   need webhooks, and verify provider signatures in the workflow.
-- Queue consumers (`vercelworld.Queue`, `awsworld.Queue`) must only be
-  reachable by the queue infrastructure. `postgresworld.Worker` serves no
-  endpoint; it reads deliveries from the database.
+- Queue consumers (`vercelworld.Flow`, `awsworld.Flow`) must only be
+  reachable by the queue infrastructure. A started Postgres World serves no
+  endpoint; it reads deliveries from the database. The flow routes of the
+  local and Postgres Worlds serve only deliveries that carry the app's queue
+  key.

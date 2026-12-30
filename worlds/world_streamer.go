@@ -2,23 +2,41 @@ package worlds
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
-	"strings"
+	"fmt"
 	"sync"
 	"time"
+
+	"github.com/eriicafes/go-workflow/internal/nativecore"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 // UserStreamName returns the stored name of the user stream name of run
-// runID: strm_ and the run ID's ULID, then _user, and for a named stream _
-// and the name in unpadded base64url. The empty name is the run's default
-// stream.
-func UserStreamName(runID RunID, name string) string {
-	stored := strings.Replace(string(runID), "wrun_", "strm_", 1) + "_user"
-	if name == "" {
-		return stored
+// runID, as the native core names it. The empty name is the run's default
+// stream. It fails when the process has no native core.
+func UserStreamName(runID RunID, name string) (string, error) {
+	call := &protocol.PureCallStreamName{RunID: protocol.RunID(runID)}
+	if name != "" {
+		call.Namespace = &name
 	}
-	return stored + "_" + base64.RawURLEncoding.EncodeToString([]byte(name))
+	reply, err := nativecore.Pure(protocol.PureCall{StreamName: call})
+	if err == nil && reply.Name == nil {
+		return "", fmt.Errorf("%w: native core gave no stream name", ErrInternal)
+	}
+	if err != nil {
+		return "", fmt.Errorf("workflow: name stream %q of run %s: %w", name, runID, err)
+	}
+	return reply.Name.Name, nil
+}
+
+// MustUserStreamName is UserStreamName for a process that loaded its native
+// core, such as a test's: it panics when naming fails.
+func MustUserStreamName(runID RunID, name string) string {
+	stored, err := UserStreamName(runID, name)
+	if err != nil {
+		panic(err)
+	}
+	return stored
 }
 
 // Streamer stores streams, which are named, ordered sequences of chunks that
@@ -29,8 +47,7 @@ func UserStreamName(runID RunID, name string) string {
 type Streamer interface {
 	// StreamsWrite appends Chunk. A closed stream, and a stream of a
 	// run whose data was deleted, takes no more data: the write is dropped,
-	// as the local and Postgres Worlds drop it, or refused with
-	// ErrStreamClosed, as Vercel's backend refuses it.
+	// or refused with ErrStreamClosed.
 	StreamsWrite(context.Context, StreamsWriteInput) error
 	// StreamsWriteMulti appends Chunks in order, as StreamsWrite does.
 	StreamsWriteMulti(context.Context, StreamsWriteMultiInput) error
@@ -38,75 +55,91 @@ type Streamer interface {
 	// stream succeeds.
 	StreamsClose(context.Context, StreamsCloseInput) error
 	// StreamsGetChunks returns chunks after Cursor, or from StartIndex when
-	// Cursor is empty (see StreamsStartIndex). When no chunk is available
-	// and the stream is not done, it blocks for up to Wait or until ctx is
-	// done.
-	StreamsGetChunks(context.Context, StreamsGetChunksInput) (StreamChunksResult, error)
+	// Cursor is empty. When no chunk is available and the stream is not
+	// done, it blocks for up to Wait or until ctx is done.
+	StreamsGetChunks(context.Context, StreamsGetChunksInput) (StreamChunksResponse, error)
 	// StreamsGetInfo returns the index of a stream's last chunk and whether the
 	// stream is done.
-	StreamsGetInfo(context.Context, StreamsGetInfoInput) (StreamInfo, error)
+	StreamsGetInfo(context.Context, StreamsGetInfoInput) (StreamInfoResponse, error)
 	// StreamsList returns the names of streams created for a run.
 	StreamsList(context.Context, StreamsListInput) ([]string, error)
 }
 
-// StreamWriterOpener is implemented by a World with a faster transport for a
+// StreamWriteSessionCreator is implemented by a World with a faster transport for a
 // writer that writes a stream many times, such as a WebSocket held for the
-// writer's lifetime. OpenStreamWriter uses it when the World implements it.
-// It gives the writer no exclusive hold on the stream.
-type StreamWriterOpener interface {
-	// StreamsOpenWriter returns a writer for the stream Name of run RunID.
-	StreamsOpenWriter(context.Context, StreamsOpenWriterInput) (StreamWriter, error)
+// writer's lifetime, or whose session is a StreamWriteDeduper. It gives the
+// writer no exclusive hold on the stream.
+type StreamWriteSessionCreator interface {
+	// StreamsCreateWriteSession returns a writer for the stream Name of run RunID.
+	StreamsCreateWriteSession(context.Context, StreamsCreateWriteSessionInput) (StreamWriteSession, error)
 }
 
-// StreamWriter appends to one stream on behalf of one writer, which other
-// writers of the stream do not wait for. After Release or CloseStream it
+// StreamWriteSession appends to one stream on behalf of one writer, which other
+// writers of the stream do not wait for. After Dispose or Close it
 // accepts no more writes.
-type StreamWriter interface {
-	// Write appends chunks in order. A closed stream drops them, or
-	// refuses them with ErrStreamClosed, as StreamsWrite does.
-	Write(ctx context.Context, chunks [][]byte) error
-	// Release gives up the writer and its transport, leaving the stream open
-	// for other writers.
+type StreamWriteSession interface {
+	// Write appends chunks in order. chunkSeq is the writer's position of
+	// the first of them: how many chunks it wrote before. A closed stream
+	// drops them, or refuses them with ErrStreamClosed, as StreamsWrite does.
+	Write(ctx context.Context, chunkSeq int, chunks [][]byte) error
+	// Release gives up the transport of an idle writer, leaving the stream
+	// open. The writer can still write and close, such as over stateless
+	// requests.
 	Release(ctx context.Context) error
-	// CloseStream closes the stream for every writer and gives up the
+	// Dispose gives up the writer and its transport after a failed write,
+	// without closing the stream.
+	Dispose(ctx context.Context) error
+	// Close closes the stream for every writer and gives up the
 	// writer.
-	CloseStream(ctx context.Context) error
+	Close(ctx context.Context) error
 }
 
-// OpenStreamWriter returns a writer for a stream: streamer's own when it
-// implements StreamWriterOpener, and otherwise one that writes through
-// StreamsWriteMulti and StreamsClose.
-func OpenStreamWriter(ctx context.Context, streamer Streamer, input StreamsOpenWriterInput) (StreamWriter, error) {
-	if writers, ok := streamer.(StreamWriterOpener); ok {
-		return writers.StreamsOpenWriter(ctx, input)
+// StreamWriteDeduper is implemented by a StreamWriteSession of a World that
+// records what each writer has stored. An rpc.Server writes through it, and
+// its answers tell a client that it can send a write again.
+type StreamWriteDeduper interface {
+	// WriteDedupe is Write, but appends only the chunks the session's writer
+	// has not stored before, in this session or another. It reports whether
+	// it had stored them all.
+	WriteDedupe(ctx context.Context, chunkSeq int, chunks [][]byte) (duplicate bool, err error)
+}
+
+// CreateStreamWriteSession returns a writer for a stream: streamer's own when it
+// implements StreamWriteSessionCreator, and otherwise
+// NewDirectStreamWriteSession's.
+func CreateStreamWriteSession(ctx context.Context, streamer Streamer, input StreamsCreateWriteSessionInput) (StreamWriteSession, error) {
+	if writers, ok := streamer.(StreamWriteSessionCreator); ok {
+		return writers.StreamsCreateWriteSession(ctx, input)
 	}
-	return newDirectStreamWriter(streamer, input), nil
+	return NewDirectStreamWriteSession(streamer, input), nil
 }
 
-// streamAppender is the part of a Streamer a direct writer uses.
-type streamAppender interface {
+// StreamAppender is the part of a Streamer a direct write session uses.
+type StreamAppender interface {
 	StreamsWriteMulti(context.Context, StreamsWriteMultiInput) error
 	StreamsClose(context.Context, StreamsCloseInput) error
 }
 
-func newDirectStreamWriter(streamer streamAppender, input StreamsOpenWriterInput) *directStreamWriter {
+// NewDirectStreamWriteSession returns a writer for a stream that writes
+// through streamer's StreamsWriteMulti and StreamsClose.
+func NewDirectStreamWriteSession(streamer StreamAppender, input StreamsCreateWriteSessionInput) StreamWriteSession {
 	return &directStreamWriter{streamer: streamer, runID: input.RunID, name: input.Name}
 }
 
 // directStreamWriter writes through a Streamer's stateless methods.
 type directStreamWriter struct {
-	streamer streamAppender
+	streamer StreamAppender
 	runID    RunID
 	name     string
 	mu       sync.Mutex
 	done     bool
 }
 
-func (w *directStreamWriter) Write(ctx context.Context, chunks [][]byte) error {
+func (w *directStreamWriter) Write(ctx context.Context, _ int, chunks [][]byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.done {
-		return errStreamWriterDone
+		return ErrStreamWriterDone
 	}
 	if len(chunks) == 0 {
 		return nil
@@ -114,14 +147,16 @@ func (w *directStreamWriter) Write(ctx context.Context, chunks [][]byte) error {
 	return w.streamer.StreamsWriteMulti(ctx, StreamsWriteMultiInput{RunID: w.runID, Name: w.name, Chunks: chunks})
 }
 
-func (w *directStreamWriter) Release(context.Context) error {
+func (w *directStreamWriter) Release(context.Context) error { return nil }
+
+func (w *directStreamWriter) Dispose(context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.done = true
 	return nil
 }
 
-func (w *directStreamWriter) CloseStream(ctx context.Context) error {
+func (w *directStreamWriter) Close(ctx context.Context) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err := w.streamer.StreamsClose(ctx, StreamsCloseInput{RunID: w.runID, Name: w.name}); err != nil {
@@ -131,17 +166,17 @@ func (w *directStreamWriter) CloseStream(ctx context.Context) error {
 	return nil
 }
 
-// errStreamWriterDone is returned by a StreamWriter used after Release or
-// CloseStream.
-var errStreamWriterDone = errors.New("workflow: stream writer is released")
+// ErrStreamWriterDone is returned by a StreamWriteSession used after Dispose or
+// Close.
+var ErrStreamWriterDone = errors.New("workflow: stream writer is done")
 
 type (
-	// StreamsOpenWriterInput holds the arguments to StreamsOpenWriter.
-	StreamsOpenWriterInput struct {
+	// StreamsCreateWriteSessionInput holds the arguments to StreamsCreateWriteSession.
+	StreamsCreateWriteSessionInput struct {
 		RunID RunID
 		Name  string
-		// WriterID identifies the writer, for observability only. NewWriterID
-		// makes one.
+		// WriterID identifies the writer, for observability and to
+		// deduplicate a write sent again. NewWriterID makes one.
 		WriterID string
 	}
 	// StreamsWriteInput holds the arguments to StreamsWrite.
@@ -189,8 +224,8 @@ type (
 	StreamsListInput struct {
 		RunID RunID
 	}
-	// StreamChunksResult is the result of StreamsGetChunks.
-	StreamChunksResult struct {
+	// StreamChunksResponse is the result of StreamsGetChunks.
+	StreamChunksResponse struct {
 		Data []StreamChunk
 		// Cursor continues reading after Data when passed back in
 		// StreamsGetChunksInput.
@@ -213,8 +248,8 @@ type StreamChunk struct {
 	Data  []byte
 }
 
-// StreamInfo is the result of StreamsGetInfo.
-type StreamInfo struct {
+// StreamInfoResponse is the result of StreamsGetInfo.
+type StreamInfoResponse struct {
 	// TailIndex is the index of the last chunk, or -1 when the stream has
 	// no chunks.
 	TailIndex int

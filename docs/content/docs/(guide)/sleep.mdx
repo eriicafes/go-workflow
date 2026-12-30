@@ -23,11 +23,11 @@ if err := workflow.Sleep(ctx, 24*time.Hour); err != nil {
 
 ## Timers
 
-Use `workflow.Timer` when the runner needs to do other work during a wait.
+Use `workflow.Timer` when the workflow needs to do other work during a wait.
 For example, race an approval hook against a reminder timer:
 
 ```go
-approved := workflow.CreateHook[struct{}](ctx, workflow.HookOption{Token: "approve:" + input.OrderID})
+approved := workflow.CreateHook[struct{}](ctx, workflow.HookOptions{Token: "approve:" + input.OrderID})
 defer approved.Dispose(ctx)
 
 reminder := workflow.Timer(ctx, 48*time.Hour)
@@ -60,12 +60,12 @@ expiry behavior.
 
 ## Reading the time
 
-Use `workflow.Now` instead of `time.Now` in a runner. In workflow context it
+Use `workflow.Now` instead of `time.Now` in a workflow. In workflow context it
 returns the **replay clock**, which records nothing:
 
 - it starts at the run's creation time, read from the run ID;
 - it moves forward to an event's creation time when the event's outcome is
-  delivered to the runner: a step's result, a timer firing, a hook's
+  delivered to the workflow: a step's result, a timer firing, a hook's
   registration, a cancellation, and a hook payload when `Next` takes it.
 
 Every replay delivers the same outcomes in the same order, so it reads the
@@ -88,30 +88,41 @@ operators who want to skip a wait. In tests, run the World under
 touching the run.
 
 ```go
-run, err := workflow.Get[Result](ctx, runID)
+run, err := workflow.GetRun[Result](ctx, runID)
 if err != nil {
 	return err
 }
 
-n, err := run.WakeUp(ctx)
+result, err := run.WakeUp(ctx) // result.StoppedCount timers stopped
 ```
 
-Set `WakeOptions.CorrelationIDs` to wake only specific waits. Waking a timer
+Set `StopSleepOptions.CorrelationIDs` to wake only specific waits. Waking a timer
 used by a [timeout or deadline](/docs/cancellation#timeouts-and-deadlines)
 also triggers its cancellation.
 
 ## Delivery limits
 
-Each World reports how far ahead its queue can schedule a delivery
-(`Capabilities().MaxQueueDelay`). A timer further away is reached in hops
-anchored on its deadline: the last hop is due with the timer, each earlier one
-the World's limit before the next, and a hop's delivery only queues the next
-one. A step retry that is further away than the limit asks for its message
-again when it is delivered early.
+A timer further away than 23 hours, the Workflow SDK's hop on every World,
+is reached in hops anchored on its deadline: the last hop is due with the
+timer, each earlier one a hop before the next, and a hop's delivery only
+queues the next one. A World whose queue reaches less far reports its limit
+(`Features().MaxQueueDelayMs`), which caps the hop. A step retry that is
+further away than the limit asks for its message again when it is delivered
+early.
 
 | World | Delay limit |
 | --- | --- |
 | Vercel | 23 hours |
-| AWS | 15 minutes, none with `Config.Scheduler` (EventBridge Scheduler) |
-| Postgres | none |
-| Local | none |
+| AWS | None with `Config.Scheduler` (EventBridge Scheduler); without it, 15 minutes, and a run whose timer is due more than an hour ahead fails |
+| Postgres | None |
+| Local | None |
+
+Two environment variables tune the hops, read as the Workflow SDK reads them:
+
+| Variable | Effect | Default |
+| --- | --- | --- |
+| `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` | The longest hop, an integer of at least 1 second. Timers hop at the smaller of it and the World's limit. | 23 hours |
+| `WORKFLOW_NEAR_ELAPSED_WAIT_THRESHOLD_SECONDS` | How close to due, in seconds, a wait is for a redelivered orchestrator to arm its timer again whatever delivery owns it, when above 5 seconds. | 2 |
+
+A value that isn't a number, or not an integer where one is wanted, is ignored;
+one below the minimum is raised to it.

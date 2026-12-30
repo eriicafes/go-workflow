@@ -14,7 +14,7 @@ import (
 // the signature before it executes an approved call from client-supplied
 // messages, so a client cannot approve a call it was not asked about or
 // change an approved call's input. Only the variable's name enters the run's
-// steps; the secret is read inside them and never recorded.
+// steps. The secret is read inside them and never recorded.
 type ToolApprovalSecret struct {
 	EnvironmentVariable string `json:"environmentVariable"`
 }

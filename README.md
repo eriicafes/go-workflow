@@ -20,9 +20,8 @@ and [implementing World backends](skills/go-workflow-worlds/SKILL.md).
 
 A workflow is a struct type that embeds `workflow.Struct[Out]` to declare its
 output `Out`. Its package path and type name are the workflow name, and a value of it is the
-input of a run. Keep workflows in a `workflows` package and their runners in a
-`flows` package inside it, `workflows/flows`, so request handlers can start
-workflows without importing their runners.
+input of a run. Keep workflows, their workflow functions and their steps in a `workflows`
+package.
 
 ```go
 package workflows
@@ -37,79 +36,107 @@ type GenerateReportResult struct {
 }
 ```
 
-## Runners and steps
+## Workflows and steps
 
-A runner executes a workflow. It is a plain function that takes the workflow as
-input and calls steps, which do the real work and side effects. Keep each runner
-in a file with the steps it calls, in `workflows/flows`.
+A workflow function executes a workflow. It is a plain function that takes the
+workflow as input and calls steps, which do the real work and side effects. Keep
+each workflow function in a file with the steps it calls, and mark them with `//use:workflow` and
+`//use:step` in their doc comments. Like `//go:` directives, these have no
+space after `//`; the analyzer reports `// use:step`, which is a plain comment.
 
 ```go
-package flows
+package workflows
 
-func GenerateReport(ctx context.Context, input workflows.GenerateReport) (workflows.GenerateReportResult, error) {
+//use:workflow
+func generateReport(ctx context.Context, input GenerateReport) (GenerateReportResult, error) {
 	sources, err := workflow.Step(ctx, findSources, input.Topic)
 	if err != nil {
-		return workflows.GenerateReportResult{}, err
+		return GenerateReportResult{}, err
 	}
-	return workflows.GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
+	return GenerateReportResult{Summary: strings.Join(sources, ", ")}, nil
 }
 
+//use:step
 func findSources(ctx context.Context, topic string) ([]string, error) {
 	return search(ctx, topic)
 }
 ```
 
-Register runners with `workflow.Use` and collect them with `worlds.Runners`.
+The `workflow` command runs `go` with the registration of the marked functions,
+`workflow.Register` and `workflow.RegisterStep` calls in the default registry,
+added to that one build. Build, run and test the binaries that execute
+workflows with it:
+
+```sh
+go get -tool github.com/eriicafes/go-workflow/cmd/workflow
+go tool workflow build -o bin/worker ./cmd/worker
+```
+
+`workflow.Registered()` returns that registry, holding the workflows and steps
+of every package the binary imports, for the World that executes them.
 
 ```go
-runners := worlds.Runners(
-	workflow.Use(flows.GenerateReport),
-)
+registry := workflow.Registered()
 ```
+
+A binary that only starts and reads runs imports the same package, and since
+it never reads `workflow.Registered()`, the linker leaves the workflow functions' code out.
 
 Each step's result is persisted once it completes, so a run continues from its
 last completed step and never repeats finished work. Waiting on a step, a
 timer, or a hook suspends the run without consuming any resources until it can
-continue. For this to work, a runner does side effects only through steps and
+continue. For this to work, a workflow does side effects only through steps and
 reads time only through `workflow.Now`, and the [analyzer](#development) checks
 these rules.
 
-If a deployed change makes a runner replay differently from what its run
+If a deployed change makes a workflow replay differently from what its run
 recorded, the runtime detects the divergence and fails the run with a
 `worlds.ErrCorruptedEventLog` instead of matching results to the wrong calls.
 Runs can also be pinned to the deployment that started them using DeploymentID,
 so in-flight runs keep replaying the code that recorded them, while runs
 started with `workflow.LatestDeployment` start on the latest deployment.
 
-Steps run at least once and retry on error, three times by default. Set
-`workflow.StepOptions{MaxRetries: n}` to change that, return
+Register every step a workflow calls with `workflow.RegisterStep` beside the
+workflow's `workflow.Register`. Steps run at least once and retry on error, three
+times by default. Register a step with `workflow.StepOptions{MaxRetries: n}`
+to change that, return
 `workflow.FatalError(err)` to fail without retrying, or return
 `workflow.RetryableError(err, after)` to retry after a delay. These wrappers
-only apply to errors returned by steps, inline steps, and rollbacks: a runner
+only apply to errors returned by steps: a workflow
 that returns an error fails its run without retrying, wrapped or not. Step
 functions should be idempotent, and `workflow.StepID(ctx)` is a stable
 idempotency key.
 
-`workflow.InlineStep(ctx, fn, input)` takes the same arguments as `Step` but
-runs a short step, such as generating an ID, in the flow itself, without a
-separate step delivery. Failed attempts are retried like a step's.
+Wrap the state a workflow passes from step to step in `workflow.Frozen[T]`
+(`workflow.Freeze(v)`, `.Value()`):
+a frozen step argument or result is stored as its changes from the version
+it was made from, as the Workflow SDK stores frozen values, rather than
+whole each time. A frozen value has an identity:
+the value a step returned, passed on, is known for the version it was
+read as, while `Freeze` makes a new value, however equal. Its pointers, maps
+and slices keep their identities too, so keep the parts state carries from
+version to version as pointers, maps or slices. Within one payload, a
+pointer, map, slice or frozen value is encoded once wherever it recurs and
+decoded as one Go value.
+
+A flow delivery runs the first few steps it declares itself, without a
+separate step delivery, and queues the rest. Failed attempts are retried
+like any step's.
 
 ## Running workflows
 
-Every run is recorded in a World. The local World stores runs as JSON files and
-delivers work in-process, so it needs no database or worker.
+Every run is recorded in a World. The local World stores runs in a SQLite
+database in a local directory and delivers work in-process, so it needs no
+database server or worker.
 
 ```go
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
+world, err := localworld.Open(ctx, localworld.Config{Executor: workflow.Registered(), DataDir: ".workflows"})
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
-if err := world.Prepare(ctx); err != nil {
-	log.Fatal(err)
-}
 
-ctx = workflow.NewContext(ctx, workflow.NewClient(world))
+ctx = workflow.NewContext(ctx, world)
 run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "workflows"})
 if err != nil {
 	log.Fatal(err)
@@ -117,66 +144,78 @@ if err != nil {
 result, err := run.Value(ctx)
 ```
 
-`workflow.Start` needs only the workflow type and a Client in ctx. A `Run`
+`workflow.Start` needs only the workflow type and a World in ctx. A `Run`
 handle reads and controls the run with `Value`, `Status`, `Cancel`, and
-`WakeUp`, and `workflow.Get` returns the handle of an existing run by ID.
+`WakeUp`, and `workflow.GetRun` returns the handle of an existing run by ID.
 
 ## Worlds
 
 | Package | Storage and delivery | Entry points |
 | --- | --- | --- |
-| [`worlds/local`](worlds/local) | JSON files, in-process delivery | `World.Prepare` |
-| [`worlds/postgres`](worlds/postgres) | PostgreSQL, LISTEN/NOTIFY workers | `postgresworld.Worker` |
-| [`worlds/vercel`](worlds/vercel) | Vercel workflow storage, Vercel Queues | `vercelworld.Queue` |
-| [`worlds/aws`](worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | `awsworld.Queue` |
+| [`worlds/local`](worlds/local) | SQLite, in-memory queue | `localworld.Open` |
+| [`worlds/postgres`](worlds/postgres) | PostgreSQL, Graphile Worker jobs | `postgresworld.Open` |
+| [`worlds/vercel`](worlds/vercel) | Vercel workflow storage, Vercel Queues | `vercelworld.Flow` |
+| [`worlds/aws`](worlds/aws) | DynamoDB, SQS, optional EventBridge Scheduler | `awsworld.Flow` |
 
-Every World package also exports `HTTP(world)`, which serves the RPC endpoint
-that clients and the web UI use and the webhook endpoint under `/v1/workflow`.
-`HTTPPrefix(world, prefix)` serves them under another prefix, and `RPC(world)`
-and `Webhook(world)` serve each endpoint on its own. Set `Config.BaseURL` to
-the public URL of that prefix, since webhook URLs are built from it.
+`remoteworld.Serve(world)`, in [`worlds/remote`](worlds/remote), serves any
+World to other processes, behind the token `WORKFLOW_REMOTE_TOKEN` holds. Every
+World package also exports
+`Webhook(world)`, which serves webhook requests; mount it at the Workflow
+SDK's `/.well-known/workflow/v1/webhook/{token}`, `worldkit.WebhookPath+"{token}"`.
+`Flow` executes the deliveries of a World that delivers over HTTP or a queue.
+The local, Postgres and remote Worlds also export `Handler(world, executor)`,
+which serves both routes; mount it at `worldkit.BasePath`.
+`Config.PublicURL` is the app's public URL, such as `https://app.example.com`,
+which webhook URLs are made under. Empty uses
+`WORKFLOW_PUBLIC_URL`, else `https://$VERCEL_URL` or `http://localhost:$PORT`,
+except that the AWS and remote Worlds require one of the first two.
 
 ### Postgres
 
-Any number of application and worker processes share one database. `Worker`
-runs the loop that executes deliveries.
+Any number of application and worker processes share one database. A World
+with an `Executor` executes deliveries in the background until it closes, one with
+a `BaseURL` posts them to the app's flow route, and one with neither leaves them
+to other processes.
 
 ```go
-world, err := postgresworld.Open(ctx, postgresworld.Config{BaseURL: os.Getenv("WORKFLOW_BASE_URL"), URL: os.Getenv("DATABASE_URL")})
+world, err := postgresworld.Open(ctx, postgresworld.Config{
+	Executor:         workflow.Registered(),
+	PublicURL:        "https://app.example.com",
+	ConnectionString: os.Getenv("DATABASE_URL"),
+})
 if err != nil {
 	log.Fatal(err)
 }
 defer world.Close()
 
-go func() {
-	if err := postgresworld.Worker(ctx, world, runners); err != nil {
-		log.Printf("workflow worker stopped: %v", err)
-	}
-}()
-log.Fatal(http.ListenAndServe(":8081", postgresworld.HTTP(world)))
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()))
+log.Fatal(http.ListenAndServe(":8081", mux))
 ```
 
 ### Vercel
 
-Deploy `Queue` as a function with a Vercel Queues trigger for `Config.Topic`,
-and `HTTP` as a separate function for clients. Runs are stored in Vercel's
-managed workflow storage. `OIDCToken` defaults to reading `VERCEL_OIDC_TOKEN` on
-every request.
+Runs are stored in Vercel's managed workflow storage and delivered through
+Vercel Queues, to the Workflow SDK's topics. Code that starts workflows passes
+the World to `workflow.NewContext` or `workflow.Middleware`:
 
 ```go
-world, err := vercelworld.New(vercelworld.Config{
-	BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-	Topic:   os.Getenv("VERCEL_WORKFLOW_QUEUE_TOPIC"),
-})
+world, err := vercelworld.New(vercelworld.Config{})
 if err != nil {
 	log.Fatal(err)
 }
+```
 
-// The queue consumer function.
-log.Fatal(http.ListenAndServe(":8081", vercelworld.Queue(world, runners)))
+The `workflow` command's `vercel` build, which `withWorkflow` from
+`@eriicafes/workflow-native/vercel/go` adds to a `vercel.ts` build command, writes the
+functions that execute the marked workflows and resume webhooks into the
+deployment's Build Output API directory:
 
-// The client-facing function.
-log.Fatal(http.ListenAndServe(":8081", vercelworld.HTTP(world)))
+```ts
+import { withWorkflow } from "@eriicafes/workflow-native/vercel/go";
+
+export const config = withWorkflow({ buildCommand: "pnpm build" });
 ```
 
 Vercel Queues delays deliveries by at most 23 hours here. The runtime reaches
@@ -185,40 +224,43 @@ timers due later in hops of up to 23 hours.
 
 ### AWS
 
-Install `Queue` as the SQS handler of one Lambda function and `HTTP` behind a
-Function URL of another. The [Terraform module](worlds/aws/terraform) creates
+Install `Flow` as the SQS handler of one Lambda function, and
+`remoteworld.Serve` and `Webhook` behind a Function URL of another. The [Terraform module](worlds/aws/terraform) creates
 the table, queues, scheduler group, and IAM policies, and
 `awsworld.CreateTable` creates the table for tests and DynamoDB Local.
 
 ```go
-world, err := awsworld.New(awsworld.Config{BaseURL: os.Getenv("WORKFLOW_BASE_URL"), TableName: os.Getenv("WORKFLOW_TABLE"), QueueURL: os.Getenv("WORKFLOW_QUEUE_URL")}, dynamodb.NewFromConfig(cfg), sqs.NewFromConfig(cfg))
+world, err := awsworld.New(awsworld.Config{PublicURL: "https://app.example.com", TableName: os.Getenv("WORKFLOW_TABLE"), QueueURL: os.Getenv("WORKFLOW_QUEUE_URL")}, dynamodb.NewFromConfig(cfg), sqs.NewFromConfig(cfg))
 if err != nil {
 	log.Fatal(err)
 }
 
 // The queue consumer function.
-lambda.Start(awsworld.Queue(world, runners))
+lambda.Start(awsworld.Flow(world, workflow.Registered()))
 
-// The client-facing function.
-lambdaurl.Start(awsworld.HTTP(world))
+// The app-facing function.
+mux := http.NewServeMux()
+mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+mux.Handle(worldkit.WebhookPath+"{token}", awsworld.Webhook(world))
+lambdaurl.Start(mux)
 ```
 
-SQS delays deliveries by at most 15 minutes. Set `Config.Scheduler` to deliver
-work due later through EventBridge Scheduler.
+SQS delays deliveries by at most 15 minutes, and without `Config.Scheduler` the
+World reaches an hour in 15-minute hops and refuses a delivery due later,
+failing its run. Set `Config.Scheduler` to deliver work due later through
+EventBridge Scheduler, where waits hop every 23 hours as the Workflow SDK's
+do; retention needs it too.
 
 ### Retention
 
-Runs are kept forever by default. A World that supports retention deletes a
-run's data `Config.Retention` after it completes, fails, or is cancelled, so
-storage stays bounded. `Config.Retentions` sets it per workflow, where zero
-keeps that workflow's runs forever:
+Runs are kept forever by default. The Postgres and AWS Worlds delete a
+finished run's data, its inputs, outputs, errors, event payloads and stream
+chunks, `Config.DataRetention` after it completes, fails, or is cancelled, and
+the run itself `Config.MetadataRetention` after, so storage stays bounded:
 
 ```go
-config.Retention = 24 * time.Hour
-config.Retentions = worlds.Retentions(
-	worlds.Retain[workflows.Chat](10 * time.Minute),
-	worlds.Retain[workflows.Invoice](0),
-)
+config.DataRetention = 24 * time.Hour
+config.MetadataRetention = 30 * 24 * time.Hour
 ```
 
 Runs still pending or running are never deleted, and a hook's token retention
@@ -229,12 +271,17 @@ finishes. Each World's README describes how and when it deletes.
 ## Application and worker
 
 An application that only starts and reads runs needs the workflow types and a
-Client, not the runners. `NewHTTPClient` talks to a World served by `HTTP`, at
-the server's URL followed by the handler's prefix, and `Middleware` puts the
-client in every request context.
+World, not the workflow functions. `remoteworld.Connect` returns the World that
+`remoteworld.Serve` serves in the worker, at the URL it is mounted under without
+`/rpc`, and `Middleware` puts it in every request context. Both read their token
+from `WORKFLOW_REMOTE_TOKEN`; without one, a served World refuses every request.
 
 ```go
-client := workflow.NewHTTPClient("http://workflow-worker:8081/v1/workflow")
+client := rpc.NewClient("http://workflow-worker:8081/v1/workflow")
+world, err := remoteworld.Connect(ctx, client, remoteworld.Config{})
+if err != nil {
+	log.Fatal(err)
+}
 
 mux := http.NewServeMux()
 mux.HandleFunc("POST /reports", func(w http.ResponseWriter, r *http.Request) {
@@ -246,7 +293,7 @@ mux.HandleFunc("POST /reports", func(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 	w.Write([]byte(run.ID()))
 })
-log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, client)))
+log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, world)))
 ```
 
 [`examples/basic`](examples/basic) has the full application with a worker for
@@ -271,12 +318,51 @@ ErrGroup and a durable context cancelled on failure or when its Wait returns.
 `workflow.Sleep` suspends the run for a duration, `Timer` returns a promise that
 settles after one, and `WithTimeout` and `WithDeadline` return a cancellation context and cancel function, using a timer to cancel work that uses that context. A sleeping run consumes no resources, so it can sleep for days or months.
 
+## Locks and rate limits
+
+`workflow.CreateLock` holds one of a key's slots, shared by every run. A call
+that can't hold one at once waits its turn, first come first served, and the
+run suspends like `Sleep`. `LockOptions.Concurrency` sets how many calls hold
+the key at once, one by default, and `Lease` how long a slot is held at most,
+an hour by default. Release the slot with `Release`, usually deferred; a run
+that ends frees the slots it still holds. Pass `FencingToken` to steps whose
+resource must never see two holders at once.
+
+```go
+slot, err := workflow.CreateLock(ctx, "account:"+input.AccountID).Value(ctx)
+if err != nil {
+	return Result{}, err
+}
+defer slot.Release(ctx)
+
+_, err = workflow.Step(ctx, debit, Debit{AccountID: input.AccountID, FencingToken: slot.FencingToken})
+```
+
+`workflow.CreateRateLimit` waits for a slot under a rate shared by every run:
+calls with the same key go ahead at most `Limit` per `Period`, and a run
+whose slot is later sleeps until it. A call whose slot would come after
+`MaxWait` fails with a `*workflow.RateLimitMaxWaitError` instead.
+
+```go
+limit := workflow.RateLimitOptions{Key: "email-api", Limit: 10, Period: time.Minute}
+if _, err := workflow.CreateRateLimit(ctx, limit).Value(ctx); err != nil {
+	return Result{}, err
+}
+```
+
+A lock call fails with a `*LockWaitlistFullError`, a
+`*LockConcurrencyTooHighError` or a `*LockFailedError` when it ends without a
+slot, and once a held slot's lease runs out, the run's next durable call
+returns a `*LockLostError`. Locks need a World that keeps them, and runs
+created at spec version 11 or later; rate limits need spec version 10. Every
+built-in World keeps both.
+
 ## Errors
 
 A failed step's error is persisted with the step and comes back as a
 `*workflow.Error`, and so does a failed run's error from `Run.Value`. It keeps
 the message, type, and exported fields of every error in the original chain, so
-`errors.Is` and `errors.As` work on it in the runner and across child runs.
+`errors.Is` and `errors.As` work on it in the workflow and across child runs.
 
 ```go
 var ErrCardDeclined = errors.New("card declined")
@@ -286,7 +372,7 @@ type LimitError struct{ Limit int }
 func (e *LimitError) Error() string { return fmt.Sprintf("over limit %d", e.Limit) }
 ```
 
-Inspect the recorded error in the runner:
+Inspect the recorded error in the workflow:
 
 ```go
 _, err := workflow.Step(ctx, charge, order)
@@ -299,22 +385,40 @@ case errors.As(err, &limit):
 }
 ```
 
-## Rollbacks
+## Compensations
 
-Defer a compensation after the work it reverses. If the run later fails, the
-compensations run as durable steps in Go's defer order, with the last defer first.
+A compensation is a step like any other, marked `//use:step`, that reverses
+work a run did. Name the workflow's error result and defer a function that calls
+the compensation when it is set, right after the work it reverses. If the run
+later fails, the compensations run as durable steps in Go's defer order, with
+the last defer first, and the run fails with its original error.
 
 ```go
-invoice, err := workflow.Step(ctx, createInvoice, input)
-if err != nil {
-	return Report{}, err
+func placeOrder(ctx context.Context, input Order) (_ Receipt, err error) {
+	invoice, err := workflow.Step(ctx, createInvoice, input)
+	if err != nil {
+		return Receipt{}, err
+	}
+	defer func() {
+		if err != nil {
+			workflow.Step(ctx, voidInvoice, invoice.ID)
+		}
+	}()
+	return workflow.Step(ctx, shipOrder, invoice.ID)
 }
-defer workflow.Rollback(ctx, voidInvoice, invoice.ID)
 ```
+
+The defer runs when a delivery ends while the workflow waits on a step too,
+since the runtime ends a waiting workflow by panicking through it, but `err`
+is not set then, so the compensation does not run. Set `err` only by returning, so the check sees the
+workflow's real result. The analyzer reports a compensation that checks any error
+other than the named result. A cancelled run ends without returning to the workflow, so
+its compensations do not run, and neither do they after a panic in workflow
+code.
 
 ## Streams
 
-Steps write run-owned byte streams that readers consume while the run is still
+Steps write run-owned streams that readers consume while the run is still
 going. Writers and readers use the run's default stream unless their option
 names another. Writers do not wait for each other so their can chunks interleave.
 
@@ -331,13 +435,49 @@ func writeProgress(ctx context.Context, count int) (struct{}, error) {
 ```
 
 Outside a run, such as in a route handler, `run.Reader` reads a stream. Each
-write is one chunk, and `ReaderOption.StartIndex` picks the first chunk, where a
+write is one chunk, and `ReaderOptions.StartIndex` picks the first chunk, where a
 negative index counts from the end. Reads wait for new data until the stream
 closes.
 
 ```go
 // The last three writes onward.
-reader, err := run.Reader(ctx, workflow.ReaderOption{StartIndex: -3})
+reader, err := run.Reader(ctx, workflow.ReaderOptions{StartIndex: -3})
+```
+
+Readers and writers are values too, encoded as the Workflow SDK's
+`ReadableStream` and `WritableStream`, so they pass between workflow code,
+steps, clients and runs. A step makes a new stream with `workflow.NewStream`
+and returns its reader; workflow code passes it to other steps, which decode
+its values with `workflow.Values`, and a client reads it from the run's
+result. Workflow code gets its run's writer with `workflow.Writer` and passes
+it to a step, or to a child run, to write.
+
+```go
+func produce(ctx context.Context, count int) (workflow.StreamReader, error) {
+	writer, numbers, err := workflow.NewStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for n := range count {
+		if err := writer.WriteValue(n); err != nil {
+			return nil, err
+		}
+	}
+	return numbers, nil // the stream closes when the step returns
+}
+```
+
+A stream can be a `Start` argument: `workflow.ReaderFrom` makes a reader of an
+`iter.Seq2[T, error]` and `workflow.ReaderFromBytes` of an `io.Reader`. Once
+the run is created the source is piped into a stream of the run in the
+background, and `workflow.Piped` waits for it. A start that fails, or a hooked
+start that is refused, leaves the source unread. A reader of another run's
+stream, from a client, a step or workflow code, is copied into the new run the
+same way, and so is one a step returns, into the step's run, or one sent to a
+hook, into the hook's run.
+
+```go
+run, err := workflow.Start(ctx, Summarize{Body: workflow.ReaderFromBytes(request.Body)})
 ```
 
 ## Hooks and webhooks
@@ -346,7 +486,7 @@ A hook receives repeated typed payloads. Declare reusable hook definitions besid
 Pass a token when the caller must know it in advance.
 
 ```go
-hook := workflow.CreateHook[Approval](ctx, workflow.HookOption{Token: "approve:" + input.OrderID})
+hook := workflow.CreateHook[Approval](ctx, workflow.HookOptions{Token: "approve:" + input.OrderID})
 defer hook.Dispose(ctx)
 
 approval, err := hook.Next(ctx) // registers the hook and waits for a payload
@@ -358,7 +498,7 @@ Creation is local and returns only a handle. Receiving from or selecting that ho
 err := workflow.ResumeHook(ctx, "approve:"+orderID, Approval{Approved: true})
 ```
 
-A webhook is a hook resumed by each HTTP request to its URL. Each request's body is a stream of the run, so a step reads it with `JSON` or `Body`. `WebhookOption` can set a static response, or hold each request until a step calls `WebhookRequest.RespondWith`. The token in the URL is its only authorization, so verify provider signatures before trusting the payload.
+A webhook is a hook resumed by each HTTP request to its URL. Each request's body is a stream of the run, so a step reads it with `JSON` or `Body`. `WebhookOptions` can set a static response, or hold each request until a step calls `WebhookRequest.RespondWith`. The token in the URL is its only authorization, so verify provider signatures before trusting the payload.
 
 ```go
 webhook, err := workflow.CreateWebhook[Payment](ctx)
@@ -383,13 +523,13 @@ payment, err := workflow.Step(ctx, func(ctx context.Context, request *workflow.W
 
 ## Composing workflows
 
-A runner can compose another workflow in two ways: by calling its runner
-directly, or by starting it as a child run.
+A workflow can compose another workflow in two ways: by calling its workflow
+function directly, or by starting it as a child run.
 
-Calling the other workflow's runner directly runs its steps in the current run.
+Calling the other workflow's function directly runs its steps in the current run.
 
 ```go
-report, err := GenerateReport(ctx, workflows.GenerateReport{Topic: input.Topic})
+report, err := generateReport(ctx, GenerateReport{Topic: input.Topic})
 ```
 
 `workflow.Start` in workflow context starts a child run, which carries the
@@ -398,13 +538,14 @@ the parent suspends on a system hook that the child resumes when it finishes,
 so a waiting parent holds no worker.
 
 ```go
-func Parent(ctx context.Context, input workflows.Parent) (workflows.ParentResult, error) {
-	child, err := workflow.Start(ctx, workflows.Child{Item: input.Item})
+//use:workflow
+func parent(ctx context.Context, input Parent) (ParentResult, error) {
+	child, err := workflow.Start(ctx, Child{Item: input.Item})
 	if err != nil {
-		return workflows.ParentResult{}, err
+		return ParentResult{}, err
 	}
 	result, err := child.Value(ctx)
-	return workflows.ParentResult{Value: result.Value}, err
+	return ParentResult{Value: result.Value}, err
 }
 ```
 
@@ -422,27 +563,72 @@ built on the [Go AI SDK](https://goaisdk.com).
 [AI Agents guide](https://go-workflow.vercel.app/docs/ai-agents) covers it in
 depth.
 
+## Testing
+
+[`workflowtest`](workflowtest) tests workflows end to end, as the Workflow
+SDK's `@workflow/vitest` does. `workflowtest.New(t)` opens a Local World in the test's temporary directory that runs every delivery
+in-process with `workflow.Registered()`, and closes it when the test ends.
+Inside a `testing/synctest` bubble, sleeps and retry delays of any length pass
+on the fake clock.
+
+```go
+synctest.Test(t, func(t *testing.T) {
+	w := workflowtest.New(t)
+	ctx := w.Context(t.Context())
+	run, err := workflow.Start(ctx, ReviewOrder{OrderID: "42"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook, err := w.WaitForHook(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workflow.ResumeHook(ctx, hook.Token, Approval{Approved: true}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := run.Value(ctx)
+	// ...
+})
+```
+
+`WaitForSleep` returns a pending sleep's ID for `run.WakeUp`, `ResumeWebhook`
+sends a webhook a request in process, and `Events` reads a run's log. The
+conformance suites a World implementation runs are in
+[`testingworld`](worlds/testing) (`worlds/testing`). The
+[Testing guide](https://go-workflow.vercel.app/docs/testing) covers it.
+
 ## Development
 
-The analyzer checks that every runner passed to `Use` is a named function whose
-input is a workflow, and reports goroutines, `select`, map iteration,
-`time.Now`, I/O outside steps, and steps that capture variables instead of
-taking them as input. Run it as a vet tool.
+The analyzer checks that every workflow passed to `workflow.Register` is a named
+function whose input is a workflow, and reports goroutines, `select`, map
+iteration, `time.Now`, I/O outside steps, and steps that capture variables
+instead of taking them as input. Run it as a vet tool.
 
 ```sh
 go install github.com/eriicafes/go-workflow/cmd/workflowcheck@latest
 go vet -vettool=$(which workflowcheck) ./...
 ```
 
+The `workflow` command (`build`, `install`, `run`, `test`, `vet`, `list`)
+generates the registration of the functions marked `//use:workflow` or
+`//use:step [maxRetries=N]` in every package of the build, and passes it to
+`go` with `-overlay`, so it is never written to your packages. A binary built with plain `go build` registers nothing, and the
+Worlds refuse to execute deliveries with an empty `workflow.Registered()`.
+`workflow overlay` writes the overlay and prints its path, for tools that run
+`go` themselves.
+
 The [`workflowdev`](workflowdev) package integrates with
-[go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Check` runs the
-analyzer before every start or reload, and `workflowdev.Web` runs the Workflow
-SDK web UI against a World served by `HTTP`. The web UI needs the Workflow SDK
-CLI and this repository's World adapter for it, installed in the directory
-go-dev runs from.
+[go-dev](https://github.com/eriicafes/go-dev). `workflowdev.Package` builds a
+process with the registration, `workflowdev.Check` runs the analyzer before
+every start or reload, `workflowdev.Local` executes the workflows of an app that
+does not open a World itself, such as one of API functions, on a Local World in
+a process of its own, and `workflowdev.Web` runs the Workflow
+SDK web UI against a World served by `remoteworld.Serve`, sending the
+`WORKFLOW_REMOTE_TOKEN` of its environment. The web UI needs the Workflow SDK
+CLI and `@eriicafes/workflow-world-remote`, installed in the directory go-dev runs from.
 
 ```sh
-npm install --save-dev workflow go-workflow
+npm install --save-dev workflow @eriicafes/workflow-world-remote
 ```
 
 ```go
@@ -452,7 +638,12 @@ task := session.NewTask(dev.Cmd{
 	Watch:      dev.Values("cmd", "workflows"),
 	ServerAddr: ":8080",
 	Commands: dev.Commands(
-		dev.Cmd{Run: dev.Package("./cmd/worker/pg"), Prepare: dev.Hooks(workflowdev.Check("./...")), Watch: dev.Values("cmd", "workflows"), Phase: dev.Before},
+		dev.Cmd{
+			Run:     workflowdev.Package("./cmd/worker/pg"),
+			Prepare: dev.Hooks(workflowdev.Check()),
+			Watch:   dev.Values("cmd", "workflows"),
+			Phase:   dev.Before,
+		},
 		workflowdev.Web("http://localhost:8081/v1/workflow"),
 	),
 })

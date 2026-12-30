@@ -35,7 +35,7 @@ variable "message_retention_seconds" {
 }
 
 variable "max_receive_count" {
-  description = "Deliveries of one message before it moves to the dead-letter queue. It must exceed the runtime's 48 deliveries, so the runtime fails a run or step that keeps failing before SQS moves its message."
+  description = "Deliveries of one message before it moves to the dead-letter queue. It must exceed the runtime's 48 deliveries, so the runtime fails a step that keeps failing before SQS moves its message."
   type        = number
   default     = 50
 
@@ -81,18 +81,7 @@ variable "api_role_name" {
   default     = null
 }
 
-variable "queues" {
-  description = "Further queues, by name, that awsworld.Config.Routes routes workflows to. Each gets a dead-letter queue and, with worker_function_name, its own event source mapping. Unset settings use the task queue's."
-  type = map(object({
-    batch_size                 = optional(number, 10)
-    maximum_concurrency        = optional(number)
-    visibility_timeout_seconds = optional(number)
-    max_receive_count          = optional(number)
-  }))
-  default = {}
-
-  validation {
-    condition     = alltrue([for queue in var.queues : queue.max_receive_count == null || queue.max_receive_count > 48])
-    error_message = "Each queue's max_receive_count must exceed the runtime's 48 deliveries."
-  }
+variable "public_url" {
+  description = "The app's public URL, such as https://api.example.com, that webhook URLs are made under: where the app serves /.well-known/workflow/v1/webhook/{token}. The AWS World requires it as Config.PublicURL, and environment passes it as WORKFLOW_PUBLIC_URL."
+  type        = string
 }

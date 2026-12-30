@@ -9,36 +9,28 @@ import (
 	"os"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/examples/basic/workflows/flows"
-	"github.com/eriicafes/go-workflow/worlds"
+	_ "github.com/eriicafes/go-workflow/examples/basic/workflows"
 	postgresworld "github.com/eriicafes/go-workflow/worlds/postgres"
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 func main() {
-	ctx := context.Background()
-	world, err := postgresworld.Open(
-		ctx,
-		postgresworld.Config{
-			BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-			URL:     os.Getenv("DATABASE_URL"),
-		},
-	)
+	world, err := postgresworld.Open(context.Background(), postgresworld.Config{
+		Executor:         workflow.Registered(),
+		ConnectionString: os.Getenv("DATABASE_URL"),
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer world.Close()
 
-	runners := worlds.Runners(
-		workflow.Use(flows.GenerateReport),
-		workflow.Use(flows.PublishReport),
-	)
-	go func() {
-		if err := postgresworld.Worker(ctx, world, runners); err != nil {
-			log.Printf("workflow worker stopped: %v", err)
-		}
-	}()
-
 	address := cmp.Or(os.Getenv("WORKFLOW_ADDR"), ":8081")
 	log.Printf("workflow worker listening on %s", address)
-	log.Fatal(http.ListenAndServe(address, postgresworld.HTTP(world)))
+	// The app reaches the World with remoteworld.Connect and the same
+	// WORKFLOW_REMOTE_TOKEN, and webhooks reach their runs.
+	mux := http.NewServeMux()
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+	mux.Handle(worldkit.BasePath, postgresworld.Handler(world, workflow.Registered()))
+	log.Fatal(http.ListenAndServe(address, mux))
 }

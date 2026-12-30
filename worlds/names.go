@@ -1,0 +1,71 @@
+package worlds
+
+import (
+	"reflect"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// Workflow is satisfied by a workflow: a struct type whose Workflow(Out)
+// method declares the workflow's output type, as embedding workflow.Struct
+// does.
+type Workflow[Out any] interface{ Workflow(Out) }
+
+// WorkflowName returns the name runs of the workflow type In are recorded
+// under, in the Workflow SDK's form: "workflow//<package path>//<type name>".
+func WorkflowName[In Workflow[Out], Out any]() string {
+	typeOf := reflect.TypeFor[In]()
+	for typeOf.Kind() == reflect.Pointer {
+		typeOf = typeOf.Elem()
+	}
+	return "workflow//" + typeOf.PkgPath() + "//" + typeOf.Name()
+}
+
+// StepName returns the name the step function fn is recorded under, in the
+// Workflow SDK's form "step//<package path>//<name>", from fn's Go name. The
+// package path ends at the first dot after its last slash, and the name is
+// the rest of the Go name, without the -fm suffix of a method value: the
+// closure example.com/app/flows.Publish.func1 is
+// "step//example.com/app/flows//Publish.func1", and the method value
+// example.com/app/flows.(*Report).publish-fm is
+// "step//example.com/app/flows//(*Report).publish".
+func StepName(fn any) string {
+	function := strings.TrimSuffix(runtime.FuncForPC(reflect.ValueOf(fn).Pointer()).Name(), "-fm")
+	// Type arguments, in brackets, may hold slashes and dots of their own.
+	head := function
+	if bracket := strings.IndexByte(head, '['); bracket >= 0 {
+		head = head[:bracket]
+	}
+	slash := strings.LastIndexByte(head, '/') + 1
+	dot := strings.IndexByte(head[slash:], '.')
+	if dot < 0 {
+		return "step//" + function
+	}
+	dot += slash
+	return "step//" + function[:dot] + "//" + function[dot+1:]
+}
+
+// Retention is how long a finished run's data is kept, as the run's
+// $retention attribute records it. Its zero value is RetainDefault, and
+// RetainNone is the only other value.
+type Retention struct{ value string }
+
+var (
+	// RetainDefault leaves a run's data to the World's retention.
+	RetainDefault = Retention{}
+	// RetainNone deletes a run's data as soon as the run finishes. The run's
+	// metadata, such as its ID, status, and attributes, is kept.
+	RetainNone = Retention{value: "0"}
+)
+
+// String returns the RetentionAttribute value of r, or "" for
+// RetainDefault, which is recorded by leaving the attribute out.
+func (r Retention) String() string { return r.value }
+
+// RunDataExpired reports whether run's data is gone at now: its ExpiredAt
+// is set and has passed. A World stops returning a run's payloads once it
+// has, even before it deletes them.
+func RunDataExpired(run Run, now time.Time) bool {
+	return run.ExpiredAt != nil && !run.ExpiredAt.After(now)
+}

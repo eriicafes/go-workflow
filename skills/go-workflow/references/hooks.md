@@ -12,7 +12,7 @@ Use `GetConflict` before a step exposes the token to another system or performs
 work that requires exclusive ownership:
 
 ```go
-hook := workflow.CreateHook[Approval](ctx, workflow.HookOption{
+hook := workflow.CreateHook[Approval](ctx, workflow.HookOptions{
 	Token: "approval:" + orderID,
 })
 defer hook.Dispose(ctx)
@@ -39,7 +39,7 @@ or range over `Values(ctx)` and handle its error. Selecting or joining a hook
 checks readiness without consuming the payload; follow with Next. Payloads
 received before a forced takeover are delivered before a `*HookForceClaimedError`.
 
-`HookOption{Force: true}` displaces the existing token owner atomically.
+`HookOptions{Force: true}` displaces the existing token owner atomically.
 `ClaimedFrom` records the previous run and hook IDs. Prefer that metadata over
 extra lookups. `GetHook`, `ResumeHook`, and `ResumeHookWithRetries` are for
 steps or external callers, not the workflow body. The retry helper takes
@@ -47,11 +47,11 @@ steps or external callers, not the workflow body. The retry helper takes
 
 ## Disposal and retention
 
-Place `defer hook.Dispose(ctx)` in the workflow runner directly after creation.
+Place `defer hook.Dispose(ctx)` in the workflow function directly after creation.
 This releases the token on successful return
 or failure while preserving the hook across replay suspensions. Dispose is a
 workflow-only durable operation the flow records; it returns nothing and
-panics on failure. Call it directly to release the hook before the runner exits.
+panics on failure. Call it directly to release the hook before the workflow exits.
 Disposal stops further delivery and makes a generated webhook endpoint
 inactive. Disposing a local, unregistered hook needs no durable registration.
 
@@ -62,7 +62,9 @@ disposal releases the token immediately. Use an intentional lifecycle instead.
 
 `CreateWebhook[T](ctx, options...)` returns `(*Webhook[T], error)` and eagerly
 registers a random public token. Webhooks expose `Request(ctx)`, not `Next` or
-`GetConflict`. Their absolute URL uses the World's public BaseURL.
+`GetConflict`. Their absolute URL is
+`<PublicURL>/.well-known/workflow/v1/webhook/<token>`, under the World's PublicURL,
+the app's public URL.
 
 A webhook takes any number of requests; call `Request(ctx)` again for the
 next. It returns a `*WebhookRequest[T]` with `Method`, `URL`, and `Header`. Its body is a stream of the run,
@@ -70,13 +72,13 @@ so `Body(ctx)` and `JSON(ctx)` are step-only: pass the request into a step,
 which is also where signature verification belongs. It is serializable as a
 step input, including as a struct field.
 
-For `WebhookOption{Manual: true}`, call `request.RespondWith(ctx, response)`
+For `WebhookOptions{Manual: true}`, call `request.RespondWith(ctx, response)`
 inside a step and return its error. The request answers with the first
 response written, so a retried attempt's response is ignored. A static
 `Response` answers every request; the default is 202.
 
 Defer disposal after checking the creation error so an abandoned webhook is
-also cleaned up when the runner exits:
+also cleaned up when the workflow exits:
 
 ```go
 webhook, err := workflow.CreateWebhook[Approval](ctx)
@@ -94,38 +96,43 @@ return workflow.Step(ctx, func(ctx context.Context, request *workflow.WebhookReq
 }, request)
 ```
 
-Keep this defer in the workflow runner, not in a helper that returns the
+Keep this defer in the workflow function, not in a helper that returns the
 webhook. Call Dispose directly if the endpoint should become inactive earlier.
 
 ## Compensation and deferred cleanup
 
-Defer compensation in the workflow runner immediately after successful
-reversible work and its error check:
+Name the workflow's error result, and defer a compensation step in the workflow
+immediately after successful reversible work and its error check:
 
 ```go
-invoice, err := workflow.Step(ctx, createInvoice, orderID)
-if err != nil {
-	return "", err
+func placeOrder(ctx context.Context, orderID string) (_ string, err error) {
+	invoice, err := workflow.Step(ctx, createInvoice, orderID)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err != nil {
+			workflow.Step(ctx, voidInvoice, invoice.ID)
+		}
+	}()
+	return workflow.Step(ctx, shipOrder, invoice.ID)
 }
-defer workflow.Rollback(ctx, voidInvoice, invoice.ID)
-return workflow.Step(ctx, shipOrder, invoice.ID)
 ```
 
-The rollback function has signature `func(context.Context, In) error`.
-`Rollback` registers work and returns nothing; it does not execute the callback
-at the call site. Use `defer workflow.Rollback(...)` directly, so registrations
-yield reverse acquisition order. A direct call registers immediately and
-changes that order.
-Compensations run as durable, retrying steps when the workflow returns an
-error or has an application panic. They do not run after success or run
-cancellation. Exhausted compensation failures are recorded while remaining
-compensations continue, preserving the original workflow failure.
+The compensation is a step marked `//use:step` like any other, so it is
+durable and retries. Compensations run in reverse acquisition order when the
+workflow returns an error. A compensation that fails returns its error from
+`workflow.Step` and does not stop the next one, and the run keeps its original
+error. Set `err` only by returning it; keep errors you handle in other
+variables, so the check sees the workflow's real result.
 
-| Runner exit | Deferred Dispose | Deferred Rollback |
+| Workflow exit | Deferred Dispose | Deferred compensation |
 | --- | --- | --- |
-| Success | Releases the hook. | Registers compensation; callbacks do not run. |
-| Error or application panic | Releases the hook. | Registers compensation; callbacks run as durable steps. |
-| Replay suspension | Skips disposal. | Registers compensation for replay; callbacks do not run during suspension. |
+| Success | Releases the hook. | `err` is nil; nothing runs. |
+| Error | Releases the hook. | Runs as a durable step. |
+| Application panic | Releases the hook. | `err` is not set; nothing runs. |
+| Replay suspension | Skips disposal. | `err` is not set; nothing runs. |
+| Run cancellation | The workflow does not run. | The workflow does not run. |
 
 Arbitrary Go defers also run during replay suspension. Keep external side
 effects in durable steps rather than plain deferred callbacks.

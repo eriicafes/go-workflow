@@ -23,6 +23,7 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/schema"
 	"github.com/digitallysavvy/go-ai/pkg/telemetry"
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 )
 
 // GenerationSettings are the model call settings of an agent.
@@ -65,9 +66,10 @@ type modelCallInput struct {
 	// Deadline is when the call's Timeout passes, in milliseconds since the
 	// Unix epoch, or 0 without one. The model is not called after it.
 	Deadline int64 `json:"deadline,omitempty"`
-	// StepNumber and Streaming describe the call.
-	StepNumber int  `json:"stepNumber"`
-	Streaming  bool `json:"streaming,omitempty"`
+	// StepNumber is the number of the call's step.
+	StepNumber int `json:"stepNumber"`
+	// Streaming reports a call that streams.
+	Streaming bool `json:"streaming,omitempty"`
 	// IncludeRawChunks asks the provider for its raw chunks.
 	IncludeRawChunks bool `json:"includeRawChunks,omitempty"`
 	// Include keeps the request and response bodies of a generated call.
@@ -76,7 +78,7 @@ type modelCallInput struct {
 	ResponseFormat *provider.ResponseFormat `json:"responseFormat,omitempty"`
 	// Writer names the stream a streamed call writes its parts to. Nil
 	// writes nothing.
-	Writer *workflow.WriterOption `json:"writer,omitempty"`
+	Writer *workflow.WriterOptions `json:"writer,omitempty"`
 }
 
 // modelCallResult is the recorded result of a model call step.
@@ -94,10 +96,10 @@ type modelCallResult struct {
 	// Error is the message of the first error part of the model stream. A
 	// stream error ends the turn.
 	Error string `json:"error,omitempty"`
-	// ProviderMetadata is the provider's metadata of the response, and
-	// Warnings the warnings it reported.
-	ProviderMetadata map[string]any  `json:"providerMetadata,omitempty"`
-	Warnings         []types.Warning `json:"warnings,omitempty"`
+	// ProviderMetadata is the provider's metadata of the response.
+	ProviderMetadata map[string]any `json:"providerMetadata,omitempty"`
+	// Warnings are the warnings the provider reported.
+	Warnings []types.Warning `json:"warnings,omitempty"`
 	// Performance is how fast the model answered.
 	Performance *StepPerformance `json:"performance,omitempty"`
 	// RequestBody is the request sent to the provider, kept when Include
@@ -166,9 +168,9 @@ func (m modelCall) options(ctx context.Context, input modelCallInput) (*provider
 // they arrive.
 //
 // Retries only open the model stream again, and an error part in the stream
-// ends the turn instead of retrying it: the part is written
-// and recorded in the result, and the rest of the stream is still read for its
-// finish reason and usage. The step itself is not retried, but it runs again
+// ends the turn instead of retrying it: the part is written and recorded in
+// the result, and the rest of the stream is still read for its finish reason
+// and usage. The step itself is not retried, but it runs again
 // when its delivery is interrupted, so it first writes a reset-step part that
 // makes a client discard the parts of an earlier execution.
 func doStreamStep(ctx context.Context, input modelCallInput) (result modelCallResult, err error) {
@@ -425,10 +427,9 @@ type accumulator struct {
 	blocks              int
 	// performance measures the call when it finishes.
 	performance func(types.Usage) *StepPerformance
-	// toolChoice is the call's tool choice, which the response must
-	// satisfy. With tool choice none, tool parts are withheld, and withheld
-	// counts the tool calls among them.
-	toolChoice        *types.ToolChoice
+	// toolChoice is the call's tool choice, which the response must satisfy.
+	toolChoice *types.ToolChoice
+	// withheld counts the tool calls withheld with tool choice none.
 	withheld          int
 	provider, modelID string
 }
@@ -728,9 +729,6 @@ func (input modelCallInput) deadline() time.Time {
 	return time.UnixMilli(input.Deadline)
 }
 
-// cancelCause returns the cause of ctx's cancellation when ctx is done, so
-// a model call cut short by cancellation reports it instead of the
-// provider's error, and err otherwise.
 // streamChunk is a chunk read from a model stream, or the error reading
 // it.
 type streamChunk struct {
@@ -774,6 +772,9 @@ func nextChunk(ctx context.Context, chunks <-chan streamChunk) (*provider.Stream
 	}
 }
 
+// cancelCause returns the cause of ctx's cancellation when ctx is done, so
+// a model call cut short by cancellation reports it instead of the
+// provider's error, and err otherwise.
 func cancelCause(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
@@ -909,8 +910,7 @@ func (m modelCall) logWarnings(result modelCallResult) {
 }
 
 // StepPerformance is how fast a step's model call answered, as the Workflow
-// SDK measures it: its response time, its time to first output, and its
-// token rates.
+// SDK measures it.
 type StepPerformance struct {
 	ResponseTimeMs                 int64    `json:"responseTimeMs"`
 	EffectiveOutputTokensPerSecond float64  `json:"effectiveOutputTokensPerSecond"`
@@ -1073,9 +1073,10 @@ func telemetryUsage(usage types.Usage) telemetry.TelemetryUsage {
 // modelCallKey is the context key of the modelCall a model call step uses.
 type modelCallKey struct{}
 
-// withModelCall returns ctx carrying m for the model call step it starts.
+// withModelCall returns ctx carrying m for the model call step it starts,
+// which runs inline to read it.
 func withModelCall(ctx context.Context, m modelCall) context.Context {
-	return context.WithValue(ctx, modelCallKey{}, m)
+	return runtime.WithInlineSteps(context.WithValue(ctx, modelCallKey{}, m))
 }
 
 // modelCallFrom returns the modelCall ctx carries.

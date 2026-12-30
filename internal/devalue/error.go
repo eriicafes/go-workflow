@@ -11,14 +11,22 @@ func encodeError(err error) (any, error) {
 	return errorNode(sdkerror.New(err))
 }
 
-// errorNode returns the node of an Error.
+// errorNode returns the node of an Error, its properties in the order the
+// SDK writes them: a DOMException's name follows its message.
 func errorNode(e *sdkerror.Error) (any, error) {
 	object := &Object{}
-	if e.Name != "" {
+	if e.Name != "" && e.Type != "DOMException" {
 		object.Set("name", e.Name)
 	}
 	object.Set("message", e.Message)
-	object.Set("stack", Undefined{})
+	if e.Name != "" && e.Type == "DOMException" {
+		object.Set("name", e.Name)
+	}
+	if e.Stack != nil {
+		object.Set("stack", *e.Stack)
+	} else {
+		object.Set("stack", Undefined{})
+	}
 	if e.Cause != nil {
 		cause, err := errorNode(e.Cause)
 		if err != nil {
@@ -27,9 +35,12 @@ func errorNode(e *sdkerror.Error) (any, error) {
 		object.Set("cause", cause)
 	}
 	for _, field := range e.Fields {
-		value, err := JSONNode(field.Value)
-		if err != nil {
-			return nil, err
+		value := field.Node
+		if value == nil {
+			var err error
+			if value, err = JSONNode(field.Value); err != nil {
+				return nil, err
+			}
 		}
 		object.Set(field.Name, value)
 	}
@@ -45,8 +56,10 @@ func decodeError(node any) (error, error) {
 	return errorOf(node)
 }
 
-// errorOf reads an Error node and the Errors of its causes. Undefined
-// properties are left out.
+// errorOf reads an Error node and the Errors of its causes. A cause that is
+// not an Error, and properties other than the name, message, stack and
+// cause, are kept as fields holding their nodes, so the error is written
+// back as it was read.
 func errorOf(node any) (*sdkerror.Error, error) {
 	typed, ok := node.(Typed)
 	if !ok || !sdkerror.IsType(typed.Type) {
@@ -59,31 +72,38 @@ func errorOf(node any) (*sdkerror.Error, error) {
 	value := &sdkerror.Error{Type: typed.Type}
 	for index, key := range object.keys {
 		property := object.values[index]
-		if _, ok := property.(Undefined); ok {
-			continue
-		}
+		_, undefined := property.(Undefined)
 		switch key {
-		case "name":
-			value.Name, _ = property.(string)
-		case "message":
-			value.Message, _ = property.(string)
-		case "stack":
+		case "name", "message", "stack":
+			text, _ := property.(string)
+			switch {
+			case undefined:
+			case key == "name":
+				value.Name = text
+			case key == "message":
+				value.Message = text
+			default:
+				value.Stack = &text
+			}
+			continue
 		case "cause":
-			// A cause that is not an Error ends the chain.
+			// A cause that is an Error continues the chain.
 			if typed, ok := property.(Typed); ok && sdkerror.IsType(typed.Type) {
 				cause, err := errorOf(property)
 				if err != nil {
 					return nil, err
 				}
 				value.Cause = cause
+				continue
 			}
-		default:
-			data, err := NodeJSON(property)
-			if err != nil {
-				return nil, err
-			}
-			value.Fields = append(value.Fields, sdkerror.Field{Name: key, Value: data})
 		}
+		field := sdkerror.Field{Name: key, Node: property}
+		if !undefined {
+			if data, err := NodeJSON(property); err == nil {
+				field.Value = data
+			}
+		}
+		value.Fields = append(value.Fields, field)
 	}
 	return value, nil
 }

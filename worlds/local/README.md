@@ -3,25 +3,23 @@
 `localworld` is the Go implementation of the Workflow SDK's Local World
 (`@workflow/world-local`), for development and single-machine deployments. It stores runs, events, steps,
 waits, hooks, and stream chunks in a SQLite database, `world.db` in its data
-directory, and delivers queued work in-process from an in-memory queue.
+directory, and delivers queued work from an in-memory queue: in process with
+`Config.Executor`, or, without one, to the flow route of the app at
+`Config.BaseURL`, which `Handler` serves, mounted at `worldkit.BasePath`.
 
 ```go
-runners := worlds.Runners(workflow.Use(flows.GenerateReport))
+registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
+world, err := localworld.Open(ctx, localworld.Config{Executor: registry, DataDir: ".workflows"})
 if err != nil {
 	return err
 }
 defer world.Close()
 
-if err := world.Prepare(ctx); err != nil {
-	return err
-}
-
-client := workflow.NewClient(world)
+ctx = workflow.NewContext(ctx, world)
 ```
 
-`Prepare` opens the database, begins delivering queued work, and queues the
+`Open` opens the database, begins delivering queued work, and queues the
 active runs of the World's tag again, since a restart lost their queued
 messages. Several processes may share a data directory: the database
 serializes their writes.
@@ -41,9 +39,9 @@ JavaScript or for data written by older releases:
 - **Payloads are stored once, in the events.** The run, step, and hook views
   record the slot of the event holding each payload, where world-local copies
   the payload into every view.
-- **Event data is Go's own CBOR**, with payloads as raw bytes rather than
-  cbor-x, and view docs are plain JSON without world-local's `__type` tags,
-  since no JavaScript reads them.
+- **Event data is the native core's CBOR**, stored as the core writes it,
+  with payloads as byte strings rather than cbor-x, and view docs are plain
+  JSON without world-local's `__type` tags, since no JavaScript reads them.
 - **There is one schema version and no legacy data**, so the World writes no
   `version.txt` and prints no legacy notice.
 - **A forced hook claim within one run advances `seq_in_band` by two**, one

@@ -1,28 +1,41 @@
 ---
 title: "Testing"
-description: "End-to-end tests on the in-memory World with a fake clock."
+description: "End-to-end tests on a test Local World with a fake clock."
 icon: FlaskConical
 ---
 
-Test workflows end to end with the [in-memory test World](/docs/worlds/testworld)
-inside a [`testing/synctest`](https://pkg.go.dev/testing/synctest) bubble. The
-test World runs every delivery in-process, and synctest gives the bubble a fake
-clock, so sleeps, timers, timeouts, and retry delays of any length finish
+Test workflows end to end with `workflowtest`
+(`github.com/eriicafes/go-workflow/workflowtest`), the Go counterpart of the
+Workflow SDK's `@workflow/vitest`. `workflowtest.New` opens a
+[Local World](/docs/worlds/local) in the test's temporary directory that runs
+every delivery in-process, and closes it when the test ends. Inside a
+[`testing/synctest`](https://pkg.go.dev/testing/synctest) bubble it runs on a
+fake clock, so sleeps, timers, timeouts, and retry delays of any length finish
 instantly and deterministically.
 
 ## Testing workflows end to end
 
-Create the World inside `synctest.Test`, start a run, and await it like in
-production:
+Open the World, start a run with the World's context, and await it like in
+production. The World executes the workflow functions of
+`workflow.Registered()`, which holds the package's workflows when the tests
+run with the [`workflow` command](/docs/tooling/codegen),
+`go tool workflow test ./...`:
 
 ```go
+import (
+	"testing"
+	"testing/synctest"
+
+	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/workflowtest"
+)
+
 func TestGenerateReport(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := testworld.New(worlds.Runners(workflow.Use(flows.GenerateReport)))
-		defer world.Close()
+		w := workflowtest.New(t)
 
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
-		run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "go"})
+		ctx := w.Context(t.Context())
+		run, err := workflow.Start(ctx, GenerateReport{Topic: "go"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -39,50 +52,73 @@ func TestGenerateReport(t *testing.T) {
 }
 ```
 
-<Callout type="warn" title="Create the World inside the bubble">
-The World's delivery goroutines and timers must belong to the bubble, so call
-`testworld.New` and `world.Close` inside the function passed to
-`synctest.Test`. A World created outside it uses the real clock.
+`w.Context` carries the World, which `workflow.Start`,
+`workflow.ResumeHook` and a run's methods read. It embeds the `*localworld.World`, so its methods read the runs directly.
+
+To test workflow functions in isolation, register them in a registry of their
+own, whose zero value is ready to use, and execute deliveries with it with
+`workflowtest.WithExecutor` rather than `workflow.Registered()`:
+
+```go
+registry := new(workflow.Registry)
+workflow.Register(registry, generateReport)
+workflow.RegisterStep(registry, render)
+w := workflowtest.New(t, workflowtest.WithExecutor(registry))
+```
+
+<Callout type="warn" title="Open the World inside the bubble">
+The World's delivery goroutines and timers must belong to the bubble, so open
+it with the `t` of the function passed to `synctest.Test`, whose cleanups run
+inside the bubble. A World opened outside it uses the real clock.
 </Callout>
 
 ## Sleeps and timers
 
-Inside the bubble, a runner that sleeps for 30 days completes as soon as every
-goroutine is waiting: synctest moves the fake clock straight to the timer's due
-time. No `WakeUp`, polling, or short test durations are needed.
+Inside the bubble, synctest moves the fake clock straight to the next timer's
+due time once every goroutine is waiting, so a workflow that sleeps for 30 days
+completes at once in real time. No `WakeUp` or short durations are needed.
+
+A call that waits on the World, such as `run.Value` or a stream reader, wakes
+on the World's own writes and checks every 100ms for writes made by other
+processes, as the Workflow SDK's local World polls, so while it waits the fake
+clock advances in 100ms steps. Before waiting on a run through a long sleep,
+sleep the test past it.
 
 ```go
-func Monthly(ctx context.Context, input workflows.Monthly) (workflows.MonthlyResult, error) {
+//use:workflow
+func monthly(ctx context.Context, input Monthly) (MonthlyResult, error) {
 	if _, err := workflow.Step(ctx, sendInvoice, input.CustomerID); err != nil {
-		return workflows.MonthlyResult{}, err
+		return MonthlyResult{}, err
 	}
 
 	if err := workflow.Sleep(ctx, 30*24*time.Hour); err != nil {
-		return workflows.MonthlyResult{}, err
+		return MonthlyResult{}, err
 	}
 
 	if _, err := workflow.Step(ctx, sendInvoice, input.CustomerID); err != nil {
-		return workflows.MonthlyResult{}, err
+		return MonthlyResult{}, err
 	}
 
-	return workflows.MonthlyResult{Invoices: 2}, nil
+	return MonthlyResult{Invoices: 2}, nil
 }
 ```
 
 ```go
 func TestMonthly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := testworld.New(worlds.Runners(workflow.Use(flows.Monthly)))
-		defer world.Close()
+		w := workflowtest.New(t)
 
-		ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
-		run, err := workflow.Start(ctx, workflows.Monthly{CustomerID: "c_1"})
+		ctx := w.Context(t.Context())
+		run, err := workflow.Start(ctx, Monthly{CustomerID: "c_1"})
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		start := time.Now()
-		result, err := run.Value(ctx) // returns at once in real time
+		time.Sleep(30*24*time.Hour + time.Minute) // returns at once in real time
+		synctest.Wait()                           // the run has finished
+
+		result, err := run.Value(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,25 +151,42 @@ if err != nil {
 }
 ```
 
+To wake a sleep early instead, wait for it with `w.WaitForSleep`, which
+returns the correlation ID of the run's pending sleep, and pass it to
+`run.WakeUp`. It skips a sleep a `WakeUp` in this process is already
+completing, so waiting again finds the run's next sleep:
+
+```go
+sleep, err := w.WaitForSleep(ctx, run)
+if err != nil {
+	t.Fatal(err)
+}
+if _, err := run.WakeUp(ctx, workflow.StopSleepOptions{CorrelationIDs: []string{sleep}}); err != nil {
+	t.Fatal(err)
+}
+```
+
 ## Resuming hooks
 
-`synctest.Wait` returns once every goroutine in the bubble is blocked, which
-means the run has suspended on its hook. Resume it right after:
+`w.WaitForHook` waits until the run has a hook that hasn't received a payload
+and returns it, skipping the framework's own hooks. Resume it right after:
 
 ```go
 synctest.Test(t, func(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(flows.ReviewOrder)))
-	defer world.Close()
+	w := workflowtest.New(t)
 
-	ctx := workflow.NewContext(t.Context(), workflow.NewClient(world))
-	run, err := workflow.Start(ctx, workflows.ReviewOrder{OrderID: "42"})
+	ctx := w.Context(t.Context())
+	run, err := workflow.Start(ctx, ReviewOrder{OrderID: "42"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	synctest.Wait() // the run has created its hook and suspended
+	hook, err := w.WaitForHook(ctx, run, workflowtest.WaitForHookOptions{Token: "approve:42"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	if err := workflow.ResumeHook(ctx, "approve:42", Approval{Approved: true}); err != nil {
+	if err := workflow.ResumeHook(ctx, hook.Token, Approval{Approved: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -148,16 +201,47 @@ synctest.Test(t, func(t *testing.T) {
 })
 ```
 
-Without the wait, the hook may not exist yet. `ResumeHookWithRetries` also works
-in the bubble, since its retry delays run on the fake clock.
+`WaitForHookOptions.Token` waits for the hook with that token, and
+`NotHookID` skips a hook seen before, when a workflow creates several hooks
+with the same token. The wait helpers give up with
+`workflowtest.ErrWaitTimeout` after 30 seconds, reading the run every 100ms;
+their options' `Timeout` and `PollInterval` change both. Inside the bubble
+those are fake time too, so a timeout returns at once.
+
+## Webhooks
+
+`w.ResumeWebhook` sends an `*http.Request` to the webhook that holds a token,
+in process, and returns its `*http.Response`: 202 Accepted, the webhook's
+static response or the one a step writes, and 404 when no active webhook holds
+the token. The request's path is replaced with the webhook's; its method,
+headers, query, and body are kept:
+
+```go
+hook, err := w.WaitForHook(ctx, run)
+if err != nil {
+	t.Fatal(err)
+}
+
+request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"paid":true}`))
+response := w.ResumeWebhook(hook.Token, request)
+if response.StatusCode != http.StatusAccepted {
+	t.Fatalf("status = %d", response.StatusCode)
+}
+```
+
+## Event log
+
+`w.Events(ctx, run)` returns the run's whole event log, oldest first, with the
+events' data, to check what the run recorded.
 
 ## Streams
 
 Readers block until data arrives, which synctest treats as waiting, so a test
-can read a run's stream to the end while the run sleeps between writes:
+can read a run's stream to the end while the run sleeps between writes. A
+reader at the tail reads the database every 100ms, so keep those sleeps short:
 
 ```go
-reader, err := run.Reader(ctx, workflow.ReaderOption{Name: "progress"})
+reader, err := run.Reader(ctx, workflow.ReaderOptions{Name: "progress"})
 if err != nil {
 	t.Fatal(err)
 }
@@ -167,14 +251,13 @@ progress, err := io.ReadAll(reader) // returns once the stream is closed
 
 ## Testing HTTP handlers
 
-Wrap your handlers with `workflow.Middleware` and the test World's client:
+Wrap your handlers with `workflow.Middleware` and the World:
 
 ```go
 synctest.Test(t, func(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(flows.GenerateReport)))
-	defer world.Close()
+	w := workflowtest.New(t)
 
-	handler := workflow.Middleware(routes(), workflow.NewClient(world))
+	handler := workflow.Middleware(routes(), w)
 	request := httptest.NewRequest(http.MethodPost, "/reports", strings.NewReader(`{"topic":"go"}`))
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
@@ -184,35 +267,6 @@ synctest.Test(t, func(t *testing.T) {
 `httptest.NewRecorder` works in the bubble. Avoid a real `httptest.Server`
 there: synctest doesn't count a goroutine blocked on network I/O as waiting, so
 the fake clock can stall.
-
-## Stepping through deliveries
-
-To inspect each delivery the runtime would make, use `testworld.NewManual`. It
-records deliveries without executing them, so the test executes and
-acknowledges them one at a time:
-
-```go
-runners := worlds.Runners(workflow.Use(flows.GenerateReport))
-world := testworld.NewManual(runners)
-runtime := core.NewRuntime(world)
-
-// ... start a run ...
-
-for _, message := range world.QueuedMessages() {
-	if err := runtime.Execute(ctx, runners, message.Input); err != nil {
-		t.Fatal(err)
-	}
-
-	// Acknowledge the delivery.
-	if err := world.Acknowledge(ctx, message.ID); err != nil {
-		t.Fatal(err)
-	}
-}
-```
-
-`world.Queued()` returns just the inputs of pending deliveries. A timer's
-delivery still checks its due time on replay, so executing it early does not
-skip the wait. Use synctest for that.
 
 ## Testing step functions
 

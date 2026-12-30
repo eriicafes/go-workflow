@@ -2,6 +2,7 @@ package devalue
 
 import (
 	"bytes"
+	"context"
 	"encoding"
 	"encoding/json"
 	"fmt"
@@ -16,11 +17,29 @@ import (
 	"github.com/eriicafes/go-workflow/internal/sdkerror"
 )
 
-// decoder decodes nodes into Go values.
-type decoder struct{}
+// decoder decodes nodes into Go values. A node that stands for one
+// object (an object or array of the payload, or a value the
+// native core handed over with a token) decodes into one Go value wherever
+// it recurs where the Go type is a pointer, map or slice, so values the
+// payload shares are shared.
+type decoder struct {
+	ctx        context.Context
+	identities *Identities
+	decoded    map[decodedKey]reflect.Value
+}
 
-func (d decoder) writeNodeJSON(buffer *bytes.Buffer, node any) error {
-	switch value := node.(type) {
+// decodedKey is a node decoded into a Go type.
+type decodedKey struct {
+	node any
+	t    reflect.Type
+}
+
+func newDecoder(ctx context.Context) *decoder {
+	return &decoder{ctx: ctx, identities: identitiesOf(ctx), decoded: map[decodedKey]reflect.Value{}}
+}
+
+func (d *decoder) writeNodeJSON(buffer *bytes.Buffer, node any) error {
+	switch value := unwrap(node).(type) {
 	case nil, Undefined:
 		buffer.WriteString("null")
 		return nil
@@ -78,18 +97,88 @@ func (d decoder) writeNodeJSON(buffer *bytes.Buffer, node any) error {
 }
 
 // decodeNode stores node in v.
-func (d decoder) decodeNode(node any, v reflect.Value) error {
+func (d *decoder) decodeNode(node any, v reflect.Value) error {
 	if _, ok := node.(Undefined); ok {
 		return nil
 	}
-	if v.Kind() != reflect.Pointer && v.CanAddr() && v.Addr().Type().Implements(payloadUnmarsh) {
-		return v.Addr().Interface().(Unmarshaler).UnmarshalPayload(func(target any) error {
+	frozenNode, isFrozen := node.(*frozen)
+	if isFrozen && v.CanAddr() {
+		if target, ok := v.Addr().Interface().(FrozenUnmarshaler); ok {
+			return target.UnmarshalFrozen(frozenNode.token, func(target any) error {
+				pointer := reflect.ValueOf(target)
+				if pointer.Kind() != reflect.Pointer || pointer.IsNil() {
+					return fmt.Errorf("workflow: decode payload into non-pointer %T", target)
+				}
+				return d.decodeNode(frozenNode.value, pointer.Elem())
+			})
+		}
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice:
+		if identity, ok := nodeIdentity(node); ok {
+			key := decodedKey{identity, v.Type()}
+			if decoded, ok := d.decoded[key]; ok {
+				v.Set(decoded)
+				return nil
+			}
+			if err := d.decodeValue(unwrap(node), v); err != nil {
+				return err
+			}
+			decoded := reflect.New(v.Type()).Elem()
+			decoded.Set(v)
+			d.decoded[key] = decoded
+			if isFrozen {
+				d.identities.add(v, frozenNode.token)
+			}
+			return nil
+		}
+	}
+	return d.decodeValue(unwrap(node), v)
+}
+
+// nodeIdentity returns what makes node one object: a frozen
+// node or an object by its address, and a non-empty array by its items'.
+func nodeIdentity(node any) (any, bool) {
+	switch node := node.(type) {
+	case *frozen, *Object:
+		return node, true
+	case []any:
+		if len(node) > 0 {
+			return &node[0], true
+		}
+	}
+	return nil, false
+}
+
+// decodeValue stores node, which a frozen node does not wrap, in v.
+func (d *decoder) decodeValue(node any, v reflect.Value) error {
+	if _, ok := node.(Undefined); ok {
+		return nil
+	}
+	if v.Kind() != reflect.Pointer && v.CanAddr() {
+		decode := func(target any) error {
 			pointer := reflect.ValueOf(target)
 			if pointer.Kind() != reflect.Pointer || pointer.IsNil() {
 				return fmt.Errorf("workflow: decode payload into non-pointer %T", target)
 			}
 			return d.decodeNode(node, pointer.Elem())
-		})
+		}
+		switch target := v.Addr().Interface().(type) {
+		case ContextUnmarshaler:
+			return target.UnmarshalPayloadContext(d.ctx, decode)
+		case Unmarshaler:
+			return target.UnmarshalPayload(decode)
+		}
+	}
+	if v.Kind() == reflect.Interface && node != nil {
+		if newValue, ok := interfaces.Load(v.Type()); ok {
+			value := reflect.ValueOf(newValue.(func() any)())
+			if err := d.decodeNode(node, value.Elem()); err != nil {
+				return err
+			}
+			v.Set(value)
+			return nil
+		}
 	}
 	if node == nil {
 		switch v.Kind() {
@@ -341,12 +430,33 @@ func decodeTime(node any, v reflect.Value) error {
 	if text == "." {
 		return fmt.Errorf("%w: invalid Date", ErrInvalid)
 	}
-	parsed, err := time.Parse(time.RFC3339Nano, text)
+	parsed, err := parseDate(text)
 	if err != nil {
 		return fmt.Errorf("%w: Date: %v", ErrInvalid, err)
 	}
 	v.Set(reflect.ValueOf(parsed))
 	return nil
+}
+
+// parseDate reads a Date's text, including the signed six-digit years
+// used for years outside 0 to 9999.
+func parseDate(text string) (time.Time, error) {
+	if text == "" || (text[0] != '+' && text[0] != '-') {
+		return time.Parse(time.RFC3339Nano, text)
+	}
+	if len(text) < 7 {
+		return time.Time{}, fmt.Errorf("cannot parse %q", text)
+	}
+	year, err := strconv.Atoi(text[:7])
+	if err != nil {
+		return time.Time{}, fmt.Errorf("cannot parse %q: %v", text, err)
+	}
+	// A leap year holds every month and day a Date can have.
+	parsed, err := time.Parse(time.RFC3339Nano, "2000"+text[7:])
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Date(year, parsed.Month(), parsed.Day(), parsed.Hour(), parsed.Minute(), parsed.Second(), parsed.Nanosecond(), time.UTC), nil
 }
 
 func decodeBigInt(node any) (*big.Int, error) {
@@ -399,7 +509,7 @@ func decodeHeaders(node any) (http.Header, error) {
 	return header, nil
 }
 
-func (d decoder) decodeMap(node any, v reflect.Value) error {
+func (d *decoder) decodeMap(node any, v reflect.Value) error {
 	t := v.Type()
 	if v.IsNil() {
 		v.Set(reflect.MakeMap(t))
@@ -443,7 +553,7 @@ func (d decoder) decodeMap(node any, v reflect.Value) error {
 	return fmt.Errorf("%w: cannot decode %s into %s", ErrInvalid, NodeKind(node), t)
 }
 
-func (d decoder) decodeMapKey(key string, v reflect.Value) error {
+func (d *decoder) decodeMapKey(key string, v reflect.Value) error {
 	if v.Kind() == reflect.String {
 		v.SetString(key)
 		return nil
@@ -456,9 +566,9 @@ func (d decoder) decodeMapKey(key string, v reflect.Value) error {
 
 // nodeAny returns node as the Go value an any holds: objects as
 // map[string]any, arrays as []any, numbers as float64, and the mapped
-// JavaScript types as their Go types.
-func (d decoder) nodeAny(node any) (any, error) {
-	switch value := node.(type) {
+// devalue types as their Go types.
+func (d *decoder) nodeAny(node any) (any, error) {
+	switch value := unwrap(node).(type) {
 	case nil, Undefined:
 		return nil, nil
 	case bool, string:

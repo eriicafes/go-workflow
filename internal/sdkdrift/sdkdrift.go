@@ -20,10 +20,10 @@ import (
 
 // Source is an upstream repository whose tests go-workflow accounts for.
 type Source struct {
-	// Repository names the upstream repository, and Env the environment
-	// variable that holds the path of its checkout.
+	// Repository names the upstream repository.
 	Repository string
-	Env        string
+	// Env is the environment variable that holds the path of its checkout.
+	Env string
 	// Comment is the label of the comments that name its ported tests, as
 	// in `// <Comment>: <file> > <test name>`.
 	Comment string
@@ -80,8 +80,9 @@ type Skip struct {
 	// name or a prefix of it ending at a describe block.
 	Target string
 	Reason string
-	// File and Line are where the skip is written.
+	// File is the file the skip is written in.
 	File string
+	// Line is the line the skip is written on.
 	Line int
 }
 

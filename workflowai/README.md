@@ -62,17 +62,17 @@ type ChatResult struct {
 }
 ```
 
-### Write the runner
+### Write the workflow
 
-Build the model and the agent in the runner, and call `Stream`, which writes
+Build the model and the agent in the workflow, and call `Stream`, which writes
 the response to the run's default stream. A tool whose `Execute` is
 `ExecuteStep(fn)` runs `fn` as a durable step, like an AI SDK tool whose
 `execute` is marked `'use step'`, and `NeedsApproval` pauses the turn
 until the user approves the call.
 
 ```go
-// workflows/flows/chat.go
-package flows
+// workflows/agent.go
+package workflows
 
 import (
 	"context"
@@ -80,23 +80,22 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/providers/gateway"
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/workflowai"
-
-	"example.com/app/workflows"
 )
 
-func Chat(ctx context.Context, input workflows.Chat) (workflows.ChatResult, error) {
+//use:workflow
+func chat(ctx context.Context, input Chat) (ChatResult, error) {
 	// The AI Gateway provider reads its key from AI_GATEWAY_API_KEY.
 	gw, err := gateway.New(gateway.Config{})
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 	model, err := gw.LanguageModel("anthropic/claude-sonnet-5.5")
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 	messages, err := workflowai.ConvertToModelMessages(ctx, input.Messages)
 	if err != nil {
-		return workflows.ChatResult{}, err
+		return ChatResult{}, err
 	}
 
 	agent := workflowai.NewWorkflowAgent(workflowai.WorkflowAgentOptions{
@@ -118,7 +117,7 @@ func Chat(ctx context.Context, input workflows.Chat) (workflows.ChatResult, erro
 	result, err := agent.Stream(ctx, workflowai.CallOptions{
 		Messages: messages,
 	})
-	return workflows.ChatResult{Messages: result.Messages}, err
+	return ChatResult{Messages: result.Messages}, err
 }
 
 type flightSearch struct {
@@ -127,6 +126,7 @@ type flightSearch struct {
 	Date        string `json:"date"`
 }
 
+//use:step
 func searchFlights(ctx context.Context, search flightSearch) ([]Flight, error) {
 	return flightAPI.Search(ctx, search)
 }
@@ -136,6 +136,7 @@ type booking struct {
 	PassengerName string `json:"passengerName"`
 }
 
+//use:step
 func bookFlight(ctx context.Context, input booking) (Confirmation, error) {
 	// The step ID stays the same when the step is retried, so the booking
 	// API can use it to book only once.
@@ -145,14 +146,15 @@ func bookFlight(ctx context.Context, input booking) (Confirmation, error) {
 
 A tool's input schema comes from its step function's input type, derived when
 the agent first sends the tool to the model. `ExecuteStep` suits slow work,
-since steps past the inline limit run on other workers. `ExecuteInlineStep`
-runs short work as an inline step that never goes through the queue, and
-`ExecuteFunc` runs tools that combine several operations or wait durably. Register the runner like any
-other with `workflow.Use(flows.Chat)`.
+since steps past the inline limit run on other workers, and `ExecuteFunc`
+runs tools that combine several operations or wait durably. Mark the workflow
+like any other with `//use:workflow`, and each tool's step with
+`//use:step`, so the `workflow` command registers them and `workflow.Registered()`
+holds them; workflowai registers its own steps.
 
-Every replay and step delivery runs the runner again and builds a new model, so
+Every replay and step delivery runs the workflow again and builds a new model, so
 the model is never serialized or stored. Building clients and models in the
-runner is fine as long as building does no I/O. Values read while building,
+workflow is fine as long as building does no I/O. Values read while building,
 such as a key from the environment, are read again on every replay and
 delivery, so rotated credentials are picked up. Credentials that need I/O to
 fetch belong in a provider that resolves them per request, inside the model
@@ -211,7 +213,7 @@ func routes(mux *http.ServeMux) {
 }
 
 func streamRun(w http.ResponseWriter, r *http.Request, runID string, uiStartIndex int) {
-	run, err := workflow.Get[workflows.ChatResult](r.Context(), runID)
+	run, err := workflow.GetRun[workflows.ChatResult](r.Context(), runID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -1,15 +1,15 @@
-// Package workflow runs durable workflows whose runners are ordinary Go
+// Package workflow runs durable workflows whose workflow functions are ordinary Go
 // functions.
 //
-// # Workflows and runners
+// # Workflows and workflow functions
 //
 // A workflow is a struct type that embeds Struct[Out], or has its own
 // Workflow(Out) method, to declare the workflow's output. Its package path and
 // type name are the workflow name, and a value of it is the input of a run, so
 // code can Start a workflow from the type alone.
 //
-// A runner executes the workflow. It is a function func(context.Context, In)
-// (Out, error) registered with Use, and it calls steps through Step,
+// A workflow function executes the workflow. It is a function func(context.Context, In)
+// (Out, error) registered with Register, and it calls steps through Step,
 // Background, Map, and All. Steps do the real work and side effects.
 //
 // # Runs
@@ -18,12 +18,12 @@
 // recorded in a World, the backend that stores its history, queues its
 // deliveries, and holds its streams.
 //
-// A run executes in one of two contexts. In workflow context, the runner's own
-// code executes as a flow, which replays the runner from the beginning, records
-// the operations it starts (steps, timers, hooks, webhooks, and child runs),
-// queues the steps it needs, and records the run's result once the runner
-// returns. In step context, a step function executes as a step, which replays
-// the runner up to that step and calls the step function.
+// A run executes in one of two contexts. In workflow context, the workflow's own
+// code executes as a flow, which replays the workflow from the beginning, records
+// the steps, timers, hooks, webhooks, and child runs it starts, queues the
+// steps it needs, and records the run's result once the workflow returns. In
+// step context, a step function executes as a step, which replays the
+// workflow up to that step and calls the step function.
 //
 // # Replay
 //
@@ -31,15 +31,16 @@
 // recorded result instead of running it again, and awaiting a promise that has
 // not settled suspends the run until it does.
 //
-// A runner must therefore be deterministic. It does side effects only through
+// A workflow must therefore be deterministic. It does side effects only through
 // steps and reads time only through Now. Steps may retry and are executed at
 // least once, so step functions should be idempotent. Package check reports
-// runners that break these rules.
+// workflow functions that break these rules.
 //
-// # Clients
+// # Using a World
 //
-// Code outside a run uses a Client, carried in a context by NewContext or
-// Middleware, to start, read, cancel, and resume runs.
+// Code outside a run uses a World, carried in a context by NewContext or
+// Middleware, to start, read, cancel, and resume runs. An app that can't hold
+// the World itself uses one another process serves (package remoteworld).
 package workflow
 
 import (
@@ -48,43 +49,41 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/devalue"
-	"github.com/eriicafes/go-workflow/internal/envelope"
+	"github.com/eriicafes/go-workflow/internal/stream"
 	"github.com/oklog/ulid/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/propagation"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-type (
-	// World is the backend a run is recorded in. It provides storage, a
-	// delivery queue, and streams.
-	World = worlds.World
-	// Client is the API for starting, reading, cancelling, and resuming runs,
-	// and for reading and writing their streams, from outside a run.
-	Client = worlds.Client
-)
+// World is the backend a run is recorded in. It provides storage, a delivery
+// queue, and streams.
+type World = worlds.World
 
-// NewClient returns a Client that calls world directly, in the same process.
-func NewClient(world World) Client { return worlds.NewClient(world) }
+// Struct declares a workflow's output type when embedded in the workflow
+// struct, in place of writing its Workflow(Out) method:
+//
+//	type GenerateReport struct {
+//		workflow.Struct[GenerateReportResult]
+//		Topic string
+//	}
+//
+// It has no fields, so it adds nothing to the workflow's JSON input. The
+// whole struct is the workflow's one argument.
+type Struct[Out any] struct{}
 
-// NewHTTPClient returns a Client that calls a World served by
-// worlds.HTTPHandler. endpoint is the absolute URL of the server followed by
-// the handler's prefix, such as http://worker:8081/v1/workflow. It panics when
-// endpoint is not an absolute HTTP URL. Requests use the last of clients, or
-// http.DefaultClient when none is given.
-func NewHTTPClient(endpoint string, clients ...*http.Client) Client {
-	return worlds.NewHTTPClient(endpoint, clients...)
-}
+// Workflow declares Out as the output of the workflow that embeds Struct.
+func (Struct[Out]) Workflow(Out) {}
 
 // Status is the state of a run or step.
 type Status = worlds.Status
@@ -102,29 +101,28 @@ const (
 	StatusCancelled = worlds.StatusCancelled
 )
 
-// clientWait bounds each blocking client call that Run.Value and stream
+// worldWait bounds each blocking World call that Run.Value and stream
 // readers make. It is long so that waiting is one blocking call rather than a
-// series of short polls, which also lets testing/synctest advance its fake
-// clock to the next timer. The HTTP client caps it per request.
-const clientWait = time.Hour
+// series of short polls.
+const worldWait = time.Hour
 
 // Run is a handle to a run of a workflow whose output type is Out. Start and
-// Get return one. A Run has an independent lifetime; use Cancel to cancel it.
+// Get return one. A Run has an independent lifetime. Use Cancel to cancel it.
 //
 // A Run started in workflow context is a child run. In workflow context, every
 // Run method reads or changes the run in an inline step and replay returns the
-// recorded result. Value and ReturnValue wait for the run to finish; see
-// ReturnValue. These inline steps do not inherit managed context cancellation.
+// recorded result. These inline steps do not inherit managed context
+// cancellation.
 type Run[Out any] struct {
-	id     worlds.RunID
-	client Client
+	id    worlds.RunID
+	world World
 	// parent is the run that started this one in workflow context, which
 	// waits for it through its child-run completion hook.
 	parent worlds.RunID
-	// returned is the promise ReturnValue returned for a child run in the
-	// execution returnedIn.
-	returned   *Result[Out]
-	returnedIn *core.Execution
+	// returned is the promise ReturnValue returned for a child run.
+	returned *Result[Out]
+	// returnedIn is the execution returned belongs to.
+	returnedIn *runtime.Execution
 }
 
 // ID returns the run ID.
@@ -133,111 +131,172 @@ func (r *Run[Out]) ID() string { return string(r.id) }
 // Status returns the current status of the run. It returns
 // worlds.ErrRunNotFound when the run does not exist.
 func (r *Run[Out]) Status(ctx context.Context) (Status, error) {
-	var status Status
-	var err error
-	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		status, err = InlineStep(execution.Context(), runStatus, r.id)
-	} else {
-		status, err = runStatus(NewContext(ctx, r.client), r.id)
-	}
+	status, err := runStatus(NewContext(ctx, r.world), r.id)
 	if err == nil && status == "" {
-		return "", worlds.ErrRunNotFound
+		return "", &worlds.RunNotFoundError{RunID: r.id}
 	}
 	return status, err
 }
 
-func runStatus(ctx context.Context, runID worlds.RunID) (Status, error) {
-	client, err := clientFromContext(ctx)
+var runStatus = newBuiltinStep("runStatus", func(ctx context.Context, runID worlds.RunID) (Status, error) {
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return "", err
 	}
-	run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return "", nil
 	}
 	return run.Status, err
-}
+})
 
 // Exists reports whether the run is recorded in its World.
 func (r *Run[Out]) Exists(ctx context.Context) (bool, error) {
-	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		return InlineStep(execution.Context(), runExists, r.id)
-	}
-	return runExists(NewContext(ctx, r.client), r.id)
+	return runExists(NewContext(ctx, r.world), r.id)
 }
 
-func runExists(ctx context.Context, runID worlds.RunID) (bool, error) {
-	client, err := clientFromContext(ctx)
+var runExists = newBuiltinStep("runExists", func(ctx context.Context, runID worlds.RunID) (bool, error) {
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return false, err
 	}
-	_, err = client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	_, err = world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return false, nil
 	}
 	return err == nil, err
-}
+})
 
 // WorkflowName returns the name of the workflow the run executes. It returns
 // worlds.ErrRunNotFound when the run does not exist.
 func (r *Run[Out]) WorkflowName(ctx context.Context) (string, error) {
-	var name string
-	var err error
-	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		name, err = InlineStep(execution.Context(), runWorkflowName, r.id)
-	} else {
-		name, err = runWorkflowName(NewContext(ctx, r.client), r.id)
-	}
+	name, err := runWorkflowName(NewContext(ctx, r.world), r.id)
 	if err == nil && name == "" {
-		return "", worlds.ErrRunNotFound
+		return "", &worlds.RunNotFoundError{RunID: r.id}
 	}
 	return name, err
 }
 
-func runWorkflowName(ctx context.Context, runID worlds.RunID) (string, error) {
-	client, err := clientFromContext(ctx)
+// CreatedAt returns when the run was created. It returns
+// worlds.ErrRunNotFound when the run does not exist.
+func (r *Run[Out]) CreatedAt(ctx context.Context) (time.Time, error) {
+	times, err := r.times(ctx)
+	return times.CreatedAt, err
+}
+
+// StartedAt returns when the run started, or nil before it starts. It
+// returns worlds.ErrRunNotFound when the run does not exist.
+func (r *Run[Out]) StartedAt(ctx context.Context) (*time.Time, error) {
+	times, err := r.times(ctx)
+	return times.StartedAt, err
+}
+
+// CompletedAt returns when the run finished, or nil before it finishes. It
+// returns worlds.ErrRunNotFound when the run does not exist.
+func (r *Run[Out]) CompletedAt(ctx context.Context) (*time.Time, error) {
+	times, err := r.times(ctx)
+	return times.CompletedAt, err
+}
+
+// Delete deletes the run's data as DeleteRuns does, and returns the run's
+// outcome.
+func (r *Run[Out]) Delete(ctx context.Context) (DeleteRunDataResult, error) {
+	result, err := DeleteRuns(NewContext(ctx, r.world), string(r.id))
+	if len(result.Results) == 0 {
+		return DeleteRunDataResult{}, err
+	}
+	return result.Results[0], err
+}
+
+// times reads the run's timestamps, in an inline step in workflow context.
+func (r *Run[Out]) times(ctx context.Context) (runTimesOutput, error) {
+	times, err := runTimes(NewContext(ctx, r.world), r.id)
+	if err == nil && times.CreatedAt.IsZero() {
+		return runTimesOutput{}, &worlds.RunNotFoundError{RunID: r.id}
+	}
+	return times, err
+}
+
+// runTimesOutput holds a run's timestamps. A zero CreatedAt means the run
+// does not exist.
+type runTimesOutput struct {
+	CreatedAt   time.Time  `json:"createdAt"`
+	StartedAt   *time.Time `json:"startedAt,omitempty"`
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+}
+
+var runTimes = newBuiltinStep("runTimes", func(ctx context.Context, runID worlds.RunID) (runTimesOutput, error) {
+	world, err := worldFromContext(ctx)
+	if err != nil {
+		return runTimesOutput{}, err
+	}
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	if errors.Is(err, worlds.ErrRunNotFound) {
+		return runTimesOutput{}, nil
+	}
+	return runTimesOutput{CreatedAt: run.CreatedAt, StartedAt: run.StartedAt, CompletedAt: run.CompletedAt}, err
+})
+
+var runWorkflowName = newBuiltinStep("runWorkflowName", func(ctx context.Context, runID worlds.RunID) (string, error) {
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return "", err
 	}
-	run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 	if errors.Is(err, worlds.ErrRunNotFound) {
 		return "", nil
 	}
 	return run.WorkflowName, err
-}
+})
 
-// WakeOptions holds the options to WakeUp.
-type WakeOptions struct {
+// StopSleepOptions holds the options to WakeUp.
+type StopSleepOptions struct {
 	// CorrelationIDs limits WakeUp to the waits with these IDs. When empty,
 	// WakeUp settles every pending wait in the run.
 	CorrelationIDs []string
 }
 
+// StopSleepResult is the result of WakeUp: StoppedCount is the number of
+// timers it completed.
+type StopSleepResult struct {
+	StoppedCount int
+}
+
 // WakeUp settles the run's pending timers early. It queues a delivery of the
-// run that completes them before it resumes the run, and returns the number
+// run that completes them before it resumes the run, and reports the number
 // of timers that delivery completes. Waking a deadline timer triggers its
 // cancellation continuation.
-func (r *Run[Out]) WakeUp(ctx context.Context, options ...WakeOptions) (int, error) {
-	option := WakeOptions{}
+func (r *Run[Out]) WakeUp(ctx context.Context, options ...StopSleepOptions) (StopSleepResult, error) {
+	option := StopSleepOptions{}
 	if len(options) != 0 {
 		option = options[len(options)-1]
 	}
-	if execution, ok := workflowExecutionFromContext(ctx); ok {
+	ctx = NewContext(ctx, r.world)
+	input := runWakeInput{RunID: r.id, CorrelationIDs: option.CorrelationIDs}
+	if _, ok := workflowExecutionFromContext(ctx); ok {
 		// Record which waits to wake before waking them, so a retried wake
 		// does not reach waits the run created since.
-		waitIDs, err := InlineStep(execution.Context(), runPendingWaits, worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
+		waitIDs, err := runPendingWaits(ctx, input)
 		if err != nil || len(waitIDs) == 0 {
-			return 0, err
+			return StopSleepResult{}, err
 		}
-		return InlineStep(execution.Context(), runWakeUp, worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: waitIDs})
+		input.CorrelationIDs = waitIDs
 	}
-	return runWakeUp(NewContext(ctx, r.client), worlds.ClientRunsWakeInput{RunID: r.id, CorrelationIDs: option.CorrelationIDs})
+	stopped, err := runWakeUp(ctx, input)
+	return StopSleepResult{StoppedCount: stopped}, err
+}
+
+// runWakeInput is the input of the steps that wake a run: the run and the
+// waits to complete, or every pending one.
+type runWakeInput struct {
+	RunID          worlds.RunID
+	CorrelationIDs []string
 }
 
 // runPendingWaits returns the pending waits of input.RunID that WakeUp would
 // wake, in workflow context, where the run is in the execution's World.
-func runPendingWaits(ctx context.Context, input worlds.ClientRunsWakeInput) ([]string, error) {
-	execution, ok := core.ExecutionFromContext(ctx)
+var runPendingWaits = newBuiltinStep("runPendingWaits", func(ctx context.Context, input runWakeInput) ([]string, error) {
+	execution, ok := runtime.ExecutionFromContext(ctx)
 	if !ok {
 		return nil, ErrNoWorkflow
 	}
@@ -252,15 +311,15 @@ func runPendingWaits(ctx context.Context, input worlds.ClientRunsWakeInput) ([]s
 		}
 	}
 	return selected, nil
-}
+})
 
-func runWakeUp(ctx context.Context, input worlds.ClientRunsWakeInput) (int, error) {
-	client, err := clientFromContext(ctx)
+var runWakeUp = newBuiltinStep("runWakeUp", func(ctx context.Context, input runWakeInput) (int, error) {
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return client.RunsWake(ctx, input)
-}
+	return worlds.WakeRun(ctx, world, input.RunID, input.CorrelationIDs)
+})
 
 // Value returns the output of the run once it has finished. It returns a
 // *RunFailedError, wrapping the run's error as an *Error, when the run
@@ -275,7 +334,7 @@ func (r *Run[Out]) Value(ctx context.Context) (Out, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
 		return r.ReturnValue(ctx).Value(ctx)
 	}
-	run, err := waitForRun(NewContext(ctx, r.client), r.id)
+	run, err := waitForRun(NewContext(ctx, r.world), r.id)
 	return r.output(ctx, run, err)
 }
 
@@ -284,47 +343,50 @@ func (r *Run[Out]) Value(ctx context.Context) (Out, error) {
 // is first awaited. Outside workflow context, the promise fails with
 // ErrNoWorkflow.
 //
-// For a child run this run started, the run suspends on a system hook, its
-// child-run completion hook, which every child resumes when it finishes, so
-// waiting holds no worker and ends as soon as the child finishes. All the
-// children share the hook, and children awaited together, such as with
-// JoinOk, are read together. A timer reads them again after 5 minutes,
-// doubling up to 6 hours, in case a resume was lost. The child's output is
-// then read in an inline step. Repeated calls for a child return the same
-// promise.
+// For a child run this run started, the run suspends on its child-run
+// completion hook, which every child resumes when it finishes, so waiting
+// holds no worker and ends as soon as the child finishes. Children awaited
+// together, such as with JoinOk, are read together. Repeated calls for a
+// child return the same promise.
 //
 // For any other run, an inline step waits for the run to finish.
 func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 	execution, ok := workflowExecutionFromContext(ctx)
 	if !ok {
-		return &Result[Out]{err: ErrNoWorkflow}
+		return &Result[Out]{err: noWorkflow("Run.ReturnValue", inWorkflowCode)}
 	}
 	child := r.parent != "" && r.parent == execution.Run().RunID
 	if child && r.returned != nil && r.returnedIn == execution {
 		return r.returned
 	}
-	var released func() bool
-	var read *Result[worlds.Run]
+	// The await starts when the promise is first awaited.
+	var awaitID string
+	var awaitErr error
+	awaited := false
 	result := &Result[Out]{}
 	result.settled = func() bool {
-		if read == nil {
-			if child {
-				if released == nil {
-					released = core.AwaitChildRun(execution, r.id, readFinishedRuns)
-				}
-				if !released() {
-					return false
-				}
-			}
-			read = InlineBackground(execution.Context(), waitForRun, r.id)
-			result.id = read.id
+		if !awaited {
+			awaited = true
+			awaitID, awaitErr = runtime.AwaitChildRun(execution, r.id, child)
+			result.id = awaitID
 		}
-		settled, _, _ := read.done(ctx)
-		return settled
+		return awaitErr != nil || execution.Settled(awaitID)
 	}
 	result.outcome = func() (Out, error) {
-		run, err := read.Value(ctx)
-		return r.output(ctx, run, err)
+		var value Out
+		if awaitErr != nil {
+			return value, awaitErr
+		}
+		text, err := runtime.ChildRunOutcome(execution, awaitID)
+		if err != nil {
+			return value, err
+		}
+		// Readers and writers in the output read and write the run's
+		// streams.
+		if err := devalue.UnmarshalContext(withStreamRun(ctx, r.world, r.id), text, &value); err != nil {
+			return value, fmt.Errorf("workflow: decode run output: %w", err)
+		}
+		return value, nil
 	}
 	if child {
 		r.returned, r.returnedIn = result, execution
@@ -335,41 +397,57 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 // output returns the output of run, as waitForRun returned it with err.
 func (r *Run[Out]) output(ctx context.Context, run worlds.Run, err error) (Out, error) {
 	var zero Out
-	switch {
-	case err != nil:
-		return zero, err
-	case run.RunID == "":
-		return zero, worlds.ErrRunNotFound
-	case run.Status != worlds.StatusCancelled && worlds.RunDataExpired(run, time.Now()):
-		return zero, &RunExpiredError{RunID: run.RunID, RunStatus: run.Status, ExpiredAt: *run.ExpiredAt}
-	}
-	keys, err := r.client.RunKeys(ctx, worlds.RunKeysInput{RunID: run.RunID, DeploymentID: run.DeploymentID})
 	if err != nil {
 		return zero, err
+	}
+	text, err := finishedRunOutput(ctx, r.world, run)
+	if err != nil {
+		return zero, err
+	}
+	// Readers and writers in the output read and write the run's streams.
+	if err := devalue.UnmarshalContext(withStreamRun(ctx, r.world, run.RunID), text, &zero); err != nil {
+		return zero, fmt.Errorf("workflow: decode run output: %w", err)
+	}
+	return zero, nil
+}
+
+// finishedRunOutput returns the output of run, a run waitForRun returned, as
+// devalue text, or its *RunFailedError, *RunCancelledError or
+// *RunExpiredError, or worlds.ErrRunNotFound for the zero Run.
+func finishedRunOutput(ctx context.Context, world World, run worlds.Run) ([]byte, error) {
+	switch {
+	case run.RunID == "":
+		return nil, worlds.ErrRunNotFound
+	case run.Status != worlds.StatusCancelled && worlds.RunDataExpired(run, time.Now()):
+		return nil, &RunExpiredError{RunID: run.RunID, RunStatus: run.Status, ExpiredAt: *run.ExpiredAt}
+	}
+	keys, err := worlds.RunKeysFor(ctx, world, run.RunID, run.DeploymentID)
+	if err != nil {
+		return nil, err
 	}
 	switch {
 	case run.Status == worlds.StatusCompleted:
 	case len(run.Error) != 0:
-		return zero, &RunFailedError{RunID: run.RunID, ErrorCode: run.ErrorCode, Cause: worlds.DecodeErrorPayload(run.Error, keys)}
+		return nil, &RunFailedError{RunID: run.RunID, ErrorCode: run.ErrorCode, Cause: worlds.DecodeErrorPayload(run.Error, keys)}
 	default:
-		return zero, &RunCancelledError{RunID: run.RunID}
+		return nil, &RunCancelledError{RunID: run.RunID}
 	}
-	if err := worlds.DecodePayload(run.Output, keys, &zero); err != nil {
-		return zero, fmt.Errorf("workflow: decode run output: %w", err)
+	if len(run.Output) == 0 {
+		return []byte("[-1]"), nil
 	}
-	return zero, nil
+	return worlds.OpenPayload(run.Output, keys)
 }
 
 // waitForRun waits for runID to finish and returns it without its input, or
 // the zero Run when it does not exist. The returned run keeps ExpiredAt only
 // once it has passed, so a replay of the step reaches the same answer later.
 func waitForRun(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
-	client, err := clientFromContext(ctx)
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return worlds.Run{}, err
 	}
 	for {
-		run, err := client.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: clientWait})
+		run, err := world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: worldWait})
 		switch {
 		case errors.Is(err, worlds.ErrRunNotFound):
 			return worlds.Run{}, nil
@@ -392,11 +470,72 @@ func waitForRun(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
 	}
 }
 
-// readFinishedRuns is the inline step that reports which of runIDs have
-// finished, in their order. A run that cannot be found is reported as
-// finished, so reading its output reports it.
+// readReturnValue is the built-in step the native core reads an awaited
+// run's value with, as the Workflow SDK's returnValue step does: it waits
+// for the run as waitForRun does and returns its output, or fails for good
+// with the run's *RunFailedError, *RunCancelledError or *RunExpiredError,
+// or with worlds.ErrRunNotFound. The readers its output holds of the run's
+// streams name copies of them in the step's run, as the SDK's step returns
+// the run's ReadableStreams.
+func readReturnValue(ctx context.Context, input []byte) ([]byte, error) {
+	runID, err := readReturnValueRun(input)
+	if err != nil {
+		return nil, worlds.FatalError{Cause: fmt.Errorf("workflow: decode step input: %w", err)}
+	}
+	run, err := waitForRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	world, err := worldFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	text, err := finishedRunOutput(ctx, world, run)
+	if errors.Is(err, worlds.ErrRunNotFound) {
+		return nil, worlds.FatalError{Cause: err}
+	}
+	if err != nil || run.Status != worlds.StatusCompleted {
+		return nil, err
+	}
+	execution, ok := stepExecutionFromContext(ctx)
+	if !ok {
+		return nil, ErrNoWorkflow
+	}
+	streams := &payloadStreams{runID: execution.Run().RunID}
+	copied, err := copyStreams(ctx, text, runStream{world: world, runID: run.RunID, deploymentID: run.DeploymentID}, streams)
+	if err != nil {
+		return nil, err
+	}
+	return copied, spawnStepStreams(ctx, execution, streams)
+}
+
+// readReturnValueRun returns the run a readReturnValue input names: the
+// runId of the Run instance that is its thisVal, as the Workflow SDK's
+// step method reads it.
+func readReturnValueRun(input []byte) (worlds.RunID, error) {
+	var instance struct {
+		ClassID string `json:"classId"`
+		Data    struct {
+			RunID worlds.RunID `json:"runId"`
+		} `json:"data"`
+	}
+	args := struct {
+		ThisVal devalue.Reduced `json:"thisVal"`
+	}{ThisVal: devalue.Reduced{Value: &instance}}
+	if err := devalue.Unmarshal(input, &args); err != nil {
+		return "", err
+	}
+	if args.ThisVal.Type != "Instance" || instance.ClassID != protocol.RunClassID || instance.Data.RunID == "" {
+		return "", fmt.Errorf("%w: the input names no %s", devalue.ErrInvalid, protocol.RunClassID)
+	}
+	return instance.Data.RunID, nil
+}
+
+// readFinishedRuns is the built-in step the native core reads which of
+// runIDs have finished with, in their order. A run that cannot be found is
+// reported as finished, so reading its output reports it.
 func readFinishedRuns(ctx context.Context, runIDs []worlds.RunID) ([]worlds.RunID, error) {
-	client, err := clientFromContext(ctx)
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +547,7 @@ func readFinishedRuns(ctx context.Context, runIDs []worlds.RunID) ([]worlds.RunI
 		wg.Go(func() {
 			limit <- struct{}{}
 			defer func() { <-limit }()
-			run, err := client.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
+			run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: runID, ResolveData: worlds.ResolveDataNone})
 			switch {
 			case errors.Is(err, worlds.ErrRunNotFound):
 				finished[i] = true
@@ -435,27 +574,23 @@ func readFinishedRuns(ctx context.Context, runIDs []worlds.RunID) ([]worlds.RunI
 // readFinishedConcurrency is how many runs readFinishedRuns reads at once.
 const readFinishedConcurrency = 20
 
-// CancelOptions configures Run.Cancel.
-type CancelOptions struct {
-	// Reason is recorded on the run's run_cancelled event as its
+// CancelRunOptions configures Run.Cancel.
+type CancelRunOptions struct {
+	// CancelReason is recorded on the run's run_cancelled event as its
 	// cancelReason, in plain text, so tools can show why the run was
 	// cancelled. It holds at most worlds.MaxCancelReasonLength characters.
-	Reason string
+	CancelReason string
 }
 
 // Cancel cancels the run. Cancelling a run that has already finished is a
 // no-op. If multiple options are passed, the last one applies.
-func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelOptions) error {
+func (r *Run[Out]) Cancel(ctx context.Context, options ...CancelRunOptions) error {
 	var reason string
 	if len(options) != 0 {
-		reason = options[len(options)-1].Reason
+		reason = options[len(options)-1].CancelReason
 	}
 	input := runCancelInput{RunID: r.id, Reason: reason}
-	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		_, err := InlineStep(execution.Context(), runCancel, input)
-		return err
-	}
-	_, err := runCancel(NewContext(ctx, r.client), input)
+	_, err := runCancel(NewContext(ctx, r.world), input)
 	return err
 }
 
@@ -468,27 +603,59 @@ type runCancelInput struct {
 
 // runCancel cancels the run input names. A run that has already finished is
 // left as it is.
-func runCancel(ctx context.Context, input runCancelInput) (struct{}, error) {
-	client, err := clientFromContext(ctx)
+var runCancel = newBuiltinStep("runCancel", func(ctx context.Context, input runCancelInput) (struct{}, error) {
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return struct{}{}, err
 	}
-	err = client.RunsCancel(ctx, worlds.ClientRunsCancelInput{RunID: input.RunID, Reason: input.Reason})
+	err = worlds.CancelRun(ctx, world, input.RunID, input.Reason)
 	if _, ok := errors.AsType[*worlds.RunExpiredError](err); ok {
 		return struct{}{}, nil
 	}
 	return struct{}{}, err
+})
+
+// CancelRunsResult is the result of CancelRuns: each run's outcome, in the
+// order asked, and a count of each outcome.
+type CancelRunsResult = worlds.RunsCancelManyResult
+
+// CancelRuns cancels one to 500 runs, using the World in ctx, with
+// CancelRunOptions.CancelReason recorded on each run_cancelled, and returns
+// each run's outcome. A run that has already finished is reported as
+// already cancelled or not cancellable. If multiple options are passed, the
+// last one applies. It uses an inline step in workflow context.
+func CancelRuns(ctx context.Context, runIDs []string, options ...CancelRunOptions) (CancelRunsResult, error) {
+	input := worlds.RunsCancelManyInput{RunIDs: make([]worlds.RunID, len(runIDs))}
+	for index, id := range runIDs {
+		input.RunIDs[index] = worlds.RunID(id)
+	}
+	if len(options) != 0 {
+		input.CancelReason = options[len(options)-1].CancelReason
+	}
+	if err := worlds.CheckCancelInput(input); err != nil {
+		return CancelRunsResult{}, err
+	}
+	return runsCancel(ctx, input)
 }
 
-// Reader returns a reader for the run's stream from ReaderOption.StartIndex,
+// runsCancel cancels the runs input names.
+var runsCancel = newBuiltinStep("runsCancel", func(ctx context.Context, input worlds.RunsCancelManyInput) (CancelRunsResult, error) {
+	world, err := worldFromContext(ctx)
+	if err != nil {
+		return CancelRunsResult{}, err
+	}
+	return worlds.CancelRuns(ctx, world, input)
+})
+
+// Reader returns a reader for the run's stream from ReaderOptions.StartIndex,
 // for step context and for use outside a run, such as a route handler. Reads
 // block until data is written and return io.EOF once the stream is closed. It
 // returns ErrNotInStep in workflow context.
-func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOption) (StreamReader, error) {
+func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOptions) (StreamReader, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return nil, ErrNotInStep
+		return nil, inWorkflow("Run.Reader")
 	}
-	return newStreamReader(ctx, r.client, r.id, readerOption(options)), nil
+	return newStreamReader(ctx, r.world, r.id, readerOption(options))
 }
 
 // Writer returns a writer for the run's stream, for step context and for use
@@ -497,56 +664,58 @@ func (r *Run[Out]) Reader(ctx context.Context, options ...ReaderOption) (StreamR
 // while CloseStream closes the stream for every writer. Writer returns
 // ErrNotInStep in workflow context, and an *EncryptionKeyLookupError, which
 // is fatal, when the run's encryption key cannot be resolved for good, such
-// as for a run that does not exist.
-func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOption) (StreamWriter, error) {
+// as for a run that does not exist. Passed to another run, the writer is
+// written by that run's steps, sealed to this run.
+func (r *Run[Out]) Writer(ctx context.Context, options ...WriterOptions) (StreamWriter, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return nil, ErrNotInStep
+		return nil, inWorkflow("Run.Writer")
 	}
-	frame, err := outsideStreamFrame(ctx, r.client, r.id)
+	frame, err := outsideStreamFrame(ctx, r.world, r.id)
 	if err != nil {
 		return nil, err
 	}
-	return newStreamWriter(ctx, r.client, r.id, writerOption(options).Name, frame)
+	name, err := worlds.UserStreamName(r.id, writerOption(options).Name)
+	if err != nil {
+		return nil, err
+	}
+	return newStreamWriter(ctx, r.world, r.id, name, frame)
 }
 
-// Use registers fn as the runner of workflow In. Pass the returned Runner to
-// worlds.Runners so the runtime can execute the workflow. The workflow name is
-// formed from the package path and type name of In (see worlds.WorkflowName). fn replays on every delivery, so it
-// must be deterministic. It does side effects only through steps and reads
-// time only through Now.
-func Use[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) worlds.Runner {
+// workflowFunction returns the WorkflowFunction that executes workflow In
+// with fn.
+func workflowFunction[In worlds.Workflow[Out], Out any](fn func(context.Context, In) (Out, error)) worlds.WorkflowFunction {
 	name := worlds.WorkflowName[In]()
-	return worlds.NewRunner(name, func(ctx context.Context, raw []byte) ([]byte, error) {
-		execution, ok := core.ExecutionFromContext(ctx)
+	return worlds.NewWorkflowFunction(name, func(ctx context.Context, raw []byte) ([]byte, error) {
+		execution, ok := runtime.ExecutionFromContext(ctx)
 		if !ok {
 			return nil, ErrNoWorkflow
 		}
-		// The input is the workflow's argument list.
-		input, err := decodeArguments[In](raw, execution.DecodePayload)
-		if err != nil {
+		// The input is the workflow's argument list, of one argument.
+		var arguments [1]In
+		if err := execution.DecodePayload(raw, &arguments); err != nil {
 			return nil, fmt.Errorf("workflow: decode %s input: %w", name, err)
 		}
-		output, err := fn(ctx, input)
+		output, err := fn(ctx, arguments[0])
 		if err != nil {
 			return nil, err
 		}
 		encoded, err := execution.EncodePayload(output)
 		if err != nil {
-			return nil, fmt.Errorf("workflow: encode %s output: %w", name, err)
+			return nil, &worlds.SerializationError{Message: "Failed to serialize workflow return value", Cause: err}
 		}
 		return encoded, nil
 	})
 }
 
-// Get returns a handle to the run with runID, using the Client in ctx. It does
-// not check that the run exists (see Run.Exists). It returns ErrNoClient when
-// ctx carries no Client and does not belong to a run.
-func Get[Out any](ctx context.Context, runID string) (*Run[Out], error) {
-	client, err := clientFromContext(ctx)
+// GetRun returns a handle to the run with runID, using the World in ctx. It
+// does not check that the run exists. It returns ErrNoWorld when ctx carries
+// no World and does not belong to a run.
+func GetRun[Out any](ctx context.Context, runID string) (*Run[Out], error) {
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &Run[Out]{id: worlds.RunID(runID), client: client}, nil
+	return &Run[Out]{id: worlds.RunID(runID), world: world}, nil
 }
 
 // Retention is how long a finished run's data is kept, as the run's
@@ -580,19 +749,14 @@ type Region = worlds.Region
 // Start without options does.
 type StartOptions struct {
 	// Deployment is the deployment the run starts on and stays pinned to.
-	// LatestDeployment starts it on the World's latest deployment, so a
-	// workflow that starts its next run before it finishes, such as a daily
-	// chain, moves to new code at that boundary instead of staying on the
-	// deployment its first run started on. Use it only for runs nothing waits
-	// on the output of, since a newer deployment may return a different
-	// output. DeploymentWithID names one. On Worlds without deployment
-	// affinity it changes nothing. The zero value is the deployment that
-	// starts the run.
+	// With LatestDeployment, a workflow that starts its next run before it
+	// finishes, such as a daily chain, moves to new code at that boundary.
+	// Use it only for runs nothing waits on the output of, since a newer
+	// deployment may return a different output. On Worlds without deployment
+	// affinity it changes nothing.
 	Deployment Deployment
-	// Retention is how long the run's data is kept after it finishes.
-	// RetainNone deletes it as soon as the run finishes, recorded as the
-	// $retention attribute, and wins over one in Attributes. The zero value,
-	// RetainDefault, leaves it to the World.
+	// Retention is how long the run's data is kept after it finishes. It is
+	// recorded as the $retention attribute and wins over one in Attributes.
 	Retention Retention
 	// Attributes are plain-text attributes set on the run as it is created,
 	// within the limits worlds.CheckAttributes enforces.
@@ -600,24 +764,43 @@ type StartOptions struct {
 	// AllowReservedAttributes permits keys in Attributes that start with "$",
 	// which are reserved for framework and library code.
 	AllowReservedAttributes bool
-	// NoArgumentCompression stores the run's input uncompressed, for input
-	// that does not compress, such as media or encrypted bytes.
-	NoArgumentCompression bool
+	// CompressArguments is whether the run's input is stored compressed. Set
+	// it to false for input that does not compress, such as media or encrypted
+	// bytes. Nil is true.
+	CompressArguments *bool
 	// Region is the region the run's data lives in and its deliveries are
 	// routed to, one of the World's regions. Only a World that implements
-	// worlds.RegionalRunIDs uses it, by tagging the run's ID; others ignore
-	// it. The zero value leaves it to the World.
+	// worlds.RegionalRunIDs uses it, and others ignore it.
 	Region Region
 	// Hook creates a hook with the run, claiming its token. When another run
 	// holds the token, Start creates no run and returns a
 	// *worlds.HookConflictError naming it. The workflow opens the hook with
 	// CreateHook and the same token. It needs a World with
-	// Capabilities().StartHook.
+	// Capabilities().AtomicStartHook.On().
 	Hook *StartHook
+	// Namespace is the queue namespace of the deployment the run starts on,
+	// such as eve, which puts its messages on the __eve_wkf_workflow_ queues.
+	// Empty uses the one WORKFLOW_QUEUE_NAMESPACE names in this process, so a
+	// caller that starts a run on another app's deployment names that app's.
+	// The run records it, so its later messages travel on it.
+	Namespace string
 	// ReplayedFromRunID is the ID of the run this run replays, wrun_ and a
 	// ULID. It is recorded in the run's ExecutionContext, so tools such as
 	// the Workflow web UI link the replay to its source.
 	ReplayedFromRunID string
+	// SpecVersion is the spec version the run is stamped with, from
+	// worlds.SpecVersionMinSupported to worlds.SpecVersionMaxSupported. Zero
+	// uses the World's.
+	SpecVersion int
+	// AllowSpeculativeDecisions is the run's own setting for speculative
+	// decisions: its orchestrators keep deciding ahead of their writes while
+	// another writer could add an event that changes the workflow's path, on
+	// a World that stores consumedThrough. Nil uses
+	// WORKFLOW_ALLOW_SPECULATIVE_DECISIONS ("1" or "true", "0" or "false")
+	// where the run starts, and a run with neither follows the variable
+	// where each delivery runs. A run that allows them records its engine,
+	// as the Workflow SDK records "node", so it keeps one.
+	AllowSpeculativeDecisions *bool
 }
 
 var errNoStartHooks = fmt.Errorf("workflow: StartOptions.Hook: the World does not create start hooks: %w", errors.ErrUnsupported)
@@ -646,6 +829,7 @@ type startSettings struct {
 	DeploymentID  string        `json:"deploymentId,omitempty"`
 	Latest        bool          `json:"latest,omitempty"`
 	Retention     string        `json:"retention,omitempty"`
+	Namespace     string        `json:"namespace,omitempty"`
 	ReplayedFrom  string        `json:"replayedFrom,omitempty"`
 	Region        Region        `json:"region,omitempty"`
 	HookToken     string        `json:"hookToken,omitempty"`
@@ -657,6 +841,10 @@ type startSettings struct {
 	NoCompression bool              `json:"noCompression,omitempty"`
 	// AllowReservedAttributes is StartOptions.AllowReservedAttributes.
 	AllowReservedAttributes bool `json:"allowReservedAttributes,omitempty"`
+	// SpecVersion is StartOptions.SpecVersion.
+	SpecVersion int `json:"specVersion,omitempty"`
+	// SpeculativeDecisions is StartOptions.AllowSpeculativeDecisions.
+	SpeculativeDecisions *bool `json:"allowSpeculativeDecisions,omitempty"`
 }
 
 // settings checks options and returns them as a start step records them.
@@ -668,15 +856,21 @@ func (options StartOptions) settings() (startSettings, error) {
 		// It names a run, so it must be shaped as a run ID.
 		rest, ok := strings.CutPrefix(id, "wrun_")
 		if _, err := ulid.ParseStrict(rest); !ok || err != nil {
-			return startSettings{}, fmt.Errorf("%w: ReplayedFromRunID %.64q is not wrun_ and a ULID", ErrInvalidStartOptions, id)
+			return startSettings{}, fmt.Errorf("%w: ReplayedFromRunID %.64q is not wrun_ and a ULID", ErrStartOptionsInvalid, id)
 		}
+	}
+	if v := options.SpecVersion; v != 0 && (v < worlds.SpecVersionMinSupported || v > worlds.SpecVersionMaxSupported) {
+		return startSettings{}, fmt.Errorf("%w: SpecVersion %d is outside %d to %d", ErrStartOptionsInvalid, v, worlds.SpecVersionMinSupported, worlds.SpecVersionMaxSupported)
+	}
+	if err := worlds.CheckQueueNamespace(worlds.QueueNamespace(options.Namespace)); err != nil {
+		return startSettings{}, fmt.Errorf("%w: %w", ErrStartOptionsInvalid, err)
 	}
 	var hookToken string
 	var hookRetention time.Duration
 	var hookMetadata []byte
 	if hook := options.Hook; hook != nil {
 		if hook.Token == "" {
-			return startSettings{}, fmt.Errorf("%w: Hook needs a token", ErrInvalidStartOptions)
+			return startSettings{}, fmt.Errorf("%w: Hook needs a token", ErrStartOptionsInvalid)
 		}
 		hookToken, hookRetention = hook.Token, hook.MinRetention
 		if hook.Metadata != nil {
@@ -690,14 +884,17 @@ func (options StartOptions) settings() (startSettings, error) {
 		DeploymentID:            options.Deployment.ID(),
 		Latest:                  options.Deployment.Latest(),
 		Retention:               options.Retention.String(),
+		Namespace:               options.Namespace,
 		ReplayedFrom:            options.ReplayedFromRunID,
 		Region:                  options.Region,
 		HookToken:               hookToken,
 		HookRetention:           hookRetention,
 		HookMetadata:            hookMetadata,
 		Attributes:              options.Attributes,
-		NoCompression:           options.NoArgumentCompression,
+		NoCompression:           options.CompressArguments != nil && !*options.CompressArguments,
 		AllowReservedAttributes: options.AllowReservedAttributes,
+		SpecVersion:             options.SpecVersion,
+		SpeculativeDecisions:    options.AllowSpeculativeDecisions,
 	}, nil
 }
 
@@ -722,11 +919,8 @@ func (settings startSettings) startHook(keys *worlds.RunKeys) (*worlds.StartHook
 	return hook, nil
 }
 
-// runExecutionContext returns the ExecutionContext of a run started from ctx
-// whose payloads are encrypted or not: the release that started it, whether
-// it is encrypted, the trace it was started in, the run it replays, and, when
-// ctx belongs to a run, that run, whose completion hook it resumes when it
-// finishes.
+// runExecutionContext returns the ExecutionContext of a run started from
+// ctx.
 func (settings startSettings) runExecutionContext(ctx context.Context, encrypted bool) map[string]any {
 	// The carrier is the trace context of ctx as the configured propagator
 	// writes it, and empty outside a trace.
@@ -738,14 +932,29 @@ func (settings startSettings) runExecutionContext(ctx context.Context, encrypted
 	}
 	executionContext := map[string]any{
 		worlds.ExecutionContextTraceCarrier:        trace,
-		worlds.ExecutionContextWorkflowCoreVersion: Version,
+		worlds.ExecutionContextWorkflowCoreVersion: protocol.WorkflowCoreVersion,
 		worlds.ExecutionContextFeatures:            map[string]any{"encryption": encrypted},
+	}
+	if namespace := worlds.QueueNamespace(settings.Namespace); namespace != "" {
+		executionContext[worlds.ExecutionContextQueueNamespace] = namespace
 	}
 	if settings.ReplayedFrom != "" {
 		executionContext[worlds.ExecutionContextReplayedFromRunID] = settings.ReplayedFrom
 	}
-	if execution, ok := core.ExecutionFromContext(ctx); ok {
+	if execution, ok := runtime.ExecutionFromContext(ctx); ok {
 		executionContext[worlds.ExecutionContextCompletionParentRunID] = string(execution.Run().RunID)
+	}
+	// The run keeps its setting for speculative decisions, and its engine
+	// with it when it allows them, as the Workflow SDK's start stamps them.
+	speculative := settings.SpeculativeDecisions
+	if speculative == nil {
+		speculative = runtime.SpeculativeDecisionsEnv()
+	}
+	if speculative != nil {
+		executionContext[worlds.ExecutionContextAllowSpeculativeDecisions] = *speculative
+		if *speculative {
+			executionContext[worlds.ExecutionContextWorkflowVM] = worlds.DefaultWorkflowVM
+		}
 	}
 	return executionContext
 }
@@ -777,7 +986,7 @@ func (settings startSettings) attributes(lineage map[string]string) map[string]s
 }
 
 // Start starts a run of workflow In with input and returns a handle to the run
-// without waiting for it. It needs only the workflow type, not its runner.
+// without waiting for it. It needs only the workflow type, not its workflow function.
 // options set its retention, attributes, and how its input is stored.
 // Attributes outside the limits of worlds.CheckAttributes return
 // worlds.ErrAttributeInvalid.
@@ -785,11 +994,11 @@ func (settings startSettings) attributes(lineage map[string]string) map[string]s
 // Called in workflow context, Start starts a child run in a step, so replay
 // returns the same run. The child run carries
 // worlds.ParentRunIDAttribute and worlds.RootRunIDAttribute. Cancellation of ctx
-// does not cancel the child; use Run.Cancel explicitly. Called elsewhere,
-// it uses the Client in ctx and returns ErrNoClient when ctx carries none.
+// does not cancel the child. Use Run.Cancel to cancel it. Called elsewhere,
+// it uses the World in ctx and returns ErrNoWorld when ctx carries none.
 func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, options ...StartOptions) (_ *Run[Out], err error) {
 	name := worlds.WorkflowName[In]()
-	client, err := clientFromContext(ctx)
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -798,44 +1007,68 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 		return nil, err
 	}
 	if execution, ok := workflowExecutionFromContext(ctx); ok {
-		if settings.HookToken != "" && !execution.World().Capabilities().StartHook {
+		if settings.HookToken != "" && !execution.World().Capabilities().AtomicStartHook.On() {
 			return nil, errNoStartHooks
 		}
-		id, err := InlineStep(execution.Context(), startChild[In], childStartInput[In]{WorkflowName: name, Input: input, Settings: settings})
+		text, err := devalue.Marshal([1]In{input})
+		if err != nil {
+			return nil, &worlds.SerializationError{Message: "Failed to serialize workflow arguments", Cause: err}
+		}
+		// The readers of this run's streams name copies the step that
+		// creates the child pipes, named from the run's seed so a replay
+		// and a retried step name the same.
+		var streams []childStream
+		text, err = renameStreams(ctx, text, execution.Run().RunID, func(ref stream.Ref) string {
+			child := childStream{Name: ref.Name, Bytes: ref.Type == stream.TypeBytes, Copy: "strm_" + execution.ULID()}
+			if ref.StartIndex != nil {
+				child.StartIndex = *ref.StartIndex
+			}
+			streams = append(streams, child)
+			return child.Copy
+		})
+		if err != nil {
+			return nil, fmt.Errorf("workflow: encode %s input: %w", name, err)
+		}
+		id, err := startChild(ctx, childStartInput{WorkflowName: name, Input: text, Streams: streams, Settings: settings})
 		if err != nil {
 			return nil, err
 		}
-		return &Run[Out]{id: id, client: client, parent: execution.Run().RunID}, nil
+		return &Run[Out]{id: id, world: world, parent: execution.Run().RunID}, nil
 	}
-	ctx, span := worlds.StartRunSpan(ctx, name)
+	ctx, span := runtime.StartRunSpan(ctx, name)
 	defer func() { worlds.EndSpan(span, err) }()
-	// The client caches the World's capabilities, so this costs a request
-	// once per client.
-	spec, err := client.Spec(ctx)
+	// Encoding the arguments claims the sources of the readers made with
+	// ReaderFrom and ReaderFromBytes, which are piped once the run is
+	// created, and never read when the start fails or is refused.
+	streams := &payloadStreams{}
+	defer func() {
+		if err != nil {
+			streams.notPiped()
+		}
+	}()
+	text, err := devalue.MarshalContext(withPayloadStreams(ctx, streams), [1]In{input})
 	if err != nil {
-		return nil, err
+		return nil, &worlds.SerializationError{Message: "Failed to serialize workflow arguments", Cause: err}
 	}
-	if settings.HookToken != "" && !spec.Capabilities.StartHook {
+	if settings.HookToken != "" && !world.Capabilities().AtomicStartHook.On() {
 		return nil, errNoStartHooks
 	}
 	// The input is encrypted with the run's key, so the run's ID and
-	// deployment are settled first. A World with regional run IDs mints the
-	// ID, tagged with the run's region.
-	runID := worlds.NewRunID()
-	if spec.Capabilities.RegionalRunIDs {
-		if runID, err = client.RunsNewID(ctx, worlds.ClientRunsNewIDInput{Region: settings.Region}); err != nil {
-			return nil, err
-		}
-	}
-	deploymentID, err := client.RunsStartDeployment(ctx, worlds.NewClientRunsStartDeploymentInput(settings.deployment()))
+	// deployment are settled first. A World with regional run IDs tags the
+	// ID with the run's region.
+	runID, err := worlds.CreateRunID(ctx, world, worlds.NewRunID(), settings.Region)
 	if err != nil {
 		return nil, err
 	}
-	keys, err := client.RunKeys(ctx, worlds.RunKeysInput{RunID: runID, DeploymentID: deploymentID})
+	deploymentID, err := worlds.StartDeploymentID(ctx, world, settings.deployment())
 	if err != nil {
 		return nil, err
 	}
-	create, err := runCreateInput(runID, deploymentID, name, input, keys, settings)
+	keys, err := worlds.RunKeysFor(ctx, world, runID, deploymentID)
+	if err != nil {
+		return nil, err
+	}
+	create, err := runCreateInputText(runID, deploymentID, name, text, keys, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -843,51 +1076,73 @@ func Start[In worlds.Workflow[Out], Out any](ctx context.Context, input In, opti
 	// The retention is a reserved attribute the framework sets.
 	create.AllowReservedAttributes = settings.AllowReservedAttributes || settings.Retention != ""
 	create.ExecutionContext = settings.runExecutionContext(ctx, keys != nil)
+	create.SpecVersion = settings.SpecVersion
 	if create.StartHook, err = settings.startHook(keys); err != nil {
 		return nil, err
 	}
-	id, err := client.RunsCreate(ctx, worlds.ClientRunsCreateInput{EventsCreateRunInput: create})
-	if err != nil {
+	if err := worlds.StartRun(ctx, world, create); err != nil {
 		return nil, err
 	}
-	span.SetAttributes(attribute.String("workflow.run.id", string(id)))
-	return &Run[Out]{id: id, client: client}, nil
+	span.SetAttributes(attribute.String("workflow.run.id", string(runID)))
+	// Stream chunks written from outside the run are sealed to its public
+	// key, as Run.Writer seals them.
+	var publicKey []byte
+	if keys != nil {
+		publicKey = keys.PublicKey
+	}
+	streams.spawn(ctx, world, runID, publicKey)
+	return &Run[Out]{id: runID, world: world}, nil
 }
 
-// runCreateInput returns the run_created input of a run of input, its
-// argument list encrypted with keys when they are set.
-func runCreateInput[In any](runID worlds.RunID, deploymentID, name string, input In, keys *worlds.RunKeys, settings startSettings) (worlds.EventsCreateRunInput, error) {
-	encoded, err := worlds.EncodePayload(arguments(input), worlds.PayloadOptions{Keys: keys, NoCompression: settings.NoCompression})
+// runCreateInputText returns the run_created input of a run whose argument
+// list is text, devalue text, encrypted with keys when they are set.
+func runCreateInputText(runID worlds.RunID, deploymentID, name string, text []byte, keys *worlds.RunKeys, settings startSettings) (worlds.EventsCreateRunInput, error) {
+	encoded, err := worlds.EncodeDevaluePayload(text, worlds.PayloadOptions{Keys: keys, NoCompression: settings.NoCompression})
 	if err != nil {
 		return worlds.EventsCreateRunInput{}, fmt.Errorf("workflow: encode %s input: %w", name, err)
 	}
 	create := worlds.EventsCreateRunInput{RunID: runID, WorkflowName: name, Input: encoded, DeploymentID: deploymentID}
 	if keys != nil {
-		create.EncryptionPublicKey = envelope.EncodePublicKey(keys.PublicKey)
+		create.EncryptionPublicKey = worlds.EncodePublicKey(keys.PublicKey)
 	}
 	return create, nil
 }
 
-type childStartInput[In any] struct {
+type childStartInput struct {
 	WorkflowName string `json:"workflowName"`
-	Input        In     `json:"input"`
+	// Input is the child's arguments as devalue text.
+	Input []byte `json:"input"`
+	// Streams are the streams of the parent the input's readers name copies
+	// of.
+	Streams []childStream `json:"streams,omitempty"`
 	// Settings are the child's StartOptions.
 	Settings startSettings `json:"settings,omitzero"`
 }
 
+// childStream is a stream of the parent run that startChild copies into the
+// child run, from StartIndex, as the stream Copy.
+type childStream struct {
+	Name       string `json:"name"`
+	StartIndex int    `json:"startIndex,omitempty"`
+	// Bytes reports a byte stream.
+	Bytes bool   `json:"bytes,omitempty"`
+	Copy  string `json:"copy"`
+}
+
 // startChild is the inline step Start uses in workflow context. It creates the
-// child run, pinned to the deployment executing the parent, or to the one its
-// StartOptions.Deployment names, and queues its first
-// delivery. The child run ID comes from worlds.NewChildRunID, so a retried
-// attempt finds the run an earlier attempt created and queues its first
-// delivery again, to the deployment it was pinned to, while it has not
-// started.
-func startChild[In any](ctx context.Context, input childStartInput[In]) (_ worlds.RunID, err error) {
-	execution, ok := core.ExecutionFromContext(ctx)
+// child run, pinned to the deployment executing the parent or to the one
+// StartOptions.Deployment names, and queues its first delivery. The child's ID
+// comes from worlds.NewChildRunID, so a retried attempt finds the run an
+// earlier attempt created and queues its first delivery again while it has not
+// started. Once the run is created, it copies the parent's streams the input
+// names into the child in the background, as Start copies a reader's stream;
+// a retried attempt continues the copies.
+var startChild = newBuiltinStep("startChild", func(ctx context.Context, input childStartInput) (_ worlds.RunID, err error) {
+	execution, ok := runtime.ExecutionFromContext(ctx)
 	if !ok {
 		return "", ErrNoWorkflow
 	}
-	ctx, span := worlds.StartRunSpan(ctx, input.WorkflowName)
+	ctx, span := runtime.StartRunSpan(ctx, input.WorkflowName)
 	defer func() { worlds.EndSpan(span, err) }()
 	parent := execution.Run()
 	root := parent.Attributes[worlds.RootRunIDAttribute]
@@ -895,7 +1150,10 @@ func startChild[In any](ctx context.Context, input childStartInput[In]) (_ world
 		root = string(parent.RunID)
 	}
 	// Tagging is deterministic, so a retried attempt keeps the same ID.
-	id := worlds.RegionRunID(execution.World(), worlds.NewChildRunID(worlds.StepID(StepID(ctx))), input.Settings.Region)
+	id, err := worlds.CreateRunID(ctx, execution.World(), worlds.NewChildRunID(worlds.StepID(StepID(ctx))), input.Settings.Region)
+	if err != nil {
+		return "", err
+	}
 	deploymentID, err := worlds.StartDeploymentID(ctx, execution.World(), input.Settings.deployment())
 	if err != nil {
 		return "", err
@@ -904,7 +1162,7 @@ func startChild[In any](ctx context.Context, input childStartInput[In]) (_ world
 	if err != nil {
 		return "", err
 	}
-	create, err := runCreateInput(id, deploymentID, input.WorkflowName, input.Input, keys, input.Settings)
+	create, err := runCreateInputText(id, deploymentID, input.WorkflowName, input.Input, keys, input.Settings)
 	if err != nil {
 		return "", err
 	}
@@ -915,6 +1173,7 @@ func startChild[In any](ctx context.Context, input childStartInput[In]) (_ world
 	// The lineage is reserved attributes the framework sets.
 	create.AllowReservedAttributes = true
 	create.ExecutionContext = input.Settings.runExecutionContext(ctx, keys != nil)
+	create.SpecVersion = input.Settings.SpecVersion
 	if create.StartHook, err = input.Settings.startHook(keys); err != nil {
 		return "", err
 	}
@@ -927,12 +1186,29 @@ func startChild[In any](ctx context.Context, input childStartInput[In]) (_ world
 		return "", err
 	}
 	span.SetAttributes(attribute.String("workflow.run.id", string(id)))
+	if len(input.Streams) > 0 {
+		world := execution.World()
+		streams := &payloadStreams{}
+		for _, stream := range input.Streams {
+			source := runStream{world: world, runID: parent.RunID, deploymentID: parent.DeploymentID, name: stream.Name, startIndex: stream.StartIndex, bytes: stream.Bytes, resume: true}
+			streams.claimed = append(streams.claimed, claimedStream{name: stream.Copy, pipe: newStreamPipe(streamSource{}), source: streamSource{stream: &source}})
+		}
+		var publicKey []byte
+		if keys != nil {
+			publicKey = keys.PublicKey
+		}
+		streams.spawn(ctx, world, id, publicKey)
+	}
 	return id, nil
-}
+})
 
 // DeleteRunsResult is the result of DeleteRuns: one result per run, in the
 // order of the run IDs, and a count of each outcome.
 type DeleteRunsResult = worlds.RunsDeleteDataManyResult
+
+// DeleteRunDataResult is one run's outcome in a DeleteRunsResult, and the
+// result of Run.Delete.
+type DeleteRunDataResult = worlds.RunsDeleteDataResult
 
 // Delays DeleteRuns waits in a step before sending retryable failures again,
 // and before the step retries them.
@@ -941,7 +1217,7 @@ const (
 	deleteRunsRetryDelay  = 10 * time.Second
 )
 
-// DeleteRuns deletes the data of one to 100 finished runs, using the Client
+// DeleteRuns deletes the data of one to 100 finished runs, using the World
 // in ctx: their inputs, outputs, and errors, the payloads of their steps,
 // events, and hooks, and their streams' chunks. It cannot be undone. The
 // runs, steps, events, and hooks stay, with their IDs, names, statuses,
@@ -951,12 +1227,12 @@ const (
 // A run that has not finished is skipped and left running. Each run's
 // outcome is in the result. Called in a step, DeleteRuns sends retryable
 // failures again once, and returns a RetryableError for those that still
-// fail, so the step retries them; elsewhere they are returned for the caller
+// fail, so the step retries them. Elsewhere they are returned for the caller
 // to retry. It returns an error wrapping errors.ErrUnsupported when the
 // World does not delete run data, and ErrNotInStep in workflow code.
 func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error) {
 	if _, ok := workflowExecutionFromContext(ctx); ok {
-		return DeleteRunsResult{}, ErrNotInStep
+		return DeleteRunsResult{}, inWorkflow("DeleteRuns")
 	}
 	_, inStep := stepExecutionFromContext(ctx)
 	// Inside a step, a request that cannot succeed fails the step rather
@@ -967,7 +1243,7 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 		}
 		return err
 	}
-	client, err := clientFromContext(ctx)
+	world, err := worldFromContext(ctx)
 	if err != nil {
 		return DeleteRunsResult{}, err
 	}
@@ -978,17 +1254,13 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 	if err := worlds.CheckDeleteDataInput(worlds.RunsDeleteDataManyInput{RunIDs: ids}); err != nil {
 		return DeleteRunsResult{}, fatal(err)
 	}
-	spec, err := client.Spec(ctx)
-	if err != nil {
-		return DeleteRunsResult{}, err
-	}
-	if !spec.Capabilities.DeleteData {
+	if !world.Features().DeleteData {
 		return DeleteRunsResult{}, fatal(fmt.Errorf("workflow: the World does not delete run data: %w", errors.ErrUnsupported))
 	}
-	results, err := deleteRunData(ctx, client, ids)
+	results, err := deleteRunData(ctx, world, ids)
 	failed := 0
 	if err == nil && inStep {
-		retryable := func(result worlds.DeleteDataResult) bool {
+		retryable := func(result worlds.RunsDeleteDataResult) bool {
 			return result.Outcome == worlds.DeleteDataFailed && result.Retryable
 		}
 		var retry []int
@@ -1011,8 +1283,8 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 			for position, index := range retry {
 				again[position] = results[index].RunID
 			}
-			var resent []worlds.DeleteDataResult
-			if resent, err = deleteRunData(ctx, client, again); err == nil {
+			var resent []worlds.RunsDeleteDataResult
+			if resent, err = deleteRunData(ctx, world, again); err == nil {
 				for position, index := range retry {
 					// deleteRunData answers in the order it was asked.
 					if results[index] = resent[position]; retryable(results[index]) {
@@ -1039,8 +1311,8 @@ func DeleteRuns(ctx context.Context, runIDs ...string) (DeleteRunsResult, error)
 
 // deleteRunData deletes the data of ids and checks the World answered each
 // one, in order.
-func deleteRunData(ctx context.Context, client Client, ids []worlds.RunID) ([]worlds.DeleteDataResult, error) {
-	result, err := client.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: ids})
+func deleteRunData(ctx context.Context, world World, ids []worlds.RunID) ([]worlds.RunsDeleteDataResult, error) {
+	result, err := world.RunsDeleteDataMany(ctx, worlds.RunsDeleteDataManyInput{RunIDs: ids})
 	if err != nil {
 		return nil, err
 	}

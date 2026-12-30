@@ -148,4 +148,5 @@ child-run completion hook, a system hook every child resumes when it
 finishes, then reads the output in an inline step; for any other run an
 inline step waits for it. `Run.ReturnValue(ctx)` returns the wait as a
 `*Result`, so `JoinOk` or `Select` can wait for several children together,
-which are then read in one step.
+whose ends are then checked in one step. The native core drives these
+waits, so every replay makes the same steps and hook.

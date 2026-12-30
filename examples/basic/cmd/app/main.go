@@ -1,7 +1,7 @@
 // app represents the application process. In development, the default
 // ENVIRONMENT, it starts a local world in this process and serves it at
-// /v1/workflow for the web UI. Any other ENVIRONMENT schedules workflow runs
-// through the worker HTTP endpoint instead.
+// /v1/workflow for the web UI, and its webhooks. Any other
+// ENVIRONMENT uses the World the worker serves instead.
 package main
 
 import (
@@ -16,9 +16,10 @@ import (
 
 	"github.com/eriicafes/go-workflow"
 	"github.com/eriicafes/go-workflow/examples/basic/workflows"
-	"github.com/eriicafes/go-workflow/examples/basic/workflows/flows"
-	"github.com/eriicafes/go-workflow/worlds"
 	localworld "github.com/eriicafes/go-workflow/worlds/local"
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
+	"github.com/eriicafes/go-workflow/worlds/rpc"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 func main() {
@@ -26,14 +27,14 @@ func main() {
 	address := cmp.Or(os.Getenv("ADDR"), ":"+port)
 
 	mux := routes()
-	client, closeWorld, err := workflowClient(mux, "http://localhost:"+port+"/v1/workflow")
+	world, closeWorld, err := openWorld(mux, "http://localhost:"+port)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	// Middleware puts the client in every request context, so handlers can
+	// Middleware puts the World in every request context, so handlers can
 	// call workflow.Start with r.Context().
-	handler := workflow.Middleware(mux, client)
+	handler := workflow.Middleware(mux, world)
 
 	log.Printf("application listening on %s", address)
 	if err := http.ListenAndServe(address, handler); err != nil {
@@ -44,36 +45,33 @@ func main() {
 	}
 }
 
-// workflowClient returns the client the app schedules runs with. A local world
-// is also mounted on mux, so the web UI and webhooks can reach it at baseURL.
-func workflowClient(mux *http.ServeMux, baseURL string) (workflow.Client, func() error, error) {
+// openWorld returns the World the app schedules runs with. A local world is
+// also mounted on mux, so the web UI and webhooks can reach it under
+// publicURL, the app's URL.
+func openWorld(mux *http.ServeMux, publicURL string) (workflow.World, func() error, error) {
 	if cmp.Or(os.Getenv("ENVIRONMENT"), "development") != "development" {
-		client := workflow.NewHTTPClient(
-			cmp.Or(os.Getenv("WORKFLOW_URL"), "http://localhost:8081/v1/workflow"),
-		)
-		return client, func() error { return nil }, nil
+		client := rpc.NewClient(cmp.Or(os.Getenv("WORKFLOW_URL"), "http://localhost:8081/v1/workflow"))
+		world, err := remoteworld.Connect(context.Background(), client, remoteworld.Config{})
+		if err != nil {
+			return nil, nil, err
+		}
+		return world, func() error { return nil }, nil
 	}
 
-	runners := worlds.Runners(
-		workflow.Use(flows.GenerateReport),
-		workflow.Use(flows.PublishReport),
-	)
-
-	world, err := localworld.Open(localworld.Config{
-		Dir:     ".workflows",
-		BaseURL: cmp.Or(os.Getenv("WORKFLOWS_LOCAL_BASE_URL"), baseURL),
-	}, runners)
+	registry := workflow.Registered()
+	world, err := localworld.Open(context.Background(), localworld.Config{
+		Executor:  registry,
+		DataDir:   ".workflows",
+		PublicURL: cmp.Or(os.Getenv("WORKFLOW_PUBLIC_URL"), publicURL),
+	})
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := world.Prepare(context.Background()); err != nil {
-		_ = world.Close()
-		return nil, nil, err
-	}
-	mux.Handle("/v1/workflow/", localworld.HTTP(world))
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world, remoteworld.WithoutToken()))
+	mux.Handle(worldkit.BasePath, localworld.Handler(world, registry))
 
 	log.Print("using local workflow world at .workflows")
-	return workflow.NewClient(world), world.Close, nil
+	return world, world.Close, nil
 }
 
 func routes() *http.ServeMux {
@@ -105,7 +103,7 @@ func routes() *http.ServeMux {
 		render(w, "run", data.page)
 	})
 	mux.HandleFunc("GET /runs/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
-		// startIndex resumes from a chunk; a negative value reads the last
+		// startIndex resumes from a chunk, and a negative value reads the last
 		// chunks.
 		startIndex := 0
 		if value := r.URL.Query().Get("startIndex"); value != "" {
@@ -116,12 +114,12 @@ func routes() *http.ServeMux {
 			}
 			startIndex = index
 		}
-		run, err := workflow.Get[any](r.Context(), r.PathValue("id"))
+		run, err := workflow.GetRun[any](r.Context(), r.PathValue("id"))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		reader, err := run.Reader(r.Context(), workflow.ReaderOption{Name: workflows.ProgressStream, StartIndex: startIndex})
+		reader, err := run.Reader(r.Context(), workflow.ReaderOptions{Name: workflows.ProgressStream, StartIndex: startIndex})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

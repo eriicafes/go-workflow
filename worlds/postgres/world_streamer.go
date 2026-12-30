@@ -10,10 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oklog/ulid/v2"
-
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/jackc/pgx/v5"
+	"github.com/oklog/ulid/v2"
 )
 
 const (
@@ -24,24 +23,52 @@ const (
 // A stream's chunks are rows ordered by their chnk_<ULID> id. A stream is
 // keyed by its name alone: each chunk stores its run, for StreamsList and
 // purges, but appends, reads, and infos name the stream only. An eof row with
-// empty data closes the stream. A chunk's index is its position among the stream's other chunks.
-// Writers of one stream take its advisory lock, so each new id follows the
-// stream's last.
+// empty data closes the stream. A chunk's index is its position among the
+// stream's other chunks. Writers of one stream take its advisory lock, so each
+// new id follows the stream's last.
 
 func (w *World) StreamsWrite(ctx context.Context, input worlds.StreamsWriteInput) error {
 	return w.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: input.RunID, Name: input.Name, Chunks: [][]byte{input.Chunk}})
 }
 
 func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWriteMultiInput) error {
+	_, err := w.writeStream(ctx, worlds.StreamsCreateWriteSessionInput{RunID: input.RunID, Name: input.Name}, 0, input.Chunks)
+	return err
+}
+
+// StreamsCreateWriteSession returns a writer that is also a
+// worlds.StreamWriteDeduper.
+func (w *World) StreamsCreateWriteSession(_ context.Context, input worlds.StreamsCreateWriteSessionInput) (worlds.StreamWriteSession, error) {
+	return &streamWriteSession{StreamWriteSession: worlds.NewDirectStreamWriteSession(w, input), world: w, input: input}, nil
+}
+
+type streamWriteSession struct {
+	worlds.StreamWriteSession
+	world *World
+	input worlds.StreamsCreateWriteSessionInput
+}
+
+func (s *streamWriteSession) WriteDedupe(ctx context.Context, chunkSeq int, chunks [][]byte) (bool, error) {
+	return s.world.writeStream(ctx, s.input, chunkSeq, chunks)
+}
+
+// writeStream appends the chunks the writer has not stored, and reports
+// whether it had stored them all. A write that names no writer has them all
+// to store.
+func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWriteSessionInput, chunkSeq int, chunks [][]byte) (bool, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
-	return w.inTx(ctx, func(tx pgx.Tx) error {
+	if len(chunks) == 0 {
+		return false, nil
+	}
+	duplicate := false
+	err := w.inTx(ctx, func(tx pgx.Tx) error {
+		duplicate = false
 		// The run's row lock orders the write against a purge of its data,
 		// and a deleted run's streams take no more data.
-		var expired bool
-		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(expired_at <= now(), false) FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), input.RunID).Scan(&expired)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		expired, swept, err := w.streamRun(ctx, tx, input.RunID)
+		if err != nil || swept {
 			return err
 		}
 		last, closed, err := w.lockStream(ctx, tx, input.Name)
@@ -60,12 +87,26 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 			}
 			return notifyChunk(tx, input.Name, id)
 		}
-		if len(input.Chunks) == 0 {
-			return nil
+		fresh := chunks
+		if input.WriterID != "" {
+			stored, err := w.storedBy(ctx, tx, input.Name, input.WriterID)
+			if err != nil {
+				return err
+			}
+			skip := max(stored-chunkSeq, 0)
+			if skip >= len(chunks) {
+				duplicate = true
+				return nil
+			}
+			fresh = chunks[skip:]
+			if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_stream_writers (stream_id, writer_id, run_id, stored) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (stream_id, writer_id) DO UPDATE SET stored = excluded.stored`), input.Name, input.WriterID, input.RunID, chunkSeq+len(chunks)); err != nil {
+				return err
+			}
 		}
-		ids := chunkIDs(last, len(input.Chunks))
-		values := make([][]byte, len(input.Chunks))
-		for i, chunk := range input.Chunks {
+		ids := chunkIDs(last, len(fresh))
+		values := make([][]byte, len(fresh))
+		for i, chunk := range fresh {
 			values[i] = chunk
 			if values[i] == nil {
 				values[i] = []byte{}
@@ -83,6 +124,17 @@ func (w *World) StreamsWriteMulti(ctx context.Context, input worlds.StreamsWrite
 		}
 		return nil
 	})
+	return duplicate, err
+}
+
+// storedBy returns how many chunks a writer of a stream has stored.
+func (w *World) storedBy(ctx context.Context, tx pgx.Tx, name, writerID string) (int, error) {
+	var stored int
+	err := tx.QueryRow(ctx, w.q(`SELECT stored FROM workflow.workflow_stream_writers WHERE stream_id = $1 AND writer_id = $2`), name, writerID).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return stored, err
 }
 
 func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput) error {
@@ -90,6 +142,9 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput
 		return err
 	}
 	return w.inTx(ctx, func(tx pgx.Tx) error {
+		if _, swept, err := w.streamRun(ctx, tx, input.RunID); err != nil || swept {
+			return err
+		}
 		last, closed, err := w.lockStream(ctx, tx, input.Name)
 		if err != nil || closed {
 			return err
@@ -102,10 +157,82 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput
 	})
 }
 
+func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
+	start, err := worlds.StreamsStartIndex(ctx, w, input)
+	if err != nil {
+		return worlds.StreamChunksResponse{}, err
+	}
+	// A cursor that does not decode reads from the start.
+	if value, err := strconv.Atoi(input.Cursor); input.Cursor != "" && err == nil && value >= 0 {
+		start = value
+	}
+	limit := input.Limit
+	if limit <= 0 {
+		limit = defaultChunkLimit
+	}
+	deadline := time.Now().Add(input.Wait)
+	for {
+		wake, release := w.notifier.wait(channelStreams, streamKey(input.Name))
+		result, available, err := w.readChunks(ctx, input.Name, start, limit)
+		remaining := time.Until(deadline)
+		if err != nil || available || result.Done || input.Wait <= 0 || remaining <= 0 {
+			release()
+			return result, err
+		}
+		timer := time.NewTimer(min(remaining, w.interval))
+		select {
+		case <-ctx.Done():
+			release()
+			return worlds.StreamChunksResponse{}, ctx.Err()
+		case <-wake:
+		case <-timer.C:
+		}
+		release()
+	}
+}
+
+func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfoResponse, error) {
+	var info worlds.StreamInfoResponse
+	var count int64
+	err := w.pool.QueryRow(ctx, w.q(`SELECT count(*) FILTER (WHERE NOT eof), coalesce(bool_or(eof), false) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), input.Name).Scan(&count, &info.Done)
+	if err != nil {
+		return worlds.StreamInfoResponse{}, err
+	}
+	info.TailIndex = int(count) - 1
+	return info, nil
+}
+
+func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
+	rows, err := w.pool.Query(ctx, w.q(`SELECT DISTINCT stream_id COLLATE "C" FROM workflow.workflow_stream_chunks WHERE run_id = $1 ORDER BY 1`), input.RunID)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(row pgx.Row) (string, error) {
+		var name string
+		err := row.Scan(&name)
+		return name, err
+	})
+}
+
+// streamRun takes the share lock of the row of the run runID, a stream
+// write's, and reports whether the run's data was deleted, and whether
+// Config.MetadataRetention deleted the run. A deleted run's streams take
+// nothing, not even a close, and the write is dropped, as the Workflow
+// SDK's world-postgres drops it. A write that waited for the run's
+// deletion finds no row, and the deletion's tombstone, read by a statement
+// of its own, which sees the deletion's commit.
+func (w *World) streamRun(ctx context.Context, tx pgx.Tx, runID worlds.RunID) (expired, swept bool, err error) {
+	err = tx.QueryRow(ctx, w.q(`SELECT expired_at IS NOT NULL FROM workflow.workflow_runs WHERE id = $1 FOR SHARE`), runID).Scan(&expired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		swept, err = w.runSwept(ctx, tx, runID)
+	}
+	return expired, swept, err
+}
+
 // lockStream takes the stream's write lock and returns its last chunk ID and
 // whether it is closed.
 func (w *World) lockStream(ctx context.Context, tx pgx.Tx, name string) (string, bool, error) {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, w.prefix+streamKey(name)); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, w.schema+streamKey(name)); err != nil {
 		return "", false, err
 	}
 	var last *string
@@ -115,6 +242,73 @@ func (w *World) lockStream(ctx context.Context, tx pgx.Tx, name string) (string,
 		return "", closed, err
 	}
 	return *last, closed, nil
+}
+
+// readChunks reads the stream's state and chunks in one transaction, so the
+// page is consistent with Done.
+func (w *World) readChunks(ctx context.Context, name string, start, limit int) (worlds.StreamChunksResponse, bool, error) {
+	var result worlds.StreamChunksResponse
+	available := false
+	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var closed bool
+		var count int64
+		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(bool_or(eof), false), count(*) FILTER (WHERE NOT eof) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), name).Scan(&closed, &count)
+		if err != nil {
+			return err
+		}
+		total := int(count)
+		result = worlds.StreamChunksResponse{Data: []worlds.StreamChunk{}, Done: closed, RetryAfter: streamRetryAfter, Cursor: strconv.Itoa(start)}
+		if start >= total {
+			return nil
+		}
+		end := min(start+limit, total)
+		// A chunk of a run Config.MetadataRetention deleted reads as empty,
+		// should one have outlived the deletion.
+		rows, err := tx.Query(ctx, w.q(`SELECT CASE WHEN EXISTS (SELECT 1 FROM workflow.workflow_swept_runs t WHERE t.run_id = c.run_id) THEN ''::bytea ELSE c.data END
+			FROM workflow.workflow_stream_chunks c WHERE c.stream_id = $1 AND NOT c.eof ORDER BY c.id OFFSET $2 LIMIT $3`),
+			name, start, end-start)
+		if err != nil {
+			return err
+		}
+		index := start
+		chunks, err := collect(rows, func(row pgx.Row) (worlds.StreamChunk, error) {
+			chunk := worlds.StreamChunk{Index: index}
+			index++
+			err := row.Scan(&chunk.Data)
+			return chunk, err
+		})
+		if err != nil {
+			return err
+		}
+		result.Data, result.HasMore, result.Cursor = chunks, end < total, strconv.Itoa(end)
+		available = true
+		return nil
+	})
+	return result, available, err
+}
+
+// purgeStreams deletes the chunks of a run's streams, leaving each empty and
+// closed.
+func (w *World) purgeStreams(ctx context.Context, tx pgx.Tx, runID worlds.RunID) error {
+	rows, err := tx.Query(ctx, w.q(`SELECT DISTINCT stream_id FROM workflow.workflow_stream_chunks WHERE run_id = $1`), runID)
+	if err != nil {
+		return err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, table := range []string{"workflow_stream_chunks", "workflow_stream_writers"} {
+		if _, err := tx.Exec(ctx, w.q(`DELETE FROM workflow.`+table+` WHERE run_id = $1`), runID); err != nil {
+			return err
+		}
+	}
+	for _, name := range names {
+		if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES ($1, $2, $3, '', true)`), chunkIDs("", 1)[0], name, runID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // chunkIDs returns count new chunk IDs, each after the one before, the first
@@ -141,130 +335,6 @@ func incrementULID(id ulid.ULID) ulid.ULID {
 		}
 	}
 	return id
-}
-
-func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResult, error) {
-	start, err := worlds.StreamsStartIndex(ctx, w, input)
-	if err != nil {
-		return worlds.StreamChunksResult{}, err
-	}
-	// A cursor that does not decode reads from the start.
-	if value, err := strconv.Atoi(input.Cursor); input.Cursor != "" && err == nil && value >= 0 {
-		start = value
-	}
-	limit := input.Limit
-	if limit <= 0 {
-		limit = defaultChunkLimit
-	}
-	deadline := time.Now().Add(input.Wait)
-	for {
-		wake, release := w.notifier.wait(channelStreams, streamKey(input.Name))
-		result, available, err := w.readChunks(ctx, input.Name, start, limit)
-		remaining := time.Until(deadline)
-		if err != nil || available || result.Done || input.Wait <= 0 || remaining <= 0 {
-			release()
-			return result, err
-		}
-		timer := time.NewTimer(min(remaining, w.interval))
-		select {
-		case <-ctx.Done():
-			release()
-			return worlds.StreamChunksResult{}, ctx.Err()
-		case <-wake:
-		case <-timer.C:
-		}
-		release()
-	}
-}
-
-// readChunks reads the stream's state and chunks in one transaction, so the
-// page is consistent with Done.
-func (w *World) readChunks(ctx context.Context, name string, start, limit int) (worlds.StreamChunksResult, bool, error) {
-	var result worlds.StreamChunksResult
-	available := false
-	err := pgx.BeginTxFunc(ctx, w.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var closed bool
-		var count int64
-		// A run whose expired_at has passed reads as empty and closed, before
-		// Worker deletes its chunks.
-		err := tx.QueryRow(ctx, w.q(`SELECT coalesce(bool_or(c.eof), false) OR coalesce(bool_or(r.expired_at <= now()), false),
-				CASE WHEN coalesce(bool_or(r.expired_at <= now()), false) THEN 0 ELSE count(*) FILTER (WHERE NOT c.eof) END
-			FROM workflow.workflow_stream_chunks c LEFT JOIN workflow.workflow_runs r ON r.id = c.run_id
-			WHERE c.stream_id = $1`), name).Scan(&closed, &count)
-		if err != nil {
-			return err
-		}
-		total := int(count)
-		result = worlds.StreamChunksResult{Data: []worlds.StreamChunk{}, Done: closed, RetryAfter: streamRetryAfter, Cursor: strconv.Itoa(start)}
-		if start >= total {
-			return nil
-		}
-		end := min(start+limit, total)
-		rows, err := tx.Query(ctx, w.q(`SELECT data FROM workflow.workflow_stream_chunks WHERE stream_id = $1 AND NOT eof ORDER BY id OFFSET $2 LIMIT $3`),
-			name, start, end-start)
-		if err != nil {
-			return err
-		}
-		index := start
-		chunks, err := collect(rows, func(row pgx.Row) (worlds.StreamChunk, error) {
-			chunk := worlds.StreamChunk{Index: index}
-			index++
-			err := row.Scan(&chunk.Data)
-			return chunk, err
-		})
-		if err != nil {
-			return err
-		}
-		result.Data, result.HasMore, result.Cursor = chunks, end < total, strconv.Itoa(end)
-		available = true
-		return nil
-	})
-	return result, available, err
-}
-
-func (w *World) StreamsGetInfo(ctx context.Context, input worlds.StreamsGetInfoInput) (worlds.StreamInfo, error) {
-	var info worlds.StreamInfo
-	var count int64
-	err := w.pool.QueryRow(ctx, w.q(`SELECT count(*) FILTER (WHERE NOT eof), coalesce(bool_or(eof), false) FROM workflow.workflow_stream_chunks WHERE stream_id = $1`), input.Name).Scan(&count, &info.Done)
-	if err != nil {
-		return worlds.StreamInfo{}, err
-	}
-	info.TailIndex = int(count) - 1
-	return info, nil
-}
-
-func (w *World) StreamsList(ctx context.Context, input worlds.StreamsListInput) ([]string, error) {
-	rows, err := w.pool.Query(ctx, w.q(`SELECT DISTINCT stream_id COLLATE "C" FROM workflow.workflow_stream_chunks WHERE run_id = $1 ORDER BY 1`), input.RunID)
-	if err != nil {
-		return nil, err
-	}
-	return collect(rows, func(row pgx.Row) (string, error) {
-		var name string
-		err := row.Scan(&name)
-		return name, err
-	})
-}
-
-// purgeStreams deletes the chunks of a run's streams, leaving each empty and
-// closed.
-func (w *World) purgeStreams(ctx context.Context, tx pgx.Tx, runID worlds.RunID) error {
-	rows, err := tx.Query(ctx, w.q(`SELECT DISTINCT stream_id FROM workflow.workflow_stream_chunks WHERE run_id = $1`), runID)
-	if err != nil {
-		return err
-	}
-	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, w.q(`DELETE FROM workflow.workflow_stream_chunks WHERE run_id = $1`), runID); err != nil {
-		return err
-	}
-	for _, name := range names {
-		if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES ($1, $2, $3, '', true)`), chunkIDs("", 1)[0], name, runID); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // streamKey identifies a stream in notifications. It is a hash, because

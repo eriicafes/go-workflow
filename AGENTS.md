@@ -10,25 +10,50 @@ read them.
 ## Layout
 
 - `*.go` at the root: the `workflow` package that workflow code calls
-  (`Start`, `Step`, `InlineStep`, `Sleep`, hooks, webhooks, streams,
-  cancellation).
-- `worlds/`: the `World` interface, client, RPC server and runtime pieces.
-  - `worlds/core`: the durable runtime that replays runs.
-  - World backends: `testworld` (in-memory, for tests), `local`, `postgres`,
-    `aws` (DynamoDB, SQS, Scheduler), `vercel`.
-- `workflowtest/`: World conformance cases. Topic files (`steps.go`,
-  `hooks.go`, …) hold the cases, and the `sdk_*.go` files hold cases ported
-  from the SDK.
+  (`Register`, `RegisterStep`, `Start`, `Step`, `Sleep`, hooks, webhooks,
+  streams, cancellation, `CreateLock`, `CreateRateLimit`).
+- `worlds/`: the `World` interface, and the logic Worlds share.
+  - `worlds/worldkit`: what World packages are built with: the Runtime that
+    executes deliveries through the Workflow SDK's native core
+    (`internal/runtime`), the route paths, the webhook route's handler and
+    the flow route's health check (`internal/flowroute` holds the flow
+    route's format).
+  - `worlds/rpc`: the World Remote protocol: the server of a World's RPC and
+    stream routes, and the client that calls them.
+  - World backends: `local` (SQLite), `postgres`, `aws` (DynamoDB, SQS,
+    Scheduler), `vercel`, `remote`.
+- `workflowtest/`: a Local World for testing workflows (`New`) with
+  `@workflow/vitest`'s wait helpers.
+- `worlds/testing/` (`testingworld`): the World conformance cases and the
+  World vectors. Topic files (`steps.go`, `hooks.go`, …) hold the cases,
+  those ported from the SDK marked by their `// SDK:` comments. No World package
+  imports the root package.
 - `workflowai/`: a durable AI agent on go-ai
   (`github.com/digitallysavvy/go-ai`), ported from `@ai-sdk/workflow`'s
   WorkflowAgent.
-- `workflowdev/`: development helpers, including the web UI.
-- `check/` and `cmd/workflowcheck`: a `go vet` analyzer for workflow code.
-- `internal/`: `devalue` and `envelope` (the SDK's payload formats),
+- `workflowdev/`: a go-dev target that builds with the registration, a hook
+  that runs the analyzer, and the web UI.
+- `workflowcheck/` and `cmd/workflowcheck`: a `go vet` analyzer for workflow code.
+- `cmd/workflow`: runs `go build`, `test` and the other build commands with
+  the registration of functions marked with `//use:` directives, added
+  with `-overlay` (`internal/workflowgen`, `internal/directive`). Tests of
+  packages with directives that use `workflow.Registered()` need it.
+- `internal/testsupport`: `AppendOnlyWorld`, the in-memory Store World the
+  module's tests of the runtime and of code built on the World contract run
+  on, modelled on the Workflow SDK's `test-support/append-only-world.ts`.
+  Tests of a World's own behaviour run on that World.
+- `internal/`: `devalue` (the SDK's payload format), `stream` (references
+  to a run's streams and its byte streams), `streamsocket` (writes streams over
+  a WebSocket), `webhook` (the values a webhook's requests are recorded as),
   `sdkerror`, and `sdkdrift` (checks that every upstream test is ported or
-  skipped).
-- `world-http/`: the npm package (TypeScript) that lets a JS Workflow SDK app
-  use a Go World over HTTP. Its tests are in `world-http/tests`.
+  skipped, and that the SDK's World interfaces and exports are mirrored).
+- `worlds/remote/`: the remote World, a World another process serves with
+  `remoteworld.Serve`, its flow route, and `Executor`, which posts deliveries to a
+  Workflow SDK app's flow route. It also holds the tests that drive
+  a Go World served by `remoteworld.Serve` through World Remote's npm client,
+  which lives in workflow-sdk-native's `js/world-remote`. `testdata/` holds the
+  Go server and the harness of the SDK's suites, `tests/` the vitest tests, the
+  SDK's World test suite and the Go ports of the SDK's e2e fixtures.
 - `docs/`: the docs site (Fumadocs on Next.js; see `docs/AGENTS.md`). Guides
   are in `docs/content/docs`.
 - `skills/`: agent skills for users of the library.
@@ -40,9 +65,8 @@ read them.
 go vet ./...
 go test ./...                    # Postgres and AWS tests need their services; see below
 go test ./... -run SDK           # only tests ported from the SDKs
-npm ci && npm run check          # type-check world-http
-npm test                         # world-http tests (vitest)
-npm run build                    # build world-http
+npm ci && npm run check          # type-check worlds/remote/tests
+npm test                         # worlds/remote tests (vitest)
 pnpm --dir docs dev              # docs dev server
 ```
 
@@ -60,37 +84,56 @@ Read the SDK's source (vercel/workflow, or vercel/ai `packages/workflow` for
 reading data written by older go-workflow versions, so no migrations are needed.
 
 `internal/sdkdrift` checks that every upstream test is either ported or
-skipped:
+skipped, and that every member of the SDK's World interfaces and every export
+of `workflow`, `workflow/api` and `workflow/runtime` is mirrored or skipped:
 
 ```sh
 SDK_DIR=/path/to/vercel/workflow AI_SDK_DIR=/path/to/vercel/ai \
-  go test ./internal/sdkdrift -run TestSDKTestsAreAccountedFor -count=1
+  go test ./internal/sdkdrift -count=1
 ```
 
 CI pins both commits (`SDK_COMMIT`, `AI_SDK_COMMIT`).
 
-- A ported test goes in an `sdk_`-prefixed file beside the source it tests, in
-  the same package (`worlds/sdk_attributes_test.go` for `attributes.go`). Its
-  name starts with `TestSDK` (conformance cases with `SDK`), and it carries one
+- A ported test goes in the test file of the source it tests
+  (`worlds/world_locks_test.go` for `world_locks.go`). Its name starts with `TestSDK` (conformance cases with `SDK`), and it carries one
   comment line per upstream test it covers:
   `// SDK: <upstream file> > <describe> > <test name>` for the Workflow SDK, or
   `// AI SDK: ...` for `@ai-sdk/workflow`.
 - An upstream test that has no Go counterpart goes in a skip file:
   `internal/sdkdrift/skips*.txt` for the Workflow SDK, or `ai-sdk-skips*.txt`
   for the AI SDK. Write one `<file>[ > <name>] -- <reason>` per line.
+- An SDK interface member or export goes in its `internal/sdkdrift/surface-*.txt`
+  file: `<name> = <package>.<identifier>[.<member>]` for the Go identifier that
+  mirrors it, where package is `workflow` or `worlds`, or `<name> -- <reason>`.
+  The check fails when the identifier does not exist.
 - Don't leave a port behind `t.Skip("DRIFT: ...")`. Fix the drift, or move the
   test to a skip file with the reason.
 
 ## Code conventions
 
 - Name test files after the file they test (`world_streamer_test.go`), never
-  after a topic. Shared test helpers live once in one of those files; don't add
-  catch-all files like `export_test.go`. In world-http, shared helpers are in
-  `world-http/tests/helpers.ts`.
+  after a topic. Tests that need unexported names go in the same file, in the
+  package itself. Shared test helpers and `TestMain` live once in the test file
+  of a source they belong to; don't add `_internal_test.go`, `main_test.go` or
+  `export_test.go` files. In `worlds/remote/tests`, shared
+  helpers are in `helpers.ts`.
+- Lay every World package's files out by the `worlds` interfaces, whatever
+  their size: `world.go` (config, constructor, lifecycle and the methods with no
+  file of their own), `handler.go` (`Flow`, `Webhook`, then `Handler`), and
+  `world_storage.go`, `world_queue.go`, `world_streamer.go`,
+  `world_analytics.go`, `world_locks.go`, `world_snapshots.go` and
+  `world_events_feed.go` for the World interface each names. Only those take the
+  `world_` prefix. `worlds.Store`, which the native core uses, goes in
+  `store.go`, and a backend's own files, such as `sqs.go`, have no prefix.
+- In a World's files, declare constants and exported types first, then exported
+  functions, the World's methods in interface order, other types each with its
+  methods, and unexported functions. Don't mix methods and functions.
 - Put a file's main content first and helpers at the bottom. Split large files
   by component, and keep a class's members inside the class.
 - Write plain comments that state the rule or what the code does. Don't narrate
   ("a spec 9 run says ...").
+- Don't list the packages, SDKs or Worlds that use something, in comments, docs
+  or changesets. Name the thing they share, such as World Remote.
 - The API is pre-1.0. Change signatures directly, without compatibility shims
   or deprecated aliases.
 - Worlds keep run, step and hook payloads only in the event log. Views hold

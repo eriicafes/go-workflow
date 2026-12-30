@@ -5,22 +5,32 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
 )
 
-// NewContext returns a copy of ctx that carries client. Start, Get, GetHook,
+// NewContext returns a copy of ctx that carries world. Start, Get, GetHook,
 // ResumeHook, and Run methods use it, and in step context it takes precedence
 // over the World that records the run.
-func NewContext(ctx context.Context, client Client) context.Context {
-	return worlds.NewClientContext(ctx, client)
+func NewContext(ctx context.Context, world World) context.Context {
+	return worlds.NewContext(ctx, world)
+}
+
+// NewRequestContext returns a copy of r's context that carries world, as
+// NewContext does, and gives r to world when it takes requests, as the Vercel
+// World does for its credentials. Middleware calls it for each request.
+func NewRequestContext(r *http.Request, world World) context.Context {
+	if c, ok := world.(interface{ UseRequest(*http.Request) }); ok {
+		c.UseRequest(r)
+	}
+	return NewContext(r.Context(), world)
 }
 
 // Middleware returns an http.Handler that serves each request with handler,
-// adding client to the request context as NewContext does.
-func Middleware(handler http.Handler, client Client) http.Handler {
+// adding world to the request context as NewRequestContext does.
+func Middleware(handler http.Handler, world World) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		handler.ServeHTTP(w, r.WithContext(NewContext(r.Context(), client)))
+		handler.ServeHTTP(w, r.WithContext(NewRequestContext(r, world)))
 	})
 }
 
@@ -50,7 +60,7 @@ type WorkflowFeatures struct {
 // GetWorkflowMetadata returns metadata about the run ctx belongs to, or the
 // zero WorkflowMetadata when ctx does not belong to a run.
 func GetWorkflowMetadata(ctx context.Context) WorkflowMetadata {
-	execution, ok := core.ExecutionFromContext(ctx)
+	execution, ok := runtime.ExecutionFromContext(ctx)
 	if !ok {
 		return WorkflowMetadata{}
 	}
@@ -63,7 +73,7 @@ func GetWorkflowMetadata(ctx context.Context) WorkflowMetadata {
 		Name:      run.WorkflowName,
 		RunID:     string(run.RunID),
 		StartedAt: startedAt,
-		URL:       execution.World().BaseURL(),
+		URL:       execution.URL(),
 		Features:  WorkflowFeatures{Encryption: execution.Encrypted()},
 	}
 }
@@ -89,7 +99,7 @@ type StepMetadata struct {
 // GetStepMetadata returns metadata about the step ctx belongs to, or the zero
 // StepMetadata when ctx does not belong to a step.
 func GetStepMetadata(ctx context.Context) StepMetadata {
-	metadata, ok := core.StepMetadataFromContext(ctx)
+	metadata, ok := runtime.StepMetadataFromContext(ctx)
 	if !ok {
 		return StepMetadata{}
 	}
@@ -100,38 +110,38 @@ func GetStepMetadata(ctx context.Context) StepMetadata {
 // It is shorthand for GetStepMetadata(ctx).ID.
 func StepID(ctx context.Context) string { return GetStepMetadata(ctx).ID }
 
-// clientFromContext returns the Client that operations started from ctx use,
-// which is the Client NewContext or Middleware put in ctx. In a run without
-// one, it is a Client for the World that records the run. It returns
-// ErrNoClient outside a run when ctx carries none.
+// worldFromContext returns the World that operations started from ctx use,
+// which is the World NewContext or Middleware put in ctx. In a run without
+// one, it is the World that records the run. It returns ErrNoWorld outside a
+// run when ctx carries none.
 //
-// The runtime removes the Client from a delivery's context, so in a run a
-// Client in ctx is always one the run's own code set.
-func clientFromContext(ctx context.Context) (Client, error) {
-	if client, ok := worlds.ClientFromContext(ctx); ok {
-		return client, nil
+// The runtime removes the World from a delivery's context, so in a run a
+// World in ctx is always one the run's own code set.
+func worldFromContext(ctx context.Context) (World, error) {
+	if world, ok := worlds.FromContext(ctx); ok {
+		return world, nil
 	}
-	if execution, ok := core.ExecutionFromContext(ctx); ok {
-		return NewClient(execution.World()), nil
+	if execution, ok := runtime.ExecutionFromContext(ctx); ok {
+		return execution.World(), nil
 	}
-	return nil, ErrNoClient
+	return nil, ErrNoWorld
 }
 
 // workflowExecutionFromContext returns the Execution ctx belongs to when ctx
 // is workflow context. Code that runs in workflow or step context uses
-// core.ExecutionFromContext instead.
-func workflowExecutionFromContext(ctx context.Context) (*core.Execution, bool) {
-	if _, inStep := core.StepMetadataFromContext(ctx); inStep {
+// runtime.ExecutionFromContext instead.
+func workflowExecutionFromContext(ctx context.Context) (*runtime.Execution, bool) {
+	if _, inStep := runtime.StepMetadataFromContext(ctx); inStep {
 		return nil, false
 	}
-	return core.ExecutionFromContext(ctx)
+	return runtime.ExecutionFromContext(ctx)
 }
 
 // stepExecutionFromContext returns the Execution ctx belongs to when ctx is
 // step context. It reports false in workflow context and outside a run.
-func stepExecutionFromContext(ctx context.Context) (*core.Execution, bool) {
-	if _, ok := core.StepMetadataFromContext(ctx); !ok {
+func stepExecutionFromContext(ctx context.Context) (*runtime.Execution, bool) {
+	if _, ok := runtime.StepMetadataFromContext(ctx); !ok {
 		return nil, false
 	}
-	return core.ExecutionFromContext(ctx)
+	return runtime.ExecutionFromContext(ctx)
 }

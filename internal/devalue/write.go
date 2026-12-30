@@ -16,7 +16,14 @@ func writeNode(node any) []byte {
 	return append(append([]byte{'['}, bytes.Join(w.values, []byte{','})...), ']')
 }
 
-type writer struct{ values [][]byte }
+// writer flattens nodes into devalue's array. Equal primitives share one
+// index, as devalue's stringify gives them, and so does a shared node
+// wherever it recurs.
+type writer struct {
+	values     [][]byte
+	primitives map[string]int
+	shared     map[*shared]int
+}
 
 func (w *writer) add(node any) int {
 	switch node := node.(type) {
@@ -24,19 +31,33 @@ func (w *writer) add(node any) int {
 		return indexUndefined
 	case special:
 		return int(node)
+	case *shared:
+		if index, ok := w.shared[node]; ok {
+			return index
+		}
+		if w.shared == nil {
+			w.shared = map[*shared]int{}
+		}
+		index := w.add(node.node)
+		w.shared[node] = index
+		return index
+	}
+	if literal, ok := primitiveLiteral(node); ok {
+		if index, ok := w.primitives[string(literal)]; ok {
+			return index
+		}
+		if w.primitives == nil {
+			w.primitives = map[string]int{}
+		}
+		index := len(w.values)
+		w.values = append(w.values, literal)
+		w.primitives[string(literal)] = index
+		return index
 	}
 	index := len(w.values)
 	w.values = append(w.values, nil)
 	var out []byte
 	switch node := node.(type) {
-	case nil:
-		out = []byte("null")
-	case bool:
-		out = strconv.AppendBool(nil, node)
-	case string:
-		out = quoteString(node)
-	case Number:
-		out = []byte(node)
 	case []any:
 		out = append(out, '[')
 		for i, item := range node {
@@ -59,9 +80,32 @@ func (w *writer) add(node any) int {
 	case Typed:
 		out = append(append(append(out, '['), quoteString(node.Type)...), ',')
 		out = append(strconv.AppendInt(out, int64(w.add(node.Value)), 10), ']')
+	case *frozen:
+		out = append(append(append(out, '['), quoteString(FrozenTag)...), ',')
+		out = strconv.AppendInt(out, int64(w.add(node.value)), 10)
+		if node.token != "" {
+			out = append(append(out, ','), quoteString(node.token)...)
+		}
+		out = append(out, ']')
 	}
 	w.values[index] = out
 	return index
+}
+
+// primitiveLiteral returns the devalue text of a null, boolean, string or
+// number node.
+func primitiveLiteral(node any) ([]byte, bool) {
+	switch node := node.(type) {
+	case nil:
+		return []byte("null"), true
+	case bool:
+		return strconv.AppendBool(nil, node), true
+	case string:
+		return quoteString(node), true
+	case Number:
+		return []byte(node), true
+	}
+	return nil, false
 }
 
 func quoteString(s string) []byte {

@@ -44,35 +44,56 @@ A run's input is its argument list, `[input]`, and a step's input is
 compressed when that saves at least 5%: with zstd at level 3, or with gzip when `WORKFLOW_COMPRESSION_CODEC=gzip`. `WORKFLOW_DISABLE_COMPRESSION=1` turns
 compression off.
 
+## State passed between steps
+
+A run whose steps pass a state object from one to the next, each returning
+it a little changed, would store the whole object again with every step.
+`workflow.Frozen[T]` marks a value frozen: a frozen step argument or result is
+stored as the SDK stores frozen values, as a reference to a version the run
+already holds, or as its changes from the version it was made from
+(`StateRefV1` records). Values that aren't frozen are stored whole.
+
+```go
+type AddItemInput struct {
+	Cart workflow.Frozen[Cart]
+	Item Item
+}
+
+func addItem(ctx context.Context, in AddItemInput) (workflow.Frozen[Cart], error) {
+	cart := in.Cart.Value()
+	cart.Items = append(slices.Clone(cart.Items), in.Item)
+	return workflow.Freeze(cart), nil
+}
+```
+
+`workflow.Freeze` doesn't copy its value, so change a copy of a frozen
+value to make the next version. Freeze values that steps pass on and change
+a little; small or one-off values are better left as they are, since a
+frozen value is stored with the ids of its version. Only step arguments and
+results are stored as state: anywhere else a frozen value is encoded as the
+value itself, and a `Frozen[T]` decodes from a plain `T`.
+
 A stream is a stream of values, as the SDK's `getWritable()` writes one: each
-`Write` stores one frame, a big-endian u32 length and the chunk's payload, a
-`Uint8Array`. Readers return the bytes written.
+`Write` or `WriteValue` stores one frame, a big-endian u32 length and the
+chunk's payload, a `Uint8Array` for `Write`'s bytes. Readers return the bytes
+written, and `Values` the values. A byte stream (`NewStreamOptions.Bytes`,
+`ReaderFromBytes`) stores its bytes unencrypted in the SDK's `framed-v1`
+frames. A `StreamReader` is encoded as the SDK's `ReadableStream` value, its
+stream's `name`, with `type` and `framing` for a byte stream, `startIndex`, or
+the `bodyInit` of a body in memory, and a `StreamWriter` as its
+`WritableStream` value, its stream's `name` and `runId`.
 
 ## Encryption
 
 A World encrypts a run's payloads with a key it resolves for the run, through
-the optional `worlds.EncryptionKeys` interface. The runtime and the client encrypt and decrypt;
+the optional `worlds.EncryptionKeys` interface. The runtime and the `workflow` functions encrypt and decrypt;
 Worlds store payloads as opaque bytes and never open them.
 
-The AWS, Postgres, local, and test Worlds take a 32-byte key:
-
-```go
-key, err := base64.StdEncoding.DecodeString(os.Getenv("WORKFLOW_ENCRYPTION_KEY")) // openssl rand -base64 32
-if err != nil {
-	log.Fatal(err)
-}
-world, err := postgresworld.Open(ctx, postgresworld.Config{
-	BaseURL:       os.Getenv("WORKFLOW_BASE_URL"),
-	URL:           os.Getenv("DATABASE_URL"),
-	EncryptionKey:   key,
-	EncryptionScope: "orders",
-})
-```
-
-Each run's key is derived from it with HKDF-SHA256 in `EncryptionScope`. Worlds
-that share a key keep their runs' keys apart with different scopes. Changing the key
-or the scope leaves earlier runs' payloads unreadable. The test World takes a
-key and scope with `SetEncryptionKey`.
+The [Postgres](/docs/worlds/postgres#encryption) and
+[AWS](/docs/worlds/aws#encryption) Worlds take a list of dated root keys, as the
+SDK's Postgres World does, so keys can be rotated, or an `EncryptionKeyForRun` callback
+that resolves each run's key. The local World stores payloads
+unencrypted, as the SDK's local World does.
 
 The [Vercel World](/docs/worlds/vercel#encryption) resolves keys from the
 deployment's key on Vercel, so it needs no configuration.
@@ -89,8 +110,9 @@ attributes, and statuses stay plaintext.
 
 ### Reading encrypted runs
 
-`workflow.NewClient` reads a run's key from its World. `workflow.NewHTTPClient`
-and the [world-http adapter](/docs/tooling/world-http) read it over the
-`runs.encryptionKey` RPC method, behind the
-[client endpoints' protection](/docs/worlds#protecting-the-client-endpoints), so
+Reading a run's output, streams or errors asks its World for the run's key. The
+[remote World](/docs/worlds/remote) and
+[world-remote](/docs/tooling/world-remote) read it over the
+`runs.getEncryptionKey` RPC method, behind the
+[served World's protection](/docs/worlds#protecting-a-served-world), so
 the [Workflow web UI](/docs/tooling/web-ui) decrypts Go runs as it does JS runs.

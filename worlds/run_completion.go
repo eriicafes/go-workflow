@@ -3,7 +3,7 @@ package worlds
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"time"
 )
 
@@ -56,13 +56,13 @@ var notifyRetryDelays = []time.Duration{250 * time.Millisecond, time.Second, 3 *
 //
 // A missing hook is not an error: the parent is not waiting for a child, or
 // has finished. Transient failures are retried, and a failure that remains
-// is logged; a waiting parent notices the run finished at its next periodic
+// is logged. A waiting parent notices the run finished at its next periodic
 // check.
 func NotifyRunEnd(ctx context.Context, world World, runID RunID, executionContext map[string]any, status Status) {
 	if executionContext == nil {
 		run, err := world.RunsGet(ctx, RunsGetInput{RunID: runID, ResolveData: ResolveDataNone})
 		if err != nil {
-			log.Printf("workflow: read run %s to notify its parent: %v", runID, err)
+			slog.Warn("workflow: read run to notify its parent failed", "runId", runID, "error", err)
 			return
 		}
 		executionContext = run.ExecutionContext
@@ -78,7 +78,7 @@ func NotifyRunEnd(ctx context.Context, world World, runID RunID, executionContex
 			return
 		}
 		if attempt == len(notifyRetryDelays) || !errors.Is(err, ErrEntityConflict) && !IsRetryableWorldError(err) {
-			log.Printf("workflow: resume the completion hook of run %s for run %s: %v", parent, runID, err)
+			slog.Warn("workflow: resume completion hook failed", "runId", runID, "parentRunId", parent, "error", err)
 			return
 		}
 		timer := time.NewTimer(notifyRetryDelays[attempt])
@@ -96,7 +96,7 @@ func resumeRunCompletion(ctx context.Context, world World, parent RunID, payload
 	if err != nil {
 		return err
 	}
-	options, err := HookPayloadOptions(ctx, NewClient(world), hook)
+	options, err := HookPayloadOptions(ctx, world, hook)
 	if err != nil {
 		return err
 	}

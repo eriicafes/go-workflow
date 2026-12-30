@@ -4,23 +4,24 @@ import (
 	"context"
 	"errors"
 
-	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/core"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 )
 
 // Go starts a background step and adds its result to group.
 // It returns nil without starting a step if the group has completed.
-func Go[In, Out any](ctx context.Context, g group, step func(context.Context, In) (Out, error), input In, options ...StepOptions) *Result[Out] {
+func Go[In, Out any](ctx context.Context, g Group, step func(context.Context, In) (Out, error), input In) *Result[Out] {
 	if g.isSettled() {
 		return nil
 	}
-	result := Background(ctx, step, input, options...)
+	result := Background(ctx, step, input)
 	g.Add(result)
 	return result
 }
 
-type group interface {
-	Add(...promise)
+// Group is a group Go adds its step to: a *WaitGroup or an *ErrGroup. Its
+// isSettled method is unexported, so only this package's types implement it.
+type Group interface {
+	Add(...Promise)
 	isSettled() bool
 }
 
@@ -71,8 +72,8 @@ func (g *ErrGroup) Wait(ctx context.Context) error {
 
 // groupState holds the shared settlement state of WaitGroup and ErrGroup.
 type groupState struct {
-	members    []promise
-	execution  *core.Execution
+	members    []Promise
+	execution  *runtime.Execution
 	settled    bool
 	id         string
 	err        error
@@ -84,7 +85,7 @@ type groupState struct {
 
 // Add includes existing results, hooks, webhooks, or groups in the wait.
 // It does not change their cancellation contexts and ignores new members after settlement.
-func (g *groupState) Add(members ...promise) {
+func (g *groupState) Add(members ...Promise) {
 	if !g.isSettled() {
 		g.members = append(g.members, members...)
 	}
@@ -118,7 +119,7 @@ func (g *groupState) poll(ctx context.Context) bool {
 	defer func() { g.observing = false }()
 
 	allSettled := true
-	var latest, firstFailure uint64
+	var latest, firstFailure int
 	var failure error
 	// Checking a member can run a continuation that adds more work to the group.
 	// Read the current length each iteration so that work is checked too.
@@ -133,12 +134,12 @@ func (g *groupState) poll(ctx context.Context) bool {
 			allSettled = false
 			continue
 		}
-		var slot uint64
+		var slot int
 		if id, ok := member.settlementID(); ok {
-			if event, found := g.execution.SettledEvent(id); found {
-				slot, _ = worlds.EventSlot(event.EventID)
+			if order, found := g.execution.SettledOrder(id); found {
+				slot = order
 				if slot > latest {
-					latest, g.id = slot, string(event.EventID)
+					latest, g.id = slot, id
 				}
 			}
 		}

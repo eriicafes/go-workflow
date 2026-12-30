@@ -27,7 +27,7 @@ import (
 //
 // for every event appended above afterSlot. When the backend ends a feed it
 // pushes one last run_event with end set, its status, error and message. A
-// backend that sends heartbeats says so on the ack (heartbeatMs) and then
+// backend that sends heartbeats says so in the ack's heartbeatMs and then
 // sends {reqId, type: "run_heartbeat", slot} naming the highest slot it
 // pushed: silence for heartbeatSilenceFactor intervals ends the feed, a slot
 // above the last one delivered is read from the log, and a heartbeat under
@@ -35,7 +35,7 @@ import (
 // on the feed for correctness: the runtime polls the log too.
 
 const (
-	// eventsSocketFlagsHeader lists the protocol features a client takes;
+	// eventsSocketFlagsHeader lists the protocol features a client takes.
 	// run-heartbeat asks for heartbeats.
 	eventsSocketFlagsHeader = "X-Workflow-Ws-Flags"
 	// heartbeatSilenceFactor is how many heartbeat intervals of silence end
@@ -45,22 +45,10 @@ const (
 	gapFillPageSize = 100
 )
 
-// eventsSocketURL returns the events socket URL of run runID.
-func eventsSocketURL(base string, runID worlds.RunID) (string, error) {
-	parsed, err := url.Parse(base)
-	if err != nil {
-		return "", err
-	}
-	scheme := map[string]string{"https": "wss", "http": "ws"}[parsed.Scheme]
-	if scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("workflow/vercel: events socket base URL must be an absolute http or https URL: %q", base)
-	}
-	return scheme + "://" + parsed.Host + strings.TrimRight(parsed.EscapedPath(), "/") + "/websockets/v1/runs/" + url.PathEscape(string(runID)), nil
-}
-
 // EventsSubscribe pushes the run's events after afterSlot over the backend's
 // events socket. The socket is reachable with a deployment's OIDC token only,
-// so through the API proxy the feed reports itself down at once.
+// so through the API proxy, or with WORKFLOW_EVENTS_TRANSPORT=http, the feed
+// reports itself down at once.
 func (w *World) EventsSubscribe(ctx context.Context, runID worlds.RunID, afterSlot uint64, onEvent func(worlds.Event), onError func(error)) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	feed := &eventsFeed{world: w, runID: runID, lastSlot: afterSlot, onEvent: onEvent, onError: onError, cancel: cancel}
@@ -118,13 +106,17 @@ func (f *eventsFeed) run(ctx context.Context, afterSlot uint64) {
 		f.fail(errors.New("workflow/vercel: the events socket needs a deployment's OIDC token"))
 		return
 	}
+	if w.noEventsSocket {
+		f.fail(errors.New("workflow/vercel: WORKFLOW_EVENTS_TRANSPORT=http turns the events socket off"))
+		return
+	}
 	target, err := eventsSocketURL(w.api.baseURL, f.runID)
 	if err != nil {
 		f.fail(err)
 		return
 	}
 	header := http.Header{}
-	if err := w.api.authorize(ctx, header); err != nil {
+	if err := w.api.authorize(header); err != nil {
 		f.fail(err)
 		return
 	}
@@ -187,7 +179,7 @@ func (f *eventsFeed) run(ctx context.Context, afterSlot uint64) {
 		case "run_event":
 			if end, _ := meta["end"].(bool); end {
 				status, _ := asInt(meta["status"])
-				f.fail(fmt.Errorf("workflow/vercel: the backend ended the events feed of %s (status %d, %s): %s", f.runID, status, str(meta, "error"), str(meta, "message")))
+				f.fail(fmt.Errorf("workflow/vercel: backend ended the events feed of %s: status %d: %s: %s", f.runID, status, str(meta, "error"), str(meta, "message")))
 				return
 			}
 			heard()
@@ -223,7 +215,7 @@ func (f *eventsFeed) run(ctx context.Context, afterSlot uint64) {
 				continue
 			}
 			if status, _ := asInt(meta["status"]); status < 200 || status >= 300 {
-				f.fail(fmt.Errorf("workflow/vercel: the events subscription of %s was refused (status %d, type %s)", f.runID, status, str(meta, "type")))
+				f.fail(fmt.Errorf("workflow/vercel: events subscription of %s refused: status %d, type %s", f.runID, status, str(meta, "type")))
 				return
 			}
 			acked = true
@@ -251,7 +243,7 @@ func (f *eventsFeed) fillGap(ctx context.Context, through uint64) {
 		}
 		// The backend's cursor for "after this event" is eid:<event ID>, and
 		// no cursor reads from the start.
-		pagination := worlds.Pagination{Limit: gapFillPageSize, SortOrder: worlds.SortOrderAscending}
+		pagination := worlds.PaginationOptions{Limit: gapFillPageSize, SortOrder: worlds.SortOrderAscending}
 		if last > 0 {
 			pagination.Cursor = "eid:" + string(worlds.EventIDForSlot(last))
 		}
@@ -276,4 +268,17 @@ func (f *eventsFeed) fillGap(ctx context.Context, through uint64) {
 			return
 		}
 	}
+}
+
+// eventsSocketURL returns the events socket URL of run runID.
+func eventsSocketURL(base string, runID worlds.RunID) (string, error) {
+	parsed, err := url.Parse(base)
+	if err != nil {
+		return "", err
+	}
+	scheme := map[string]string{"https": "wss", "http": "ws"}[parsed.Scheme]
+	if scheme == "" || parsed.Host == "" {
+		return "", fmt.Errorf("workflow/vercel: invalid events socket base URL %q", base)
+	}
+	return scheme + "://" + parsed.Host + strings.TrimRight(parsed.EscapedPath(), "/") + "/websockets/v1/runs/" + url.PathEscape(string(runID)), nil
 }

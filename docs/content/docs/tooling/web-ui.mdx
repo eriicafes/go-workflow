@@ -11,31 +11,33 @@ events, hooks, waits, and streams.
 
 ## Running the web UI
 
-1. Mount your World's HTTP handler, for example `postgresworld.HTTP(world)`
-   under `/v1/workflow/` on your application's mux.
-2. Install the Workflow SDK CLI and the go-workflow World adapter:
+1. Serve your World on your application's mux, for example with
+   `mux.Handle("/v1/workflow/", remoteworld.Serve(world))`, and set
+   `WORKFLOW_REMOTE_TOKEN` to a secret in its environment.
+2. Install the Workflow SDK CLI and world-remote:
 
    ```sh
-   npm install --save-dev workflow go-workflow
+   npm install --save-dev workflow @eriicafes/workflow-world-remote
    ```
 
-3. Point the CLI at the adapter and your handler:
+3. Point the CLI at world-remote and your World, without `/rpc`, with the same
+   token:
 
    ```sh
-   export WORKFLOW_TARGET_WORLD=go-workflow/world-http
-   export WORKFLOW_HTTP_BASE_URL=http://localhost:8080/v1/workflow
+   export WORKFLOW_TARGET_WORLD=@eriicafes/workflow-world-remote
+   export WORKFLOW_REMOTE_URL=http://localhost:8080/v1/workflow
+   export WORKFLOW_REMOTE_TOKEN=...
    npx workflow web
    ```
 
 With [go-dev](/docs/tooling/dev), `workflowdev.Web(baseURL)` runs this command for
 you, with `--noBrowser`. [Development](/docs/development) shows the whole setup.
 
-The CLI loads [`go-workflow/world-http`](/docs/tooling/world-http), which
-talks to your handler's RPC endpoint. You don't import it yourself.
+The CLI loads [`@eriicafes/workflow-world-remote`](/docs/tooling/world-remote), which
+calls your served World. You don't import it yourself.
 
 <Callout type="warn">
-The RPC endpoint is unauthenticated unless you protect it. To point the web UI
-at a deployed World, [protect the client endpoints](/docs/worlds#protecting-the-client-endpoints)
-with `worlds.WithClientToken` and export the same `WORKFLOW_HTTP_TOKEN` before
-running `npx workflow web`.
+A served World refuses every request while its token is unset.
+`remoteworld.WithoutToken()` serves it to every caller, which suits only your own
+machine. See [Protecting a served World](/docs/worlds#protecting-a-served-world).
 </Callout>

@@ -1,16 +1,14 @@
 // Package sdkerror records errors as the Workflow SDK records them: a chain
-// of JavaScript errors, each with a type such as Error, TypeError or
+// of errors, each with a type such as Error, TypeError or
 // FatalError, a name, a message, other properties, and a cause.
 //
 // A Go error is recorded as an Error named after its Go type, with its JSON
 // encoding as its data property, and the errors it wraps as its causes. An
 // error with no type of its own, made by errors.New, fmt.Errorf or
-// errors.Join, is recorded as a plain Error without a name. A Go type
-// registered with Register is recorded as the SDK's own type instead, one
-// registered with RegisterNamed as an Error with the name of the SDK's class,
-// as the SDK records a class it has no type for, and an error value
-// registered with RegisterSentinel as an Error named after the SDK's class
-// for it, as is an error that wraps it.
+// errors.Join, is recorded as a plain Error without a name. Register,
+// RegisterNamed and RegisterSentinel record errors as the SDK's own types
+// and classes instead.
+//
 // Read back, the chain keeps errors.Is and errors.As working: Is matches a
 // target with the type and message of an error in the chain, which is how
 // sentinel errors are matched, and As decodes an error of the target's type
@@ -18,6 +16,7 @@
 package sdkerror
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,13 +27,16 @@ import (
 // Error is one error of a recorded chain, and through Cause the errors it
 // wraps.
 type Error struct {
-	// Type is the error's JavaScript type, such as TypeError or FatalError.
+	// Type is the error's type, such as TypeError or FatalError.
 	// Empty is Error.
 	Type string `json:"type,omitempty"`
 	// Name is the name property: a recorded Go error's Go type.
 	Name string `json:"name,omitempty"`
 	// Message is the message property.
 	Message string `json:"message"`
+	// Stack is the stack property, when the error has one: an error read
+	// from a payload the SDK wrote keeps it. Go errors have none.
+	Stack *string `json:"stack,omitempty"`
 	// Fields are the error's other properties, in order, as JSON: a Go
 	// error's data, or the fields of the SDK's type.
 	Fields []Field `json:"fields,omitempty"`
@@ -46,6 +48,10 @@ type Error struct {
 type Field struct {
 	Name  string          `json:"name"`
 	Value json.RawMessage `json:"value"`
+	// Node is the property's value as read from a payload, which a payload
+	// written again holds in place of Value: it keeps what JSON cannot,
+	// such as undefined, Errors and Dates. It is nil for fields made in Go.
+	Node any `json:"-"`
 }
 
 // dataField is the property that holds a Go error's JSON encoding.
@@ -89,6 +95,9 @@ func appendChain(nodes []*Error, err error) []*Error {
 	goType := reflect.TypeOf(err)
 	node := &Error{Message: err.Error()}
 	if registered, ok := byGoType[goType]; ok {
+		if registered.message != nil {
+			node.Message = registered.message(err)
+		}
 		node.Fields = registered.fields(err)
 		if registered.named {
 			node.Name = registered.typ
@@ -190,11 +199,22 @@ func (e *Error) goType() string {
 	return e.Type
 }
 
+// abortPrefix starts the message of the FatalError the Workflow SDK records
+// a step's abort as.
+const abortPrefix = "Aborted: "
+
 // Is reports whether the error has the type and message of target, or for
 // an error of a registered type, whether that type's own Is matches target.
+// The Workflow SDK records a step's abort as a FatalError "Aborted: " and
+// the abort's message, without its cause, so that error matches the
+// context error a cancelled Go step returned, context.Canceled or
+// context.DeadlineExceeded, by its message.
 func (e *Error) Is(target error) bool {
 	if target == nil {
 		return false
+	}
+	if (target == context.Canceled || target == context.DeadlineExceeded) && e.Type == "FatalError" && e.Cause == nil && e.Message == abortPrefix+target.Error() {
+		return true
 	}
 	if e.goType() == typeName(reflect.TypeOf(target)) && e.Message == target.Error() {
 		return true
@@ -252,7 +272,7 @@ func (e *Error) As(target any) bool {
 	return true
 }
 
-// IsType reports whether typ names a JavaScript error type: Error, a type
+// IsType reports whether typ names an error type: Error, a type
 // ending in Error, or DOMException.
 func IsType(typ string) bool {
 	return typ == "Error" || strings.HasSuffix(typ, "Error") || typ == "DOMException"
@@ -268,6 +288,9 @@ type registration struct {
 	name    string
 	fields  func(error) []Field
 	restore func(target any, recorded *Error)
+	// message returns the message an error is recorded with, when it is
+	// not its Error text.
+	message func(error) string
 }
 
 var (
@@ -282,7 +305,7 @@ var (
 // revives them as its own. fields returns the properties the SDK records for
 // one, and restore sets one from its record, including what JSON cannot
 // hold, such as its cause. T may be a pointer type. Register is called from
-// init functions; a pointer to a non-pointer T is still recorded by its Go
+// init functions. A pointer to a non-pointer T is still recorded by its Go
 // type.
 func Register[T error](typ string, fields func(T) []Field, restore func(target *T, recorded *Error)) {
 	registered := newRegistration(typ, fields, restore)
@@ -292,12 +315,20 @@ func Register[T error](typ string, fields func(T) []Field, restore func(target *
 // RegisterNamed records errors of type T as an Error named name, as the SDK
 // records its errors of the class name, which it has no type for. The SDK
 // revives one as an Error of that name, which its class's is() matches, and
-// keeps only its message and cause; fields and restore are as Register's,
-// for Go to read back.
+// keeps only its message and cause. The fields and restore arguments are as
+// Register's, for Go to read back.
 func RegisterNamed[T error](name string, fields func(T) []Field, restore func(target *T, recorded *Error)) {
 	registered := newRegistration(name, fields, restore)
 	registered.named = true
 	byName[name], byGoType[registered.goType] = registered, registered
+}
+
+// RegisterMessage records errors of type T, registered with Register or
+// RegisterNamed, with the message message returns instead of their Error
+// text, as the SDK words them. RegisterMessage is called from init
+// functions, after T is registered.
+func RegisterMessage[T error](message func(T) string) {
+	byGoType[reflect.TypeFor[T]()].message = func(err error) string { return message(err.(T)) }
 }
 
 // RegisterSentinel records the error value err, and an error that wraps it,

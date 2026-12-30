@@ -3,5 +3,5 @@
   "description": "Packages, events, and endpoints",
   "icon": "Library",
   "root": true,
-  "pages": ["---Packages---", "workflow", "worlds", "---Protocol---", "events", "http"]
+  "pages": ["---Packages---", "workflow", "worlds", "rpc", "---Protocol---", "events", "http"]
 }

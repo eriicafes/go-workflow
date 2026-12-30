@@ -1,43 +1,44 @@
 ---
 title: "Starting and Reading Runs"
-description: "Clients, run handles, statuses, and cancellation from outside a run."
+description: "Worlds, run handles, statuses, and cancellation from outside a run."
 icon: Play
 ---
 
-## Clients
+## Using a World
 
-Code outside a run uses a **Client** to start, read, cancel, and resume runs.
-The `workflow` package functions find the Client in the context.
+Code outside a run uses a **World** to start, read, cancel, and resume runs.
+The `workflow` package functions find the World in the context.
 
-| Constructor | Use when |
+| World | Use when |
 | --- | --- |
-| `workflow.NewClient(world)` | The World is open in the same process. |
-| `workflow.NewHTTPClient(endpoint)` | The World is served by its [HTTP handler](/docs/worlds#http-handlers) in another process. |
+| The one you opened, such as with `localworld.Open` | The process holds the World. |
+| `remoteworld.Connect(ctx, client, config)` | Another process [serves the World](/docs/worlds#serving-a-world). |
 
-Put a Client in a context with `workflow.NewContext`, or in every request
+Put a World in a context with `workflow.NewContext`, or in every request
 context of an HTTP server with `workflow.Middleware`:
 
 ```go
-ctx = workflow.NewContext(ctx, workflow.NewClient(world))
+ctx = workflow.NewContext(ctx, world)
 ```
 
 ```go
-client := workflow.NewHTTPClient("http://workflow-worker:8081/v1/workflow")
-log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, client)))
+client := rpc.NewClient("http://workflow-worker:8081/v1/workflow")
+world, err := remoteworld.Connect(ctx, client, remoteworld.Config{})
+if err != nil {
+	log.Fatal(err)
+}
+log.Fatal(http.ListenAndServe(":8080", workflow.Middleware(mux, world)))
 ```
 
-`NewHTTPClient` takes an absolute URL and panics on anything else. It uses
-`http.DefaultClient` unless you pass your own `*http.Client`, for example one
-that adds authentication:
+A route handler outside the middleware, such as a Next.js `route.go`, makes its
+context with `workflow.NewRequestContext(r, world)`. Both also give the request
+to the World, which on Vercel takes its OIDC token from it.
 
-```go
-client := workflow.NewHTTPClient(endpoint, &http.Client{Transport: authTransport})
-```
-
-The endpoint is the URL prefix the World's handler serves, including
-`/v1/workflow`. The client posts to `<endpoint>/rpc`, so for a worker serving
-`HTTP(world)` at the root of port 8081, the endpoint is
-`http://workflow-worker:8081/v1/workflow`.
+`rpc.NewClient` takes the URL the server is mounted under, without `/rpc`. It
+sends `WORKFLOW_REMOTE_TOKEN` as a bearer token, and takes options for another
+token, extra headers, or your own `*http.Client`. `Connect` calls the server
+before it returns, so it fails when the server is unreachable. See
+[Remote World](/docs/worlds/remote).
 
 ## Starting a run
 
@@ -53,7 +54,7 @@ if err != nil {
 fmt.Println(run.ID())
 ```
 
-It returns `workflow.ErrNoClient` when the context has no Client and does not
+It returns `workflow.ErrNoWorld` when the context has no World and does not
 belong to a run. In workflow context, `Start` starts a
 [child run](/docs/composition).
 
@@ -74,10 +75,11 @@ run, err := workflow.Start(ctx, workflows.GenerateReport{Topic: "workflows"}, wo
 | `Retention` | `workflow.RetainNone` deletes the run's data as soon as it finishes, recorded as `$retention: "0"`. `Run.Value` then returns a `*workflow.RunExpiredError`, so return a result you need through storage you control. The zero value, `workflow.RetainDefault`, leaves it to the World. |
 | `Attributes` | Plain-text attributes set on the run as it is created: at most 64, keys up to 256 characters, values up to 256 bytes. Otherwise `Start` returns `worlds.ErrAttributeInvalid`. |
 | `AllowReservedAttributes` | Permits keys starting with `$`, which are reserved for framework and library code. |
-| `Hook` | Creates a hook with the run, claiming its token: `&workflow.StartHook{Token, MinRetention, Metadata}`. A second start with the token creates no run and returns a `*worlds.HookConflictError` naming the run that holds it, so the token makes the start idempotent. A start that could not confirm the run was admitted or queued returns a `*workflow.StartError`, after which starting again with the token is safe. The hook takes payloads as soon as `Start` returns. The first `workflow.CreateHook` the workflow declares with the token opens it, and a later one with the token conflicts with it. The opening hook takes no `MinRetention` or `Force`, which return `workflow.ErrStartHookOptions`; set the retention on `StartHook`. It needs a World with `Capabilities().StartHook`. |
+| `Hook` | Creates a hook with the run, claiming its token: `&workflow.StartHook{Token, MinRetention, Metadata}`. A second start with the token creates no run and returns a `*worlds.HookConflictError` naming the run that holds it, so the token makes the start idempotent. A start that could not confirm the run was admitted or queued returns a `*workflow.StartError`, after which starting again with the token is safe. The hook takes payloads as soon as `Start` returns. The first `workflow.CreateHook` the workflow declares with the token opens it, and a later one with the token conflicts with it. The opening hook takes no `Metadata`, `MinRetention` or `Force`, which return an error matching `workflow.ErrStartHookOptions`; set them on `StartHook`. It needs a World with `Capabilities().AtomicStartHook` on. |
 | `Region` | The region the run's data lives in and its deliveries go to, one of the World's regions. Only a World that implements `worlds.RegionalRunIDs` uses it; others ignore it. |
-| `ReplayedFromRunID` | The run this run replays, `wrun_` and a ULID. It is recorded in the run's `ExecutionContext`, so the Workflow web UI links the replay to its source. Otherwise `Start` returns `workflow.ErrInvalidStartOptions`. |
-| `NoArgumentCompression` | Stores the run's input uncompressed, for input that does not compress, such as media or encrypted bytes. |
+| `Namespace` | The [queue namespace](/docs/worlds#queue-namespaces) of the deployment the run starts on. Empty uses `WORKFLOW_QUEUE_NAMESPACE`. The run records it, so its later messages travel on it. |
+| `ReplayedFromRunID` | The run this run replays, `wrun_` and a ULID. It is recorded in the run's `ExecutionContext`, so the Workflow web UI links the replay to its source. Otherwise `Start` returns `workflow.ErrStartOptionsInvalid`. |
+| `CompressArguments` | Whether the run's input is stored compressed, true by default. Set it to false for input that does not compress, such as media or encrypted bytes. |
 
 A child run takes its options beside the attributes that link it to its
 parent.
@@ -100,12 +102,12 @@ limits return a `FatalError` wrapping `worlds.ErrAttributeInvalid`, and
 
 ## Getting an existing run
 
-`workflow.Get` returns a handle to a run by ID. The type parameter is the
+`workflow.GetRun` returns a handle to a run by ID. The type parameter is the
 workflow's output type. `Get` does not check that the run exists. Call
 `run.Exists` to check it.
 
 ```go
-run, err := workflow.Get[workflows.GenerateReportResult](ctx, runID)
+run, err := workflow.GetRun[workflows.GenerateReportResult](ctx, runID)
 ```
 
 ## The Run handle
@@ -118,7 +120,9 @@ run, err := workflow.Get[workflows.GenerateReportResult](ctx, runID)
 | `Status` | Current `Status`. |
 | `Exists` | Whether the run is recorded in its World. |
 | `WorkflowName` | Name of the workflow the run executes. |
+| `CreatedAt`, `StartedAt`, `CompletedAt` | When the run was created, started and finished. The last two are nil until then. |
 | `Cancel` | Cancels the run. No-op if it already finished. |
+| `Delete` | Deletes the run's data, as `DeleteRuns` does for one run. |
 | `WakeUp` | Settles pending timers early. See [Sleep and Timers](/docs/sleep#waking-a-run-early). |
 | `Reader` | Reads a stream from a chunk index. See [Streams](/docs/streams). |
 | `Writer` | Writes a stream from outside the run. |
@@ -127,8 +131,8 @@ run, err := workflow.Get[workflows.GenerateReportResult](ctx, runID)
 cause is the run's [`*workflow.Error`](/docs/errors), and a cancelled run's
 as a `*workflow.RunCancelledError`, which matches `workflow.ErrRunCancelled`.
 A run's terminal state never changes, so both are fatal: a step that awaits
-a failed or cancelled run fails without retrying. `Status` and `WorkflowName` return
-`worlds.ErrRunNotFound` for a missing run.
+a failed or cancelled run fails without retrying. `Status`, `WorkflowName`
+and the timestamps return `worlds.ErrRunNotFound` for a missing run.
 
 ### Statuses
 
@@ -145,8 +149,10 @@ a fatal failure.
 
 ### In workflow context
 
-Inside a runner, methods that read or change the run use
-[inline steps](/docs/inline-steps), and replay returns the recorded result.
+Inside a workflow, methods that read or change the run use
+go-workflow's own steps, which the flow delivery always
+[runs inline](/docs/steps#running-steps-inline), and replay returns the
+recorded result.
 `Value` and `ReturnValue` wait for the run to finish: a child run through the
 parent's completion hook (see
 [Waiting for a child](/docs/composition#waiting-for-a-child)), and any other
@@ -163,6 +169,19 @@ matches `workflow.ErrRunCancelled`. A managed context
 passed to `Start` does not control the run's lifetime. See
 [Cancellation](/docs/cancellation#cancelling-a-run) for examples and step
 cancellation behavior.
+
+`workflow.CancelRuns` cancels up to 500 runs and reports each one's outcome,
+in the order asked:
+
+```go
+result, err := workflow.CancelRuns(ctx, []string{runA.ID(), runB.ID()}, workflow.CancelRunOptions{CancelReason: "cleanup"})
+// result.Results[i].Outcome: cancelled, already_cancelled, not_cancellable, not_found, failed
+```
+
+A World that implements `worlds.RunCancelBatches`, such as the Vercel World,
+cancels them in one request. Otherwise they are cancelled 20 at a time, a run
+that was already cancelled is reported as `cancelled`, and one that could not
+be cancelled as `failed` and retryable.
 
 ## Deleting run data
 
@@ -181,21 +200,44 @@ their data as expired, and `Run.Value` returns a `*workflow.RunExpiredError`. A 
 that has not finished is skipped; cancel it first. Called in a step,
 `DeleteRuns` sends retryable failures again once and then fails the step with a
 `RetryableError`, and a World's rate limit (`*worlds.ThrottleError`) retries the
-step after the wait the World asked for. A World without `Capabilities().DeleteData` returns an error
+step after the wait the World asked for. A World without `Features().DeleteData` returns an error
 wrapping `errors.ErrUnsupported`.
+
+## Lifecycle hooks
+
+`workflow.RegisterLifecycleHooks` registers handlers called when a run
+completes or fails, such as to report failures centrally without wrapping
+every workflow. Register them at startup, before the process executes
+deliveries, never in a workflow or step. It returns a function that
+unregisters them.
+
+```go
+unregister := workflow.RegisterLifecycleHooks(workflow.LifecycleHooks{
+	OnRunFailed: func(ctx context.Context, params workflow.RunFailedHookParams) {
+		slog.ErrorContext(ctx, "run failed", "runId", params.Run.ID(), "workflow", params.WorkflowName, "code", params.Error.ErrorCode, "error", params.Error.Cause)
+	},
+})
+defer unregister()
+```
+
+A handler is called only by the process whose delivery recorded the run's
+end, so a run cancelled from elsewhere calls none, and cancellation has no
+hook. Handlers run after the delivery in their own goroutine, one after the
+other in registration order. They cannot change the run's outcome, a handler
+that panics is logged, and they are not retried: the run's events remain its
+record. `params.Run` reads the World only when its methods are called.
 
 ## Resuming hooks
 
 `workflow.ResumeHook`, `ResumeHookWithRetries`, and `GetHook` also use the
-Client in the context. See [Hooks](/docs/hooks).
+World in the context. See [Hooks](/docs/hooks).
 
 ## Lower-level access
 
-`workflow.Client` is an alias of `worlds.Client`, which exposes the full API:
-listing runs and steps, setting attributes, reading streams by cursor, and
-analytics. See the [`worlds` reference](/docs/reference/worlds#client).
+A World's own methods list runs and steps, set attributes, read streams by
+cursor, and return analytics. See the
+[`worlds` reference](/docs/reference/worlds).
 
 ```go
-client := workflow.NewClient(world)
-page, err := client.RunsList(ctx, worlds.RunsListInput{})
+page, err := world.RunsList(ctx, worlds.RunsListInput{})
 ```

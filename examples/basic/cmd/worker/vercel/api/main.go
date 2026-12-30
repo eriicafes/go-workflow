@@ -7,19 +7,23 @@ import (
 	"net/http"
 	"os"
 
+	remoteworld "github.com/eriicafes/go-workflow/worlds/remote"
 	vercelworld "github.com/eriicafes/go-workflow/worlds/vercel"
+	"github.com/eriicafes/go-workflow/worlds/worldkit"
 )
 
 func main() {
-	world, err := vercelworld.New(vercelworld.Config{
-		BaseURL: os.Getenv("WORKFLOW_BASE_URL"),
-		Topic:   os.Getenv("VERCEL_WORKFLOW_QUEUE_TOPIC"),
-	})
+	world, err := vercelworld.New(vercelworld.Config{})
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	address := cmp.Or(os.Getenv("PORT"), ":8081")
 	log.Printf("workflow API listening on %s", address)
-	log.Fatal(http.ListenAndServe(address, vercelworld.HTTP(world)))
+	// The app reaches the World with remoteworld.Connect and the same
+	// WORKFLOW_REMOTE_TOKEN, and webhooks reach their runs.
+	mux := http.NewServeMux()
+	mux.Handle("/v1/workflow/", remoteworld.Serve(world))
+	mux.Handle(worldkit.WebhookPath+"{token}", vercelworld.Webhook(world))
+	log.Fatal(http.ListenAndServe(address, mux))
 }

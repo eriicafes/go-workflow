@@ -16,70 +16,51 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
-type queueRecord struct {
-	input     worlds.QueueInput
-	notBefore *time.Time
-	schedule  string
-	// queue is the name of the queue in Config.Queues the delivery was
-	// routed to, or empty for the default queue.
-	queue string
-	// expire marks the delivery that deletes a finished run's data.
-	expire bool
-	// expiresAt is when the message stops living, from its Retention. Nil
-	// keeps it until it is acknowledged.
-	expiresAt *time.Time
-}
+// maxKeyAttempts bounds how often claimKey retries a claim that races with
+// another Queue of the same key.
+const maxKeyAttempts = 5
 
-// Queue sends a delivery due more than 15 minutes ahead through
-// Config.Scheduler when it is set, and otherwise sends it again on each early
-// arrival until it is due. It routes the
-// delivery to the queue Config.Routes names for its workflow. A delivery with
-// an IdempotencyKey is stored once while its message lives, for
-// worlds.MinDeduplicationWindow from its first send: a repeat returns the
+// Queue sends a message to the World's SQS queue. A
+// message with an IdempotencyKey is stored once while it lives, for
+// worlds.MinDeduplicationWindow from its first send, and a repeat returns the
 // first message's ID.
 func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.QueueResult, error) {
 	// Store a QUEUE# record, claim the idempotency key for it, and publish its
-	// ID through SQS with a delay of up to 15 minutes, or otherwise through a
-	// one-time Scheduler schedule whose name is kept on the record. When
-	// publishing fails the record and the claim are removed.
+	// ID. When publishing fails the record and the claim are removed.
 	if err := ctx.Err(); err != nil {
 		return worlds.QueueResult{}, err
 	}
-	input.MessageID, input.Attempt, input.DeliveryCount = "", 0, 0
-	// The message is created now, whatever the caller set.
-	input.CreatedAt = time.Now().UTC().Truncate(time.Millisecond)
-	queue := w.target(w.config.Routes[input.WorkflowName])
-	var delay time.Duration
-	if input.NotBefore != nil {
-		delay = time.Until(*input.NotBefore)
-	}
+	queue := w.target()
+	delay := input.Opts.Delay
 	publishDelay := delay
 	if w.scheduler == nil {
-		// Without Scheduler a delivery due later than SQS's longest delay
-		// arrives after it, early, and deliver sends it again for the rest.
+		// Without Scheduler a message due later than SQS's longest delay
+		// arrives after it, early, and deliver sends it again for the rest,
+		// up to maxSQSOnlyDelay. A wait's timer hops every maxSQSDelay, and
+		// one for a wait due later is refused with the rest.
+		if delay > maxSQSOnlyDelay || waitBeyond(input.Message, time.Now().Add(maxSQSOnlyDelay)) {
+			return worlds.QueueResult{}, errDueBeyondSQS
+		}
 		publishDelay = min(delay, maxSQSDelay)
 	}
 	id := ulid.Make().String()
-	inputJSON, err := json.Marshal(input)
+	runID := input.Message.RunID()
+	now := time.Now()
+	item, err := queueItem(id, input, now)
 	if err != nil {
 		return worlds.QueueResult{}, err
 	}
-	now := time.Now()
-	item := merge(queueKey(id), map[string]ddb.AttributeValue{
-		"input":     avs(string(inputJSON)),
-		"createdAt": avs(stamp(now)),
-	})
-	setTime(item, "notBefore", input.NotBefore)
-	if input.Retention > 0 {
+	if delay > 0 {
+		notBefore := now.Add(delay)
+		setTime(item, "notBefore", &notBefore)
+	}
+	if input.Opts.Retention > 0 {
 		// A message lives for its Retention from when it is first due.
-		expiresAt := now.Add(max(delay, 0) + input.Retention)
+		expiresAt := now.Add(max(delay, 0) + input.Opts.Retention)
 		setTime(item, "expiresAt", &expiresAt)
 	}
 	if scheduled(publishDelay) {
 		item["schedule"] = avs(scheduleName(id))
-	}
-	if queue.name != "" {
-		item["queue"] = avs(queue.name)
 	}
 	if err := checkItemSize(item); err != nil {
 		return worlds.QueueResult{}, err
@@ -91,8 +72,9 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 	}); err != nil {
 		return worlds.QueueResult{}, err
 	}
-	if input.IdempotencyKey != "" {
-		existing, err := w.claimKey(ctx, input.RunID, input.IdempotencyKey, id, now)
+	key := input.Opts.IdempotencyKey
+	if key != "" {
+		existing, err := w.claimKey(ctx, runID, key, id, now)
 		if err == nil && existing != "" {
 			err = w.deleteQueueRecord(ctx, id)
 			return worlds.QueueResult{MessageID: existing}, err
@@ -104,10 +86,10 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 			return worlds.QueueResult{}, err
 		}
 	}
-	if err := w.publish(ctx, queue, id, input, publishDelay, scheduleName(id)); err != nil {
+	if err := w.publish(ctx, queue, id, input.Message, publishDelay, scheduleName(id)); err != nil {
 		cleanup := w.deleteQueueRecord(context.WithoutCancel(ctx), id)
-		if input.IdempotencyKey != "" {
-			cleanup = errors.Join(cleanup, w.releaseKey(context.WithoutCancel(ctx), input.RunID, input.IdempotencyKey, id))
+		if key != "" {
+			cleanup = errors.Join(cleanup, w.releaseKey(context.WithoutCancel(ctx), runID, key, id))
 		}
 		if cleanup != nil {
 			return worlds.QueueResult{}, errors.Join(err, cleanup)
@@ -119,13 +101,9 @@ func (w *World) Queue(ctx context.Context, input worlds.QueueInput) (worlds.Queu
 
 // QueueBatch queues the items one after another, and reports an item that
 // failed in its result.
-func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueResult, error) {
-	return worlds.QueueEach(ctx, w.Queue, input.Items), nil
+func (w *World) QueueBatch(ctx context.Context, input worlds.QueueBatchInput) ([]worlds.QueueBatchResult, error) {
+	return worlds.QueueEach(ctx, w.Queue, input), nil
 }
-
-// maxKeyAttempts bounds how often claimKey retries a claim that races with
-// another Queue of the same key.
-const maxKeyAttempts = 5
 
 // claimKey claims an idempotency key of runID for message id with a DEDUPE#
 // item that lasts worlds.MinDeduplicationWindow. It returns the ID of the
@@ -194,20 +172,16 @@ func (w *World) releaseKey(ctx context.Context, runID worlds.RunID, key, id stri
 	return err
 }
 
-// dedupeKey is the key of the claim on an idempotency key of runID. The key
-// is hashed, so any key fits DynamoDB's key size.
-func dedupeKey(runID worlds.RunID, idempotencyKey string) map[string]ddb.AttributeValue {
-	sum := sha256.Sum256([]byte(idempotencyKey))
-	return key("DEDUPE#"+string(runID)+"#"+base64.RawURLEncoding.EncodeToString(sum[:]), "META")
-}
-
 func (w *World) queueRecord(ctx context.Context, id string) (queueRecord, bool, error) {
 	item, found, err := w.item(ctx, queueKey(id))
 	if err != nil || !found {
 		return queueRecord{}, false, err
 	}
-	record := queueRecord{notBefore: readTimePtr(item, "notBefore"), schedule: read(item, "schedule"), queue: read(item, "queue"), expire: readBool(item, "expire"), expiresAt: readTimePtr(item, "expiresAt")}
-	if err := json.Unmarshal([]byte(read(item, "input")), &record.input); err != nil {
+	record := queueRecord{queueName: read(item, "queueName"), createdAt: readTime(item, "createdAt"), notBefore: readTimePtr(item, "notBefore"), schedule: read(item, "schedule"), expire: readBool(item, "expire"), reclaim: readBool(item, "reclaim"), expiresAt: readTimePtr(item, "expiresAt")}
+	if err := json.Unmarshal([]byte(read(item, "message")), &record.message); err != nil {
+		return queueRecord{}, false, fmt.Errorf("workflow/aws: decode queue record %s: %w", id, err)
+	}
+	if err := json.Unmarshal([]byte(read(item, "opts")), &record.opts); err != nil {
 		return queueRecord{}, false, fmt.Errorf("workflow/aws: decode queue record %s: %w", id, err)
 	}
 	return record, true, nil
@@ -237,8 +211,8 @@ func (w *World) countDelivery(ctx context.Context, id string) (deliveryCount, at
 }
 
 // markRedelivery records on message id's record that it is delivered again
-// after after: a handoff (zero) is counted, so the next delivery's Attempt
-// leaves it out, and a later redelivery is due at its time, so an early
+// after after. A handoff, with zero after, is counted so the next delivery's
+// Attempt leaves it out, and a later redelivery is due at its time so an early
 // arrival waits for it. found is false when the record is gone.
 func (w *World) markRedelivery(ctx context.Context, id string, after time.Duration) (found bool, err error) {
 	update := &dynamodb.UpdateItemInput{
@@ -266,4 +240,47 @@ func (w *World) deleteQueueRecord(ctx context.Context, id string) error {
 		Key:       queueKey(id),
 	})
 	return err
+}
+
+type queueRecord struct {
+	// queueName is the queue the message was sent to.
+	queueName string
+	message   worlds.QueuePayload
+	opts      worlds.QueueOptions
+	createdAt time.Time
+	notBefore *time.Time
+	schedule  string
+	// expire marks the message that deletes a finished run's data.
+	expire bool
+	// reclaim marks the message that releases what an ended run still holds.
+	reclaim bool
+	// expiresAt is when the message stops living, from its Retention. Nil
+	// keeps it until it is acknowledged.
+	expiresAt *time.Time
+}
+
+// queueItem returns the QUEUE# record of message id, created at now, holding
+// the queue it was sent to, the message as its JSON and its options.
+func queueItem(id string, input worlds.QueueInput, now time.Time) (map[string]ddb.AttributeValue, error) {
+	message, err := json.Marshal(input.Message)
+	if err != nil {
+		return nil, err
+	}
+	opts, err := json.Marshal(input.Opts)
+	if err != nil {
+		return nil, err
+	}
+	return merge(queueKey(id), map[string]ddb.AttributeValue{
+		"queueName": avs(input.QueueName),
+		"message":   avs(string(message)),
+		"opts":      avs(string(opts)),
+		"createdAt": avs(stamp(now.Truncate(time.Millisecond))),
+	}), nil
+}
+
+// dedupeKey is the key of the claim on an idempotency key of runID. The key
+// is hashed, so any key fits DynamoDB's key size.
+func dedupeKey(runID worlds.RunID, idempotencyKey string) map[string]ddb.AttributeValue {
+	sum := sha256.Sum256([]byte(idempotencyKey))
+	return key("DEDUPE#"+string(runID)+"#"+base64.RawURLEncoding.EncodeToString(sum[:]), "META")
 }

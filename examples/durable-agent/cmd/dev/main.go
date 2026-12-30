@@ -17,9 +17,9 @@ func main() {
 	// starts. Vite proxies /api to it.
 	session.Catch(session.Run(dev.Cmd{
 		Dir:     dev.Dir("..", ".."),
-		Run:     dev.Package("./cmd/server"),
+		Run:     workflowdev.Package("./cmd/server"),
 		Env:     dev.OsEnv(dev.Pair("PORT", "8080")),
-		Prepare: dev.Hooks(workflowdev.Check("./...")),
+		Prepare: dev.Hooks(workflowdev.Check()),
 		Watch:   dev.Values("cmd/server", "workflows", "../../workflowai"),
 		Commands: dev.Commands(
 			dev.Cmd{

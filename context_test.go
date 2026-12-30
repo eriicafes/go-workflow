@@ -2,14 +2,13 @@ package workflow_test
 
 import (
 	"context"
-	"github.com/eriicafes/go-workflow/worlds"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/eriicafes/go-workflow"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 )
 
 type metadataInput struct{}
@@ -22,7 +21,7 @@ type metadataOutput struct {
 func (metadataInput) Workflow(metadataOutput) {}
 
 func TestMiddlewareAddsClientToRequestContext(t *testing.T) {
-	world := testworld.New(nil)
+	world := testsupport.New(t, nil)
 	defer world.Close()
 	handler := workflow.Middleware(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if _, err := workflow.Start(request.Context(), metadataInput{}); err != nil {
@@ -31,7 +30,7 @@ func TestMiddlewareAddsClientToRequestContext(t *testing.T) {
 			return
 		}
 		writer.WriteHeader(http.StatusNoContent)
-	}), workflow.NewClient(world))
+	}), world)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/", nil))
 	if response.Code != http.StatusNoContent {
@@ -40,18 +39,22 @@ func TestMiddlewareAddsClientToRequestContext(t *testing.T) {
 }
 
 func TestWorkflowAndStepMetadataAreAvailableDuringExecution(t *testing.T) {
-	world := testworld.New(worlds.Runners(workflow.Use(func(ctx context.Context, _ metadataInput) (metadataOutput, error) {
-		value, err := workflow.Step(ctx, func(ctx context.Context, _ struct{}) (metadataOutput, error) {
-			return metadataOutput{Step: workflow.GetStepMetadata(ctx), StepID: workflow.StepID(ctx)}, nil
-		}, struct{}{})
+	metadata := func(ctx context.Context, _ struct{}) (metadataOutput, error) {
+		return metadataOutput{Step: workflow.GetStepMetadata(ctx), StepID: workflow.StepID(ctx)}, nil
+	}
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, _ metadataInput) (metadataOutput, error) {
+		value, err := workflow.Step(ctx, metadata, struct{}{})
 		if err != nil {
 			return metadataOutput{}, err
 		}
 		value.Workflow = workflow.GetWorkflowMetadata(ctx)
 		return value, nil
-	})))
+	})
+	workflow.RegisterStep(registry, metadata)
+	world := testsupport.New(t, registry)
 	defer world.Close()
-	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), workflow.NewClient(world)), time.Second)
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), time.Second)
 	defer cancel()
 	run, err := workflow.Start(ctx, metadataInput{})
 	if err != nil {

@@ -28,24 +28,13 @@ var errFrameInvalid = errors.New("workflow/vercel: invalid frame")
 type truncatedError struct{ err error }
 
 func (e *truncatedError) Error() string { return e.err.Error() }
+
 func (e *truncatedError) Unwrap() error { return e.err }
 
 // frame is one decoded frame.
 type frame struct {
 	Meta map[string]any
 	Body []byte
-}
-
-// encodeFrame appends the frame of meta and body to dst.
-func encodeFrame(dst []byte, meta map[string]any, body []byte) ([]byte, error) {
-	encoded, err := cborEncode.Marshal(meta)
-	if err != nil {
-		return nil, err
-	}
-	dst = binary.BigEndian.AppendUint32(dst, uint32(len(encoded)))
-	dst = append(dst, encoded...)
-	dst = binary.BigEndian.AppendUint32(dst, uint32(len(body)))
-	return append(dst, body...), nil
 }
 
 // frameReader reads frames from a response body.
@@ -107,9 +96,21 @@ type eventPage struct {
 	// Seq and SeqInBand are the run's position counters the backend read
 	// before the listing, when it reports them.
 	Seq, SeqInBand *int
-	// MaxEvents is the most events the run may hold, from the x-wf-max-events
-	// header, or zero when the answer names none.
-	MaxEvents int
+	// MaxEvents is the most events the run may record, from the
+	// x-wf-max-events header, or nil when the answer names none.
+	MaxEvents *int
+}
+
+// encodeFrame appends the frame of meta and body to dst.
+func encodeFrame(dst []byte, meta map[string]any, body []byte) ([]byte, error) {
+	encoded, err := cborEncode.Marshal(meta)
+	if err != nil {
+		return nil, err
+	}
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(encoded)))
+	dst = append(dst, encoded...)
+	dst = binary.BigEndian.AppendUint32(dst, uint32(len(body)))
+	return append(dst, body...), nil
 }
 
 // readEventPage reads event frames until the end frame. Each event frame's
@@ -127,7 +128,7 @@ func readEventPage(body io.Reader, header interface{ Get(string) string }) (even
 				return page, err
 			}
 			if errors.Is(err, io.EOF) {
-				err = fmt.Errorf("workflow/vercel: event stream ended without its end frame (%d events read)", len(page.Events))
+				err = fmt.Errorf("workflow/vercel: event stream ended without its end frame after %d events", len(page.Events))
 			}
 			return page, &truncatedError{err}
 		}
@@ -136,9 +137,7 @@ func readEventPage(body io.Reader, header interface{ Get(string) string }) (even
 			page.HasMore, _ = next.Meta["hasMore"].(bool)
 			page.Seq, page.SeqInBand = snapshotCounters(next.Meta["snapshot"], header)
 			if header != nil {
-				if limit := headerCounter(header.Get("X-Wf-Max-Events")); limit != nil {
-					page.MaxEvents = *limit
-				}
+				page.MaxEvents = maxEventsHeader(header)
 			}
 			return page, nil
 		}
@@ -195,6 +194,16 @@ func snapshotCounters(snapshot any, header interface{ Get(string) string }) (*in
 }
 
 // headerCounter reads a decimal counter header.
+// maxEventsHeader reads a run's event ceiling from the x-wf-max-events
+// header: a positive count, or nil when the header is absent or malformed.
+func maxEventsHeader(header interface{ Get(string) string }) *int {
+	limit := headerCounter(header.Get("X-Wf-Max-Events"))
+	if limit == nil || *limit == 0 {
+		return nil
+	}
+	return limit
+}
+
 func headerCounter(raw string) *int {
 	if raw == "" {
 		return nil

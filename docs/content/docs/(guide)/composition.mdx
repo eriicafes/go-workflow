@@ -1,30 +1,31 @@
 ---
 title: "Composing Workflows"
-description: "Call runners directly or start child runs."
+description: "Call workflow functions directly or start child runs."
 icon: Layers
 ---
 
-Call another runner to share the current run, or start a child workflow
+Call another workflow to share the current run, or start a child workflow
 when it needs an independent lifetime.
 
-## Calling a runner directly
+## Calling a workflow directly
 
-A runner is an ordinary function, so another runner can call it. Its steps then
+A workflow is an ordinary function, so another workflow can call it. Its steps then
 run **in the current run**, as if they were written inline.
 
 ```go
-func PublishReport(ctx context.Context, input workflows.PublishReport) (workflows.PublishReportResult, error) {
-	report, err := GenerateReport(ctx, workflows.GenerateReport{Topic: input.Topic})
+//use:workflow
+func publishReport(ctx context.Context, input PublishReport) (PublishReportResult, error) {
+	report, err := generateReport(ctx, GenerateReport{Topic: input.Topic})
 	if err != nil {
-		return workflows.PublishReportResult{}, err
+		return PublishReportResult{}, err
 	}
 
 	location, err := workflow.Step(ctx, storeReport, report.Summary)
 	if err != nil {
-		return workflows.PublishReportResult{}, err
+		return PublishReportResult{}, err
 	}
 
-	return workflows.PublishReportResult{Report: report, Location: location}, nil
+	return PublishReportResult{Report: report, Location: location}, nil
 }
 ```
 
@@ -33,7 +34,7 @@ Use a direct call when the work should share the current run and event log.
 ## Starting a child run
 
 `workflow.Start` in workflow context starts a **child run**. The child is
-started in an [inline step](/docs/inline-steps), so replay returns the
+started in a [step the flow runs inline](/docs/steps#running-steps-inline), so replay returns the
 same run. Its ID is derived from that recorded step, so a retried attempt does
 not start a second child. It is pinned to the deployment executing the parent, and
 it carries two attributes:
@@ -52,17 +53,18 @@ workers, and can outlive its parent.
 as a [`*workflow.Error`](/docs/errors) when it failed:
 
 ```go
-func Parent(ctx context.Context, input workflows.Parent) (workflows.ParentResult, error) {
-	child, err := workflow.Start(ctx, workflows.Child{Item: input.Item})
+//use:workflow
+func parent(ctx context.Context, input Parent) (ParentResult, error) {
+	child, err := workflow.Start(ctx, Child{Item: input.Item})
 	if err != nil {
-		return workflows.ParentResult{}, err
+		return ParentResult{}, err
 	}
 
 	result, err := child.Value(ctx)
 	if err != nil {
-		return workflows.ParentResult{}, err
+		return ParentResult{}, err
 	}
-	return workflows.ParentResult{Value: result.Value}, nil
+	return ParentResult{Value: result.Value}, nil
 }
 ```
 
@@ -79,10 +81,12 @@ the parent:
 2. reads which of the children it waits for have already finished, in one
    inline step, `readFinishedRuns`,
 3. suspends until a child resumes the hook, holding no worker, and
-4. reads the finished child's output in an inline step, `waitForRun`.
+4. reads the finished child's output in an inline step, `readReturnValue`,
+   which copies the child's streams its output's readers name into the
+   parent, as the SDK's `returnValue` step does.
 
 While it waits, a timer reads the children again after 5 minutes, doubling up
-to 6 hours, in case a resume was lost. A `Run` from `workflow.Get` is not a
+to 6 hours, in case a resume was lost. A `Run` from `workflow.GetRun` is not a
 child of the run, and `Value` waits for it in an inline step instead.
 
 `Run.ReturnValue` returns the wait as a promise, which starts when it is
@@ -91,9 +95,9 @@ first awaited, so children awaited together are read in one step.
 ### Fan-out to child runs
 
 ```go
-results := make([]*workflow.Result[workflows.ChildResult], len(input.Items))
+results := make([]*workflow.Result[ChildResult], len(input.Items))
 for i, item := range input.Items {
-	child, err := workflow.Start(ctx, workflows.Child{Item: item})
+	child, err := workflow.Start(ctx, Child{Item: item})
 	if err != nil {
 		return Output{}, err
 	}
@@ -118,32 +122,34 @@ A child can also send its parent a value before it finishes, through a hook
 the parent passes it:
 
 ```go
-func Parent(ctx context.Context, input workflows.Parent) (workflows.ParentResult, error) {
+//use:workflow
+func parent(ctx context.Context, input Parent) (ParentResult, error) {
 	hook := workflow.CreateHook[string](ctx)
 	defer hook.Dispose(ctx)
 
 	if owner, err := hook.GetConflict(ctx); err != nil {
-		return workflows.ParentResult{}, err
+		return ParentResult{}, err
 	} else if owner != nil {
-		return workflows.ParentResult{}, &workflow.HookConflictError{}
+		return ParentResult{}, &workflow.HookConflictError{}
 	}
 
-	if _, err := workflow.Start(ctx, workflows.Child{Token: hook.Token()}); err != nil {
-		return workflows.ParentResult{}, err
+	if _, err := workflow.Start(ctx, Child{Token: hook.Token()}); err != nil {
+		return ParentResult{}, err
 	}
 
 	value, err := hook.Next(ctx)
-	return workflows.ParentResult{Value: value}, err
+	return ParentResult{Value: value}, err
 }
 
-func Child(ctx context.Context, input workflows.Child) (workflows.ChildResult, error) {
+//use:workflow
+func child(ctx context.Context, input Child) (ChildResult, error) {
 	value, err := workflow.Step(ctx, work, input)
 	if err != nil {
-		return workflows.ChildResult{}, err
+		return ChildResult{}, err
 	}
 
 	_, err = workflow.Step(ctx, resumeParent, completion{Token: input.Token, Value: value})
-	return workflows.ChildResult{Value: value}, err
+	return ChildResult{Value: value}, err
 }
 
 type completion struct {
@@ -151,6 +157,7 @@ type completion struct {
 	Value string
 }
 
+//use:step
 func resumeParent(ctx context.Context, c completion) (struct{}, error) {
 	return struct{}{}, workflow.ResumeHook(ctx, c.Token, c.Value)
 }
@@ -163,7 +170,7 @@ func resumeParent(ctx context.Context, c completion) (struct{}, error) {
 A `Run` has its own `Cancel` method. Calling it in workflow context records a durable inline step. A cancelled run stops new work and lets admitted steps finish naturally:
 
 ```go
-child, err := workflow.Start(ctx, workflows.Child{Item: input.Item})
+child, err := workflow.Start(ctx, Child{Item: input.Item})
 if err != nil {
 	return Result{}, err
 }

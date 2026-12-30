@@ -2,16 +2,16 @@ package worlds_test
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
-	"github.com/eriicafes/go-workflow/worlds/testworld"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 	ctx := context.Background()
-	world := testworld.NewManual(nil)
+	world := testsupport.New(t, nil, testsupport.HoldQueue())
 	defer world.Close()
 	parent, child := worlds.NewRunID(), worlds.NewRunID()
 	for _, runID := range []worlds.RunID{parent, child} {
@@ -28,8 +28,8 @@ func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 		t.Fatalf("payloads = %v, want none", received)
 	}
 
-	created, _ := json.Marshal(worlds.DataHookCreated{Token: worlds.ChildRunCompletionToken(parent), IsSystem: true})
-	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: parent, Event: worlds.EventsCreateEvent{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_completion", Data: created}}); err != nil {
+	created, _ := protocol.Marshal(protocol.HookCreatedData{Token: worlds.ChildRunCompletionToken(parent), IsSystem: true})
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: parent, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: "hook_completion", Data: created}}); err != nil {
 		t.Fatal(err)
 	}
 	worlds.NotifyRunEnd(ctx, world, child, notifies, worlds.StatusFailed)
@@ -37,7 +37,7 @@ func TestNotifyRunEndResumesTheParentsCompletionHook(t *testing.T) {
 	if len(received) != 1 || received[0] != (worlds.ChildRunCompletion{RunID: child, Status: worlds.StatusFailed}) {
 		t.Fatalf("payloads = %v, want the child's completion", received)
 	}
-	if queued := world.QueuedMessages(); len(queued) == 0 || queued[len(queued)-1].Input.RunID != parent {
+	if queued := world.Held(); len(queued) == 0 || queued[len(queued)-1].Message.RunID() != parent {
 		t.Fatalf("queued = %#v, want a delivery of the parent", queued)
 	}
 }

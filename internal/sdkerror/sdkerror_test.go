@@ -17,7 +17,7 @@ func TestIsTypeMatchesErrorTypes(t *testing.T) {
 }
 
 func TestFieldFindsAPropertyByName(t *testing.T) {
-	value := &Error{Fields: []Field{{"a", []byte("1")}, {"b", []byte("2")}}}
+	value := &Error{Fields: []Field{{Name: "a", Value: []byte("1")}, {Name: "b", Value: []byte("2")}}}
 	if got, ok := value.Field("b"); !ok || string(got) != "2" {
 		t.Fatalf("Field(b) = %s %v", got, ok)
 	}

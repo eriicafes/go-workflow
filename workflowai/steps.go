@@ -8,7 +8,33 @@ import (
 	"github.com/digitallysavvy/go-ai/pkg/ai"
 	"github.com/digitallysavvy/go-ai/pkg/provider/types"
 	"github.com/eriicafes/go-workflow"
+	"github.com/eriicafes/go-workflow/internal/runtime"
 )
+
+// The agent's own steps, which every Runtime runs, so workflows calling an
+// Agent register only their tools' steps. A model call runs inline, since its
+// step reads the model from the context it is called with, and is never
+// retried: a retry would repeat a model call whose stream failed partway, and
+// it retries opening the model itself.
+func init() {
+	var steps workflow.Registry
+	workflow.RegisterStep(&steps, doGenerateStep, workflow.StepOptions{MaxRetries: 0})
+	workflow.RegisterStep(&steps, doStreamStep, workflow.StepOptions{MaxRetries: 0})
+	workflow.RegisterStep(&steps, prepareWorkflowAgentTelemetry)
+	workflow.RegisterStep(&steps, reportWorkflowAgentTelemetry)
+	workflow.RegisterStep(&steps, logDefaultStepLimitWarning)
+	workflow.RegisterStep(&steps, writeToolResults)
+	workflow.RegisterStep(&steps, writeApprovalToolResults)
+	workflow.RegisterStep(&steps, writeApprovalRequests)
+	workflow.RegisterStep(&steps, writeToolOutputDenied)
+	workflow.RegisterStep(&steps, writeDeferredToolCalls)
+	workflow.RegisterStep(&steps, closeStream)
+	workflow.RegisterStep(&steps, signWorkflowToolApproval)
+	workflow.RegisterStep(&steps, verifyWorkflowToolApprovalSignature)
+	for _, step := range steps.Functions().Steps {
+		runtime.RegisterStep(step)
+	}
+}
 
 // The steps below write the agent's own parts to a call's stream. Streams can
 // only be written in step context, so each runs as a step, named and ordered
@@ -16,8 +42,8 @@ import (
 
 // writeToolResultsInput is the input of writeToolResults.
 type writeToolResultsInput struct {
-	Writer  workflow.WriterOption `json:"writer"`
-	Results []ToolResult          `json:"results"`
+	Writer  workflow.WriterOptions `json:"writer"`
+	Results []ToolResult           `json:"results"`
 	// WriteStepBoundary follows the results with finish-step and start-step
 	// parts, which separate the tool call step from the next model call in
 	// the UI message.
@@ -39,9 +65,9 @@ func writeToolResults(ctx context.Context, input writeToolResultsInput) (struct{
 
 // writeApprovalToolResultsInput is the input of writeApprovalToolResults.
 type writeApprovalToolResultsInput struct {
-	Writer          workflow.WriterOption `json:"writer"`
-	ApprovedResults []ToolResult          `json:"approvedResults"`
-	DeniedResults   []deniedResult        `json:"deniedResults"`
+	Writer          workflow.WriterOptions `json:"writer"`
+	ApprovedResults []ToolResult           `json:"approvedResults"`
+	DeniedResults   []deniedResult         `json:"deniedResults"`
 }
 
 // writeApprovalToolResults writes the results of the approved calls a turn
@@ -61,8 +87,8 @@ func writeApprovalToolResults(ctx context.Context, input writeApprovalToolResult
 
 // writeApprovalRequestsInput is the input of writeApprovalRequests.
 type writeApprovalRequestsInput struct {
-	Writer           workflow.WriterOption `json:"writer"`
-	ApprovalRequests []approvalRequest     `json:"approvalRequests"`
+	Writer           workflow.WriterOptions `json:"writer"`
+	ApprovalRequests []approvalRequest      `json:"approvalRequests"`
 }
 
 // writeApprovalRequests writes a tool-approval-request part for each request,
@@ -77,8 +103,8 @@ func writeApprovalRequests(ctx context.Context, input writeApprovalRequestsInput
 
 // writeToolOutputDeniedInput is the input of writeToolOutputDenied.
 type writeToolOutputDeniedInput struct {
-	Writer        workflow.WriterOption `json:"writer"`
-	DeniedResults []deniedResult        `json:"deniedResults"`
+	Writer        workflow.WriterOptions `json:"writer"`
+	DeniedResults []deniedResult         `json:"deniedResults"`
 }
 
 // writeToolOutputDenied writes a tool-output-denied part for each call the
@@ -93,8 +119,8 @@ func writeToolOutputDenied(ctx context.Context, input writeToolOutputDeniedInput
 
 // writeDeferredToolCallsInput is the input of writeDeferredToolCalls.
 type writeDeferredToolCallsInput struct {
-	Writer    workflow.WriterOption `json:"writer"`
-	ToolCalls []ToolCall            `json:"toolCalls"`
+	Writer    workflow.WriterOptions `json:"writer"`
+	ToolCalls []ToolCall             `json:"toolCalls"`
 }
 
 // writeDeferredToolCalls writes the tool-call parts a model call step leaves
@@ -115,9 +141,9 @@ func writeDeferredToolCalls(ctx context.Context, input writeDeferredToolCallsInp
 
 // closeStreamInput is the input of closeStream.
 type closeStreamInput struct {
-	Writer       workflow.WriterOption `json:"writer"`
-	PreventClose bool                  `json:"preventClose,omitempty"`
-	SendFinish   bool                  `json:"sendFinish,omitempty"`
+	Writer       workflow.WriterOptions `json:"writer"`
+	PreventClose bool                   `json:"preventClose,omitempty"`
+	SendFinish   bool                   `json:"sendFinish,omitempty"`
 }
 
 // closeStream writes a finish part when SendFinish is set, and closes the
@@ -180,7 +206,7 @@ type deniedResult struct {
 }
 
 // writeParts writes parts to the stream writer names.
-func writeParts(ctx context.Context, option workflow.WriterOption, parts []ModelCallStreamPart) error {
+func writeParts(ctx context.Context, option workflow.WriterOptions, parts []ModelCallStreamPart) error {
 	writer, err := workflow.Writer(ctx, option)
 	if err != nil {
 		return err

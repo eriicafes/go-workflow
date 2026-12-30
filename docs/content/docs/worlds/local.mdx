@@ -12,54 +12,72 @@ import localworld "github.com/eriicafes/go-workflow/worlds/local"
 The local World is the Go implementation of the Workflow SDK's local World,
 `@workflow/world-local`, for development and single-machine deployments. It
 stores runs, events, steps, waits, hooks, and stream chunks in a SQLite
-database, `world.db` in its data directory, and delivers queued work in-process
-from an in-memory queue. It needs no worker, queue service, or database server,
+database, `world.db` in its data directory, and delivers queued work from an
+in-memory queue, in process or to the app's flow route. It needs no worker,
+queue service, or database server,
 and keeps every run across restarts. The SQLite driver is `modernc.org/sqlite`,
 which needs no cgo.
 
 ## Usage
 
 ```go
-runners := worlds.Runners(workflow.Use(flows.GenerateReport))
+registry := workflow.Registered()
 
-world, err := localworld.Open(localworld.Config{Dir: ".workflows"}, runners)
+world, err := localworld.Open(ctx, localworld.Config{Executor: registry, DataDir: ".workflows"})
 if err != nil {
 	return err
 }
 defer world.Close()
 
-if err := world.Prepare(ctx); err != nil {
-	return err
-}
+ctx = workflow.NewContext(ctx, world)
+```
 
-client := workflow.NewClient(world)
+To serve webhooks, and the World to other processes, mount their handlers. The
+served World requires [a token](/docs/worlds#protecting-a-served-world):
+
+```go
+mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
+mux.Handle("/v1/workflow/", remoteworld.Serve(world)) // optional: other processes
+```
+
+Without an `Executor`, the World posts each delivery to the app's flow
+route instead, as the Workflow SDK's local World does, and `Handler`
+executes it:
+
+```go
+world, err := localworld.Open(ctx, localworld.Config{})
+// ...
+mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 ```
 
 ## Configuration
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `Dir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | Data directory, created with `0700` permissions. It holds `world.db`. |
+| `DataDir` | `WORKFLOW_LOCAL_DATA_DIR`, or `.workflow-data` | Data directory, created with `0700` permissions. It holds `world.db`. |
 | `Tag` | untagged | Scopes the runs, hooks, and streams this World writes, such as a test's. See [Tags](#tags). |
-| `BaseURL` | `http://localhost:3000/v1/workflow` | Public URL of `HTTP(world)`. Webhook URLs are built from it. |
-| `EncryptionKey` | none | 32 random bytes. Encrypts every run's payloads with a key derived from it. See [Data Format and Encryption](/docs/data). |
-| `EncryptionScope` | empty | The scope run keys are derived from `EncryptionKey` in. Changing it leaves earlier runs' payloads unreadable. |
-| `Concurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
+| `Executor` | none | Executes deliveries in this process, such as `workflow.Registered()`. |
+| `BaseURL` | `WORKFLOW_LOCAL_BASE_URL`, or `http://localhost:$PORT`, port 3000 by default | The URL of the app that serves the flow route, such as `http://web.internal:3000`, which a World without an `Executor` posts deliveries to at `worldkit.FlowPath`. |
+| `PublicURL` | `WORKFLOW_PUBLIC_URL`, `https://$VERCEL_URL`, or `http://localhost:$PORT`, port 3000 by default | The app's public URL, such as `https://app.example.com`. Webhook URLs are made under it. |
+| `QueueConcurrency` | `WORKFLOW_LOCAL_QUEUE_CONCURRENCY`, or 1000 | How many deliveries execute at once. |
 | `HookRetentionLimit` | `WORKFLOW_LOCAL_HOOK_RETENTION_LIMIT_DAYS`, or 30 days | The longest token retention a hook may ask for. A longer one is refused with `ErrEventInvalid`, or `ErrStartHookRejected` for a start hook. |
-| `SkipRecovery` | false | Leaves the active runs alone when the World is prepared. See [Restart recovery](#restart-recovery). |
+| `RecoverActiveRuns` | `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS`, or true | Whether opening the World queues its active runs again. See [Restart recovery](#restart-recovery). |
+| `Analytics` | `WORKFLOW_LOCAL_ANALYTICS`, or true | Whether the World serves its analytics namespace. When off, `Analytics()` returns nil. |
+| `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
+| `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to `time.Now`. |
 
 ## Lifecycle
 
-- **`Open(config, runners)`** returns a World. It reads no state.
-- **`Prepare(ctx)`** opens the database, creating its schema in a new
+- **`Open(ctx, config)`** opens the database, creating its schema in a new
   directory, begins delivering queued work, and queues the active runs of the
-  World's tag again. Cancelling `ctx` stops delivery.
-- **Methods that read or write data require a prepared World.**
-  They return `ErrNotPrepared` before `Prepare` and `ErrClosed` after `Close`.
+  World's tag again. It delivers in process with `Config.Executor`, or posts to
+  the app at `Config.BaseURL`. `ctx` bounds only the opening. A delivery that
+  gets no response, as before the app listens, is posted again after 5 seconds
+  and does not count as an attempt.
 - **`Close()`** stops delivery, waits for in-flight deliveries, and closes the
-  database. Queued messages are lost, and the next `Prepare` queues the
-  active runs again.
-- **`Clear(ctx)`** requires a prepared World. It cancels the deliveries in
+  database. Queued messages are lost, and the next `Open` queues the
+  active runs again. Later calls return `ErrClosed`.
+- **`Clear(ctx)`** cancels the deliveries in
   flight and deletes the World's data: a tagged World's runs, everything they
   own, and its hooks and streams; an untagged World's whole database. The World
   stays open.
@@ -71,10 +89,20 @@ directory and tag.
 
 ## HTTP
 
-`localworld.HTTP(world)` serves the RPC and webhook endpoints under
-`/v1/workflow`, `HTTPPrefix(world, prefix)` serves them under `prefix`, and
-`RPC` and `Webhook` return each endpoint on its own. Serve
-`HTTP` to use the [web UI](/docs/tooling/web-ui) or a separate application process.
+`localworld.Handler(world, executor)` serves the two routes below; mount it at
+`worldkit.BasePath` (`/.well-known/workflow/v1/`), or mount either on its own.
+
+`localworld.Webhook(world)` serves the webhook endpoint; mount it at `worldkit.WebhookPath+"{token}"`
+(`/.well-known/workflow/v1/webhook/{token}`). [Serve the World](/docs/worlds#serving-a-world)
+to use the [web UI](/docs/tooling/web-ui) or a separate application process.
+
+`localworld.Flow(world, executor)` serves the app's flow route; mount it at
+`worldkit.FlowPath`. It serves only deliveries that carry the app's queue key in
+the `x-workflow-auth` header, which it writes to `queue-auth-key` in the data
+directory for the app's other processes to send, as the Workflow SDK's local
+World does, and answers others with 401. `WORKFLOW_QUEUE_AUTH=off` serves
+every delivery. It answers a request with a `__health` query parameter as
+`worldkit.WithHealthCheck` does.
 
 ## Database
 
@@ -83,18 +111,19 @@ The schema is world-local's:
 | Table | Holds |
 | --- | --- |
 | `runs` | One row per run: its tag, workflow, status, creation time, event count (`seq`), in-band fence (`seq_in_band`), and the run as JSON. |
-| `events` | One row per event, keyed by run and slot, with its type and correlation ID. |
+| `events` | One row per event, keyed by run and slot, with its type, correlation ID, data, creation time, spec version, resume ID and consumed-through slot as columns. |
 | `steps`, `waits`, `hooks` | The views the events build. A wait's row is keyed by its correlation ID, and a run's waits are deleted when it ends. |
 | `hook_tokens` | Each token's owner, unique across runs, with the retention its hook asked for. The owner holds the token while its run is unfinished, then until the retention ends. |
 | `hook_disposals` | Hooks whose disposal committed, and the claim that took the token from a force-claimed one. The hook's own row is deleted, as is a finished run's hook once its token retention ends. |
 | `hook_resumes` | Deduplicated hook resumes, by run and resume ID. |
 | `start_hook_rejections` | Start hook candidates refused for good. |
 | `stream_chunks` | Stream chunks, numbered from 1, and each closed stream's end marker after its last chunk. A stream of a run whose data was deleted has only its end marker, in row 0. |
+| `snapshots` | One snapshot envelope per run (`worlds.EncodeSnapshotEnvelope`), for a JavaScript runtime that uses the World. Go never writes it. Deleting a run's data deletes its snapshot. |
 
 It differs from world-local's in these ways:
-- It has no `snapshots` table, since Go has no dynamic workflow code.
-- An event's `doc` holds its data as CBOR (`worlds.EncodeEventData`), with
-  payloads as raw bytes. The encoding is Go's own, not cbor-x.
+- An event's `data` holds the event data the native core writes, as it
+  writes it: CBOR with payloads as byte strings and times as Unix
+  milliseconds, not cbor-x. Its other fields are columns.
 - The run, step, and hook views hold no payloads. Each records the slot of the
   event that holds its payload, and reads load it from there.
 
@@ -109,7 +138,7 @@ creation with its start hook, and a forced hook claim with the disposal it
 records in the previous owner's run each commit at once, so there is nothing
 to repair after a crash.
 
-`PRAGMA user_version` holds the schema version, 1. `Prepare` refuses a
+`PRAGMA user_version` holds the schema version, 1. `Open` refuses a
 database written by a newer release. Development tools should use the client
 or RPC API rather than reading the database.
 
@@ -120,7 +149,7 @@ stream chunks it creates. Reading or writing one run is scoped by tag: a
 tagged World finds its own tag's runs and untagged ones, and an untagged World
 only untagged runs. Nothing else is: `RunsList` lists the runs of every tag,
 and steps, events, hooks, and streams are read by ID whatever their tag.
-`Prepare` recovers only the World's own tag's runs, and `Clear` deletes only
+`Open` recovers only the World's own tag's runs, and `Clear` deletes only
 its tag's data, so tests can share one directory with a tag each.
 
 ## Start hooks
@@ -170,51 +199,56 @@ The queue is kept in memory.
 
 - **Messages.** IDs are `msg_<ULID>`, kept across redeliveries.
   `IdempotencyKey` deduplicates while the message with the key is in flight.
-- **Delays.** A message's `NotBefore` is slept before it takes a delivery
+- **Delays.** A message's `Opts.Delay` is slept before it takes a delivery
   slot, so a delayed message holds no slot.
 - **One flow per run.** One serialized flow of a run
-  (`QueueInput.SerializedFlow`) executes at a time, in the order they were
+  (`QueuePayload.SerializedFlow`) executes at a time, in the order they were
   queued. Step deliveries and intermediate hops of a wait's timer are never
   held.
 - **Coalescing.** A flow waiting behind its run's executing flow is coalesced
   into it: when the executing delivery succeeds, it runs again, up to 32
   times, to cover the flows it took, which reads the run's log. A run's first
-  flow, a wake that completes waits, and a recovery flow are never coalesced.
-- **Handoffs.** A redelivery of zero keeps the run's gate and is delivered at
+  flow, a flow carrying a hook resume, a wake that completes waits, and a
+  recovery flow are never coalesced.
+- **Handoffs.** A `Timeout` of zero keeps the run's gate and is delivered at
   once. It does not count as an attempt, up to 10,000 times.
-- **Retries.** A positive redelivery releases the gate and is delivered after
-  its delay. A failed delivery is retried after 5 seconds for its first 32
+- **Retries.** A positive `Timeout` releases the gate and is delivered after
+  it. A failed delivery is retried after 5 seconds for its first 32
   failures, then after a delay that doubles up to a minute, or after the wait
   a `*worlds.ThrottleError` asks for. A message is dropped after 256
-  deliveries, handoffs and re-runs aside. It does not expire: its `Retention`
-  is not applied.
-- **Counts.** `DeliveryCount` counts every delivery, and `Attempt` the same
-  without handoffs and re-runs.
+  deliveries, handoffs and re-runs aside. It does not expire: its
+  `Opts.Retention` is not applied.
+- **Counts.** `QueueMeta.DeliveryCount` counts every delivery, and `Attempt`
+  the same without handoffs and re-runs.
 
-`NotBefore` has no limit, so `Capabilities().MaxQueueDelay` is zero.
+`Opts.Delay` has no limit, so `Features().MaxQueueDelayMs` is unset and long
+waits hop every 23 hours, as the Workflow SDK's do, or at the hop
+`WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets.
 
 ## Restart recovery
 
 The queue is in memory, so a restart loses every message a run had queued.
-`Prepare` queues every active run of the World's own tag again:
+`Open` queues every active run of the World's own tag again:
 
 1. Steps that a previous process was running inline are released with
    `step_retrying`, which records the step's name and the error "The process
    running this step exited before it finished." A released step is sent as
    a step delivery.
-2. The run gets a flow with `QueueInput.Recovery`, which sends again the
+2. The run gets a flow with `Recovery` set, which sends again the
    messages of its steps and the timers of its waits.
 3. Each of its open waits due within about 24.8 days gets a backstop wake,
    keyed `recovery-wait:<run>:<wait>:<resumeAt ms>`.
 
-Set `SkipRecovery` for a process, such as a script, that should not take over
-runs.
+Set `RecoverActiveRuns` to `new(false)`, or `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS=0`,
+in a process that opens the directory beside the one running its workflows.
+Recovery there would release steps that are still running.
 
 ## Waiting
 
 The local World does not push events: a flow polls the run's log, and does
 not linger. `RunsWaitForTerminalStatus` and `StreamsGetChunks` wake on this
-process's commits, and poll every 100 ms for other processes'.
+process's commits, and check the database's data version every 100 ms for
+other processes', reading again only when it has moved.
 
 ## Differences from world-local
 
@@ -225,7 +259,7 @@ interface or runtime does:
 - **A forced hook claim within one run advances `seq_in_band` by two.** The
   claim appends the previous hook's `hook_disposed` and its own
   `hook_created` to the same run, and Go's interface counts every position
-  an in-band write allocates (`AllocatedEventCount` is 2). world-local
+  an in-band write allocates (`Allocated` is 2). world-local
   advances by one.
 - **The events a write returns.** `EventResult.Events` holds the events
   after `EventCount`, or after `SinceCursor` when `EventCount` is unset, that
