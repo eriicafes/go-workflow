@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -39,18 +38,18 @@ func localCommand(args []string) (int, error) {
 	if err != nil {
 		return 2, fmt.Errorf("workflow: -addr: %w", err)
 	}
-	build := localBuild{Patterns: flags.Args(), Addr: *addr, PublicURL: cmp.Or(*publicURL, os.Getenv("WORKFLOW_PUBLIC_URL")), DataDir: *dataDir, Loopback: isLoopback(host)}
+	build := localBuild{Patterns: flags.Args(), Addr: *addr, PublicURL: *publicURL, DataDir: *dataDir, Loopback: isLoopback(host)}
 	if len(build.Patterns) == 0 {
 		build.Patterns = []string{"./..."}
 	}
-	if build.PublicURL == "" {
-		if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
-			host = "localhost"
-		}
-		build.PublicURL = "http://" + net.JoinHostPort(host, port)
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "localhost"
 	}
-	if _, err := worlds.NormalizeBaseURL(build.PublicURL); err != nil {
-		return 2, fmt.Errorf("workflow: -public-url or WORKFLOW_PUBLIC_URL: %w", err)
+	build.LocalURL = "http://" + net.JoinHostPort(host, port)
+	if *publicURL != "" {
+		if _, err := worlds.NormalizeBaseURL(*publicURL); err != nil {
+			return 2, fmt.Errorf("workflow: -public-url: %w", err)
+		}
 	}
 	if *tags != "" {
 		build.BuildFlags = []string{"-tags=" + *tags}
@@ -122,8 +121,11 @@ type localBuild struct {
 	BuildFlags []string
 	// Addr is the address the World is served at.
 	Addr string
-	// PublicURL is the World's localworld.Config.PublicURL.
+	// PublicURL is the World's localworld.Config.PublicURL. Empty uses the
+	// process's WORKFLOW_PUBLIC_URL, or LocalURL.
 	PublicURL string
+	// LocalURL is the URL this machine reaches Addr at.
+	LocalURL string
 	// DataDir is the World's localworld.Config.DataDir.
 	DataDir string
 	// Loopback reports whether only this machine reaches Addr.
@@ -201,10 +203,11 @@ import (
 	fmt.Fprintf(&source, `)
 
 const (
-	addr     = %s
-	publicURL  = %s
-	dataDir  = %s
-	loopback = %t
+	addr      = %s
+	publicURL = %s
+	localURL  = %s
+	dataDir   = %s
+	loopback  = %t
 )
 
 func main() {
@@ -221,7 +224,12 @@ func run() error {
 		return err
 	}
 	defer listener.Close()
-	world, err := localworld.Open(ctx, localworld.Config{Executor: workflow.Registered(), DataDir: dataDir, PublicURL: publicURL})
+	config := localworld.Config{Executor: workflow.Registered(), DataDir: dataDir, PublicURL: publicURL}
+	// The World's own default is the app's port, but this process serves the webhooks.
+	if publicURL == "" && os.Getenv("WORKFLOW_PUBLIC_URL") == "" {
+		config.PublicURL = localURL
+	}
+	world, err := localworld.Open(ctx, config)
 	if err != nil {
 		return err
 	}
@@ -245,6 +253,6 @@ func run() error {
 	// Closed here to report its error; the deferred Close is for early returns.
 	return world.Close()
 }
-`, strconv.Quote(b.Addr), strconv.Quote(b.PublicURL), strconv.Quote(b.DataDir), b.Loopback)
+`, strconv.Quote(b.Addr), strconv.Quote(b.PublicURL), strconv.Quote(b.LocalURL), strconv.Quote(b.DataDir), b.Loopback)
 	return source.Bytes()
 }

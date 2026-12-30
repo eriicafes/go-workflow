@@ -47,6 +47,7 @@ func TestLocalReloads(t *testing.T) {
 		t.Skip("builds binaries")
 	}
 	t.Setenv("WORKFLOW_REMOTE_TOKEN", "")
+	t.Setenv("WORKFLOW_PUBLIC_URL", "https://build.example.com")
 	app := newApp(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -60,7 +61,12 @@ func TestLocalReloads(t *testing.T) {
 		defer cancel()
 		_ = session.Close(ctx)
 	})
-	if err := session.Run(workflowdev.Local(workflowdev.LocalConfig{Packages: dev.Values("./flows"), Addr: addr, Dir: app})); err != nil {
+	if err := session.Run(workflowdev.Local(workflowdev.LocalConfig{
+		Packages: dev.Values("./flows"),
+		Addr:     addr,
+		Dir:      app,
+		Env:      dev.OsEnv("WORKFLOW_PUBLIC_URL=https://app.example.com"),
+	})); err != nil {
 		t.Fatal(err)
 	}
 	baseURL := "http://" + addr + "/v1/workflow"
@@ -81,7 +87,7 @@ func TestLocalReloads(t *testing.T) {
 	if got, want := read(log), "start v1\nstart v2\nend v2\n"; got != want {
 		t.Fatalf("log:\n%s", got)
 	}
-	if err := start.Wait(); err != nil || output.String() != "v2" {
+	if err := start.Wait(); err != nil || output.String() != "v2 https://app.example.com" {
 		t.Fatalf("output = %q, %v", output.String(), err)
 	}
 
@@ -194,7 +200,8 @@ type Slow struct {
 
 //use:workflow
 func Run(ctx context.Context, input Slow) (string, error) {
-	return workflow.Step(ctx, Work, input.Log)
+	version, err := workflow.Step(ctx, Work, input.Log)
+	return version + " " + workflow.GetWorkflowMetadata(ctx).URL, err
 }
 
 //use:step
