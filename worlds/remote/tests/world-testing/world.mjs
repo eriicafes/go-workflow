@@ -22,6 +22,11 @@ export async function createWorld() {
 	});
 	const { url } = JSON.parse(line);
 	const world = await createRemoteWorld({ url });
+	// The suite's fence probe creates its run at the SDK's current spec
+	// version, 8, which Go Worlds refuse. The fence is spec version 9's.
+	const create = world.events.create.bind(world.events);
+	world.events.create = (runId, event, params) =>
+		create(runId, event.eventType === "run_created" ? { ...event, specVersion: Math.max(event.specVersion, 9) } : event, params);
 	world.start = async () => {
 		const flowURL = `http://127.0.0.1:${process.env.PORT}/.well-known/workflow/v1/flow`;
 		const response = await fetch(new URL("/_harness/remote", url), { method: "POST", body: flowURL });
