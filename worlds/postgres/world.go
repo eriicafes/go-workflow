@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eriicafes/go-workflow/internal/appurl"
@@ -223,6 +224,8 @@ type World struct {
 	// delivered are the idempotency keys the World delivered.
 	delivered deliveredKeys
 	notifier  *notifier
+	// liveFeeds counts the event feeds subscribed to.
+	liveFeeds atomic.Int64
 	// announcing tracks the notifications sent after commits, which Close
 	// waits for.
 	announcing sync.WaitGroup

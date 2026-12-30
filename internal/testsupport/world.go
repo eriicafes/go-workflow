@@ -76,7 +76,7 @@ func WithRunKeys(key worlds.EncryptionKeyFunc) Option {
 }
 
 // WithEventsFeed makes the World push each run's events as they commit
-// (worlds.EventsSubscriber), as the Postgres and Vercel Worlds do.
+// (worlds.EventsSubscriber), hook resumes included, as the Vercel World does.
 func WithEventsFeed() Option { return func(o *options) { o.feed = true } }
 
 // WithClock makes the World decide its writes by now, rather than
@@ -157,7 +157,20 @@ func (w *AppendOnlyWorld) EncryptionKeyForRun(ctx context.Context, runID worlds.
 
 // EventsSubscribe pushes the run's events after afterSlot as they commit.
 func (w *AppendOnlyWorld) EventsSubscribe(ctx context.Context, runID worlds.RunID, afterSlot uint64, onEvent func(worlds.Event), onError func(error)) func() {
-	return worlds.FeedEvents(ctx, w, runID, afterSlot, w.Changed, onEvent, onError)
+	return worlds.FeedEvents(ctx, withoutResumeIDs{w}, runID, afterSlot, w.Changed, onEvent, onError)
+}
+
+// withoutResumeIDs hides which hook payloads were resumed from outside, where
+// worlds.FeedEvents ends.
+type withoutResumeIDs struct{ worlds.World }
+
+func (w withoutResumeIDs) EventsList(ctx context.Context, input worlds.EventsListInput) (worlds.EventsListResponse, error) {
+	page, err := w.World.EventsList(ctx, input)
+	page.Data = slices.Clone(page.Data)
+	for i := range page.Data {
+		page.Data[i].ResumeID = ""
+	}
+	return page, err
 }
 
 // Changed returns a channel the World's next committed change closes, as

@@ -245,8 +245,11 @@ Recovery there would release steps that are still running.
 
 ## Waiting
 
-The local World does not push events: a flow polls the run's log, and does
-not linger. `RunsWaitForTerminalStatus` and `StreamsGetChunks` wake on this
+The local World pushes a run's events to its live flow, so a flow lingers for
+a step it waits on. A hook resumed from outside ends the push, and the
+resume's own delivery takes the payload.
+
+The push, `RunsWaitForTerminalStatus` and `StreamsGetChunks` wake on this
 process's commits, and check the database's data version every 100 ms for
 other processes', reading again only when it has moved.
 

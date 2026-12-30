@@ -2,6 +2,7 @@ package worlds
 
 import (
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -30,7 +31,9 @@ func EventsFeed(world World) (EventsSubscriber, bool) {
 // changed returns a channel closed by the World's next committed change to
 // the run, and a function that releases it. FeedEvents takes it before it
 // reads the log, so a change while it reads still wakes it, and after each
-// change reads the events after the last one it delivered.
+// change reads the events after the last one it delivered. It delivers no
+// event past a slot that has not committed yet, and ends at a hook resume,
+// whose wake delivers it with the timing its latency is measured from.
 func FeedEvents(ctx context.Context, world World, runID RunID, afterSlot uint64, changed func() (<-chan struct{}, func()), onEvent func(Event), onError func(error)) (unsubscribe func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	var done sync.WaitGroup
@@ -50,17 +53,29 @@ func FeedEvents(ctx context.Context, world World, runID RunID, afterSlot uint64,
 					}
 					return
 				}
+				contiguous := true
 				for _, event := range page.Data {
 					if ctx.Err() != nil {
 						release()
 						return
 					}
-					onEvent(event)
-					if slot, err := EventSlot(event.EventID); err == nil {
-						afterSlot = slot
+					slot, err := EventSlot(event.EventID)
+					if err != nil || slot <= afterSlot {
+						continue
 					}
+					if slot != afterSlot+1 {
+						contiguous = false
+						break
+					}
+					if event.EventType == EventTypeHookReceived && event.ResumeID != "" {
+						release()
+						onError(fmt.Errorf("workflow: the event feed of %s stopped at a hook resume (slot %d), which its wake delivers", runID, slot))
+						return
+					}
+					onEvent(event)
+					afterSlot = slot
 				}
-				if !page.HasMore {
+				if !contiguous || !page.HasMore {
 					break
 				}
 				cursor = page.Cursor
