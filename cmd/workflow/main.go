@@ -54,6 +54,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/eriicafes/go-workflow/internal/workflowgen"
 )
@@ -151,6 +152,16 @@ func overlayCommand(args []string) (int, error) {
 	}
 	fmt.Println(path)
 	return 0, nil
+}
+
+// timedBuild runs build and prints how long it took to build name.
+func timedBuild(name string, build func() error) error {
+	started := time.Now()
+	if err := build(); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "workflow: built %s in %.1fs\n", name, time.Since(started).Seconds())
+	return nil
 }
 
 // defaultOverlayDir returns a directory in the user cache directory for the

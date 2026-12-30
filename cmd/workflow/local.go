@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/eriicafes/go-workflow/internal/workflowgen"
@@ -134,6 +135,11 @@ type localBuild struct {
 
 // run writes the process to binary.
 func (b localBuild) run(binary string) error {
+	fmt.Fprintf(os.Stderr, "workflow: building the Local World of %s\n", strings.Join(b.Patterns, " "))
+	return timedBuild("the Local World", func() error { return b.write(binary) })
+}
+
+func (b localBuild) write(binary string) error {
 	env := os.Environ()
 	root, err := moduleRoot(env)
 	if err != nil {

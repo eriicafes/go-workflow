@@ -88,6 +88,7 @@ type vercelBuild struct {
 }
 
 func (b vercelBuild) run() error {
+	fmt.Fprintf(os.Stderr, "workflow: building the Vercel functions of %s\n", strings.Join(b.Patterns, " "))
 	if err := worlds.CheckQueueNamespace(worlds.QueueNamespace("")); err != nil {
 		return err
 	}
@@ -152,7 +153,7 @@ func (b vercelBuild) run() error {
 			}
 			return nil
 		}
-		if err := function.write(build); err != nil {
+		if err := timedBuild(function.Dir, func() error { return function.write(build) }); err != nil {
 			return err
 		}
 	}
