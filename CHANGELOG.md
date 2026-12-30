@@ -1,5 +1,11 @@
 # go-workflow
 
+## 0.14.3
+
+### Patch Changes
+
+- 3f29891: Event feeds of the Postgres, Local and AWS Worlds end at a hook resume and never skip an event still committing, and the Postgres World keeps half of its workers free of them.
+
 ## 0.14.2
 
 ### Patch Changes
