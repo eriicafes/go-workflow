@@ -52,7 +52,7 @@ type Config struct {
 type World struct {
 	*rpc.Client
 	publicURL    string
-	spec         worlds.Spec
+	spec         rpc.Spec
 	deploymentID string
 }
 

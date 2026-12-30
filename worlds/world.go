@@ -68,35 +68,35 @@ const WaitContinuationMaxDelay = 23 * time.Hour
 type Features struct {
 	// Analytics reports that Analytics returns the World's analytics rather
 	// than nil.
-	Analytics bool
+	Analytics bool `cbor:"analytics,omitempty"`
 	// SetAttributes reports that the World stores attribute writes. Without
 	// it, they are successful no-ops.
-	SetAttributes bool
+	SetAttributes bool `cbor:"setAttributes,omitempty"`
 	// DeleteData reports that the World implements RunsDeleteDataMany.
-	DeleteData bool
+	DeleteData bool `cbor:"deleteData,omitempty"`
 	// RegionalRunIDs reports that the World implements RegionalRunIDs, so a
 	// new run's ID is tagged by it.
-	RegionalRunIDs bool
+	RegionalRunIDs bool `cbor:"regionalRunIds,omitempty"`
 	// CreateBatch reports that the World implements EventsCreateBatch.
 	// Without it, events are written one at a time with EventsCreate.
-	CreateBatch bool
-	// MaxQueueDelay is the furthest ahead the World's queue accepts a
-	// message, which caps the hops of a wait's timer
+	CreateBatch bool `cbor:"createBatch,omitempty"`
+	// MaxQueueDelayMs is the furthest ahead the World's queue accepts a
+	// message, in milliseconds, which caps the hops of a wait's timer
 	// (WaitContinuationMaxDelay, or what
 	// WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS sets). Zero means no
 	// limit.
-	MaxQueueDelay time.Duration
+	MaxQueueDelayMs uint64 `cbor:"maxQueueDelayMs,omitempty"`
 	// GetMany reports that the World implements RunReadBatches: it reads
 	// several runs in one operation. Without it GetRuns reads them one at a
 	// time.
-	GetMany bool
+	GetMany bool `cbor:"getMany,omitempty"`
 	// CancelMany reports that the World implements RunCancelBatches: it
 	// cancels several runs in one operation. Without it CancelRuns cancels
 	// them one at a time.
-	CancelMany bool
+	CancelMany bool `cbor:"cancelMany,omitempty"`
 	// EventsFeed reports that the World implements EventsSubscriber: it
 	// pushes a run's events as they commit.
-	EventsFeed bool
+	EventsFeed bool `cbor:"eventsFeed,omitempty"`
 }
 
 // LatestDeployments is implemented by a World with deployment affinity that

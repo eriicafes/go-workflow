@@ -93,9 +93,9 @@ type (
 		Count   int
 	}
 	// WaitContinuation marks a timer of the wait CorrelationID. A wait
-	// further away than the World's MaxQueueDelay is reached in hops,
+	// further away than the World's MaxQueueDelayMs is reached in hops,
 	// anchored on its deadline: the last hop is due at the wait's time, and
-	// each earlier one MaxQueueDelay before the next. An intermediate hop
+	// each earlier one MaxQueueDelayMs before the next. An intermediate hop
 	// has ResumeAt, and HopAt, set, and its delivery only queues the next
 	// hop: it is never held back for another flow of the run. The last hop,
 	// without them, is an ordinary flow, which completes the wait. Attempt

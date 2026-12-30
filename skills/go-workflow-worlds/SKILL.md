@@ -23,7 +23,7 @@ URLs are made under it, `<PublicURL>/.well-known/workflow/v1/webhook/<token>`.
 `Capabilities()` returns
 `worlds.Capabilities`, the Workflow SDK's WorldCapabilities, which the runtime
 adapts to; `Features()` returns `worlds.Features`, the optional members the
-World implements, such as `CreateBatch`, `DeleteData` and `MaxQueueDelay`.
+World implements, such as `CreateBatch`, `DeleteData` and `MaxQueueDelayMs`.
 Declare only what the World does: each is off when unset. A World creates
 runs at `worlds.MintedSpecVersion(capabilities)`. A World with
 deployment affinity can implement `worlds.LatestDeployments` so runs started

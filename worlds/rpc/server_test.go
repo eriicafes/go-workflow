@@ -112,8 +112,8 @@ func TestRPCRejectsMismatchedRPCVersion(t *testing.T) {
 		handler.ServeHTTP(response, request)
 		return response
 	}
-	assertRPCError(t, call(strconv.Itoa(worlds.RPCVersion+1)), "invalid_argument")
-	for _, version := range []string{"", strconv.Itoa(worlds.RPCVersion)} {
+	assertRPCError(t, call(strconv.Itoa(Version+1)), "invalid_argument")
+	for _, version := range []string{"", strconv.Itoa(Version)} {
 		var envelope rpcResponse
 		if err := cbor.Unmarshal(call(version).Body.Bytes(), &envelope); err != nil || envelope.Error != nil {
 			t.Fatalf("version %q: %v, %+v", version, err, envelope.Error)
@@ -126,12 +126,12 @@ func TestSpecDescribesTheWorld(t *testing.T) {
 	defer world.Close()
 	handler := NewServer(world)
 
-	var spec worlds.Spec
+	var spec Spec
 	if err := cbor.Unmarshal(rpcOutput(t, handler, "world.spec", nil), &spec); err != nil {
 		t.Fatal(err)
 	}
 	capabilities := world.Capabilities()
-	if spec.RPCVersion != worlds.RPCVersion || spec.SpecVersion != worlds.SpecVersionLocks || spec.DeploymentID != world.DeploymentID() {
+	if spec.RPCVersion != Version || spec.SpecVersion != worlds.SpecVersionLocks || spec.DeploymentID != world.DeploymentID() {
 		t.Fatalf("spec = %#v", spec)
 	}
 	if !spec.Features.Analytics || !spec.Features.GetMany {

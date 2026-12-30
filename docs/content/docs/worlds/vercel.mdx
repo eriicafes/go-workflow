@@ -326,7 +326,7 @@ hours, so the World delays it by at most 23 hours, leaving it retained for an
 hour after it becomes visible. A message with a retention lives for it, within
 the 1 minute to 7 days Vercel Queues accepts, and may be delayed by up to an
 hour less. `VERCEL_QUEUE_MAX_DELAY_SECONDS` sets another cap for messages
-without a retention. The World reports a `MaxQueueDelay` of 23 hours, or that cap, and the runtime
+without a retention. The World reports a `MaxQueueDelayMs` of 23 hours, or that cap, and the runtime
 reaches a later timer in hops of up to 23 hours, each its own message, so the
 World publishes no hops of its own.
 

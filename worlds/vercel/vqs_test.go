@@ -359,7 +359,7 @@ func TestMaxQueueDelayFromEnv(t *testing.T) {
 		}
 	}
 	// It caps the delay of a message without a retention, and is the World's
-	// MaxQueueDelay.
+	// MaxQueueDelayMs.
 	t.Setenv("VERCEL_QUEUE_MAX_DELAY_SECONDS", "600")
 	if delay, _ := messageLifetime(time.Hour, 0); delay != 600 {
 		t.Fatalf("delay = %ds, want it capped at 600", delay)
@@ -372,7 +372,7 @@ func TestMaxQueueDelayFromEnv(t *testing.T) {
 func TestFeaturesReportTheQueueContract(t *testing.T) {
 	world := newQueueWorld(t, newRecorder(t, nil))
 	capabilities := world.Features()
-	if capabilities.MaxQueueDelay != 23*time.Hour {
+	if capabilities.MaxQueueDelayMs != uint64((23 * time.Hour).Milliseconds()) {
 		t.Fatalf("capabilities = %+v", capabilities)
 	}
 }

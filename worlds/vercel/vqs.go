@@ -32,7 +32,7 @@ const (
 	// vqsMaxQueueDelay is the longest delay of a message published without a
 	// retention: it keeps Vercel's default retention of 24 hours, so it is
 	// still retained for an hour after it becomes visible. It is the World's
-	// MaxQueueDelay, and the runtime reaches later timers in hops.
+	// MaxQueueDelayMs, and the runtime reaches later timers in hops.
 	vqsMaxQueueDelay = 23 * time.Hour
 	// vqsDefaultRetention is the retention of a message published without
 	// Vqs-Retention-Seconds, and vqsMinRetention and vqsMaxRetention the

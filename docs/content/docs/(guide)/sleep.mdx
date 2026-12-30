@@ -106,7 +106,7 @@ A timer further away than 23 hours, the Workflow SDK's hop on every World,
 is reached in hops anchored on its deadline: the last hop is due with the
 timer, each earlier one a hop before the next, and a hop's delivery only
 queues the next one. A World whose queue reaches less far reports its limit
-(`Features().MaxQueueDelay`), which caps the hop. A step retry that is
+(`Features().MaxQueueDelayMs`), which caps the hop. A step retry that is
 further away than the limit asks for its message again when it is delivered
 early.
 

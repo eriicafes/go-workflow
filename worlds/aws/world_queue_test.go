@@ -19,11 +19,11 @@ import (
 // without it.
 func TestFeaturesReportTheQueueContract(t *testing.T) {
 	without := testWorld(t, newFakeDynamo(), &fakeSQS{}, nil).Features()
-	if without.MaxQueueDelay != maxSQSDelay {
+	if without.MaxQueueDelayMs != uint64(maxSQSDelay.Milliseconds()) {
 		t.Fatalf("features without Scheduler = %+v", without)
 	}
 	with := testWorld(t, newFakeDynamo(), &fakeSQS{}, newFakeScheduler()).Features()
-	if with.MaxQueueDelay != 0 {
+	if with.MaxQueueDelayMs != 0 {
 		t.Fatalf("features with Scheduler = %+v", with)
 	}
 }

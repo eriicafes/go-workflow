@@ -605,7 +605,7 @@ func newTestWorld(t testing.TB) *World {
 // The queue takes a message due any time ahead, so it declares no limit and
 // long waits hop as the Workflow SDK's do.
 func TestFeaturesDeclareNoQueueLimit(t *testing.T) {
-	if features := (&World{}).Features(); features.MaxQueueDelay != 0 {
+	if features := (&World{}).Features(); features.MaxQueueDelayMs != 0 {
 		t.Fatalf("features = %+v", features)
 	}
 }

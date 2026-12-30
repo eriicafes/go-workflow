@@ -176,7 +176,7 @@ type hourQueue struct{ *testsupport.AppendOnlyWorld }
 
 func (w hourQueue) Features() worlds.Features {
 	features := w.AppendOnlyWorld.Features()
-	features.MaxQueueDelay = 15 * time.Minute
+	features.MaxQueueDelayMs = uint64((15 * time.Minute).Milliseconds())
 	return features
 }
 

@@ -504,11 +504,11 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 // maxQueueDelay returns the furthest ahead world's queue takes a message,
 // when it has a limit.
 func maxQueueDelay(world worlds.World) *protocol.Millis {
-	delay := world.Features().MaxQueueDelay
-	if delay <= 0 {
+	delay := world.Features().MaxQueueDelayMs
+	if delay == 0 {
 		return nil
 	}
-	return new(protocol.Millis(delay.Milliseconds()))
+	return new(protocol.Millis(delay))
 }
 
 // registry lists the workflows and steps of functions.

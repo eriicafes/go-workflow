@@ -115,7 +115,7 @@ A call is a `POST` to the method's own path, such as
 
 - **RPC version:** clients send the version they speak in the
   `X-Workflow-RPC-Version` header. When it differs from the server's
-  (`worlds.RPCVersion`, currently `1`), the call fails with `invalid_argument`.
+  (`rpc.Version`, currently `1`), the call fails with `invalid_argument`.
   Clients call `world.spec` first, which returns
   `{ rpcVersion, specVersion, deploymentId, environment, capabilities, features }`:
   the World's capabilities in the Workflow SDK's names, and the optional

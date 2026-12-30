@@ -137,7 +137,7 @@ type World interface {
   message with the key lives, for at least `worlds.MinDeduplicationWindow`.
   Pass a `QueueMeta` with each delivery, with its `MessageID`,
   `DeliveryCount`, and `Attempt`. Report the furthest delay your queue
-  accepts in `Features().MaxQueueDelay`, and the runtime reaches later timers
+  accepts in `Features().MaxQueueDelayMs`, and the runtime reaches later timers
   in hops.
 - **Executing deliveries.** Take a `worlds.Executor`, build one
   `worldkit.NewRuntime(world, worldkit.WithPublicURL(publicURL))` with the app's public

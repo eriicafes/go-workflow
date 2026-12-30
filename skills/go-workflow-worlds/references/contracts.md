@@ -163,7 +163,7 @@ and a World's `Flow` serves that route for a Go app, at `worldkit.FlowPath`.
 
 Deliver one serialized flow of a run at a time (`QueuePayload.SerializedFlow`),
 and one delivery of a lock tick at a time (`worlds.LockTickConcurrencyKey`).
-Report the furthest delay the queue accepts as `Features.MaxQueueDelay` when
+Report the furthest delay the queue accepts as `Features.MaxQueueDelayMs` when
 it has a limit, which caps the hops a wait's timer takes: 23 hours, as the
 Workflow SDK hops on every World, or what
 `WORKFLOW_WAIT_CONTINUATION_MAX_DELAY_SECONDS` sets. Every World copies

@@ -33,7 +33,7 @@ func TestHTTPClientCachesItsSpec(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if spec.RPCVersion != worlds.RPCVersion || !reflect.DeepEqual(spec.Capabilities, world.Capabilities()) || !spec.Features.CreateBatch {
+		if spec.RPCVersion != Version || !reflect.DeepEqual(spec.Capabilities, world.Capabilities()) || !spec.Features.CreateBatch {
 			t.Fatalf("spec = %#v", spec)
 		}
 	}
@@ -149,7 +149,7 @@ func TestTheClientReportsHTTPFailures(t *testing.T) {
 	for range 2 {
 		spec, err := client.Spec(context.Background())
 		status, ok := err.(interface{ HTTPStatus() int })
-		if !ok || status.HTTPStatus() != http.StatusServiceUnavailable || !reflect.DeepEqual(spec, worlds.Spec{}) {
+		if !ok || status.HTTPStatus() != http.StatusServiceUnavailable || !reflect.DeepEqual(spec, Spec{}) {
 			t.Fatalf("spec = %#v, %v, want the server's 503", spec, err)
 		}
 	}

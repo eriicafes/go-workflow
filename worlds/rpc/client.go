@@ -62,7 +62,7 @@ type Client struct {
 	// err is why the Client can't make requests.
 	err   error
 	mutex sync.Mutex
-	spec  *worlds.Spec
+	spec  *Spec
 	// socketDeclinedUntil is when the client next tries a stream socket.
 	socketDeclinedUntil time.Time
 }
@@ -100,15 +100,15 @@ func (c *Client) BaseURL() string { return c.baseURL }
 func (c *Client) Token() string { return c.token }
 
 // Spec asks the server for its World's spec once.
-func (c *Client) Spec(ctx context.Context) (worlds.Spec, error) {
+func (c *Client) Spec(ctx context.Context) (Spec, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	if c.spec != nil {
 		return *c.spec, nil
 	}
-	var output worlds.Spec
+	var output Spec
 	if err := c.call(ctx, "world.spec", nil, &output); err != nil {
-		return worlds.Spec{}, err
+		return Spec{}, err
 	}
 	c.spec = &output
 	return output, nil
@@ -414,7 +414,7 @@ func (c *Client) call(ctx context.Context, method string, input, output any) err
 		return err
 	}
 	request.Header.Set("Content-Type", contentType)
-	request.Header.Set(versionHeader, strconv.Itoa(worlds.RPCVersion))
+	request.Header.Set(versionHeader, strconv.Itoa(Version))
 	response, err := c.http.Do(request)
 	if err != nil {
 		return err

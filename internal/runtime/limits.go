@@ -101,7 +101,7 @@ func envFlag(name string) *bool {
 // the Workflow SDK's envNumber reads them, or nil for the native core's
 // default: a value that isn't a finite number, or an integer when integer
 // is set, is ignored, and one below min is clamped to it. The World's
-// MaxQueueDelay caps the longest hop of a wait's timer it sets.
+// MaxQueueDelayMs caps the longest hop of a wait's timer it sets.
 func envSeconds(name string, integer bool, min float64) *protocol.Millis {
 	raw := os.Getenv(name)
 	if raw == "" {

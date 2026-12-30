@@ -1,26 +1,27 @@
-package worlds_test
+package rpc_test
 
 import (
 	"context"
 	"testing"
 
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/go-workflow/worlds/rpc"
 )
 
 func TestSpecListsAnOptionalMemberOnlyWithItsMethodAndFlag(t *testing.T) {
 	all := worlds.Features{GetMany: true, CancelMany: true, EventsFeed: true}
 	// A World with the methods and the flags lists each.
-	features := worlds.SpecOf(batches{flagsOnly{features: all}}).Features
+	features := rpc.SpecOf(batches{flagsOnly{features: all}}).Features
 	if !features.GetMany || !features.CancelMany || !features.EventsFeed {
 		t.Fatalf("features = %#v", features)
 	}
 	// A World with the methods and no flags lists none.
-	features = worlds.SpecOf(batches{}).Features
+	features = rpc.SpecOf(batches{}).Features
 	if features.GetMany || features.CancelMany || features.EventsFeed {
 		t.Fatalf("features = %#v", features)
 	}
 	// A World with the flags and no methods lists none.
-	features = worlds.SpecOf(flagsOnly{features: all}).Features
+	features = rpc.SpecOf(flagsOnly{features: all}).Features
 	if features.GetMany || features.CancelMany || features.EventsFeed {
 		t.Fatalf("features = %#v", features)
 	}
@@ -30,7 +31,7 @@ func TestSpecLeavesOutCapabilitiesTheRPCCannotCarry(t *testing.T) {
 	capabilities := worlds.Capabilities{InBandFence: true, HookResumeDedup: true}
 	declared := capabilities
 	declared.Invoke, declared.ExperimentalQueueHold, declared.DynamicWorkflowCode, declared.ResolvedHookResume = true, true, true, true
-	if got := worlds.SpecOf(flagsOnly{capabilities: declared}).Capabilities; got != capabilities {
+	if got := rpc.SpecOf(flagsOnly{capabilities: declared}).Capabilities; got != capabilities {
 		t.Fatalf("capabilities = %#v, want %#v", got, capabilities)
 	}
 }

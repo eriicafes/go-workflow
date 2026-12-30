@@ -434,7 +434,7 @@ func TestQueueRoundTripsEveryField(t *testing.T) {
 func TestFeaturesReportTheQueueContract(t *testing.T) {
 	t.Parallel()
 	capabilities := (&World{}).Features()
-	if capabilities.MaxQueueDelay != 0 {
+	if capabilities.MaxQueueDelayMs != 0 {
 		t.Fatalf("capabilities = %+v", capabilities)
 	}
 }

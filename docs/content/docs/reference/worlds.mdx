@@ -223,12 +223,12 @@ type Active struct{ Active bool } // a capability that can be declared and turne
 // Features names the optional World members that are not capabilities. Each
 // is off when unset.
 type Features struct {
-	Analytics      bool          // Analytics returns the World's analytics rather than nil
-	SetAttributes  bool          // attribute writes are stored rather than no-ops
-	DeleteData     bool          // the World implements RunsDeleteDataMany
-	RegionalRunIDs bool          // the World implements RegionalRunIDs
-	CreateBatch    bool          // the World implements EventsCreateBatch
-	MaxQueueDelay  time.Duration // the furthest ahead the queue accepts a message; zero is no limit
+	Analytics       bool   // Analytics returns the World's analytics rather than nil
+	SetAttributes   bool   // attribute writes are stored rather than no-ops
+	DeleteData      bool   // the World implements RunsDeleteDataMany
+	RegionalRunIDs  bool   // the World implements RegionalRunIDs
+	CreateBatch     bool   // the World implements EventsCreateBatch
+	MaxQueueDelayMs uint64 // the furthest ahead the queue accepts a message; zero is no limit
 }
 ```
 
@@ -610,7 +610,7 @@ stored once while it lives, for at least `MinDeduplicationWindow`.
 `Runtime.Execute` answers with a `Timeout` to ask for the same message again
 after it: zero is a handoff, which does not count as an attempt. A World
 delivers one flow of a run at a time (`QueuePayload.SerializedFlow`), and
-`Features().MaxQueueDelay` is the furthest `Delay` its queue accepts:
+`Features().MaxQueueDelayMs` is the furthest `Delay` its queue accepts:
 the runtime reaches a later timer in hops anchored on its deadline, keyed
 `wait:<id>:<resumeAtMs>:<hopAtMs>`. A World sets `QueueMeta.Attempt` from its
 backend's delivery count. A step whose message was delivered more than 48
@@ -743,20 +743,24 @@ These functions act on a run of any World. The `workflow` package's `Start`,
 ```go
 func NewContext(ctx context.Context, world World) context.Context
 func FromContext(ctx context.Context) (World, bool)
-func SpecOf(world World) Spec
+
+// package rpc
+const Version = 1 // the RPC protocol version
+
+func SpecOf(world worlds.World) Spec
 
 type Spec struct {
 	RPCVersion   int    // the server's RPC protocol version
 	SpecVersion  int    // the spec version of the runs the World creates
 	DeploymentID string // the World's deployment when it answered
 	Environment  string // the World's environment, empty when it has none
-	Capabilities Capabilities
-	Features     Features // the optional members the World and its server serve
+	Capabilities worlds.Capabilities
+	Features     worlds.Features // the optional members the World and its server serve
 }
 ```
 
 `NewContext` puts the World in a context for the `workflow` functions, as
-`workflow.NewContext` does. `SpecOf` is what a World reports of itself, which a
+`workflow.NewContext` does. `rpc.SpecOf` is what a World reports of itself, which a
 server answers `world.spec` with, together with the routes it serves.
 
 ## Base URL and health checks

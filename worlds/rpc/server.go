@@ -1,5 +1,3 @@
-// Package rpc serves a World over HTTP with the World Remote protocol, and calls
-// one served that way.
 package rpc
 
 import (
@@ -21,8 +19,7 @@ import (
 )
 
 const (
-	versionHeader = "X-Workflow-RPC-Version"
-	maxBody       = 8 << 20
+	maxBody = 8 << 20
 	// maxRPCWait keeps a caller from holding a connection open indefinitely.
 	maxRPCWait = 30 * time.Second
 )
@@ -53,8 +50,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) rpc(w http.ResponseWriter, r *http.Request, method string) {
 	switch r.Method + " " + method {
 	case "POST world.spec":
-		serve(w, r, func(context.Context, cbor.RawMessage) (worlds.Spec, error) {
-			return worlds.SpecOf(s.world), nil
+		serve(w, r, func(context.Context, cbor.RawMessage) (Spec, error) {
+			return SpecOf(s.world), nil
 		})
 	case "POST world.getDeploymentId":
 		serve(w, r, func(context.Context, cbor.RawMessage) (string, error) {
@@ -281,8 +278,8 @@ func serve[In, Out any](w http.ResponseWriter, r *http.Request, run func(context
 		output Out
 		answer wireResponse
 	)
-	if version := r.Header.Get(versionHeader); version != "" && version != strconv.Itoa(worlds.RPCVersion) {
-		err = fmt.Errorf("%w: RPC version does not match server: client=%s server=%d", errRPCInvalidInput, version, worlds.RPCVersion)
+	if version := r.Header.Get(versionHeader); version != "" && version != strconv.Itoa(Version) {
+		err = fmt.Errorf("%w: RPC version does not match server: client=%s server=%d", errRPCInvalidInput, version, Version)
 	} else if err = decodeInput(body, &input); err == nil {
 		output, err = run(r.Context(), input)
 	}
