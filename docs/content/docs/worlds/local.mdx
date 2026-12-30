@@ -65,6 +65,7 @@ mux.Handle(worldkit.BasePath, localworld.Handler(world, workflow.Registered()))
 | `MaxLockConcurrency` | no maximum | The most concurrency a lock call may ask for. A call asking for more fails with `lock_failed` reason `concurrency_too_high`. |
 | `MaxRunEndRecords` | release all | The most lock calls closed, lock key states, hooks and tokens the transaction that ends a run releases. The World releases the rest right after, a transaction each, and `Open` releases what a stopped process left. |
 | `RecoverActiveRuns` | `WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS`, or true | Whether opening the World queues its active runs again. See [Restart recovery](#restart-recovery). |
+| `Analytics` | `WORKFLOW_LOCAL_ANALYTICS`, or true | Whether the World serves its analytics namespace. When off, `Analytics()` returns nil. |
 | `DeploymentAffinity` | false | Declares that the executor delivers each delivery to its deployment, as a `remoteworld.Executor` with a `FlowURLFunc` does. See [Deployments](/docs/tooling/world-remote#deployments). |
 | `Now` | `time.Now` | The time the World decides calls by, such as the time it records an event at or a lock's lease expires by. Deliveries and waiting reads keep to `time.Now`. |
 

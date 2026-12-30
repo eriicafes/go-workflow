@@ -682,3 +682,39 @@ func (f executorFunc) Execute(ctx context.Context, runtime worlds.Runtime, messa
 
 // TestMain compiles the native core before any test's deadline starts.
 func TestMain(m *testing.M) { nativecoretest.Main(m) }
+
+// TestEnabled checks the config decides over the variable, and an unknown value
+// of the variable leaves the option on.
+func TestEnabled(t *testing.T) {
+	for _, test := range []struct {
+		configured *bool
+		env        string
+		want       bool
+	}{
+		{want: true},
+		{env: "1", want: true},
+		{env: "true", want: true},
+		{env: "other", want: true},
+		{env: "0"},
+		{env: "FALSE"},
+		{configured: new(false), env: "1"},
+		{configured: new(true), env: "0", want: true},
+	} {
+		t.Setenv("OPTION", test.env)
+		if got := enabled(test.configured, "OPTION"); got != test.want {
+			t.Errorf("enabled with %v and %q = %v, want %v", test.configured, test.env, got, test.want)
+		}
+	}
+}
+
+// TestAnalyticsOff checks a World without analytics says so.
+func TestAnalyticsOff(t *testing.T) {
+	world := startWorld(t, Config{DataDir: t.TempDir(), Analytics: new(false)}, nil)
+	if world.Analytics() != nil || world.Features().Analytics {
+		t.Errorf("Analytics() = %v, Features().Analytics = %v", world.Analytics(), world.Features().Analytics)
+	}
+	t.Setenv("WORKFLOW_LOCAL_ANALYTICS", "0")
+	if world = startWorld(t, Config{DataDir: t.TempDir()}, nil); world.Analytics() != nil {
+		t.Error("the variable left analytics on")
+	}
+}

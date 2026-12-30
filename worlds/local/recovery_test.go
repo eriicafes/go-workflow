@@ -627,30 +627,6 @@ func TestSDKRecoverActiveRunsOffQueuesNothing(t *testing.T) {
 	}
 }
 
-// TestRecoverActiveRunsSetting checks the config decides over the variable,
-// and an unknown value of the variable leaves recovery on.
-func TestRecoverActiveRunsSetting(t *testing.T) {
-	for _, test := range []struct {
-		configured *bool
-		env        string
-		want       bool
-	}{
-		{want: true},
-		{env: "1", want: true},
-		{env: "true", want: true},
-		{env: "other", want: true},
-		{env: "0"},
-		{env: "FALSE"},
-		{configured: new(false), env: "1"},
-		{configured: new(true), env: "0", want: true},
-	} {
-		t.Setenv("WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS", test.env)
-		if got := recoversActiveRuns(test.configured); got != test.want {
-			t.Errorf("recovers with %v and %q = %v, want %v", test.configured, test.env, got, test.want)
-		}
-	}
-}
-
 // SDK: packages/world-local/src/reenqueue.test.ts > re-enqueue active runs on start > does nothing on first start with empty data dir
 func TestSDKRecoveryOnAnEmptyDirectory(t *testing.T) {
 	if got := recoveredRuns(t, Config{DataDir: filepath.Join(t.TempDir(), "new")}, 0); len(got) != 0 {

@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,6 +87,9 @@ type Config struct {
 	// beside the one running its workflows. Nil uses
 	// WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS, or true.
 	RecoverActiveRuns *bool
+	// Analytics is whether the World serves its analytics namespace. Nil uses
+	// WORKFLOW_LOCAL_ANALYTICS, or true.
+	Analytics *bool
 	// DeploymentID is the deployment the World reports: runs started without
 	// one record it, and with DeploymentAffinity their deliveries are
 	// addressed to it. Empty uses "dpl_local".
@@ -117,6 +121,8 @@ type World struct {
 	limits worlds.StoreLimits
 	// deploymentID is Config.DeploymentID, or its default.
 	deploymentID string
+	// analytics is Config.Analytics, or its default.
+	analytics bool
 	// deploymentAffinity is Config.DeploymentAffinity.
 	deploymentAffinity bool
 	// now is Config.Now.
@@ -179,6 +185,7 @@ func Open(ctx context.Context, config Config) (*World, error) {
 		baseURL:            cmp.Or(baseURL, appurl.Localhost()),
 		limits:             worlds.StoreLimits{HookRetention: limit, MaxLockWaiters: config.MaxLockWaiters, MaxLockConcurrency: config.MaxLockConcurrency, MaxRunEndRecords: config.MaxRunEndRecords},
 		deploymentID:       cmp.Or(config.DeploymentID, DefaultDeploymentID),
+		analytics:          enabled(config.Analytics, "WORKFLOW_LOCAL_ANALYTICS"),
 		deploymentAffinity: config.DeploymentAffinity,
 		now:                config.Now,
 		workers:            &sync.WaitGroup{},
@@ -198,13 +205,23 @@ func Open(ctx context.Context, config Config) (*World, error) {
 	}
 	world.parent = context.WithoutCancel(ctx)
 	world.ctx, world.cancel = context.WithCancel(world.parent)
-	if recoversActiveRuns(config.RecoverActiveRuns) {
+	if enabled(config.RecoverActiveRuns, "WORKFLOW_LOCAL_RECOVER_ACTIVE_RUNS") {
 		if err := world.recoverActiveRuns(ctx); err != nil {
 			_ = world.Close()
 			return nil, err
 		}
 	}
 	return world, nil
+}
+
+// enabled reports whether an option is on: as configured, or as the variable
+// env sets it, or on when that is neither 0 nor false.
+func enabled(configured *bool, env string) bool {
+	if configured != nil {
+		return *configured
+	}
+	value := os.Getenv(env)
+	return value != "0" && !strings.EqualFold(value, "false")
 }
 
 // Close stops delivery, waits for in-flight deliveries to return, and closes
@@ -253,7 +270,11 @@ func (w *World) Clear(ctx context.Context) error {
 	return nil
 }
 
+// Analytics returns nil when Config.Analytics is off.
 func (w *World) Analytics() worlds.Analytics {
+	if !w.analytics {
+		return nil
+	}
 	return analytics{LogAnalytics: worlds.LogAnalytics{World: w}, world: w}
 }
 
@@ -284,7 +305,7 @@ func (w *World) Capabilities() worlds.Capabilities {
 // Features reports the optional members the World implements.
 func (w *World) Features() worlds.Features {
 	// Long waits hop as the Workflow SDK's do on every World.
-	return worlds.Features{Analytics: true, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true, EventsFeed: true}
+	return worlds.Features{Analytics: w.analytics, SetAttributes: true, DeleteData: true, CreateBatch: true, GetMany: true, EventsFeed: true}
 }
 
 func (w *World) DeploymentID() string { return w.deploymentID }
