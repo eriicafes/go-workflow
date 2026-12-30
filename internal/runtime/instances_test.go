@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -121,31 +122,33 @@ func TestInstancePoolStopsWaitingWithItsContext(t *testing.T) {
 
 // TestInstancePoolKeepsABacklogWaiting checks callers beyond the pool's
 // maximum wait for its instances while they are taken and released, even
-// for longer than overflowAfter, rather than run on overflow instances.
+// for longer than overflowAfter, rather than run on overflow instances. It
+// runs on a fake clock, so a slow machine does not stall the pool.
 func TestInstancePoolKeepsABacklogWaiting(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	pool := newInstancePool(1)
-	callers := int(4 * overflowAfter / (10 * time.Millisecond))
-	overflows := make(chan bool, callers)
-	var wg sync.WaitGroup
-	for range callers {
-		wg.Go(func() {
-			instance, err := pool.acquire(ctx)
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			overflows <- instance.overflow
-			time.Sleep(10 * time.Millisecond)
-			pool.release(ctx, instance, true)
-		})
-	}
-	wg.Wait()
-	close(overflows)
-	for overflow := range overflows {
-		if overflow {
-			t.Fatal("a caller of the backlog ran on an overflow instance")
+	synctest.Test(t, func(t *testing.T) {
+		pool := newInstancePool(1)
+		callers := int(4 * overflowAfter / (10 * time.Millisecond))
+		overflows := make(chan bool, callers)
+		var wg sync.WaitGroup
+		for range callers {
+			wg.Go(func() {
+				instance, err := pool.acquire(t.Context())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				overflows <- instance.overflow
+				time.Sleep(10 * time.Millisecond)
+				pool.release(t.Context(), instance, true)
+			})
 		}
-	}
+		wg.Wait()
+		close(overflows)
+		for overflow := range overflows {
+			if overflow {
+				t.Fatal("a caller of the backlog ran on an overflow instance")
+			}
+		}
+	})
 }
