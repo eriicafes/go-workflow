@@ -151,15 +151,8 @@ func NewStream(ctx context.Context, options ...NewStreamOptions) (StreamWriter, 
 	return writer, reader, nil
 }
 
-const (
-	// streamBufferBytes is how many bytes a writer buffers before Write
-	// blocks.
-	streamBufferBytes = 1 << 20
-	// streamChunksPerStore is the most chunks a writer stores at once.
-	streamChunksPerStore = 1000
-	// streamStoreTimeout bounds one store of buffered chunks.
-	streamStoreTimeout = time.Minute
-)
+// streamStoreTimeout bounds one store of buffered chunks.
+const streamStoreTimeout = time.Minute
 
 var errStreamWriterClosed = errors.New("workflow: stream writer is closed")
 
@@ -183,8 +176,10 @@ type streamWriter struct {
 	pending [][]byte
 	// pendingAt is when each pending chunk was buffered.
 	pendingAt []time.Time
-	// pendingBytes is the size of the pending chunks.
-	pendingBytes int
+	// unstored and unstoredBytes are the number and size of the chunks
+	// buffered and being stored.
+	unstored, unstoredBytes int
+	limits                  runtime.StreamLimits
 	// storing reports a store in flight.
 	storing bool
 	err     error
@@ -204,7 +199,7 @@ func newStreamWriter(ctx context.Context, world World, runID worlds.RunID, name 
 // newPendingStreamWriter returns a writer of the stream name of run runID
 // that opens on its first write, in the context it was made in.
 func newPendingStreamWriter(ctx context.Context, runID worlds.RunID, name string) *streamWriter {
-	w := &streamWriter{ctx: ctx, runID: runID, name: name}
+	w := &streamWriter{ctx: ctx, runID: runID, name: name, limits: runtime.StreamLimitsEnv()}
 	w.cond = sync.NewCond(&w.mu)
 	return w
 }
@@ -300,12 +295,13 @@ func (w *streamWriter) writeFrame(frame []byte) error {
 	}
 	w.pending = append(w.pending, frame)
 	w.pendingAt = append(w.pendingAt, time.Now())
-	w.pendingBytes += len(frame)
+	w.unstored++
+	w.unstoredBytes += len(frame)
 	if !w.storing {
 		w.storing = true
 		go w.store()
 	}
-	for w.pendingBytes > streamBufferBytes && w.err == nil {
+	for (w.unstored >= w.limits.BufferedChunks || w.unstoredBytes >= w.limits.BufferedBytes) && w.err == nil {
 		w.cond.Wait()
 	}
 	return w.err
@@ -316,7 +312,7 @@ func (w *streamWriter) store() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for len(w.pending) > 0 && w.err == nil {
-		count := min(len(w.pending), streamChunksPerStore)
+		count, bytes := w.batch()
 		chunks, buffered := w.pending[:count], w.pendingAt[0]
 		w.pending, w.pendingAt = w.pending[count:], w.pendingAt[count:]
 		w.mu.Unlock()
@@ -325,10 +321,6 @@ func (w *streamWriter) store() {
 		err := w.writer.Write(ctx, w.chunkSeq, chunks)
 		cancel()
 		w.chunkSeq += len(chunks)
-		bytes := 0
-		for _, chunk := range chunks {
-			bytes += len(chunk)
-		}
 		if err == nil {
 			recordStreamSpan(w.ctx, "workflow.stream.flush", buffered, w.runID, w.name,
 				attribute.String("workflow.stream.operation", "flush"),
@@ -339,15 +331,28 @@ func (w *streamWriter) store() {
 			)
 		}
 		w.mu.Lock()
-		w.pendingBytes -= bytes
+		w.unstored -= count
+		w.unstoredBytes -= bytes
 		if err != nil {
 			w.err = err
-			w.pending, w.pendingAt, w.pendingBytes = nil, nil, 0
+			w.pending, w.pendingAt, w.unstored, w.unstoredBytes = nil, nil, 0, 0
 		}
 		w.cond.Broadcast()
 	}
 	w.storing = false
 	w.cond.Broadcast()
+}
+
+// batch returns the number and size of the pending chunks to store next.
+func (w *streamWriter) batch() (count, bytes int) {
+	for _, chunk := range w.pending {
+		if count == w.limits.BatchChunks || count > 0 && bytes+len(chunk) > w.limits.BatchBytes {
+			break
+		}
+		count++
+		bytes += len(chunk)
+	}
+	return count, bytes
 }
 
 // flushLocked waits until nothing is buffered or in flight.
@@ -436,7 +441,7 @@ func (w *streamWriter) UnmarshalPayloadContext(ctx context.Context, decode func(
 	if err != nil || ref == nil {
 		return err
 	}
-	*w = streamWriter{ctx: ctx, runID: worlds.RunID(ref.RunID), name: ref.Name}
+	*w = streamWriter{ctx: ctx, runID: worlds.RunID(ref.RunID), name: ref.Name, limits: runtime.StreamLimitsEnv()}
 	w.cond = sync.NewCond(&w.mu)
 	return nil
 }

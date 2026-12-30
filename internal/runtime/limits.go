@@ -255,6 +255,33 @@ func envCount(name string) *uint32 {
 	return &count
 }
 
+// StreamLimits bound what a stream writer buffers and stores at once.
+type StreamLimits struct {
+	// BufferedBytes and BufferedChunks are how much a writer holds, buffered
+	// or being stored, before a write waits.
+	BufferedBytes, BufferedChunks int
+	// BatchBytes and BatchChunks are the most one store takes. A larger chunk
+	// is stored alone.
+	BatchBytes, BatchChunks int
+}
+
+// StreamLimitsEnv returns the Workflow SDK's limits, or what their
+// environment variables set.
+func StreamLimitsEnv() StreamLimits {
+	limit := func(name string, fallback int) int {
+		if n := envCount(name); n != nil {
+			return int(max(*n, 1))
+		}
+		return fallback
+	}
+	return StreamLimits{
+		BufferedBytes:  limit("WORKFLOW_STREAM_MAX_BUFFERED_BYTES", 8<<20),
+		BufferedChunks: limit("WORKFLOW_STREAM_MAX_INFLIGHT_CHUNKS", 1000),
+		BatchBytes:     limit("WORKFLOW_STREAM_MAX_BYTES_PER_BATCH", 1<<20),
+		BatchChunks:    limit("WORKFLOW_STREAM_MAX_CHUNKS_PER_BATCH", 1000),
+	}
+}
+
 // SpeculativeDecisionsEnv reads WORKFLOW_ALLOW_SPECULATIVE_DECISIONS as the
 // Workflow SDK does: "1" or "true" allows speculative decisions, "0" or
 // "false" forbids them, and anything else says nothing (nil).

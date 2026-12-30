@@ -34,7 +34,7 @@ methods:
 
 | Method | Description |
 | --- | --- |
-| `Write` | Buffers one chunk of bytes and returns. The writer stores buffered chunks together in the background. |
+| `Write` | Buffers one chunk of bytes and returns, or waits while the buffer is full. The writer stores buffered chunks together in the background. |
 | `WriteValue` | Buffers any value as one chunk, which a Workflow SDK reader receives as the value itself and `Values` decodes. |
 | `Flush` | Waits until every buffered chunk is stored. |
 | `Close` | Stores what is buffered and gives up the writer, leaving the stream open for other writers. |
@@ -342,6 +342,15 @@ stores its buffered chunks through the World's
 [`StreamWriteSession`](/docs/reference/worlds#streamer): over a socket held for the
 writer's lifetime where the World offers one, as the remote and Vercel
 Worlds do, and otherwise one request per batch of chunks.
+
+These variables bound what a writer holds, with the Workflow SDK's defaults:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `WORKFLOW_STREAM_MAX_BUFFERED_BYTES` | 8 MiB | Bytes not stored yet at which `Write` waits. |
+| `WORKFLOW_STREAM_MAX_INFLIGHT_CHUNKS` | 1000 | Chunks not stored yet at which `Write` waits. |
+| `WORKFLOW_STREAM_MAX_BYTES_PER_BATCH` | 1 MiB | The most bytes stored at once. A larger chunk is stored alone. |
+| `WORKFLOW_STREAM_MAX_CHUNKS_PER_BATCH` | 1000 | The most chunks stored at once. |
 
 Streams are stored under the Workflow SDK's names: a run's default stream is
 `strm_<ULID>_user`, from its `wrun_<ULID>` run ID, and a named stream adds `_`
