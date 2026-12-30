@@ -269,6 +269,8 @@ func openDatabase(ctx context.Context, dir string) (*database, error) {
 		return nil, err
 	}
 	db.read.SetMaxOpenConns(8)
+	// An idle connection keeps the schema it parsed.
+	db.read.SetMaxIdleConns(8)
 	db.writes, db.reads = &statements{db: write}, &statements{db: db.read}
 	if db.watch, err = sql.Open("sqlite", dsn(file, "deferred")); err != nil {
 		return nil, errors.Join(err, db.close())
