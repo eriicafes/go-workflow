@@ -150,8 +150,11 @@ an hour.
 (`worlds.MinDeduplicationWindow`), through a conditional put. Queueing the same
 key of the same run again while the claim lasts and its message lives (its
 `QUEUE#` record exists) stores and sends nothing, and returns the first
-message's ID. A claim whose window has passed, or whose message was
-acknowledged or never published, is taken over by the next message. A delivery
+message's ID. The record is marked `sent` once its message is. If its process
+stopped before that, a repeat queued five seconds or more after the record was
+stored sends the message, and an earlier one waits until then. A claim whose
+window has passed, or whose message was acknowledged or failed to send, is
+taken over by the next message. A delivery
 without a key is never deduplicated.
 
 **Delivery.** The `Flow` handler loads the record for each SQS message. A
