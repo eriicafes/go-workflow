@@ -99,8 +99,9 @@ type Execution struct {
 	rateFailures map[string]*protocol.Timestamp
 	// locks holds each lock call's jobs.
 	locks map[string]*lockJobs
-	// held holds the slots workflow code holds.
-	held []HeldSlot
+	// held holds the lock calls whose slots the workflow holds: from the
+	// call's settlement, read or not, to its release.
+	held []string
 	// continuations react as jobs are applied.
 	continuations []func()
 	// exitCause is the cause of the first runtime exit, which stands even
@@ -328,6 +329,7 @@ func (e *Execution) apply(job protocol.Job) {
 	case job.LockAcquired != nil:
 		e.clock = timeOf(job.LockAcquired.At)
 		e.lockJobs(job.LockAcquired.LockID).acquired = job.LockAcquired
+		e.held = append(e.held, job.LockAcquired.LockID)
 		e.settled[job.LockAcquired.LockID] = position
 	case job.LockFailed != nil:
 		e.clock = timeOf(job.LockFailed.At)

@@ -75,8 +75,9 @@ type LockRelease struct {
 // finishes.
 //
 // A call keeps its place in the queue even when the workflow stops waiting
-// for it, and takes its slot when its turn comes: release a slot that comes
-// too late rather than leaving it held.
+// for it, and takes its slot when its turn comes. The run holds that slot like
+// any other, read or not: release a slot that comes too late, or the run gets
+// a *LockLostError once its lease runs out.
 //
 // Keys are from 1 character to 512 bytes; keys that start with $ are
 // reserved. Keys are stored as they are in the run's events, so they should
@@ -110,23 +111,30 @@ func CreateLock(ctx context.Context, key string, options ...LockOptions) *Result
 		Lease:            option.Lease,
 		AllowReservedKey: option.AllowReservedKey,
 	})
+	// Every read of the result returns the same slot, so it knows when it was
+	// released.
+	var slot *LockSlot
 	return &Result[*LockSlot]{
 		err:     call.Err,
 		id:      call.LockID,
 		settled: func() bool { return execution.Settled(call.LockID) },
 		outcome: func() (*LockSlot, error) {
+			if slot != nil {
+				return slot, nil
+			}
 			held, err := execution.LockOutcome(call.LockID, key, uint64(option.Concurrency))
 			if err != nil {
 				return nil, err
 			}
-			return &LockSlot{
+			slot = &LockSlot{
 				Key:            held.Key,
 				Concurrency:    int(held.Concurrency),
 				FencingToken:   held.FencingToken,
 				LeaseExpiresAt: held.LeaseExpiresAt,
 				ctx:            ctx,
 				lockID:         call.LockID,
-			}, nil
+			}
+			return slot, nil
 		},
 	}
 }

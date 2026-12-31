@@ -50,7 +50,7 @@ type (
 		Err    error
 	}
 
-	// HeldSlot is a lock slot workflow code holds.
+	// HeldSlot is the slot a lock call got.
 	HeldSlot struct {
 		LockID         string
 		Key            string
@@ -134,27 +134,23 @@ func DurableLock(options DurableLockOptions) DurableLockResult {
 	if reply.LockScheduled == nil {
 		panic(execution.exit(deliveryError{cause: fmt.Errorf("%w: native core scheduled no lock call", worlds.ErrInternal)}))
 	}
+	execution.lockJobs(reply.LockScheduled.LockID).key = options.Key
 	return DurableLockResult{LockID: reply.LockScheduled.LockID}
 }
 
 // LockOutcome returns the result of a settled lock call on key with
-// concurrency: the slot it holds, which the execution then counts as held,
-// or the SDK's error for why it failed.
+// concurrency: its slot, or the SDK's error for why it failed.
 func (e *Execution) LockOutcome(lockID, key string, concurrency uint64) (HeldSlot, error) {
 	jobs := e.locks[lockID]
 	switch {
 	case jobs != nil && jobs.acquired != nil:
-		slot := HeldSlot{
+		return HeldSlot{
 			LockID:         lockID,
 			Key:            key,
 			Concurrency:    concurrency,
 			FencingToken:   jobs.acquired.FencingToken,
 			LeaseExpiresAt: timeOf(jobs.acquired.LeaseExpiresAt),
-		}
-		if !slices.ContainsFunc(e.held, func(held HeldSlot) bool { return held.LockID == lockID }) {
-			e.held = append(e.held, slot)
-		}
-		return slot, nil
+		}, nil
 	case jobs != nil && jobs.failed != nil:
 		return HeldSlot{}, lockFailed(key, concurrency, jobs.failed)
 	}
@@ -164,7 +160,7 @@ func (e *Execution) LockOutcome(lockID, key string, concurrency uint64) (HeldSlo
 // ReleaseLock gives the slot of lockID back. The release settles under
 // ReleaseID, and Released then returns how it went.
 func (e *Execution) ReleaseLock(lockID string) {
-	e.held = slices.DeleteFunc(e.held, func(held HeldSlot) bool { return held.LockID == lockID })
+	e.held = slices.DeleteFunc(e.held, func(held string) bool { return held == lockID })
 	e.command(protocol.Command{ReleaseLock: &protocol.CommandReleaseLock{LockID: lockID}})
 }
 
@@ -180,21 +176,23 @@ func (e *Execution) Released(lockID string) LockRelease {
 	return LockRelease{Released: jobs.released.Released, LeaseExpired: jobs.released.LeaseExpired}
 }
 
-// LeaseLost returns a *worlds.LockLostError for the first slot workflow code
+// LeaseLost returns a *worlds.LockLostError for the first slot the workflow
 // holds whose lease has passed by the replay clock: nothing more may run
 // under it.
 func (e *Execution) LeaseLost() error {
 	now := e.Now()
-	for _, slot := range e.held {
-		if !now.Before(slot.LeaseExpiresAt) {
-			return &worlds.LockLostError{Key: slot.Key, FencingToken: slot.FencingToken, LeaseExpiresAt: slot.LeaseExpiresAt}
+	for _, lockID := range e.held {
+		jobs := e.locks[lockID]
+		if expiresAt := timeOf(jobs.acquired.LeaseExpiresAt); !now.Before(expiresAt) {
+			return &worlds.LockLostError{Key: jobs.key, FencingToken: jobs.acquired.FencingToken, LeaseExpiresAt: expiresAt}
 		}
 	}
 	return nil
 }
 
-// lockJobs are the jobs of one lock call.
+// lockJobs are the jobs of one lock call, on key.
 type lockJobs struct {
+	key      string
 	acquired *protocol.JobLockAcquired
 	failed   *protocol.JobLockFailed
 	released *protocol.JobLockReleased

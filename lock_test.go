@@ -3,7 +3,9 @@ package workflow_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eriicafes/go-workflow"
@@ -20,6 +22,8 @@ type lockOutput struct {
 	StartedAt       time.Time
 	SecondHeldAfter bool
 }
+
+type heldInput struct{ workflow.Struct[string] }
 
 type rateInput struct{}
 type rateOutput struct {
@@ -82,6 +86,83 @@ func TestCreateLockHoldsReleasesAndHandsOnASlot(t *testing.T) {
 	}
 	if lease := output.LeaseExpiresAt.Sub(output.StartedAt); lease < 10*time.Minute || lease > 11*time.Minute {
 		t.Fatalf("lease = %s, want about 10m", lease)
+	}
+}
+
+// TestALockIsHeldFromItsSettlementToItsRelease checks which slots stop the
+// run's next step once their lease has passed: one the workflow never read
+// does, and one it released doesn't, however often it reads the result
+// again.
+func TestALockIsHeldFromItsSettlementToItsRelease(t *testing.T) {
+	for name, test := range map[string]struct {
+		use  func(context.Context, *workflow.Result[*workflow.LockSlot]) error
+		lost bool
+	}{
+		"released": {use: func(ctx context.Context, lock *workflow.Result[*workflow.LockSlot]) error {
+			_, err := lock.Unwrap(ctx).Release(ctx)
+			return err
+		}},
+		"read after its release": {use: func(ctx context.Context, lock *workflow.Result[*workflow.LockSlot]) error {
+			slot := lock.Unwrap(ctx)
+			released, err := slot.Release(ctx)
+			if err != nil {
+				return err
+			}
+			again := lock.Unwrap(ctx)
+			if again != slot {
+				return errors.New("the result returned another slot")
+			}
+			if release, err := again.Release(ctx); err != nil || release != released {
+				return fmt.Errorf("second release = %+v, %w", release, err)
+			}
+			return nil
+		}},
+		"joined after its release": {use: func(ctx context.Context, lock *workflow.Result[*workflow.LockSlot]) error {
+			if _, err := lock.Unwrap(ctx).Release(ctx); err != nil {
+				return err
+			}
+			return workflow.Join(ctx, lock)
+		}},
+		"never read": {use: func(context.Context, *workflow.Result[*workflow.LockSlot]) error { return nil }, lost: true},
+		"never released": {use: func(ctx context.Context, lock *workflow.Result[*workflow.LockSlot]) error {
+			return workflow.Join(ctx, lock)
+		}, lost: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				registry := new(workflow.Registry)
+				work := func(context.Context, string) (string, error) { return "worked", nil }
+				workflow.RegisterStep(registry, work)
+				workflow.Register(registry, func(ctx context.Context, _ heldInput) (string, error) {
+					lock := workflow.CreateLock(ctx, "orders", workflow.LockOptions{Lease: time.Minute})
+					if err := test.use(ctx, lock); err != nil {
+						return "", err
+					}
+					if err := workflow.Sleep(ctx, 2*time.Minute); err != nil {
+						return "", err
+					}
+					output, err := workflow.Step(ctx, work, "")
+					if lost, ok := errors.AsType[*workflow.LockLostError](err); ok {
+						return "lost " + lost.Key, nil
+					}
+					return output, err
+				})
+				world := testsupport.New(t, registry)
+				defer world.Close()
+				ctx := workflow.NewContext(context.Background(), world)
+				run, err := workflow.Start(ctx, heldInput{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := "worked"
+				if test.lost {
+					want = "lost orders"
+				}
+				if output, err := run.Value(ctx); err != nil || output != want {
+					t.Fatalf("output = %q, %v, want %q", output, err, want)
+				}
+			})
+		})
 	}
 }
 
