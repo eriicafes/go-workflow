@@ -57,7 +57,7 @@ func WithDeadlineCause(ctx context.Context, deadline time.Time, cause error) (co
 	if err != nil {
 		return nil, nil, err
 	}
-	timer := Timer(cancelCtx, time.Until(deadline))
+	timer := Timer(cancelCtx, deadline.Sub(Now(ctx)))
 	if timer.err != nil {
 		return nil, nil, timer.err
 	}

@@ -373,6 +373,55 @@ func TestDeadlineCancellationStopsWorkWithoutCancellingRun(t *testing.T) {
 	}
 }
 
+// A deadline's timer is due at the deadline, however far the replay clock is
+// behind the time the workflow runs at.
+func TestDeadlineTimerIsDueAtTheDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var deadline time.Time
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ cancellationInput) (cancellationOutput, error) {
+			deadline = workflow.Now(ctx).Add(time.Hour)
+			time.Sleep(time.Minute)
+			_, cancel, err := workflow.WithDeadline(ctx, deadline)
+			if err != nil {
+				return cancellationOutput{}, err
+			}
+			if err := workflow.Sleep(ctx, time.Second); err != nil {
+				return cancellationOutput{}, err
+			}
+			return cancellationOutput{}, cancel()
+		})
+		world := testsupport.New(t, registry)
+		defer world.Close()
+		ctx := workflow.NewContext(context.Background(), world)
+		run, err := workflow.Start(ctx, cancellationInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run.Value(ctx); err != nil {
+			t.Fatal(err)
+		}
+		events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: worlds.RunID(run.ID())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events.Data {
+			if event.EventType != worlds.EventTypeWaitCreated {
+				continue
+			}
+			var wait protocol.WaitCreatedData
+			if err := protocol.Unmarshal(event.Data, &wait); err != nil {
+				t.Fatal(err)
+			}
+			if due := time.UnixMilli(int64(wait.ResumeAt)); !due.Equal(deadline.Truncate(time.Millisecond)) {
+				t.Fatalf("the timer is due at %v, the deadline is %v", due, deadline)
+			}
+			return
+		}
+		t.Fatal("the deadline created no timer")
+	})
+}
+
 // aborted reports whether err is the FatalError of a step that returned its
 // cancelled context's error.
 func aborted(err error) bool {
