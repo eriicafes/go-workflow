@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,6 +30,11 @@ const (
 type Queue struct {
 	pool *pgxpool.Pool
 	q    func(string) string
+
+	mu sync.Mutex
+	// abandoned are the jobs that may be locked with no worker running them.
+	// One without an ID stands for every job of its worker.
+	abandoned []Job
 }
 
 // New returns the queue in schema, which Migrate has migrated.
@@ -126,9 +132,23 @@ type Job struct {
 }
 
 // Claim takes the locks of up to limit due jobs of task, by priority and
-// then by when they were due.
+// then by when they were due. It first releases the abandoned jobs, those of
+// a claim that failed included: its locks may have been taken before its
+// connection was lost.
 func (q *Queue) Claim(ctx context.Context, task string, limit int) ([]Job, error) {
+	if err := q.ReleaseAbandoned(ctx); err != nil {
+		return nil, err
+	}
 	workerID := newWorkerID()
+	jobs, err := q.claim(ctx, workerID, task, limit)
+	if err != nil {
+		q.Abandon(Job{WorkerID: workerID})
+		return nil, err
+	}
+	return jobs, nil
+}
+
+func (q *Queue) claim(ctx context.Context, workerID, task string, limit int) ([]Job, error) {
 	rows, err := q.pool.Query(ctx, q.q(`WITH j AS (
 			SELECT jobs.id FROM graphile_worker._private_jobs AS jobs
 			WHERE jobs.is_available = true AND jobs.job_queue_id IS NULL AND jobs.run_at <= now()
@@ -152,6 +172,28 @@ func (q *Queue) Claim(ctx context.Context, task string, limit int) ([]Job, error
 	})
 }
 
+// Abandon leaves a job that could not be settled to the next claim, which
+// releases it, due now, if it is still locked.
+func (q *Queue) Abandon(job Job) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.abandoned = append(q.abandoned, job)
+}
+
+// ReleaseAbandoned releases the abandoned jobs and notifies Channel. Those
+// it can't release stay abandoned.
+func (q *Queue) ReleaseAbandoned(ctx context.Context) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for len(q.abandoned) > 0 {
+		if _, err := q.Release(ctx, q.abandoned[0]); err != nil {
+			return fmt.Errorf("graphile: release abandoned jobs: %w", err)
+		}
+		q.abandoned = q.abandoned[1:]
+	}
+	return nil
+}
+
 // The statements below settle a job only while its worker still holds its
 // lock, and report whether it did.
 
@@ -171,9 +213,11 @@ func (q *Queue) Fail(ctx context.Context, job Job, message string, atLeast time.
 }
 
 // Release releases a job that was interrupted, due now, and notifies Channel.
+// Without the job's ID it releases every job of its worker.
 func (q *Queue) Release(ctx context.Context, job Job) (bool, error) {
 	return q.settle(ctx, `WITH released AS (
-			UPDATE graphile_worker._private_jobs SET locked_by = NULL, locked_at = NULL WHERE id = $1 AND locked_by = $2 RETURNING id
+			UPDATE graphile_worker._private_jobs SET locked_by = NULL, locked_at = NULL
+			WHERE (id = $1 OR $1 = 0) AND locked_by = $2 RETURNING id
 		)
 		SELECT pg_notify($3, '') FROM released`, job, Channel)
 }

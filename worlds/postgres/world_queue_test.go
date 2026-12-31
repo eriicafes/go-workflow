@@ -1,21 +1,25 @@
 package postgresworld
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestQueueRoundTripsEveryField(t *testing.T) {
@@ -693,6 +697,112 @@ func TestStaleJobLocksAreReleased(t *testing.T) {
 		if job.data.MessageID == claimed[2].data.MessageID || job.attempt() != 2 {
 			t.Errorf("claimed %s on attempt %d", job.data.MessageID, job.attempt())
 		}
+	}
+}
+
+// cut loses the connection of the first statements that contain sql.
+type cut struct {
+	sql string
+	// runs is set when the server runs them, and only their answer is lost.
+	runs  bool
+	times int32
+	left  atomic.Int32
+}
+
+// cutConn is a connection to Postgres that a cut may lose.
+type cutConn struct {
+	net.Conn
+	cut *cut
+}
+
+func (c cutConn) Write(message []byte) (int, error) {
+	if !bytes.Contains(message, []byte(c.cut.sql)) || c.cut.left.Add(-1) < 0 {
+		return c.Conn.Write(message)
+	}
+	defer c.Conn.Close()
+	if !c.cut.runs {
+		return 0, net.ErrClosed
+	}
+	if n, err := c.Conn.Write(message); err != nil {
+		return n, err
+	}
+	// The server ends its answer once the statement committed.
+	answer := make([]byte, 1<<16)
+	for {
+		n, err := c.Conn.Read(answer)
+		if err != nil || bytes.HasSuffix(answer[:n], []byte("Z\x00\x00\x00\x05I")) {
+			return len(message), err
+		}
+	}
+}
+
+// TestJobsOfALostConnectionAreDelivered checks a job isn't left locked by a
+// claim or a delivery whose connection was lost, well before its lock is
+// stale.
+func TestJobsOfALostConnectionAreDelivered(t *testing.T) {
+	t.Parallel()
+	const claim, complete, fail = "SKIP LOCKED", "DELETE FROM", "last_error ="
+	for name, test := range map[string]struct {
+		cut   *cut
+		fails bool
+		// deliveries is how often the message is delivered.
+		deliveries int32
+	}{
+		"claim whose answer is lost":      {cut: &cut{sql: claim, runs: true, times: 1}, deliveries: 1},
+		"claim that is lost":              {cut: &cut{sql: claim, times: 1}, deliveries: 1},
+		"completion that is lost":         {cut: &cut{sql: complete, times: 1}, deliveries: 1},
+		"completion whose answer is lost": {cut: &cut{sql: complete, runs: true, times: 1}, deliveries: 1},
+		"completion that stays lost":      {cut: &cut{sql: complete, times: settleAttempts}, deliveries: 2},
+		"failure that is lost":            {cut: &cut{sql: fail, times: 1}, fails: true, deliveries: 2},
+		"failure that stays lost":         {cut: &cut{sql: fail, times: settleAttempts}, fails: true, deliveries: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			url, schema := testSchema(t)
+			world := testWorld(t, testPool(t, url, schema), Config{})
+			ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+			defer stop()
+			if _, err := world.Queue(ctx, flowInput(runA, worlds.QueueOptions{})); err != nil {
+				t.Fatal(err)
+			}
+			// Only the queue's statements go over the connections cut, each
+			// sent with its SQL.
+			config := world.pool.Config()
+			config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+			test.cut.left.Store(test.cut.times)
+			config.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+				conn, err := new(net.Dialer).DialContext(ctx, network, address)
+				return cutConn{conn, test.cut}, err
+			}
+			pool, err := pgxpool.NewWithConfig(ctx, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			world.jobs = graphile.New(pool, schema+"_jobs")
+			var deliveries atomic.Int32
+			workCtx, stopWork := context.WithCancel(ctx)
+			stopped := runWork(workCtx, world, func(context.Context, worlds.QueuePayload, worlds.QueueMeta) (worlds.QueueHandlerResult, error) {
+				if deliveries.Add(1) == 1 && test.fails {
+					return worlds.QueueHandlerResult{}, errors.New("failed")
+				}
+				return worlds.QueueHandlerResult{}, nil
+			}, 2)
+			for jobCount(t, world) > 0 && ctx.Err() == nil {
+				time.Sleep(10 * time.Millisecond)
+			}
+			stopWork()
+			<-stopped
+			if ctx.Err() != nil {
+				t.Fatalf("the job is stuck after %d deliveries", deliveries.Load())
+			}
+			if got := deliveries.Load(); got != test.deliveries {
+				t.Errorf("%d deliveries, want %d", got, test.deliveries)
+			}
+			if left := test.cut.left.Load(); left > 0 {
+				t.Errorf("%d statements were not cut", left)
+			}
+		})
 	}
 }
 

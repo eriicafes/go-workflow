@@ -17,6 +17,7 @@ import (
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/go-workflow/worlds/postgres/internal/graphile"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oklog/ulid/v2"
 )
@@ -33,6 +34,11 @@ const (
 	// settleTimeout bounds the statements that settle a delivery, which run
 	// even as the World closes.
 	settleTimeout = 30 * time.Second
+	// settleAttempts is how many times a statement that settles a job is
+	// tried when its connection is lost, first again after settleRetryDelay,
+	// which doubles each time.
+	settleAttempts   = 5
+	settleRetryDelay = 100 * time.Millisecond
 )
 
 // Queue adds a Graphile Worker job holding the message, as the Workflow SDK's
@@ -162,6 +168,11 @@ func (w *World) work(ctx context.Context) {
 			for ; inflight > 0; inflight-- {
 				<-finished
 			}
+			settleCtx, stop := settling(ctx)
+			defer stop()
+			if err := w.jobs.ReleaseAbandoned(settleCtx); err != nil {
+				slog.Warn("workflow/postgres: release jobs failed", "error", err)
+			}
 			return
 		case <-wake:
 		case <-timer.C:
@@ -244,22 +255,63 @@ func (w *World) deliver(ctx context.Context, job claimedJob) {
 
 	settleCtx, stop := settling(ctx)
 	defer stop()
-	var held bool
-	var settleErr error
 	switch {
 	case err == nil:
-		held, settleErr = w.jobs.Complete(settleCtx, job.Job)
+		w.settle(settleCtx, job, func() (bool, error) { return w.jobs.Complete(settleCtx, job.Job) })
 	case ctx.Err() != nil:
-		held, settleErr = w.jobs.Release(settleCtx, job.Job)
+		w.settle(settleCtx, job, func() (bool, error) { return w.jobs.Release(settleCtx, job.Job) })
 	default:
 		slog.Warn("workflow/postgres: message failed", "messageId", job.data.MessageID, "attempt", job.attempt(), "attemptsLeft", job.remainingAttempts()-1, "error", err)
-		held, settleErr = w.jobs.Fail(settleCtx, job.Job, err.Error(), worlds.DeliveryRetryDelay(err, 0))
+		w.settle(settleCtx, job, func() (bool, error) {
+			return w.jobs.Fail(settleCtx, job.Job, err.Error(), worlds.DeliveryRetryDelay(err, 0))
+		})
 	}
-	if settleErr != nil {
-		slog.Warn("workflow/postgres: settle message failed", "messageId", job.data.MessageID, "error", settleErr)
-	} else if !held {
-		slog.Warn("workflow/postgres: message lost its job lock, leaving it to another worker", "messageId", job.data.MessageID)
+}
+
+// settle settles a delivered job with statement, which reports whether the
+// job was still locked. A statement whose connection is lost is tried again,
+// up to settleAttempts times; the job is then abandoned, and delivered again.
+func (w *World) settle(ctx context.Context, job claimedJob, statement func() (bool, error)) {
+	delay := settleRetryDelay
+	for attempt := 1; ; attempt++ {
+		held, err := statement()
+		switch {
+		case err == nil && !held && attempt == 1:
+			slog.Warn("workflow/postgres: message lost its job lock, leaving it to another worker", "messageId", job.data.MessageID)
+		case err != nil:
+			slog.Warn("workflow/postgres: settle message failed", "messageId", job.data.MessageID, "attempt", attempt, "error", err)
+		}
+		// One tried again may have settled the job before.
+		if err == nil || !connectionLost(err) {
+			return
+		}
+		if attempt == settleAttempts || ctx.Err() != nil {
+			w.jobs.Abandon(job.Job)
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+		delay *= 2
 	}
+}
+
+// connectionLost reports whether a statement failed for its connection or
+// the server's state, rather than one Postgres refused, which would be
+// refused again.
+func connectionLost(err error) bool {
+	refused, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
+		return true
+	}
+	switch refused.Code[:min(2, len(refused.Code))] {
+	// Connection exceptions, rolled back transactions, insufficient
+	// resources and operator interventions, such as a shutdown.
+	case "08", "40", "53", "57":
+		return true
+	}
+	return false
 }
 
 // settling returns a context for the statements that settle a delivery,
