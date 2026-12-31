@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"log/slog"
 	"reflect"
 	"sync"
 	"time"
@@ -30,6 +31,14 @@ func init() {
 	devalue.RegisterInterface(reflect.TypeFor[StreamReader](), func() any { return new(streamReader) })
 	devalue.RegisterInterface(reflect.TypeFor[StreamWriter](), func() any { return new(streamWriter) })
 }
+
+// A stream read that fails with a transient World error is made again at
+// once, then every streamReconnectDelay, up to maxStreamReconnects times in a
+// row.
+const (
+	maxStreamReconnects  = 50
+	streamReconnectDelay = time.Second
+)
 
 // WriterOptions holds the options to Writer and Run.Writer.
 type WriterOptions struct {
@@ -789,7 +798,7 @@ func (r *streamReader) fill() (bool, error) {
 	if r.readStart.IsZero() {
 		r.readStart = time.Now()
 	}
-	result, err := r.world.StreamsGetChunks(r.ctx, worlds.StreamsGetChunksInput{RunID: r.runID, Name: r.name, Cursor: r.cursor, StartIndex: r.startIndex, Wait: worldWait})
+	result, err := r.nextPage()
 	if err != nil {
 		return false, err
 	}
@@ -809,6 +818,27 @@ func (r *streamReader) fill() (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+// nextPage reads the page of chunks after the cursor. It reads again from the
+// same cursor after a transient World error, as the Workflow SDK's reader
+// reconnects from the next chunk.
+func (r *streamReader) nextPage() (worlds.StreamChunksResponse, error) {
+	for reconnects := 0; ; reconnects++ {
+		result, err := r.world.StreamsGetChunks(r.ctx, worlds.StreamsGetChunksInput{RunID: r.runID, Name: r.name, Cursor: r.cursor, StartIndex: r.startIndex, Wait: worldWait})
+		if err == nil || r.ctx.Err() != nil || reconnects == maxStreamReconnects || !worlds.IsRetryableWorldError(err) {
+			return result, err
+		}
+		var delay time.Duration
+		if reconnects > 0 {
+			delay = streamReconnectDelay
+		}
+		delay = worlds.DeliveryRetryDelay(err, delay)
+		slog.Warn("workflow: stream read failed, reconnecting", "runId", r.runID, "attempt", reconnects+1, "retryIn", delay, "error", err)
+		if err := pause(r.ctx, delay); err != nil {
+			return worlds.StreamChunksResponse{}, err
+		}
+	}
 }
 
 // decodeChunk buffers the values one stored chunk holds: the bytes of a raw

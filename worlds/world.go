@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -451,10 +452,10 @@ func CancelRun(ctx context.Context, world World, runID RunID, reason string) err
 }
 
 // IsRetryableWorldError reports whether a World's err is a transient one, a
-// throttle, a deadline, a network failure, or a server error, that the same
-// write could succeed after.
+// throttle, a deadline, a network failure, a response cut off partway, or a
+// server error, that the same call could succeed after.
 func IsRetryableWorldError(err error) bool {
-	if is[*ThrottleError](err) || is[net.Error](err) || errors.Is(err, context.DeadlineExceeded) {
+	if is[*ThrottleError](err) || is[net.Error](err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
 	status, ok := errors.AsType[interface {

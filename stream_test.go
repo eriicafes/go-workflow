@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eriicafes/go-workflow"
@@ -172,6 +176,108 @@ func TestNamedStreamReadsLastChunksAndClosedWritersRejectWrites(t *testing.T) {
 	data, err := io.ReadAll(reader)
 	if err != nil || string(data) != "defghi" {
 		t.Fatalf("last two chunks = %q, %v", data, err)
+	}
+}
+
+// flakyStreamWorld fails the stream reads that failures reports an error for,
+// given how many were made before, and records when each was made.
+type flakyStreamWorld struct {
+	*testsupport.AppendOnlyWorld
+	failures func(read int) error
+	reads    []time.Time
+}
+
+func (w *flakyStreamWorld) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChunksInput) (worlds.StreamChunksResponse, error) {
+	w.reads = append(w.reads, time.Now())
+	if err := w.failures(len(w.reads) - 1); err != nil {
+		return worlds.StreamChunksResponse{}, err
+	}
+	// One chunk a page, so a failure falls between chunks.
+	input.Limit = 1
+	return w.AppendOnlyWorld.StreamsGetChunks(ctx, input)
+}
+
+func TestStreamReadersReconnectAfterTransientErrors(t *testing.T) {
+	lost := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+	refused := errors.New("refused")
+	for name, test := range map[string]struct {
+		failures func(read int) error
+		want     string
+		err      error
+		// took is the time spent waiting between reads.
+		took time.Duration
+	}{
+		"between chunks": {want: "abcdef", failures: func(read int) error {
+			if read%2 == 0 {
+				return lost
+			}
+			return nil
+		}},
+		"response cut off": {want: "abcdef", failures: func(read int) error {
+			if read == 1 {
+				return fmt.Errorf("read chunks: %w", io.ErrUnexpectedEOF)
+			}
+			return nil
+		}},
+		"waits from the second in a row": {want: "abcdef", took: 2 * time.Second, failures: func(read int) error {
+			if read >= 1 && read <= 3 {
+				return lost
+			}
+			return nil
+		}},
+		"rate limit": {want: "abcdef", took: 5 * time.Second, failures: func(read int) error {
+			if read == 1 {
+				return &worlds.ThrottleError{After: 5 * time.Second}
+			}
+			return nil
+		}},
+		"gives up": {want: "abc", err: lost, took: 49 * time.Second, failures: func(read int) error {
+			if read >= 1 {
+				return lost
+			}
+			return nil
+		}},
+		"other error": {want: "abc", err: refused, failures: func(read int) error {
+			if read == 1 {
+				return refused
+			}
+			return nil
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				inner := testsupport.New(t, nil, testsupport.HoldQueue())
+				world := &flakyStreamWorld{AppendOnlyWorld: inner, failures: test.failures}
+				ctx := workflow.NewContext(context.Background(), world)
+				run, err := workflow.Start(ctx, streamInput{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				writer, err := run.Writer(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, chunk := range []string{"abc", "def"} {
+					if _, err := writer.Write([]byte(chunk)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := writer.CloseStream(); err != nil {
+					t.Fatal(err)
+				}
+				reader, err := run.Reader(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := io.ReadAll(reader)
+				if string(data) != test.want || !errors.Is(err, test.err) {
+					t.Fatalf("read %q, %v; want %q, %v", data, err, test.want, test.err)
+				}
+				if took := world.reads[len(world.reads)-1].Sub(world.reads[0]); took != test.took {
+					t.Fatalf("waited %v between reads, want %v", took, test.took)
+				}
+			})
+		})
 	}
 }
 
