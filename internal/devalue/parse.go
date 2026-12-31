@@ -7,6 +7,10 @@ import (
 	"strconv"
 )
 
+// maxHoles is how many items the sparse arrays of a text may have in all,
+// which its length does not limit.
+const maxHoles = 1 << 20
+
 // parse parses devalue text into its root node.
 func parse(data []byte) (any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -45,6 +49,8 @@ type parser struct {
 	hydrated []any
 	done     []bool
 	active   []bool
+	// holes counts the items of the sparse arrays built.
+	holes int
 }
 
 func (p *parser) index(node any) (int, error) {
@@ -131,9 +137,10 @@ func (p *parser) buildSparse(rest []any) (any, error) {
 		return nil, fmt.Errorf("%w: sparse array without length", ErrInvalid)
 	}
 	length, err := p.index(rest[0])
-	if err != nil || length < 0 || length > 1<<24 {
+	if err != nil || length < 0 || length > maxHoles-p.holes {
 		return nil, fmt.Errorf("%w: sparse array length", ErrInvalid)
 	}
+	p.holes += length
 	items := make([]any, length)
 	for i := range items {
 		items[i] = Undefined{}
