@@ -1,5 +1,15 @@
 # go-workflow
 
+## 0.14.5
+
+### Patch Changes
+
+- dfdb43a: The AWS World commits batches of more than 49 steps, and sends messages whose process stopped before the send.
+- dfdb43a: A payload is refused when it holds a sparse array longer than 100,000, as in the Workflow SDK, or is far too large as JSON.
+- dfdb43a: The Postgres World delivers jobs a lost connection left locked, and Workflow SDK readers receive the stream chunks it writes.
+- dfdb43a: Runs in progress may replay differently: `WithDeadline` and `WithTimeout` keep to the replay clock, a cancelled timer stays cancelled, and a lock's slot counts as held until its release even when its result was never read.
+- dfdb43a: `Run.Value` and stream readers retry transient World errors, as the Workflow SDK's do.
+
 ## 0.14.4
 
 ### Patch Changes
