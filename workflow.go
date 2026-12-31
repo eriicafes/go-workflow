@@ -48,6 +48,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -105,6 +106,17 @@ const (
 // readers make. It is long so that waiting is one blocking call rather than a
 // series of short polls.
 const worldWait = time.Hour
+
+// A read of an awaited run that fails with a transient World error is made
+// again, as the Workflow SDK's returnValue does: up to maxReadRetries times in a row,
+// after readRetryDelay, which doubles with each up to maxReadRetryDelay. A
+// rate limit's own delay is honored up to maxReadRetryAfter.
+const (
+	maxReadRetries    = 10
+	readRetryDelay    = time.Second
+	maxReadRetryDelay = 30 * time.Second
+	maxReadRetryAfter = 5 * time.Minute
+)
 
 // Run is a handle to a run of a workflow whose output type is Out. Start and
 // Get return one. A Run has an independent lifetime. Use Cancel to cancel it.
@@ -422,8 +434,10 @@ func finishedRunOutput(ctx context.Context, world World, run worlds.Run) ([]byte
 		return nil, &RunExpiredError{RunID: run.RunID, RunStatus: run.Status, ExpiredAt: *run.ExpiredAt}
 	}
 	keys, err := worlds.RunKeysFor(ctx, world, run.RunID, run.DeploymentID)
-	if err != nil {
-		return nil, err
+	for retry := (readRetry{runID: run.RunID}); err != nil; keys, err = worlds.RunKeysFor(ctx, world, run.RunID, run.DeploymentID) {
+		if err := retry.wait(ctx, err); err != nil {
+			return nil, err
+		}
 	}
 	switch {
 	case run.Status == worlds.StatusCompleted:
@@ -438,21 +452,26 @@ func finishedRunOutput(ctx context.Context, world World, run worlds.Run) ([]byte
 	return worlds.OpenPayload(run.Output, keys)
 }
 
-// waitForRun waits for runID to finish and returns it without its input, or
-// the zero Run when it does not exist. The returned run keeps ExpiredAt only
-// once it has passed, so a replay of the step reaches the same answer later.
+// waitForRun waits for runID to finish, through transient World errors, and
+// returns it without its input, or the zero Run when it does not exist. The
+// returned run keeps ExpiredAt only once it has passed, so a replay of the step
+// reaches the same answer later.
 func waitForRun(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
 	world, err := worldFromContext(ctx)
 	if err != nil {
 		return worlds.Run{}, err
 	}
+	retry := readRetry{runID: runID}
 	for {
 		run, err := world.RunsWaitForTerminalStatus(ctx, worlds.RunsWaitForTerminalStatusInput{RunID: runID, Timeout: worldWait})
 		switch {
 		case errors.Is(err, worlds.ErrRunNotFound):
 			return worlds.Run{}, nil
 		case err != nil:
-			return worlds.Run{}, err
+			if err := retry.wait(ctx, err); err != nil {
+				return worlds.Run{}, err
+			}
+			continue
 		case run.Status.Terminal():
 			run.Input = nil
 			if !worlds.RunDataExpired(run, time.Now()) {
@@ -460,13 +479,40 @@ func waitForRun(ctx context.Context, runID worlds.RunID) (worlds.Run, error) {
 			}
 			return run, nil
 		}
-		timer := time.NewTimer(10 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return worlds.Run{}, ctx.Err()
-		case <-timer.C:
+		retry.failures = 0
+		if err := pause(ctx, 10*time.Millisecond); err != nil {
+			return worlds.Run{}, err
 		}
+	}
+}
+
+// readRetry counts the failures in a row of a read of run runID.
+type readRetry struct {
+	runID    worlds.RunID
+	failures int
+}
+
+// wait waits until the read that failed with err may be made again. It
+// returns err when it may not, and ctx's error when ctx ends first.
+func (r *readRetry) wait(ctx context.Context, err error) error {
+	if ctx.Err() != nil || r.failures == maxReadRetries || !worlds.IsRetryableWorldError(err) {
+		return err
+	}
+	delay := min(worlds.DeliveryRetryDelay(err, min(readRetryDelay<<r.failures, maxReadRetryDelay)), maxReadRetryAfter)
+	r.failures++
+	slog.Warn("workflow: read of run failed, retrying", "runId", r.runID, "attempt", r.failures, "retryIn", delay, "error", err)
+	return pause(ctx, delay)
+}
+
+// pause waits for d, or returns ctx's error when it ends first.
+func pause(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
 

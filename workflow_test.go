@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -574,6 +577,144 @@ func TestStartAndGetCoverRunLifecycle(t *testing.T) {
 	if exists, err := missing.Exists(ctx); err != nil || exists {
 		t.Fatalf("missing exists = %t, %v", exists, err)
 	}
+}
+
+// flakyWaitWorld fails the waits for a run with errs, one after another, and
+// records when each wait began. A nil error is a wait that ends before the
+// run does.
+type flakyWaitWorld struct {
+	*testsupport.AppendOnlyWorld
+	errs  []error
+	waits []time.Time
+}
+
+func (w *flakyWaitWorld) RunsWaitForTerminalStatus(ctx context.Context, input worlds.RunsWaitForTerminalStatusInput) (worlds.Run, error) {
+	wait := len(w.waits)
+	w.waits = append(w.waits, time.Now())
+	if wait >= len(w.errs) {
+		return w.AppendOnlyWorld.RunsWaitForTerminalStatus(ctx, input)
+	}
+	if w.errs[wait] == nil {
+		return worlds.Run{RunID: input.RunID, Status: worlds.StatusRunning}, nil
+	}
+	return worlds.Run{}, w.errs[wait]
+}
+
+func TestRunValueWaitsThroughTransientErrors(t *testing.T) {
+	lost := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+	throttled := func(after time.Duration) error { return &worlds.ThrottleError{After: after} }
+	refused := errors.New("refused")
+	for name, test := range map[string]struct {
+		errs []error
+		// delays are the times between the waits.
+		delays []time.Duration
+		want   error
+	}{
+		"lost connection":                  {errs: []error{lost}, delays: []time.Duration{time.Second}},
+		"backs off, then starts over":      {errs: []error{lost, lost, nil, lost}, delays: []time.Duration{time.Second, 2 * time.Second, 10 * time.Millisecond, time.Second}},
+		"rate limit":                       {errs: []error{throttled(5 * time.Second)}, delays: []time.Duration{5 * time.Second}},
+		"rate limit shorter than the wait": {errs: []error{throttled(0)}, delays: []time.Duration{time.Second}},
+		"rate limit over the longest wait": {errs: []error{throttled(time.Hour)}, delays: []time.Duration{5 * time.Minute}},
+		"other error":                      {errs: []error{refused}, want: refused},
+		"gives up": {errs: slices.Repeat([]error{lost}, 11), want: lost, delays: []time.Duration{
+			time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
+			30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second,
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				registry := new(workflow.Registry)
+				workflow.Register(registry, func(context.Context, structWorkflowInput) (structWorkflowOutput, error) {
+					return structWorkflowOutput{Value: 7}, nil
+				})
+				inner := testsupport.New(t, registry)
+				defer inner.Close()
+				world := &flakyWaitWorld{AppendOnlyWorld: inner, errs: test.errs}
+				ctx := workflow.NewContext(context.Background(), world)
+				run, err := workflow.Start(ctx, structWorkflowInput{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				value, err := run.Value(ctx)
+				if !errors.Is(err, test.want) || test.want == nil && value.Value != 7 {
+					t.Fatalf("value = %+v, %v; want error %v", value, err, test.want)
+				}
+				var delays []time.Duration
+				for i := 1; i < len(world.waits); i++ {
+					delays = append(delays, world.waits[i].Sub(world.waits[i-1]))
+				}
+				if !slices.Equal(delays, test.delays) {
+					t.Fatalf("delays = %v, want %v", delays, test.delays)
+				}
+			})
+		})
+	}
+}
+
+// flakyKeysWorld fails its first key lookups, as many as failures, with err.
+type flakyKeysWorld struct {
+	*testsupport.AppendOnlyWorld
+	err      error
+	failures int
+}
+
+func (w *flakyKeysWorld) EncryptionKeyForRun(ctx context.Context, runID worlds.RunID, deploymentID string) ([]byte, error) {
+	if w.failures > 0 {
+		w.failures--
+		return nil, w.err
+	}
+	return w.AppendOnlyWorld.EncryptionKeyForRun(ctx, runID, deploymentID)
+}
+
+// The key lookup of an ended run is made again like the wait before it.
+func TestRunValueReadsTheRunsKeyThroughTransientErrors(t *testing.T) {
+	lost := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+	for failures, want := range map[int]error{1: nil, 11: lost} {
+		t.Run(fmt.Sprintf("%d failures", failures), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				registry := new(workflow.Registry)
+				workflow.Register(registry, func(context.Context, structWorkflowInput) (structWorkflowOutput, error) {
+					return structWorkflowOutput{Value: 7}, nil
+				})
+				inner := testsupport.New(t, registry, testsupport.WithRunKeys(func(context.Context, worlds.RunID, string) ([]byte, error) {
+					return bytes.Repeat([]byte{1}, 32), nil
+				}))
+				defer inner.Close()
+				run, err := workflow.Start(workflow.NewContext(context.Background(), inner), structWorkflowInput{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// A World of its own looks the key up anew: keys are cached.
+				world := &flakyKeysWorld{AppendOnlyWorld: inner, err: lost, failures: failures}
+				ctx := workflow.NewContext(context.Background(), world)
+				read, err := workflow.GetRun[structWorkflowOutput](ctx, run.ID())
+				if err != nil {
+					t.Fatal(err)
+				}
+				value, err := read.Value(ctx)
+				if !errors.Is(err, want) || want == nil && value.Value != 7 || world.failures != 0 {
+					t.Fatalf("value = %+v, %v with %d failures left; want error %v", value, err, world.failures, want)
+				}
+			})
+		})
+	}
+}
+
+func TestRunValueStopsRetryingWhenItsContextEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		lost := &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+		inner := testsupport.New(t, nil, testsupport.HoldQueue())
+		world := &flakyWaitWorld{AppendOnlyWorld: inner, errs: []error{lost}}
+		ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 500*time.Millisecond)
+		defer cancel()
+		run, err := workflow.Start(ctx, structWorkflowInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run.Value(ctx); !errors.Is(err, context.DeadlineExceeded) || len(world.waits) != 1 {
+			t.Fatalf("value = %v after %d waits, want the context's error after one", err, len(world.waits))
+		}
+	})
 }
 
 func TestRunValueReportsDeletedData(t *testing.T) {
