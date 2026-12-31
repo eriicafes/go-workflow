@@ -49,7 +49,87 @@ func TestRunEndReleasesTheRestThroughReclaims(t *testing.T) {
 	}
 }
 
+// TestCommitOverATransaction checks a commit of more items than a DynamoDB
+// transaction holds is whole or absent when the process stops at any of its
+// requests, and that the run's next read or write has every step.
+func TestCommitOverATransaction(t *testing.T) {
+	const size = 64
+	client := dynamoClient(t)
+	table := newTable(t, client)
+	ctx := context.Background()
+	next := map[string]func(t *testing.T, world *World, runID worlds.RunID){
+		"StepsGet": func(t *testing.T, world *World, runID worlds.RunID) {
+			if step, err := world.StepsGet(ctx, worlds.StepsGetInput{RunID: runID, StepID: "step_63"}); err != nil || step.Status != worlds.StatusPending || string(step.Input) != `"input"` {
+				t.Fatalf("step = %+v, %v", step, err)
+			}
+		},
+		"StepsList": func(*testing.T, *World, worlds.RunID) {},
+		"write": func(t *testing.T, world *World, runID worlds.RunID) {
+			if result, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: runID, Event: lockEvent(t, worlds.EventTypeStepStarted, "step_63", protocol.StepStartedData{StepName: "a", Attempt: 1})}); err != nil || result.Step == nil || result.Step.Status != worlds.StatusRunning {
+				t.Fatalf("step_started = %+v, %v", result, err)
+			}
+		},
+		"repeated creation": func(t *testing.T, world *World, runID worlds.RunID) {
+			_, err := inBand(t, world, runID, worlds.EventTypeStepCreated, "step_63", protocol.StepCreatedData{StepName: "a", Input: []byte(`"other"`)})
+			if !errors.Is(err, worlds.ErrEntityConflict) {
+				t.Fatalf("second creation = %v, want a conflict", err)
+			}
+		},
+	}
+	for name, check := range next {
+		for transactions := range 2 {
+			t.Run(fmt.Sprintf("%s after %d transactions", name, transactions), func(t *testing.T) {
+				runID := lockRun(t, dynamoWorld(t, client, table), "")
+				events := make([]worlds.EventsCreateRequest, size)
+				for i := range events {
+					events[i] = lockEvent(t, worlds.EventTypeStepCreated, fmt.Sprintf("step_%02d", i), protocol.StepCreatedData{StepName: "a", Input: []byte(`"input"`)})
+				}
+				stopping := dynamoWorld(t, &stopsWriting{dynamoAPI: client, after: transactions}, table)
+				_, err := stopping.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, InBand: true, ExpectedSeqInBand: new(1), Events: events})
+				world := dynamoWorld(t, client, table)
+				log, listErr := world.EventsList(ctx, worlds.EventsListInput{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 100}})
+				if listErr != nil {
+					t.Fatal(listErr)
+				}
+				if transactions == 0 {
+					steps, listErr := world.StepsList(ctx, worlds.StepsListInput{RunID: runID})
+					if err == nil || len(log.Data) != 1 || log.Snapshot.SeqInBand != 1 || listErr != nil || len(steps.Data) != 0 {
+						t.Fatalf("refused commit = %v, left %d events and %d steps, %v", err, len(log.Data), len(steps.Data), listErr)
+					}
+					return
+				}
+				if err != nil || len(log.Data) != size+1 || log.Snapshot.SeqInBand != size+1 {
+					t.Fatalf("commit = %v, %d events, in-band count %d", err, len(log.Data), log.Snapshot.SeqInBand)
+				}
+				check(t, world, runID)
+				steps, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 100}})
+				if err != nil || len(steps.Data) != size {
+					t.Fatalf("steps = %d, %v, want %d", len(steps.Data), err, size)
+				}
+				if meta, _, err := world.item(ctx, runKey(string(runID))); err != nil || meta[pendingViews] != nil {
+					t.Fatalf("pending steps left, %v", err)
+				}
+			})
+		}
+	}
+}
+
 // helpers
+
+// stopsWriting is a DynamoDB client of a process that stops after so many
+// transactions: every later one fails.
+type stopsWriting struct {
+	dynamoAPI
+	after int
+}
+
+func (d *stopsWriting) TransactWriteItems(ctx context.Context, input *dynamodb.TransactWriteItemsInput, options ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	if d.after == 0 {
+		return nil, errors.New("stopped")
+	}
+	d.after--
+	return d.dynamoAPI.TransactWriteItems(ctx, input, options...)
+}
 
 // createLocksAndHooks has the run make n lock calls, each on its own key
 // key_<index>, and create n hooks.

@@ -153,11 +153,21 @@ func (w *World) StepsGet(ctx context.Context, input worlds.StepsGetInput) (world
 	if err := ctx.Err(); err != nil {
 		return worlds.Step{}, err
 	}
-	item, found, err := w.item(ctx, stepKey(string(input.RunID), string(input.StepID)))
+	key, run := stepKey(string(input.RunID), string(input.StepID)), runKey(string(input.RunID))
+	items, err := w.items(ctx, key, run)
 	if err != nil {
 		return worlds.Step{}, err
 	}
-	if !found {
+	if items[itemID(run)][pendingViews] != nil {
+		if err := w.writeViews(ctx, input.RunID); err != nil {
+			return worlds.Step{}, err
+		}
+		if items, err = w.items(ctx, key); err != nil {
+			return worlds.Step{}, err
+		}
+	}
+	item := items[itemID(key)]
+	if item == nil {
 		return worlds.Step{}, worlds.ErrStepNotFound
 	}
 	steps, err := w.resolveSteps(ctx, []stepView{stepFromItem(item)}, input.ResolveData)
@@ -172,6 +182,9 @@ func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (wor
 	// Read the run's STEP# items, order them by creation time, and read the
 	// payloads of the requested page only.
 	if err := ctx.Err(); err != nil {
+		return worlds.PaginatedResponse[worlds.Step]{}, err
+	}
+	if err := w.writeViews(ctx, input.RunID); err != nil {
 		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
 	var views []stepView

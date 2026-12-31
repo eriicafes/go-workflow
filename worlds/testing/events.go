@@ -265,6 +265,67 @@ func conformSkippedSlots(t *testing.T, world worlds.World) {
 	}
 }
 
+// conformFullBatch checks a World takes batches of the most events an
+// orchestrator writes at once, the SDK's MAX_IN_BAND_CREATION_BATCH_EVENTS.
+func conformFullBatch(t *testing.T, world worlds.World) {
+	const size = 64
+	ctx := context.Background()
+	runID := conformCreateRun(t, world, "full-batch")
+	count := 1
+	write := func(event func(int) worlds.EventsCreateRequest) {
+		t.Helper()
+		events := make([]worlds.EventsCreateRequest, size)
+		for i := range events {
+			events[i] = event(i)
+		}
+		batch, err := world.EventsCreateBatch(ctx, worlds.EventsCreateBatchInput{RunID: runID, Events: events, InBand: true, ExpectedSeqInBand: new(count)})
+		if err != nil || len(batch.Results) != size {
+			t.Fatalf("batch of %d %s = %d results, %v", size, events[0].EventType, len(batch.Results), err)
+		}
+		for i, result := range batch.Results {
+			if result.Err != nil || result.EventID != worlds.EventIDForSlot(uint64(count+i+1)) {
+				t.Fatalf("%s %d = %+v", events[0].EventType, i, result)
+			}
+		}
+		count += size
+	}
+	step := func(i int) string { return fmt.Sprintf("step_%02d", i) }
+	wait := func(i int) string { return fmt.Sprintf("wait_%02d", i) }
+	statuses := func(want worlds.Status) {
+		t.Helper()
+		page, err := world.StepsList(ctx, worlds.StepsListInput{RunID: runID, Pagination: worlds.PaginationOptions{Limit: 2 * size}})
+		if err != nil || len(page.Data) != size {
+			t.Fatalf("steps = %d, %v, want %d", len(page.Data), err, size)
+		}
+		for _, step := range page.Data {
+			if step.Status != want {
+				t.Fatalf("%s is %s, want %s", step.StepID, step.Status, want)
+			}
+		}
+	}
+	write(func(i int) worlds.EventsCreateRequest {
+		return conformEvent(t, worlds.EventTypeStepCreated, step(i), protocol.StepCreatedData{StepName: "a", Input: []byte(`"input"`)})
+	})
+	statuses(worlds.StatusPending)
+	write(func(i int) worlds.EventsCreateRequest {
+		return conformEvent(t, worlds.EventTypeStepStarted, step(i), protocol.StepStartedData{StepName: "a", Attempt: 1})
+	})
+	statuses(worlds.StatusRunning)
+	write(func(i int) worlds.EventsCreateRequest {
+		return conformEvent(t, worlds.EventTypeStepCompleted, step(i), protocol.StepResultData{StepName: "a", Result: []byte(`"done"`)})
+	})
+	statuses(worlds.StatusCompleted)
+	write(func(i int) worlds.EventsCreateRequest {
+		return conformEvent(t, worlds.EventTypeWaitCreated, wait(i), conformWaitData)
+	})
+	write(func(i int) worlds.EventsCreateRequest {
+		return conformEvent(t, worlds.EventTypeWaitCompleted, wait(i), nil)
+	})
+	if events := conformAllEvents(t, world, runID); len(events) != count {
+		t.Fatalf("log holds %d events, want %d", len(events), count)
+	}
+}
+
 func conformBatch(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "batch")

@@ -32,6 +32,12 @@ import (
 // random value by each write. A run's events, hooks and lock calls are
 // covered by its META item, read before them: every append, and every write
 // of one of its hooks or lock calls, changes its version.
+//
+// A commit whose items exceed a transaction's leaves steps and waits out of
+// it, and lists them in the META item's pendingViews instead (see
+// commitPlan.fit). They are written right after it, or by the next read or
+// write of the run when the process stops first (see World.writeViews), so
+// no reader decides from a step or wait that the log is ahead of.
 
 const (
 	// maxAppendAttempts bounds the attempts of a stream write that loses a
@@ -63,6 +69,10 @@ const (
 const lockTickRetention = 30 * 24 * time.Hour
 
 const lockCallPrefix = "LOCKCALL#"
+
+// pendingViews is the attribute of a run's META item that lists the steps and
+// waits its last commit left to write.
+const pendingViews = "pendingViews"
 
 // StoreConfig returns the World's limits. Its commits are conditioned on
 // every item they were decided from, so it checks no conditions of the
@@ -101,6 +111,9 @@ func (w *World) Transact(ctx context.Context, write func(worlds.StoreReader) (pr
 	if err != nil {
 		return err
 	}
+	if err := plan.fit(ctx, store); err != nil {
+		return err
+	}
 	err = w.transact(ctx, plan.items)
 	switch {
 	case contended(err):
@@ -114,6 +127,43 @@ func (w *World) Transact(ctx context.Context, write func(worlds.StoreReader) (pr
 		return err
 	}
 	return plan.finish(ctx, w, store)
+}
+
+// writeViews writes the steps and waits a commit left pending in the run's
+// META item, in one transaction that removes them from it. It does nothing
+// for a run without any.
+func (w *World) writeViews(ctx context.Context, runID worlds.RunID) error {
+	for attempt := 1; ; attempt++ {
+		meta, found, err := w.item(ctx, runKey(string(runID)))
+		if err != nil {
+			return err
+		}
+		pending, ok := meta[pendingViews].(*ddb.AttributeValueMemberL)
+		if !found || !ok {
+			return nil
+		}
+		table := awsv2.String(w.config.TableName)
+		// The version changes, so a write that read the steps and waits before
+		// they were written commits nothing.
+		items := []ddb.TransactWriteItem{{Update: &ddb.Update{
+			TableName:                 table,
+			Key:                       runKey(string(runID)),
+			UpdateExpression:          awsv2.String("SET version = :version REMOVE pendingViews"),
+			ConditionExpression:       awsv2.String("version = :readVersion"),
+			ExpressionAttributeValues: map[string]ddb.AttributeValue{":version": avn(rand.Int64()), ":readVersion": meta["version"]},
+		}}}
+		for _, value := range pending.Value {
+			if view, ok := value.(*ddb.AttributeValueMemberM); ok {
+				items = append(items, ddb.TransactWriteItem{Put: &ddb.Put{TableName: table, Item: view.Value}})
+			}
+		}
+		if err = w.transact(ctx, items); !contended(err) || attempt == maxAppendAttempts {
+			return err
+		}
+		if err := sleep(ctx, backoff(attempt, 5*time.Millisecond, 250*time.Millisecond)); err != nil {
+			return err
+		}
+	}
 }
 
 // eventRange returns the run's events in slots from..to, in order: those of
@@ -208,6 +258,21 @@ func (s *rulesStore) prefetch(ctx context.Context, reads []protocol.RulesRead) e
 	}
 	if err := s.load(ctx, first, true); err != nil {
 		return err
+	}
+	for _, key := range first {
+		item := s.items[itemID(key)]
+		if item[pendingViews] == nil {
+			continue
+		}
+		// The steps and waits read beside the item may be out of date.
+		if err := s.w.writeViews(ctx, worlds.RunID(readString(item, "runId"))); err != nil {
+			return err
+		}
+		for _, stale := range first {
+			delete(s.items, itemID(stale))
+		}
+		s.conditioned = slices.DeleteFunc(s.conditioned, func(id string) bool { return !s.has(keyOf(id)) })
+		return s.prefetch(ctx, reads)
 	}
 	var events []map[string]ddb.AttributeValue
 	for _, read := range reads {
@@ -353,6 +418,12 @@ func (s *rulesStore) payloads(ctx context.Context, reads []protocol.RulesRead, i
 		}
 	}
 	return nil
+}
+
+// isView reports whether item is a step or wait of a run.
+func isView(item map[string]ddb.AttributeValue) bool {
+	sk := readString(item, "sk")
+	return strings.HasPrefix(sk, "STEP#") || strings.HasPrefix(sk, "WAIT#")
 }
 
 func (s *rulesStore) has(key map[string]ddb.AttributeValue) bool {
@@ -914,6 +985,9 @@ func (s *rulesStore) hookRun(ctx context.Context, runID worlds.RunID, written ma
 // does once it committed.
 type commitPlan struct {
 	items []ddb.TransactWriteItem
+	// pendingRun is the run whose META item lists the commit's steps and
+	// waits that are written after it, or empty.
+	pendingRun worlds.RunID
 	// runs are the runs the commit wrote, as views.
 	runs map[worlds.RunID]runView
 	// steps are the steps the commit wrote, as views.
@@ -933,6 +1007,73 @@ type commitPlan struct {
 	clearWaits []worlds.RunID
 }
 
+// fit makes a plan of more items than a transaction holds fit in one, when
+// steps and waits are what exceeds it: it moves their puts to the run's META
+// item, which the commit writes. The events, and everything else a reader
+// can't tell from the run, stay in the transaction. A plan it can't make fit
+// is left for transact to refuse.
+//
+// The commit then requires no version of a moved step or wait. The run's META
+// item covers them, as each is written with an event of the run, but it may
+// have been read after they were: fit reads them again, and answers
+// worlds.ErrStoreConflict when one changed.
+func (p *commitPlan) fit(ctx context.Context, store *rulesStore) error {
+	excess := len(p.items) - maxTransactItems
+	if excess <= 0 {
+		return nil
+	}
+	var meta *ddb.TransactWriteItem
+	var views []int
+	for i := range p.items {
+		item := &p.items[i]
+		switch {
+		case item.Put != nil && isView(item.Put.Item):
+			views = append(views, i)
+		case item.Update != nil && readString(item.Update.Key, "sk") == "META" && strings.HasPrefix(readString(item.Update.Key, "pk"), "RUN#"):
+			if meta != nil {
+				return nil
+			}
+			meta = item
+		}
+	}
+	if meta == nil || !slices.Contains(store.conditioned, itemID(meta.Update.Key)) || len(views) < excess {
+		return nil
+	}
+	views = views[len(views)-excess:]
+	var keys []map[string]ddb.AttributeValue
+	var moved []ddb.AttributeValue
+	for _, i := range views {
+		view := p.items[i].Put.Item
+		if readString(view, "pk") != readString(meta.Update.Key, "pk") {
+			return nil
+		}
+		keys = append(keys, keyOf(itemID(view)))
+		moved = append(moved, &ddb.AttributeValueMemberM{Value: view})
+	}
+	current, err := store.w.items(ctx, keys...)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		id := itemID(key)
+		if read, ok := store.items[id]; ok && readString(read, "version") != readString(current[id], "version") {
+			return fmt.Errorf("%w: a step or wait changed", worlds.ErrStoreConflict)
+		}
+	}
+	update := meta.Update
+	update.UpdateExpression = awsv2.String(strings.Replace(awsv2.ToString(update.UpdateExpression), "SET ", "SET pendingViews = :pendingViews, ", 1))
+	update.ExpressionAttributeValues[":pendingViews"] = &ddb.AttributeValueMemberL{Value: moved}
+	p.pendingRun = worlds.RunID(strings.TrimPrefix(readString(update.Key, "pk"), "RUN#"))
+	kept := p.items[:0]
+	for i, item := range p.items {
+		if !slices.Contains(views, i) {
+			kept = append(kept, item)
+		}
+	}
+	p.items = kept
+	return nil
+}
+
 // finish does what follows a commit: the deletion of the waits of the runs
 // it ended, the deletion of the items of the runs whose data it purged or
 // that it deleted, and the expiry delivery of the run it ended, due when
@@ -941,6 +1082,12 @@ type commitPlan struct {
 // waits as deleted. A purge or
 // deletion that fails is queued to run again through the run's expiry.
 func (p *commitPlan) finish(ctx context.Context, w *World, store *rulesStore) error {
+	if p.pendingRun != "" {
+		if err := w.writeViews(ctx, p.pendingRun); err != nil {
+			// The commit stands, and the run's next read or write does it.
+			slog.Warn("workflow/aws: write pending steps and waits failed", "runId", p.pendingRun, "error", err)
+		}
+	}
 	for _, runID := range p.clearWaits {
 		var keys []map[string]ddb.AttributeValue
 		err := w.query(ctx, &dynamodb.QueryInput{
@@ -1100,7 +1247,8 @@ func pointKey(read protocol.RulesRead) map[string]ddb.AttributeValue {
 func unconditioned(read protocol.RulesRead) bool { return read.EventAt != nil || read.LockTick != nil }
 
 // partitionRead returns the run whose META item must be read before read:
-// a read of the run's events, hooks or lock calls.
+// a read of the run's events, hooks or lock calls, or of a step or wait, a
+// newer one of which the META item may list.
 func partitionRead(read protocol.RulesRead) (string, bool) {
 	switch {
 	case read.EventAt != nil:
@@ -1115,6 +1263,10 @@ func partitionRead(read protocol.RulesRead) (string, bool) {
 		return string(read.RunHooks.RunID), true
 	case read.RunLockCalls != nil:
 		return string(read.RunLockCalls.RunID), true
+	case read.Step != nil:
+		return string(read.Step.RunID), true
+	case read.Wait != nil:
+		return string(read.Wait.RunID), true
 	}
 	return "", false
 }

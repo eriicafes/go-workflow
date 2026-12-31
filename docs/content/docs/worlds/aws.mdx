@@ -403,8 +403,12 @@ The worker also needs `sqs:ReceiveMessage`, `DeleteMessage`,
   Keep large payloads in S3 and pass references.
 - **100 actions per transaction (4 MB).** One append writes each event and each
   item the World rules change in one transaction, with a condition check of
-  each item they read and did not change. A decision that needs more returns
-  an error wrapping `worlds.ErrEventInvalid` and appends nothing. The
+  each item they read and did not change. When a batch of steps or waits needs
+  more, the transaction writes the events and lists the steps and waits that
+  don't fit in the run's `META` item, and a second transaction writes them. If
+  the process stops in between, the run's next read or write does. A decision
+  that still doesn't fit returns an error wrapping `worlds.ErrEventInvalid` and
+  appends nothing. The
   transaction that ends a run releases at most `Config.MaxRunEndRecords`
   (default 20) of the lock calls, lock key states, hooks and tokens it holds;
   the World releases the rest right after, a transaction each, and a reclaim

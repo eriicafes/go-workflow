@@ -45,6 +45,7 @@ func Conformance(t *testing.T, newWorld func(t *testing.T) worlds.World) {
 		{"LargePayloads", conformLargePayloads},
 		{"PayloadsOverAKilobyte", conformPayloadsOverAKilobyte},
 		{"Batch", conformBatch},
+		{"FullBatch", conformFullBatch},
 		{"EventsList", conformEventsList},
 		{"EventsSubscribe", conformEventsSubscribe},
 		{"EventShapes", conformEventShapes},
