@@ -7,6 +7,9 @@ import (
 	"strconv"
 )
 
+// maxSparseLength is the longest sparse array read, as the Workflow SDK's.
+const maxSparseLength = 100_000
+
 // maxHoles is how many items the sparse arrays of a text may have in all,
 // which its length does not limit.
 const maxHoles = 1 << 20
@@ -137,7 +140,7 @@ func (p *parser) buildSparse(rest []any) (any, error) {
 		return nil, fmt.Errorf("%w: sparse array without length", ErrInvalid)
 	}
 	length, err := p.index(rest[0])
-	if err != nil || length < 0 || length > maxHoles-p.holes {
+	if err != nil || length < 0 || length > min(maxSparseLength, maxHoles-p.holes) {
 		return nil, fmt.Errorf("%w: sparse array length", ErrInvalid)
 	}
 	p.holes += length

@@ -3,6 +3,7 @@ package devalue
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -16,13 +17,14 @@ func TestParseRefusesMalformedText(t *testing.T) {
 	}
 }
 
-func TestSparseArraysHoldUpToAMillionHoles(t *testing.T) {
+func TestSparseArraysAreLimited(t *testing.T) {
 	var items []any
-	if err := Unmarshal([]byte(`[[-7,1000000,999999,1],"last"]`), &items); err != nil || len(items) != 1_000_000 || items[999_999] != "last" {
+	if err := Unmarshal([]byte(`[[-7,100000,99999,1],"last"]`), &items); err != nil || len(items) != 100_000 || items[99_999] != "last" {
 		t.Fatalf("read %d items: %v", len(items), err)
 	}
 	// Together, however many arrays hold them.
-	for _, text := range []string{`[[-7,16000000]]`, `[[1,2],[-7,600000],[-7,600000]]`} {
+	many := "[[1,2,3,4,5,6,7,8,9,10,11]" + strings.Repeat(",[-7,100000]", 11) + "]"
+	for _, text := range []string{`[[-7,100001]]`, many} {
 		var value any
 		if err := Unmarshal([]byte(text), &value); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Unmarshal(%s) err = %v", text, err)
