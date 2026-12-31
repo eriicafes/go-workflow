@@ -9,6 +9,7 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 
 	"github.com/eriicafes/go-workflow/internal/runtime"
+	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
 )
 
@@ -40,6 +41,25 @@ func TestCallCommitsThePayloadsOfTheCall(t *testing.T) {
 		if got := worlds.EventPayload(event); string(got) != string(input) {
 			t.Fatalf("attempt %d: run_created input %d bytes, want the %d of the call", attempt, len(got), len(input))
 		}
+	}
+}
+
+// A Store may run a call's transaction again, as after a deadlock. The call
+// is then decided again from the records the last transaction read.
+func TestCallOnAStoreThatRunsItsTransactionAgain(t *testing.T) {
+	t.Parallel()
+	call, err := runtime.RulesCreateRun(worlds.EventsCreateRunInput{RunID: worlds.NewRunID(), WorkflowName: "again", Input: []byte(`[]`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &rerunStore{AppendOnlyWorld: testsupport.New(t, nil, testsupport.HoldQueue())}
+	defer store.Close()
+	if _, _, err := runtime.Call(context.Background(), store, call); err != nil {
+		t.Fatal(err)
+	}
+	// The first transaction, run twice, conflicts, and the second commits.
+	if transactions, unread := store.transactions.Load(), store.unread.Load(); transactions != 2 || unread != 0 {
+		t.Fatalf("%d transactions, %d decided from another's reads; want 2 and 0", transactions, unread)
 	}
 }
 

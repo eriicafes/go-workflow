@@ -28,7 +28,8 @@ type Store interface {
 	// returns ErrStoreConflict, committing nothing, when a record the
 	// transaction read, or one of the commit's conditions, changed since
 	// it was read, and write's error as it is, rolling the transaction
-	// back.
+	// back. It may call write again in a new transaction, such as after a
+	// deadlock.
 	Transact(ctx context.Context, write func(read StoreReader) (protocol.StoreCommit, error)) error
 }
 

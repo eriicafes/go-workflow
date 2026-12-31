@@ -308,39 +308,28 @@ func (d *delivery) transact(ctx context.Context, action protocol.Action) (protoc
 	if d.store == nil {
 		return protocol.Answer{}, nil, fmt.Errorf("%w: native core read records of a World that is not a Store", worlds.ErrInternal)
 	}
-	var sessionErr error
-	var committed protocol.StoreCommit
 	var rest []protocol.Action
-	err := d.store.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
-		for {
-			switch {
-			case action.Read != nil:
-				records, err := read(action.Read.Reads)
-				if err != nil {
-					return protocol.StoreCommit{}, err
-				}
-				answer := protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}}
-				turn, err := d.feed(ctx, []protocol.Answer{{Store: &protocol.AnswerStore{Answer: answer}}})
-				if err != nil {
-					sessionErr = err
-					return protocol.StoreCommit{}, err
-				}
-				action = protocol.Action{}
-				for _, next := range turn.Actions {
-					if (next.Read != nil || next.Commit != nil) && action.Read == nil && action.Commit == nil {
-						action = next
-					} else {
-						rest = append(rest, next)
-					}
-				}
-			case action.Commit != nil:
-				committed = action.Commit.Commit
-				return committed, nil
-			default:
-				sessionErr = fmt.Errorf("%w: Store transaction ended without a commit", worlds.ErrInternal)
-				return protocol.StoreCommit{}, sessionErr
+	request, _ := storeRequestOf(action)
+	var sessionErr error
+	committed, err := transact(ctx, d.store, request, func(records []protocol.RulesRecord) (storeRequest, error) {
+		answer := protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}}
+		var turn protocol.Turn
+		if turn, sessionErr = d.feed(ctx, []protocol.Answer{{Store: &protocol.AnswerStore{Answer: answer}}}); sessionErr != nil {
+			return storeRequest{}, sessionErr
+		}
+		var next storeRequest
+		asked := false
+		for _, action := range turn.Actions {
+			if request, ok := storeRequestOf(action); ok && !asked {
+				next, asked = request, true
+			} else {
+				rest = append(rest, action)
 			}
 		}
+		if !asked {
+			sessionErr = fmt.Errorf("%w: Store transaction ended without a commit", worlds.ErrInternal)
+		}
+		return next, sessionErr
 	})
 	if sessionErr != nil {
 		return protocol.Answer{}, nil, sessionErr
@@ -353,6 +342,18 @@ func (d *delivery) transact(ctx context.Context, action protocol.Action) (protoc
 		d.observeCommit(ctx, committed)
 	}
 	return protocol.Answer{Store: &protocol.AnswerStore{Answer: answer}}, rest, nil
+}
+
+// storeRequestOf returns the request action makes of the Store. ok is false for
+// any other action.
+func storeRequestOf(action protocol.Action) (request storeRequest, ok bool) {
+	switch {
+	case action.Read != nil:
+		return storeRequest{reads: action.Read.Reads}, true
+	case action.Commit != nil:
+		return storeRequest{commit: &action.Commit.Commit}, true
+	}
+	return storeRequest{}, false
 }
 
 // observeCommit records the run a committed run_started of the delivery

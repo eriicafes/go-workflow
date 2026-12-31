@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/eriicafes/go-workflow/internal/runtime"
 	"github.com/eriicafes/go-workflow/internal/testsupport"
 	"github.com/eriicafes/go-workflow/worlds"
+	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
 type feedInput struct{ Token string }
@@ -334,4 +336,138 @@ func TestDeliveryRetriedForAFailedWorldCallReturnsTheWorldsError(t *testing.T) {
 	if !errors.As(err, &down) {
 		t.Fatalf("err = %#v, want the World's *worldDown", err)
 	}
+}
+
+// sequenceInput starts a run of Steps steps, one after another, each of which
+// takes the last one's result.
+type sequenceInput struct{ Steps int }
+type sequenceOutput struct{ Sum int }
+
+func (sequenceInput) Workflow(sequenceOutput) {}
+
+// sequenceRegistry returns a registry of the workflow of sequenceInput and the
+// count of its step's calls.
+func sequenceRegistry() (*workflow.Registry, *atomic.Int64) {
+	calls := new(atomic.Int64)
+	next := func(_ context.Context, value int) (int, error) {
+		calls.Add(1)
+		return value + 1, nil
+	}
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input sequenceInput) (sequenceOutput, error) {
+		sum := 0
+		for range input.Steps {
+			var err error
+			if sum, err = workflow.Step(ctx, next, sum); err != nil {
+				return sequenceOutput{}, err
+			}
+		}
+		return sequenceOutput{Sum: sum}, nil
+	})
+	workflow.RegisterStep(registry, next)
+	return registry, calls
+}
+
+// checkSequenceLog checks the log of a completed run of sequenceInput: each step in
+// turn, started once, and its outcome.
+func checkSequenceLog(t *testing.T, world worlds.World, runID string, steps int) {
+	t.Helper()
+	log, err := world.EventsList(t.Context(), worlds.EventsListInput{RunID: worlds.RunID(runID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := log.Data
+	next := func(eventType worlds.EventType) worlds.Event {
+		if len(events) == 0 || events[0].EventType != eventType {
+			t.Fatalf("log = %v, want %s at %d", eventTypes(log.Data), eventType, len(log.Data)-len(events)+1)
+		}
+		event := events[0]
+		events = events[1:]
+		return event
+	}
+	next(worlds.EventTypeRunCreated)
+	next(worlds.EventTypeRunStarted)
+	seen := map[string]bool{}
+	for range steps {
+		step := next(worlds.EventTypeStepStarted)
+		if seen[step.CorrelationID] {
+			t.Fatalf("step %s is in the log twice", step.CorrelationID)
+		}
+		seen[step.CorrelationID] = true
+		if completed := next(worlds.EventTypeStepCompleted); completed.CorrelationID != step.CorrelationID {
+			t.Fatalf("step_completed of %s follows step_started of %s", completed.CorrelationID, step.CorrelationID)
+		}
+	}
+	next(worlds.EventTypeRunCompleted)
+	if len(events) != 0 {
+		t.Fatalf("log = %v, want nothing after run_completed", eventTypes(log.Data))
+	}
+}
+
+func eventTypes(events []worlds.Event) []worlds.EventType {
+	types := make([]worlds.EventType, len(events))
+	for i, event := range events {
+		types[i] = event.EventType
+	}
+	return types
+}
+
+// A Store that runs each transaction twice, as one that retries a deadlock,
+// commits only what was decided from the reads of the transaction that
+// commits.
+func TestDeliveryOnAStoreThatRunsTransactionsAgain(t *testing.T) {
+	registry, calls := sequenceRegistry()
+	world := &rerunStore{AppendOnlyWorld: testsupport.New(t, nil, testsupport.HoldQueue())}
+	defer world.Close()
+	ctx, cancel := context.WithTimeout(workflow.NewContext(context.Background(), world), 30*time.Second)
+	defer cancel()
+	run, err := workflow.Start(ctx, sequenceInput{Steps: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := world.Held()[0]
+	if _, err := (worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world)}).Execute(ctx, message.Message, message.Meta); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := run.Value(ctx); err != nil || output.Sum != 5 || calls.Load() != 5 {
+		t.Fatalf("output = %+v, err = %v, %d step calls", output, err, calls.Load())
+	}
+	if world.unread.Load() != 0 {
+		t.Fatalf("%d commits decided from another transaction's reads", world.unread.Load())
+	}
+	checkSequenceLog(t, world, run.ID(), 5)
+}
+
+// rerunStore runs every other transaction again, as a Store that retries a
+// deadlock does: it drops what the first attempt decided.
+type rerunStore struct {
+	*testsupport.AppendOnlyWorld
+	transactions atomic.Int64
+	// unread counts the commits of an attempt that read nothing.
+	unread atomic.Int64
+}
+
+func (w *rerunStore) Transact(ctx context.Context, write func(worlds.StoreReader) (protocol.StoreCommit, error)) error {
+	if w.transactions.Add(1)%2 == 1 {
+		deadlock := errors.New("deadlock")
+		if err := w.AppendOnlyWorld.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
+			if _, err := write(read); err != nil {
+				return protocol.StoreCommit{}, err
+			}
+			return protocol.StoreCommit{}, deadlock
+		}); !errors.Is(err, deadlock) {
+			return err
+		}
+	}
+	return w.AppendOnlyWorld.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
+		reads := 0
+		commit, err := write(func(asked []protocol.RulesRead) ([]protocol.RulesRecord, error) {
+			reads++
+			return read(asked)
+		})
+		if err == nil && reads == 0 {
+			w.unread.Add(1)
+		}
+		return commit, err
+	})
 }

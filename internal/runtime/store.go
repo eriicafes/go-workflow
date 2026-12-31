@@ -94,25 +94,17 @@ func runCall(ctx context.Context, instance *pooled, store worlds.Store, start []
 			}
 			return *done.Result.Ok, handoffs, reusable, nil
 		}
-		var sessionErr error
-		err := store.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
-			for {
-				switch {
-				case next.Read != nil:
-					records, err := read(next.Read.Reads)
-					if err != nil {
-						return protocol.StoreCommit{}, err
-					}
-					if sessionErr = send(protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}}); sessionErr != nil {
-						return protocol.StoreCommit{}, sessionErr
-					}
-				case next.Commit != nil:
-					return next.Commit.Commit, nil
-				default:
-					sessionErr = fmt.Errorf("%w: Store transaction ended without a commit", worlds.ErrInternal)
-					return protocol.StoreCommit{}, sessionErr
-				}
+		request, sessionErr := callRequest(next)
+		if sessionErr != nil {
+			return protocol.WorldResult{}, nil, false, fmt.Errorf("%w: Store call: %w", worlds.ErrInternal, sessionErr)
+		}
+		_, err := transact(ctx, store, request, func(records []protocol.RulesRecord) (storeRequest, error) {
+			if sessionErr = send(protocol.StoreAnswer{Records: &protocol.StoreAnswerRecords{Records: records}}); sessionErr != nil {
+				return storeRequest{}, sessionErr
 			}
+			var request storeRequest
+			request, sessionErr = callRequest(next)
+			return request, sessionErr
 		})
 		if sessionErr != nil {
 			return protocol.WorldResult{}, nil, false, fmt.Errorf("%w: Store call: %w", worlds.ErrInternal, sessionErr)
@@ -125,6 +117,58 @@ func runCall(ctx context.Context, instance *pooled, store worlds.Store, start []
 			return protocol.WorldResult{}, nil, false, fmt.Errorf("%w: Store call: %w", worlds.ErrInternal, err)
 		}
 	}
+}
+
+// storeRequest is what a session asks of its Store: the reads of a write's
+// transaction, or the commit that closes it.
+type storeRequest struct {
+	reads  []protocol.RulesRead
+	commit *protocol.StoreCommit
+}
+
+// callRequest returns the request next holds.
+func callRequest(next protocol.CallNext) (storeRequest, error) {
+	switch {
+	case next.Read != nil:
+		return storeRequest{reads: next.Read.Reads}, nil
+	case next.Commit != nil:
+		return storeRequest{commit: &next.Commit.Commit}, nil
+	}
+	return storeRequest{}, fmt.Errorf("%w: Store transaction ended without a commit", worlds.ErrInternal)
+}
+
+// transact runs the transaction request opens on store: it hands the session
+// the records of each read with answer, which returns the session's next
+// request, and returns the commit the session closed it with.
+//
+// A Store may run the transaction again, such as after a deadlock. The
+// session keeps the records the earlier attempt read, which may have changed
+// since, so an attempt after one the session took records from commits
+// nothing and answers worlds.ErrStoreConflict, and the session decides the
+// write again from fresh reads.
+func transact(ctx context.Context, store worlds.Store, request storeRequest, answer func([]protocol.RulesRecord) (storeRequest, error)) (protocol.StoreCommit, error) {
+	answered := false
+	err := store.Transact(ctx, func(read worlds.StoreReader) (protocol.StoreCommit, error) {
+		stale := answered
+		for request.commit == nil {
+			records, err := read(request.reads)
+			if err != nil {
+				return protocol.StoreCommit{}, err
+			}
+			answered = true
+			if request, err = answer(records); err != nil {
+				return protocol.StoreCommit{}, err
+			}
+		}
+		if stale {
+			return protocol.StoreCommit{}, worlds.ErrStoreConflict
+		}
+		return *request.commit, nil
+	})
+	if err != nil {
+		return protocol.StoreCommit{}, err
+	}
+	return *request.commit, nil
 }
 
 // storeAnswer returns the answer to a commit that returned err.
