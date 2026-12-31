@@ -20,7 +20,7 @@ import (
 // decoder decodes nodes into Go values. A node that stands for one
 // object (an object or array of the payload, or a value the
 // native core handed over with a token) decodes into one Go value wherever
-// it recurs where the Go type is a pointer, map or slice, so values the
+// it recurs where the Go type is a pointer, map, slice or any, so values the
 // payload shares are shared.
 type decoder struct {
 	ctx        context.Context
@@ -568,7 +568,26 @@ func (d *decoder) decodeMapKey(key string, v reflect.Value) error {
 // map[string]any, arrays as []any, numbers as float64, and the mapped
 // devalue types as their Go types.
 func (d *decoder) nodeAny(node any) (any, error) {
-	switch value := unwrap(node).(type) {
+	node = unwrap(node)
+	identity, ok := nodeIdentity(node)
+	if !ok {
+		return d.newAny(node)
+	}
+	key := decodedKey{identity, reflect.TypeFor[any]()}
+	if decoded, ok := d.decoded[key]; ok {
+		return decoded.Interface(), nil
+	}
+	value, err := d.newAny(node)
+	if err == nil {
+		d.decoded[key] = reflect.ValueOf(value)
+	}
+	return value, err
+}
+
+// newAny is nodeAny for a node read for the first time, which no frozen node
+// wraps.
+func (d *decoder) newAny(node any) (any, error) {
+	switch value := node.(type) {
 	case nil, Undefined:
 		return nil, nil
 	case bool, string:

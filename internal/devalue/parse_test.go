@@ -2,7 +2,9 @@ package devalue
 
 import (
 	"errors"
+	"fmt"
 	"testing"
+	"time"
 )
 
 func TestParseRefusesMalformedText(t *testing.T) {
@@ -25,5 +27,32 @@ func TestSparseArraysHoldUpToAMillionHoles(t *testing.T) {
 		if err := Unmarshal([]byte(text), &value); !errors.Is(err, ErrInvalid) {
 			t.Errorf("Unmarshal(%s) err = %v", text, err)
 		}
+	}
+}
+
+// Each array holds the next twice, so a value that is not shared wherever it
+// recurs doubles with every level.
+func TestSharedValuesReadOnceIntoAny(t *testing.T) {
+	const levels = 64
+	text := "["
+	for level := 1; level <= levels; level++ {
+		text += fmt.Sprintf("[%d,%d],", level, level)
+	}
+	var value any
+	done := make(chan error, 1)
+	go func() { done <- Unmarshal([]byte(text+`"leaf"]`), &value) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the shared values were read again wherever they recur")
+	}
+	for range levels {
+		value = value.([]any)[1]
+	}
+	if value != "leaf" {
+		t.Fatalf("read %v", value)
 	}
 }
