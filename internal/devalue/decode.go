@@ -26,7 +26,14 @@ type decoder struct {
 	ctx        context.Context
 	identities *Identities
 	decoded    map[decodedKey]reflect.Value
+	// json is how many more bytes of JSON nodes may be written as.
+	json int
 }
+
+// maxJSONExpansion is how many bytes of JSON a payload may be written as
+// beyond what its own length allows. JSON holds a shared value wherever it
+// recurs, so a short payload can be written as far more than memory holds.
+const maxJSONExpansion = 64 << 20
 
 // decodedKey is a node decoded into a Go type.
 type decodedKey struct {
@@ -34,8 +41,56 @@ type decodedKey struct {
 	t    reflect.Type
 }
 
-func newDecoder(ctx context.Context) *decoder {
-	return &decoder{ctx: ctx, identities: identitiesOf(ctx), decoded: map[decodedKey]reflect.Value{}}
+// newDecoder returns a decoder of a payload of size bytes.
+func newDecoder(ctx context.Context, size int) *decoder {
+	return &decoder{
+		ctx:        ctx,
+		identities: identitiesOf(ctx),
+		decoded:    map[decodedKey]reflect.Value{},
+		json:       maxJSONExpansion + 64*size,
+	}
+}
+
+// nodeJSON returns a node as JSON text, for types decoded from JSON. Numbers
+// keep their text and objects their key order, so JSON written by JSONNode
+// reads back as it was, including integers beyond float64's precision.
+func (d *decoder) nodeJSON(node any) ([]byte, error) {
+	if !d.takeJSON(node) {
+		return nil, fmt.Errorf("%w: the value is too large as JSON", ErrInvalid)
+	}
+	var buffer bytes.Buffer
+	if err := d.writeNodeJSON(&buffer, node); err != nil {
+		return nil, err
+	}
+	return buffer.Bytes(), nil
+}
+
+// takeJSON counts the bytes of JSON node takes at least, and reports whether
+// it may be written.
+func (d *decoder) takeJSON(node any) bool {
+	d.json--
+	switch value := unwrap(node).(type) {
+	case string:
+		d.json -= len(value)
+	case Number:
+		d.json -= len(value)
+	case Typed:
+		return d.takeJSON(value.Value)
+	case []any:
+		for _, item := range value {
+			if !d.takeJSON(item) {
+				return false
+			}
+		}
+	case *Object:
+		for i, key := range value.keys {
+			d.json -= len(key)
+			if !d.takeJSON(value.values[i]) {
+				return false
+			}
+		}
+	}
+	return d.json >= 0
 }
 
 func (d *decoder) writeNodeJSON(buffer *bytes.Buffer, node any) error {
@@ -230,14 +285,14 @@ func (d *decoder) decodeValue(node any, v reflect.Value) error {
 		v.Set(reflect.ValueOf(header))
 		return nil
 	case rawMessageType:
-		data, err := NodeJSON(node)
+		data, err := d.nodeJSON(node)
 		if err != nil {
 			return err
 		}
 		v.SetBytes(data)
 		return nil
 	case errorType:
-		err, decodeErr := decodeError(node)
+		err, decodeErr := d.decodeError(node)
 		if decodeErr != nil {
 			return decodeErr
 		}
@@ -253,7 +308,7 @@ func (d *decoder) decodeValue(node any, v reflect.Value) error {
 	if v.CanAddr() && t.Kind() != reflect.Interface {
 		pointer := v.Addr()
 		if pointer.Type().Implements(jsonUnmarshaler) {
-			data, err := NodeJSON(node)
+			data, err := d.nodeJSON(node)
 			if err != nil {
 				return err
 			}
@@ -671,7 +726,7 @@ func (d *decoder) newAny(node any) (any, error) {
 			return data, err
 		}
 		if sdkerror.IsType(value.Type) {
-			return decodeError(value)
+			return d.decodeError(value)
 		}
 		inner, err := d.nodeAny(value.Value)
 		if err != nil {

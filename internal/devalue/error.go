@@ -52,15 +52,15 @@ func errorNode(e *sdkerror.Error) (any, error) {
 }
 
 // decodeError returns the error node records, as an *sdkerror.Error.
-func decodeError(node any) (error, error) {
-	return errorOf(node)
+func (d *decoder) decodeError(node any) (error, error) {
+	return d.errorOf(node)
 }
 
 // errorOf reads an Error node and the Errors of its causes. A cause that is
 // not an Error, and properties other than the name, message, stack and
 // cause, are kept as fields holding their nodes, so the error is written
 // back as it was read.
-func errorOf(node any) (*sdkerror.Error, error) {
+func (d *decoder) errorOf(node any) (*sdkerror.Error, error) {
 	typed, ok := node.(Typed)
 	if !ok || !sdkerror.IsType(typed.Type) {
 		return nil, fmt.Errorf("%w: cannot decode %s as an error", ErrInvalid, NodeKind(node))
@@ -89,7 +89,7 @@ func errorOf(node any) (*sdkerror.Error, error) {
 		case "cause":
 			// A cause that is an Error continues the chain.
 			if typed, ok := property.(Typed); ok && sdkerror.IsType(typed.Type) {
-				cause, err := errorOf(property)
+				cause, err := d.errorOf(property)
 				if err != nil {
 					return nil, err
 				}
@@ -99,7 +99,7 @@ func errorOf(node any) (*sdkerror.Error, error) {
 		}
 		field := sdkerror.Field{Name: key, Node: property}
 		if !undefined {
-			if data, err := NodeJSON(property); err == nil {
+			if data, err := d.nodeJSON(property); err == nil {
 				field.Value = data
 			}
 		}

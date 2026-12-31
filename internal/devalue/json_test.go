@@ -2,8 +2,10 @@ package devalue
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -44,7 +46,38 @@ func TestNodeJSONRoundTripsJSONNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := NodeJSON(node); err != nil || string(got) != text {
-		t.Fatalf("NodeJSON = %s err=%v", got, err)
+	if got, err := newDecoder(nil, len(text)).nodeJSON(node); err != nil || string(got) != text {
+		t.Fatalf("nodeJSON = %s err=%v", got, err)
+	}
+}
+
+// JSON holds a shared value wherever it recurs, so one that would be far
+// larger than its text is refused, whatever reads it.
+func TestJSONOfSharedValuesIsLimited(t *testing.T) {
+	// Each array holds the next twice.
+	var levels strings.Builder
+	for level := 2; level <= 27; level++ {
+		fmt.Fprintf(&levels, "[%d,%d],", level, level)
+	}
+	doubled := levels.String() + `"leaf"]`
+	var raw json.RawMessage
+	var set struct {
+		Raw json.RawMessage `json:"raw"`
+	}
+	var id bigID
+	repeated := "[[" + strings.Repeat("1,", 999) + `1],"` + strings.Repeat("a", 1<<20) + `"]`
+	for text, target := range map[string]any{
+		"[[1,1]," + doubled:     &raw,
+		`[{"raw":1},` + doubled: &set,
+		`[{"n":1},` + doubled:   &id,
+		`[["Set",1],` + doubled: &raw,
+		repeated:                &raw,
+	} {
+		if err := Unmarshal([]byte(text), target); !errors.Is(err, ErrInvalid) {
+			t.Errorf("Unmarshal(%.40s) err = %v", text, err)
+		}
+	}
+	if err := Unmarshal([]byte("[["+strings.Repeat("1,", 9_999)+`1],{"a":2},"b"]`), &raw); err != nil || len(raw) != 100_001 {
+		t.Errorf("read %d bytes: %v", len(raw), err)
 	}
 }

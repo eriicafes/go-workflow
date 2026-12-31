@@ -20,7 +20,6 @@
 package devalue
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -122,16 +121,5 @@ func UnmarshalContext(ctx context.Context, data []byte, value any) error {
 	if err != nil {
 		return err
 	}
-	return newDecoder(ctx).decodeNode(node, target.Elem())
-}
-
-// NodeJSON returns a node as JSON text, for types decoded from JSON. Numbers
-// keep their text and objects their key order, so JSON written by JSONNode
-// reads back as it was, including integers beyond float64's precision.
-func NodeJSON(node any) ([]byte, error) {
-	var buffer bytes.Buffer
-	if err := newDecoder(nil).writeNodeJSON(&buffer, node); err != nil {
-		return nil, err
-	}
-	return buffer.Bytes(), nil
+	return newDecoder(ctx, len(data)).decodeNode(node, target.Elem())
 }
