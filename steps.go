@@ -179,12 +179,27 @@ func Timer(ctx context.Context, duration time.Duration) *Result[struct{}] {
 		Execution: execution,
 		DueAt:     execution.Now().Add(duration),
 	})
+	// The timer settles once, by its wait or by ctx's cancellation, whichever
+	// comes first.
+	var fired, cancelled bool
+	settle := func() {
+		if !fired && !cancelled {
+			fired = execution.Settled(string(wait.WaitID))
+			cancelled = !fired && ctx.Err() != nil
+		}
+	}
+	if len(runtime.CancellationReferences(ctx)) > 0 {
+		execution.OnAdvance(settle)
+	}
 	return &Result[struct{}]{
-		err:     wait.Err,
-		id:      string(wait.WaitID),
-		settled: func() bool { return execution.Settled(string(wait.WaitID)) || ctx.Err() != nil },
+		err: wait.Err,
+		id:  string(wait.WaitID),
+		settled: func() bool {
+			settle()
+			return fired || cancelled
+		},
 		outcome: func() (struct{}, error) {
-			if !execution.Settled(string(wait.WaitID)) && ctx.Err() != nil {
+			if cancelled {
 				return struct{}{}, FatalError(context.Canceled)
 			}
 			return struct{}{}, nil

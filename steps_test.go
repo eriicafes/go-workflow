@@ -332,6 +332,54 @@ func TestCancelledTimerSettlesThroughItsContext(t *testing.T) {
 	}
 }
 
+// TestTimerSettlesOnce checks that a timer keeps its first outcome: cancelled
+// when its context was cancelled before its duration passed, whether or not
+// the workflow had read it by then, and fired when it was cancelled after.
+func TestTimerSettlesOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		registry := new(workflow.Registry)
+		workflow.Register(registry, func(ctx context.Context, _ timerInput) (timerOutput, error) {
+			cancelCtx, cancel, err := workflow.WithCancel(ctx)
+			if err != nil {
+				return timerOutput{}, err
+			}
+			early := workflow.Timer(cancelCtx, time.Minute)
+			read, unread := workflow.Timer(cancelCtx, 2*time.Hour), workflow.Timer(cancelCtx, 2*time.Hour)
+			if err := workflow.Sleep(ctx, time.Hour); err != nil {
+				return timerOutput{}, err
+			}
+			if err := cancel(); err != nil {
+				return timerOutput{}, err
+			}
+			if _, err := read.Value(ctx); !errors.Is(err, context.Canceled) {
+				return timerOutput{}, fmt.Errorf("cancelled timer returned %v", err)
+			}
+			if err := workflow.Sleep(ctx, 3*time.Hour); err != nil {
+				return timerOutput{}, err
+			}
+			if _, err := early.Value(ctx); err != nil {
+				return timerOutput{}, fmt.Errorf("fired timer returned %v", err)
+			}
+			for _, timer := range []*workflow.Result[struct{}]{read, unread} {
+				if _, err := timer.Value(ctx); !errors.Is(err, context.Canceled) {
+					return timerOutput{}, fmt.Errorf("cancelled timer returned %v after its duration", err)
+				}
+			}
+			return timerOutput{}, nil
+		})
+		world := testsupport.New(t, registry)
+		defer world.Close()
+		ctx := workflow.NewContext(context.Background(), world)
+		run, err := workflow.Start(ctx, timerInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run.Value(ctx); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // SDK: packages/errors/src/fatal-error.test.ts > FatalError.is > returns true for direct FatalError instances
 func TestFatalAndRetryableStepErrorsControlRetries(t *testing.T) {
 	var fatalAttempts atomic.Int32
