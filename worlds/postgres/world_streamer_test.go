@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,9 +91,66 @@ func TestStreamReadWithAnInvalidCursorStartsOver(t *testing.T) {
 	}
 }
 
+// TestStreamWritesAreAnnouncedInOrder checks the notifications of writers
+// that share a stream arrive in the order of their chunk IDs: the Workflow
+// SDK's reader skips a chunk announced after a later one.
+func TestStreamWritesAreAnnouncedInOrder(t *testing.T) {
+	t.Parallel()
+	const processes, writers, writes = 4, 32, 50
+	url, schema := testSchema(t)
+	var processWorlds []*World
+	for range processes {
+		processWorlds = append(processWorlds, testWorld(t, testPool(t, url, schema), Config{}))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(ctx, "LISTEN "+channelStreams); err != nil {
+		t.Fatal(err)
+	}
+	name := "ordered-" + string(worlds.NewRunID())
+	var group sync.WaitGroup
+	for writer := range writers {
+		world := processWorlds[writer%processes]
+		group.Go(func() {
+			for range writes {
+				if err := world.StreamsWrite(ctx, worlds.StreamsWriteInput{RunID: runA, Name: name, Chunk: []byte("a")}); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
+	if t.Failed() {
+		return
+	}
+	last := ""
+	for announced := 0; announced < writers*writes; {
+		notification, err := conn.WaitForNotification(ctx)
+		if err != nil {
+			t.Fatalf("after %d notifications: %v", announced, err)
+		}
+		var chunk chunkNotification
+		if json.Unmarshal([]byte(notification.Payload), &chunk) != nil || chunk.StreamID != name {
+			continue
+		}
+		if chunk.ChunkID <= last {
+			t.Fatalf("chunk %s announced after %s", chunk.ChunkID, last)
+		}
+		last = chunk.ChunkID
+		announced++
+	}
+}
+
 // TestStreamWriteAnnouncesEachChunk checks a write of several chunks sends a
-// workflow_event_chunk notification for each of them, and that a write or a
-// close on a closed stream stores nothing.
+// workflow_event_chunk notification for each of them, as the Workflow SDK
+// does: under the stream's name, the last naming the first. It also checks
+// that a write or a close on a closed stream stores nothing.
 func TestStreamWriteAnnouncesEachChunk(t *testing.T) {
 	t.Parallel()
 	world := newTestWorld(t)
@@ -120,19 +178,24 @@ func TestStreamWriteAnnouncesEachChunk(t *testing.T) {
 		t.Fatalf("chunk ids = %v err=%v", ids, err)
 	}
 	// Other tests' streams are announced on the same channel.
-	var announced []string
+	var announced []chunkNotification
 	for len(announced) < len(ids) {
 		notification, err := listener.Conn().WaitForNotification(ctx)
 		if err != nil {
 			t.Fatalf("announced %v of %v: %v", announced, ids, err)
 		}
 		var chunk chunkNotification
-		if json.Unmarshal([]byte(notification.Payload), &chunk) == nil && chunk.StreamID == streamKey(name) {
-			announced = append(announced, chunk.ChunkID)
+		if json.Unmarshal([]byte(notification.Payload), &chunk) == nil && chunk.StreamID == name {
+			announced = append(announced, chunk)
 		}
 	}
-	if !slices.Equal(announced, ids) {
-		t.Fatalf("announced chunks = %v, want %v", announced, ids)
+	want := []chunkNotification{
+		{StreamID: name, ChunkID: ids[0], RangeFollows: true},
+		{StreamID: name, ChunkID: ids[1], RangeFollows: true},
+		{StreamID: name, ChunkID: ids[2], FirstChunkID: ids[0]},
+	}
+	if !slices.Equal(announced, want) {
+		t.Fatalf("announced chunks = %+v, want %+v", announced, want)
 	}
 
 	if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runA, Name: name}); err != nil {

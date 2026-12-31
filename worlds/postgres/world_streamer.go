@@ -18,6 +18,8 @@ import (
 const (
 	defaultChunkLimit = 100
 	streamRetryAfter  = 50 * time.Millisecond
+	// maxNotifyPayload is the longest payload pg_notify takes, in bytes.
+	maxNotifyPayload = 7999
 )
 
 // A stream's chunks are rows ordered by their chnk_<ULID> id. A stream is
@@ -85,7 +87,7 @@ func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWrite
 			if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES ($1, $2, $3, '', true)`), id, input.Name, input.RunID); err != nil {
 				return err
 			}
-			return notifyChunk(tx, input.Name, id)
+			return announceChunks(ctx, tx, input.Name, id)
 		}
 		fresh := chunks
 		if input.WriterID != "" {
@@ -116,13 +118,7 @@ func (w *World) writeStream(ctx context.Context, input worlds.StreamsCreateWrite
 			SELECT c.id, $1, $2, c.data, false FROM unnest($3::varchar[], $4::bytea[]) AS c(id, data)`), input.Name, input.RunID, ids, values); err != nil {
 			return err
 		}
-		// Each chunk is announced.
-		for _, id := range ids {
-			if err := notifyChunk(tx, input.Name, id); err != nil {
-				return err
-			}
-		}
-		return nil
+		return announceChunks(ctx, tx, input.Name, ids...)
 	})
 	return duplicate, err
 }
@@ -153,7 +149,7 @@ func (w *World) StreamsClose(ctx context.Context, input worlds.StreamsCloseInput
 		if _, err := tx.Exec(ctx, w.q(`INSERT INTO workflow.workflow_stream_chunks (id, stream_id, run_id, data, eof) VALUES ($1, $2, $3, '', true)`), id, input.Name, input.RunID); err != nil {
 			return err
 		}
-		return notifyChunk(tx, input.Name, id)
+		return announceChunks(ctx, tx, input.Name, id)
 	})
 }
 
@@ -172,7 +168,7 @@ func (w *World) StreamsGetChunks(ctx context.Context, input worlds.StreamsGetChu
 	}
 	deadline := time.Now().Add(input.Wait)
 	for {
-		wake, release := w.notifier.wait(channelStreams, streamKey(input.Name))
+		wake, release := w.notifier.wait(channelStreams, input.Name)
 		result, available, err := w.readChunks(ctx, input.Name, start, limit)
 		remaining := time.Until(deadline)
 		if err != nil || available || result.Done || input.Wait <= 0 || remaining <= 0 {
@@ -337,20 +333,37 @@ func incrementULID(id ulid.ULID) ulid.ULID {
 	return id
 }
 
-// streamKey identifies a stream in notifications. It is a hash, because
-// pg_notify payloads must stay under 8000 bytes and stream names are not
-// bounded.
+// streamKey identifies a stream in its advisory lock.
 func streamKey(name string) string {
 	sum := sha256.Sum256([]byte(name))
 	return hex.EncodeToString(sum[:])
 }
 
-// notifyChunk sends workflow_event_chunk for the stream's chunk.
-func notifyChunk(tx pgx.Tx, name, chunkID string) error {
-	payload, err := json.Marshal(chunkNotification{StreamID: streamKey(name), ChunkID: chunkID})
-	if err != nil {
-		return err
+// announceChunks sends a workflow_event_chunk notification for each of the
+// chunks ids a write appended, in order, in the Workflow SDK's format: the
+// last names the first, and the others say it follows, so a reader reads the
+// chunks once.
+//
+// They are sent in the write's transaction, which holds the stream's lock, so
+// they arrive in the order of the chunk IDs: the Workflow SDK's reader skips a
+// chunk announced after a later one. A stream whose name makes a notification
+// too long is not announced, and its readers find its chunks as they poll.
+func announceChunks(ctx context.Context, tx pgx.Tx, name string, ids ...string) error {
+	payloads := make([]string, len(ids))
+	for i, id := range ids {
+		chunk := chunkNotification{StreamID: name, ChunkID: id, RangeFollows: true}
+		if i == len(ids)-1 {
+			chunk.FirstChunkID, chunk.RangeFollows = ids[0], false
+		}
+		payload, err := json.Marshal(chunk)
+		if err != nil {
+			return err
+		}
+		if len(payload) > maxNotifyPayload {
+			return nil
+		}
+		payloads[i] = string(payload)
 	}
-	notify(tx, channelStreams, string(payload))
-	return nil
+	_, err := tx.Exec(ctx, `SELECT pg_notify($1, n.payload) FROM unnest($2::text[]) WITH ORDINALITY AS n(payload, place) ORDER BY n.place`, channelStreams, payloads)
+	return err
 }

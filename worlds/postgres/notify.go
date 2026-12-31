@@ -14,7 +14,7 @@ import (
 
 // The channels: workflow_run_events carries the run ID of every committed
 // write, workflow_run_status the run ID of a run that ended, and
-// workflow_event_chunk a written chunk's {streamId, chunkId}. Graphile
+// workflow_event_chunk a written chunk's chunkNotification. Graphile
 // Worker's graphile.Channel wakes the workers.
 const (
 	channelRuns    = "workflow_run_status"
@@ -26,9 +26,9 @@ var listenChannels = []string{graphile.Channel, channelRuns, channelStreams, cha
 
 // announce sends a committed transaction's notifications. They are best
 // effort: a waiter that misses one finds the change on its next poll, so a
-// failure is ignored. The write returns once a run's end or a stream chunk is
-// announced, and does not wait for the other channels. Notifications sent
-// together share one statement.
+// failure is ignored. The write returns once a run's end is announced,
+// and does not wait for the other channels. Notifications sent together share
+// one statement.
 func (w *World) announce(ctx context.Context, pending []notification) {
 	if len(pending) == 0 {
 		return
@@ -37,7 +37,7 @@ func (w *World) announce(ctx context.Context, pending []notification) {
 	await := false
 	for i, n := range pending {
 		channels[i], payloads[i] = n.channel, n.payload
-		await = await || n.channel == channelRuns || n.channel == channelStreams
+		await = await || n.channel == channelRuns
 	}
 	send := func(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -218,16 +218,22 @@ type notification struct{ channel, payload string }
 
 // chunkNotification is the payload of a workflow_event_chunk notification.
 type chunkNotification struct {
+	// StreamID is the stream's name.
 	StreamID string `json:"streamId"`
 	ChunkID  string `json:"chunkId"`
+	// FirstChunkID is the first chunk of the write that ends with ChunkID.
+	FirstChunkID string `json:"firstChunkId,omitempty"`
+	// RangeFollows reports that a later notification of the same write
+	// covers ChunkID.
+	RangeFollows bool `json:"rangeFollows,omitempty"`
 }
 
 func notifyKey(channel, payload string) string { return channel + ":" + payload }
 
 // notify queues a notification on tx, which announce sends once it commits. A
-// NOTIFY never runs inside the write's transaction, where its failure would
-// fail the write and every notifying commit would queue on Postgres's
-// notification lock.
+// run's NOTIFY never runs inside the write's transaction, where its failure
+// would fail the write and every notifying commit would queue on Postgres's
+// notification lock. A stream's does (see announceChunks).
 func notify(tx pgx.Tx, channel, payload string) {
 	pending := tx.(*notifyingTx)
 	for _, queued := range pending.pending {

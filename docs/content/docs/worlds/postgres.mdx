@@ -316,16 +316,22 @@ to a deleted run is refused.
 Each World opens one dedicated connection on first use and listens on
 world-postgres's channels, `workflow_run_events` (the run ID of every committed
 write), `workflow_run_status` (sent when a run ends), and `workflow_event_chunk`
-(each written chunk's `{streamId, chunkId}`), and on Graphile Worker's
+(each written chunk's ID and its stream's name), and on Graphile Worker's
 `jobs:insert`. Started
 Worlds, flows waiting on their inline steps, `RunsWaitForTerminalStatus`, and
 `StreamsGetChunks` wake on these notifications and also re-check every
 `PollInterval`, so a lost notification only adds latency. A write sends its
 notifications after its transaction commits, since a `NOTIFY` inside the
 transaction could fail the write and Postgres serializes the commits of
-notifying transactions. A write that ends a run or writes a stream chunk returns
-once its notifications are sent. Other writes don't wait for them. A failed
-notification never fails the write.
+notifying transactions. A write that ends a run returns once its notifications
+are sent. Other writes don't wait for them. A failed notification never fails
+the write.
+
+Stream chunks are the exception. As in world-postgres, they are announced inside
+the write's transaction, so notifications arrive in chunk order, which
+world-postgres's live readers rely on. A stream whose name makes a notification
+longer than Postgres's 8,000 bytes is not announced: Go readers find its chunks
+as they poll, and world-postgres's live readers don't.
 
 ### Connection poolers
 
