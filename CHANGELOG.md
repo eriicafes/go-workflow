@@ -1,5 +1,15 @@
 # go-workflow
 
+## 0.15.0
+
+### Minor Changes
+
+- 953aca7: On the Local World `Analytics().RunsList` and `AttributesList` page, order and refuse input as the Workflow SDK's do, and on the Local and Postgres Worlds their time window selects the runs active in it.
+- 7cb6797: The Postgres World refuses a run list whose status filter names an unknown status, as the Workflow SDK does.
+- a5d2a45: A replay no longer encodes the inputs of recorded steps, so a marshal method nested in an input runs only when its step is created.
+- 1ab8cd6: On the Local, Postgres and AWS Worlds a run starts its next steps while earlier results are still being written, so a crash may repeat up to 10 finished steps.
+- 8904c92: Deliveries that wait for their steps no longer hold others back, and `worldkit.WithConcurrency` sets how many deliveries compute at once.
+
 ## 0.14.5
 
 ### Patch Changes
