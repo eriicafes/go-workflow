@@ -35,7 +35,7 @@ func (w *World) recoverActiveRuns(ctx context.Context) error {
 	var runs []runRecord
 	if err := w.read(ctx, func(s *store) error {
 		var err error
-		runs, err = s.listRuns(runFilter{active: true, ownTag: true})
+		runs, err = s.listRuns(runFilter{active: true, ownTag: true}, entityQuery{})
 		return err
 	}); err != nil {
 		return err
@@ -91,7 +91,7 @@ func (w *World) releaseOrphanedSteps(ctx context.Context, runID worlds.RunID) er
 		if run, err = s.getRun(runID); err != nil {
 			return err
 		}
-		steps, err := s.listSteps(runID)
+		steps, err := s.listSteps(runID, entityQuery{})
 		if err != nil {
 			return err
 		}

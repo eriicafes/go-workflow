@@ -74,7 +74,7 @@ func (a analytics) matchingRuns(ctx context.Context, workflowName string, status
 	var records []runRecord
 	if err := a.world.read(ctx, func(s *store) error {
 		var err error
-		records, err = s.listRuns(runFilter{workflowName: workflowName, statuses: statuses})
+		records, err = s.listRuns(runFilter{workflowName: workflowName, statuses: statuses}, entityQuery{})
 		return err
 	}); err != nil {
 		return nil, err

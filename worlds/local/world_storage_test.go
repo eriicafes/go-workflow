@@ -2,12 +2,15 @@ package localworld
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -19,63 +22,216 @@ import (
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
 
-type entity struct {
-	at time.Time
-	id string
-}
-
-func entityKey(value entity) (time.Time, string) { return value.at, value.id }
-
-func entityIDs(page worlds.PaginatedResponse[entity]) []string {
-	ids := []string{}
-	for _, value := range page.Data {
-		ids = append(ids, value.id)
-	}
-	return ids
-}
-
-// TestEntityPage checks runs, steps, and hooks page by creation time in
-// milliseconds, then ID, with a "<time>|<id>" cursor.
-func TestEntityPage(t *testing.T) {
+// TestEntityPages checks steps page by creation time in milliseconds, then ID,
+// with a "<time>|<id>" cursor.
+func TestEntityPages(t *testing.T) {
 	t.Parallel()
 	first := time.Date(2026, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
-	values := func() []entity {
-		return []entity{
+	world := storageWorld(t, Config{})
+	storeRows(t, world, func(s *store) error {
+		return errors.Join(
+			s.putStep(worlds.Step{RunID: "run", StepID: "b", CreatedAt: first}),
 			// Created later within the millisecond, but ordered by ID.
-			{first.Add(900 * time.Microsecond), "a"},
-			{first, "b"},
-			{first.Add(time.Millisecond), "c"},
-			{first.Add(2 * time.Millisecond), "d"},
+			s.putStep(worlds.Step{RunID: "run", StepID: "a", CreatedAt: first.Add(900 * time.Microsecond)}),
+			s.putStep(worlds.Step{RunID: "run", StepID: "d", CreatedAt: first.Add(2 * time.Millisecond)}),
+			s.putStep(worlds.Step{RunID: "run", StepID: "c", CreatedAt: first.Add(time.Millisecond)}),
+		)
+	})
+	for _, test := range []struct {
+		name       string
+		runID      worlds.RunID
+		pagination worlds.PaginationOptions
+		ids        string
+		more       bool
+		cursor     string
+	}{
+		{"first page", "run", worlds.PaginationOptions{Limit: 2, SortOrder: worlds.SortOrderAscending}, "ab", true, "2026-01-02T03:04:05.006Z|b"},
+		{"second page", "run", worlds.PaginationOptions{Limit: 2, SortOrder: worlds.SortOrderAscending, Cursor: "2026-01-02T03:04:05.006Z|b"}, "cd", false, "2026-01-02T03:04:05.008Z|d"},
+		{"descending page", "run", worlds.PaginationOptions{Limit: 3, SortOrder: worlds.SortOrderDescending}, "dcb", true, "2026-01-02T03:04:05.006Z|b"},
+		{"descending rest", "run", worlds.PaginationOptions{SortOrder: worlds.SortOrderDescending, Cursor: "2026-01-02T03:04:05.006Z|b"}, "a", false, "2026-01-02T03:04:05.006Z|a"},
+		// A cursor without an ID passes every record of its millisecond.
+		{"time cursor", "run", worlds.PaginationOptions{SortOrder: worlds.SortOrderAscending, Cursor: "2026-01-02T03:04:05.006Z"}, "cd", false, "2026-01-02T03:04:05.008Z|d"},
+		{"time cursor with a separator", "run", worlds.PaginationOptions{SortOrder: worlds.SortOrderDescending, Cursor: "2026-01-02T03:04:05.007Z|"}, "ba", false, "2026-01-02T03:04:05.006Z|a"},
+		// A cursor that does not parse starts from the first page.
+		{"invalid cursor", "run", worlds.PaginationOptions{Limit: 1, SortOrder: worlds.SortOrderAscending, Cursor: "bm9wZQ"}, "a", true, "2026-01-02T03:04:05.006Z|a"},
+		{"cursor of the last record", "run", worlds.PaginationOptions{SortOrder: worlds.SortOrderAscending, Cursor: "2026-01-02T03:04:05.008Z|d"}, "", false, ""},
+		// A page holds at least one record.
+		{"negative limit", "run", worlds.PaginationOptions{Limit: -5, SortOrder: worlds.SortOrderAscending}, "a", true, "2026-01-02T03:04:05.006Z|a"},
+		{"no records", "other", worlds.PaginationOptions{}, "", false, ""},
+	} {
+		page, err := world.StepsList(context.Background(), worlds.StepsListInput{RunID: test.runID, Pagination: test.pagination})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := ""
+		for _, step := range page.Data {
+			ids += string(step.StepID)
+		}
+		if page.Data == nil || ids != test.ids || page.HasMore != test.more || page.Cursor != test.cursor {
+			t.Errorf("%s = %q more=%v cursor=%q, want %q more=%v cursor=%q", test.name, ids, page.HasMore, page.Cursor, test.ids, test.more, test.cursor)
 		}
 	}
-	page := entityPage(values(), worlds.PaginationOptions{Limit: 2, SortOrder: worlds.SortOrderAscending}, entityKey)
-	if !slices.Equal(entityIDs(page), []string{"a", "b"}) || !page.HasMore || page.Cursor != "2026-01-02T03:04:05.006Z|b" {
-		t.Fatalf("first page = %v more=%v cursor=%q", entityIDs(page), page.HasMore, page.Cursor)
+}
+
+// TestListsMatchASortOfEveryRow walks the pages of random runs, steps and
+// hooks, in random orders and with random filters and limits, while more are
+// stored between pages, and checks each page against sorting and cutting
+// every row that matches.
+func TestListsMatchASortOfEveryRow(t *testing.T) {
+	t.Parallel()
+	const seeds, walks = 4, 40
+	statuses := []worlds.Status{worlds.StatusPending, worlds.StatusRunning, worlds.StatusCompleted, worlds.StatusFailed, worlds.StatusCancelled}
+	for seed := range uint64(seeds) {
+		random := rand.New(rand.NewPCG(seed, 1))
+		now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		world := storageWorld(t, Config{Tag: []string{"", "tag"}[seed%2], Now: func() time.Time { return now }})
+		var runs, steps, hooks []row
+		runStatus := map[worlds.RunID]worlds.Status{}
+		runIDs := []worlds.RunID{"missing"}
+		// add stores count records of each kind. Few distinct times make ties.
+		add := func(count int) {
+			storeRows(t, world, func(s *store) error {
+				for range count {
+					at := now.Add(time.Duration(random.IntN(30)-60) * time.Millisecond)
+					suffix := fmt.Sprintf("%08x", random.Uint32())
+					run := worlds.Run{RunID: worlds.RunID("run_" + suffix), WorkflowName: []string{"a", "b"}[random.IntN(2)], Status: statuses[random.IntN(len(statuses))], CreatedAt: at}
+					writer := *s
+					if random.IntN(3) == 0 {
+						writer.tag = "other"
+					}
+					if err := writer.putRun(runRecord{Run: run, EventCount: 1, SeqInBand: 1}); err != nil {
+						return err
+					}
+					runs = append(runs, row{at: at, id: string(run.RunID), runID: run.RunID, workflowName: run.WorkflowName, status: run.Status})
+					runStatus[run.RunID] = run.Status
+					runIDs = append(runIDs, run.RunID)
+
+					runID := runIDs[random.IntN(min(len(runIDs), 4))]
+					step := worlds.Step{RunID: runID, StepID: worlds.StepID("step_" + suffix), CreatedAt: at}
+					if err := s.putStep(step); err != nil {
+						return err
+					}
+					steps = append(steps, row{at: at, id: string(step.StepID), runID: runID})
+
+					hook := worlds.Hook{HookID: worlds.HookID("hook_" + suffix), RunID: runIDs[random.IntN(len(runIDs))], Token: suffix, CreatedAt: at}
+					if random.IntN(3) == 0 {
+						hook.RunID = runID
+					}
+					if random.IntN(3) == 0 {
+						hook.TokenRetentionUntil = new(now.Add(time.Duration(random.IntN(3)-1) * time.Second))
+					}
+					if err := writer.putHook(hook); err != nil {
+						return err
+					}
+					disposed := random.IntN(4) == 0
+					if disposed {
+						if err := s.putDisposal(hook.HookID, &disposalRecord{RunID: hook.RunID}); err != nil {
+							return err
+						}
+					}
+					status, found := runStatus[hook.RunID]
+					retained := hook.TokenRetentionUntil != nil && hook.TokenRetentionUntil.After(now)
+					if !disposed && (retained || found && !status.Terminal()) {
+						hooks = append(hooks, row{at: at, id: string(hook.HookID), runID: hook.RunID})
+					}
+				}
+				return nil
+			})
+		}
+		add(400)
+		for range walks {
+			pagination := worlds.PaginationOptions{Limit: []int{0, 1, 7, 120}[random.IntN(4)], SortOrder: []worlds.SortOrder{"", worlds.SortOrderAscending, worlds.SortOrderDescending}[random.IntN(3)]}
+			if random.IntN(3) == 0 {
+				at := now.Add(time.Duration(random.IntN(30)-60) * time.Millisecond).Format(cursorTime)
+				pagination.Cursor = []string{at, at + "|", at + "|run_8", at + "|step_8|x", "nope", "|run_8"}[random.IntN(6)]
+			}
+			runID := runIDs[random.IntN(4)]
+			workflowName := []string{"", "a", "none"}[random.IntN(3)]
+			var filter []worlds.Status
+			for range random.IntN(4) {
+				filter = append(filter, statuses[random.IntN(len(statuses))])
+			}
+			kind := random.IntN(3)
+			for pages := 0; pages < 8; pages++ {
+				var got, want worlds.PaginatedResponse[row]
+				var err error
+				switch kind {
+				case 0:
+					var page worlds.PaginatedResponse[worlds.Run]
+					page, err = world.RunsList(context.Background(), worlds.RunsListInput{WorkflowName: workflowName, Status: filter, Pagination: pagination})
+					got = rowPage(page, func(run worlds.Run) row {
+						return row{run.CreatedAt, string(run.RunID), run.RunID, run.WorkflowName, run.Status}
+					})
+					want = sortedPage(runs, pagination.WithDefaults(worlds.SortOrderDescending, 200), func(run row) bool {
+						return (workflowName == "" || run.workflowName == workflowName) && (filter == nil || slices.Contains(filter, run.status))
+					})
+				case 1:
+					var page worlds.PaginatedResponse[worlds.Step]
+					page, err = world.StepsList(context.Background(), worlds.StepsListInput{RunID: runID, Pagination: pagination})
+					got = rowPage(page, func(step worlds.Step) row { return row{at: step.CreatedAt, id: string(step.StepID), runID: step.RunID} })
+					want = sortedPage(steps, pagination.WithDefaults(worlds.SortOrderDescending, 20), func(step row) bool { return step.runID == runID })
+				default:
+					of := runID
+					if workflowName == "" {
+						of = ""
+					}
+					var page worlds.PaginatedResponse[worlds.Hook]
+					page, err = world.HooksList(context.Background(), worlds.HooksListInput{RunID: of, Pagination: pagination})
+					got = rowPage(page, func(hook worlds.Hook) row { return row{at: hook.CreatedAt, id: string(hook.HookID), runID: hook.RunID} })
+					want = sortedPage(hooks, pagination.WithDefaults(worlds.SortOrderAscending, 20), func(hook row) bool { return of == "" || hook.runID == of })
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("seed %d: kind %d of run %q, workflow %q, statuses %v, %+v:\n got %+v\nwant %+v", seed, kind, runID, workflowName, filter, pagination, got, want)
+				}
+				if !got.HasMore {
+					break
+				}
+				pagination.Cursor = got.Cursor
+				if random.IntN(4) == 0 {
+					add(3)
+				}
+			}
+		}
 	}
-	next := entityPage(values(), worlds.PaginationOptions{Limit: 2, SortOrder: worlds.SortOrderAscending, Cursor: page.Cursor}, entityKey)
-	if !slices.Equal(entityIDs(next), []string{"c", "d"}) || next.HasMore || next.Cursor != "2026-01-02T03:04:05.008Z|d" {
-		t.Fatalf("second page = %v more=%v cursor=%q", entityIDs(next), next.HasMore, next.Cursor)
-	}
-	descending := entityPage(values(), worlds.PaginationOptions{Limit: 3, SortOrder: worlds.SortOrderDescending}, entityKey)
-	if !slices.Equal(entityIDs(descending), []string{"d", "c", "b"}) || !descending.HasMore {
-		t.Fatalf("descending page = %v more=%v", entityIDs(descending), descending.HasMore)
-	}
-	rest := entityPage(values(), worlds.PaginationOptions{SortOrder: worlds.SortOrderDescending, Cursor: descending.Cursor}, entityKey)
-	if !slices.Equal(entityIDs(rest), []string{"a"}) || rest.HasMore {
-		t.Fatalf("descending rest = %v more=%v", entityIDs(rest), rest.HasMore)
-	}
-	// A cursor without an ID passes every record of its millisecond.
-	timeOnly := entityPage(values(), worlds.PaginationOptions{SortOrder: worlds.SortOrderAscending, Cursor: "2026-01-02T03:04:05.006Z"}, entityKey)
-	if !slices.Equal(entityIDs(timeOnly), []string{"c", "d"}) {
-		t.Fatalf("page after a time = %v", entityIDs(timeOnly))
-	}
-	// A cursor that does not parse starts from the first page.
-	invalid := entityPage(values(), worlds.PaginationOptions{Limit: 1, SortOrder: worlds.SortOrderAscending, Cursor: "bm9wZQ"}, entityKey)
-	if !slices.Equal(entityIDs(invalid), []string{"a"}) {
-		t.Fatalf("page after an invalid cursor = %v", entityIDs(invalid))
-	}
-	if empty := entityPage(nil, worlds.PaginationOptions{}, entityKey); empty.Data == nil || len(empty.Data) != 0 || empty.Cursor != "" || empty.HasMore {
-		t.Fatalf("empty page = %#v", empty)
+}
+
+// TestListsSeekTheirIndexes checks a page of runs or hooks is read in an
+// index's order from its cursor, not by sorting the table.
+func TestListsSeekTheirIndexes(t *testing.T) {
+	t.Parallel()
+	world := storageWorld(t, Config{})
+	page := pageQuery(worlds.PaginationOptions{Limit: 20, SortOrder: worlds.SortOrderDescending, Cursor: "2026-01-02T03:04:05.006Z|id"})
+	for statement, want := range map[string]string{
+		"SELECT doc FROM runs WHERE 1 = 1":  "SEARCH runs USING INDEX runs_by_created ((created_at,run_id)<(?,?))",
+		"SELECT doc FROM hooks WHERE 1 = 1": "SEARCH hooks USING INDEX hooks_by_created ((created_at,hook_id)<(?,?))",
+	} {
+		column := "run_id"
+		if strings.Contains(statement, "hooks") {
+			column = "hook_id"
+		}
+		clauses, args := page.clauses(column)
+		rows, err := world.db.read.Query("EXPLAIN QUERY PLAN "+statement+clauses, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(plan, []string{want}) {
+			t.Errorf("plan of %s%s = %q, want %q", statement, clauses, plan, want)
+		}
 	}
 }
 
@@ -2021,3 +2177,58 @@ func TestSDKHookRetentionWithinTheConfiguredLimit(t *testing.T) {
 
 // timeOf returns the time at names.
 func timeOf(at protocol.Timestamp) time.Time { return time.UnixMilli(int64(at)).UTC() }
+
+// row is what the lists' tests compare of a run, step or hook.
+type row struct {
+	at           time.Time
+	id           string
+	runID        worlds.RunID
+	workflowName string
+	status       worlds.Status
+}
+
+// storeRows runs fn in a write transaction.
+func storeRows(t *testing.T, world *World, fn func(*store) error) {
+	t.Helper()
+	if err := world.write(context.Background(), fn); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rowPage returns page with its records as rows.
+func rowPage[T any](page worlds.PaginatedResponse[T], toRow func(T) row) worlds.PaginatedResponse[row] {
+	rows := []row{}
+	for _, value := range page.Data {
+		rows = append(rows, toRow(value))
+	}
+	return worlds.PaginatedResponse[row]{Data: rows, HasMore: page.HasMore, Cursor: page.Cursor}
+}
+
+// sortedPage returns the page of the rows that match, by sorting all of them.
+func sortedPage(rows []row, pagination worlds.PaginationOptions, matches func(row) bool) worlds.PaginatedResponse[row] {
+	sign := 1
+	if pagination.SortOrder == worlds.SortOrderDescending {
+		sign = -1
+	}
+	compare := func(value row, at int64, id string) int {
+		order := cmp.Compare(value.at.UnixMilli(), at)
+		if order == 0 && id != "" {
+			order = strings.Compare(value.id, id)
+		}
+		return sign * order
+	}
+	after := parseEntityCursor(pagination.Cursor)
+	matched := []row{}
+	for _, value := range rows {
+		if matches(value) && (after == nil || compare(value, after.at, after.id) > 0) {
+			matched = append(matched, value)
+		}
+	}
+	slices.SortFunc(matched, func(a, b row) int { return compare(a, b.at.UnixMilli(), b.id) })
+	page := worlds.PaginatedResponse[row]{Data: matched[:min(len(matched), pagination.Limit)], HasMore: len(matched) > pagination.Limit}
+	if len(page.Data) > 0 {
+		last := page.Data[len(page.Data)-1]
+		page.Cursor = entityCursor(last.at, last.id)
+	}
+	return page
+}
