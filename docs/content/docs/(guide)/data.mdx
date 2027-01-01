@@ -39,6 +39,10 @@ A type with a `MarshalJSON` method is encoded from its JSON. To choose its own
 encoding, a type implements `worlds.PayloadMarshaler` and
 `worlds.PayloadUnmarshaler`.
 
+A pointer, map or slice that recurs within one payload is stored once, as devalue
+stores an object. It decodes as one value again, in an `any` too, so
+changing it in one place changes it in the others, as in JavaScript.
+
 A run's input is its argument list, `[input]`, and a step's input is
 `{args: [input]}`, as the SDK records them. Payloads of 1 KiB or more are
 compressed when that saves at least 5%: with zstd at level 3, or with gzip when `WORKFLOW_COMPRESSION_CODEC=gzip`. `WORKFLOW_DISABLE_COMPRESSION=1` turns

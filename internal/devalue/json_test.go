@@ -46,7 +46,7 @@ func TestNodeJSONRoundTripsJSONNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := newDecoder(nil, len(text)).nodeJSON(node); err != nil || string(got) != text {
+	if got, err := newDecoder(nil, len(text), false).nodeJSON(node); err != nil || string(got) != text {
 		t.Fatalf("nodeJSON = %s err=%v", got, err)
 	}
 }

@@ -108,7 +108,16 @@ func primitiveLiteral(node any) ([]byte, bool) {
 	return nil, false
 }
 
+// quoteString returns s as a JSON string. Printable ASCII without a quote or
+// a backslash needs no escapes, and is quoted as it is.
 func quoteString(s string) []byte {
+	plain := true
+	for i := 0; plain && i < len(s); i++ {
+		plain = s[i] >= ' ' && s[i] <= '~' && s[i] != '"' && s[i] != '\\'
+	}
+	if plain {
+		return append(append(append(make([]byte, 0, len(s)+2), '"'), s...), '"')
+	}
 	var buffer bytes.Buffer
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetEscapeHTML(false)

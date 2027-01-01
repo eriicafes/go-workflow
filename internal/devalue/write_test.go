@@ -1,6 +1,10 @@
 package devalue
 
-import "testing"
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+)
 
 func TestWriteNodeWritesOneNode(t *testing.T) {
 	object := &Object{}
@@ -33,4 +37,25 @@ func TestWriteNodeSharesEqualPrimitives(t *testing.T) {
 	if got := string(writeNode(object)); got != want {
 		t.Errorf("writeNode = %s, want %s", got, want)
 	}
+}
+
+// quoteString writes what encoding/json writes, escaped or not.
+func FuzzQuoteString(f *testing.F) {
+	for c := range 256 {
+		f.Add(string([]byte{'a', byte(c), 'b'}))
+	}
+	for _, s := range []string{"", "plain text", "<b>&</b>", "\u2028\u2029", "\u00e9\u4e16\U0001f600", "\xed\xa0\x80"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		var want bytes.Buffer
+		encoder := json.NewEncoder(&want)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(s); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(quoteString(s)) + "\n"; got != want.String() {
+			t.Errorf("quoteString(%q) = %s, want %s", s, got, &want)
+		}
+	})
 }

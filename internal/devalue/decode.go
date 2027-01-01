@@ -21,13 +21,16 @@ import (
 // object (an object or array of the payload, or a value the
 // native core handed over with a token) decodes into one Go value wherever
 // it recurs where the Go type is a pointer, map, slice or any, so values the
-// payload shares are shared.
+// payload shares are shared. A node decoded into two Go types is two values.
 type decoder struct {
 	ctx        context.Context
 	identities *Identities
 	decoded    map[decodedKey]reflect.Value
 	// json is how many more bytes of JSON nodes may be written as.
 	json int
+	// anys holds the values nodeAny returned, by their nodes' identities. It is
+	// nil when no node recurs in the payload.
+	anys map[any]any
 }
 
 // maxJSONExpansion is how many bytes of JSON a payload may be written as
@@ -41,14 +44,19 @@ type decodedKey struct {
 	t    reflect.Type
 }
 
-// newDecoder returns a decoder of a payload of size bytes.
-func newDecoder(ctx context.Context, size int) *decoder {
-	return &decoder{
+// newDecoder returns a decoder of a payload of size bytes. shares is whether
+// a node may recur in it.
+func newDecoder(ctx context.Context, size int, shares bool) *decoder {
+	d := &decoder{
 		ctx:        ctx,
 		identities: identitiesOf(ctx),
 		decoded:    map[decodedKey]reflect.Value{},
 		json:       maxJSONExpansion + 64*size,
 	}
+	if shares {
+		d.anys = map[any]any{}
+	}
+	return d
 }
 
 // nodeJSON returns a node as JSON text, for types decoded from JSON. Numbers
@@ -191,8 +199,16 @@ func (d *decoder) decodeNode(node any, v reflect.Value) error {
 	return d.decodeValue(unwrap(node), v)
 }
 
-// nodeIdentity returns what makes node one object: a frozen
-// node or an object by its address, and a non-empty array by its items'.
+// typedItems is what makes a reduced type's node over an array, such as a
+// Map's, one object: the type, and the address of the array's items.
+type typedItems struct {
+	typ   string
+	first *any
+}
+
+// nodeIdentity returns what makes node one object: the address of a frozen
+// node or an object, that of a non-empty array's items, and for a reduced type
+// over such an array its typedItems.
 func nodeIdentity(node any) (any, bool) {
 	switch node := node.(type) {
 	case *frozen, *Object:
@@ -200,6 +216,10 @@ func nodeIdentity(node any) (any, bool) {
 	case []any:
 		if len(node) > 0 {
 			return &node[0], true
+		}
+	case Typed:
+		if items, ok := node.Value.([]any); ok && len(items) > 0 {
+			return typedItems{node.Type, &items[0]}, true
 		}
 	}
 	return nil, false
@@ -621,20 +641,23 @@ func (d *decoder) decodeMapKey(key string, v reflect.Value) error {
 
 // nodeAny returns node as the Go value an any holds: objects as
 // map[string]any, arrays as []any, numbers as float64, and the mapped
-// devalue types as their Go types.
+// devalue types as their Go types. A map or slice is one value wherever its
+// node recurs.
 func (d *decoder) nodeAny(node any) (any, error) {
 	node = unwrap(node)
+	if d.anys == nil {
+		return d.newAny(node)
+	}
 	identity, ok := nodeIdentity(node)
 	if !ok {
 		return d.newAny(node)
 	}
-	key := decodedKey{identity, reflect.TypeFor[any]()}
-	if decoded, ok := d.decoded[key]; ok {
-		return decoded.Interface(), nil
+	if value, ok := d.anys[identity]; ok {
+		return value, nil
 	}
 	value, err := d.newAny(node)
 	if err == nil {
-		d.decoded[key] = reflect.ValueOf(value)
+		d.anys[identity] = value
 	}
 	return value, err
 }

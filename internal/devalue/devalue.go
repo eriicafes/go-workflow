@@ -12,7 +12,7 @@
 // equal ones apart, as devalue writes objects. A slice's identity is its
 // first item's address and its length; an empty slice has none. Decoding
 // gives a node the payload shares one Go value wherever the Go type is a
-// pointer, map or slice.
+// pointer, map or slice, or an any that holds a map or slice.
 //
 // Values are encoded to, and decoded from, a tree of nodes: nil for null,
 // Undefined, bool, string, Number, []any, *Object, Typed for a reduced type,
@@ -117,9 +117,9 @@ func UnmarshalContext(ctx context.Context, data []byte, value any) error {
 	if target.Kind() != reflect.Pointer || target.IsNil() {
 		return fmt.Errorf("workflow: decode payload into non-pointer %T", value)
 	}
-	node, err := parse(data)
+	node, shares, err := parse(data)
 	if err != nil {
 		return err
 	}
-	return newDecoder(ctx, len(data)).decodeNode(node, target.Elem())
+	return newDecoder(ctx, len(data), shares).decodeNode(node, target.Elem())
 }
