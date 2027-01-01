@@ -30,7 +30,7 @@ func (a analytics) matchingRuns(ctx context.Context, workflowName string, status
 	runs := make([]worlds.AnalyticsRun, 0, len(records))
 	for _, record := range records {
 		run := record.Run
-		if workflowName != "" && run.WorkflowName != workflowName || statuses != nil && !slices.Contains(statuses, run.Status) || start != nil && run.CreatedAt.Before(*start) || end != nil && run.CreatedAt.After(*end) {
+		if workflowName != "" && run.WorkflowName != workflowName || statuses != nil && !slices.Contains(statuses, run.Status) || start != nil && run.CompletedAt != nil && run.CompletedAt.Before(*start) || end != nil && run.CreatedAt.After(*end) {
 			continue
 		}
 		matched := true

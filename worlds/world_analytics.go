@@ -63,10 +63,11 @@ type (
 		WorkflowName string
 		// Status selects runs in any of the listed statuses.
 		Status []Status
-		// StartTime is the earliest run creation time, inclusive.
+		// StartTime and EndTime select the runs active between them,
+		// inclusive: created by EndTime, and not finished before StartTime.
+		// The AWS World selects those created between them.
 		StartTime *time.Time
-		// EndTime is the latest run creation time, inclusive.
-		EndTime *time.Time
+		EndTime   *time.Time
 		// Attributes selects runs that have every listed key with the
 		// listed value.
 		Attributes map[string]string
@@ -76,9 +77,10 @@ type (
 	// Unset filters match every run.
 	AnalyticsAttributesListInput struct {
 		WorkflowName string
-		// StartTime is the earliest run creation time, inclusive.
-		StartTime *time.Time
-		// EndTime is the latest run creation time, inclusive.
+		// StartTime and EndTime select the runs active between them,
+		// inclusive: created by EndTime, and not finished before StartTime.
+		// The AWS World selects those created between them.
+		StartTime  *time.Time
 		EndTime    *time.Time
 		Pagination PaginationOptions
 	}
