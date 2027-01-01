@@ -345,7 +345,7 @@ func (w *World) readChunks(ctx context.Context, runID worlds.RunID, name string,
 			cursor = *page.Cursor
 			w.cursors.put(runID, name, index, cursor)
 		}
-		if result.HasMore || !page.HasMore || page.Cursor == nil || *page.Cursor == "" {
+		if result.HasMore || len(result.Data) == limit || !page.HasMore || page.Cursor == nil || *page.Cursor == "" {
 			result.HasMore = result.HasMore || page.HasMore
 			result.Done = page.Done
 			if len(result.Data) > 0 {
