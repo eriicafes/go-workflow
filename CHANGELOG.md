@@ -1,5 +1,11 @@
 # go-workflow
 
+## 0.15.1
+
+### Patch Changes
+
+- 68ee752: A run's first delivery no longer reads the run's log again when Postgres announces its creation.
+
 ## 0.15.0
 
 ### Minor Changes
