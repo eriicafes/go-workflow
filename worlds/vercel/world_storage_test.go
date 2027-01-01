@@ -81,6 +81,59 @@ func TestListsKeepTheCursorOnTheLastPage(t *testing.T) {
 	}
 }
 
+// TestHooksListReadsAPageWithOneRequest checks that listing a run's hooks takes
+// one request however many there are, and returns each as HooksGet does.
+func TestHooksListReadsAPageWithOneRequest(t *testing.T) {
+	all, _, backend := newWorlds(t, 1)
+	world, ctx := all[0], context.Background()
+	owner, run := newCallRun(t, world), newCallRun(t, world)
+	create := func(run *callRun, hookID string, data protocol.HookCreatedData) {
+		t.Helper()
+		encoded, err := protocol.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run.commit(t, worlds.EventsCreateRequest{EventType: worlds.EventTypeHookCreated, CorrelationID: hookID, Data: encoded})
+	}
+	create(owner, "hook_owner", protocol.HookCreatedData{Token: "taken"})
+	create(run, "hook_forced", protocol.HookCreatedData{Token: "taken", Force: true})
+	create(run, "hook_plain", protocol.HookCreatedData{Token: "plain"})
+	create(run, "hook_web", protocol.HookCreatedData{Token: "web", IsWebhook: true, Metadata: []byte("meta")})
+	create(run, "hook_system", protocol.HookCreatedData{Token: "system", IsSystem: true})
+	for index := range 20 {
+		create(run, fmt.Sprintf("hook_%02d", index), protocol.HookCreatedData{Token: fmt.Sprint("token-", index)})
+	}
+
+	requests := func() int {
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
+		total := 0
+		for _, count := range backend.requests {
+			total += count
+		}
+		return total
+	}
+	for _, resolve := range []worlds.ResolveData{worlds.ResolveDataAll, worlds.ResolveDataNone} {
+		before := requests()
+		page, err := world.HooksList(ctx, worlds.HooksListInput{RunID: run.id, Pagination: worlds.PaginationOptions{Limit: 100}, ResolveData: resolve})
+		if err != nil || len(page.Data) != 24 {
+			t.Fatalf("%d hooks, %v, want 24", len(page.Data), err)
+		}
+		if made := requests() - before; made != 1 {
+			t.Fatalf("listing 24 hooks made %d requests, want 1", made)
+		}
+		for _, hook := range page.Data {
+			got, err := world.HooksGet(ctx, worlds.HooksGetInput{HookID: hook.HookID, ResolveData: resolve})
+			if err != nil || !reflect.DeepEqual(hook, got) {
+				t.Fatalf("listed hook = %+v, want %+v, %v", hook, got, err)
+			}
+		}
+		if hook := page.Data[0]; hook.HookID != "hook_forced" || hook.ClaimedFrom == nil || hook.ClaimedFrom.RunID != owner.id {
+			t.Fatalf("forced hook = %+v, want the claim's owner", hook)
+		}
+	}
+}
+
 func TestRunsWaitFallsBackToPlainReads(t *testing.T) {
 	t.Setenv("WORKFLOW_REQUEST_TIMEOUT_MS", "")
 	shorten(t, &readRetryBase, time.Millisecond)

@@ -636,9 +636,14 @@ func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (wor
 	}
 	result := worlds.PaginatedResponse[worlds.Hook]{Cursor: page.cursor(), HasMore: page.HasMore}
 	for _, values := range page.Data {
-		hook, err := w.hookView(ctx, values, input.ResolveData)
+		// The page holds each hook whole, as the Workflow SDK reads it, so its
+		// events are not read.
+		hook, err := toHook(values)
 		if err != nil {
 			return worlds.PaginatedResponse[worlds.Hook]{}, err
+		}
+		if input.ResolveData == worlds.ResolveDataNone {
+			hook.Metadata = nil
 		}
 		result.Data = append(result.Data, hook)
 	}
