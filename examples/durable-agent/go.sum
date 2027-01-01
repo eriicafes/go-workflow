@@ -10,8 +10,8 @@ github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/eriicafes/go-dev v0.3.0 h1:Qxas+DFqJqZN7QBVztWq++xqhFWP7E6EwpScBAr9aTo=
 github.com/eriicafes/go-dev v0.3.0/go.mod h1:eE3uJlyIVYx5XrWWkgK2dEZFWkUbOiwiuxg05UTuIUM=
-github.com/eriicafes/workflow-sdk-native/go v0.5.0 h1:bfSob0EZYgb9DM5ZE0QRKmCzAArKgiH8W3GuBPuZ07E=
-github.com/eriicafes/workflow-sdk-native/go v0.5.0/go.mod h1:aobPx5OK2teojcX82AJeplQdi3QAmceEGqT1KKwg8wo=
+github.com/eriicafes/workflow-sdk-native/go v0.5.1 h1:65H1mJhx9jM55KopHakccOqVOR917x4EXb3KkCKYd38=
+github.com/eriicafes/workflow-sdk-native/go v0.5.1/go.mod h1:aobPx5OK2teojcX82AJeplQdi3QAmceEGqT1KKwg8wo=
 github.com/fxamacker/cbor/v2 v2.10.0 h1:HVF3T5vYwLqO81ebPirWEPNv2SMrUMD3HLnKgEr6uWE=
 github.com/fxamacker/cbor/v2 v2.10.0/go.mod h1:uSwlToFuT9BZAKRxxVm3qQC8DR4tlWl7D6pf20iRYH4=
 github.com/gabriel-vasile/mimetype v1.4.15 h1:05iP/CYtZ/w455R/KZM6rZ5ieAdh99UPtd+d3YzLmaI=
