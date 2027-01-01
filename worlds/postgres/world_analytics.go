@@ -91,8 +91,8 @@ func scanAnalyticsRun(row pgx.Row) (worlds.AnalyticsRun, error) {
 	return run, nil
 }
 
-// runFilter adds the shared analytics filters. StartTime and EndTime are
-// inclusive bounds on CreatedAt.
+// runFilter adds the shared analytics filters. A window keeps the runs active
+// in it, inclusive: created by end, and not finished before start.
 func runFilter(q *query, workflowName string, status []worlds.Status, start, end *time.Time, attributes map[string]string) error {
 	if workflowName != "" {
 		q.where("name = " + q.arg(workflowName))
@@ -101,7 +101,7 @@ func runFilter(q *query, workflowName string, status []worlds.Status, start, end
 		q.status("status", status)
 	}
 	if start != nil {
-		q.where("created_at >= " + q.arg(*start))
+		q.where("(completed_at IS NULL OR completed_at >= " + q.arg(*start) + ")")
 	}
 	if end != nil {
 		q.where("created_at <= " + q.arg(*end))

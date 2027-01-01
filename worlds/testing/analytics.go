@@ -3,6 +3,7 @@ package testingworld
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -46,17 +47,25 @@ func conformAnalytics(t *testing.T, world worlds.World) {
 	future := time.Now().Add(time.Hour)
 	// Analytics take both bounds of a window or neither.
 	later := future.Add(time.Hour)
-	none, err := analytics.RunsList(ctx, worlds.AnalyticsRunsListInput{WorkflowName: name, StartTime: &future, EndTime: &later})
+	earlier := before.Add(-time.Hour)
+	none, err := analytics.RunsList(ctx, worlds.AnalyticsRunsListInput{WorkflowName: name, StartTime: &earlier, EndTime: &before})
 	if err != nil || len(none.Data) != 0 {
-		t.Fatalf("analytics runs after StartTime = %#v err=%v", none, err)
+		t.Fatalf("analytics runs created after EndTime = %#v err=%v", none, err)
 	}
-	window, err := analytics.RunsList(ctx, worlds.AnalyticsRunsListInput{WorkflowName: name, StartTime: &before, EndTime: &future, Pagination: worlds.PaginationOptions{Limit: 1}})
+	window, err := analytics.RunsList(ctx, worlds.AnalyticsRunsListInput{WorkflowName: name, StartTime: &before, EndTime: &future, Pagination: worlds.PaginationOptions{Limit: 1, SortOrder: worlds.SortOrderAscending}})
 	if err != nil || len(window.Data) != 1 || !window.HasMore || window.Data[0].RunID != first {
 		t.Fatalf("analytics runs in window = %#v err=%v", window, err)
 	}
 	attributes, err := analytics.AttributesList(ctx, worlds.AnalyticsAttributesListInput{WorkflowName: name})
 	if err != nil || len(attributes.Data) != 2 || attributes.Data[0].Key != "tier" || attributes.Data[0].RunCount != 1 || attributes.Data[1].Key != "zone" || attributes.Data[1].RunCount != 2 {
 		t.Fatalf("analytics attributes = %#v err=%v", attributes, err)
+	}
+	conformAppend(t, world, first, worlds.EventTypeRunStarted, "", nil)
+	conformAppend(t, world, first, worlds.EventTypeRunCompleted, "", protocol.RunCompletedData{})
+	// A World may leave the second run, which has not finished, out as well.
+	unfinished, err := analytics.RunsList(ctx, worlds.AnalyticsRunsListInput{WorkflowName: name, StartTime: &future, EndTime: &later})
+	if err != nil || slices.ContainsFunc(unfinished.Data, func(run worlds.AnalyticsRun) bool { return run.RunID == first }) {
+		t.Fatalf("analytics runs not finished before StartTime = %#v err=%v", unfinished, err)
 	}
 
 	due := time.Now().Add(time.Minute).UTC().Truncate(time.Millisecond)

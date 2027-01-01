@@ -301,6 +301,9 @@ Listings read an index and then fetch the matching items with consistent
 hook created a moment ago may be missing from a listing. All other reads are
 consistent reads of the base table.
 
+A time window of `Analytics()` selects the runs created in it, which the index
+holds in order, where the other Worlds select the runs active in it.
+
 While a flow runs a step inline, the World watches the run for new events by
 reading its `META` item every 100 milliseconds, backing off to once a second,
 and reads the run's events when their count changed.

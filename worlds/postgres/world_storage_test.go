@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -210,6 +211,56 @@ func TestListsOrderByID(t *testing.T) {
 	hooks, err = world.HooksList(ctx, worlds.HooksListInput{RunID: earlier, Pagination: worlds.PaginationOptions{Cursor: hooks.Cursor}})
 	if err != nil || len(hooks.Data) != 1 || hooks.Data[0].HookID != "hook_02" {
 		t.Fatalf("second page of hooks = %#v err=%v", hooks, err)
+	}
+}
+
+// An analytics time window selects the runs active in it: created by its end,
+// and not finished before its start.
+func TestAnalyticsWindowSelectsActiveRuns(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := context.Background()
+	finished, running := worlds.NewRunID(), worlds.NewRunID()
+	for _, id := range []worlds.RunID{finished, running} {
+		if _, err := world.EventsCreateRun(ctx, worlds.EventsCreateRunInput{RunID: id, WorkflowName: "window", Attributes: map[string]string{string(id): "yes"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: id, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunStarted}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, _ := protocol.Marshal(protocol.RunCompletedData{})
+	if _, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: finished, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeRunCompleted, Data: data}}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, test := range []struct {
+		start, end time.Duration
+		want       []worlds.RunID
+	}{
+		{-time.Hour, time.Hour, []worlds.RunID{finished, running}},
+		{time.Hour, 2 * time.Hour, []worlds.RunID{running}},
+		{-2 * time.Hour, -time.Hour, nil},
+	} {
+		start, end := now.Add(test.start), now.Add(test.end)
+		runs, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListInput{WorkflowName: "window", StartTime: &start, EndTime: &end})
+		if err != nil {
+			t.Fatal(err)
+		}
+		attributes, err := world.Analytics().AttributesList(ctx, worlds.AnalyticsAttributesListInput{WorkflowName: "window", StartTime: &start, EndTime: &end})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var listed, attributed []worlds.RunID
+		for _, run := range runs.Data {
+			listed = append(listed, run.RunID)
+		}
+		for _, attribute := range attributes.Data {
+			attributed = append(attributed, worlds.RunID(attribute.Key))
+		}
+		if !slices.Equal(listed, test.want) || !slices.Equal(attributed, test.want) {
+			t.Fatalf("window from %s to %s: runs %v and attributes of %v, want %v", test.start, test.end, listed, attributed, test.want)
+		}
 	}
 }
 

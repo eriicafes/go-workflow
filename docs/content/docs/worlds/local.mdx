@@ -186,6 +186,10 @@ with the code `internal_error`.
   then ID. The cursor is `<time>|<id>`, such as
   `2026-01-02T03:04:05.006Z|step_01J…`. A cursor that does not parse starts
   from the first page.
+- **Analytics.** `Analytics().RunsList` is newest first, with the cursors of
+  the World's `RunsList`, and `AttributesList` is by key. A page of either holds
+  40 values by default and at most 100, and a time window selects the runs
+  active in it.
 - **Events** are paged by position. The cursor is `key:<event ID>`; a bare
   event ID and `<time>|<event ID>` are read too, and a cursor that names no
   event starts from the first page. A page ends early, with `HasMore`, once
@@ -285,5 +289,5 @@ interface or runtime does:
   latest `step_started`, which only a runtime below spec 9 writes.
 - **No legacy data.** There is one schema version, so the World writes no
   `version.txt` and prints no legacy notice.
-- **Batches and analytics.** The World appends batches (`EventsCreateBatch`)
-  and serves analytics, which world-local does not.
+- **Batches.** The World appends batches (`EventsCreateBatch`), which
+  world-local does not.
