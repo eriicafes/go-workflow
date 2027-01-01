@@ -52,11 +52,10 @@ type Runtime struct {
 type Option func(*Runtime)
 
 // WithConcurrency sets how many instances of the native core the Runtime's
-// deliveries run on at once, which it keeps for reuse. It defaults to twice
-// GOMAXPROCS. A delivery beyond them waits for one to be released; one
-// runs on an instance of its own once none of them has been called for
-// 50 ms, such as while every delivery holding one runs a step that waits
-// for another run.
+// deliveries share, which it keeps for reuse. It defaults to twice
+// GOMAXPROCS. As many deliveries compute at once, and one beyond them starts
+// once another waits for its steps, or for longer than 10 ms for a World that
+// is not a Store, or once none has called the core for 50 ms.
 func WithConcurrency(n int) Option {
 	return func(r *Runtime) { r.instances = newInstancePool(max(n, 1)) }
 }
@@ -146,13 +145,12 @@ func (r *Runtime) Execute(ctx context.Context, functions worlds.Functions, messa
 
 // deliver runs one delivery through the native core and returns how it ended.
 // It keeps the errors of its failed World calls in failed.
-func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta, failed *failedCalls) (_ protocol.ActionDone, err error) {
+func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, message worlds.QueuePayload, meta worlds.QueueMeta, failed *failedCalls) (protocol.ActionDone, error) {
 	instance, err := r.instances.acquire(ctx)
 	if err != nil {
 		return protocol.ActionDone{}, err
 	}
-	// An instance whose delivery failed may hold a trapped module.
-	defer func() { r.instances.release(ctx, instance, err == nil) }()
+	defer r.instances.release(ctx, instance)
 
 	payload, err := fromQueuePayload(message)
 	if err != nil {
@@ -162,7 +160,6 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		ProtocolVersion: protocol.Version,
 		Message:         payload,
 		Meta:            fromQueueMeta(meta),
-		Now:             r.now(),
 		Entropy:         make(protocol.Payload, 32),
 		DeploymentID:    r.world.DeploymentID(),
 		BaseURL:         r.publicURL,
@@ -180,7 +177,10 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 		start.Memory = r.memories.get(runID)
 	}
 	rand.Read(start.Entropy)
-	encoded, err := protocol.Marshal(start)
+	encoded, err := instance.message(ctx, func() ([]byte, error) {
+		start.Now = r.now()
+		return protocol.Marshal(start)
+	})
 	if err != nil {
 		return protocol.ActionDone{}, err
 	}
@@ -189,8 +189,11 @@ func (r *Runtime) deliver(ctx context.Context, functions worlds.Functions, messa
 	if err != nil {
 		return protocol.ActionDone{}, err
 	}
-	nativeSession, output, err := instance.Start(ctx, host, encoded)
-	instance.called()
+	var nativeSession *native.Session
+	output, err := instance.call(func() (output []byte, err error) {
+		nativeSession, output, err = instance.Start(ctx, host, encoded)
+		return output, err
+	})
 	if err != nil {
 		return protocol.ActionDone{}, err
 	}
@@ -450,9 +453,7 @@ func (s *session) feed(ctx context.Context, message []byte) ([]byte, error) {
 	if s.freed {
 		return nil, errSessionFreed
 	}
-	output, err := s.native.Feed(ctx, message)
-	s.instance.called()
-	return output, err
+	return s.instance.call(func() ([]byte, error) { return s.native.Feed(ctx, message) })
 }
 
 // free frees the session. A step still running after it gets errors.
@@ -461,7 +462,7 @@ func (s *session) free(ctx context.Context) {
 	defer s.mu.Unlock()
 	if !s.freed {
 		s.freed = true
-		s.native.Free(ctx)
+		s.instance.free(func() error { return s.native.Free(ctx) })
 	}
 }
 
@@ -484,12 +485,9 @@ func (s *session) command(ctx context.Context, step protocol.StepID, command pro
 	case s.freed:
 		err = errSessionFreed
 	case step != "":
-		output, err = s.native.StepCommand(ctx, encoded)
+		output, err = s.instance.call(func() ([]byte, error) { return s.native.StepCommand(ctx, encoded) })
 	default:
-		output, err = s.native.Command(ctx, encoded)
-	}
-	if !s.freed {
-		s.instance.called()
+		output, err = s.instance.call(func() ([]byte, error) { return s.native.Command(ctx, encoded) })
 	}
 	s.mu.Unlock()
 	if err != nil {

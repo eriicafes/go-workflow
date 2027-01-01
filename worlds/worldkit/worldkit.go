@@ -40,11 +40,10 @@ func NewRuntime(world worlds.World, options ...RuntimeOption) *Runtime {
 func WithPublicURL(publicURL string) RuntimeOption { return runtime.WithPublicURL(publicURL) }
 
 // WithConcurrency sets how many instances of the native core the Runtime's
-// deliveries run on at once, which it keeps for reuse. It defaults to twice
-// GOMAXPROCS. A delivery beyond them waits for one to be released; one
-// runs on an instance of its own once none of them has been called for
-// 50 ms, such as while every delivery holding one runs a step that waits
-// for another run.
+// deliveries share, which it keeps for reuse. It defaults to twice
+// GOMAXPROCS. As many deliveries compute at once, and one beyond them starts
+// once another waits for its steps, or for longer than 10 ms for a World that
+// is not a Store, or once none has called the core for 50 ms.
 func WithConcurrency(n int) RuntimeOption { return runtime.WithConcurrency(n) }
 
 // BasePath is the path, under an app's public URL, that the Workflow SDK's
