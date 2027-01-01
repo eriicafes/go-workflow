@@ -375,7 +375,7 @@ func (r *Run[Out]) ReturnValue(ctx context.Context) *Result[Out] {
 	var awaitID string
 	var awaitErr error
 	awaited := false
-	result := &Result[Out]{}
+	result := &Result[Out]{decodes: true}
 	result.settled = func() bool {
 		if !awaited {
 			awaited = true

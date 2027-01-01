@@ -19,6 +19,11 @@ type Result[T any] struct {
 	id      string
 	outcome func() (T, error)
 	settled func() bool
+	// decodes says that outcome decodes a recorded value, which stays the
+	// same once settled. done then calls it once and keeps its error.
+	decodes bool
+	decoded bool
+	failure error
 }
 
 // NewResult returns an already-settled result containing value and err.
@@ -47,7 +52,13 @@ func (p *Result[T]) done(context.Context) (bool, error, error) {
 	if !p.settled() {
 		return false, nil, nil
 	}
+	if p.decoded {
+		return true, p.failure, nil
+	}
 	_, err := p.outcome()
+	if p.decodes {
+		p.decoded, p.failure = true, err
+	}
 	return true, err, nil
 }
 

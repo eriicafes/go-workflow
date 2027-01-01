@@ -158,6 +158,7 @@ func stepResult[Out any](execution *runtime.Execution, durable runtime.DurableSt
 		outcome: func() (Out, error) {
 			return runtime.StepOutcome[Out](execution, durable.StepID)
 		},
+		decodes: true,
 	}
 }
 
