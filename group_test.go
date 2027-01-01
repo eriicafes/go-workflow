@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"math/rand/v2"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -483,6 +487,145 @@ func TestGroupsRequireWorkflowToWait(t *testing.T) {
 	}
 	if _, _, err := workflow.ErrGroupWithContext(ctx); !errors.Is(err, workflow.ErrNoWorkflow) {
 		t.Fatalf("ErrGroupWithContext = %v", err)
+	}
+}
+
+type randomGroupInput struct{ Seed uint64 }
+
+func (randomGroupInput) Workflow(string) {}
+
+// groupMember is a member of a random group, which settles Minutes after the
+// workflow starts.
+type groupMember struct {
+	Kind    string
+	Minutes int
+}
+
+// pickyOutput is a step output that fails to decode when it is negative.
+type pickyOutput struct{ Value int }
+
+func (o pickyOutput) MarshalPayload() (any, error) { return o.Value, nil }
+
+func (o *pickyOutput) UnmarshalPayload(decode func(any) error) error {
+	if err := decode(&o.Value); err != nil {
+		return err
+	}
+	if o.Value < 0 {
+		return fmt.Errorf("undecodable %d", -o.Value)
+	}
+	return nil
+}
+
+func settleMember(_ context.Context, member groupMember) (pickyOutput, error) {
+	time.Sleep(time.Duration(member.Minutes) * time.Minute)
+	switch member.Kind {
+	case "failed":
+		return pickyOutput{}, workflow.FatalError(fmt.Errorf("failed %d", member.Minutes))
+	case "undecodable":
+		return pickyOutput{Value: -member.Minutes}, nil
+	}
+	return pickyOutput{Value: member.Minutes}, nil
+}
+
+// randomGroup returns the members of a group, of a group nested in it, and
+// those added to the first once the first member settles.
+func randomGroup(seed uint64) (direct, nested, late []groupMember) {
+	random := rand.New(rand.NewPCG(seed, 0))
+	kinds := []string{"completed", "completed", "failed", "undecodable", "timer"}
+	for _, minute := range random.Perm(12) {
+		member := groupMember{Kind: kinds[random.IntN(len(kinds))], Minutes: 1 + minute}
+		switch random.IntN(4) {
+		case 0:
+			nested = append(nested, member)
+		case 1:
+			member.Minutes += 12
+			late = append(late, member)
+		default:
+			direct = append(direct, member)
+		}
+	}
+	return direct, nested, late
+}
+
+// firstMemberFailure returns the failure the group of a random group's
+// members returns: the earliest, where a nested group fails with its own
+// first failure once its last member settles.
+func firstMemberFailure(direct, nested, late []groupMember) string {
+	var failure string
+	first := math.MaxInt
+	for _, member := range slices.Concat(direct, late) {
+		if (member.Kind == "failed" || member.Kind == "undecodable") && member.Minutes < first {
+			first, failure = member.Minutes, fmt.Sprintf("%s %d", member.Kind, member.Minutes)
+		}
+	}
+	last := 0
+	for _, member := range nested {
+		last = max(last, member.Minutes)
+	}
+	if last < first && len(nested) > 0 {
+		if nestedFailure := firstMemberFailure(nested, nil, nil); nestedFailure != "" {
+			return nestedFailure
+		}
+	}
+	return failure
+}
+
+func TestErrGroupReturnsTheFirstRecordedFailureOfRandomMembers(t *testing.T) {
+	registry := new(workflow.Registry)
+	workflow.Register(registry, func(ctx context.Context, input randomGroupInput) (string, error) {
+		direct, nested, late := randomGroup(input.Seed)
+		group, inner := new(workflow.ErrGroup), new(workflow.ErrGroup)
+		if input.Seed%2 == 0 {
+			// The members keep ctx, so the cancellation leaves them running.
+			var err error
+			if group, _, err = workflow.ErrGroupWithContext(ctx); err != nil {
+				return "", err
+			}
+		}
+		add := func(group *workflow.ErrGroup, members []groupMember) {
+			for _, member := range members {
+				if member.Kind == "timer" {
+					group.Add(workflow.Timer(ctx, time.Duration(member.Minutes)*time.Minute))
+				} else {
+					workflow.Go(ctx, group, settleMember, member)
+				}
+			}
+		}
+		add(group, direct)
+		add(inner, nested)
+		group.Add(inner)
+		group.Add(workflow.Then(ctx, workflow.Timer(ctx, time.Minute/2), func(struct{}, error) *workflow.Result[struct{}] {
+			add(group, late)
+			return workflow.NewResult(struct{}{}, nil)
+		}))
+		first, second := group.Wait(ctx), group.Wait(ctx)
+		if fmt.Sprint(first) != fmt.Sprint(second) {
+			return "", fmt.Errorf("the group returned %v, then %v", first, second)
+		}
+		return fmt.Sprint(first), nil
+	})
+	workflow.RegisterStep(registry, settleMember)
+	for seed := range uint64(20) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				world := testsupport.New(t, registry)
+				defer world.Close()
+				ctx := workflow.NewContext(t.Context(), world)
+				run, err := workflow.Start(ctx, randomGroupInput{Seed: seed})
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := run.Value(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				direct, nested, late := randomGroup(seed)
+				want := firstMemberFailure(direct, nested, late)
+				if (want == "") != (got == "<nil>") || !strings.HasSuffix(got, want) {
+					t.Fatalf("group error = %q, want %q; members %v, nested %v, late %v", got, want, direct, nested, late)
+				}
+			})
+		})
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eriicafes/go-workflow"
@@ -20,6 +21,75 @@ type composedOutput struct {
 }
 
 func (composedInput) Workflow(composedOutput) {}
+
+type decodeInput struct{ Children bool }
+type decodeChildInput struct{ Value int }
+
+func (decodeInput) Workflow(int)                {}
+func (decodeChildInput) Workflow(countedOutput) {}
+
+// countedOutputs counts how often a countedOutput was decoded.
+var countedOutputs atomic.Int32
+
+type countedOutput struct{ Value int }
+
+func (o countedOutput) MarshalPayload() (any, error) { return o.Value, nil }
+
+func (o *countedOutput) UnmarshalPayload(decode func(any) error) error {
+	countedOutputs.Add(1)
+	return decode(&o.Value)
+}
+
+func TestSettledResultsDecodeOncePerReplayWhileAGroupWaits(t *testing.T) {
+	const members = 20
+	for name, input := range map[string]decodeInput{"steps": {}, "child runs": {Children: true}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var replays atomic.Int32
+				countedOutputs.Store(0)
+				work := func(_ context.Context, value int) (countedOutput, error) {
+					time.Sleep(time.Duration(value) * time.Minute)
+					return countedOutput{Value: value}, nil
+				}
+				registry := new(workflow.Registry)
+				workflow.Register(registry, func(ctx context.Context, input decodeInput) (int, error) {
+					replays.Add(1)
+					var group workflow.WaitGroup
+					for value := range members {
+						if !input.Children {
+							workflow.Go(ctx, &group, work, value)
+							continue
+						}
+						child, err := workflow.Start(ctx, decodeChildInput{Value: value})
+						if err != nil {
+							return 0, err
+						}
+						group.Add(child.ReturnValue(ctx))
+					}
+					return members, group.Wait(ctx)
+				})
+				workflow.Register(registry, func(ctx context.Context, input decodeChildInput) (countedOutput, error) {
+					err := workflow.Sleep(ctx, time.Duration(input.Value)*time.Minute)
+					return countedOutput(input), err
+				})
+				workflow.RegisterStep(registry, work)
+				world := testsupport.New(t, registry)
+				defer world.Close()
+				ctx := workflow.NewContext(t.Context(), world)
+				run, err := workflow.Start(ctx, input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if value, err := run.Value(ctx); err != nil || value != members {
+					t.Fatalf("result = %d, %v", value, err)
+				}
+				if got, most := countedOutputs.Load(), members*replays.Load(); got > most {
+					t.Fatalf("decoded %d outputs %d times in %d replays, want at most %d", members, got, replays.Load(), most)
+				}
+			})
+		})
+	}
+}
 
 func TestThenRecoversAndRunsDependentStepsAcrossReplay(t *testing.T) {
 	var sourceCalls, dependentCalls atomic.Int32
