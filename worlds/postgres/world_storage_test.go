@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"reflect"
 	"strconv"
 	"sync"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestQueryBuilder(t *testing.T) {
@@ -24,8 +27,99 @@ func TestQueryBuilder(t *testing.T) {
 	if got := q.clause(); got != " WHERE a = $1 AND b = ANY($2)" {
 		t.Fatalf("clause = %q", got)
 	}
-	if got := q.limit(5); got != " LIMIT $3" || q.args[2] != 6 {
+	q.status("c", []worlds.Status{worlds.StatusPending, worlds.StatusRunning})
+	if got := q.clause(); got != " WHERE a = $1 AND b = ANY($2) AND c IN ($3::workflow.status, $4::workflow.status)" {
+		t.Fatalf("clause = %q", got)
+	}
+	if got := q.limit(5); got != " LIMIT $5" || q.args[4] != 6 {
 		t.Fatalf("limit = %q args=%v", got, q.args)
+	}
+}
+
+// TestStatusFilter checks that runs listed by status, and by the filters,
+// orders and cursors beside it, are the ones a comparison of the status's text
+// selects, in both run lists.
+func TestStatusFilter(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := t.Context()
+	random := rand.New(rand.NewPCG(1, 2))
+	statuses := []worlds.Status{worlds.StatusPending, worlds.StatusRunning, worlds.StatusCompleted, worlds.StatusFailed, worlds.StatusCancelled}
+	cursors := []string{"", "", "wrun_", "wrun_zzz", "'", "0"}
+	for range 200 {
+		id := string(worlds.NewRunID())
+		cursors = append(cursors, id)
+		if _, err := world.pool.Exec(ctx, world.q(`INSERT INTO workflow.workflow_runs (id, deployment_id, status, name, attributes) VALUES ($1, 'd', $2::text::workflow.status, $3, $4)`),
+			id, string(statuses[random.IntN(4)]), "name"+strconv.Itoa(random.IntN(3)), fmt.Sprintf(`{"zone": "%d"}`, random.IntN(2))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 1000 {
+		filter := make([]worlds.Status, 1+random.IntN(7))
+		names := make([]string, len(filter))
+		for i := range filter {
+			filter[i] = statuses[random.IntN(len(statuses))]
+			names[i] = string(filter[i])
+		}
+		name := []string{"", "name0", "name1", "none"}[random.IntN(4)]
+		page := worlds.PaginationOptions{Limit: 1 + random.IntN(40), Cursor: cursors[random.IntN(len(cursors))], SortOrder: worlds.SortOrderDescending}
+		if random.IntN(2) == 0 {
+			page.SortOrder = worlds.SortOrderAscending
+		}
+		want := func(sortOrder worlds.SortOrder, zone string) worlds.PaginatedResponse[string] {
+			var q query
+			q.where("status::text = ANY(" + q.arg(names) + ")")
+			if name != "" {
+				q.where("name = " + q.arg(name))
+			}
+			if zone != "" {
+				q.where("attributes->>'zone' = " + q.arg(zone))
+			}
+			descending := sortOrder == worlds.SortOrderDescending
+			q.keyset(page.Cursor, "id", descending)
+			rows, err := world.pool.Query(ctx, world.q("SELECT id FROM workflow.workflow_runs"+q.clause()+order("id", descending)+q.limit(page.Limit)), q.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				t.Fatal(err)
+			}
+			return keysetPage(ids, page.Limit, func(id string) string { return id })
+		}
+		runs, err := world.RunsList(ctx, worlds.RunsListInput{WorkflowName: name, Status: filter, Pagination: page})
+		if got := listed(runs, func(run worlds.Run) string { return string(run.RunID) }); err != nil || !reflect.DeepEqual(got, want(page.SortOrder, "")) {
+			t.Fatalf("runs %q %v %+v = %v, %v", name, filter, page, got, err)
+		}
+		var attributes map[string]string
+		zone := []string{"", "0", "1"}[random.IntN(3)]
+		if zone != "" {
+			attributes = map[string]string{"zone": zone}
+		}
+		analyticsRuns, err := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListInput{WorkflowName: name, Status: filter, Attributes: attributes, Pagination: page})
+		if got := listed(analyticsRuns, func(run worlds.AnalyticsRun) string { return string(run.RunID) }); err != nil || !reflect.DeepEqual(got, want(worlds.SortOrderAscending, zone)) {
+			t.Fatalf("analytics runs %q %v zone %q %+v = %v, %v", name, filter, zone, page, got, err)
+		}
+	}
+}
+
+// TestUnknownStatusIsRefused checks that a run list refuses a status that
+// isn't one, as world-postgres does, and takes an empty filter.
+func TestUnknownStatusIsRefused(t *testing.T) {
+	t.Parallel()
+	world := newTestWorld(t)
+	ctx := t.Context()
+	for _, status := range [][]worlds.Status{{"unknown"}, {worlds.StatusRunning, "unknown"}, {""}, {"RUNNING"}, {"'); --"}} {
+		_, err := world.RunsList(ctx, worlds.RunsListInput{Status: status})
+		_, analyticsErr := world.Analytics().RunsList(ctx, worlds.AnalyticsRunsListInput{Status: status})
+		for _, err := range []error{err, analyticsErr} {
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "22P02" {
+				t.Errorf("runs of status %q: %v, want an invalid enum value", status, err)
+			}
+		}
+	}
+	if runs, err := world.RunsList(ctx, worlds.RunsListInput{Status: []worlds.Status{}}); err != nil || len(runs.Data) != 0 {
+		t.Errorf("runs of no status = %#v err=%v", runs, err)
 	}
 }
 
@@ -681,4 +775,13 @@ func batchEvent(t *testing.T, eventType worlds.EventType, correlationID string, 
 		t.Fatal(err)
 	}
 	return worlds.EventsCreateRequest{EventType: eventType, CorrelationID: correlationID, Data: encoded}
+}
+
+// listed returns page with its items' IDs in their place.
+func listed[T any](page worlds.PaginatedResponse[T], id func(T) string) worlds.PaginatedResponse[string] {
+	ids := make([]string, len(page.Data))
+	for i, item := range page.Data {
+		ids[i] = id(item)
+	}
+	return worlds.PaginatedResponse[string]{Data: ids, HasMore: page.HasMore, Cursor: page.Cursor}
 }

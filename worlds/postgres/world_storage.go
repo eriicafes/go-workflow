@@ -69,7 +69,7 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (world
 		q.where("r.name = " + q.arg(input.WorkflowName))
 	}
 	if len(input.Status) > 0 {
-		q.where("r.status::text = ANY(" + q.arg(statusStrings(input.Status)) + ")")
+		q.status("r.status", input.Status)
 	}
 	descending := input.Pagination.SortOrder == worlds.SortOrderDescending
 	q.keyset(input.Pagination.Cursor, "r.id", descending)
@@ -384,6 +384,17 @@ func (q *query) arg(value any) string {
 
 func (q *query) where(condition string) { q.conditions = append(q.conditions, condition) }
 
+// status adds the condition that column is one of statuses, each an argument
+// of the column's enum type: the status index doesn't serve a condition on the
+// column's text. Postgres refuses an unknown status.
+func (q *query) status(column string, statuses []worlds.Status) {
+	values := make([]string, len(statuses))
+	for i, status := range statuses {
+		values[i] = q.arg(string(status)) + "::workflow.status"
+	}
+	q.where(column + " IN (" + strings.Join(values, ", ") + ")")
+}
+
 func (q *query) clause() string {
 	if len(q.conditions) == 0 {
 		return ""
@@ -557,14 +568,6 @@ func decodePayloads(columns []payloadColumn) error {
 		*value.payload = payload
 	}
 	return nil
-}
-
-func statusStrings(values []worlds.Status) []string {
-	result := make([]string, len(values))
-	for i, value := range values {
-		result[i] = string(value)
-	}
-	return result
 }
 
 // stepColumns are the columns of a step s scanStepRow reads before its
