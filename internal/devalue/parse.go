@@ -14,27 +14,30 @@ const maxSparseLength = 100_000
 // which its length does not limit.
 const maxHoles = 1 << 20
 
-// parse parses devalue text into its root node.
-func parse(data []byte) (any, error) {
+// parse parses devalue text into its root node, and reports whether an object
+// or array of the text recurs in it.
+func parse(data []byte) (node any, shares bool, err error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	raw, err := readJSONNode(decoder)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return nil, false, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if number, ok := raw.(Number); ok {
 		index, err := strconv.Atoi(string(number))
 		if err != nil || index >= 0 {
-			return nil, fmt.Errorf("%w: devalue root %s", ErrInvalid, number)
+			return nil, false, fmt.Errorf("%w: devalue root %s", ErrInvalid, number)
 		}
-		return specialNode(index)
+		node, err := specialNode(index)
+		return node, false, err
 	}
 	values, ok := raw.([]any)
 	if !ok || len(values) == 0 {
-		return nil, fmt.Errorf("%w: devalue text is not an array", ErrInvalid)
+		return nil, false, fmt.Errorf("%w: devalue text is not an array", ErrInvalid)
 	}
 	p := &parser{values: values, hydrated: make([]any, len(values)), done: make([]bool, len(values)), active: make([]bool, len(values))}
-	return p.hydrate(0)
+	node, err = p.hydrate(0)
+	return node, p.shares, err
 }
 
 func specialNode(index int) (any, error) {
@@ -54,6 +57,8 @@ type parser struct {
 	active   []bool
 	// holes counts the items of the sparse arrays built.
 	holes int
+	// shares is whether an object or array was referred to more than once.
+	shares bool
 }
 
 func (p *parser) index(node any) (int, error) {
@@ -84,6 +89,9 @@ func (p *parser) hydrate(index int) (any, error) {
 		return nil, fmt.Errorf("%w: devalue index %d out of range", ErrInvalid, index)
 	}
 	if p.done[index] {
+		if _, ok := nodeIdentity(p.hydrated[index]); ok {
+			p.shares = true
+		}
 		return p.hydrated[index], nil
 	}
 	if p.active[index] {

@@ -83,7 +83,7 @@ func sdkValues(t *testing.T) map[string]string {
 // Every value the SDK writes is read and written back as the SDK wrote it.
 func TestSDKValuesAreWrittenBackAsRead(t *testing.T) {
 	for name, text := range sdkValues(t) {
-		node, err := parse([]byte(text))
+		node, _, err := parse([]byte(text))
 		if err != nil {
 			t.Errorf("%s: parse: %v", name, err)
 			continue

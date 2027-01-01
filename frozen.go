@@ -40,7 +40,7 @@ import (
 //
 // Within one payload, a frozen value, pointer, map or slice is encoded once
 // wherever it recurs, and decoded as one Go value wherever the Go type is a
-// pointer, map or slice.
+// pointer, map or slice, or an any that holds a map or slice.
 //
 // Only step arguments and step results are stored as state; anywhere else,
 // such as a workflow's input or a hook's payload, a frozen value is
