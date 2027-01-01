@@ -222,6 +222,11 @@ functions should therefore be **idempotent**. `workflow.StepID(ctx)` returns a
 step ID that is stable across attempts and works well as an idempotency key for
 the services a step calls.
 
+A flow starts the next steps while the results of earlier ones are still being
+written, so a flow that dies can leave up to 10 finished steps without a result,
+and they all run again. `WORKFLOW_RUN_AHEAD_DEPTH` sets another number, up to 16,
+and `0` has each step wait until the one before it is recorded.
+
 ## Changing running workflows
 
 A run replays against the workflow code that handles each delivery. If you
