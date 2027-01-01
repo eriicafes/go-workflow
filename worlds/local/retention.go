@@ -18,7 +18,7 @@ var payloadFields = worlds.EventPayloadFields()
 // run's own payloads. The sizes of what it deletes are saved first, except
 // those of a run purgedBefore without any: its rows were scrubbed already.
 func (s *store) purgeRun(runID worlds.RunID, purgedBefore bool) error {
-	steps, err := s.listSteps(runID)
+	steps, err := s.listSteps(runID, entityQuery{})
 	if err != nil {
 		return err
 	}

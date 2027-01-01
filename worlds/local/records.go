@@ -109,9 +109,9 @@ ON CONFLICT (run_id) DO UPDATE SET status = excluded.status, seq = max(seq, excl
 		string(record.RunID), s.tagValue(), record.WorkflowName, string(record.Status), millis(record.CreatedAt), record.EventCount, record.SeqInBand, string(doc))
 }
 
-// listRuns returns the runs of every tag, oldest first: a list is not scoped
-// by tag unless the filter asks for the store's own.
-func (s *store) listRuns(filter runFilter) ([]runRecord, error) {
+// listRuns returns the page's runs of every tag: a list is not scoped by tag
+// unless the filter asks for the store's own.
+func (s *store) listRuns(filter runFilter, page entityQuery) ([]runRecord, error) {
 	condition, args := "1 = 1", []any(nil)
 	if filter.ownTag {
 		condition = "tag IS NULL"
@@ -134,7 +134,8 @@ func (s *store) listRuns(filter runFilter) ([]runRecord, error) {
 			args = append(args, string(status))
 		}
 	}
-	rows, err := s.q.QueryContext(s.ctx, query+" ORDER BY created_at, run_id", args...)
+	after, afterArgs := page.clauses("run_id")
+	rows, err := s.q.QueryContext(s.ctx, query+after, append(args, afterArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -300,9 +301,10 @@ func (s *store) putStep(step worlds.Step) error {
 		string(step.RunID), string(step.StepID), millis(step.CreatedAt), string(doc))
 }
 
-// listSteps returns the run's steps, oldest first.
-func (s *store) listSteps(runID worlds.RunID) ([]worlds.Step, error) {
-	rows, err := s.q.QueryContext(s.ctx, "SELECT doc FROM steps WHERE run_id = ? ORDER BY created_at, step_id", string(runID))
+// listSteps returns the page's steps of the run.
+func (s *store) listSteps(runID worlds.RunID, page entityQuery) ([]worlds.Step, error) {
+	after, args := page.clauses("step_id")
+	rows, err := s.q.QueryContext(s.ctx, "SELECT doc FROM steps WHERE run_id = ?"+after, append([]any{string(runID)}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -375,13 +377,14 @@ func (s *store) getHook(hookID worlds.HookID) (*worlds.Hook, error) {
 	return &hooks[0], nil
 }
 
-// listHooks returns the hooks, whatever their tag, of runID when it is set,
-// oldest first.
-func (s *store) listHooks(runID worlds.RunID) ([]worlds.Hook, error) {
+// listHooks returns the page's hooks, whatever their tag, of runID when it is
+// set.
+func (s *store) listHooks(runID worlds.RunID, page entityQuery) ([]worlds.Hook, error) {
+	after, args := page.clauses("hook_id")
 	if runID == "" {
-		return s.queryHooks("SELECT doc FROM hooks ORDER BY created_at, hook_id")
+		return s.queryHooks("SELECT doc FROM hooks WHERE 1 = 1"+after, args...)
 	}
-	return s.queryHooks("SELECT doc FROM hooks WHERE run_id = ? ORDER BY created_at, hook_id", string(runID))
+	return s.queryHooks("SELECT doc FROM hooks WHERE run_id = ?"+after, append([]any{string(runID)}, args...)...)
 }
 
 // runHooks returns the run's hooks, whatever their tag, by ID.
@@ -544,6 +547,47 @@ type runFilter struct {
 	// ownTag selects only the runs of the store's tag: the untagged ones for
 	// an untagged store.
 	ownTag bool
+}
+
+// entityQuery is a page of runs, steps or hooks, by creation time then ID. Its
+// zero value is every row, oldest first.
+type entityQuery struct {
+	// after is the position the rows follow. nil is no bound.
+	after      *entityPosition
+	descending bool
+	// limit is the most rows returned. 0 is no limit.
+	limit int
+}
+
+// clauses returns the end of the page's statement, which follows a condition,
+// with its arguments. idColumn holds the IDs.
+func (q entityQuery) clauses(idColumn string) (string, []any) {
+	operator, direction := ">", ""
+	if q.descending {
+		operator, direction = "<", " DESC"
+	}
+	var statement string
+	var args []any
+	if q.after != nil && q.after.id == "" {
+		statement, args = " AND created_at "+operator+" ?", []any{q.after.at}
+	} else if q.after != nil {
+		// SQLite seeks an index to a row value, and scans it for the same
+		// condition written with OR.
+		statement, args = " AND (created_at, "+idColumn+") "+operator+" (?, ?)", []any{q.after.at, q.after.id}
+	}
+	statement += " ORDER BY created_at" + direction + ", " + idColumn + direction
+	if q.limit > 0 {
+		statement += " LIMIT ?"
+		args = append(args, q.limit)
+	}
+	return statement, args
+}
+
+// entityPosition is a creation time, in milliseconds, and an ID. One without
+// an ID is every record of its time.
+type entityPosition struct {
+	at int64
+	id string
 }
 
 // eventQuery selects events of a run.

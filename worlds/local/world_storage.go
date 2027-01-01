@@ -1,7 +1,6 @@
 package localworld
 
 import (
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -23,6 +22,9 @@ const cursorTime = "2006-01-02T15:04:05.000Z"
 // eventCursorPrefix starts the cursor of an events page, which names the last
 // event of the page.
 const eventCursorPrefix = "key:"
+
+// hookBatch is the fewest hooks a list reads at a time.
+const hookBatch = 100
 
 func (w *World) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {
 	if err := checkID("run ID", string(input.RunID)); err != nil {
@@ -67,7 +69,7 @@ func (w *World) RunsGetMany(ctx context.Context, input worlds.RunsGetManyInput) 
 }
 
 func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (worlds.PaginatedResponse[worlds.Run], error) {
-	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 200)
+	input.Pagination = entityPagination(input.Pagination, worlds.SortOrderDescending, 200)
 	// The list holds the runs of every tag: only a read of one run is scoped
 	// by tag. An empty status filter matches no runs, and a nil one matches
 	// every status.
@@ -76,16 +78,15 @@ func (w *World) RunsList(ctx context.Context, input worlds.RunsListInput) (world
 	}
 	var page worlds.PaginatedResponse[worlds.Run]
 	err := w.read(ctx, func(s *store) error {
-		records, err := s.listRuns(runFilter{workflowName: input.WorkflowName, statuses: input.Status})
+		records, err := s.listRuns(runFilter{workflowName: input.WorkflowName, statuses: input.Status}, pageQuery(input.Pagination))
 		if err != nil {
 			return err
 		}
 		runs := make([]worlds.Run, 0, len(records))
 		for _, record := range records {
-			run := runView(record.Run, input.ResolveData)
-			runs = append(runs, run)
+			runs = append(runs, runView(record.Run, input.ResolveData))
 		}
-		page = entityPage(runs, input.Pagination, func(run worlds.Run) (time.Time, string) { return run.CreatedAt, string(run.RunID) })
+		page = entityPage(runs, input.Pagination.Limit, func(run worlds.Run) (time.Time, string) { return run.CreatedAt, string(run.RunID) })
 		return nil
 	})
 	return page, err
@@ -149,17 +150,17 @@ func (w *World) StepsList(ctx context.Context, input worlds.StepsListInput) (wor
 	if err := checkID("run ID", string(input.RunID)); err != nil {
 		return worlds.PaginatedResponse[worlds.Step]{}, err
 	}
-	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderDescending, 20)
+	input.Pagination = entityPagination(input.Pagination, worlds.SortOrderDescending, 20)
 	var page worlds.PaginatedResponse[worlds.Step]
 	err := w.read(ctx, func(s *store) error {
-		steps, err := s.listSteps(input.RunID)
+		steps, err := s.listSteps(input.RunID, pageQuery(input.Pagination))
 		if err != nil {
 			return err
 		}
 		for index, step := range steps {
 			steps[index] = stepView(step, input.ResolveData)
 		}
-		page = entityPage(steps, input.Pagination, func(step worlds.Step) (time.Time, string) { return step.CreatedAt, string(step.StepID) })
+		page = entityPage(steps, input.Pagination.Limit, func(step worlds.Step) (time.Time, string) { return step.CreatedAt, string(step.StepID) })
 		return nil
 	})
 	return page, err
@@ -332,28 +333,42 @@ func (w *World) HooksGetByToken(ctx context.Context, input worlds.HooksGetByToke
 }
 
 func (w *World) HooksList(ctx context.Context, input worlds.HooksListInput) (worlds.PaginatedResponse[worlds.Hook], error) {
-	input.Pagination = input.Pagination.WithDefaults(worlds.SortOrderAscending, 20)
+	input.Pagination = entityPagination(input.Pagination, worlds.SortOrderAscending, 20)
 	var page worlds.PaginatedResponse[worlds.Hook]
 	err := w.read(ctx, func(s *store) error {
-		records, err := s.listHooks(input.RunID)
-		if err != nil {
-			return err
-		}
-		hooks := make([]worlds.Hook, 0, len(records))
+		var hooks []worlds.Hook
 		now := w.clock()
-		for _, record := range records {
-			if available, err := s.hookAvailable(record, now); err != nil {
-				return err
-			} else if !available {
-				continue
-			}
-			hook, err := s.hookView(record, input.ResolveData)
+		// Whether a hook is available depends on the clock and on other rows,
+		// so hooks are read in batches until available ones fill the page and
+		// show whether more follow.
+		query := pageQuery(input.Pagination)
+		query.limit = max(query.limit, hookBatch)
+		for {
+			records, err := s.listHooks(input.RunID, query)
 			if err != nil {
 				return err
 			}
-			hooks = append(hooks, hook)
+			for _, record := range records {
+				if available, err := s.hookAvailable(record, now); err != nil {
+					return err
+				} else if !available {
+					continue
+				}
+				hook, err := s.hookView(record, input.ResolveData)
+				if err != nil {
+					return err
+				}
+				if hooks = append(hooks, hook); len(hooks) > input.Pagination.Limit {
+					break
+				}
+			}
+			if len(hooks) > input.Pagination.Limit || len(records) < query.limit {
+				break
+			}
+			last := records[len(records)-1]
+			query.after = &entityPosition{at: millis(last.CreatedAt), id: string(last.HookID)}
 		}
-		page = entityPage(hooks, input.Pagination, func(hook worlds.Hook) (time.Time, string) { return hook.CreatedAt, string(hook.HookID) })
+		page = entityPage(hooks, input.Pagination.Limit, func(hook worlds.Hook) (time.Time, string) { return hook.CreatedAt, string(hook.HookID) })
 		return nil
 	})
 	return page, err
@@ -445,68 +460,46 @@ func entityCursor(at time.Time, id string) string {
 	return at.UTC().Format(cursorTime) + "|" + id
 }
 
-// parseEntityCursor returns the creation time, in milliseconds, and the ID an
-// entity cursor names. A cursor without an ID names every record of its
-// time, and one whose time does not parse is no cursor.
-func parseEntityCursor(cursor string) (int64, string, bool) {
-	if cursor == "" {
-		return 0, "", false
-	}
+// parseEntityCursor returns the position an entity cursor names, or nil for a
+// cursor whose time does not parse.
+func parseEntityCursor(cursor string) *entityPosition {
 	parts := strings.Split(cursor, "|")
 	at, err := time.Parse(time.RFC3339Nano, parts[0])
 	if err != nil {
-		return 0, "", false
+		return nil
 	}
-	id := ""
+	position := &entityPosition{at: at.UnixMilli()}
 	if len(parts) > 1 {
-		id = parts[1]
+		position.id = parts[1]
 	}
-	return at.UnixMilli(), id, true
+	return position
 }
 
-// entityPage sorts values by creation time in milliseconds, then ID, in the
-// requested order, and returns the page after the cursor. A cursor that does
-// not parse starts from the first page.
-func entityPage[T any](values []T, pagination worlds.PaginationOptions, key func(T) (time.Time, string)) worlds.PaginatedResponse[T] {
-	descending := pagination.SortOrder == worlds.SortOrderDescending
-	compare := func(at int64, id string, value T) int {
-		valueAt, valueID := key(value)
-		order := cmp.Compare(valueAt.UnixMilli(), at)
-		if order == 0 && id != "" {
-			order = strings.Compare(valueID, id)
-		}
-		if descending {
-			return -order
-		}
-		return order
+// entityPagination returns the pagination of an entity list, with defaults for
+// what it does not set. A page holds at least one record.
+func entityPagination(pagination worlds.PaginationOptions, order worlds.SortOrder, limit int) worlds.PaginationOptions {
+	pagination = pagination.WithDefaults(order, limit)
+	pagination.Limit = max(pagination.Limit, 1)
+	return pagination
+}
+
+// pageQuery selects the records of a page, and one more when more follow it.
+func pageQuery(pagination worlds.PaginationOptions) entityQuery {
+	return entityQuery{after: parseEntityCursor(pagination.Cursor), descending: pagination.SortOrder == worlds.SortOrderDescending, limit: pagination.Limit + 1}
+}
+
+// entityPage returns the page of the first limit values. A value past them
+// means more follow.
+func entityPage[T any](values []T, limit int, key func(T) (time.Time, string)) worlds.PaginatedResponse[T] {
+	page := worlds.PaginatedResponse[T]{Data: values}
+	if len(values) > limit {
+		page.Data, page.HasMore = values[:limit], true
 	}
-	slices.SortFunc(values, func(a, b T) int {
-		at, id := key(a)
-		// compare orders its value against a's key, so b after a is positive.
-		return -compare(at.UnixMilli(), id, b)
-	})
-	start := 0
-	if at, id, ok := parseEntityCursor(pagination.Cursor); ok {
-		start = len(values)
-		for index, value := range values {
-			if compare(at, id, value) > 0 {
-				start = index
-				break
-			}
-		}
-	}
-	end := len(values)
-	if pagination.Limit > 0 {
-		end = min(start+pagination.Limit, len(values))
-	}
-	page := worlds.PaginatedResponse[T]{Data: values[start:end], HasMore: end < len(values)}
-	if page.Data == nil {
-		page.Data = []T{}
+	if len(page.Data) == 0 {
+		return worlds.PaginatedResponse[T]{Data: []T{}}
 	}
 	// The last page's cursor resumes after it.
-	if end > start {
-		page.Cursor = entityCursor(key(values[end-1]))
-	}
+	page.Cursor = entityCursor(key(page.Data[len(page.Data)-1]))
 	return page
 }
 
