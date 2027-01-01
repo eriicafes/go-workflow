@@ -98,7 +98,7 @@ func runFilter(q *query, workflowName string, status []worlds.Status, start, end
 		q.where("name = " + q.arg(workflowName))
 	}
 	if len(status) > 0 {
-		q.where("status::text = ANY(" + q.arg(statusStrings(status)) + ")")
+		q.status("status", status)
 	}
 	if start != nil {
 		q.where("created_at >= " + q.arg(*start))
