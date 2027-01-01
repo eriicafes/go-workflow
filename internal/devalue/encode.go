@@ -57,11 +57,22 @@ var (
 	payloadMarshal  = reflect.TypeFor[Marshaler]()
 	contextMarshal  = reflect.TypeFor[ContextMarshaler]()
 	payloadUnmarsh  = reflect.TypeFor[Unmarshaler]()
+	frozenUnmarsh   = reflect.TypeFor[FrozenUnmarshaler]()
 	jsonMarshaler   = reflect.TypeFor[json.Marshaler]()
 	jsonUnmarshaler = reflect.TypeFor[json.Unmarshaler]()
 	textMarshaler   = reflect.TypeFor[encoding.TextMarshaler]()
 	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
+
+// RunsMarshaler reports whether encoding value starts with a marshal method
+// of its type's own code. A frozen value only wraps the value it holds.
+func RunsMarshaler(value any) bool {
+	t := reflect.TypeOf(value)
+	if t == nil || t == rawMessageType || t.Implements(frozenUnmarsh) || reflect.PointerTo(t).Implements(frozenUnmarsh) {
+		return false
+	}
+	return t.Implements(contextMarshal) || t.Implements(payloadMarshal) || t.Implements(jsonMarshaler) || t.Implements(textMarshaler)
+}
 
 // encodeNode returns the node of v.
 func (e *encoder) encodeNode(v reflect.Value) (any, error) {

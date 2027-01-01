@@ -108,6 +108,10 @@ type Execution struct {
 	// when the workflow recovers its panic.
 	exitCause error
 	suspended bool
+	// unrecorded is set once the workflow declared a step the log doesn't
+	// hold. The steps after it are taken for new too, and are sent with their
+	// input at once.
+	unrecorded bool
 	// identities holds the identities of the values the core handed the
 	// workflow from its state, which its step arguments keep.
 	identities *devalue.Identities

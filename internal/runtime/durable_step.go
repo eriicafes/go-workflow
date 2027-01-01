@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/eriicafes/go-workflow/internal/devalue"
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
 )
@@ -69,21 +70,21 @@ func scheduleStep[Out, In any](ctx context.Context, options DurableStepOptions, 
 	if err := execution.LeaseLost(); err != nil {
 		return DurableStepResult[Out]{Err: err}
 	}
-	args := StepArgs[In]{Args: [1]In{input}}
-	if refs := CancellationReferences(ctx); len(refs) > 0 {
-		args.ClosureVars = &stepClosure{Cancellations: refs}
-	}
-	schedule := &protocol.CommandStep{StepName: options.Name, Inline: inline}
-	encoded, err := execution.EncodeStepArgs(args)
-	if err != nil {
-		// The core records the step as failed with the error, as the SDK
-		// does, and the workflow takes it as the step's result.
-		schedule.Input = protocol.EncodedValue{}
-		schedule.InputError = protocol.DevalueValue(EncodeError(&worlds.SerializationError{Message: "Failed to serialize step arguments", Cause: err}))
-	} else {
-		schedule.Input = encoded
+	schedule := &protocol.CommandStep{StepName: options.Name, Inline: inline, Input: protocol.EncodedValue{}}
+	// A replay passes a recorded step without encoding its input, as the SDK
+	// encodes only the steps it creates. The SDK runs an argument's own
+	// serializer on every replay, so an input with one is always encoded.
+	schedule.ReplayOnly = !execution.unrecorded && !devalue.RunsMarshaler(input)
+	if !schedule.ReplayOnly {
+		encodeStepInput(ctx, execution, input, schedule)
 	}
 	reply := execution.command(protocol.Command{Step: schedule})
+	if reply.StepUnrecorded != nil {
+		execution.unrecorded = true
+		schedule.ReplayOnly = false
+		encodeStepInput(ctx, execution, input, schedule)
+		reply = execution.command(protocol.Command{Step: schedule})
+	}
 	if reply.Rejected != nil {
 		return DurableStepResult[Out]{Err: worlds.FatalError{Cause: fmt.Errorf("%s", reply.Rejected.Message)}}
 	}
@@ -92,6 +93,22 @@ func scheduleStep[Out, In any](ctx context.Context, options DurableStepOptions, 
 	}
 	execution.session.scheduled(reply.StepScheduled.CorrelationID, ctx)
 	return DurableStepResult[Out]{StepID: worlds.StepID(reply.StepScheduled.CorrelationID)}
+}
+
+// encodeStepInput sets the input of schedule to input, or its error when
+// input fails to encode: the core records the step as failed with the error,
+// as the SDK does, and the workflow takes it as the step's result.
+func encodeStepInput[In any](ctx context.Context, execution *Execution, input In, schedule *protocol.CommandStep) {
+	args := StepArgs[In]{Args: [1]In{input}}
+	if refs := CancellationReferences(ctx); len(refs) > 0 {
+		args.ClosureVars = &stepClosure{Cancellations: refs}
+	}
+	encoded, err := execution.EncodeStepArgs(args)
+	if err != nil {
+		schedule.InputError = protocol.DevalueValue(EncodeError(&worlds.SerializationError{Message: "Failed to serialize step arguments", Cause: err}))
+		return
+	}
+	schedule.Input = encoded
 }
 
 // AwaitChildRun awaits the value of run runID, as the Workflow SDK's
