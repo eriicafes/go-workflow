@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -283,6 +284,63 @@ func TestStreamReadsFromTheBeginningOnAnInvalidCursor(t *testing.T) {
 	}
 	if len(result.Data) != 2 || result.Data[0].Index != 0 || result.Cursor != "2" || !result.Done {
 		t.Fatalf("read = %+v, want both chunks from the beginning", result)
+	}
+}
+
+// TestStreamsGetChunksFetchesEachPageOnce checks that a page that fills the
+// limit reports whether more chunks follow from the answer that filled it.
+func TestStreamsGetChunksFetchesEachPageOnce(t *testing.T) {
+	all, _, backend := newWorlds(t, 1)
+	world, ctx := all[0], context.Background()
+	chunks := make([][]byte, 300)
+	for index := range chunks {
+		chunks[index] = []byte(strconv.Itoa(index))
+	}
+	for _, test := range []struct {
+		count, limit, requests int
+		done                   bool
+	}{
+		{250, 0, 3, true}, {300, 0, 3, true}, {300, 0, 3, false}, {300, 150, 2, true}, {300, 7, 45, true},
+	} {
+		runID := worlds.NewRunID()
+		name := worlds.MustUserStreamName(runID, "")
+		if err := worlds.StartRun(ctx, world, worlds.EventsCreateRunInput{RunID: runID, WorkflowName: "wf", Input: runInput(t)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := world.StreamsWriteMulti(ctx, worlds.StreamsWriteMultiInput{RunID: runID, Name: name, Chunks: chunks[:test.count]}); err != nil {
+			t.Fatal(err)
+		}
+		if test.done {
+			if err := world.StreamsClose(ctx, worlds.StreamsCloseInput{RunID: runID, Name: name}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := backend.count("GET v2/runs/:id/streams/:id/chunks")
+		read, cursor := 0, ""
+		for {
+			page, err := world.StreamsGetChunks(ctx, worlds.StreamsGetChunksInput{RunID: runID, Name: name, Cursor: cursor, Limit: test.limit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, chunk := range page.Data {
+				if chunk.Index != read || string(chunk.Data) != strconv.Itoa(read) {
+					t.Fatalf("%+v: chunk %d = %q, want chunk %d", test, chunk.Index, chunk.Data, read)
+				}
+				read++
+			}
+			if page.HasMore != (read < test.count) {
+				t.Fatalf("%+v: HasMore = %v after %d chunks", test, page.HasMore, read)
+			}
+			if cursor = page.Cursor; !page.HasMore {
+				if page.Done != test.done {
+					t.Fatalf("%+v: Done = %v", test, page.Done)
+				}
+				break
+			}
+		}
+		if requests := backend.count("GET v2/runs/:id/streams/:id/chunks") - before; read != test.count || requests != test.requests {
+			t.Fatalf("%+v: read %d chunks with %d requests", test, read, requests)
+		}
 	}
 }
 
