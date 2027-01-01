@@ -8,9 +8,12 @@ on:
       - main
   workflow_dispatch:
 
+# A newer commit cancels the runs of older ones. The run of a merged Version
+# Packages pull request, which tags the release, is in a group of its own, so
+# it always finishes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || ((startsWith(github.event.head_commit.message, 'Version Packages') || contains(github.event.head_commit.message, '/changeset-release/')) && github.sha) || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
