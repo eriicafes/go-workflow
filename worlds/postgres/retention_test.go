@@ -3,6 +3,8 @@ package postgresworld
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"testing"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/eriicafes/go-workflow/worlds"
 	"github.com/eriicafes/workflow-sdk-native/go/protocol"
+	"github.com/jackc/pgx/v5"
 )
 
 // retentionTables are the tables that hold rows of a run.
@@ -161,6 +164,110 @@ func TestMetadataRetentionDeletesFinishedRuns(t *testing.T) {
 	for table, count := range rowCounts(t, world, retainedRun) {
 		if count != 0 {
 			t.Errorf("%s kept %d rows of the run once its hook's retention ended", table, count)
+		}
+	}
+}
+
+// TestSweepsABacklogWhole checks a sweep of more runs than a batch deletes the
+// runs and hooks that are due, whatever their state, age, app and hooks, and
+// no other, and that a batch takes the runs that ended first.
+func TestSweepsABacklogWhole(t *testing.T) {
+	t.Parallel()
+	url, schema := testSchema(t)
+	clock := newTestClock()
+	world := testWorld(t, testPool(t, url, schema), Config{MetadataRetention: 30 * time.Hour, Now: clock.Now})
+	ctx := context.Background()
+	random := rand.New(rand.NewPCG(1, 2))
+	now := clock.Now()
+	type run struct {
+		id    string
+		ended time.Time
+	}
+	var aged []run
+	var withDueHooks, wantRuns, wantHooks []string
+	batch := &pgx.Batch{}
+	for i := range 900 {
+		// The IDs aren't in the order the runs ended in.
+		id := fmt.Sprintf("wrun_01JAAAAAAAAAAAAAAAAA%06d", (i*7)%900)
+		status := []worlds.Status{worlds.StatusRunning, worlds.StatusCompleted, worlds.StatusCompleted, worlds.StatusFailed, worlds.StatusCancelled}[random.IntN(5)]
+		prefix := []*string{nil, &world.appPrefix, &world.appPrefix, new("other_")}[random.IntN(4)]
+		var ended *time.Time
+		if status.Terminal() {
+			ended = new(now.Add(-time.Duration(1+random.IntN(60*3600)) * time.Second))
+		}
+		batch.Queue(world.q(`INSERT INTO workflow.workflow_runs (id, deployment_id, status, name, spec_version, app_prefix, completed_at) VALUES ($1, 'd', $2::text::workflow.status, 'w', '9', $3, $4)`), id, string(status), prefix, ended)
+		batch.Queue(world.q(`INSERT INTO workflow.workflow_event_slots (run_id) VALUES ($1)`), id)
+		sweeps := ended != nil && (prefix == nil || *prefix == world.appPrefix)
+		var held, due bool
+		var unretained, kept []string
+		for hook := range random.IntN(3) {
+			var until *time.Time
+			if random.IntN(3) > 0 {
+				until = new(now.Add(time.Duration(random.IntN(20*3600)-10*3600) * time.Second))
+			}
+			hookID := fmt.Sprintf("hook_%s_%d", id, hook)
+			batch.Queue(world.q(`INSERT INTO workflow.workflow_hooks (run_id, hook_id, token, owner_id, project_id, environment, token_retention_until) VALUES ($1, $2, $2, '', '', '', $3)`), id, hookID, until)
+			if until != nil && until.After(now) {
+				held, kept = true, append(kept, hookID)
+				continue
+			}
+			due, unretained = due || sweeps && until != nil, append(unretained, hookID)
+		}
+		// Expiring a run deletes each of its hooks no retention holds.
+		if due {
+			withDueHooks = append(withDueHooks, id)
+		} else {
+			kept = append(kept, unretained...)
+		}
+		if sweeps && !held && ended.Before(now.Add(-30*time.Hour)) {
+			aged = append(aged, run{id, *ended})
+			continue
+		}
+		wantRuns, wantHooks = append(wantRuns, id), append(wantHooks, kept...)
+	}
+	if err := world.pool.SendBatch(ctx, batch).Close(); err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(aged, func(a, b run) int { return a.ended.Compare(b.ended) })
+	slices.Sort(withDueHooks)
+	if len(aged) <= expireBatch || len(withDueHooks) <= expireBatch {
+		t.Fatalf("%d aged runs and %d with due hooks, want more than a batch of each", len(aged), len(withDueHooks))
+	}
+
+	first := slices.Clone(withDueHooks[:expireBatch])
+	for _, run := range aged[:expireBatch] {
+		first = append(first, run.id)
+	}
+	slices.Sort(first)
+	first = slices.Compact(first)
+	var due []string
+	for _, id := range dueRuns(t, world) {
+		due = append(due, string(id))
+	}
+	if !slices.Equal(due, first) {
+		t.Fatalf("first batch = %v, want %v", due, first)
+	}
+
+	world.expireDue(ctx)
+	if due := dueRuns(t, world); len(due) != 0 {
+		t.Errorf("%d runs still due after the sweep", len(due))
+	}
+	for query, want := range map[string][]string{
+		`SELECT id FROM workflow.workflow_runs`:       wantRuns,
+		`SELECT hook_id FROM workflow.workflow_hooks`: wantHooks,
+	} {
+		rows, err := world.pool.Query(ctx, world.q(query))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s after the sweep: %d rows, want %d", query, len(got), len(want))
 		}
 	}
 }
