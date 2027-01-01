@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eriicafes/go-workflow/worlds"
@@ -33,6 +34,10 @@ type delivery struct {
 	// working counts the World calls, the Store transaction and the replay in
 	// flight.
 	working sync.WaitGroup
+	// calls is how many World calls have not answered, and replaying
+	// whether the replay has not.
+	calls     atomic.Int64
+	replaying atomic.Bool
 	// stop ends the timers and push once the delivery ends.
 	stop []func()
 	// workflow is the workflow the delivery holds between replays.
@@ -98,8 +103,10 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 			case action.Replay != nil:
 				// The World calls in flight are answered while it replays.
 				jobs := action.Replay.Jobs
+				d.replaying.Store(true)
 				d.working.Go(func() {
 					result, err := d.replay(ctx, jobs)
+					d.replaying.Store(false)
 					if err != nil {
 						d.inbox.fail(err)
 						return
@@ -145,10 +152,8 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 			}
 		}
 		ending = ending[:0]
-		select {
-		case <-ctx.Done():
-			return protocol.ActionDone{}, ctx.Err()
-		case <-d.inbox.signal:
+		if err := d.wait(ctx); err != nil {
+			return protocol.ActionDone{}, err
 		}
 		answers, err := d.inbox.take()
 		if err != nil {
@@ -165,11 +170,43 @@ func (d *delivery) run(ctx context.Context, turn protocol.Turn) (protocol.Action
 				d.transaction = nil
 			}
 		}
-		next, err := d.feed(ctx, answers)
+		encode := func() ([]byte, error) { return d.encode(answers) }
+		var message []byte
+		if d.transaction != nil {
+			// A large message waits for no place: a transaction is open.
+			message, err = encode()
+		} else {
+			message, err = d.session.instance.message(ctx, encode)
+		}
+		if err != nil {
+			return protocol.ActionDone{}, err
+		}
+		next, err := d.feed(ctx, message)
 		if err != nil {
 			return protocol.ActionDone{}, err
 		}
 		queue = next.Actions
+	}
+}
+
+// wait waits for an answer or the delivery's failure. A delivery that
+// waits only for steps, timers and pushed events lets others start
+// meanwhile, and so does one whose call is slow, unless the World is a
+// Store: its transactions compete for one database, which more deliveries at
+// once would slow down.
+func (d *delivery) wait(ctx context.Context) error {
+	switch {
+	case d.replaying.Load() || d.transaction != nil:
+	case d.calls.Load() == 0:
+		d.session.instance.park()
+	case d.store == nil:
+		defer d.session.instance.letStartAfterSlowCall()()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-d.inbox.signal:
+		return nil
 	}
 }
 
@@ -187,12 +224,13 @@ func (d *delivery) startStep(invocation protocol.StepInvocation) {
 	}()
 }
 
-// feed feeds the core answers and returns its next turn.
-func (d *delivery) feed(ctx context.Context, answers []protocol.Answer) (protocol.Turn, error) {
-	message, err := protocol.Marshal(protocol.Feed{Now: d.runtime.now(), Answers: answers})
-	if err != nil {
-		return protocol.Turn{}, err
-	}
+// encode returns the message that feeds the core answers.
+func (d *delivery) encode(answers []protocol.Answer) ([]byte, error) {
+	return protocol.Marshal(protocol.Feed{Now: d.runtime.now(), Answers: answers})
+}
+
+// feed feeds the core an encoded message and returns its next turn.
+func (d *delivery) feed(ctx context.Context, message []byte) (protocol.Turn, error) {
 	output, err := d.session.feed(ctx, message)
 	if err != nil {
 		return protocol.Turn{}, err
@@ -208,10 +246,14 @@ func (d *delivery) feed(ctx context.Context, answers []protocol.Answer) (protoco
 // the inbox. A panic in the call ends the process rather than unwinding into
 // the delivery's caller, which may recover it.
 func (d *delivery) call(ctx context.Context, call protocol.ActionWorldCall) {
+	d.calls.Add(1)
 	d.working.Go(func() {
 		result := d.once(call, func() protocol.ResultWorldResultOrWorldError {
 			return d.failed.keep(callWorld(ctx, d.runtime.world, call.Call))
 		})
+		// Before its answer arrives, so the delivery that waits after it
+		// sees that nothing else is on its way.
+		d.calls.Add(-1)
 		d.inbox.put(protocol.Answer{WorldResult: &protocol.AnswerWorldResult{ID: call.ID, Result: result}})
 	})
 }

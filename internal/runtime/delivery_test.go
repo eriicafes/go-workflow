@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eriicafes/go-workflow"
@@ -73,6 +74,65 @@ func TestDeliveryWaitingOnAnInlineStepTakesAPushedPayloadBeforeItReadsTheLog(t *
 	if output, err := run.Value(ctx); err != nil || output.Payload != "pushed" {
 		t.Fatalf("output = %+v err = %v", output, err)
 	}
+}
+
+type gatheredInput struct{ N int }
+type gatheredOutput struct{ N int }
+
+func (gatheredInput) Workflow(gatheredOutput) {}
+
+// TestDeliveriesStartWhileOthersWaitForTheirSteps checks more deliveries
+// than the Runtime keeps instances run their steps at once, on instances they
+// share, and that each run gets its own step's output: every step waits until
+// all have started. It runs on a fake clock, so the time it takes is the
+// time the deliveries wait for each other.
+func TestDeliveriesStartWhileOthersWaitForTheirSteps(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const count = 100
+		var started sync.WaitGroup
+		started.Add(count)
+		gather := func(_ context.Context, n int) (int, error) {
+			started.Done()
+			started.Wait()
+			return n, nil
+		}
+		registry := new(workflow.Registry)
+		workflow.RegisterStep(registry, gather)
+		workflow.Register(registry, func(ctx context.Context, input gatheredInput) (gatheredOutput, error) {
+			n, err := workflow.Step(ctx, gather, input.N)
+			return gatheredOutput{N: n}, err
+		})
+		world := testsupport.New(t, nil, testsupport.HoldQueue())
+		defer world.Close()
+		ctx := workflow.NewContext(context.Background(), world)
+		runs := make([]*workflow.Run[gatheredOutput], count)
+		for i := range runs {
+			run, err := workflow.Start(ctx, gatheredInput{N: i})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs[i] = run
+		}
+		executor := worlds.BoundExecutor{Executor: registry, Runtime: runtime.New(world, runtime.WithConcurrency(2))}
+		began := time.Now()
+		var deliveries sync.WaitGroup
+		for _, message := range world.Held() {
+			deliveries.Go(func() {
+				if _, err := executor.Execute(ctx, message.Message, message.Meta); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		deliveries.Wait()
+		if took := time.Since(began); took >= time.Second {
+			t.Errorf("%d deliveries took %v, want no wait for each other's steps", count, took)
+		}
+		for i, run := range runs {
+			if output, err := run.Value(ctx); err != nil || output.N != i {
+				t.Fatalf("run %d: output = %+v err = %v", i, output, err)
+			}
+		}
+	})
 }
 
 // pollOnly hides the World's push.

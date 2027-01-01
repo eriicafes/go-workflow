@@ -1194,8 +1194,8 @@ func (heldParentInput) Workflow(heldParentOutput) {}
 func (heldChildInput) Workflow(heldChildOutput)   {}
 
 // TestStepsHoldingEveryCoreInstanceLetOtherRunsDeliver checks runs whose
-// steps wait on other runs progress when the waiting steps' deliveries hold
-// more instances of the native core than the Runtime keeps: each parent's
+// steps wait on other runs progress when the waiting steps' deliveries are
+// more than the instances of the native core the Runtime keeps: each parent's
 // step waits until every child's step ran.
 func TestStepsHoldingEveryCoreInstanceLetOtherRunsDeliver(t *testing.T) {
 	parents := 2*goruntime.GOMAXPROCS(0) + 2
