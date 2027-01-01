@@ -22,7 +22,7 @@ const (
 	// retentionTask names the sweep's Graphile Worker task, after the app's
 	// job prefix, which its deployments share.
 	retentionTask = "retention_sweep"
-	// expireBatch is the most runs one query finds due.
+	// expireBatch is the most runs one query finds due of a kind.
 	expireBatch = 100
 	// dataRetentionEnv and metadataRetentionEnv are the environment
 	// variables Config.DataRetention and Config.MetadataRetention default
@@ -131,22 +131,26 @@ func (w *World) runsWithDueData(ctx context.Context) ([]worlds.RunID, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[worlds.RunID])
 }
 
-// dueRuns returns up to expireBatch runs runs.expire may have something due
-// for, by ID: with Config.MetadataRetention runs that ended that long ago
-// and hold no hook whose token is still retained, and ended runs with a hook
-// whose token retention has ended.
+// dueRuns returns runs runs.expire may have something due for, by ID, up to
+// expireBatch of each kind: of the ended runs with a hook whose token
+// retention has ended, those with the lowest IDs, and with
+// Config.MetadataRetention, of the runs that ended that long ago and hold no
+// hook whose token is still retained, the first to have ended. The index on
+// completed_at finds those without reading the whole backlog.
 func (w *World) dueRuns(ctx context.Context) ([]worlds.RunID, error) {
 	now := w.now()
-	query := `SELECT h.run_id FROM workflow.workflow_hooks h JOIN workflow.workflow_runs r ON r.id = h.run_id
-		WHERE h.token_retention_until <= $1 AND r.status IN ('completed', 'failed', 'cancelled') AND (r.app_prefix IS NULL OR r.app_prefix = $3)`
+	query := `SELECT DISTINCT h.run_id FROM workflow.workflow_hooks h JOIN workflow.workflow_runs r ON r.id = h.run_id
+		WHERE h.token_retention_until <= $1 AND r.status IN ('completed', 'failed', 'cancelled') AND (r.app_prefix IS NULL OR r.app_prefix = $3)
+		ORDER BY 1 LIMIT $2`
 	args := []any{now, expireBatch, w.appPrefix}
 	if retention := w.limits.MetadataRetention; retention > 0 {
-		query += ` UNION SELECT r.id FROM workflow.workflow_runs r WHERE r.completed_at < $4 AND r.status IN ('completed', 'failed', 'cancelled')
+		query = `(` + query + `) UNION (SELECT r.id FROM workflow.workflow_runs r WHERE r.completed_at < $4 AND r.status IN ('completed', 'failed', 'cancelled')
 			AND (r.app_prefix IS NULL OR r.app_prefix = $3)
-			AND NOT EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id AND h.token_retention_until > $1)`
+			AND NOT EXISTS (SELECT 1 FROM workflow.workflow_hooks h WHERE h.run_id = r.id AND h.token_retention_until > $1)
+			ORDER BY r.completed_at LIMIT $2) ORDER BY 1`
 		args = append(args, now.Add(-retention))
 	}
-	rows, err := w.pool.Query(ctx, w.q(query+` ORDER BY 1 LIMIT $2`), args...)
+	rows, err := w.pool.Query(ctx, w.q(query), args...)
 	if err != nil {
 		return nil, err
 	}
