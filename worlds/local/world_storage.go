@@ -111,8 +111,26 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
+// RunsSetAttributes updates the run in one write transaction. As in the
+// Workflow SDK's local World, it appends no event.
 func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
-	return runtime.SetRunAttributes(ctx, w, input)
+	var result worlds.RunsSetAttributesResult
+	err := w.write(ctx, func(s *store) error {
+		run, err := s.getRun(input.RunID)
+		if err != nil {
+			return err
+		}
+		if run.Attributes, err = runtime.ChangeAttributes(run.Attributes, input); err != nil {
+			return err
+		}
+		run.UpdatedAt = s.clock()
+		result.Attributes = run.Attributes
+		return s.putRun(run)
+	})
+	if err != nil {
+		return worlds.RunsSetAttributesResult{}, err
+	}
+	return result, nil
 }
 
 // RunsDeleteDataMany deletes the data of each run as the native core

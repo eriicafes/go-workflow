@@ -995,6 +995,8 @@ func (f *fakeBackend) serve(writer http.ResponseWriter, request *http.Request) {
 		f.lockTick(ctx, writer, request)
 	case len(parts) == 3 && parts[0] == "v4" && parts[1] == "runs" && parts[2] == "purge" && request.Method == http.MethodPost:
 		f.purge(ctx, writer, request)
+	case len(parts) == 4 && parts[0] == "v2" && parts[1] == "runs" && parts[3] == "attributes" && request.Method == http.MethodPost:
+		f.setAttributes(ctx, writer, request, worlds.RunID(parts[2]))
 	case len(parts) == 3 && parts[0] == "v4" && parts[1] == "runs" && parts[2] == "cancel" && request.Method == http.MethodPost:
 		f.cancel(ctx, writer, request)
 	case len(parts) == 5 && eventsVersion(parts[0]) && parts[1] == "runs" && parts[3] == "events" && parts[4] == "batch" && request.Method == http.MethodPost:
@@ -1938,6 +1940,36 @@ func goErrorStatus(err error) (int, string) {
 		return http.StatusBadRequest, "validation-error"
 	}
 	return http.StatusInternalServerError, "internal"
+}
+
+// setAttributes changes a run's attributes as the backend's
+// /v2/runs/{run}/attributes does.
+func (f *fakeBackend) setAttributes(ctx context.Context, writer http.ResponseWriter, request *http.Request, runID worlds.RunID) {
+	var in struct {
+		Changes []struct {
+			Key   string  `cbor:"key"`
+			Value *string `cbor:"value"`
+		} `cbor:"changes"`
+		AllowReservedAttributes bool `cbor:"allowReservedAttributes"`
+	}
+	body, err := io.ReadAll(request.Body)
+	if err == nil {
+		err = cborDecode.Unmarshal(body, &in)
+	}
+	if err != nil {
+		writeError(writer, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
+	input := worlds.RunsSetAttributesInput{RunID: runID, AllowReservedAttributes: in.AllowReservedAttributes}
+	for _, change := range in.Changes {
+		input.Changes = append(input.Changes, worlds.AttributeChange{Key: change.Key, Value: change.Value})
+	}
+	result, err := f.store.RunsSetAttributes(ctx, input)
+	if err != nil {
+		writeGoError(writer, err)
+		return
+	}
+	writeCBOR(writer, map[string]any{"attributes": result.Attributes})
 }
 
 // purge deletes run data as the backend's /v4/runs/purge does, naming the

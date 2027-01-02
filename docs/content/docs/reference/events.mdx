@@ -169,8 +169,8 @@ in-band position, `SeqInBand`, which a flow reads from the snapshot of its log
 listing and which counts `run_created` too: the World refuses it with
 `*InBandSupersededError` when another flow has written in-band since. Everything
 else is **out-of-band** and never refused by the fence: the events a step
-delivery writes, `hook_received` from `ResumeHook` and webhooks, cancellation,
-`run_cancelled` from a client, and `RunsSetAttributes`. See
+delivery writes, `hook_received` from `ResumeHook` and webhooks, and
+`run_cancelled` from a client. See
 [Concurrent flows](/docs/replay#concurrent-flows).
 
 An in-band write tells the World how many events the flow holds, and the

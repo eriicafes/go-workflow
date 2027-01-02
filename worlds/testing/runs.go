@@ -214,6 +214,8 @@ func conformRunsList(t *testing.T, world worlds.World) {
 	}
 }
 
+// conformAttributes checks that RunsSetAttributes changes a run's
+// attributes, finished or not, and appends no event.
 func conformAttributes(t *testing.T, world worlds.World) {
 	ctx := context.Background()
 	runID := conformCreateRun(t, world, "attrs")
@@ -239,8 +241,21 @@ func conformAttributes(t *testing.T, world worlds.World) {
 	}
 	conformAppend(t, world, runID, worlds.EventTypeRunCancelled, "", nil)
 	if world.Features().SetAttributes {
-		_, err = world.RunsSetAttributes(ctx, worlds.RunsSetAttributesInput{RunID: runID, Changes: []worlds.AttributeChange{{Key: "zone", Value: &tier}}})
-		conformExpectType[*worlds.RunExpiredError](t, err, "attributes on terminal run")
+		set, err = world.RunsSetAttributes(ctx, worlds.RunsSetAttributesInput{RunID: runID, Changes: []worlds.AttributeChange{{Key: "zone", Value: &tier}}})
+		if err != nil || set.Attributes["zone"] != tier {
+			t.Fatalf("attributes on terminal run = %#v, %v", set.Attributes, err)
+		}
+	}
+	events, err := world.EventsList(ctx, worlds.EventsListInput{RunID: runID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var types []worlds.EventType
+	for _, event := range events.Data {
+		types = append(types, event.EventType)
+	}
+	if want := []worlds.EventType{worlds.EventTypeRunCreated, worlds.EventTypeRunCancelled}; !slices.Equal(types, want) {
+		t.Fatalf("events = %v, want %v", types, want)
 	}
 }
 
