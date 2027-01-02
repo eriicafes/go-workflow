@@ -1,5 +1,11 @@
 # go-workflow
 
+## 0.16.0
+
+### Minor Changes
+
+- 367a239: `RunsSetAttributes` updates the run without adding an `attr_set` event, also for a finished run, as in the Workflow SDK.
+
 ## 0.15.1
 
 ### Patch Changes
