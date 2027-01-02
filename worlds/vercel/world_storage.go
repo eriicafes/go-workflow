@@ -163,12 +163,37 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
+// RunsSetAttributes changes the run's attributes through the backend's
+// attributes route, as the Workflow SDK's Vercel World does.
 func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
-	if len(input.Changes) == 0 {
-		run, err := w.getRun(ctx, input.RunID, worlds.ResolveDataNone, "", 0)
-		return worlds.RunsSetAttributesResult{Attributes: run.Attributes}, err
+	body := map[string]any{"changes": wireChanges(input.Changes)}
+	if input.AllowReservedAttributes {
+		body["allowReservedAttributes"] = true
 	}
-	return runtime.SetRunAttributes(ctx, w, input)
+	var response struct {
+		Attributes map[string]string `cbor:"attributes"`
+	}
+	if err := w.api.do(ctx, http.MethodPost, "/v2/runs/"+pathEscape(string(input.RunID))+"/attributes", nil, body, &response); err != nil {
+		if statusOf(err) == http.StatusBadRequest {
+			return worlds.RunsSetAttributesResult{}, fmt.Errorf("%w: %v", worlds.ErrAttributeInvalid, err)
+		}
+		return worlds.RunsSetAttributesResult{}, notFound(err, worlds.ErrRunNotFound)
+	}
+	return worlds.RunsSetAttributesResult{Attributes: response.Attributes}, nil
+}
+
+// wireChanges returns changes as the backend takes them, with a null value
+// for a removal.
+func wireChanges(changes []worlds.AttributeChange) []map[string]any {
+	wire := make([]map[string]any, len(changes))
+	for index, change := range changes {
+		var value any
+		if change.Value != nil {
+			value = *change.Value
+		}
+		wire[index] = map[string]any{"key": change.Key, "value": value}
+	}
+	return wire
 }
 
 // errNoInBandPosition refuses an in-band write that no position fences.

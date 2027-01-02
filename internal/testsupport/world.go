@@ -223,9 +223,25 @@ func (w *AppendOnlyWorld) RunsDeleteDataMany(ctx context.Context, input worlds.R
 	return runtime.DeleteRunsData(ctx, w, input)
 }
 
-// RunsSetAttributes appends the changes as one attr_set event.
+// RunsSetAttributes updates the run and appends no event.
 func (w *AppendOnlyWorld) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
-	return runtime.SetRunAttributes(ctx, w, input)
+	if err := ctx.Err(); err != nil {
+		return worlds.RunsSetAttributesResult{}, err
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	record, ok := w.records.runs[input.RunID]
+	if !ok {
+		return worlds.RunsSetAttributesResult{}, &worlds.RunNotFoundError{RunID: input.RunID}
+	}
+	attributes, err := runtime.ChangeAttributes(record.Attributes, input)
+	if err != nil {
+		return worlds.RunsSetAttributesResult{}, err
+	}
+	record.Attributes, record.UpdatedAt = attributes, w.clock()
+	w.records.runs[input.RunID] = record
+	w.signal()
+	return worlds.RunsSetAttributesResult{Attributes: cloneAttributes(attributes)}, nil
 }
 
 func (w *AppendOnlyWorld) RunsGet(ctx context.Context, input worlds.RunsGetInput) (worlds.Run, error) {

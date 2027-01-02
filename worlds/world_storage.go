@@ -32,8 +32,9 @@ type StorageRuns interface {
 	// Timeout elapses, or ctx is done. It returns the current run when Timeout
 	// elapses first, and ctx.Err() when ctx is done first.
 	RunsWaitForTerminalStatus(context.Context, RunsWaitForTerminalStatusInput) (Run, error)
-	// RunsSetAttributes applies Changes to the run as one attr_set event, and
-	// returns the run's attributes after them. A World whose Features don't
+	// RunsSetAttributes applies Changes to the run, finished or not, in one
+	// write, and returns the run's attributes after them. It appends no
+	// event: an attr_set is appended through EventsCreate. A World whose Features don't
 	// report SetAttributes ignores the changes.
 	RunsSetAttributes(context.Context, RunsSetAttributesInput) (RunsSetAttributesResult, error)
 	// RunsDeleteDataMany deletes the data of finished runs: their payloads,
@@ -208,7 +209,8 @@ type (
 	RunsSetAttributesInput struct {
 		RunID   RunID
 		Changes []AttributeChange
-		// Writer names what set the attributes. Nil records a workflow
+		// Writer names what set the attributes in the event EncodeAttrSet
+		// returns; nil names a workflow writer. RunsSetAttributes records no
 		// writer.
 		Writer *AttributeWriter
 		// AllowReservedAttributes records that the writer permitted keys

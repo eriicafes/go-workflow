@@ -138,8 +138,45 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
+// RunsSetAttributes updates the run's META item, conditioned on the version
+// it read, and appends no event, as the Workflow SDK's Worlds do. A write
+// that loses a race is made again from a fresh read.
 func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
-	return runtime.SetRunAttributes(ctx, w, input)
+	for attempt := 1; ; attempt++ {
+		item, found, err := w.item(ctx, runKey(string(input.RunID)))
+		if err != nil {
+			return worlds.RunsSetAttributesResult{}, err
+		}
+		if !found {
+			return worlds.RunsSetAttributesResult{}, &worlds.RunNotFoundError{RunID: input.RunID}
+		}
+		attributes, err := runtime.ChangeAttributes(runFromItem(item).Attributes, input)
+		if err != nil {
+			return worlds.RunsSetAttributesResult{}, err
+		}
+		_, err = w.dynamo.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+			TableName:                awsv2.String(w.config.TableName),
+			Key:                      runKey(string(input.RunID)),
+			UpdateExpression:         awsv2.String("SET #attributes = :attributes, updatedAt = :updatedAt, version = :version"),
+			ConditionExpression:      awsv2.String("version = :readVersion"),
+			ExpressionAttributeNames: map[string]string{"#attributes": "attributes"},
+			ExpressionAttributeValues: map[string]ddb.AttributeValue{
+				":attributes":  attributesValue(attributes),
+				":updatedAt":   avs(stamp(w.now())),
+				":version":     avn(rand.Int64()),
+				":readVersion": item["version"],
+			},
+		})
+		if err == nil {
+			return worlds.RunsSetAttributesResult{Attributes: attributes}, nil
+		}
+		if !conditional(err) || attempt == maxAppendAttempts {
+			return worlds.RunsSetAttributesResult{}, err
+		}
+		if err := sleep(ctx, backoff(attempt, 5*time.Millisecond, 250*time.Millisecond)); err != nil {
+			return worlds.RunsSetAttributesResult{}, err
+		}
+	}
 }
 
 // RunsDeleteDataMany deletes the data of each run as the native core decides
@@ -767,15 +804,11 @@ func indexSortKey(createdAt time.Time, id string) string { return stamp(createdA
 
 func runItem(view runView) map[string]ddb.AttributeValue {
 	run := view.Run
-	attributes := make(map[string]ddb.AttributeValue, len(run.Attributes))
-	for name, value := range run.Attributes {
-		attributes[name] = avs(value)
-	}
 	item := merge(runKey(string(run.RunID)), map[string]ddb.AttributeValue{
 		"runId":         avs(string(run.RunID)),
 		"workflowName":  avs(run.WorkflowName),
 		"status":        avs(string(run.Status)),
-		"attributes":    &ddb.AttributeValueMemberM{Value: attributes},
+		"attributes":    attributesValue(run.Attributes),
 		"createdAt":     avs(stamp(run.CreatedAt)),
 		"updatedAt":     avs(stamp(run.UpdatedAt)),
 		"eventCount":    avn(int64(view.eventCount)),
@@ -803,6 +836,15 @@ func runItem(view runView) map[string]ddb.AttributeValue {
 		item["startHook"] = avs(string(encoded))
 	}
 	return item
+}
+
+// attributesValue returns a run's attributes as its item holds them.
+func attributesValue(attributes map[string]string) ddb.AttributeValue {
+	values := make(map[string]ddb.AttributeValue, len(attributes))
+	for name, value := range attributes {
+		values[name] = avs(value)
+	}
+	return &ddb.AttributeValueMemberM{Value: values}
 }
 
 func runFromItem(item map[string]ddb.AttributeValue) runView {

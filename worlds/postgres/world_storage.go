@@ -109,8 +109,40 @@ func (w *World) RunsWaitForTerminalStatus(ctx context.Context, input worlds.Runs
 	}
 }
 
+// RunsSetAttributes updates the run's row under the run's lock. As in the
+// Workflow SDK's Postgres World, it appends no event.
 func (w *World) RunsSetAttributes(ctx context.Context, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
-	return runtime.SetRunAttributes(ctx, w, input)
+	var result worlds.RunsSetAttributesResult
+	err := w.inTx(ctx, func(tx pgx.Tx) error {
+		if err := w.lockRecord(ctx, tx, lockOfRun, string(input.RunID)); err != nil {
+			return err
+		}
+		var stored []byte
+		err := tx.QueryRow(ctx, w.q(`SELECT attributes FROM workflow.workflow_runs WHERE id = $1`), input.RunID).Scan(&stored)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return &worlds.RunNotFoundError{RunID: input.RunID}
+		}
+		if err != nil {
+			return err
+		}
+		var attributes map[string]string
+		if err := json.Unmarshal(stored, &attributes); err != nil {
+			return err
+		}
+		if result.Attributes, err = runtime.ChangeAttributes(attributes, input); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(result.Attributes)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, w.q(`UPDATE workflow.workflow_runs SET attributes = $2, updated_at = $3 WHERE id = $1`), input.RunID, encoded, w.now())
+		return err
+	})
+	if err != nil {
+		return worlds.RunsSetAttributesResult{}, err
+	}
+	return result, nil
 }
 
 // RunsDeleteDataMany deletes the data of each run as the native core

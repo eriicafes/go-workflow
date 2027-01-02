@@ -319,7 +319,7 @@ ticks go to the lock tick queue, `LockTickQueueName(queue)`.
 | `RunsGet` | A run view. `ErrRunNotFound` if missing. |
 | `RunsList` | Runs filtered by `WorkflowName` and `Status`, paginated. |
 | `RunsWaitForTerminalStatus` | Blocks until the run is terminal, `Timeout` elapses, or `ctx` is done. |
-| `RunsSetAttributes` | Applies attribute changes as one `attr_set` event. |
+| `RunsSetAttributes` | Applies attribute changes to the run, finished or not. It appends no event. |
 | `RunsDeleteDataMany` | Deletes the data of up to 100 finished runs: their payloads, the payloads in their events, their hooks' metadata, and their streams' chunks. Records stay, and the run's `ExpiredAt` is set. Without `Features().DeleteData`, it returns an error wrapping `errors.ErrUnsupported`. |
 | `StepsGet`, `StepsList` | Step views of a run. |
 | `EventsCreateRun` | Creates a run and its `run_created` event, recording `SpecVersion`. The run ID must be a ULID minted within `RunIDMaxAge` before now and `RunIDMaxLead` after it, and its attributes within the limits of `CheckAttributes`. `ErrRunAlreadyExists` if it exists, except a repeat of a start whose start hook was accepted, which returns its `run_created`. A start hook's decision is permanent for the run ID: a refused candidate keeps returning the same `*HookConflictError`, and one older than `StartHookCandidateMaxAge` gets `ErrStartHookRejected`. |

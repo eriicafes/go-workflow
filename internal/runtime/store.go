@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"time"
 
@@ -324,22 +325,23 @@ func ExpireRun(ctx context.Context, store worlds.Store, runID worlds.RunID) (Run
 	return expired, nil
 }
 
-// SetRunAttributes appends input's changes to the run as one attr_set event
-// of world, as RunsSetAttributes does.
-func SetRunAttributes(ctx context.Context, world worlds.World, input worlds.RunsSetAttributesInput) (worlds.RunsSetAttributesResult, error) {
-	data, err := worlds.EncodeAttrSet(input)
-	if err != nil {
-		return worlds.RunsSetAttributesResult{}, err
+// ChangeAttributes returns a run's attributes after input's changes, leaving
+// attributes as they are, or an error matching worlds.ErrAttributeInvalid
+// when the changes may not apply to them.
+func ChangeAttributes(attributes map[string]string, input worlds.RunsSetAttributesInput) (map[string]string, error) {
+	if err := worlds.CheckAttributeChanges(attributes, input.Changes, input.AllowReservedAttributes); err != nil {
+		return nil, err
 	}
-	created, err := world.EventsCreate(ctx, worlds.EventsCreateInput{RunID: input.RunID, Event: worlds.EventsCreateRequest{EventType: worlds.EventTypeAttrSet, Data: data}})
-	if err != nil {
-		return worlds.RunsSetAttributesResult{}, err
+	changed := make(map[string]string, len(attributes)+len(input.Changes))
+	maps.Copy(changed, attributes)
+	for _, change := range input.Changes {
+		if change.Value == nil {
+			delete(changed, change.Key)
+		} else {
+			changed[change.Key] = *change.Value
+		}
 	}
-	if created.Run != nil {
-		return worlds.RunsSetAttributesResult{Attributes: created.Run.Attributes}, nil
-	}
-	run, err := world.RunsGet(ctx, worlds.RunsGetInput{RunID: input.RunID, ResolveData: worlds.ResolveDataNone})
-	return worlds.RunsSetAttributesResult{Attributes: run.Attributes}, err
+	return changed, nil
 }
 
 // DeleteRunsData deletes the data of the runs input names on store, as
